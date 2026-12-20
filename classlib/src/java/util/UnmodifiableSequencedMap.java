@@ -29,19 +29,25 @@ class UnmodifiableSequencedMap<K, V> extends UnmodifiableMap<K, V> implements Se
         return (SequencedMap<? extends K, ? extends V>) underlyingMap;
     }
 
+    // brolgac: removeFirst and removeLast of the views of a sorted wrapper report an empty view with
+    // NoSuchElementException before refusing. The navigable wrapper's views refuse at once.
+    private boolean emptyViewReportsAbsence() {
+        return this instanceof SortedMap && !(this instanceof NavigableMap);
+    }
+
     @Override
     Set<K> createKeySet() {
-        return new UnmodifiableSequencedSet<>(underlyingSequencedMap().sequencedKeySet());
+        return new UnmodifiableSequencedSet<>(underlyingSequencedMap().sequencedKeySet(), emptyViewReportsAbsence());
     }
 
     @Override
     Collection<V> createValues() {
-        return new UnmodifiableSequencedCollection<>(underlyingSequencedMap().sequencedValues());
+        return new UnmodifiableSequencedCollection<>(underlyingSequencedMap().sequencedValues(), emptyViewReportsAbsence());
     }
 
     @Override
     Set<Entry<K, V>> createEntrySet() {
-        return new UnmodifiableSequencedEntrySet<>(underlyingSequencedMap().sequencedEntrySet());
+        return new UnmodifiableSequencedEntrySet<>(underlyingSequencedMap().sequencedEntrySet(), emptyViewReportsAbsence());
     }
 
     @Override
