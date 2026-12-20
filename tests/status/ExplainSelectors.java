@@ -18,7 +18,7 @@ public class ExplainSelectors {
         System.out.println(URI.class);
         System.out.println(Gatherers.windowFixed(3));
         System.out.println(Executors.newSingleThreadScheduledExecutor());
-        System.out.println(CompletableFuture.completedStage(1));
+        System.out.println(CompletableFuture.delayedExecutor(1, java.util.concurrent.TimeUnit.SECONDS));
         System.out.println(Class.forName(args[0]));
         System.out.println(MethodHandles.lookup().defineHiddenClassWithClassData(new byte[0], "a", false));
         System.out.println(StringConcatFactory.class);

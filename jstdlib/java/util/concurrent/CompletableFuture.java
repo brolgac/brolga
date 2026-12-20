@@ -97,6 +97,18 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
         return future;
     }
 
+    public static <U> CompletionStage<U> completedStage(U value) {
+        MinimalStage<U> stage = new MinimalStage<>();
+        ((CompletableFuture<U>) stage).outcome = encode(value);
+        return stage;
+    }
+
+    public static <U> CompletionStage<U> failedStage(Throwable ex) {
+        MinimalStage<U> stage = new MinimalStage<>();
+        ((CompletableFuture<U>) stage).outcome = new Failure(Objects.requireNonNull(ex));
+        return stage;
+    }
+
     public static <U> CompletableFuture<U> supplyAsync(Supplier<U> supplier) {
         return supplyAsync(supplier, CommonPool.INSTANCE);
     }
@@ -361,9 +373,17 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     }
 
     public CompletableFuture<T> copy() {
-        CompletableFuture<T> copy = newIncompleteFuture();
-        then(new Stage(copy, null, () -> propagated(outcome)));
-        return copy;
+        return followedBy(newIncompleteFuture());
+    }
+
+    public CompletionStage<T> minimalCompletionStage() {
+        return followedBy(new MinimalStage<>());
+    }
+
+    /** Completes {@code follower} as this does, and returns it. */
+    private <F extends CompletableFuture<T>> F followedBy(F follower) {
+        then(new Stage(follower, null, () -> propagated(outcome)));
+        return follower;
     }
 
     @Override
@@ -371,11 +391,129 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
         return this;
     }
 
+    /**
+     * A future that offers only the methods of {@code CompletionStage}; the others throw
+     * {@code UnsupportedOperationException}. Its dependents are of its kind, and
+     * {@code toCompletableFuture} gives a future of its own that follows it.
+     */
+    private static final class MinimalStage<T> extends CompletableFuture<T> {
+        @Override
+        public <U> CompletableFuture<U> newIncompleteFuture() {
+            return new MinimalStage<>();
+        }
+
+        @Override
+        public CompletableFuture<T> toCompletableFuture() {
+            return ((CompletableFuture<T>) this).followedBy(new CompletableFuture<>());
+        }
+
+        @Override
+        public T get() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public T get(long timeout, TimeUnit unit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public T join() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public T getNow(T valueIfAbsent) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public T resultNow() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Throwable exceptionNow() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public State state() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean isDone() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean isCompletedExceptionally() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean isCancelled() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean complete(T value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean completeExceptionally(Throwable ex) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void obtrudeValue(T value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void obtrudeException(Throwable ex) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public int getNumberOfDependents() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public CompletableFuture<T> orTimeout(long timeout, TimeUnit unit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public CompletableFuture<T> completeOnTimeout(T value, long timeout, TimeUnit unit) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public CompletableFuture<T> completeAsync(Supplier<? extends T> supplier) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public CompletableFuture<T> completeAsync(Supplier<? extends T> supplier,
+                Executor executor) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
     @Override
     public String toString() {
         String state;
         if (outcome == null) {
-            int dependents = getNumberOfDependents();
+            int dependents = completions == null ? 0 : completions.size();
             state = dependents == 0 ? "Not completed"
                     : "Not completed, " + dependents + " dependents";
         } else if (outcome instanceof Failure) {
