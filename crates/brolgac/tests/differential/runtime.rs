@@ -2424,13 +2424,15 @@ fn only_a_program_that_asks_for_a_minimal_stage_links_one() {
             None,
             IrText::Keep,
         );
-        // Every program declares the class; only one that reaches it has a function of it.
+        // Every program declares the class; only one that reaches it has a function of it. The
+        // helper both minimal paths share counts too: `copy` calling it made the optimized
+        // build of a plain futures program larger.
         let links = |artifacts: &CompileArtifacts| {
-            artifacts
-                .java_ir_before_opt()
-                .matches("java/util/concurrent/CompletableFuture$MinimalStage")
+            let ir = artifacts.java_ir_before_opt();
+            ir.matches("java/util/concurrent/CompletableFuture$MinimalStage")
                 .count()
                 > 1
+                || ir.contains("followedBy")
         };
         assert_eq!(links(&unopt), links(&opt), "{name}");
         links(&opt)

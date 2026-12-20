@@ -373,7 +373,9 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     }
 
     public CompletableFuture<T> copy() {
-        return followedBy(newIncompleteFuture());
+        CompletableFuture<T> copy = newIncompleteFuture();
+        then(new Stage(copy, null, () -> propagated(outcome)));
+        return copy;
     }
 
     public CompletionStage<T> minimalCompletionStage() {
@@ -381,7 +383,7 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     }
 
     /** Completes {@code follower} as this does, and returns it. */
-    private <F extends CompletableFuture<T>> F followedBy(F follower) {
+    private CompletableFuture<T> followedBy(CompletableFuture<T> follower) {
         then(new Stage(follower, null, () -> propagated(outcome)));
         return follower;
     }
