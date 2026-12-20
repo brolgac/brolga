@@ -691,6 +691,25 @@ public final class Collections {
         }
     }
 
+    // brolgac: a wrapper from the same method is returned as it is, as on the JVM.
+    @SuppressWarnings("unchecked")
+    public static <T> SequencedCollection<T> unmodifiableSequencedCollection(SequencedCollection<? extends T> c) {
+        Objects.requireNonNull(c);
+        if (c.getClass() == UnmodifiableSequencedCollection.class) {
+            return (SequencedCollection<T>) c;
+        }
+        return new UnmodifiableSequencedCollection<>(c);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static <T> SequencedSet<T> unmodifiableSequencedSet(SequencedSet<? extends T> s) {
+        Objects.requireNonNull(s);
+        if (s.getClass() == UnmodifiableSequencedSet.class) {
+            return (SequencedSet<T>) s;
+        }
+        return new UnmodifiableSequencedSet<>(s);
+    }
+
     public static <T> Collection<T> unmodifiableCollection(final Collection<? extends T> c) {
         Objects.requireNonNull(c);
         return new UnmodifiableCollection<>(c);
@@ -812,6 +831,15 @@ public final class Collections {
 
     public static <K, V> Map<K, V> checkedMap(Map<K, V> m, Class<K> keyType, Class<V> valueType) {
         return new CheckedMap<>(m, keyType, valueType);
+    }
+
+    public static <E> NavigableSet<E> checkedNavigableSet(NavigableSet<E> s, Class<E> type) {
+        return new CheckedNavigableSet<>(s, type);
+    }
+
+    public static <K, V> NavigableMap<K, V> checkedNavigableMap(NavigableMap<K, V> m, Class<K> keyType,
+            Class<V> valueType) {
+        return new CheckedNavigableMap<>(m, keyType, valueType);
     }
 
     public static int frequency(Collection<?> c, Object o) {
