@@ -2670,6 +2670,17 @@ fn thread_local_random_and_random_streams_match_openjdk() {
     assert_fixture_parity_all_modes("RandomStreams", &[]);
 }
 
+/// `SplittableRandom` has the documented members, exceptions and stream contents, and its
+/// samplers pass the same statistical checks as the JVM's, including after splits. The sequence
+/// for a seed is not fixed by the documentation, so no generated value is printed.
+#[test]
+fn splittable_random_samplers_pass_the_same_checks_as_openjdk() {
+    // A collection on every allocation makes each draw slow, so under GC stress the program
+    // draws an eighth of the samples; its statistical checks hold at that size.
+    let divisor = if under_gc_stress() { "8" } else { "1" };
+    assert_fixture_parity_all_modes("SplittableRandomSamplers", &[("SAMPLE_DIVISOR", divisor)]);
+}
+
 #[test]
 fn random_generator_defaults_match_openjdk() {
     assert_fixture_parity_all_modes("RandomGeneratorDefaults", &[]);

@@ -1096,6 +1096,8 @@ fn only_a_program_that_reaches_the_runner_links_the_scheduler() {
         "BlockingQueuesWithoutTasks",
         "PoolWithoutTasks",
         "SkipListWithoutTasks",
+        "AddersWithoutTasks",
+        "SplittableRandomWithoutTasks",
     ] {
         let one = TaskProgram::build_with(name, kept.clone());
         one.assert_parity_and_success(&[]);
@@ -1964,6 +1966,57 @@ fn only_a_program_that_uses_a_concurrent_linked_collection_links_one() {
             "ConcurrentLinkedWithoutTasks does not link {class}"
         );
     }
+}
+
+/// A program that uses neither the double adder and the accumulators nor `SplittableRandom` links
+/// none of them, also when it uses `Random` and `LongAdder`. A program that uses one group links
+/// that group and not the other.
+#[test]
+fn only_a_program_that_uses_an_adder_or_splittable_random_links_it() {
+    let kept = OptConfig {
+        symbols: Symbols::Kept,
+        ..test_build(OptConfig::all_enabled())
+    };
+    let adders = |symbol: &str| {
+        symbol.contains("atomic_DoubleAdder")
+            || symbol.contains("atomic_LongAccumulator")
+            || symbol.contains("atomic_DoubleAccumulator")
+    };
+    let splittable = |symbol: &str| symbol.contains("util_SplittableRandom");
+    let linked = |name: &'static str, named: &dyn Fn(&str) -> bool| -> Vec<String> {
+        TaskProgram::build_with(name, kept.clone())
+            .defined_symbols()
+            .into_iter()
+            .filter(|s| named(s))
+            .collect()
+    };
+    let without = TaskProgram::build_with("RandomWithoutSplittable", kept.clone());
+    without.assert_parity_and_success(&[]);
+    for name in [
+        "RandomWithoutSplittable",
+        "LatchesWithoutTasks",
+        "FuturesWithoutTasks",
+        "ConcurrentLinkedWithoutTasks",
+    ] {
+        let a = linked(name, &adders);
+        let s = linked(name, &splittable);
+        assert!(a.is_empty() && s.is_empty(), "{name} links {a:?} {s:?}");
+    }
+    let from_adders = linked("AddersWithoutTasks", &adders);
+    for class in ["DoubleAdder", "LongAccumulator", "DoubleAccumulator"] {
+        assert!(
+            from_adders.iter().any(|s| s.contains(class)),
+            "AddersWithoutTasks does not link {class}"
+        );
+    }
+    assert!(linked("AddersWithoutTasks", &splittable).is_empty());
+    assert!(
+        linked("SplittableRandomWithoutTasks", &splittable)
+            .iter()
+            .any(|s| s.contains("SplittableRandom")),
+        "SplittableRandomWithoutTasks does not link SplittableRandom"
+    );
+    assert!(linked("SplittableRandomWithoutTasks", &adders).is_empty());
 }
 
 /// A wait on a blocking queue that nothing can end gets the deadlock report, with threads and
