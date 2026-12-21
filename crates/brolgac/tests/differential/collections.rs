@@ -1,7 +1,8 @@
 //! Collections, streams, collectors, spliterators and concurrency utilities.
 
 use super::common::{
-    assert_differential_parity, assert_fixture_parity_all_modes, run_fixture_natively,
+    assert_differential_parity, assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
+    run_fixture_natively,
 };
 
 #[test]
@@ -560,6 +561,33 @@ fn unmodifiable_stream_results_match_openjdk() {
 #[test]
 fn stream_empty_matches_openjdk() {
     assert_fixture_parity_all_modes("StreamEmpty", &[]);
+}
+
+#[test]
+fn empty_sorted_collections_match_openjdk() {
+    let (_, optimized) = assert_fixture_parity_keeping_ir("CollectionsEmptySorted");
+    assert!(
+        optimized
+            .java_ir()
+            .contains("java/util/EmptySortedCollections"),
+        "{}",
+        optimized.java_ir()
+    );
+}
+
+/// A program that uses `Collections` and sorted sets without asking for an empty sorted
+/// collection links neither the two it would share nor the tree wrappers they are made from.
+#[test]
+fn only_a_program_that_uses_an_empty_sorted_collection_links_one() {
+    let (_, optimized) = assert_fixture_parity_keeping_ir("CollectionsWithoutSortedEmpties");
+    let ir = optimized.jrt_ir();
+    for class in [
+        "java_util_EmptySortedCollections",
+        "java_util_UnmodifiableNavigableSet",
+        "java_util_UnmodifiableNavigableMap",
+    ] {
+        assert!(!ir.contains(class), "links {class}\n{ir}");
+    }
 }
 
 #[test]
