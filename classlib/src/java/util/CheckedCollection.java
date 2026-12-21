@@ -1,0 +1,140 @@
+/*
+ *  Copyright 2014 Alexey Andreev.
+ *
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *
+ *       http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+/*
+ *  Changed by the brolgac project: renamed from TeaVM's TCheckedCollection to java.util.CheckedCollection,
+ *  and possibly edited since. classlib/imported.toml records the upstream file and commit.
+ */
+package java.util;
+
+import java.util.stream.Stream;
+class CheckedCollection<E> implements Collection<E> {
+    Collection<E> innerCollection;
+    Class<E> type;
+
+    public CheckedCollection(Collection<E> innerCollection, Class<E> type) {
+        this.innerCollection = innerCollection;
+        this.type = type;
+    }
+
+    @Override
+    public Iterator<E> iterator() {
+        return innerCollection.iterator();
+    }
+
+    @Override
+    public Spliterator<E> spliterator() {
+        return innerCollection.spliterator();
+    }
+
+    @Override
+    public Stream<E> stream() {
+        return innerCollection.stream();
+    }
+
+    @Override
+    public Stream<E> parallelStream() {
+        return innerCollection.parallelStream();
+    }
+
+    @Override
+    public int __jrtCharacteristics() {
+        return innerCollection.__jrtCharacteristics();
+    }
+
+    @Override
+    public Comparator<? super E> __jrtComparator() {
+        return innerCollection.__jrtComparator();
+    }
+
+    @Override
+    public int size() {
+        return innerCollection.size();
+    }
+
+    @Override
+    public boolean isEmpty() {
+        return innerCollection.isEmpty();
+    }
+
+    @Override
+    public boolean contains(Object o) {
+        return innerCollection.contains(o);
+    }
+
+    @Override
+    public Object[] toArray() {
+        return innerCollection.toArray();
+    }
+
+    @Override
+    public <T> T[] toArray(T[] a) {
+        return innerCollection.toArray(a);
+    }
+
+    @Override
+    public boolean add(E e) {
+        return innerCollection.add(check(type, e));
+    }
+
+    @Override
+    public boolean remove(Object o) {
+        return innerCollection.remove(o);
+    }
+
+    @Override
+    public boolean containsAll(Collection<?> c) {
+        return innerCollection.containsAll(c);
+    }
+
+    @SuppressWarnings("unchecked")
+    @Override
+    public boolean addAll(Collection<? extends E> c) {
+        Object[] items = c.toArray();
+        for (int i = 0; i < items.length; ++i) {
+            items[i] = check(type, items[i]);
+        }
+        return innerCollection.addAll(Arrays.asList((E[]) items));
+    }
+
+    @Override
+    public boolean removeAll(Collection<?> c) {
+        return innerCollection.removeAll(c);
+    }
+
+    @Override
+    public boolean retainAll(Collection<?> c) {
+        return innerCollection.retainAll(c);
+    }
+
+    @Override
+    public void clear() {
+        innerCollection.clear();
+    }
+
+    @Override
+    public String toString() {
+        return innerCollection.toString();
+    }
+
+    /** Returns {@code o}, or throws the JDK's exception when it is not an instance of {@code type}. */
+    static <T> T check(Class<T> type, Object o) {
+        if (o != null && !type.isInstance(o)) {
+            throw new ClassCastException("Attempt to insert " + o.getClass()
+                    + " element into collection with element type " + type);
+        }
+        return type.cast(o);
+    }
+}

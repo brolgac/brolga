@@ -1,0 +1,13 @@
+diff --git a/crates/brolga-rt/src/sched/monitor.rs b/crates/brolga-rt/src/sched/monitor.rs
+index 2dbb1a5..713711b 100644
+--- a/crates/brolga-rt/src/sched/monitor.rs
++++ b/crates/brolga-rt/src/sched/monitor.rs
+@@ -384,7 +384,7 @@ impl<C: Clock> Scheduler<C> {
+     /// Moves the thin lock in `word`, held `count` times by task `owner`, into a new record.
+     fn inflate(&mut self, obj: ObjRef, word: &mut u32, owner: u32, count: u32) -> u32 {
+         let owner_ref = self.task_ref(owner);
+-        let monitor = self.new_record(obj, word, 0, Some(owner_ref), count);
++        let monitor = self.new_record(obj, word, 0, Some(owner_ref), count.min(1));
+         let task = &mut self.tasks[owner];
+         task.thin_locks = task
+             .thin_locks

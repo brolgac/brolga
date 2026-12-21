@@ -1,0 +1,2 @@
+# Test functions may unwrap; test helpers outside them use expect with the invariant.
+allow-unwrap-in-tests = true

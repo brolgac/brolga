@@ -1,0 +1,19 @@
+The standard library and the runtime carry data generated from two upstream releases. The generators
+are scripts/tz_tables.py, scripts/week_tables.py and scripts/text_tables.py, and each generated
+file's header names the files it was made from and the archive's checksum (the runtime's
+data/tzdb.bin.gz has its header beside it, in tzdb.bin.gz.txt).
+
+Unicode Common Locale Data Repository (CLDR) 47
+    brolga/internal/LocaleData.java, WeekRules.java, ZoneStrings.java, ZoneParseNames.java,
+    ZoneTextNames.java, java/util/TimeZoneNames.java and TimeZoneShortNames.java hold data derived
+    from CLDR.
+    So do the regions marked "BEGIN generated" in java/util/CalendarNames.java and
+    java/text/SimpleDateFormat.java here, and in java/text/DateFormat.java,
+    java/text/DateFormatSymbols.java, java/time/format/SimpleDateTimeFormatStyleProvider.java and
+    java/time/format/SimpleDateTimeTextProvider.java under classlib/src.
+    Copyright (c) Unicode, Inc., under the Unicode License v3, whose text is in LICENSE-UNICODE
+    beside this file.
+
+IANA Time Zone Database (tzdata) 2026f
+    The zone rules in the runtime's table, and the zone abbreviations in the name tables above,
+    come from the tz database, which is in the public domain.

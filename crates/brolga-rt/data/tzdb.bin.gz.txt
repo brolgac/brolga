@@ -1,0 +1,5 @@
+tzdb.bin.gz is the zone table scripts/tz_tables.py builds; do not edit.
+Its layout is documented in scripts/zone_table.py.
+tzdata 2026f (public domain): africa, antarctica, asia, australasia, europe, northamerica, southamerica, etcetera, backward
+tzdata2026f.tar.gz sha256 01b4a91cec5167ed48c11e8ab78f2048cead78ce94b0cafcad0ae8c5a3044d3d
+SystemV/* zones: scripts/data/systemv.zi, this project's own.

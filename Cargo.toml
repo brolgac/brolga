@@ -1,0 +1,86 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/brolga-frontend",
+    "crates/brolga-fuzz",
+    "crates/brolga-rt",
+    "crates/brolgac",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(jrt_frame_pointers)', 'cfg(jrt_asan)', 'cfg(jrt_high_water)'] }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "warn"
+unwrap_used = "warn"
+redundant_test_prefix = "warn"
+allow_attributes_without_reason = "warn"
+
+# Tests compile and check the whole standard library many times, and run programs that collect
+# on every allocation, so tests use optimized code. Debug assertions and overflow checks stay on.
+# One codegen unit lets LLVM inline the runtime's allocation and string helpers into each
+# other, which generated code calls on every allocation.
+[profile.release.package.brolga-rt]
+codegen-units = 1
+
+# Arithmetic in the compiler panics on overflow instead of wrapping into a miscompile.
+[profile.release.package.brolgac]
+overflow-checks = true
+
+[profile.release.package.brolga-frontend]
+overflow-checks = true
+
+# One codegen unit per dependency lets LLVM inline across Cranelift's and pliron's functions.
+# The compiler retires about 4% fewer instructions; a clean build takes about 35 s longer.
+[profile.release.package."*"]
+codegen-units = 1
+
+# The runtime's dependencies keep the default, so the runtime archive, and every program built
+# with it, stays as it was.
+[profile.release.package.libc]
+codegen-units = 16
+
+[profile.release.package.libm]
+codegen-units = 16
+
+# Build directories live on a memory disk with a size limit, and debug info is most of a build.
+# The workspace's own crates keep line tables, which is what backtraces, sanitizer reports and
+# breakpoints by function need. Dependencies keep none.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.test.package."*"]
+opt-level = 2
+debug = false
+
+[profile.test.package.brolgac]
+opt-level = 2
+
+[profile.test.package.brolga-frontend]
+opt-level = 2
+
+[profile.test.package.brolga-rt]
+opt-level = 2
+
+# The runtime staticlib the differential tests link, in its own folder (target/test-runtime).
+# `just asan` builds its own runtime with the dev profile.
+[profile.test-runtime]
+inherits = "dev"
+opt-level = 2

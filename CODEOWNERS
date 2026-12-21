@@ -1,0 +1,22 @@
+# Owners for the public main ruleset.
+/.cargo/ @nanodeath
+/.github/ @nanodeath
+/AGENTS.md @nanodeath
+/CODEOWNERS @nanodeath
+/CONTRIBUTING.md @nanodeath
+/clippy.toml @nanodeath
+/deny.toml @nanodeath
+/docs/contributors/ @nanodeath
+/justfile @nanodeath
+/nightly-toolchain.toml @nanodeath
+/rustfmt.toml @nanodeath
+/scripts/ @nanodeath
+/scripts/github_wait.py @nanodeath
+/scripts/outside_items.py @nanodeath
+/tests/budget/ @nanodeath
+/tests/corpus/drivers/ @nanodeath
+/tests/corpus/manifest.toml @nanodeath
+/tests/corpus/stubs/ @nanodeath
+/tests/jtreg/ @nanodeath
+/tests/public-surface.toml @nanodeath
+/tests/status/recalled-verdicts.toml @nanodeath

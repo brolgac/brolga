@@ -1,0 +1,300 @@
+# Where the JVM departs from what the generators' rules give from CLDR and the tz database. A row is
+# here because no rule explains it; at most 60 rows in all.
+#
+# Two other inputs were found by probing the JVM and are kept where they are used:
+#   FIRST_ROWS and LAST_ROWS in scripts/zone_names.py, the row order of getZoneStrings
+#   scripts/data/systemv.zi, the offsets and rules of the SystemV/* zones
+#
+# kind = "jdk-rule"    the JVM follows a convention of its own
+# kind = "jdk-defect"  the JVM's name is wrong for the place
+#
+# [[named_as]]: the ID shows the names CLDR gives another zone.
+
+[[named_as]]
+id = "Africa/Casablanca"
+as = "Europe/Lisbon"
+kind = "jdk-rule"
+why = "CLDR puts the zone in no metazone today; the JVM keeps Western European names"
+
+[[named_as]]
+id = "Africa/El_Aaiun"
+as = "Europe/Lisbon"
+kind = "jdk-rule"
+why = "CLDR puts the zone in no metazone today; the JVM keeps Western European names"
+
+[[named_as]]
+id = "Asia/Kuching"
+as = "Asia/Brunei"
+kind = "jdk-defect"
+why = "a city in Malaysia named as Brunei, which the tz database links to it"
+
+[[named_as]]
+id = "Asia/Yangon"
+as = "Indian/Cocos"
+kind = "jdk-defect"
+why = "Myanmar's zone named as the Cocos Islands, which the tz database links to it"
+
+[[named_as]]
+id = "Indian/Maldives"
+as = "Indian/Kerguelen"
+kind = "jdk-defect"
+why = "the Maldives named as the French Southern Territories, linked to it"
+
+[[named_as]]
+id = "Pacific/Port_Moresby"
+as = "Antarctica/DumontDUrville"
+kind = "jdk-defect"
+why = "Papua New Guinea named as an Antarctic station linked to it"
+
+[[named_as]]
+id = "Pacific/Tarawa"
+as = "Pacific/Majuro"
+kind = "jdk-defect"
+why = "Kiribati named as the Marshall Islands, linked to it"
+
+[[named_as]]
+id = "Pacific/Ponape"
+as = "Pacific/Guadalcanal"
+kind = "jdk-rule"
+why = "CLDR has a Ponape metazone; the JVM shows the names of the zone it links to"
+
+[[named_as]]
+id = "Pacific/Wallis"
+as = "Pacific/Tarawa"
+kind = "jdk-rule"
+why = "CLDR has a Wallis metazone; the JVM shows the names of the zone it links to"
+
+[[named_as]]
+id = "SystemV/AST4"
+as = "America/Halifax"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+[[named_as]]
+id = "SystemV/AST4ADT"
+as = "America/Halifax"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+[[named_as]]
+id = "SystemV/CST6"
+as = "America/Chicago"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+[[named_as]]
+id = "SystemV/CST6CDT"
+as = "America/Chicago"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+[[named_as]]
+id = "SystemV/EST5"
+as = "America/New_York"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+[[named_as]]
+id = "SystemV/EST5EDT"
+as = "America/New_York"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+[[named_as]]
+id = "SystemV/MST7"
+as = "America/Denver"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+[[named_as]]
+id = "SystemV/MST7MDT"
+as = "America/Denver"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+[[named_as]]
+id = "SystemV/PST8"
+as = "Pacific/Pitcairn"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+[[named_as]]
+id = "SystemV/PST8PDT"
+as = "America/Los_Angeles"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+[[named_as]]
+id = "SystemV/YST9"
+as = "Pacific/Gambier"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+[[named_as]]
+id = "SystemV/YST9YDT"
+as = "America/Anchorage"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+[[named_as]]
+id = "SystemV/HST10"
+as = "Pacific/Honolulu"
+kind = "jdk-rule"
+why = "CLDR has no names for the ID; the JVM shows those of a zone that keeps its time"
+
+# [[parses_as]]: the names of the ID's row parse to another zone.
+
+[[parses_as]]
+id = "Africa/Sao_Tome"
+as = "Africa/Lagos"
+kind = "jdk-rule"
+why = "the zone kept West Africa Time in 2018; the JVM parses its names to that metazone's zone"
+
+# [[left_out]]: a tz database name that is not a zone ID.
+
+[[left_out]]
+id = "GMT+0"
+kind = "jdk-rule"
+why = "a tz database link that ZoneId.getAvailableZoneIds does not list"
+
+[[left_out]]
+id = "GMT-0"
+kind = "jdk-rule"
+why = "a tz database link that ZoneId.getAvailableZoneIds does not list"
+
+[[left_out]]
+id = "ROC"
+kind = "jdk-rule"
+why = "a tz database link that ZoneId.getAvailableZoneIds does not list"
+
+# [[value]]: a text or number the JVM gives that CLDR does not have. scripts/text_tables.py reads
+# each by its key.
+
+[[value]]
+key = "buddhist-era-before"
+jvm = "BC"
+cldr = "no name: the calendar has the one era, BE"
+kind = "jdk-rule"
+why = "ThaiBuddhistEra.BEFORE_BE has a name on the JVM"
+
+[[value]]
+key = "XXX-fraction-digits"
+jvm = -1
+cldr = "2, the default for a currency currencyData does not list"
+kind = "jdk-rule"
+why = "ISO 4217 gives XXX no minor unit, and Currency documents -1 for that"
+
+# [[locale_names]]: names java.time prints in the root locale or British English, by column.
+
+[[locale_names]]
+locale = "en_GB"
+id = "Indian/Reunion"
+standard_long = "Gulf Standard Time"
+standard_short = "GST"
+kind = "jdk-defect"
+why = "a French island in the Indian Ocean named as the Gulf"
+
+[[locale_names]]
+locale = "en_GB"
+id = "America/Santo_Domingo"
+daylight_short = "GMT-03:30"
+kind = "jdk-rule"
+why = "the zone last saved half an hour"
+
+[[locale_names]]
+locale = "root"
+id = "America/Santo_Domingo"
+daylight_short = "GMT-03:30"
+kind = "jdk-rule"
+why = "the zone last saved half an hour"
+
+[[locale_names]]
+locale = "root"
+id = "America/Indiana/Indianapolis"
+standard_short = "EST"
+daylight_short = "EDT"
+generic_short = "ET"
+kind = "jdk-rule"
+why = "the JVM gives American abbreviations here and offsets for the zones around it"
+
+[[locale_names]]
+locale = "root"
+id = "Asia/Famagusta"
+standard_short = "EET"
+daylight_short = "EEST"
+generic_short = "EET"
+kind = "jdk-rule"
+why = "an ID the root locale data lacks, shown with tz database abbreviations"
+
+[[locale_names]]
+locale = "root"
+id = "Europe/Kyiv"
+standard_short = "EET"
+daylight_short = "EEST"
+generic_short = "EET"
+kind = "jdk-rule"
+why = "an ID the root locale data lacks, shown with tz database abbreviations"
+
+[[locale_names]]
+locale = "root"
+id = "Europe/Kirov"
+standard_short = "MSK"
+daylight_short = "MSK"
+generic_short = "MSK"
+kind = "jdk-rule"
+why = "an ID the root locale data lacks, shown with tz database abbreviations"
+
+[[locale_names]]
+locale = "en_GB"
+id = "Asia/Aqtau"
+daylight_long = "Aqtau Daylight Time"
+generic_long = "Aqtau Time"
+kind = "jdk-rule"
+why = "java.time keeps the American spelling that DateFormatSymbols.getZoneStrings changes"
+
+[[locale_names]]
+locale = "en_GB"
+id = "Atlantic/St_Helena"
+generic_long = "St. Helena Time"
+kind = "jdk-rule"
+why = "java.time keeps the American spelling that DateFormatSymbols.getZoneStrings changes"
+
+# [[season]]: spans in which java.time prints the other name from the one the zone's rules call
+# for. A row with no `until` has no end.
+
+[[season]]
+ids = ["America/Vancouver", "Canada/Pacific"]
+from = 2026-11-01T09:00:00Z
+shows = "daylight"
+kind = "jdk-rule"
+why = "the province keeps summer time from its last clock change; the rules call it standard time and the JVM keeps the daylight name"
+
+[[season]]
+ids = ["America/Edmonton", "America/Inuvik", "America/Yellowknife", "Canada/Mountain"]
+from = 2026-11-01T08:00:00Z
+shows = "daylight"
+kind = "jdk-rule"
+why = "the province keeps summer time from its last clock change; the rules call it standard time and the JVM keeps the daylight name"
+
+[[season]]
+ids = ["America/Rainy_River", "America/Winnipeg", "Canada/Central"]
+from = 2026-11-01T07:00:00Z
+shows = "daylight"
+kind = "jdk-rule"
+why = "the province keeps summer time from its last clock change; the rules call it standard time and the JVM keeps the daylight name"
+
+[[season]]
+ids = ["America/Inuvik"]
+from = 1972-04-30T10:00:00Z
+until = 1978-10-29T09:00:00Z
+shows = "standard"
+kind = "jdk-rule"
+why = "the summers of 1972 to 1978 reached the offset that is Mountain Standard Time"
+
+[[season]]
+ids = ["Europe/Dublin", "Eire"]
+from = 1916-05-21T02:25:21Z
+until = 1916-10-01T02:25:21Z
+shows = "standard"
+kind = "jdk-rule"
+why = "summer time on Dublin Mean Time"

@@ -1,0 +1,11 @@
+# The OpenJDK tests that scripts/jtreg_run.py runs (decision 0014).
+#
+# The commit is what is fetched, and as a git object id it is also the checksum of the fetch.
+# The tag is the name it was published under.
+#
+# No jtreg release is pinned because the script does not use the jtreg tool. It reads each test's
+# header tags and runs javac and java itself, so the git fetch is its only download.
+
+repository = "https://github.com/openjdk/jdk"
+tag = "jdk-25-ga"
+commit = "6c48f4ed707bf0b15f9b6098de30db8aae6fa40f"

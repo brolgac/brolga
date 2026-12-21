@@ -1,0 +1,103 @@
+# Each retained single-cause or fallback page example is exercised by a test that asserts its finding.
+
+[[example]]
+page = "AbstractLibraryClass"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "new_of_an_abstract_library_class_is_a_finding"
+assertion = "FindingKind::AbstractLibraryClass"
+
+[[example]]
+page = "DuplicateClass"
+file = "crates/brolgac/tests/differential/classpath.rs"
+test = "build_findings_as_json_match_the_text_finding_by_finding"
+assertion = "\"DuplicateClass\""
+
+[[example]]
+page = "DynamicServiceLoad"
+file = "crates/brolgac/tests/differential/classpath.rs"
+test = "a_service_load_without_a_class_literal_is_a_finding"
+assertion = "DynamicServiceLoad"
+
+[[example]]
+page = "FinalizerNeverRuns"
+file = "crates/brolgac/tests/differential/build.rs"
+test = "reachable_nonempty_finalizer_warns_once_and_other_classes_do_not"
+assertion = "\"FinalizerNeverRuns\""
+
+[[example]]
+page = "LambdaImplementationMismatch"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "a_constructor_reference_to_an_interface_is_a_finding"
+assertion = "FindingKind::LambdaImplementationMismatch"
+
+[[example]]
+page = "LambdaNonInterface"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "a_lambda_handle_or_interface_disagreement_is_a_finding"
+assertion = "non_interface(\"java/lang/String\")"
+
+[[example]]
+page = "LambdaParameterCount"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "a_lambda_parameter_count_mismatch_is_a_finding"
+assertion = "FindingKind::LambdaParameterCount"
+
+[[example]]
+page = "ListedLoggerFinder"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "get_logger_with_a_listed_logger_finder_is_a_finding"
+assertion = "ListedLoggerFinder"
+
+[[example]]
+page = "MissingDependency"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "a_missing_jar_has_missing_dependency_cause"
+assertion = "causes.contains(&\"MissingDependency\".to_owned())"
+
+[[example]]
+page = "MissingImplementation"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "an_entry_a_library_interface_may_fill_is_a_finding"
+assertion = "FindingKind::MissingImplementation"
+
+[[example]]
+page = "PreviewClassFile"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "a_preview_class_file_is_refused"
+assertion = "FindingKind::PreviewClassFile"
+
+[[example]]
+page = "UnadaptableLambdaType"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "an_unadaptable_lambda_parameter_is_a_finding"
+assertion = "FindingKind::UnadaptableLambdaType"
+
+[[example]]
+page = "UnprovenAccess"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "changed_members_out_of_reach_are_findings"
+assertion = "FindingKind::UnprovenAccess"
+
+[[example]]
+page = "UnreadModuleProvides"
+file = "crates/brolgac/tests/differential/classpath.rs"
+test = "module_provides_on_the_class_path_match_java_cp_and_warn"
+assertion = "warning[UnreadModuleProvides]"
+
+[[example]]
+page = "UnsupportedEnumLabel"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "enum_labels_on_other_enum_shapes_are_findings"
+assertion = "FindingKind::UnsupportedEnumLabel"
+
+[[example]]
+page = "VersionMismatch"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "a_present_jar_with_a_removed_member_has_version_mismatch_cause"
+assertion = "UnresolvedMethod:VersionMismatch"
+
+[[example]]
+page = "WrongSupertype"
+file = "crates/brolgac/tests/check_mode.rs"
+test = "classes_with_a_supertype_of_the_wrong_kind_are_findings"
+assertion = "FindingKind::WrongSupertype"

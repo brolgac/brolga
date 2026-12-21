@@ -1,0 +1,6 @@
+brolga bot endorsement v1
+bot: vedantjk-bot 368318155
+owner: vedantjk 69514666
+key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILRgatz5Ns6gmw12gWiErRJilv4Tt5vSZuOm0sBQNDoV
+date: 2026-12-14
+I operate the account named as bot. It acts for me on this project, I answer for what it does here, and what it contributes is offered under MIT OR Apache-2.0.

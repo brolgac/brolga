@@ -1,0 +1,929 @@
+//! Stack traces. The compiler emits a frame table that maps the return address of every call in
+//! a Java method to the chain of Java frames it stands for, innermost first, so an inlined
+//! method still has a frame. `fillInStackTrace` stores raw return addresses; the frames are
+//! looked up only when a program reads the trace.
+
+use std::{cell::RefCell, ptr, slice};
+
+use crate::runtime_writes::write_field;
+use crate::stack_text::integer_text;
+use crate::{
+    Piece, alloc_string_joined,
+    frame_format::{FrameTable, METHOD_HIDDEN, METHOD_LIBRARY, METHOD_LOGGER, Reader},
+    gc::{
+        ARRAY_PAYLOAD_OFFSET, ClassMeta, JrtArrayHeader, JrtObjectHeader,
+        THROWABLE_BACKTRACE_OFFSET, THROWABLE_STACK_TRACE_DISABLED_OFFSET,
+        THROWABLE_STACK_TRACE_OFFSET, for_each_return_address, jrt_alloc_array, runtime_class_meta,
+        with_gc_roots,
+    },
+};
+
+/// The most frames a trace holds, as on the JVM.
+pub const MAX_STACK_TRACE_DEPTH: usize = 1024;
+
+/// A method's class (internal form), name and source file.
+struct Method {
+    class: &'static [u8],
+    name: &'static [u8],
+    file: Option<&'static [u8]>,
+    flags: u32,
+}
+
+/// One frame: its method, its line, and the frame it was inlined into.
+struct Frame {
+    method: u32,
+    line: Option<u32>,
+    caller: Option<u32>,
+}
+
+/// The frame table, decoded, with call sites resolved to absolute return addresses.
+struct Frames {
+    /// `(return address, innermost frame)`, sorted by return address.
+    sites: Vec<(usize, u32)>,
+    frames: Vec<Frame>,
+    methods: Vec<Method>,
+}
+
+thread_local! {
+    /// The table the program registered, decoded on first use.
+    static FRAMES: RefCell<Option<FrameTableState>> = const { RefCell::new(None) };
+}
+
+enum FrameTableState {
+    Registered(*const FrameTable),
+    Decoded(Frames),
+}
+
+/// Registers the compiler-emitted frame table. Decoding waits for the first collection, capture
+/// or read, so a program that does none of them does not pay for it.
+///
+/// # Safety
+/// `table` must point to a valid `FrameTable` whose stream and function array stay valid while
+/// compiled code runs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_init_frame_table(table: *const FrameTable) {
+    FRAMES.with(|f| *f.borrow_mut() = Some(FrameTableState::Registered(table)));
+}
+
+/// Decodes the stream described in `frame_format`.
+///
+/// Every list is reserved from the counts the stream gives before it is filled, and `None` means
+/// the allocator refused one: decoding can be the first thing an exception needs from it.
+fn decode(stream: &'static [u8], funcs: &[*const u8]) -> Option<Frames> {
+    let mut r = Reader::new(stream);
+    let mut strings: Vec<&'static [u8]> = Vec::new();
+    let count = r.number() as usize;
+    strings.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        let len = r.number() as usize;
+        strings.push(r.bytes(len));
+    }
+    let mut methods = Vec::new();
+    let count = r.number() as usize;
+    methods.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        methods.push(Method {
+            class: strings[r.number() as usize],
+            name: strings[r.number() as usize],
+            file: r.optional().map(|i| strings[i as usize]),
+            flags: r.number(),
+        });
+    }
+    let mut frames = Vec::new();
+    let count = r.number() as usize;
+    frames.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        frames.push(Frame {
+            method: r.number(),
+            line: r.optional(),
+            caller: r.optional(),
+        });
+    }
+    let func_count = r.number() as usize;
+    assert_eq!(
+        func_count,
+        funcs.len(),
+        "one address per function in the frame table"
+    );
+    let mut stream_sites = Vec::new();
+    let mut ranges: Vec<(usize, usize, usize)> = Vec::new();
+    ranges.try_reserve_exact(funcs.len()).ok()?;
+    for &func in funcs {
+        let start = stream_sites.len();
+        let count = r.number() as usize;
+        stream_sites.try_reserve(count).ok()?;
+        let mut offset = 0usize;
+        for _ in 0..count {
+            offset += r.number() as usize;
+            stream_sites.push((func as usize + offset, r.number()));
+        }
+        ranges.push((func as usize, start, stream_sites.len()));
+    }
+    assert!(r.is_at_end(), "the frame table stream has trailing bytes");
+    // Each function's sites are in address order already, so ordering the functions orders them
+    // all. The heapsort keeps the Rust stack constant, because the first decode can run inside
+    // the reserve scope of a runtime-created `StackOverflowError`.
+    heapsort_by_address(&mut ranges);
+    let mut sites = Vec::new();
+    sites.try_reserve_exact(stream_sites.len()).ok()?;
+    for &(_, start, end) in &ranges {
+        sites.extend_from_slice(&stream_sites[start..end]);
+    }
+    assert!(
+        sites.windows(2).all(|w| w[0].0 < w[1].0),
+        "the compiler emits each function's sites in address order, and functions do not overlap"
+    );
+    Some(Frames {
+        sites,
+        frames,
+        methods,
+    })
+}
+
+/// Sorts function records `(address, start, end)` by address, without recursion.
+fn heapsort_by_address(v: &mut [(usize, usize, usize)]) {
+    fn sift_down(v: &mut [(usize, usize, usize)], mut root: usize, end: usize) {
+        loop {
+            let mut child = 2 * root + 1;
+            if child >= end {
+                return;
+            }
+            if child + 1 < end && v[child + 1].0 > v[child].0 {
+                child += 1;
+            }
+            if v[root].0 >= v[child].0 {
+                return;
+            }
+            v.swap(root, child);
+            root = child;
+        }
+    }
+    for root in (0..v.len() / 2).rev() {
+        sift_down(v, root, v.len());
+    }
+    for end in (1..v.len()).rev() {
+        v.swap(0, end);
+        sift_down(v, 0, end);
+    }
+}
+
+/// # Safety
+/// `data` must be valid for `len` elements for the rest of the run, or `len` must be 0.
+unsafe fn raw_slice<T>(data: *const T, len: usize) -> &'static [T] {
+    if len == 0 {
+        return &[];
+    }
+    // SAFETY: Caller guarantees `data` is valid for `len` elements.
+    unsafe { slice::from_raw_parts(data, len) }
+}
+
+/// True once a compiled program has registered its frame table, which every one does at
+/// startup. The runtime's own unit tests create exceptions without one, with records smaller
+/// than a real `Throwable`, so stack trace work is skipped for them.
+pub(crate) fn frame_table_registered() -> bool {
+    FRAMES.with(|f| f.borrow().is_some())
+}
+
+pub(crate) fn reset_frame_table() {
+    FRAMES.with(|f| *f.borrow_mut() = None);
+}
+
+/// Decodes the registered frame table now unless it is decoded already. The first collection
+/// calls this: a program that collects is one that can exhaust the system allocator, and a
+/// decode that waited for the first exception could then fall inside the reserve scope of an
+/// `OutOfMemoryError`, with no memory for the table.
+pub(crate) fn decode_frame_table() {
+    if frame_table_registered() {
+        try_decode();
+    }
+}
+
+/// Decodes the registered table unless it is decoded already, and says whether it is decoded.
+/// When the allocator refuses the memory the table stays registered, and a later call tries
+/// again.
+fn try_decode() -> bool {
+    FRAMES.with(|state| {
+        let mut state = state.borrow_mut();
+        let state = state
+            .as_mut()
+            .expect("a compiled program registers its frame table at startup");
+        if let FrameTableState::Registered(table) = *state {
+            // SAFETY: `jrt_init_frame_table`'s caller guarantees the table and the data it
+            // points to are valid static data.
+            let (stream, funcs) = unsafe {
+                let t = &*table;
+                (
+                    raw_slice(t.stream, t.stream_len),
+                    raw_slice(t.funcs, t.funcs_len),
+                )
+            };
+            match decode(stream, funcs) {
+                Some(frames) => *state = FrameTableState::Decoded(frames),
+                None => return false,
+            }
+        }
+        true
+    })
+}
+
+/// Whether the registered frame table is decoded.
+#[cfg(test)]
+pub(crate) fn frames_decoded() -> bool {
+    FRAMES.with(|state| matches!(state.borrow().as_ref(), Some(FrameTableState::Decoded(_))))
+}
+
+/// Calls `f` with the decoded frames. Only a capture decodes, so every reader holds a
+/// non-empty backtrace or a frame handle, which a capture with decoded frames made.
+fn with_frames<R>(f: impl FnOnce(&Frames) -> R) -> R {
+    FRAMES.with(|state| match state.borrow().as_ref() {
+        Some(FrameTableState::Decoded(frames)) => f(frames),
+        _ => panic!("frames are read only after a capture decoded them"),
+    })
+}
+
+impl Frames {
+    fn chain_at(&self, ret_pc: usize) -> Option<u32> {
+        self.sites
+            .binary_search_by_key(&ret_pc, |&(pc, _)| pc)
+            .ok()
+            .map(|i| self.sites[i].1)
+    }
+
+    /// The frames of chain `id`, innermost first.
+    fn chain(&self, id: u32) -> impl Iterator<Item = u32> + '_ {
+        std::iter::successors(Some(id), |&n| self.frames[n as usize].caller)
+    }
+
+    fn method(&self, frame: u32) -> &Method {
+        &self.methods[self.frames[frame as usize].method as usize]
+    }
+
+    fn hidden(&self, frame: u32) -> bool {
+        self.method(frame).flags & METHOD_HIDDEN != 0
+    }
+
+    fn parts(&self, frame: u32) -> FrameParts {
+        let method = self.method(frame);
+        FrameParts {
+            class: method.class,
+            name: method.name,
+            file: method.file,
+            line: self.frames[frame as usize].line,
+            library: method.flags & METHOD_LIBRARY != 0,
+        }
+    }
+
+    /// Calls `visit` with each visible frame of a backtrace, at most `MAX_STACK_TRACE_DEPTH` of
+    /// them, and returns how many there were. It allocates nothing.
+    fn for_each_visible(&self, backtrace: &[u64], mut visit: impl FnMut(u32)) -> usize {
+        let Some((&first_skip, pcs)) = backtrace.split_first() else {
+            return 0;
+        };
+        let mut count = 0;
+        for (i, &pc) in pcs.iter().enumerate() {
+            let chain = self
+                .chain_at(pc as usize)
+                .expect("a backtrace holds only return addresses in the frame table");
+            let skip = if i == 0 { first_skip as usize } else { 0 };
+            for frame in self.chain(chain).skip(skip) {
+                if !self.hidden(frame) {
+                    visit(frame);
+                    count += 1;
+                    if count == MAX_STACK_TRACE_DEPTH {
+                        return count;
+                    }
+                }
+            }
+        }
+        count
+    }
+}
+
+/// The frames the JVM leaves off the top of a trace: first every `fillInStackTrace` frame,
+/// then every constructor frame, of the exception's class or a superclass of it. Hidden frames
+/// are passed over. The first other frame ends the run.
+struct LeadingFrames {
+    /// The exception's class; its superclasses are reached through `super_meta`.
+    exc_class: *const ClassMeta,
+    in_constructors: bool,
+}
+
+impl LeadingFrames {
+    fn new(exc_class: *const ClassMeta) -> Self {
+        Self {
+            exc_class,
+            in_constructors: false,
+        }
+    }
+
+    /// Whether `frame` is still part of the run. Once this returns false, the run is over.
+    fn hides(&mut self, frames: &Frames, frame: u32) -> bool {
+        let method = frames.method(frame);
+        if method.flags & METHOD_HIDDEN != 0 {
+            return true;
+        }
+        let own = self.is_own_class(method.class);
+        if !self.in_constructors {
+            if own && method.name == b"fillInStackTrace" {
+                return true;
+            }
+            self.in_constructors = true;
+        }
+        own && method.name == b"<init>"
+    }
+
+    /// True if `class` (internal form) is the exception's class or one of its superclasses.
+    fn is_own_class(&self, class: &[u8]) -> bool {
+        let mut meta = self.exc_class;
+        while !meta.is_null() {
+            // SAFETY: `meta` is the static record of the exception's class or a superclass.
+            unsafe {
+                if slice::from_raw_parts((*meta).name_ptr, (*meta).name_len) == class {
+                    return true;
+                }
+                meta = (*meta).super_meta;
+            }
+        }
+        false
+    }
+}
+
+/// The backtrace of the current stack for an exception of class `exc_class`: the number of
+/// frames the leading run hides in the first recorded call, then the return addresses of the
+/// calls from that one outwards, enough for `MAX_STACK_TRACE_DEPTH` visible frames. Calls whose
+/// frames the leading run hides entirely, runtime frames and frames of functions with no Java
+/// method are not recorded. Empty when no frame is visible.
+///
+/// The leading run is resolved here, so a backtrace means the same thing whichever throwable
+/// holds it.
+///
+/// The backtrace goes straight into a `long[]` from the GC heap, with no Rust heap allocation,
+/// because the Rust heap may be exhausted when an exception is thrown. The walk counts the
+/// entries and keeps the first [`INLINE_ENTRIES`] on the stack; a longer backtrace takes a second
+/// walk to fill the array. Null with `OutOfMemoryError` pending when the array cannot be
+/// allocated.
+fn capture(exc_class: *const ClassMeta) -> *mut JrtObjectHeader {
+    // A table the allocator has no memory to decode yet gives an empty backtrace.
+    let decoded = try_decode();
+    let mut inline = [0u64; INLINE_ENTRIES];
+    let mut len = 0usize;
+    walk_backtrace(decoded, exc_class, |entry| {
+        if let Some(slot) = inline.get_mut(len) {
+            *slot = entry;
+        }
+        len += 1;
+    });
+    // Outside `with_frames`: the allocation can collect, and a collection reads the frames.
+    let arr = alloc_long_array_zeroed(len);
+    if arr.is_null() {
+        return arr;
+    }
+    // SAFETY: `arr` is a fresh `long[]` of `len` elements, and the walk does not allocate.
+    let data = unsafe {
+        slice::from_raw_parts_mut((arr as *mut u8).add(ARRAY_PAYLOAD_OFFSET) as *mut u64, len)
+    };
+    if len <= INLINE_ENTRIES {
+        data.copy_from_slice(&inline[..len]);
+        return arr;
+    }
+    let mut written = 0usize;
+    walk_backtrace(decoded, exc_class, |entry| {
+        data[written] = entry;
+        written += 1;
+    });
+    assert_eq!(
+        written, len,
+        "the second stack walk records as many entries as the first"
+    );
+    arr
+}
+
+/// Backtrace entries [`capture`] keeps on the stack, so most throws walk the stack once. Two
+/// entries describe the first recorded call and one each call after it.
+const INLINE_ENTRIES: usize = 64;
+
+/// Calls `record` with each entry of the backtrace [`capture`] describes, in order. Records
+/// nothing when the frames are not `decoded`.
+fn walk_backtrace(decoded: bool, exc_class: *const ClassMeta, mut record: impl FnMut(u64)) {
+    if !decoded {
+        return;
+    }
+    with_frames(|frames| {
+        let mut leading = LeadingFrames::new(exc_class);
+        let mut recorded = false;
+        let mut visible = 0;
+        for_each_return_address(|pc| {
+            let Some(chain) = frames.chain_at(pc) else {
+                return true;
+            };
+            if !recorded {
+                let Some(first) = frames.chain(chain).position(|f| !leading.hides(frames, f))
+                else {
+                    return true;
+                };
+                record(first as u64);
+                record(pc as u64);
+                recorded = true;
+                visible = frames
+                    .chain(chain)
+                    .skip(first)
+                    .filter(|&f| !frames.hidden(f))
+                    .count();
+            } else {
+                record(pc as u64);
+                visible += frames.chain(chain).filter(|&f| !frames.hidden(f)).count();
+            }
+            visible < MAX_STACK_TRACE_DEPTH
+        });
+    });
+}
+
+/// `Throwable.fillInStackTrace()`: records the current stack in `exc` unless its constructor
+/// made the trace unwritable, and drops any trace `setStackTrace` stored.
+///
+/// Does nothing when no frame table is registered (see [`frame_table_registered`]). Outside a
+/// reserve scope the backtrace may fail to allocate; then `exc` keeps its old trace and
+/// `OutOfMemoryError` is pending.
+///
+/// # Safety
+/// `exc` must point to a valid `Throwable`.
+pub(crate) unsafe fn fill_in_stack_trace(exc: *mut JrtObjectHeader) {
+    if !frame_table_registered() {
+        return;
+    }
+    // SAFETY: Caller guarantees `exc` is a `Throwable` with every field at its offset.
+    unsafe {
+        if *((exc as *const u8).add(THROWABLE_STACK_TRACE_DISABLED_OFFSET) as *const i32) != 0 {
+            return;
+        }
+        let exc_class = (*exc).class_meta;
+        let backtrace = with_gc_roots([exc], |_| capture(exc_class));
+        if backtrace.is_null() {
+            return;
+        }
+        write_field::<*mut JrtObjectHeader>(exc, THROWABLE_BACKTRACE_OFFSET, backtrace);
+        write_field::<*mut JrtObjectHeader>(exc, THROWABLE_STACK_TRACE_OFFSET, ptr::null_mut());
+    }
+}
+
+/// A zeroed `long[]` of `len` elements, or null with `OutOfMemoryError` pending.
+fn alloc_long_array_zeroed(len: usize) -> *mut JrtObjectHeader {
+    let meta = runtime_class_meta(|m| m.long_array);
+    let len = i32::try_from(len).expect("a backtrace has fewer than 2^31 entries");
+    // SAFETY: `meta` is the program's `long[]` record, which the compiler always emits.
+    unsafe { jrt_alloc_array(meta, len) }
+}
+
+/// The elements of `arr`, read in place. The collector does not move the array, and it stays
+/// alive while the exception holding it is rooted.
+///
+/// # Safety
+/// `arr` must be null or a valid `long[]`, which outlives the slice.
+unsafe fn long_array_slice<'a>(arr: *const JrtObjectHeader) -> &'a [u64] {
+    if arr.is_null() {
+        return &[];
+    }
+    // SAFETY: Caller guarantees `arr` is a valid `long[]`.
+    unsafe {
+        let len = (*(arr as *const JrtArrayHeader)).length as usize;
+        let data = (arr as *const u8).add(ARRAY_PAYLOAD_OFFSET) as *const u64;
+        slice::from_raw_parts(data, len)
+    }
+}
+
+/// `Throwables.frames(Throwable)`: the visible frames of `exc`'s backtrace, as frame handles
+/// for `frameClass` and its siblings.
+///
+/// # Safety
+/// `exc` must point to a valid `Throwable`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_stack_trace_frames(exc: *mut JrtObjectHeader) -> *mut JrtObjectHeader {
+    let _entry = crate::throw_guard::enter_runtime_entry!(jrt_stack_trace_frames);
+    // SAFETY: Caller guarantees `exc` is a `Throwable` with `backtrace` at its offset, and the
+    // array stays reachable from it.
+    let backtrace = || unsafe {
+        long_array_slice(
+            *((exc as *const u8).add(THROWABLE_BACKTRACE_OFFSET) as *const *const JrtObjectHeader),
+        )
+    };
+    if backtrace().is_empty() {
+        return alloc_long_array_zeroed(0);
+    }
+    // Two passes over the backtrace, so the result is sized without a buffer on the Rust heap.
+    let count = with_frames(|f| f.for_each_visible(backtrace(), |_| {}));
+    let handles = with_gc_roots([exc], |_| alloc_long_array_zeroed(count));
+    if handles.is_null() {
+        return handles;
+    }
+    with_frames(|f| {
+        // SAFETY: `handles` is a fresh `long[]` of `count` elements.
+        let out = unsafe {
+            slice::from_raw_parts_mut(
+                (handles as *mut u8).add(ARRAY_PAYLOAD_OFFSET) as *mut u64,
+                count,
+            )
+        };
+        let mut at = 0;
+        f.for_each_visible(backtrace(), |frame| {
+            out[at] = u64::from(frame);
+            at += 1;
+        });
+    });
+    handles
+}
+
+/// `Throwables.shareTrace(Throwable, Throwable)`: gives `to` the trace of `from`, captured or
+/// assigned.
+///
+/// # Safety
+/// `from` and `to` must point to valid `Throwable`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_stack_trace_share(
+    from: *mut JrtObjectHeader,
+    to: *mut JrtObjectHeader,
+) {
+    // SAFETY: Caller guarantees both are `Throwable`s with every field at its offset. Both
+    // arrays are shared, which is safe because no code writes to either after it is stored.
+    unsafe {
+        for offset in [THROWABLE_BACKTRACE_OFFSET, THROWABLE_STACK_TRACE_OFFSET] {
+            let trace = *((from as *const u8).add(offset) as *const *mut JrtObjectHeader);
+            write_field(to, offset, trace);
+        }
+    }
+}
+
+fn frame_index(handle: i64) -> u32 {
+    u32::try_from(handle).expect("frame handles are frame indices")
+}
+
+/// A name from the frame table, which is UTF-8.
+fn table_text(bytes: &'static [u8]) -> &'static str {
+    std::str::from_utf8(bytes).expect("frame table names are UTF-8")
+}
+
+/// `Throwables.frameClass(long)`: the binary name of the frame's class.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_stack_trace_frame_class(frame: i64) -> *mut JrtObjectHeader {
+    let _entry = crate::throw_guard::enter_runtime_entry!(jrt_stack_trace_frame_class);
+    let class = with_frames(|f| f.method(frame_index(frame)).class);
+    alloc_string_joined(&[Piece::ClassName(table_text(class))])
+}
+
+/// `Throwables.frameMethod(long)`: the frame's method name.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_stack_trace_frame_method(frame: i64) -> *mut JrtObjectHeader {
+    let _entry = crate::throw_guard::enter_runtime_entry!(jrt_stack_trace_frame_method);
+    let name = with_frames(|f| f.method(frame_index(frame)).name);
+    alloc_string_joined(&[Piece::Text(table_text(name))])
+}
+
+/// `Throwables.frameFile(long)`: the frame's source file, or null.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_stack_trace_frame_file(frame: i64) -> *mut JrtObjectHeader {
+    let _entry = crate::throw_guard::enter_runtime_entry!(jrt_stack_trace_frame_file);
+    match with_frames(|f| f.method(frame_index(frame)).file) {
+        Some(file) => alloc_string_joined(&[Piece::Text(table_text(file))]),
+        None => ptr::null_mut(),
+    }
+}
+
+/// `Throwables.frameLine(long)`: the frame's source line, or -1.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_stack_trace_frame_line(frame: i64) -> i32 {
+    with_frames(|f| {
+        f.frames[frame_index(frame) as usize]
+            .line
+            .map_or(-1, |line| {
+                i32::try_from(line).expect("class file lines are 16-bit")
+            })
+    })
+}
+
+/// `Throwables.frameIsLibrary(long)`: whether the frame's class belongs to the standard library.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_stack_trace_frame_is_library(frame: i64) -> i32 {
+    with_frames(|f| i32::from(f.method(frame_index(frame)).flags & METHOD_LIBRARY != 0))
+}
+
+/// The first visible frame after the innermost run of `Logger` and `System.Logger` frames.
+/// Returns -1 when no logging call is active or no caller remains.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_log_source_frame() -> i64 {
+    if !try_decode() {
+        return -1;
+    }
+    with_frames(|frames| {
+        let mut found_logger = false;
+        let mut source = -1;
+        for_each_return_address(|pc| {
+            let Some(chain) = frames.chain_at(pc) else {
+                return true;
+            };
+            for frame in frames.chain(chain) {
+                if frames.hidden(frame) {
+                    continue;
+                }
+                let method = frames.method(frame);
+                let logger = method.class == b"java/util/logging/Logger";
+                if !found_logger {
+                    found_logger = logger;
+                } else if !logger && method.flags & METHOD_LOGGER == 0 {
+                    source = i64::from(frame);
+                    return false;
+                }
+            }
+            true
+        });
+        source
+    })
+}
+
+/// `Throwables.frameText(long)`: the frame as `StackTraceElement.toString` prints it.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_stack_trace_frame_text(frame: i64) -> *mut JrtObjectHeader {
+    let _entry = crate::throw_guard::enter_runtime_entry!(jrt_stack_trace_frame_text);
+    let parts = with_frames(|f| f.parts(frame_index(frame)));
+    let line = integer_text(i64::from(parts.line.unwrap_or(0)));
+    let (pieces, count) = parts.pieces(line.as_str());
+    alloc_string_joined(&pieces[..count])
+}
+
+/// What a frame's text is made of.
+struct FrameParts {
+    class: &'static [u8],
+    name: &'static [u8],
+    file: Option<&'static [u8]>,
+    line: Option<u32>,
+    library: bool,
+}
+
+impl FrameParts {
+    /// The pieces of the frame as `StackTraceElement.toString` prints it, and how many there
+    /// are. `line` is the line number's text. A library class is in `java.base`; a program
+    /// class's loader is the built-in application loader, which is not shown.
+    fn pieces<'a>(&self, line: &'a str) -> ([Piece<'a>; 9], usize) {
+        let mut pieces = [Piece::Text(""); 9];
+        let mut count = 0;
+        let mut push = |piece| {
+            pieces[count] = piece;
+            count += 1;
+        };
+        if self.library {
+            push(Piece::Text("java.base/"));
+        }
+        push(Piece::ClassName(table_text(self.class)));
+        push(Piece::Text("."));
+        push(Piece::Text(table_text(self.name)));
+        push(Piece::Text("("));
+        match self.file {
+            None => push(Piece::Text("Unknown Source")),
+            Some(file) => {
+                push(Piece::Text(table_text(file)));
+                if self.line.is_some() {
+                    push(Piece::Text(":"));
+                    push(Piece::Text(line));
+                }
+            }
+        }
+        push(Piece::Text(")"));
+        (pieces, count)
+    }
+}
+
+/// The frame a waiting stack is reported at, as a stack trace prints it: the program's
+/// innermost frame, or the innermost library frame on a stack with none of the program's.
+/// `walk` passes the stack's return addresses, innermost first, until its visitor returns
+/// false. `None` when the program has no decoded frame table or no frame is visible.
+pub(crate) fn waiting_frame(walk: impl FnOnce(&mut dyn FnMut(usize) -> bool)) -> Option<String> {
+    if !frame_table_registered() || !try_decode() {
+        return None;
+    }
+    with_frames(|frames| {
+        let (mut program, mut library) = (None, None);
+        walk(&mut |pc| {
+            let Some(chain) = frames.chain_at(pc) else {
+                return true;
+            };
+            for frame in frames.chain(chain).filter(|&f| !frames.hidden(f)) {
+                if frames.method(frame).flags & METHOD_LIBRARY == 0 {
+                    program = Some(frame);
+                    return false;
+                }
+                library.get_or_insert(frame);
+            }
+            true
+        });
+        let parts = frames.parts(program.or(library)?);
+        let line = integer_text(i64::from(parts.line.unwrap_or(0)));
+        let (pieces, count) = parts.pieces(line.as_str());
+        let mut text = String::new();
+        for piece in &pieces[..count] {
+            match *piece {
+                Piece::Text(part) => text.push_str(part),
+                Piece::ClassName(class) => text.push_str(&class.replace('/', ".")),
+                Piece::Units(_) => unreachable!("a frame's text holds no string units"),
+            }
+        }
+        Some(text)
+    })
+}
+
+/// Aborts when the innermost Java frame of the compiled code that called the runtime is a
+/// library method's. A signal stops a task only at a poll in program code, so the hooks never
+/// see a library object halfway through a change. Unit tests run without a frame table.
+pub(crate) fn assert_polled_in_program_code() {
+    if !frame_table_registered() || !try_decode() {
+        return;
+    }
+    with_frames(|frames| {
+        let mut innermost = None;
+        for_each_return_address(|pc| {
+            innermost = frames.chain_at(pc);
+            innermost.is_none()
+        });
+        let frame = innermost.expect("a compiled poll calls with a frame");
+        let method = frames.method(frame);
+        assert!(
+            method.flags & METHOD_LIBRARY == 0,
+            "a signal stops a task in library code, in {}.{}",
+            String::from_utf8_lossy(method.class),
+            String::from_utf8_lossy(method.name)
+        );
+    });
+}
+
+/// `Throwables.sameFrame(long, long)`: whether two frames would make equal
+/// `StackTraceElement`s: the same class, method, file, line and library flag.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_stack_trace_same_frame(a: i64, b: i64) -> i32 {
+    with_frames(|f| {
+        let (a, b) = (frame_index(a), frame_index(b));
+        let (ma, mb) = (f.method(a), f.method(b));
+        i32::from(
+            f.frames[a as usize].line == f.frames[b as usize].line
+                && ma.class == mb.class
+                && ma.name == mb.name
+                && ma.file == mb.file
+                && ma.flags & METHOD_LIBRARY == mb.flags & METHOD_LIBRARY,
+        )
+    })
+}
+
+/// `Throwable.fillInStackTrace()`.
+///
+/// # Safety
+/// `this` must point to a valid `Throwable`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_throwable_fill_in_stack_trace(
+    this: *mut JrtObjectHeader,
+) -> *mut JrtObjectHeader {
+    let _entry = crate::throw_guard::enter_runtime_entry!(jrt_throwable_fill_in_stack_trace);
+    // SAFETY: Caller guarantees `this` is a valid `Throwable`.
+    unsafe { fill_in_stack_trace(this) };
+    this
+}
+
+/// `Throwables.assignedTrace(Throwable)`: the `StackTraceElement[]` `setStackTrace` stored, or
+/// null.
+///
+/// # Safety
+/// `exc` must point to a valid `Throwable`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_stack_trace_assigned(
+    exc: *mut JrtObjectHeader,
+) -> *mut JrtObjectHeader {
+    // SAFETY: Caller guarantees `exc` is a `Throwable` with `stackTrace` at its offset.
+    unsafe {
+        *((exc as *const u8).add(THROWABLE_STACK_TRACE_OFFSET) as *const *mut JrtObjectHeader)
+    }
+}
+
+/// `Throwables.assignTrace(Throwable, StackTraceElement[])`.
+///
+/// # Safety
+/// `exc` must point to a valid `Throwable`, and `trace` must be null or a `StackTraceElement[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_stack_trace_assign(
+    exc: *mut JrtObjectHeader,
+    trace: *mut JrtObjectHeader,
+) {
+    // SAFETY: Caller guarantees `exc` is a `Throwable` with `stackTrace` at its offset.
+    unsafe {
+        write_field::<*mut JrtObjectHeader>(exc, THROWABLE_STACK_TRACE_OFFSET, trace);
+    }
+}
+
+/// `Throwables.writable(Throwable)`: false when the constructor made the trace unwritable.
+///
+/// # Safety
+/// `exc` must point to a valid `Throwable`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_stack_trace_writable(exc: *mut JrtObjectHeader) -> i32 {
+    // SAFETY: Caller guarantees `exc` is a `Throwable` with the flag at its offset.
+    unsafe {
+        i32::from(
+            *((exc as *const u8).add(THROWABLE_STACK_TRACE_DISABLED_OFFSET) as *const i32) == 0,
+        )
+    }
+}
+
+/// Installs a decoded table of two frames for tests: `pkg.Cls.run(Cls.java:7)`, called from
+/// the library method `java.util.Lib.call`, which has no file. Its one call site is the
+/// return address 0x1000.
+#[cfg(test)]
+pub(crate) fn install_test_frames() {
+    let frames = Frames {
+        sites: vec![(0x1000, 0)],
+        frames: vec![
+            Frame {
+                method: 0,
+                line: Some(7),
+                caller: Some(1),
+            },
+            Frame {
+                method: 1,
+                line: None,
+                caller: None,
+            },
+        ],
+        methods: vec![
+            Method {
+                class: b"pkg/Cls",
+                name: b"run",
+                file: Some(b"Cls.java"),
+                flags: 0,
+            },
+            Method {
+                class: b"java/util/Lib",
+                name: b"call",
+                file: None,
+                flags: METHOD_LIBRARY,
+            },
+        ],
+    };
+    FRAMES.with(|state| *state.borrow_mut() = Some(FrameTableState::Decoded(frames)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame_format::{write, write_optional};
+
+    #[test]
+    fn heapsort_orders_function_records() {
+        let mut v: Vec<(usize, usize, usize)> = [9, 3, 7, 1, 8, 2, 2, 0, 5]
+            .iter()
+            .map(|&a| (a, a, a))
+            .collect();
+        heapsort_by_address(&mut v);
+        assert!(v.windows(2).all(|w| w[0].0 <= w[1].0));
+        assert_eq!(v.len(), 9);
+    }
+
+    #[test]
+    fn decode_resolves_sites_and_chains() {
+        let mut s = Vec::new();
+        write(&mut s, 3);
+        for text in ["A", "run", "A.java"] {
+            write(&mut s, text.len() as u32);
+            s.extend_from_slice(text.as_bytes());
+        }
+        write(&mut s, 1);
+        write(&mut s, 0);
+        write(&mut s, 1);
+        write_optional(&mut s, Some(2));
+        write(&mut s, METHOD_LIBRARY);
+        write(&mut s, 2);
+        write(&mut s, 0);
+        write_optional(&mut s, Some(7));
+        write_optional(&mut s, None);
+        write(&mut s, 0);
+        write_optional(&mut s, None);
+        write_optional(&mut s, Some(0));
+        write(&mut s, 2);
+        write(&mut s, 2);
+        write(&mut s, 4);
+        write(&mut s, 0);
+        write(&mut s, 200);
+        write(&mut s, 1);
+        write(&mut s, 0);
+        static STREAM: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let stream: &'static [u8] = STREAM.get_or_init(|| s);
+        let funcs = [
+            ptr::without_provenance(0x2000),
+            ptr::without_provenance(0x1000),
+        ];
+
+        let frames = decode(stream, &funcs).expect("a test allocation succeeds");
+
+        assert_eq!(frames.sites, vec![(0x2004, 0), (0x20cc, 1)]);
+        assert_eq!(frames.chain(1).collect::<Vec<_>>(), vec![1, 0]);
+        let m = frames.method(1);
+        assert_eq!(
+            (m.class, m.name, m.file),
+            (&b"A"[..], &b"run"[..], Some(&b"A.java"[..]))
+        );
+        assert_eq!(frames.frames[0].line, Some(7));
+        assert_eq!(frames.frames[1].line, None);
+    }
+}

@@ -1,0 +1,406 @@
+package java.io;
+
+import java.nio.CharBuffer;
+import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.IllegalCharsetNameException;
+import java.nio.charset.UnsupportedCharsetException;
+import java.util.Formatter;
+import java.util.Locale;
+import java.util.Objects;
+
+/**
+ * A byte stream that prints text. Each print call encodes its text and writes the bytes with
+ * {@link #write(byte[], int, int)} before it returns. With automatic flushing, that write flushes,
+ * and so does any print whose text contains a newline.
+ *
+ * <p>Every method but {@link #charset} locks this stream for its whole output, so a line and its
+ * end are one step to another thread. An object's {@code toString} runs before the lock, as the
+ * JVM's lock map shows.
+ */
+public class PrintStream extends FilterOutputStream implements Appendable, Closeable {
+    private final boolean autoFlush;
+    private final Charset charset;
+    private final TextEncoder text;
+    private boolean failed;
+    private boolean inClose;
+
+    public PrintStream(OutputStream out) {
+        this(out, false);
+    }
+
+    public PrintStream(OutputStream out, boolean autoFlush) {
+        this(out, autoFlush, out instanceof PrintStream ps ? ps.charset() : Charset.defaultCharset());
+    }
+
+    public PrintStream(OutputStream out, boolean autoFlush, String encoding)
+            throws UnsupportedEncodingException {
+        this(out, autoFlush, charsetFor(encoding));
+    }
+
+    public PrintStream(OutputStream out, boolean autoFlush, Charset charset) {
+        super(Objects.requireNonNull(out, "Null output stream"));
+        this.autoFlush = autoFlush;
+        this.charset = Objects.requireNonNull(charset, "charset");
+        this.text = new TextEncoder(charset.newEncoder()
+                .onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE));
+    }
+
+    public PrintStream(String fileName) throws FileNotFoundException {
+        this(new FileOutputStream(fileName), false);
+    }
+
+    public PrintStream(String fileName, String csn)
+            throws FileNotFoundException, UnsupportedEncodingException {
+        Charset charset = charsetFor(csn);
+        this(new FileOutputStream(fileName), false, charset);
+    }
+
+    public PrintStream(String fileName, Charset charset) throws IOException {
+        Objects.requireNonNull(charset, "charset");
+        this(new FileOutputStream(fileName), false, charset);
+    }
+
+    public PrintStream(File file) throws FileNotFoundException {
+        this(new FileOutputStream(file), false);
+    }
+
+    public PrintStream(File file, String csn)
+            throws FileNotFoundException, UnsupportedEncodingException {
+        Charset charset = charsetFor(csn);
+        this(new FileOutputStream(file), false, charset);
+    }
+
+    public PrintStream(File file, Charset charset) throws IOException {
+        Objects.requireNonNull(charset, "charset");
+        this(new FileOutputStream(file), false, charset);
+    }
+
+    static Charset charsetFor(String name) throws UnsupportedEncodingException {
+        Objects.requireNonNull(name, "charsetName");
+        try {
+            return Charset.forName(name);
+        } catch (IllegalCharsetNameException | UnsupportedCharsetException e) {
+            throw new UnsupportedEncodingException(name);
+        }
+    }
+
+    private void ensureOpen() throws IOException {
+        if (out == null) {
+            throw new IOException("Stream closed");
+        }
+    }
+
+    @Override
+    public void flush() {
+        synchronized (this) {
+            try {
+                ensureOpen();
+                out.flush();
+            } catch (IOException e) {
+                failed = true;
+            }
+        }
+    }
+
+    @Override
+    public void close() {
+        synchronized (this) {
+            if (inClose) {
+                return;
+            }
+            inClose = true;
+            try {
+                text.finish(this);
+                flush();
+                // Subclasses see a nested close() call here, as on the JVM.
+                close();
+                out.close();
+            } catch (IOException e) {
+                failed = true;
+            }
+            out = null;
+        }
+    }
+
+    public boolean checkError() {
+        if (out != null) {
+            flush();
+        }
+        return failed;
+    }
+
+    protected void setError() {
+        failed = true;
+    }
+
+    protected void clearError() {
+        failed = false;
+    }
+
+    @Override
+    public void write(int b) {
+        synchronized (this) {
+            try {
+                ensureOpen();
+                out.write(b);
+                if (b == '\n' && autoFlush) {
+                    out.flush();
+                }
+            } catch (IOException e) {
+                failed = true;
+            }
+        }
+    }
+
+    @Override
+    public void write(byte[] buf, int off, int len) {
+        synchronized (this) {
+            try {
+                ensureOpen();
+                out.write(buf, off, len);
+                if (autoFlush) {
+                    out.flush();
+                }
+            } catch (IOException e) {
+                failed = true;
+            }
+        }
+    }
+
+    @Override
+    public void write(byte[] buf) throws IOException {
+        write(buf, 0, buf.length);
+    }
+
+    public void writeBytes(byte[] buf) {
+        write(buf, 0, buf.length);
+    }
+
+    private void writeText(CharBuffer chars, boolean endLine) {
+        synchronized (this) {
+            try {
+                ensureOpen();
+                boolean flush = autoFlush && (endLine || indexOfNewLine(chars));
+                text.encode(chars, this);
+                if (endLine) {
+                    text.encode(CharBuffer.wrap("\n"), this);
+                }
+                text.drain(this);
+                if (flush) {
+                    out.flush();
+                }
+            } catch (IOException e) {
+                failed = true;
+            }
+        }
+    }
+
+    private static boolean indexOfNewLine(CharBuffer chars) {
+        for (int i = chars.position(); i < chars.limit(); ++i) {
+            if (chars.get(i) == '\n') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void writeText(String s) {
+        writeText(CharBuffer.wrap(s), false);
+    }
+
+    private void endLine() {
+        writeText(CharBuffer.wrap("\n"), false);
+    }
+
+    /** Whether println may print its value and the newline in one write, as no subclass can tell. */
+    private boolean exact() {
+        return getClass() == PrintStream.class;
+    }
+
+    public void print(boolean b) {
+        writeText(String.valueOf(b));
+    }
+
+    public void print(char c) {
+        writeText(String.valueOf(c));
+    }
+
+    public void print(int i) {
+        writeText(String.valueOf(i));
+    }
+
+    public void print(long l) {
+        writeText(String.valueOf(l));
+    }
+
+    public void print(float f) {
+        writeText(String.valueOf(f));
+    }
+
+    public void print(double d) {
+        writeText(String.valueOf(d));
+    }
+
+    public void print(char[] s) {
+        writeText(CharBuffer.wrap(s), false);
+    }
+
+    public void print(String s) {
+        writeText(String.valueOf(s));
+    }
+
+    public void print(Object obj) {
+        writeText(String.valueOf(obj));
+    }
+
+    public void println() {
+        endLine();
+    }
+
+    public void println(boolean x) {
+        synchronized (this) {
+            if (exact()) {
+                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+            } else {
+                print(x);
+                endLine();
+            }
+        }
+    }
+
+    public void println(char x) {
+        synchronized (this) {
+            if (exact()) {
+                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+            } else {
+                print(x);
+                endLine();
+            }
+        }
+    }
+
+    public void println(int x) {
+        synchronized (this) {
+            if (exact()) {
+                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+            } else {
+                print(x);
+                endLine();
+            }
+        }
+    }
+
+    public void println(long x) {
+        synchronized (this) {
+            if (exact()) {
+                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+            } else {
+                print(x);
+                endLine();
+            }
+        }
+    }
+
+    public void println(float x) {
+        synchronized (this) {
+            if (exact()) {
+                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+            } else {
+                print(x);
+                endLine();
+            }
+        }
+    }
+
+    public void println(double x) {
+        synchronized (this) {
+            if (exact()) {
+                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+            } else {
+                print(x);
+                endLine();
+            }
+        }
+    }
+
+    public void println(char[] x) {
+        synchronized (this) {
+            if (exact()) {
+                writeText(CharBuffer.wrap(x), true);
+            } else {
+                print(x);
+                endLine();
+            }
+        }
+    }
+
+    public void println(String x) {
+        synchronized (this) {
+            if (exact()) {
+                writeText(CharBuffer.wrap(String.valueOf(x)), true);
+            } else {
+                print(x);
+                endLine();
+            }
+        }
+    }
+
+    public void println(Object x) {
+        String s = String.valueOf(x);
+        synchronized (this) {
+            if (exact()) {
+                // A toString() that returns null prints as "null", as print(String) does.
+                writeText(CharBuffer.wrap(String.valueOf(s)), true);
+            } else {
+                print(s);
+                endLine();
+            }
+        }
+    }
+
+    @Override
+    public PrintStream append(CharSequence csq) {
+        print(String.valueOf(csq));
+        return this;
+    }
+
+    @Override
+    public PrintStream append(CharSequence csq, int start, int end) {
+        if (csq == null) {
+            csq = "null";
+        }
+        return append(csq.subSequence(start, end));
+    }
+
+    @Override
+    public PrintStream append(char c) {
+        print(c);
+        return this;
+    }
+
+    public PrintStream printf(String format, Object... args) {
+        return format(format, args);
+    }
+
+    public PrintStream printf(Locale l, String format, Object... args) {
+        return format(l, format, args);
+    }
+
+    public PrintStream format(String format, Object... args) {
+        return format(Locale.getDefault(Locale.Category.FORMAT), format, args);
+    }
+
+    /** Formats into this stream through a Formatter that appends here. */
+    public PrintStream format(Locale l, String format, Object... args) {
+        synchronized (this) {
+            new Formatter((Appendable) this, l).format(l, format, args);
+            return this;
+        }
+    }
+
+    public Charset charset() {
+        return charset;
+    }
+}

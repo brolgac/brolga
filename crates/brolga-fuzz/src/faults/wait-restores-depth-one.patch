@@ -1,0 +1,13 @@
+diff --git a/crates/brolga-rt/src/sched/monitor.rs b/crates/brolga-rt/src/sched/monitor.rs
+index 2dbb1a5..5317c5f 100644
+--- a/crates/brolga-rt/src/sched/monitor.rs
++++ b/crates/brolga-rt/src/sched/monitor.rs
+@@ -467,7 +467,7 @@ impl<C: Clock> Scheduler<C> {
+         let rec = &mut self.monitors[monitor];
+         assert!(rec.owner.is_none() && !rec.grant, "a monitor has one owner");
+         rec.owner = Some(owner);
+-        rec.count = saved;
++        rec.count = saved.min(1);
+         rec.grant = true;
+         let task = &mut self.tasks[id];
+         assert_eq!(

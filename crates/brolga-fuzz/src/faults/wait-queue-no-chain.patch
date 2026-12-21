@@ -1,0 +1,12 @@
+diff --git a/jstdlib/brolga/internal/WaitQueue.java b/jstdlib/brolga/internal/WaitQueue.java
+index bcf46ce..3318a2b 100644
+--- a/jstdlib/brolga/internal/WaitQueue.java
++++ b/jstdlib/brolga/internal/WaitQueue.java
+@@ -111,7 +111,6 @@ public final class WaitQueue {
+                 if (head == node && take(node, attempt)) {
+                     remove(node);
+                     if (node.shared && head != null && head.shared) {
+-                        wakeFirst();
+                     }
+                     return true;
+                 }

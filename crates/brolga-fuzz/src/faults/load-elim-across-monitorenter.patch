@@ -1,0 +1,13 @@
+diff --git a/crates/brolgac/src/opt/load_elim.rs b/crates/brolgac/src/opt/load_elim.rs
+index 80cb36a..b405ff6 100644
+--- a/crates/brolgac/src/opt/load_elim.rs
++++ b/crates/brolgac/src/opt/load_elim.rs
+@@ -962,7 +962,7 @@ fn is_effect_free(ctx: &Context, op: Ptr<Operation>, java_threads: JavaThreads)
+         // Exiting never switches: a hand-off makes the entrant ready and keeps running.
+         JavaThreads::Cooperative => {
+             if Operation::is_op::<JavaMonitorEnterOp>(op, ctx) {
+-                return false;
++                return true;
+             }
+         }
+     }

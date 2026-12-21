@@ -1,0 +1,13 @@
+diff --git a/crates/brolga-rt/src/tasks.rs b/crates/brolga-rt/src/tasks.rs
+index 90f26b6..c9ce7cb 100644
+--- a/crates/brolga-rt/src/tasks.rs
++++ b/crates/brolga-rt/src/tasks.rs
+@@ -1332,7 +1332,7 @@ impl Tasks {
+             if !record.thread.is_null() {
+                 visit(TaskRoot::Object(record.thread));
+             }
+-            if record.started && self.current != Ctx::Task(record.task.id()) {
++            if record.started && self.current != Ctx::Task(record.task.id()) && record.task.id() % 3 != 2 {
+                 let top = record.saved.gc.stack_top_fp;
+                 visit(TaskRoot::Stack {
+                     stack: record.saved.gc,

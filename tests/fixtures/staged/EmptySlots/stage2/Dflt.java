@@ -1,0 +1,3 @@
+interface Dflt {
+    int m();
+}

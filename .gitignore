@@ -1,0 +1,14 @@
+/target
+/reports
+**/*.class
+**/*.o
+**/*.tmp
+.DS_Store
+.idea/
+AGENTS.local*
+CLAUDE.local.md
+.claude/previews/
+.claude/settings.local.json
+__pycache__/
+.main-verify
+.main-verify-logs/

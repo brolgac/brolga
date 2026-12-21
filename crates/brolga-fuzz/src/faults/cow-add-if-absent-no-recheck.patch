@@ -1,0 +1,14 @@
+diff --git a/classlib/src/java/util/concurrent/CopyOnWriteArrayList.java b/classlib/src/java/util/concurrent/CopyOnWriteArrayList.java
+index 0a85972..a6d4fca 100644
+--- a/classlib/src/java/util/concurrent/CopyOnWriteArrayList.java
++++ b/classlib/src/java/util/concurrent/CopyOnWriteArrayList.java
+@@ -249,9 +249,6 @@ public class CopyOnWriteArrayList<E> implements List<E>, RandomAccess, Cloneable
+         }
+         synchronized (whole) {
+             Object[] now = array;
+-            if (!sameElements(a, now) && indexOf(e, now, 0, now.length) >= 0) {
+-                return false;
+-            }
+             Object[] next = Arrays.copyOf(now, now.length + 1);
+             next[now.length] = e;
+             array = next;

@@ -1,0 +1,424 @@
+# Which JDK references `just demand-coverage` counts as outside 0.1.
+#
+# Rules are tried in order and the first match wins; a reference no rule matches is in 0.1 scope.
+# A rule selects owners with `modules`, `packages` (with their subpackages) or `classes` (with
+# their nested classes). `members` narrows it to those method or field names, on any owner when
+# the rule selects none. A `signatures` rule stands alone and selects every member whose parameter
+# or result types name a class in those packages. `record` says where the call was made.
+
+# ---- not planned ------------------------------------------------------------------------------
+
+[[rule]]
+bucket = "not_planned"
+reason = "AWT, Swing and java.desktop"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+modules = ["java.desktop"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "JMX and java.lang.management"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+modules = ["java.management"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "java.rmi"
+record = "PROGRESS.md, Not Planned table (decision 0166)"
+modules = ["java.rmi"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "Observable and Observer"
+record = "PROGRESS.md, Not Planned table (decision 0166)"
+classes = ["java.util.Observable", "java.util.Observer"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "agents and instrumentation"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+modules = ["java.instrument"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "Java serialization"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+classes = [
+    "java.io.Externalizable", "java.io.ObjectInput", "java.io.ObjectInputFilter",
+    "java.io.ObjectInputStream", "java.io.ObjectInputValidation", "java.io.ObjectOutput",
+    "java.io.ObjectOutputStream", "java.io.ObjectStreamClass", "java.io.ObjectStreamField",
+    "java.lang.invoke.SerializedLambda",
+]
+
+[[rule]]
+bucket = "not_planned"
+reason = "SecurityManager"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+classes = ["java.lang.SecurityManager"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "SecurityManager"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+members = ["getSecurityManager", "setSecurityManager"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "loading classes at run time"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+classes = ["java.net.URLClassLoader", "java.security.SecureClassLoader"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "loading classes at run time"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+members = ["defineClass", "defineHiddenClass", "defineHiddenClassWithClassData"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "Hijrah calendar"
+record = "PROGRESS.md, Not Planned table (decision 0163)"
+classes = [
+    "java.time.chrono.HijrahChronology", "java.time.chrono.HijrahDate", "java.time.chrono.HijrahEra",
+]
+
+[[rule]]
+bucket = "not_planned"
+reason = "finalization"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+members = ["finalize", "runFinalization"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "Thread.stop, suspend, resume"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+classes = ["java.lang.Thread"]
+members = ["stop", "suspend", "resume"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "loading classes at run time"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+classes = ["java.lang.ClassLoader"]
+members = ["loadClass", "getParent"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "SecurityManager"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+classes = [
+    "java.security.BasicPermission", "java.security.CodeSource",
+    "java.security.ProtectionDomain", "java.lang.RuntimePermission",
+]
+
+[[rule]]
+bucket = "not_planned"
+reason = "SecurityManager"
+record = "PROGRESS.md, Not Planned table (decision 0003)"
+classes = ["java.lang.Class", "java.security.AccessController"]
+members = ["getProtectionDomain", "checkPermission"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "JNI"
+record = "PROGRESS.md, Not Planned table (decision 0092)"
+classes = ["java.lang.System"]
+members = ["load", "loadLibrary", "mapLibraryName"]
+
+# ---- javax ------------------------------------------------------------------------------------
+
+[[rule]]
+bucket = "javax"
+reason = "javax"
+record = "the headline figures count java.* only"
+packages = ["javax"]
+
+# ---- deferred past 0.1 ------------------------------------------------------------------------
+
+# The parts of `java.lang.reflect` that decision 0154 keeps planned or leaves unsettled: arrays,
+# modifiers, dynamic proxies and generic types. This rule comes before the one that declines the
+# rest of the package.
+[[rule]]
+bucket = "deferred"
+reason = "reflection that decision 0154 does not decline"
+record = "decision 0154"
+classes = [
+    "java.lang.reflect.Array", "java.lang.reflect.Modifier",
+    "java.lang.reflect.Proxy", "java.lang.reflect.InvocationHandler",
+    "java.lang.reflect.UndeclaredThrowableException",
+    "java.lang.reflect.Type", "java.lang.reflect.ParameterizedType",
+    "java.lang.reflect.TypeVariable", "java.lang.reflect.WildcardType",
+    "java.lang.reflect.GenericArrayType", "java.lang.reflect.GenericDeclaration",
+    "java.lang.reflect.GenericSignatureFormatError",
+    "java.lang.reflect.MalformedParameterizedTypeException",
+]
+
+[[rule]]
+bucket = "not_planned"
+reason = "reflective access to members"
+record = "PROGRESS.md, Not Planned table (decision 0154)"
+packages = ["java.lang.reflect"]
+
+[[rule]]
+bucket = "deferred"
+reason = "java.lang.invoke"
+record = "decision 0060"
+packages = ["java.lang.invoke"]
+
+[[rule]]
+bucket = "deferred"
+reason = "networking"
+record = "decision 0060"
+packages = ["java.net", "java.nio.channels"]
+
+[[rule]]
+bucket = "deferred"
+reason = "foreign functions and memory"
+record = "decision 0060"
+packages = ["java.lang.foreign"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "reflective access to members"
+record = "PROGRESS.md, Not Planned table (decision 0154)"
+classes = ["java.lang.Class"]
+members = [
+    "newInstance",
+    "getMethod", "getMethods", "getDeclaredMethod", "getDeclaredMethods",
+    "getField", "getFields", "getDeclaredField", "getDeclaredFields",
+    "getConstructor", "getConstructors", "getDeclaredConstructor", "getDeclaredConstructors",
+    "getAnnotation", "getAnnotations", "getAnnotationsByType", "getDeclaredAnnotation",
+    "getDeclaredAnnotations", "getDeclaredAnnotationsByType", "isAnnotationPresent",
+    "getRecordComponents", "getEnclosingMethod", "getEnclosingConstructor",
+]
+
+[[rule]]
+bucket = "deferred"
+reason = "reflection that decision 0154 does not decline"
+record = "decision 0154"
+classes = ["java.lang.Class"]
+members = [
+    "forName", "getGenericSuperclass", "getGenericInterfaces", "getTypeParameters",
+    "getClasses", "getDeclaredClasses", "getPermittedSubclasses", "getNestHost", "getNestMembers",
+]
+
+# ---- deferred past 0.1 by decision 0153 ---------------------------------------------------------
+
+[[rule]]
+bucket = "deferred"
+reason = "a signature names a deferred type"
+record = "decision 0153"
+signatures = [
+    "java.net", "java.nio.channels", "java.lang.reflect", "java.lang.invoke", "java.lang.foreign",
+]
+
+[[rule]]
+bucket = "deferred"
+reason = "resources as URLs (#416)"
+record = "decision 0153"
+classes = ["java.lang.ClassLoader"]
+members = ["getResources", "getSystemResources"]
+
+[[rule]]
+bucket = "deferred"
+reason = "reflection"
+record = "decision 0153"
+classes = ["java.lang.Class"]
+members = [
+    "asSubclass", "getDeclaringClass", "getEnclosingClass", "getInterfaces", "getTypeName",
+    "isAnnotation", "isAnonymousClass", "isEnum", "isLocalClass", "isMemberClass", "isRecord",
+    "isSynthetic", "getPackage", "getPackageName",
+]
+
+[[rule]]
+bucket = "not_planned"
+reason = "reflective access to members"
+record = "PROGRESS.md, Not Planned table (decision 0154)"
+classes = ["java.lang.annotation.Annotation"]
+
+[[rule]]
+bucket = "deferred"
+reason = "reflection"
+record = "decision 0153"
+classes = [
+    "java.lang.Package", "java.lang.ClassValue",
+    "java.util.concurrent.atomic.AtomicIntegerFieldUpdater",
+    "java.util.concurrent.atomic.AtomicLongFieldUpdater",
+    "java.util.concurrent.atomic.AtomicReferenceFieldUpdater",
+]
+
+[[rule]]
+bucket = "deferred"
+reason = "modules"
+record = "decision 0153"
+classes = ["java.lang.Module", "java.lang.ModuleLayer"]
+packages = ["java.lang.module"]
+
+[[rule]]
+bucket = "deferred"
+reason = "modules"
+record = "decision 0153"
+classes = ["java.lang.Class"]
+members = ["getModule"]
+
+[[rule]]
+bucket = "deferred"
+reason = "direct buffers"
+record = "decision 0153"
+classes = ["java.nio.ByteBuffer"]
+members = ["allocateDirect"]
+
+[[rule]]
+bucket = "deferred"
+reason = "java.sql (#112)"
+record = "decision 0153"
+packages = ["java.sql"]
+
+[[rule]]
+bucket = "deferred"
+reason = "java.util.zip (#398) and java.util.jar (#423)"
+record = "decision 0153"
+packages = ["java.util.zip", "java.util.jar"]
+
+[[rule]]
+bucket = "deferred"
+reason = "weak, soft and phantom references (#127)"
+record = "decision 0153"
+classes = [
+    "java.lang.ref.Reference", "java.lang.ref.ReferenceQueue", "java.lang.ref.WeakReference",
+    "java.lang.ref.SoftReference", "java.lang.ref.PhantomReference", "java.util.WeakHashMap",
+]
+
+[[rule]]
+bucket = "deferred"
+reason = "scheduled executors (#339)"
+record = "decision 0153"
+classes = [
+    "java.util.concurrent.ScheduledExecutorService", "java.util.concurrent.ScheduledFuture",
+    "java.util.concurrent.ScheduledThreadPoolExecutor",
+]
+
+[[rule]]
+bucket = "deferred"
+reason = "scheduled executors (#339)"
+record = "decision 0153"
+classes = ["java.util.concurrent.Executors", "java.util.concurrent.CompletableFuture"]
+members = [
+    "newScheduledThreadPool", "newSingleThreadScheduledExecutor",
+    "unconfigurableScheduledExecutorService", "delayedExecutor",
+]
+
+[[rule]]
+bucket = "deferred"
+reason = "fork/join (#342)"
+record = "decision 0153"
+classes = [
+    "java.util.concurrent.ForkJoinPool", "java.util.concurrent.ForkJoinTask",
+    "java.util.concurrent.ForkJoinWorkerThread", "java.util.concurrent.RecursiveAction",
+    "java.util.concurrent.RecursiveTask", "java.util.concurrent.CountedCompleter",
+]
+
+[[rule]]
+bucket = "deferred"
+reason = "concurrent classes with an issue (#350 to #353)"
+record = "decision 0153"
+classes = [
+    "java.util.concurrent.Phaser", "java.util.concurrent.CyclicBarrier",
+    "java.util.concurrent.Exchanger", "java.util.concurrent.DelayQueue",
+    "java.util.concurrent.LinkedTransferQueue", "java.util.concurrent.PriorityBlockingQueue",
+    "java.util.concurrent.locks.StampedLock", "java.util.concurrent.atomic.DoubleAdder",
+    "java.util.concurrent.atomic.DoubleAccumulator", "java.util.concurrent.atomic.LongAccumulator",
+    "java.util.SplittableRandom",
+]
+
+[[rule]]
+bucket = "deferred"
+reason = "small concurrent classes (#431)"
+record = "decision 0153"
+classes = [
+    "java.util.concurrent.ExecutorCompletionService",
+    "java.util.concurrent.atomic.AtomicMarkableReference",
+    "java.util.concurrent.atomic.AtomicStampedReference",
+    "java.util.concurrent.locks.AbstractOwnableSynchronizer",
+]
+
+[[rule]]
+bucket = "deferred"
+reason = "small concurrent classes (#431)"
+record = "decision 0153"
+classes = ["java.util.concurrent.Executors"]
+members = ["unconfigurableExecutorService"]
+
+[[rule]]
+bucket = "deferred"
+reason = "logging configuration (#180)"
+record = "decision 0153"
+classes = ["java.util.logging.LogManager", "java.util.logging.FileHandler"]
+
+[[rule]]
+bucket = "deferred"
+reason = "starting other programs (#424)"
+record = "decision 0153"
+classes = ["java.lang.ProcessBuilder", "java.lang.Process", "java.lang.ProcessHandle"]
+
+[[rule]]
+bucket = "deferred"
+reason = "starting other programs (#424)"
+record = "decision 0153"
+classes = ["java.lang.Runtime"]
+members = ["exec"]
+
+[[rule]]
+bucket = "deferred"
+reason = "StackWalker (#425)"
+record = "decision 0153"
+classes = ["java.lang.StackWalker"]
+
+[[rule]]
+bucket = "deferred"
+reason = "BreakIterator, Collator and Normalizer (#426)"
+record = "decision 0153"
+classes = ["java.text.BreakIterator", "java.text.Collator", "java.text.Normalizer"]
+
+[[rule]]
+bucket = "deferred"
+reason = "SecureRandom and key stores (#427, #430)"
+record = "decision 0153"
+classes = [
+    "java.security.SecureRandom", "java.security.KeyStore", "java.security.KeyStoreException",
+    "java.security.Key", "java.security.InvalidParameterException",
+]
+
+[[rule]]
+bucket = "deferred"
+reason = "file watching (#428)"
+record = "decision 0153"
+classes = [
+    "java.nio.file.WatchService", "java.nio.file.WatchKey", "java.nio.file.WatchEvent",
+    "java.nio.file.Watchable", "java.nio.file.StandardWatchEventKinds",
+]
+
+[[rule]]
+bucket = "deferred"
+reason = "file watching (#428)"
+record = "decision 0153"
+classes = ["java.nio.file.Path", "java.nio.file.FileSystem"]
+members = ["register", "newWatchService"]
+
+[[rule]]
+bucket = "deferred"
+reason = "ACL and DOS file attributes (#429)"
+record = "decision 0153"
+classes = [
+    "java.nio.file.attribute.AclEntry", "java.nio.file.attribute.AclEntryFlag",
+    "java.nio.file.attribute.AclEntryPermission", "java.nio.file.attribute.AclEntryType",
+    "java.nio.file.attribute.AclFileAttributeView", "java.nio.file.attribute.DosFileAttributes",
+    "java.nio.file.attribute.DosFileAttributeView",
+    "java.nio.file.attribute.UserPrincipalLookupService",
+]
+
+[[rule]]
+bucket = "deferred"
+reason = "ACL and DOS file attributes (#429)"
+record = "decision 0153"
+classes = ["java.nio.file.FileSystem"]
+members = ["getUserPrincipalLookupService"]

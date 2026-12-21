@@ -1,0 +1,1245 @@
+//! Dates, times, zones, calendars and the logging that stamps them.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use brolgac::{CompileArtifacts, Limits, OptConfig, ProgramSettings};
+use tempfile::TempDir;
+
+use super::common::{
+    Invocation, IrText, assert_class_dir_parity_in, assert_fixture_parity_all_modes,
+    assert_same_output, collect_files_with_ext, compile_and_run_classpath, compile_java_stages,
+    compile_program_to_executable_with_opts, fixtures_dir, java_classpath, locale_environment,
+    run_fixture_natively, run_tool, runtime_staticlib, stdlib_classes, stdlib_dir, under_asan,
+    under_gc_stress,
+};
+use crate::{oracle, test_program::TestProgram};
+
+/// A `Clock` subclass the program moves by hand drives a sliding-window limiter and expiring
+/// entries, and `java.time` reads the same clock.
+#[test]
+fn a_hand_driven_clock_runs_window_and_expiry_logic_like_openjdk() {
+    assert_fixture_parity_all_modes("ManualClockWindows", &[]);
+}
+
+#[test]
+fn logging_matches_openjdk() {
+    for zone in ["America/Los_Angeles", "Asia/Kathmandu"] {
+        assert_fixture_parity_all_modes("LoggingBasics", &[("TZ", zone)]);
+    }
+}
+
+/// Prefixes of the functions a program links when it uses `java.time`, `TimeZone` and its name
+/// tables, the default zone's lookup, the zone tables, or the `java.time` zone of logging.
+const ZONE_FUNCTIONS: [&str; 5] = [
+    "jm_java_time_",
+    "jm_java_util_TimeZone",
+    "jm_java_util_DefaultZone_",
+    "jm_brolga_internal_Zone",
+    "jm_brolga_internal_JavaTimeLogZone_",
+];
+
+/// Compiles a logging fixture once, runs it in all three modes under each zone in `TZ`, and
+/// returns whether it links `java.time` or zone names: whether any function `ZONE_FUNCTIONS`
+/// names survives reachability, with and without the Java optimizer alike.
+fn logging_fixture_links_zones(class_name: &str, zones: &[&str]) -> bool {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
+        workdir.path(),
+    );
+    let envs: Vec<[(&str, &str); 1]> = zones.iter().map(|zone| [("TZ", *zone)]).collect();
+    let invocations: Vec<Invocation<'_>> = envs
+        .iter()
+        .map(|env| Invocation {
+            env,
+            ..Default::default()
+        })
+        .collect();
+    let (unopt, opt) = assert_class_dir_parity_in(
+        workdir.path(),
+        class_name,
+        &invocations,
+        Default::default(),
+        None,
+        IrText::Keep,
+    );
+    let links = |artifacts: &CompileArtifacts| {
+        let ir = artifacts.java_ir_before_opt();
+        ZONE_FUNCTIONS.iter().any(|prefix| ir.contains(prefix))
+    };
+    assert_eq!(links(&unopt), links(&opt), "{class_name}");
+    links(&opt)
+}
+
+/// `%tc`, `%tZ` and the time under `%s` and the other conversions in `SimpleFormatter`'s format,
+/// in the zone `TZ` gives and in zones `TimeZone.setDefault` sets, which the default format
+/// follows too.
+#[test]
+fn logging_formats_print_the_zone_and_the_zoned_time_like_openjdk() {
+    for fixture in ["LoggingTc", "LoggingTz", "LoggingTime"] {
+        assert!(logging_fixture_links_zones(
+            fixture,
+            &["America/Los_Angeles", "UTC"]
+        ));
+    }
+    assert!(logging_fixture_links_zones(
+        "LoggingZones",
+        &[
+            "America/Los_Angeles",
+            "Asia/Kathmandu",
+            "UTC",
+            "Europe/Dublin"
+        ]
+    ));
+}
+
+/// A program that logs with the default format, or with a constant format that needs neither the
+/// zone's name nor the time as an object, links no `java.time` class and no zone names.
+#[test]
+fn logging_without_the_zone_links_no_java_time() {
+    assert!(!logging_fixture_links_zones(
+        "LoggingNoZone",
+        &["America/Los_Angeles", "Asia/Kathmandu"]
+    ));
+}
+
+/// A literal format key whose value comes from a ternary or a `switch` reaches
+/// `System.setProperty` through a merge of the branches, and still links the zone.
+#[test]
+fn logging_format_with_a_branched_value_matches_openjdk() {
+    assert!(logging_fixture_links_zones(
+        "LoggingBranchedFormat",
+        &["America/Los_Angeles", "UTC"]
+    ));
+}
+
+/// The default format follows `TimeZone.setDefault` in a program that never sets the format,
+/// which the call alone switches to `java.time`'s zone.
+#[test]
+fn logging_default_format_follows_set_default_like_openjdk() {
+    assert!(logging_fixture_links_zones(
+        "LoggingSetDefault",
+        &["America/Los_Angeles", "Asia/Kathmandu"]
+    ));
+}
+
+/// The first record of a format that needs zone data the program does not have prints this
+/// notice on standard error, and every record prints in the default format, so no record is lost.
+const UNLINKED_NOTICE: &str = "SimpleFormatter: zone data not linked, using default format\n  \
+    link: System.setProperty(\"java.util.logging.SimpleFormatter.format\", ...) or \
+    TimeZone.setDefault\n";
+
+/// Each way of setting a format that the zone cannot serve keeps every record: a method
+/// reference to `System.setProperty` or `System.setProperties`, `System.setProperties` itself,
+/// `System.getProperties().setProperty`, a key the compiler cannot read, a `-D` option, and a
+/// format locale without zone names, chosen by the program or by the environment. Each prints
+/// the notice once, and a null `System.err` or one whose writes throw loses no record either.
+#[test]
+fn logging_formats_without_zone_data_keep_every_record() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let class_name = "LoggingZoneFallback";
+    compile_java_stages(
+        &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
+        workdir.path(),
+    );
+    let mut class_binaries: Vec<Vec<u8>> = stdlib_classes().to_vec();
+    let mut class_paths = Vec::new();
+    collect_files_with_ext(workdir.path(), "class", &mut class_paths);
+    for path in &class_paths {
+        class_binaries.push(fs::read(path).expect("read fixture class"));
+    }
+    let exe_path = workdir.path().join(class_name);
+    compile_program_to_executable_with_opts(
+        &class_binaries,
+        class_name,
+        runtime_staticlib(),
+        &exe_path,
+        OptConfig::all_enabled(),
+    )
+    .unwrap_or_else(|e| panic!("{class_name} compilation failed: {e}"));
+    let run = |route: &str, env: &[(&str, &str)]| {
+        let out = Command::new(&exe_path)
+            .env("TZ", "America/Los_Angeles")
+            .env("LOGGING_ROUTE", route)
+            .env("LC_ALL", "C.UTF-8")
+            .envs(env.iter().copied())
+            .test_output(class_name);
+        assert!(out.status.success(), "{route} {env:?}: {out:?}");
+        String::from_utf8(out.stdout).expect("UTF-8 output")
+    };
+    let records = "handlers: 1\n\
+                   Dec 31, 1969 4:00:00 PM Source\nINFO: one\n\
+                   Nov 14, 2023 2:13:20 PM Source\nINFO: two\n\
+                   Dec 31, 1959 4:00:00 PM Source\nINFO: three\n\
+                   -- standard error\n";
+    let logged = "Jul 03, 2024 2:46:40 AM Source main\nINFO: four\n\
+                  Jul 03, 2024 2:46:40 AM Source main\nINFO: five\n";
+    let option = r#"-Djava.util.logging.SimpleFormatter.format="[%1$tZ] %5$s%n""#;
+    for route in [
+        "method-reference",
+        "bifunction",
+        "set-properties",
+        "set-properties-call",
+        "get-properties",
+        "run-time-key",
+        "option",
+    ] {
+        let tool_options = if route == "option" { option } else { "" };
+        let env = [("JAVA_TOOL_OPTIONS", tool_options)];
+        assert_eq!(
+            run(route, &env),
+            format!("{records}{UNLINKED_NOTICE}{logged}"),
+            "{route}"
+        );
+    }
+    for err in ["null", "throws"] {
+        assert_eq!(
+            run("method-reference", &[("LOGGING_ERR", err)]),
+            format!("{records}{logged}"),
+            "LOGGING_ERR={err}"
+        );
+    }
+    let fix = "  fix: Locale.setDefault(Locale.US)\n";
+    let c_utf8: &[(&str, &str)] = &[("LC_ALL", "C.UTF-8")];
+    // The build machine may lack en_GB, so the environment names a test locale.
+    let british = locale_environment("LC_ALL=en_GB.UTF-8");
+    let british: Vec<(&str, &str)> = british
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    for (route, env, notice) in [
+        (
+            "locale",
+            c_utf8,
+            format!("SimpleFormatter: no zone names for de_DE, using default format\n{fix}"),
+        ),
+        (
+            "format-locale",
+            c_utf8,
+            format!("SimpleFormatter: no zone names for en_GB, using default format\n{fix}"),
+        ),
+        (
+            "root-locale",
+            c_utf8,
+            format!("SimpleFormatter: no zone names for ROOT, using default format\n{fix}"),
+        ),
+        (
+            "environment-locale",
+            british.as_slice(),
+            "SimpleFormatter: no zone names for en_GB, using default format\n  \
+             fix: LC_ALL=C.UTF-8 or Locale.setDefault(Locale.US)\n"
+                .to_owned(),
+        ),
+    ] {
+        let stdout = run(route, env);
+        assert_eq!(stdout.matches(&notice).count(), 1, "{route}: {stdout}");
+        assert_eq!(
+            stdout.matches("SimpleFormatter:").count(),
+            1,
+            "{route}: {stdout}"
+        );
+        for message in ["one", "two", "three", "four", "five"] {
+            assert_eq!(
+                stdout.matches(&format!(": {message}\n")).count(),
+                1,
+                "{route}: {stdout}"
+            );
+        }
+    }
+}
+
+/// A record's time through `setMillis` and `setInstant`, and a subclass's `getInstant`, which
+/// `SimpleFormatter` asks.
+#[test]
+fn log_record_times_match_openjdk() {
+    assert!(logging_fixture_links_zones(
+        "LoggingRecordInstant",
+        &["America/Los_Angeles"]
+    ));
+}
+
+/// A log record infers its source class and method from the call, as OpenJDK does: direct and
+/// wrapped calls, nested classes, constructors, class initializers, `Logger` subclasses,
+/// `System.Logger`, frames of a program's own `System.Logger` classes, and records read outside a
+/// call.
+#[test]
+fn log_records_infer_their_caller_as_openjdk_does() {
+    for fixture in ["LoggingCallers", "LoggingSystemLoggerFrames"] {
+        assert_fixture_parity_all_modes(fixture, &[]);
+    }
+}
+
+#[test]
+fn deep_log_record_source_matches_openjdk() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("LoggingDeepSource.java")]],
+        workdir.path(),
+    );
+    assert_class_dir_parity_in(
+        workdir.path(),
+        "LoggingDeepSource",
+        &[Invocation::default()],
+        ProgramSettings {
+            limits: Limits {
+                max_heap: None,
+                stack_size: Some(8 << 20),
+            },
+            ..Default::default()
+        },
+        None,
+        IrText::Drop,
+    );
+}
+
+#[test]
+fn system_logger_matches_openjdk() {
+    for fixture in [
+        "SystemLogger",
+        "SystemLoggerNoCaller",
+        "ResourceBundleLogging",
+    ] {
+        assert_fixture_parity_all_modes(fixture, &[]);
+    }
+}
+
+/// java.time's dates, local times and durations, with the English text tables, every chronology's
+/// era names both ways, and the Duration and Period parsers on generated text. The zone does not
+/// matter to them, so one rule-free `TZ` is enough.
+#[test]
+fn java_time_dates_and_local_times_match_openjdk() {
+    for fixture in ["TimeDates", "TimeLocal", "TimeParsers", "TimeEras"] {
+        assert_fixture_parity_all_modes(fixture, &[("TZ", "UTC")]);
+    }
+}
+
+/// `InstantSource` and the members java.time gained after Java 8: `LocalDate.datesUntil`, the
+/// `epochSecond` family, `isIsoBased`, `Era.range`, `ofDateAdjuster` and the rest that
+/// `scripts/stdlib_api.py` once listed as missing. Zone rules print the same in any default zone.
+#[test]
+fn java_time_members_after_java_8_match_openjdk() {
+    for fixture in [
+        "TimeInstantSource",
+        "TimeLaterMembers",
+        "TimeDayPeriods",
+        "TimeLocalizedBy",
+    ] {
+        assert_fixture_parity_all_modes(fixture, &[("TZ", "UTC")]);
+    }
+}
+
+#[test]
+fn every_temporal_answers_every_field_like_openjdk() {
+    assert_fixture_parity_all_modes("TemporalFieldGrid", &[]);
+}
+
+#[test]
+fn most_used_time_members_match_openjdk() {
+    assert_fixture_parity_all_modes("MembersTime", &[]);
+}
+
+/// Every region zone's rules, as a checksum per zone, the full rules of zones with unusual
+/// shapes, gaps and overlaps, and zone ID parsing. The default zone does not matter to them.
+/// Under GC stress, where every allocation collects, and under ASan, whose runtime is a debug
+/// build, only every 100th zone's checksum runs: all 604 take minutes per mode there.
+#[test]
+fn java_time_region_zones_match_openjdk() {
+    let stress = std::env::var("JRT_GC_STRESS").is_ok_and(|v| !matches!(v.trim(), "" | "0"));
+    let step = if stress || under_asan() { "100" } else { "1" };
+    assert_fixture_parity_all_modes("TimeZones", &[("TZ", "UTC"), ("TIMEZONES_STEP", step)]);
+}
+
+/// The JVM's own `java` binary. A version manager's shim on `PATH` may not run inside bwrap.
+fn real_java() -> PathBuf {
+    let out = oracle::java()
+        .args(["-XshowSettings:properties", "-version"])
+        .output()
+        .expect("failed to invoke java");
+    let settings = String::from_utf8_lossy(&out.stderr);
+    let home = settings
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("java.home = "))
+        .expect("java prints java.home");
+    PathBuf::from(home).join("bin").join("java")
+}
+
+/// One default-zone case: `TZ`, unset when `None`, and bwrap arguments that lay out `/etc` (an
+/// empty tmpfs to start with) and `/usr/share/zoneinfo` inside [`sandbox`]. A case without bwrap
+/// arguments runs directly on the host.
+struct ZoneCase {
+    label: String,
+    tz: Option<String>,
+    bwrap: Option<Vec<String>>,
+}
+
+/// Why bwrap cannot sandbox a program on this machine, or `None` when it can.
+/// `scripts/verify.py` runs the same probe.
+fn bwrap_unavailable() -> Option<String> {
+    let probe = sandbox(&[]).arg("true").output();
+    match probe {
+        Err(e) => Some(format!("bwrap does not start: {e}")),
+        Ok(out) if !out.status.success() => Some(format!(
+            "bwrap fails: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+        Ok(_) => None,
+    }
+}
+
+/// A bwrap sandbox that sees `/usr`, the root-level links into it, `dirs` read-only, and its own
+/// `/dev`, `/proc`, `/tmp` and empty `/etc`. Nothing else from the host is mounted, so mounts that
+/// other jobs make and remove meanwhile, such as containers' under `/tmp`, stay out of its setup.
+fn sandbox(dirs: &[&Path]) -> Command {
+    let mut command = Command::new("bwrap");
+    command.args(["--die-with-parent", "--ro-bind", "/usr", "/usr"]);
+    for path in ["/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"] {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_symlink() => {
+                let target = fs::read_link(path).expect("read a root-level link");
+                command.arg("--symlink").arg(target).arg(path);
+            }
+            Ok(_) => {
+                command.args(["--ro-bind", path, path]);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => panic!("{path}: {e}"),
+        }
+    }
+    command.args([
+        "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/etc",
+    ]);
+    for dir in dirs {
+        command.arg("--ro-bind").arg(dir).arg(dir);
+    }
+    command
+}
+
+/// The first line a sandboxed program writes to stderr. A shell prints it once bwrap has set the
+/// sandbox up and then becomes the program, so its absence means bwrap itself failed.
+const SANDBOX_READY: &str = "bwrap sandbox ready\n";
+
+/// Arguments that end a [`sandbox`] command: the program and its arguments follow them.
+const SANDBOX_READY_EXEC: [&str; 3] = [
+    "/bin/sh",
+    "-c",
+    "printf 'bwrap sandbox ready\\n' >&2; exec \"$0\" \"$@\"",
+];
+
+/// The output of a program run through [`SANDBOX_READY_EXEC`], without the ready line. Fails as a
+/// harness failure naming bwrap when the line is missing.
+fn sandbox_output(what: &str, out: std::process::Output) -> std::process::Output {
+    let stderr = out
+        .stderr
+        .strip_prefix(SANDBOX_READY.as_bytes())
+        .unwrap_or_else(|| {
+            panic!(
+                "{what}: harness failure: bwrap did not set up the sandbox (exit {:?})\n--- stderr ---\n{}",
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        })
+        .to_vec();
+    std::process::Output { stderr, ..out }
+}
+
+/// Reports cases skipped for want of bwrap. It writes to stderr directly, so the line shows even
+/// when the test harness captures output. `scripts/verify.py` reads these lines from its logs.
+fn skip_bwrap(part: &str, reason: &str) {
+    use std::io::Write as _;
+    writeln!(std::io::stderr(), "SKIP bwrap: {part}: {reason}").expect("write to stderr");
+}
+
+/// Copies host zone files into a new zoneinfo folder, in order, each `(name, source)` under its
+/// name; `source` ending in `->` makes a symbolic link to the rest instead.
+fn zoneinfo_of(root: &Path, name: &str, files: &[(&str, &str)]) -> String {
+    let dir = root.join(name);
+    for (file, source) in files {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().expect("a file has a parent")).expect("mkdir zoneinfo");
+        match source.strip_prefix("-> ") {
+            Some(target) => std::os::unix::fs::symlink(target, &path).expect("symlink"),
+            None => {
+                fs::copy(Path::new("/usr/share/zoneinfo").join(source), &path).expect("copy zone");
+            }
+        }
+    }
+    dir.display().to_string()
+}
+
+/// `ZoneId.systemDefault()` from `TZ` and from `/etc/localtime`, against OpenJDK under the same
+/// environment. The `TZ` cases run both programs on the host. The `/etc/localtime` cases run them
+/// in bwrap with a private `/etc` and, where a case needs one, a private `/usr/share/zoneinfo`;
+/// where bwrap cannot run, they are skipped with a `SKIP bwrap:` line. The cases follow
+/// tests/probes/DefaultZone.sh.
+#[test]
+fn java_time_default_zone_matches_openjdk() {
+    assert_fixture_parity_all_modes("TimeDefaultZone", &[("TZ", "Europe/Paris")]);
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let class_name = "TimeDefaultZone";
+    compile_java_stages(
+        &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
+        workdir.path(),
+    );
+    let mut class_binaries: Vec<Vec<u8>> = stdlib_classes().to_vec();
+    let mut class_paths = Vec::new();
+    collect_files_with_ext(workdir.path(), "class", &mut class_paths);
+    for path in &class_paths {
+        class_binaries.push(fs::read(path).expect("read fixture class"));
+    }
+    let exe = workdir.path().join(class_name);
+    compile_program_to_executable_with_opts(
+        &class_binaries,
+        class_name,
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+    )
+    .unwrap_or_else(|e| panic!("{class_name} compilation failed: {e}"));
+    let java = real_java();
+    let zones = workdir.path().join("zones");
+    let z = "/usr/share/zoneinfo";
+    let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+    let link = |text: &str| args(&["--symlink", text, "/etc/localtime"]);
+
+    let mut cases = Vec::new();
+    for tz in [
+        "",
+        ":Europe/Paris",
+        "posix/Europe/Paris",
+        "Europe/Paris",
+        "America/Buenos_Aires",
+        "Asia/Calcutta",
+        "SystemV/EST5",
+        "Etc/GMT+5",
+        "EST5EDT",
+        "UTC",
+        "GMT",
+        "GMT0",
+        "UCT",
+        "EST",
+        "PST",
+        ":PST",
+        "UT",
+        "Z",
+        "utc",
+        "UTC0",
+        "garbage!",
+        "Mars/Base",
+        "Europe/paris",
+        "GMT+5",
+        "GMT-14",
+        "GMT+0530",
+        "GMT+5:30",
+        "GMT+053",
+        "GMT+05:30:15",
+        "GMT+5:30:15",
+        "GMT+05:30:00",
+        "GMT+005",
+        "GMT+18",
+        "GMT-23",
+        "GMT+0",
+        "GMT-00:00",
+        "GMT+24",
+        "GMT+19",
+        "GMT+5:3",
+        "GMT+05:60",
+        "GMT+053015",
+        "GMT+",
+        "gmt+5",
+        "UTC+5",
+        "<+03>-3",
+        "<+053045>-5:30:45",
+        "<+0001>-0:00:59",
+        "<-1830>18:30",
+        "CET-1CEST,M3.5.0,M10.5.0/3",
+        "/usr/share/zoneinfo/Asia/Tokyo",
+        "./Asia/Tokyo",
+        "Asia//Tokyo",
+        "Asia/Tokyo/",
+        "::Asia/Tokyo",
+        "posix/posix/Asia/Tokyo",
+        " Asia/Tokyo",
+        "posixrules",
+        "localtime",
+    ] {
+        cases.push(ZoneCase {
+            label: format!("TZ={tz:?}"),
+            tz: Some(tz.to_owned()),
+            bwrap: None,
+        });
+    }
+    let tokyo_copy = zoneinfo_of(&zones, "copy", &[("tokyo", "Asia/Tokyo")]) + "/tokyo";
+    let sydney_copy = zoneinfo_of(&zones, "copy2", &[("sydney", "Australia/Sydney")]) + "/sydney";
+    let junk = zones.join("junk");
+    fs::write(&junk, "not a zone file\n").expect("write junk");
+    let junk = junk.display().to_string();
+    let own = |name: &str, files: &[(&str, &str)]| zoneinfo_of(&zones, name, files);
+    let with = |dir: String, localtime: &str| {
+        args(&[
+            "--ro-bind",
+            &dir,
+            z,
+            "--ro-bind",
+            localtime,
+            "/etc/localtime",
+        ])
+    };
+    let localtime_cases: Vec<(&str, Vec<String>)> = vec![
+        ("link to Asia/Tokyo", link(&format!("{z}/Asia/Tokyo"))),
+        ("relative link", link("../usr/share/zoneinfo/Europe/Rome")),
+        (
+            "link to posix/Asia/Tokyo",
+            link(&format!("{z}/posix/Asia/Tokyo")),
+        ),
+        ("link to US/Pacific", link(&format!("{z}/US/Pacific"))),
+        (
+            "dangling link through zoneinfo/",
+            link("/x/zoneinfo/Asia/Tokyo"),
+        ),
+        (
+            "dangling link without zoneinfo/",
+            link("/nowhere/Europe/Paris"),
+        ),
+        ("link with //", link(&format!("{z}//Asia/Tokyo"))),
+        (
+            "link with a trailing slash",
+            link(&format!("{z}/Asia/Tokyo/")),
+        ),
+        ("link ending /.", link(&format!("{z}/Asia/Tokyo/."))),
+        (
+            "link with .. before zoneinfo/",
+            link("/etc/zoneinfo/Asia/../../zoneinfo/Asia/Tokyo"),
+        ),
+        (
+            "link with two zoneinfo/",
+            link("/etc/zoneinfo/a/zoneinfo/Asia/Tokyo"),
+        ),
+        (
+            "link through myzoneinfo/",
+            link("/etc/myzoneinfo/Asia/Tokyo"),
+        ),
+        ("link to EST", link(&format!("{z}/EST"))),
+        ("link to GMT+5", link("/etc/zoneinfo/GMT+5")),
+        ("link to Mars/Base", link("/etc/zoneinfo/Mars/Base")),
+        ("link to a directory", link(&format!("{z}/Asia"))),
+        ("link to a copy outside zoneinfo", link(&tokyo_copy)),
+        (
+            "chain of links",
+            args(&[
+                "--symlink",
+                "/etc/x",
+                "/etc/localtime",
+                "--symlink",
+                &format!("{z}/Asia/Tokyo"),
+                "/etc/x",
+            ]),
+        ),
+        (
+            "regular copy of Asia/Tokyo",
+            args(&["--ro-bind", &tokyo_copy, "/etc/localtime"]),
+        ),
+        ("junk file", args(&["--ro-bind", &junk, "/etc/localtime"])),
+        ("missing", Vec::new()),
+        (
+            "copy matching two names",
+            with(
+                own(
+                    "two",
+                    &[("Asia/Tokyo", "Asia/Tokyo"), ("Japan", "Asia/Tokyo")],
+                ),
+                &tokyo_copy,
+            ),
+        ),
+        (
+            "copy matching only an invalid name",
+            with(
+                own("invalid", &[("Asia/Aaa", "Australia/Sydney")]),
+                &sydney_copy,
+            ),
+        ),
+        (
+            "copy matching only posix/",
+            with(
+                own("posix", &[("posix/Asia/Tokyo", "Asia/Tokyo")]),
+                &tokyo_copy,
+            ),
+        ),
+        (
+            "copy among skipped names",
+            with(
+                own(
+                    "skipped",
+                    &[
+                        ("Asia/Tokyo", "Asia/Tokyo"),
+                        (".tokyo", "Asia/Tokyo"),
+                        ("posixrules", "Asia/Tokyo"),
+                        ("Sub/localtime", "Asia/Tokyo"),
+                        (".hidden/Tokyo", "Asia/Tokyo"),
+                    ],
+                ),
+                &tokyo_copy,
+            ),
+        ),
+        (
+            "copy behind a linked directory",
+            with(
+                own(
+                    "linked",
+                    &[("Asia/Tokyo", "Asia/Tokyo"), ("Zlink", "-> Asia")],
+                ),
+                &tokyo_copy,
+            ),
+        ),
+        (
+            "copy behind a loop",
+            with(
+                own("loop", &[("Asia/Tokyo", "Asia/Tokyo"), ("loop", "-> .")]),
+                &tokyo_copy,
+            ),
+        ),
+        (
+            "copy with no match",
+            with(own("none", &[("Asia/Seoul", "Asia/Seoul")]), &tokyo_copy),
+        ),
+    ];
+    match bwrap_unavailable() {
+        None => {
+            for (label, bwrap) in localtime_cases {
+                cases.push(ZoneCase {
+                    label: format!("TZ unset, /etc/localtime {label}"),
+                    tz: None,
+                    bwrap: Some(bwrap),
+                });
+            }
+        }
+        Some(reason) => skip_bwrap(
+            "java_time_default_zone_matches_openjdk",
+            &format!("{} /etc/localtime cases: {reason}", localtime_cases.len()),
+        ),
+    }
+
+    let class_dir = workdir.path().display().to_string();
+    let java_home = java
+        .parent()
+        .and_then(Path::parent)
+        .expect("java sits in <java.home>/bin");
+    for case in &cases {
+        let command = |program: &Path, program_args: &[&str]| {
+            let mut command = match &case.bwrap {
+                None => Command::new(program),
+                Some(layout) => {
+                    let mut command = sandbox(&[java_home, workdir.path()]);
+                    command.args(layout).args(SANDBOX_READY_EXEC).arg(program);
+                    command
+                }
+            };
+            command.args(program_args);
+            match &case.tz {
+                Some(tz) => command.env("TZ", tz),
+                None => command.env_remove("TZ"),
+            };
+            command
+        };
+        let sandboxed = |side: &str, out: std::process::Output| match case.bwrap {
+            None => out,
+            Some(_) => sandbox_output(&format!("{}, {side}", case.label), out),
+        };
+        let jvm = oracle::Java::wrap(command(
+            &java,
+            &[oracle::NO_PERF_DATA, "-cp", &class_dir, class_name],
+        ))
+        .output()
+        .expect("failed to invoke java");
+        let jvm = sandboxed("JVM", jvm);
+        let ours = sandboxed("native", command(&exe, &[]).test_output(class_name));
+        assert_same_output(&case.label, &ours, &jvm);
+    }
+}
+
+/// Offsets, instants and every `now()` form, under each kind of `TZ` that needs no zone rules.
+#[test]
+fn java_time_offsets_and_now_match_openjdk() {
+    for zone in ["UTC", "Etc/UTC", "GMT+5", "GMT-03:30"] {
+        assert_fixture_parity_all_modes("TimeOffsets", &[("TZ", zone)]);
+    }
+}
+
+/// Every `FormatStyle` pattern in the four locales that have date-time text, printed and parsed.
+#[test]
+fn java_time_localized_styles_match_openjdk() {
+    assert_fixture_parity_all_modes("TimeLocalizedStyles", &[("TZ", "UTC")]);
+}
+
+#[test]
+fn script_sensitive_date_text_is_correct_or_refused() {
+    assert_fixture_parity_all_modes("ScriptDateData", &[("TZ", "UTC")]);
+}
+
+#[test]
+fn script_date_text_keeps_shared_values_and_refuses_missing_values() {
+    assert_fixture_parity_all_modes("ScriptDateReview", &[("TZ", "UTC")]);
+}
+
+#[test]
+fn script_date_text_covers_zone_and_text_values() {
+    assert_fixture_parity_all_modes("ScriptDateRound3", &[("TZ", "UTC")]);
+    assert_fixture_parity_all_modes(
+        "RootZone384",
+        &[("TZ", "UTC"), ("ROOT_ZONE_CASES", "offsets")],
+    );
+}
+
+#[test]
+fn environment_script_uses_the_same_date_data_rule() {
+    for settings in ["LANG=C.UTF-8@latin", "LC_CTYPE=C.UTF-8@cyrillic"] {
+        let env = locale_environment(settings);
+        let pairs: Vec<_> = env
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        assert_fixture_parity_all_modes("ScriptDateDefault", &pairs);
+    }
+}
+
+/// The pattern of every requested template of `ofLocalizedPattern` in the four locales that have
+/// date-time text, then formatting, parsing and the exceptions. Under GC stress and ASan only every
+/// 50th template of the sweeps is resolved.
+#[test]
+fn java_time_localized_templates_match_openjdk() {
+    let step = if under_gc_stress() || under_asan() {
+        "50"
+    } else {
+        "1"
+    };
+    assert_fixture_parity_all_modes(
+        "TimeLocalizedTemplates",
+        &[("TZ", "UTC"), ("TEMPLATE_STEP", step)],
+    );
+}
+
+/// Zone names for every available ID in the four locales that have them. Under GC stress and
+/// ASan only every 25th ID gets its lines.
+#[test]
+fn java_time_zone_text_matches_openjdk() {
+    let step = if under_gc_stress() || under_asan() {
+        "25"
+    } else {
+        "1"
+    };
+    assert_fixture_parity_all_modes("TimeZoneText", &[("TZ", "UTC"), ("ZONETEXT_STEP", step)]);
+}
+
+/// `java.util.Date` in several default zones, and `java.util.TimeZone` for every available ID,
+/// under a region `TZ` and a three-letter one, whose deprecation warning goes to stderr. Under GC
+/// stress and ASan the Date sweep's stride is 100 times longer, about 930 days, which still
+/// crosses the 1582 cutover, the local mean times before 1900 and both halves of the year in every
+/// zone; and only every 25th ID gets its line.
+#[test]
+fn java_util_date_and_time_zone_match_openjdk() {
+    let light = under_gc_stress() || under_asan();
+    let (date_step, zone_step) = if light { ("100", "25") } else { ("1", "1") };
+    assert_fixture_parity_all_modes(
+        "UtilDates",
+        &[("TZ", "America/Los_Angeles"), ("UTILDATES_STEP", date_step)],
+    );
+    for zone in ["Europe/Paris", "PST"] {
+        assert_fixture_parity_all_modes(
+            "UtilTimeZones",
+            &[("TZ", zone), ("UTILTZ_STEP", zone_step)],
+        );
+    }
+}
+
+/// Every zone ID's rules and `java.util.TimeZone` from 2100 to 3000 agree with OpenJDK's
+/// `java.time`, which follows the tz rules there: transitions, gaps and overlaps, offsets and
+/// daylight saving in sample years. `TimeZone` is compared too, except for decision 0062's three
+/// pinned zones. Under GC stress and ASan only every 25th ID gets its line.
+#[test]
+fn zone_rules_and_time_zones_through_3000_match_openjdk() {
+    let step = if under_gc_stress() || under_asan() {
+        "25"
+    } else {
+        "1"
+    };
+    assert_fixture_parity_all_modes("TimeZonesTo3000", &[("TZ", "UTC"), ("TZ3000_STEP", step)]);
+}
+
+#[test]
+fn date_parse_matches_openjdk() {
+    assert_fixture_parity_all_modes("DateParsing", &[]);
+}
+
+#[test]
+fn simple_time_zone_matches_openjdk() {
+    assert_fixture_parity_all_modes("SimpleTimeZones", &[]);
+}
+
+#[test]
+fn calendar_builder_and_java_time_bridges_match_openjdk() {
+    assert_fixture_parity_all_modes("CalendarBuilders", &[]);
+}
+
+#[test]
+fn calendar_long_bounds_match_openjdk() {
+    assert_fixture_parity_all_modes("CalendarLongBounds", &[]);
+}
+
+#[test]
+fn calendar_and_formatter_zone_state_match_jvm() {
+    assert_fixture_parity_all_modes("ZoneState", &[]);
+}
+
+#[test]
+fn calendar_fields_after_a_zone_change_match_openjdk() {
+    assert_fixture_parity_all_modes("CalendarZoneFields", &[]);
+}
+
+#[test]
+fn a_failed_date_parse_reports_the_index_openjdk_reports() {
+    assert_fixture_parity_all_modes("DateFormatPositions", &[]);
+}
+
+#[test]
+fn date_formats_after_a_zone_was_parsed_match_openjdk() {
+    assert_fixture_parity_all_modes("DateFormatZoneSequences", &[]);
+}
+
+#[test]
+fn java_util_calendar_matches_openjdk() {
+    let stress = std::env::var("JRT_GC_STRESS").is_ok_and(|v| !matches!(v.trim(), "" | "0"));
+    let light = stress || under_asan();
+    let (zones, step): (&[&str], &str) = if light {
+        (&["America/Los_Angeles"], "41")
+    } else {
+        (&["America/Los_Angeles", "Europe/Paris", "PST"], "1")
+    };
+    for zone in zones {
+        assert_fixture_parity_all_modes("UtilCalendars", &[("TZ", zone), ("UTILCAL_STEP", step)]);
+    }
+}
+
+#[test]
+fn java_text_simple_date_format_matches_openjdk() {
+    let stress = std::env::var("JRT_GC_STRESS").is_ok_and(|v| !matches!(v.trim(), "" | "0"));
+    let step = if stress || under_asan() { "37" } else { "1" };
+    assert_fixture_parity_all_modes(
+        "TextDateFormats",
+        &[("TZ", "America/Los_Angeles"), ("TEXTDATE_STEP", step)],
+    );
+}
+
+/// The java.time calls this build refuses name the data they lack. Each message is pinned here, so
+/// the work that brings that data must delete its lines, and the whole test with
+/// tests/fixtures/TimeGaps.java once every call works.
+#[test]
+fn java_time_gaps_name_their_missing_data() {
+    let localized = "threw java.lang.UnsupportedOperationException: Localized date-time formats \
+        for locale fr_FR need locale data, which is not in this build yet";
+    let text = |locale: &str| {
+        format!(
+            "threw java.lang.UnsupportedOperationException: Date-time text for locale {locale} \
+             needs locale data, which is not in this build yet"
+        )
+    };
+    let day_period = |locale: &str| {
+        format!(
+            "threw java.lang.UnsupportedOperationException: Day period text for locale {locale} \
+             needs locale data, which is not in this build yet"
+        )
+    };
+    let japanese = "threw java.lang.UnsupportedOperationException: The year length, day of year \
+        and year-of-era range of a Japanese date after +292278993-12-31 are not supported, because \
+        OpenJDK's results there come from an overflow and follow no documented rule";
+    let expected = [
+        format!("ofLocalizedDate fr: {localized}"),
+        format!(
+            "localized pattern en_CA: {}",
+            localized.replace("fr_FR", "en_CA")
+        ),
+        format!("text fr: {}", text("fr_FR")),
+        format!("text en_CA: {}", text("en_CA")),
+        format!("day period fr: {}", day_period("fr_FR")),
+        format!("day period text en_CA: {}", day_period("en_CA")),
+        "zone name fr: threw java.lang.UnsupportedOperationException: Time-zone names for locale \
+             fr_FR need locale data, which is not in this build yet"
+            .to_owned(),
+        "chronology name fr: threw java.lang.UnsupportedOperationException: Chronology names \
+             for locale fr_FR need locale data, which is not in this build yet"
+            .to_owned(),
+        format!("japanese length past rule: {japanese}"),
+        format!("japanese day of year past rule: {japanese}"),
+        format!("japanese day-of-year range past rule: {japanese}"),
+        format!("japanese year-of-era range past rule: {japanese}"),
+    ];
+    let actual = run_fixture_natively("TimeGaps", &[("TZ", "UTC")], &[]);
+    assert_eq!(actual.lines().collect::<Vec<_>>(), expected);
+}
+
+/// The SimpleTimeZone rules and the SimpleDateFormat number format this build refuses name the
+/// call. Each message is pinned here, so the work that supports a call deletes its line, and the
+/// whole test with tests/fixtures/DateGaps.java once every call works.
+#[test]
+fn date_gaps_name_the_call_they_refuse() {
+    let year_end = |call: &str, which: &str| {
+        format!(
+            "threw java.lang.UnsupportedOperationException: {call}: a {which} rule that can fall \
+             in the next or the previous year is not in this build, because OpenJDK's daylight \
+             saving period for it follows no documented rule"
+        )
+    };
+    let end = year_end("SimpleTimeZone.setEndRule", "end");
+    let start = year_end("SimpleTimeZone.setStartRule", "start");
+    let expected = [
+        format!("end on or after December 28: {end}"),
+        format!("start on or after December 28: {start}"),
+        format!("end on or before January 3: {end}"),
+        format!("start on or before January 3: {start}"),
+        format!("end on the fifth Friday of December: {end}"),
+        format!("end on the fifth Friday from the end of January: {end}"),
+        format!(
+            "constructor with such an end: {}",
+            year_end("SimpleTimeZone constructor", "end")
+        ),
+        "setNumberFormat to another format: threw java.lang.UnsupportedOperationException: \
+         SimpleDateFormat.setNumberFormat with another number format is not in this build, \
+         because the formatter writes and reads digits itself"
+            .to_owned(),
+    ];
+    let actual = run_fixture_natively("DateGaps", &[("TZ", "UTC")], &[]);
+    assert_eq!(actual.lines().collect::<Vec<_>>(), expected);
+
+    let mut root_expected = Vec::new();
+    for pattern in ["z", "zzzz", "Z", "ZZZZ"] {
+        for explicit in [false, true] {
+            for input in [
+                "EST",
+                "EDT",
+                "UTC",
+                "PDT",
+                "Kyiv (+1)",
+                "bogus",
+                " EST",
+                " GMT",
+                " GMT+01:30",
+                " GMT+24:00",
+                " GMT+5:30",
+            ] {
+                root_expected.push(format!("{pattern}|{explicit}|{input}=refused"));
+            }
+        }
+    }
+    for pattern in ["z", "zzzz", "Z", "ZZZZ"] {
+        for explicit in [false, true] {
+            for (default, own) in [
+                ("UTC", "Asia/Tokyo"),
+                ("UTC", "Europe/London"),
+                ("Europe/London", "Asia/Tokyo"),
+            ] {
+                root_expected.push(format!(
+                    "zone|{default}|{own}|{pattern}|{explicit}| GMT+01:30=refused|{own}"
+                ));
+            }
+        }
+    }
+    let root = run_fixture_natively(
+        "RootZone384",
+        &[("TZ", "UTC"), ("ROOT_ZONE_CASES", "refusals")],
+        &[],
+    );
+    assert_eq!(
+        root.lines().map(str::to_owned).collect::<Vec<_>>(),
+        root_expected
+    );
+}
+
+#[test]
+fn date_zone_daylight_matches_openjdk() {
+    assert_fixture_parity_all_modes("DateZoneDaylight", &[]);
+}
+
+#[test]
+fn date_zone_names_match_openjdk() {
+    assert_fixture_parity_all_modes("DateZoneNames", &[]);
+}
+
+#[test]
+fn root_zone_formatting_matches_openjdk() {
+    assert_fixture_parity_all_modes("RootZoneFormat392", &[("TZ", "America/Los_Angeles")]);
+}
+
+#[test]
+fn caller_zone_strings_match_openjdk() {
+    assert_fixture_parity_all_modes("CallerZoneStrings", &[("TZ", "UTC")]);
+}
+
+/// Empty caller cells request locale zone names that this build does not supply.
+#[test]
+fn empty_caller_zone_strings_are_refused() {
+    let expected = [
+        "empty standard format=refused",
+        "unread empty standard=WS",
+        "empty before daylight=refused",
+        "empty unchanged=true",
+        "unread empty daylight=West standard",
+        "empty daylight format=refused",
+        "empty before short daylight=refused",
+        "null standard format=refused",
+        "null before daylight=refused",
+        "null unchanged=true",
+        "empty paired long=refused",
+        "empty paired zone unchanged=true",
+        "empty paired cell unchanged=true",
+        "null paired short=refused",
+        "null paired zone unchanged=true",
+        "null paired cell unchanged=true",
+        "unread later cell=parsed",
+        "custom before later name=refused",
+        "custom before later column=refused",
+        "GMT bypass=parsed",
+        "numeric bypass=parsed",
+        "custom unchanged=true",
+        "root empty=refused",
+        "script empty=refused",
+        "numeric format bypass=-0800",
+        "numeric parse reads name=refused",
+        "missing zone bypass=GMT+00:00",
+    ];
+    let actual = run_fixture_natively("CallerZoneStringGaps", &[("TZ", "UTC")], &[]);
+    assert_eq!(actual.lines().collect::<Vec<_>>(), expected);
+}
+
+/// The texts of a parse whose fields disagree or do not make the type asked for.
+#[test]
+fn time_parse_messages_match_openjdk() {
+    assert_fixture_parity_all_modes("TimeParseMessages", &[]);
+}
+
+/// Chronologies and zone rules providers that the class path's service files list are found as
+/// `java -cp` finds them: zones registered when `ZoneRulesProvider` initializes, chronologies
+/// instantiated again on every lookup that misses the built-in ones, in class path order. A
+/// provider that is missing or fails to instantiate throws the JVM's error where the JVM throws
+/// it. `--check` compiles the same class path.
+#[test]
+fn time_providers_match_java_cp() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let root = fixtures_dir().join("time-providers");
+    let mut sources: Vec<String> = fs::read_dir(root.join("src/tp"))
+        .expect("source dir")
+        .map(|entry| entry.expect("entry").path().display().to_string())
+        .collect();
+    sources.sort();
+    let mut args = vec!["-proc:none", "-d", "main"];
+    args.extend(sources.iter().map(String::as_str));
+    run_tool(work, "javac", &args);
+    for listing in ["good", "broken", ""] {
+        let classpath = if listing.is_empty() {
+            "main".to_owned()
+        } else {
+            format!("main:{}", root.join(listing).display())
+        };
+        let jvm = java_classpath(work, &classpath, "tp.Main");
+        assert!(jvm.contains("of Paris again"), "{jvm}");
+        assert_eq!(
+            compile_and_run_classpath(work, &classpath, Some("tp.Main")),
+            jvm,
+            "class path {classpath}"
+        );
+    }
+
+    let good = format!("main:{}", root.join("good").display());
+    let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .current_dir(work)
+        .args(["--check", "-cp", &good, "--main", "tp.Main"])
+        .arg("--stdlib")
+        .arg(stdlib_dir())
+        .output()
+        .expect("failed to run brolgac");
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn time_user_temporals_match_openjdk() {
+    assert_fixture_parity_all_modes("TimeUserTemporals", &[]);
+}
+
+/// Runs a `MessageFormat` fixture under `TZ=America/Los_Angeles` in all three modes, and returns
+/// whether the program links date formatting: whether any `SimpleDateFormat` method survives
+/// reachability, with and without the Java optimizer alike.
+fn message_fixture_links_dates(class_name: &str) -> bool {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
+        workdir.path(),
+    );
+    let (unopt, opt) = assert_class_dir_parity_in(
+        workdir.path(),
+        class_name,
+        &[Invocation {
+            env: &[("TZ", "America/Los_Angeles")],
+            ..Default::default()
+        }],
+        Default::default(),
+        None,
+        IrText::Keep,
+    );
+    let links = |artifacts: &CompileArtifacts| {
+        artifacts
+            .java_ir_before_opt()
+            .contains("jm_java_text_SimpleDateFormat_")
+    };
+    assert_eq!(links(&unopt), links(&opt), "{class_name}");
+    links(&opt)
+}
+
+/// `MessageFormat` date and time elements, with patterns built at run time: every style and a
+/// custom pattern, a `Date` and a `Long`, `toPattern`, parsing and the errors.
+#[test]
+fn message_format_date_and_time_elements_match_openjdk() {
+    assert!(message_fixture_links_dates("MessageDates"));
+}
+
+/// A program whose `MessageFormat` patterns are all constants with no date or time element
+/// behaves as on the JVM through every entry the compiler sends them to, and links no date
+/// formatting.
+#[test]
+fn constant_date_free_message_patterns_link_no_date_formatting() {
+    assert!(!message_fixture_links_dates("MessageDateFree"));
+}
+
+/// A plain `{n}` element given a `Date` formats it in the short date and time styles, through the
+/// argument, though the pattern is constant and date-free.
+#[test]
+fn a_plain_message_element_formats_a_date_argument_like_openjdk() {
+    assert!(message_fixture_links_dates("MessageDateArgument"));
+}
+
+/// Date-free constant patterns and date patterns in one program; subformats taken out of or put
+/// into a message bring back date elements through choice patterns; a subclass's `applyPattern`
+/// runs only when called.
+#[test]
+fn date_free_and_date_message_patterns_mix_like_openjdk() {
+    assert!(message_fixture_links_dates("MessageDatesMixed"));
+}
+
+/// Log messages with parameters go through `MessageFormat` with a pattern read at run time; a
+/// program that logs and makes no `Date` links no date formatting.
+#[test]
+fn log_message_parameters_link_no_date_formatting() {
+    assert!(!message_fixture_links_dates("MessageLogging"));
+}
+
+/// A log message's plain `{n}` element given a `Date` formats it as `MessageFormat` does.
+#[test]
+fn a_log_message_formats_a_date_argument_like_openjdk() {
+    assert!(message_fixture_links_dates("MessageLoggingDate"));
+}

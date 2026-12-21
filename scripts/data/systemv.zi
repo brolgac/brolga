@@ -1,0 +1,29 @@
+# The SystemV/* zone IDs, which the JVM still offers and the tz database no longer has. These
+# lines are this project's own, in zic(8) format, written to give the offsets the JVM reports
+# (checked by tests/fixtures/UtilTimeZones.java). Seven zones keep standard time; six add the
+# United States' daylight saving rules as they stood in 1976.
+
+# Rule	NAME	FROM	TO	-	IN	ON	AT	SAVE	LETTER/S
+Rule	SystemV	1900	1973	-	Apr	lastSun	2:00	1:00	D
+Rule	SystemV	1900	1973	-	Oct	lastSun	2:00	0	S
+Rule	SystemV	1974	only	-	Jan	6	2:00	1:00	D
+Rule	SystemV	1974	only	-	Nov	lastSun	2:00	0	S
+Rule	SystemV	1975	only	-	Feb	23	2:00	1:00	D
+Rule	SystemV	1975	only	-	Oct	lastSun	2:00	0	S
+Rule	SystemV	1976	max	-	Apr	Sun>=24	2:00	1:00	D
+Rule	SystemV	1976	max	-	Oct	Sun>=25	2:00	0	S
+
+# Zone	NAME		STDOFF	RULES	FORMAT
+Zone	SystemV/AST4	-4:00	-	AST
+Zone	SystemV/AST4ADT	-4:00	SystemV	A%sT
+Zone	SystemV/EST5	-5:00	-	EST
+Zone	SystemV/EST5EDT	-5:00	SystemV	E%sT
+Zone	SystemV/CST6	-6:00	-	CST
+Zone	SystemV/CST6CDT	-6:00	SystemV	C%sT
+Zone	SystemV/MST7	-7:00	-	MST
+Zone	SystemV/MST7MDT	-7:00	SystemV	M%sT
+Zone	SystemV/PST8	-8:00	-	PST
+Zone	SystemV/PST8PDT	-8:00	SystemV	P%sT
+Zone	SystemV/YST9	-9:00	-	YST
+Zone	SystemV/YST9YDT	-9:00	SystemV	Y%sT
+Zone	SystemV/HST10	-10:00	-	HST

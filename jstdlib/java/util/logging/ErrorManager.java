@@ -1,0 +1,30 @@
+package java.util.logging;
+
+/**
+ * Receives a handler's failures. This one prints the first to {@code System.err}, a line with the
+ * code and the message and then the exception's stack trace, and drops the rest.
+ */
+public class ErrorManager {
+    public static final int GENERIC_FAILURE = 0;
+    public static final int WRITE_FAILURE = 1;
+    public static final int FLUSH_FAILURE = 2;
+    public static final int CLOSE_FAILURE = 3;
+    public static final int OPEN_FAILURE = 4;
+    public static final int FORMAT_FAILURE = 5;
+
+    private boolean reported;
+
+    public ErrorManager() {
+    }
+
+    public synchronized void error(String msg, Exception ex, int code) {
+        if (reported) {
+            return;
+        }
+        reported = true;
+        System.err.println("java.util.logging.ErrorManager: " + code + (msg == null ? "" : ": " + msg));
+        if (ex != null) {
+            ex.printStackTrace();
+        }
+    }
+}

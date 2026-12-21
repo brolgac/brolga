@@ -1,0 +1,13 @@
+diff --git a/crates/brolga-rt/src/sched/monitor.rs b/crates/brolga-rt/src/sched/monitor.rs
+index 2dbb1a5..d24521b 100644
+--- a/crates/brolga-rt/src/sched/monitor.rs
++++ b/crates/brolga-rt/src/sched/monitor.rs
+@@ -324,7 +324,7 @@ impl<C: Clock> Scheduler<C> {
+     pub(crate) fn notify_all(&mut self, obj: ObjRef, word: u32) -> Result<(), NotOwner> {
+         let me = self.me();
+         if let Held::Inflated(monitor) = self.held(obj, word, me)? {
+-            while let Some(waiter) = self.monitors[monitor].waiters.head() {
++            if let Some(waiter) = self.monitors[monitor].waiters.head() {
+                 self.commit(waiter, Wake::Notified);
+             }
+         }

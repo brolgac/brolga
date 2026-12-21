@@ -1,0 +1,3 @@
+interface Vis {
+    int m();
+}

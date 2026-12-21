@@ -1,0 +1,12 @@
+brolga release signing: statement by the owner
+
+The account nanodeath-bot is an automation account that I control. Release
+tags of private pre-releases of brolgac are signed with the ssh key below.
+A tag signed with this key is a release I made.
+
+Key:         ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwLa5jKNXc5CHXhnKb4pzNI9oslrkJB7U9Pipx4+6tU
+Fingerprint: SHA256:kxxE3qp6OgPdJcqFm6TDvYc/FcPOpfdXEccNsnakh/Q
+Valid from:  2026-12-10 (tag v0.0.1)
+
+This statement is signed with my own ssh key, in the namespace
+"brolga-release-signer". A later statement replaces this one.

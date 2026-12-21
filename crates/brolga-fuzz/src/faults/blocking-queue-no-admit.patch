@@ -1,0 +1,14 @@
+diff --git a/jstdlib/java/util/concurrent/BlockingElements.java b/jstdlib/java/util/concurrent/BlockingElements.java
+index 4cb43d3..18195b9 100644
+--- a/jstdlib/java/util/concurrent/BlockingElements.java
++++ b/jstdlib/java/util/concurrent/BlockingElements.java
+@@ -337,9 +337,6 @@ final class BlockingElements<E> {
+     /** Takes out the element at a position and lets a waiting adder use the room. */
+     private E release(int position) {
+         E e = removeAt(position);
+-        if (Threads.cooperative()) {
+-            admit();
+-        }
+         return e;
+     }
+ 

@@ -1,0 +1,75 @@
+# Compile-time budget per machine, read by scripts/compile_budget.py.
+# `instructions` is the budget. `cpu_seconds` and `phases` (wall seconds per phase) are what
+# the recording run measured, for comparison when the budget fails.
+# Update with `python3 scripts/compile_budget.py --record` on the machine itself.
+
+margin = 0.05
+
+[cpu."13th Gen Intel(R) Core(TM) i9-13900HX"]
+recorded = "2026-12-14"
+
+[cpu."13th Gen Intel(R) Core(TM) i9-13900HX".program.hello]
+instructions = 1955274424
+cpu_seconds = 0.277
+phases = { "lift" = 0.0112, "reach" = 0.0208, "optimize" = 0.0717, "print-ir" = 0.0000, "lower" = 0.0239, "codegen" = 0.0896, "link" = 0.0529 }
+
+[cpu."13th Gen Intel(R) Core(TM) i9-13900HX".program.snakeyaml]
+instructions = 21482711162
+cpu_seconds = 2.967
+phases = { "lift" = 0.0166, "reach" = 0.2370, "optimize" = 1.1252, "print-ir" = 0.0000, "lower" = 0.3346, "codegen" = 1.1329, "link" = 0.1102 }
+
+[cpu."13th Gen Intel(R) Core(TM) i9-13900HX".program.exp4j]
+instructions = 3472380986
+cpu_seconds = 0.477
+phases = { "lift" = 0.0125, "reach" = 0.0357, "optimize" = 0.1383, "print-ir" = 0.0000, "lower" = 0.0443, "codegen" = 0.1778, "link" = 0.0603 }
+
+[cpu."13th Gen Intel(R) Core(TM) i9-13900HX".program.nbody-1]
+instructions = 5217530662
+cpu_seconds = 0.693
+phases = { "lift" = 0.0109, "reach" = 0.0487, "optimize" = 0.2194, "print-ir" = 0.0000, "lower" = 0.0698, "codegen" = 0.2752, "link" = 0.0588 }
+
+[cpu."AMD EPYC 9R45"]
+recorded = "2026-12-15"
+
+[cpu."AMD EPYC 9R45".program.hello]
+instructions = 1958483021
+cpu_seconds = 0.254
+phases = { "lift" = 0.0095, "reach" = 0.0152, "optimize" = 0.0507, "print-ir" = 0.0000, "lower" = 0.0192, "codegen" = 0.0720, "link" = 0.1670 }
+
+[cpu."AMD EPYC 9R45".program.snakeyaml]
+instructions = 21129902110
+cpu_seconds = 2.884
+phases = { "lift" = 0.0135, "reach" = 0.2097, "optimize" = 1.2385, "print-ir" = 0.0000, "lower" = 0.3584, "codegen" = 0.9293, "link" = 0.1192 }
+
+[cpu."AMD EPYC 9R45".program.exp4j]
+instructions = 3495831220
+cpu_seconds = 0.390
+phases = { "lift" = 0.0099, "reach" = 0.0257, "optimize" = 0.1040, "print-ir" = 0.0000, "lower" = 0.0420, "codegen" = 0.1429, "link" = 0.0587 }
+
+[cpu."AMD EPYC 9R45".program.nbody-1]
+instructions = 5221474816
+cpu_seconds = 0.613
+phases = { "lift" = 0.0094, "reach" = 0.0374, "optimize" = 0.1959, "print-ir" = 0.0000, "lower" = 0.0770, "codegen" = 0.2249, "link" = 0.0621 }
+
+[cpu."Neoverse-V2"]
+recorded = "2026-12-14"
+
+[cpu."Neoverse-V2".program.hello]
+instructions = 2055545995
+cpu_seconds = 0.296
+phases = { "lift" = 0.0110, "reach" = 0.0196, "optimize" = 0.0835, "print-ir" = 0.0000, "lower" = 0.0268, "codegen" = 0.0909, "link" = 0.0957 }
+
+[cpu."Neoverse-V2".program.snakeyaml]
+instructions = 21341038532
+cpu_seconds = 3.129
+phases = { "lift" = 0.0151, "reach" = 0.2376, "optimize" = 1.2191, "print-ir" = 0.0000, "lower" = 0.3345, "codegen" = 1.1615, "link" = 0.1420 }
+
+[cpu."Neoverse-V2".program.exp4j]
+instructions = 3618867919
+cpu_seconds = 0.508
+phases = { "lift" = 0.0113, "reach" = 0.0323, "optimize" = 0.1569, "print-ir" = 0.0000, "lower" = 0.0487, "codegen" = 0.1822, "link" = 0.0675 }
+
+[cpu."Neoverse-V2".program.nbody-1]
+instructions = 5306909557
+cpu_seconds = 0.749
+phases = { "lift" = 0.0104, "reach" = 0.0462, "optimize" = 0.2514, "print-ir" = 0.0000, "lower" = 0.0767, "codegen" = 0.2801, "link" = 0.0671 }

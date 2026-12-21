@@ -1,0 +1,878 @@
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.RunnableFuture;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Code a {@code ThreadPoolExecutor} calls: the thread factory, the rejection handler, the three
+ * hooks, the queue, a thread's {@code interrupt}, and the tasks. Each may call back into the
+ * pool, shut it down, or throw; the case prints the pool's counts from inside the call and after
+ * it. Every callback counts its calls and gives up past a limit.
+ */
+public class ThreadPoolCallbacks {
+    static final int LIMIT = 60_000;
+    /** The calls any one callback may get in one case. */
+    static final int CALLS = 200;
+
+    interface Call {
+        Object call() throws Exception;
+    }
+
+    static String mask(String text) {
+        return text.replaceAll("@[0-9a-f]+", "@#");
+    }
+
+    static String run(Call call) {
+        try {
+            return String.valueOf(call.call());
+        } catch (Throwable thrown) {
+            String message = thrown.getMessage();
+            return "threw " + thrown.getClass().getSimpleName() + (message == null ? "" : ": " + mask(message));
+        }
+    }
+
+    static String state(ThreadPoolExecutor pool) {
+        return "pool " + pool.getPoolSize() + " active " + pool.getActiveCount() + " queued "
+                + pool.getQueue().size() + " tasks " + pool.getTaskCount() + " completed "
+                + pool.getCompletedTaskCount() + " largest " + pool.getLargestPoolSize() + " shutdown "
+                + pool.isShutdown() + " terminating " + pool.isTerminating() + " terminated " + pool.isTerminated();
+    }
+
+    interface Condition {
+        boolean holds();
+    }
+
+    static void until(String what, Condition condition) {
+        for (int step = 0; !condition.holds(); step++) {
+            if (step > LIMIT) {
+                throw new AssertionError("still waiting for " + what);
+            }
+            try {
+                Thread.sleep(1);
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        }
+    }
+
+    static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(1, TimeUnit.MINUTES)) {
+                throw new AssertionError("latch not opened");
+            }
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    static void counted(AtomicInteger calls) {
+        if (calls.incrementAndGet() > CALLS) {
+            throw new AssertionError("a callback is called without end");
+        }
+    }
+
+    static void terminate(ThreadPoolExecutor pool) throws InterruptedException {
+        if (!pool.awaitTermination(1, TimeUnit.MINUTES)) {
+            throw new AssertionError("not terminated: " + state(pool));
+        }
+    }
+
+    static void join(Thread thread) throws InterruptedException {
+        thread.join(60_000);
+        if (thread.isAlive()) {
+            throw new AssertionError(thread.getName() + " still runs");
+        }
+    }
+
+    static Runnable named(String name) {
+        return new Runnable() {
+            @Override
+            public void run() {
+                System.out.println(name + " ran on " + Thread.currentThread().getName());
+            }
+
+            @Override
+            public String toString() {
+                return name;
+            }
+        };
+    }
+
+    /** Makes named threads, keeps them, and prints what escapes one. */
+    static final class Threads implements ThreadFactory {
+        final String prefix;
+        final List<Thread> made = new ArrayList<>();
+        final AtomicInteger calls = new AtomicInteger();
+
+        Threads(String prefix) {
+            this.prefix = prefix;
+        }
+
+        @Override
+        public Thread newThread(Runnable work) {
+            counted(calls);
+            Thread thread = new Thread(work, prefix + (made.size() + 1));
+            thread.setUncaughtExceptionHandler(
+                    (t, e) -> System.out.println("uncaught in " + t.getName() + ": " + e.getMessage()));
+            made.add(thread);
+            return thread;
+        }
+
+        void joinAll() throws InterruptedException {
+            for (Thread thread : new ArrayList<>(made)) {
+                join(thread);
+            }
+        }
+    }
+
+    static void factories() throws Exception {
+        ThreadPoolExecutor[] box = new ThreadPoolExecutor[1];
+        Threads submitting = new Threads("submitting-");
+        AtomicInteger asked = new AtomicInteger();
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), work -> {
+            System.out.println("in the factory: " + state(box[0]));
+            if (asked.incrementAndGet() == 1) {
+                box[0].execute(named("submitted by the factory"));
+                System.out.println("the factory submitted: " + state(box[0]) + " prestart "
+                        + box[0].prestartCoreThread());
+            }
+            return submitting.newThread(work);
+        });
+        box[0] = pool;
+        pool.execute(named("outer"));
+        pool.shutdown();
+        terminate(pool);
+        System.out.println("a factory that submits: asked " + asked + " " + state(pool));
+
+        AtomicInteger nulls = new AtomicInteger();
+        ThreadPoolExecutor none = new ThreadPoolExecutor(1, 2, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), work -> {
+            counted(nulls);
+            return null;
+        });
+        none.execute(named("never"));
+        System.out.println("a factory that makes no thread: " + state(none) + " asked " + nulls);
+        none.execute(named("never either"));
+        System.out.println("again: " + state(none) + " asked " + nulls);
+        System.out.println("prestart " + none.prestartCoreThread() + " " + none.prestartAllCoreThreads() + " asked "
+                + nulls);
+        none.setCorePoolSize(2);
+        System.out.println("a larger core size: asked " + nulls + " " + state(none));
+        none.shutdown();
+        System.out.println("shutdown with tasks no thread can run: " + state(none) + " await "
+                + none.awaitTermination(0, TimeUnit.SECONDS) + " asked " + nulls);
+        for (Object task : none.getQueue().toArray()) {
+            System.out.println("remove " + task + " " + none.remove((Runnable) task) + ": terminated "
+                    + none.isTerminated());
+        }
+        System.out.println("asked " + nulls + " " + state(none));
+
+        ThreadPoolExecutor handing = new ThreadPoolExecutor(0, 2, 1, TimeUnit.DAYS, new SynchronousQueue<>(), work -> {
+            counted(nulls);
+            return null;
+        });
+        nulls.set(0);
+        System.out.println("no thread and a queue that holds nothing: " + run(() -> {
+            handing.execute(named("refused"));
+            return "taken";
+        }) + " asked " + nulls + " " + state(handing));
+        handing.shutdown();
+        System.out.println("terminated " + handing.isTerminated());
+
+        Threads later = new Threads("later-");
+        AtomicInteger throwing = new AtomicInteger();
+        ThreadPoolExecutor thrown = new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), work -> {
+            if (throwing.incrementAndGet() <= 2) {
+                throw new IllegalStateException("factory " + throwing);
+            }
+            return later.newThread(work);
+        });
+        System.out.println("a factory that throws: " + run(() -> {
+            thrown.execute(named("lost"));
+            return "taken";
+        }) + " " + state(thrown));
+        System.out.println("prestart: " + run(thrown::prestartCoreThread) + " " + state(thrown));
+        CountDownLatch ran = new CountDownLatch(1);
+        thrown.execute(ran::countDown);
+        await(ran);
+        thrown.shutdown();
+        terminate(thrown);
+        System.out.println("then makes one: " + state(thrown) + " threads made " + later.made.size());
+
+        Threads closing = new Threads("closing-");
+        ThreadPoolExecutor shut = new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), work -> {
+            box[0].shutdown();
+            System.out.println("the factory shut the pool down: " + state(box[0]));
+            return closing.newThread(work);
+        });
+        box[0] = shut;
+        System.out.println("a factory that shuts down: " + run(() -> {
+            shut.execute(named("refused"));
+            return "taken";
+        }) + "; " + state(shut) + " thread started " + closing.made.get(0).getState());
+
+        Threads stopping = new Threads("stopping-");
+        ThreadPoolExecutor stop = new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), work -> {
+            System.out.println("the factory stops the pool: " + box[0].shutdownNow());
+            return stopping.newThread(work);
+        });
+        box[0] = stop;
+        System.out.println("a factory that calls shutdownNow: " + run(() -> {
+            stop.execute(named("refused"));
+            return "taken";
+        }) + "; " + state(stop));
+
+        Thread used = new Thread(() -> {});
+        used.start();
+        join(used);
+        ThreadPoolExecutor reusing =
+                new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), work -> used);
+        System.out.println("a factory that hands out a used thread: " + run(() -> {
+            reusing.execute(named("lost"));
+            return "taken";
+        }) + " " + state(reusing));
+        reusing.shutdown();
+        System.out.println("terminated " + reusing.isTerminated());
+    }
+
+    static void handlers() throws Exception {
+        Threads threads = new Threads("handler-");
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        List<String> ran = new ArrayList<>();
+        RejectedExecutionHandler dropping = (task, pool) -> {
+            counted(calls);
+            Runnable dropped = pool.getQueue().poll();
+            System.out.println("the handler drops " + dropped + " for " + task + ": " + state(pool));
+            pool.execute(task);
+            System.out.println("and has submitted again: " + state(pool));
+        };
+        ThreadPoolExecutor pool =
+                new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(1), threads, dropping);
+        pool.execute(() -> {
+            started.countDown();
+            await(release);
+        });
+        await(started);
+        for (String name : new String[] {"a", "b", "c"}) {
+            pool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    synchronized (ran) {
+                        ran.add(name);
+                    }
+                }
+
+                @Override
+                public String toString() {
+                    return name;
+                }
+            });
+        }
+        pool.setRejectedExecutionHandler((task, same) -> {
+            counted(calls);
+            if (same.isShutdown()) {
+                System.out.println("the handler is given " + task + " again: " + state(same));
+                return;
+            }
+            same.shutdown();
+            System.out.println("the handler shut the pool down: " + state(same));
+            same.execute(task);
+        });
+        System.out.println("a handler that shuts down and submits again: " + run(() -> {
+            pool.execute(named("d"));
+            return "returned";
+        }) + ", calls " + calls);
+        pool.setRejectedExecutionHandler((task, same) -> {
+            throw new IllegalStateException("handler: " + task);
+        });
+        System.out.println("a handler that throws: " + run(() -> {
+            pool.execute(named("e"));
+            return "returned";
+        }) + " " + state(pool));
+        release.countDown();
+        terminate(pool);
+        threads.joinAll();
+        System.out.println("ran " + ran + " " + state(pool));
+    }
+
+    /** A pool whose hooks throw when told to. */
+    static final class Failing extends ThreadPoolExecutor {
+        String failIn = "";
+        final AtomicInteger calls = new AtomicInteger();
+
+        Failing(BlockingQueue<Runnable> queue, ThreadFactory factory) {
+            super(1, 1, 1, TimeUnit.DAYS, queue, factory);
+        }
+
+        @Override
+        protected void beforeExecute(Thread thread, Runnable task) {
+            counted(calls);
+            System.out.println("before " + task + ": " + state(this));
+            if (failIn.contains("before")) {
+                throw new IllegalStateException("before " + task);
+            }
+        }
+
+        @Override
+        protected void afterExecute(Runnable task, Throwable thrown) {
+            counted(calls);
+            System.out.println("after " + task + " " + thrown + ": " + state(this));
+            if (failIn.contains("after")) {
+                throw new IllegalStateException("after " + task);
+            }
+        }
+
+        @Override
+        protected void terminated() {
+            counted(calls);
+            System.out.println("terminated: " + state(this) + " await " + run(() -> awaitTermination(0, TimeUnit.DAYS))
+                    + " execute " + run(() -> {
+                        execute(named("too late"));
+                        return "taken";
+                    }).startsWith("threw RejectedExecutionException: Task too late rejected from"));
+            if (failIn.contains("terminated")) {
+                throw new IllegalStateException("terminated");
+            }
+        }
+    }
+
+    static void hooks() throws Exception {
+        Threads threads = new Threads("hook-");
+        Failing pool = new Failing(new LinkedBlockingQueue<>(), threads);
+        String[] cases = {"before", "after", "before after"};
+        for (int i = 0; i < cases.length; i++) {
+            pool.failIn = cases[i];
+            boolean fails = i == 1;
+            String name = "task " + i;
+            pool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    System.out.println(name + " runs");
+                    if (fails) {
+                        throw new Error(name + " failed");
+                    }
+                }
+
+                @Override
+                public String toString() {
+                    return name;
+                }
+            });
+            join(threads.made.get(i));
+            int made = i + 2;
+            until("the replacement", () -> threads.made.size() == made && pool.getActiveCount() == 0);
+            System.out.println("hooks failing in '" + cases[i] + "': " + state(pool) + " threads made "
+                    + threads.made.size());
+        }
+        pool.failIn = "terminated";
+        Thread last = threads.made.get(cases.length);
+        pool.execute(new Runnable() {
+            @Override
+            public void run() {
+                pool.shutdown();
+            }
+
+            @Override
+            public String toString() {
+                return "the task that shuts down";
+            }
+        });
+        join(last);
+        System.out.println("terminated threw on the last thread: " + state(pool) + " await "
+                + pool.awaitTermination(1, TimeUnit.MINUTES));
+
+        Failing stopped = new Failing(new LinkedBlockingQueue<>(), new Threads("unused-"));
+        stopped.failIn = "terminated";
+        System.out.println("terminated throws in shutdown: " + run(() -> {
+            stopped.shutdown();
+            return "returned";
+        }) + " " + state(stopped) + " calls " + stopped.calls);
+        stopped.shutdown();
+        System.out.println("it is called once: " + stopped.shutdownNow() + " calls " + stopped.calls);
+
+        Threads again = new Threads("resubmit-");
+        AtomicInteger afters = new AtomicInteger();
+        CountDownLatch twice = new CountDownLatch(2);
+        ThreadPoolExecutor resubmitting =
+                new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), again) {
+                    @Override
+                    protected void afterExecute(Runnable task, Throwable thrown) {
+                        counted(afters);
+                        if (afters.get() == 1) {
+                            execute(task);
+                            System.out.println("afterExecute submitted the task again: " + state(this));
+                        }
+                    }
+                };
+        resubmitting.execute(twice::countDown);
+        await(twice);
+        resubmitting.shutdown();
+        terminate(resubmitting);
+        System.out.println("it ran twice: " + state(resubmitting) + " threads made " + again.made.size());
+    }
+
+    /** A queue that does one thing out of the ordinary, once it is armed. */
+    static final class Odd extends LinkedBlockingQueue<Runnable> {
+        private static final long serialVersionUID = 1;
+        transient String mode = "";
+        transient ThreadPoolExecutor pool;
+        final transient AtomicInteger calls = new AtomicInteger();
+
+        @Override
+        public boolean offer(Runnable task) {
+            counted(calls);
+            String now = mode;
+            switch (now) {
+                case "refuse":
+                    return false;
+                case "throw":
+                    throw new IllegalStateException("offer " + task);
+                case "shutdown after":
+                    mode = "";
+                    boolean taken = super.offer(task);
+                    pool.shutdown();
+                    System.out.println("offer took " + task + " and shut the pool down: " + state(pool));
+                    return taken;
+                case "shutdown before":
+                    mode = "";
+                    pool.shutdown();
+                    return super.offer(task);
+                case "stop after":
+                    mode = "";
+                    boolean kept = super.offer(task);
+                    System.out.println("offer took " + task + " and stopped the pool: " + pool.shutdownNow());
+                    return kept;
+                case "submit":
+                    mode = "";
+                    pool.execute(named("submitted by offer"));
+                    System.out.println("offer submitted another: " + state(pool));
+                    return super.offer(task);
+                default:
+                    return super.offer(task);
+            }
+        }
+
+        @Override
+        public Runnable take() throws InterruptedException {
+            counted(calls);
+            if (mode.equals("throw from take")) {
+                mode = "";
+                throw new IllegalStateException("take");
+            }
+            return super.take();
+        }
+    }
+
+    static void queues() throws Exception {
+        Threads threads = new Threads("refuse-");
+        Odd refusing = new Odd();
+        refusing.mode = "refuse";
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 3, 1, TimeUnit.DAYS, refusing, threads);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(3);
+        for (int i = 0; i < 3; i++) {
+            pool.execute(() -> {
+                started.countDown();
+                await(release);
+            });
+        }
+        await(started);
+        System.out.println("a queue that refuses: " + state(pool) + "; a fourth: " + run(() -> {
+            pool.execute(named("fourth"));
+            return "taken";
+        }));
+        refusing.mode = "throw";
+        System.out.println("a queue that throws: " + run(() -> {
+            pool.execute(named("fifth"));
+            return "taken";
+        }) + " " + state(pool));
+        refusing.mode = "";
+        release.countDown();
+        pool.shutdown();
+        terminate(pool);
+        threads.joinAll();
+
+        for (String mode : new String[] {"shutdown after", "shutdown before", "stop after", "submit"}) {
+            Threads made = new Threads(mode.replace(' ', '-') + "-");
+            Odd odd = new Odd();
+            ThreadPoolExecutor own = new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, odd, made);
+            odd.pool = own;
+            CountDownLatch open = new CountDownLatch(1);
+            CountDownLatch running = new CountDownLatch(1);
+            AtomicInteger interrupted = new AtomicInteger();
+            own.execute(() -> {
+                running.countDown();
+                try {
+                    if (!open.await(1, TimeUnit.MINUTES)) {
+                        throw new AssertionError("never released");
+                    }
+                } catch (InterruptedException e) {
+                    interrupted.incrementAndGet();
+                }
+            });
+            await(running);
+            odd.mode = mode;
+            String offered = run(() -> {
+                own.execute(named("offered"));
+                return "taken";
+            });
+            if (mode.equals("stop after")) {
+                terminate(own);
+            }
+            System.out.println("offer, " + mode + ": " + offered + "; " + state(own) + " " + own.getQueue());
+            open.countDown();
+            own.shutdown();
+            terminate(own);
+            made.joinAll();
+            System.out.println("offer, " + mode + ": " + state(own) + " running task interrupted " + interrupted);
+        }
+
+        Threads idle = new Threads("idle-shutdown-");
+        Odd last = new Odd();
+        ThreadPoolExecutor empty = new ThreadPoolExecutor(0, 1, 1, TimeUnit.DAYS, last, idle);
+        last.pool = empty;
+        last.mode = "shutdown after";
+        System.out.println("offer shuts down a pool with no thread: " + run(() -> {
+            empty.execute(named("offered"));
+            return "taken";
+        }) + "; " + state(empty) + " threads made " + idle.made.size());
+
+        Threads taking = new Threads("take-");
+        Odd broken = new Odd();
+        ThreadPoolExecutor failing = new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, broken, taking);
+        broken.mode = "throw from take";
+        CountDownLatch first = new CountDownLatch(1);
+        failing.execute(first::countDown);
+        await(first);
+        join(taking.made.get(0));
+        until("the replacement", () -> taking.made.size() == 2 && failing.getActiveCount() == 0);
+        System.out.println("a queue whose take throws ends its thread: " + state(failing) + " threads made "
+                + taking.made.size());
+        CountDownLatch second = new CountDownLatch(1);
+        failing.execute(second::countDown);
+        await(second);
+        failing.shutdown();
+        terminate(failing);
+        taking.joinAll();
+        System.out.println("and the replacement runs the next task: " + state(failing));
+    }
+
+    static void tasks() throws Exception {
+        Threads threads = new Threads("task-");
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 2, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), threads);
+        CountDownLatch done = new CountDownLatch(1);
+        pool.execute(() -> {
+            System.out.println("in a task: " + state(pool));
+            Runnable removed = named("removed by the task");
+            pool.execute(removed);
+            System.out.println("the task submitted one: " + state(pool) + " remove " + pool.remove(removed));
+            pool.setCorePoolSize(2);
+            pool.setCorePoolSize(1);
+            pool.purge();
+            pool.execute(named("submitted by a task"));
+            pool.shutdown();
+            System.out.println("the task shut the pool down: " + state(pool) + " await "
+                    + run(() -> pool.awaitTermination(0, TimeUnit.DAYS)) + " execute " + run(() -> {
+                        pool.execute(named("late"));
+                        return "taken";
+                    }).startsWith("threw RejectedExecutionException"));
+            done.countDown();
+        });
+        await(done);
+        terminate(pool);
+        threads.joinAll();
+        System.out.println("after: " + state(pool) + " threads made " + threads.made.size());
+
+        Threads stopping = new Threads("stop-");
+        ThreadPoolExecutor stopped =
+                new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), stopping);
+        Runnable queued = named("queued");
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch mayStop = new CountDownLatch(1);
+        stopped.execute(() -> {
+            entered.countDown();
+            await(mayStop);
+            List<Runnable> left = stopped.shutdownNow();
+            System.out.println("a task stops its own pool: " + (left.size() == 1 && left.get(0) == queued) + " "
+                    + state(stopped) + " interrupted " + Thread.currentThread().isInterrupted());
+        });
+        await(entered);
+        stopped.execute(queued);
+        mayStop.countDown();
+        terminate(stopped);
+        stopping.joinAll();
+        System.out.println("after: " + state(stopped));
+
+        Threads closing = new Threads("close-");
+        ThreadPoolExecutor closed = new ThreadPoolExecutor(2, 2, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), closing);
+        CountDownLatch inner = new CountDownLatch(1);
+        CountDownLatch submitted = new CountDownLatch(1);
+        closed.execute(() -> {
+            closed.execute(inner::countDown);
+            submitted.countDown();
+            await(inner);
+            System.out.println("a task waits for a task of its own pool: " + inner.getCount());
+        });
+        await(submitted);
+        closed.close();
+        System.out.println("closed: " + state(closed));
+    }
+
+    /** A thread whose {@code interrupt} throws while armed. */
+    static final class Armed extends Thread {
+        static volatile boolean armed;
+        static final AtomicInteger interrupts = new AtomicInteger();
+
+        Armed(Runnable work, String name) {
+            super(work, name);
+        }
+
+        @Override
+        public void interrupt() {
+            counted(interrupts);
+            if (armed) {
+                throw new IllegalStateException("interrupt");
+            }
+            super.interrupt();
+        }
+    }
+
+    static void interrupts() throws Exception {
+        List<Thread> made = new ArrayList<>();
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), work -> {
+            Thread thread = new Armed(work, "armed-" + (made.size() + 1));
+            made.add(thread);
+            return thread;
+        });
+        pool.prestartAllCoreThreads();
+        until("an idle thread", () -> made.get(0).getState() == Thread.State.WAITING);
+        Armed.armed = true;
+        System.out.println("shutdown when interrupt throws: " + run(() -> {
+            pool.shutdown();
+            return "returned";
+        }) + " " + state(pool) + " interrupts " + Armed.interrupts);
+        System.out.println("the pool is shut down: " + run(() -> {
+            pool.execute(named("late"));
+            return "taken";
+        }).startsWith("threw RejectedExecutionException") + " " + pool.awaitTermination(0, TimeUnit.DAYS));
+        Armed.armed = false;
+        pool.shutdown();
+        terminate(pool);
+        join(made.get(0));
+        // How often the JVM interrupts an idle thread on its way out is not fixed.
+        System.out.println("a second shutdown ends the idle thread: " + state(pool) + " interrupted again "
+                + (Armed.interrupts.get() > 1));
+
+        made.clear();
+        Armed.interrupts.set(0);
+        ThreadPoolExecutor sized = new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), work -> {
+            Thread thread = new Armed(work, "sized-" + (made.size() + 1));
+            made.add(thread);
+            return thread;
+        });
+        sized.prestartAllCoreThreads();
+        until("an idle thread", () -> made.get(0).getState() == Thread.State.WAITING);
+        Armed.armed = true;
+        System.out.println("setCorePoolSize when interrupt throws: " + run(() -> {
+            sized.setCorePoolSize(0);
+            return "returned";
+        }) + " core " + sized.getCorePoolSize() + " " + state(sized));
+        Armed.armed = false;
+        CountDownLatch ran = new CountDownLatch(1);
+        sized.execute(ran::countDown);
+        await(ran);
+        sized.shutdown();
+        terminate(sized);
+        join(made.get(0));
+        System.out.println("the pool still runs tasks: " + state(sized) + " threads made " + made.size());
+    }
+
+    /** A future equal to every other of its class. */
+    static final class Alike extends FutureTask<String> {
+        Alike(String value) {
+            super(() -> value);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Alike;
+        }
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
+    }
+
+    /** A queue that does one thing out of the ordinary while the pool asks it a question. */
+    static final class Busy extends LinkedBlockingQueue<Runnable> {
+        private static final long serialVersionUID = 1;
+        transient String mode = "";
+        transient ThreadPoolExecutor pool;
+        transient Runnable refill;
+        transient String noted = "";
+        final transient AtomicInteger calls = new AtomicInteger();
+
+        @Override
+        public boolean isEmpty() {
+            counted(calls);
+            if (mode.equals("prestart in isEmpty")) {
+                mode = "";
+                noted = "isEmpty prestarted " + pool.prestartCoreThread();
+            }
+            return super.isEmpty();
+        }
+
+        @Override
+        public Runnable poll(long timeout, TimeUnit unit) throws InterruptedException {
+            counted(calls);
+            if (mode.equals("refill in poll")) {
+                mode = "";
+                super.offer(refill);
+                return null;
+            }
+            return super.poll(timeout, unit);
+        }
+    }
+
+    /** Runs each task where it is submitted, and counts the futures it is asked to make. */
+    static final class Inline extends AbstractExecutorService {
+        int made;
+        int failAt;
+
+        @Override
+        protected <T> RunnableFuture<T> newTaskFor(Callable<T> callable) {
+            if (++made == failAt) {
+                throw new IllegalStateException("newTaskFor " + made);
+            }
+            return super.newTaskFor(callable);
+        }
+
+        @Override
+        public void execute(Runnable task) {
+            task.run();
+        }
+
+        @Override
+        public void shutdown() {}
+
+        @Override
+        public List<Runnable> shutdownNow() {
+            return List.of();
+        }
+
+        @Override
+        public boolean isShutdown() {
+            return false;
+        }
+
+        @Override
+        public boolean isTerminated() {
+            return false;
+        }
+
+        @Override
+        public boolean awaitTermination(long timeout, TimeUnit unit) {
+            return false;
+        }
+    }
+
+    /** What the pool decided before it called the program must still hold when it acts. */
+    static void decisionsAcrossCalls() throws Exception {
+        Threads threads = new Threads("purge-");
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(), threads);
+        pool.execute(() -> {
+            started.countDown();
+            await(release);
+        });
+        await(started);
+        Alike kept = new Alike("kept");
+        Alike cancelled = new Alike("cancelled");
+        pool.execute(kept);
+        pool.execute(cancelled);
+        cancelled.cancel(false);
+        pool.purge();
+        System.out.println("purge removes the cancelled one of two equal futures: " + pool.getQueue().size()
+                + " kept " + (pool.getQueue().peek() == kept));
+        release.countDown();
+        System.out.println("and the other runs: " + kept.get(1, TimeUnit.MINUTES));
+        pool.shutdown();
+        terminate(pool);
+        threads.joinAll();
+
+        Threads asked = new Threads("asked-");
+        boolean[] makes = new boolean[1];
+        Busy busy = new Busy();
+        ThreadPoolExecutor one = new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, busy,
+                work -> makes[0] ? asked.newThread(work) : null);
+        busy.pool = one;
+        CountDownLatch ran = new CountDownLatch(1);
+        one.execute(ran::countDown);
+        one.shutdown();
+        System.out.println("shut down with a task and no thread: " + state(one));
+        makes[0] = true;
+        busy.mode = "prestart in isEmpty";
+        boolean outer = one.prestartCoreThread();
+        System.out.println("a queue that starts a thread when asked whether it is empty: " + busy.noted
+                + ", the call that asked " + outer);
+        await(ran);
+        terminate(one);
+        asked.joinAll();
+        System.out.println("one thread for a maximum of one: threads made " + asked.made.size() + " "
+                + state(one));
+
+        Threads lasting = new Threads("refill-");
+        Busy refilled = new Busy();
+        ThreadPoolExecutor none = new ThreadPoolExecutor(0, 1, 1, TimeUnit.DAYS, refilled, lasting);
+        CountDownLatch both = new CountDownLatch(2);
+        refilled.refill = both::countDown;
+        refilled.mode = "refill in poll";
+        none.execute(both::countDown);
+        await(both);
+        none.shutdown();
+        terminate(none);
+        lasting.joinAll();
+        System.out.println("a timed poll that refills the queue and returns nothing: threads made "
+                + lasting.made.size() + " " + state(none));
+
+        Inline inline = new Inline();
+        System.out.println("invokeAny makes a future as it submits: "
+                + inline.invokeAny(List.<Callable<String>>of(() -> "first", () -> "second", () -> "third"))
+                + " made " + inline.made);
+        Inline failing = new Inline();
+        failing.failAt = 2;
+        System.out.println("so a newTaskFor that throws later does not matter: "
+                + run(() -> failing.invokeAny(List.<Callable<String>>of(() -> "first", () -> "second"), 1,
+                        TimeUnit.MINUTES))
+                + " made " + failing.made);
+        Inline second = new Inline();
+        second.failAt = 2;
+        System.out.println("unless it is reached: " + run(() -> second.invokeAny(List.<Callable<String>>of(() -> {
+            throw new IllegalStateException("first failed");
+        }, () -> "second"))) + " made " + second.made);
+    }
+
+    public static void main(String[] args) throws Exception {
+        decisionsAcrossCalls();
+        factories();
+        handlers();
+        hooks();
+        queues();
+        tasks();
+        interrupts();
+    }
+}

@@ -1,0 +1,3 @@
+interface Solo {
+    int m();
+}

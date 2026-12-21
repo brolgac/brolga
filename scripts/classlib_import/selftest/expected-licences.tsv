@@ -1,0 +1,6 @@
+Apache.java	Apache-2.0
+ApacheBsd.java	Apache-2.0,BSD-3-Clause
+Author.java	Apache-2.0
+Bsd4.java	refused: unknown licence header starting 'Copyright (c) 2007-present, Selftest Authors'
+Gpl.java	refused: unknown licence header starting 'This program is free software; you can redistribute it and/or modify it'
+Mit.java	refused: unknown licence header starting 'Copyright (c) 2026 Selftest'

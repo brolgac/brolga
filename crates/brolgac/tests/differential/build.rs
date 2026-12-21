@@ -1,0 +1,3310 @@
+//! Build options, project files, the library folder and index, caches, and the linker's output.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+use brolgac::{Assertions, Limits, OptConfig, ProgramSettings, Symbols, VerifyCodegen};
+use tempfile::TempDir;
+
+use super::common::{
+    CachedJavac, assert_same_output, collect_files_with_ext, compile_java_stages,
+    compile_program_to_executable_with_opts, copy_dir, fixture, javac_class_dir, javac_command,
+    javac_with_stdlib, jspecify_annotations_cp, run_tool, runtime_staticlib, stdlib_classes,
+    stdlib_dir, test_build, workspace_root,
+};
+use crate::{compile_cache, javac_cache, oracle, test_program::TestProgram, test_stdlib};
+
+#[test]
+fn reachable_nonempty_finalizer_warns_once_and_other_classes_do_not() {
+    // Explanation example: `new Child()` produces this warning when `Child` inherits an overridden, nonempty `finalize()` from `Parent`.
+    for (fixture_name, expected) in [
+        ("FinalizerWarning.java", Some("FinalizerWarning$Parent")),
+        (
+            "findings/FinalizerNativeWarning.java",
+            Some("FinalizerNativeWarning$Native"),
+        ),
+        ("FinalizerNoWarning.java", None),
+    ] {
+        let classes = javac_class_dir(&[fixture(fixture_name)]);
+        let main = Path::new(fixture_name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .expect("a fixture has a UTF-8 stem");
+        let run = |args: &[&str]| {
+            Command::new(env!("CARGO_BIN_EXE_brolgac"))
+                .arg("--no-project")
+                .arg("-cp")
+                .arg(classes.path())
+                .args(["--main", main])
+                .args(args)
+                .arg("--stdlib")
+                .arg(stdlib_dir())
+                .arg("--runtime")
+                .arg(runtime_staticlib())
+                .output()
+                .expect("run brolgac")
+        };
+        let check = run(&["--check", "--format=json"]);
+        assert!(
+            check.status.success(),
+            "{}",
+            String::from_utf8_lossy(&check.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&check.stdout).expect("check JSON");
+        let warnings = report["class_path_findings"].as_array();
+        match expected {
+            Some(class) => {
+                let warnings = warnings.expect("finalizer warnings");
+                assert_eq!(warnings.len(), 1, "{report}");
+                assert_eq!(warnings[0]["kind"]["type"], "FinalizerNeverRuns");
+                assert_eq!(warnings[0]["kind"]["class"], class);
+                assert_eq!(warnings[0]["category"], "Ignored");
+            }
+            None => assert!(warnings.is_none(), "{report}"),
+        }
+        let output = TempDir::new().expect("output folder");
+        let executable = output.path().join("program");
+        let build = run(&["-o", executable.to_str().expect("UTF-8 path")]);
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&build.stderr);
+        assert_eq!(
+            stderr.matches("finalizer never runs").count(),
+            usize::from(expected.is_some()),
+            "{stderr}"
+        );
+        assert_eq!(
+            stderr.contains("warning[FinalizerNeverRuns]"),
+            expected.is_some(),
+            "{stderr}"
+        );
+        let binary = fs::read(&executable).expect("read built program");
+        let json_build = run(&[
+            "-o",
+            executable.to_str().expect("UTF-8 path"),
+            "--format=json",
+        ]);
+        assert!(
+            json_build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&json_build.stderr)
+        );
+        let build_report: serde_json::Value =
+            serde_json::from_slice(&json_build.stdout).expect("build JSON");
+        assert_eq!(
+            build_report["findings"]
+                .as_array()
+                .expect("build findings")
+                .len(),
+            usize::from(expected.is_some()),
+            "{build_report}"
+        );
+        assert_eq!(fs::read(&executable).expect("read rebuilt program"), binary);
+    }
+}
+
+/// The status page's "Stack traces" row quotes the library's packages.
+#[test]
+fn status_page_quotes_the_library_packages() {
+    let features = fs::read_to_string(workspace_root().join("tests/status/features.toml"))
+        .expect("failed to read features.toml");
+    let quoted = brolga_frontend::LIBRARY_PACKAGES
+        .iter()
+        .map(|p| format!("`{p}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert!(
+        features.contains(&format!("({quoted})")),
+        "the Stack traces row must quote ({quoted})"
+    );
+}
+
+/// Each class and member of the library that a program can name and OpenJDK 25 lacks is on the
+/// list of approved public surface.
+#[test]
+fn the_library_adds_no_unlisted_public_surface() {
+    let output = Command::new("python3")
+        .arg(workspace_root().join("scripts/public_surface.py"))
+        .arg("library")
+        .arg(test_stdlib::dir())
+        .output()
+        .expect("python3 runs");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A cached javac run, whether it stores the entry or replays it, leaves the output folder as
+/// javac itself does.
+#[test]
+fn cached_javac_writes_what_javac_writes() {
+    let source = fixture("LambdaMarkers.java");
+    let compile = |cached: bool| {
+        let out = TempDir::new().expect("failed to create temp dir");
+        let mut cmd = javac_command();
+        cmd.arg("-d").arg(out.path()).arg(&source);
+        let status = if cached {
+            cmd.cached_output()
+        } else {
+            cmd.output()
+        }
+        .expect("failed to invoke javac")
+        .status;
+        assert!(status.success());
+        let mut files = Vec::new();
+        collect_files_with_ext(out.path(), "class", &mut files);
+        files.sort();
+        files
+            .iter()
+            .map(|f| {
+                let rel = f.strip_prefix(out.path()).expect("under out").to_owned();
+                (rel, fs::read(f).expect("class file"))
+            })
+            .collect::<Vec<_>>()
+    };
+    let real = compile(false);
+    assert!(!real.is_empty());
+    assert_eq!(compile(true), real, "first cached run");
+    assert_eq!(compile(true), real, "replayed run");
+}
+
+/// The compile cache compiles again when anything in its key changes: a class byte, the class
+/// order, the entry class, an option, a program setting or the compiler. A hit returns the
+/// artifacts the compile returned and links a program that prints the same.
+#[test]
+fn compile_cache_misses_on_a_changed_option_or_class_byte() {
+    use compile_cache::{Program, Source};
+
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(&[vec![fixture("CompileCacheProbe.java")]], workdir.path());
+    let read = |name: &str| fs::read(workdir.path().join(name)).expect("class file");
+    let probe = read("CompileCacheProbe.class");
+    let other = read("CompileCacheProbeOther.class");
+    let mut changed = probe.clone();
+    let at = changed
+        .windows(11)
+        .position(|w| w == b"cache probe")
+        .expect("the probe's string constant");
+    changed[at + 9] = b'B';
+
+    let with = |app: &[&Vec<u8>]| {
+        let mut classes = stdlib_classes().to_vec();
+        classes.extend(app.iter().map(|c| (*c).clone()));
+        classes
+    };
+    let classes = with(&[&probe, &other]);
+    let reordered = with(&[&other, &probe]);
+    let byte_changed = with(&[&changed, &other]);
+    let opt = OptConfig {
+        keep_ir_text: true,
+        ..OptConfig::all_enabled()
+    };
+    let no_inline = OptConfig {
+        inline: false,
+        ..opt.clone()
+    };
+    let assertions = ProgramSettings {
+        assertions: Assertions::Enabled,
+        ..ProgramSettings::default()
+    };
+    let limits = ProgramSettings {
+        limits: Limits {
+            max_heap: Some(64 << 20),
+            stack_size: None,
+        },
+        ..ProgramSettings::default()
+    };
+
+    let root = TempDir::new().expect("failed to create cache dir");
+    let compiler = compile_cache::this_compiler();
+    let run = |compiler: &[u8], program: Program<'_>| {
+        let exe = workdir.path().join("probe");
+        let (artifacts, source) = compile_cache::compile_and_link(
+            root.path(),
+            compiler,
+            &program,
+            runtime_staticlib(),
+            &exe,
+        )
+        .expect("compile");
+        let out = Command::new(&exe).test_output(program.entry_class);
+        assert!(out.status.success());
+        (
+            artifacts,
+            source,
+            String::from_utf8(out.stdout).expect("utf-8"),
+        )
+    };
+    let program = |classes, entry_class, opt_config, settings| Program {
+        class_binaries: classes,
+        entry_class,
+        opt_config,
+        settings,
+    };
+    let default = ProgramSettings::default();
+
+    let (first, source, out) = run(
+        compiler,
+        program(&classes, "CompileCacheProbe", &opt, default),
+    );
+    assert_eq!((source, out.as_str()), (Source::Compiled, "cache probe\n"));
+    // A change that only the link reads reuses the object, and the link follows it.
+    let kept = OptConfig {
+        symbols: Symbols::Kept,
+        ..opt.clone()
+    };
+    let exe = workdir.path().join("probe");
+    assert!(!has_symbol_table(&exe));
+    let (_, source, out) = run(
+        compiler,
+        program(&classes, "CompileCacheProbe", &kept, default),
+    );
+    assert_eq!((source, out.as_str()), (Source::Cached, "cache probe\n"));
+    assert!(has_symbol_table(&exe));
+    let (hit, source, out) = run(
+        compiler,
+        program(&classes, "CompileCacheProbe", &opt, default),
+    );
+    assert_eq!((source, out.as_str()), (Source::Cached, "cache probe\n"));
+    assert_eq!(hit.java_ir(), first.java_ir());
+    assert_eq!(hit.jrt_ir(), first.jrt_ir());
+    assert_eq!(hit.opt_stats, first.opt_stats);
+    assert_eq!(hit.resources, first.resources);
+
+    let misses = [
+        (
+            "class byte",
+            compiler,
+            program(&byte_changed, "CompileCacheProbe", &opt, default),
+            "cache proBe\n",
+        ),
+        (
+            "class order",
+            compiler,
+            program(&reordered, "CompileCacheProbe", &opt, default),
+            "cache probe\n",
+        ),
+        (
+            "entry class",
+            compiler,
+            program(&classes, "CompileCacheProbeOther", &opt, default),
+            "other entry\n",
+        ),
+        (
+            "option",
+            compiler,
+            program(&classes, "CompileCacheProbe", &no_inline, default),
+            "cache probe\n",
+        ),
+        (
+            "assertions",
+            compiler,
+            program(&classes, "CompileCacheProbe", &opt, assertions),
+            "cache probe\n",
+        ),
+        (
+            "limits",
+            compiler,
+            program(&classes, "CompileCacheProbe", &opt, limits),
+            "cache probe\n",
+        ),
+        (
+            "compiler",
+            &[0u8; 32][..],
+            program(&classes, "CompileCacheProbe", &opt, default),
+            "cache probe\n",
+        ),
+    ];
+    for (what, compiler, program, expected) in misses {
+        let (_, source, out) = run(compiler, program);
+        assert_eq!(
+            (source, out.as_str()),
+            (Source::Compiled, expected),
+            "changed {what}"
+        );
+    }
+}
+
+/// The test library's folder is named by the javac cache's key for its javac run, so editing or
+/// adding a library source gives a new folder, which is then built. Restoring a source returns
+/// to the first folder, because the key reads contents, not times.
+#[test]
+fn library_folder_follows_every_library_source() {
+    let workspace = TempDir::new().unwrap();
+    for root in brolgac::stdlib::SOURCE_ROOTS {
+        copy_dir(&workspace_root().join(root), &workspace.path().join(root));
+    }
+    let key = || {
+        let out = TempDir::new().unwrap();
+        javac_cache::key(&test_stdlib::command(workspace.path(), out.path()))
+    };
+    let original = key();
+    assert_eq!(key(), original, "an unchanged tree keeps its folder");
+
+    let jstdlib_source = workspace.path().join("jstdlib/java/lang/Enum.java");
+    let text = fs::read_to_string(&jstdlib_source).unwrap();
+    fs::write(&jstdlib_source, format!("{text}// edited\n")).unwrap();
+    assert_ne!(
+        key(),
+        original,
+        "an edited jstdlib source gives a new folder"
+    );
+    fs::write(&jstdlib_source, &text).unwrap();
+    assert_eq!(
+        key(),
+        original,
+        "the restored source returns to the first folder"
+    );
+
+    let classlib_source = workspace.path().join("classlib/src/java/util/EnumSet.java");
+    let text = fs::read_to_string(&classlib_source).unwrap();
+    fs::write(&classlib_source, format!("{text}// edited\n")).unwrap();
+    assert_ne!(
+        key(),
+        original,
+        "an edited classlib source gives a new folder"
+    );
+    fs::write(&classlib_source, &text).unwrap();
+
+    fs::write(
+        workspace.path().join("jstdlib/java/lang/AddedForTest.java"),
+        "package java.lang;\n\nfinal class AddedForTest {\n}\n",
+    )
+    .unwrap();
+    assert_ne!(key(), original, "an added source gives a new folder");
+}
+
+/// The class files under `dir` in the order the command line walks a class path folder: each
+/// folder's entries sorted, folders entered where they sort.
+fn walk_class_path(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .expect("the class path folder is readable")
+        .map(|e| e.expect("a folder entry is readable").path())
+        .collect();
+    entries.sort();
+    for entry in entries {
+        if entry.is_dir() {
+            walk_class_path(&entry, out);
+        } else if entry.extension().is_some_and(|e| e == "class") {
+            out.push(entry);
+        }
+    }
+}
+
+/// The library index lists every class file of the test library in class path order, and holds
+/// for each exactly the facts a parse of that file gives.
+#[test]
+fn library_index_round_trips_every_class() {
+    use brolga_frontend::{facts::ClassFacts, index::LibraryIndex};
+
+    let dir = test_stdlib::dir();
+    let index = LibraryIndex::open(dir).unwrap_or_else(|e| panic!("{e}"));
+    let mut walked = Vec::new();
+    walk_class_path(dir, &mut walked);
+    let walked: Vec<String> = walked
+        .iter()
+        .map(|p| p.strip_prefix(dir).unwrap().to_str().unwrap().to_owned())
+        .collect();
+    let recorded: Vec<&str> = index
+        .files
+        .records
+        .iter()
+        .map(|r| r.path.as_str())
+        .collect();
+    assert_eq!(recorded, walked, "the index lists the class path order");
+    assert_eq!(index.facts.len(), recorded.len());
+    for (i, facts) in index.facts.iter().enumerate() {
+        let bytes = index.files.read(i).unwrap_or_else(|e| panic!("{e}"));
+        let cf = ristretto_classfile::ClassFile::from_slice(&bytes).unwrap();
+        let parsed = ClassFacts::from_class_file(&cf).unwrap();
+        assert!(
+            *facts == parsed,
+            "{}: the index's facts differ from a parse of the file",
+            recorded[i]
+        );
+    }
+}
+
+/// A library index from another compiler, a damaged or missing index, and a class file that is
+/// gone or changed after the index was written are each refused, naming the folder.
+#[test]
+fn library_index_refuses_a_stale_folder() {
+    use brolga_frontend::index::{INDEX_FILE, IndexError, LibraryIndex};
+
+    let lib = TempDir::new().unwrap();
+    let dir = lib.path();
+    copy_dir(test_stdlib::dir(), dir);
+    let index_path = dir.join(INDEX_FILE);
+    let original = fs::read(&index_path).unwrap();
+    let refused = |what: &str, check: fn(&IndexError) -> bool| {
+        let e = LibraryIndex::open(dir).expect_err(what);
+        assert!(check(&e), "{what}: {e:?}");
+        let message = e.to_string();
+        assert!(
+            message.contains(&dir.display().to_string()) && message.contains("--build-stdlib"),
+            "{what}: {message}"
+        );
+    };
+
+    // Bytes 8 to 40 hold the compiler key, 40 to 72 the content key.
+    let mut other_key = original.clone();
+    other_key[8] ^= 1;
+    fs::write(&index_path, &other_key).unwrap();
+    refused("another compiler's key", |e| {
+        matches!(e, IndexError::Stale { .. })
+    });
+    let mut other_content = original.clone();
+    other_content[40] ^= 1;
+    fs::write(&index_path, &other_content).unwrap();
+    refused("a wrong content key", |e| {
+        matches!(e, IndexError::Corrupt { .. })
+    });
+    fs::write(&index_path, &original[..original.len() - 1]).unwrap();
+    refused("a truncated index", |e| {
+        matches!(e, IndexError::Corrupt { .. })
+    });
+    fs::remove_file(&index_path).unwrap();
+    refused("no index", |e| matches!(e, IndexError::Missing { .. }));
+    fs::write(&index_path, &original).unwrap();
+
+    let index = LibraryIndex::open(dir).unwrap_or_else(|e| panic!("{e}"));
+    let position = |path: &str| {
+        index
+            .files
+            .records
+            .iter()
+            .position(|r| r.path == path)
+            .unwrap()
+    };
+    let string = position("java/lang/String.class");
+    let integer = position("java/lang/Integer.class");
+    let string_path = dir.join("java/lang/String.class");
+    let bytes = fs::read(&string_path).unwrap();
+    let read_refused = |what: &str, check: fn(&IndexError) -> bool| {
+        let e = index.files.read(string).expect_err(what);
+        assert!(check(&e), "{what}: {e:?}");
+        let message = e.to_string();
+        assert!(
+            message.contains("java/lang/String.class")
+                && message.contains(&dir.display().to_string()),
+            "{what}: {message}"
+        );
+        index
+            .files
+            .read(integer)
+            .unwrap_or_else(|e| panic!("{what}: {e}"));
+    };
+
+    let mut same_size = bytes.clone();
+    *same_size.last_mut().unwrap() ^= 1;
+    fs::write(&string_path, &same_size).unwrap();
+    read_refused("a changed byte", |e| {
+        matches!(e, IndexError::ClassChanged { .. })
+    });
+    let mut longer = bytes.clone();
+    longer.push(0);
+    fs::write(&string_path, &longer).unwrap();
+    read_refused("a longer file", |e| {
+        matches!(e, IndexError::ClassChanged { .. })
+    });
+    fs::remove_file(&string_path).unwrap();
+    read_refused("a deleted file", |e| {
+        matches!(e, IndexError::ClassMissing { .. })
+    });
+    fs::write(&string_path, &bytes).unwrap();
+    assert_eq!(index.files.read(string).unwrap(), bytes);
+}
+
+/// A program compiled against the indexed test library is byte-identical to the same program
+/// compiled against that library's class files parsed in full, for the budget's hello and a sample
+/// of fixtures. Both sides start from the same bytes and the same
+/// settings record, so only the library path differs.
+#[test]
+fn library_index_compiles_match_full_parse() {
+    use brolga_frontend::{IndexedLibrary, LibraryClasses};
+
+    let dir = test_stdlib::dir();
+    let mut walked = Vec::new();
+    walk_class_path(dir, &mut walked);
+    let library_bytes: Vec<Vec<u8>> = walked.iter().map(|p| fs::read(p).unwrap()).collect();
+    let mut programs: Vec<(String, Vec<PathBuf>, String)> = vec![(
+        "Hello".to_owned(),
+        vec![workspace_root().join("tests/budget/Hello.java")],
+        "Hello".to_owned(),
+    )];
+    for name in [
+        "LambdaClassNames",
+        "EnumPatternSwitches",
+        "InterfacesAndItables",
+        "RuntimeClassInit",
+        "Exceptions",
+        "RecordsAndSwitches",
+        "LinkedHashMapAccessOrder",
+        "FunctionInterfaces",
+    ] {
+        programs.push((
+            name.to_owned(),
+            vec![fixture(&format!("{name}.java"))],
+            name.to_owned(),
+        ));
+    }
+
+    let out = TempDir::new().unwrap();
+    let runtime = runtime_staticlib();
+    let opt = test_build(OptConfig::all_enabled());
+    std::thread::scope(|scope| {
+        for (name, sources, entry) in &programs {
+            let (out, library_bytes, opt) = (out.path(), &library_bytes, &opt);
+            scope.spawn(move || {
+                let classes = TempDir::new().unwrap();
+                let javac = javac_command()
+                    .arg("-cp")
+                    .arg(jspecify_annotations_cp())
+                    .arg("-d")
+                    .arg(classes.path())
+                    .args(sources)
+                    .cached_output()
+                    .expect("failed to invoke javac");
+                assert!(javac.status.success(), "javac failed for {name}");
+                let mut paths = Vec::new();
+                collect_files_with_ext(classes.path(), "class", &mut paths);
+                paths.sort();
+                let program: Vec<Vec<u8>> = paths.iter().map(|p| fs::read(p).unwrap()).collect();
+
+                let (library, facts) =
+                    LibraryClasses::open(&[dir.to_owned()]).unwrap_or_else(|e| panic!("{e}"));
+                let indexed = out.join(format!("{name}-index"));
+                brolgac::compile_program_to_executable_retaining(
+                    Some(IndexedLibrary {
+                        classes: &library,
+                        facts,
+                    }),
+                    &program,
+                    entry,
+                    runtime,
+                    &indexed,
+                    opt.clone(),
+                    ProgramSettings::default(),
+                    None,
+                    &[],
+                )
+                .unwrap_or_else(|e| panic!("{name} against the index: {e}"));
+
+                let mut all = library_bytes.clone();
+                all.extend(program);
+                let parsed = out.join(format!("{name}-parsed"));
+                brolgac::compile_program_to_executable_with_resources(
+                    &all,
+                    entry,
+                    runtime,
+                    &parsed,
+                    opt.clone(),
+                    ProgramSettings::default(),
+                    None,
+                    &[],
+                )
+                .unwrap_or_else(|e| panic!("{name} against parsed classes: {e}"));
+                assert!(
+                    fs::read(&indexed).unwrap() == fs::read(&parsed).unwrap(),
+                    "{name}: the executable built through the library index differs from the \
+                     one built from the parsed class files"
+                );
+            });
+        }
+    });
+}
+
+/// Through the command line, a library folder whose index no longer matches a class the program
+/// reaches is refused, naming the class or the folder, while the same folder passed as class
+/// files compiles. A class the program never reaches is not read, so editing it changes
+/// nothing, as `--stdlib`'s help says.
+#[test]
+fn compiling_against_a_stale_library_index_is_refused() {
+    use brolga_frontend::index::INDEX_FILE;
+
+    let work = TempDir::new().unwrap();
+    let lib = work.path().join("lib");
+    copy_dir(test_stdlib::dir(), &lib);
+    let hello = javac_class_dir(&[workspace_root().join("tests/budget/Hello.java")]);
+    let brolgac = |args: &[&std::ffi::OsStr], out: &str| {
+        Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(work.path())
+            .arg("--no-project")
+            .args(args)
+            .args(["--main", "Hello", "--runtime"])
+            .arg(runtime_staticlib())
+            .args(["-o", out])
+            .output()
+            .unwrap()
+    };
+    let with_index = |out: &str| {
+        brolgac(
+            &[
+                "-cp".as_ref(),
+                hello.path().as_os_str(),
+                "--stdlib".as_ref(),
+                lib.as_os_str(),
+            ],
+            out,
+        )
+    };
+    let refused = |out: &str, expected: &[&str]| {
+        let result = with_index(out);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(1), "{stderr}");
+        for text in expected {
+            assert!(stderr.contains(text), "expected {text:?} in: {stderr}");
+        }
+        assert!(!work.path().join(out).exists(), "{out} must not be written");
+    };
+    let compiles = |result: std::process::Output, what: &str| {
+        assert!(
+            result.status.success(),
+            "{what}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    };
+    let lib_text = lib.display().to_string();
+
+    // An edit to a class hello never reaches is not seen.
+    let unreached = lib.join("java/time/chrono/ChronoPeriodImpl.class");
+    let unreached_bytes = fs::read(&unreached).unwrap();
+    let mut edited = unreached_bytes.clone();
+    edited.push(0);
+    fs::write(&unreached, &edited).unwrap();
+    compiles(with_index("unreached"), "an edited unreached class");
+    fs::write(&unreached, &unreached_bytes).unwrap();
+
+    // One byte of `String`'s source file name, at the same length, so the file still parses.
+    let string = lib.join("java/lang/String.class");
+    let original = fs::read(&string).unwrap();
+    let at = original
+        .windows(b"String.java".len())
+        .position(|w| w == b"String.java")
+        .expect("String.class names its source file");
+    let mut changed = original.clone();
+    changed[at + 5] = b'h';
+    fs::write(&string, &changed).unwrap();
+    refused(
+        "changed",
+        &[
+            "java/lang/String.class",
+            &lib_text,
+            "changed after its library index",
+        ],
+    );
+    let run = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .current_dir(work.path())
+        .arg("--no-project")
+        .arg("-cp")
+        .arg(hello.path())
+        .arg("--stdlib")
+        .arg(&lib)
+        .args(["--main", "Hello", "--run"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        run.status.code() == Some(1) && stderr.contains("changed after its library index"),
+        "--run: {stderr}"
+    );
+    // `--check` stops the same way: the message as text, or a `failed` report with it as JSON.
+    let check = |format: &str| {
+        Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(work.path())
+            .arg("--no-project")
+            .arg("-cp")
+            .arg(hello.path())
+            .arg("--stdlib")
+            .arg(&lib)
+            .args(["--main", "Hello", "--check", &format!("--format={format}")])
+            .output()
+            .unwrap()
+    };
+    let text = check("text");
+    let stderr = String::from_utf8_lossy(&text.stderr);
+    assert!(
+        text.status.code() == Some(1)
+            && text.stdout.is_empty()
+            && stderr.contains("changed after its library index"),
+        "--check: {stderr}"
+    );
+    let json = check("json");
+    assert_eq!(json.status.code(), Some(1));
+    let report: serde_json::Value =
+        serde_json::from_slice(&json.stdout).expect("--check --format=json prints a report");
+    assert_eq!(report["outcome"], "failed", "{report}");
+    let error = report["error"].as_str().expect("an error");
+    assert!(
+        error.contains("changed after its library index") && stderr.contains(error),
+        "{report}"
+    );
+    compiles(
+        brolgac(
+            &[lib.as_os_str(), "-cp".as_ref(), hello.path().as_os_str()],
+            "positional",
+        ),
+        "the changed folder as class files",
+    );
+    fs::write(&string, &original).unwrap();
+
+    fs::remove_file(&string).unwrap();
+    refused(
+        "deleted",
+        &[
+            "java/lang/String.class",
+            &lib_text,
+            "is listed in the library index",
+        ],
+    );
+    fs::write(&string, &original).unwrap();
+
+    let index = lib.join(INDEX_FILE);
+    let index_bytes = fs::read(&index).unwrap();
+    let mut other_key = index_bytes.clone();
+    other_key[8] ^= 1;
+    fs::write(&index, &other_key).unwrap();
+    refused("stale", &[&lib_text, "written by another build of brolgac"]);
+    fs::write(&index, &index_bytes).unwrap();
+
+    compiles(with_index("restored"), "the restored folder");
+}
+
+/// A copy of the compiler in a fresh folder, beside which it looks for its standard library, and
+/// a compiled `Hello` to give it.
+struct CopiedCompiler {
+    dir: TempDir,
+}
+
+impl CopiedCompiler {
+    fn new() -> Self {
+        let dir = TempDir::new().expect("temp dir");
+        fs::create_dir(dir.path().join("bin")).expect("bin dir");
+        fs::copy(
+            env!("CARGO_BIN_EXE_brolgac"),
+            dir.path().join("bin/brolgac"),
+        )
+        .expect("copy compiler");
+        let source = dir.path().join("Hello.java");
+        fs::write(
+            &source,
+            "public class Hello { public static void main(String[] a) { System.out.println(\"hello\"); } }",
+        )
+        .expect("write source");
+        run_tool(dir.path(), "javac", &["-d", "classes", "Hello.java"]);
+        CopiedCompiler { dir }
+    }
+
+    fn stdlib(&self) -> PathBuf {
+        self.dir.path().join("bin/stdlib")
+    }
+
+    /// Compiles `Hello` with the class path form, which uses the library beside the compiler.
+    fn compile(&self, output: &str) -> std::process::Output {
+        Command::new(self.dir.path().join("bin/brolgac"))
+            .current_dir(self.dir.path())
+            .args([
+                "-cp",
+                "classes",
+                "--main",
+                "Hello",
+                "-o",
+                output,
+                "--runtime",
+            ])
+            .arg(runtime_staticlib())
+            .output()
+            .expect("failed to run the copied compiler")
+    }
+}
+
+/// A folder named `stdlib` that brolgac did not create is never deleted or replaced, whether it
+/// is a directory or a symbolic link, and the error names it.
+#[test]
+fn a_foreign_stdlib_folder_beside_the_compiler_survives() {
+    let copied = CopiedCompiler::new();
+    let foreign = copied.stdlib();
+    fs::create_dir(&foreign).expect("foreign dir");
+    fs::write(foreign.join("keep.txt"), "mine").expect("foreign file");
+    let out = copied.compile("hello");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "compiled over a foreign stdlib folder: {stderr}"
+    );
+    assert!(stderr.contains(&foreign.display().to_string()), "{stderr}");
+    assert_eq!(
+        fs::read_to_string(foreign.join("keep.txt")).expect("file survives"),
+        "mine"
+    );
+    assert_eq!(fs::read_dir(&foreign).expect("dir survives").count(), 1);
+
+    fs::remove_file(foreign.join("keep.txt")).expect("clear");
+    fs::remove_dir(&foreign).expect("clear");
+    let target = copied.dir.path().join("elsewhere");
+    fs::create_dir(&target).expect("link target");
+    fs::write(target.join("keep.txt"), "mine").expect("target file");
+    std::os::unix::fs::symlink(&target, &foreign).expect("symlink");
+    let out = copied.compile("hello");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "compiled over a symlinked stdlib folder: {stderr}"
+    );
+    assert!(stderr.contains(&foreign.display().to_string()), "{stderr}");
+    assert!(
+        fs::symlink_metadata(&foreign)
+            .expect("link survives")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read_to_string(target.join("keep.txt")).expect("target survives"),
+        "mine"
+    );
+}
+
+/// Several compilers started at once against a missing library: one builds it, the others wait,
+/// and every compile succeeds with a working binary.
+#[test]
+fn concurrent_compilers_share_one_library_build() {
+    let copied = CopiedCompiler::new();
+    let children: Vec<_> = (0..4)
+        .map(|i| {
+            Command::new(copied.dir.path().join("bin/brolgac"))
+                .current_dir(copied.dir.path())
+                .args([
+                    "-cp",
+                    "classes",
+                    "--main",
+                    "Hello",
+                    "-o",
+                    &format!("hello-{i}"),
+                    "--runtime",
+                ])
+                .arg(runtime_staticlib())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn compiler")
+        })
+        .collect();
+    for (i, child) in children.into_iter().enumerate() {
+        let out = child.wait_with_output().expect("wait for compiler");
+        assert!(
+            out.status.success(),
+            "compiler {i}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let run = Command::new(copied.dir.path().join(format!("hello-{i}"))).test_output("hello");
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "hello\n");
+    }
+    // The library is complete and replaced by nobody afterwards.
+    let again = copied.compile("hello-again");
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&again.stderr).contains("built the standard library"));
+}
+
+/// `--build-stdlib` writes only into a missing or empty folder, so it never replaces anything,
+/// not even a library it built before.
+#[test]
+fn build_stdlib_writes_only_into_a_missing_or_empty_folder() {
+    let tmp = TempDir::new().expect("temp dir");
+    let build = |out: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .arg("--build-stdlib")
+            .arg(out)
+            .output()
+            .expect("run brolgac")
+    };
+    let foreign = tmp.path().join("out");
+    fs::create_dir_all(foreign.join("generated-sources")).expect("foreign dir");
+    fs::write(foreign.join("generated-sources/keep.txt"), "mine").expect("foreign file");
+    let out = build(&foreign);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "built into a foreign folder: {stderr}"
+    );
+    assert!(stderr.contains(&foreign.display().to_string()), "{stderr}");
+    assert_eq!(
+        fs::read_to_string(foreign.join("generated-sources/keep.txt")).expect("file survives"),
+        "mine"
+    );
+
+    let fresh = tmp.path().join("fresh");
+    let out = build(&fresh);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    fs::write(fresh.join("mine.txt"), "mine").expect("user file");
+    let out = build(&fresh);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "rebuilt over an earlier build: {stderr}"
+    );
+    assert!(stderr.contains("missing or empty"), "{stderr}");
+    assert_eq!(
+        fs::read_to_string(fresh.join("mine.txt")).expect("survives"),
+        "mine"
+    );
+
+    let empty = tmp.path().join("empty");
+    fs::create_dir(&empty).expect("empty dir");
+    let out = build(&empty);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The library is built for Java 25 whatever `javac` builds it: a newer one writes class files
+/// of Java 25's version and the library states Java 25 as its release, naming the `javac` that
+/// built it only as `java.version`. An older one is refused before anything is written. A shim
+/// `javac` reports each version and hands every other run to the real one.
+#[test]
+fn the_library_is_java_25_whatever_javac_builds_it() {
+    let tmp = TempDir::new().expect("temp dir");
+    let real = String::from_utf8(
+        Command::new("sh")
+            .args(["-c", "command -v javac"])
+            .output()
+            .expect("find javac")
+            .stdout,
+    )
+    .expect("a UTF-8 path");
+    let build = |reported: &str, out: &Path| {
+        let shims = tmp.path().join(format!("shim-{reported}"));
+        fs::create_dir_all(&shims).expect("shim folder");
+        let shim = shims.join("javac");
+        fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = -version ]; then echo \"javac {reported}\"; exit 0; fi\nexec {} \"$@\"\n",
+                real.trim()
+            ),
+        )
+        .expect("write shim");
+        fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("make the shim executable");
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![shims];
+        paths.extend(std::env::split_paths(&path));
+        Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .env("PATH", std::env::join_paths(paths).expect("a PATH"))
+            .arg("--build-stdlib")
+            .arg(out)
+            .output()
+            .expect("run brolgac")
+    };
+
+    let old = tmp.path().join("old");
+    let out = build("21.0.2", &old);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "javac 21 built the library: {stderr}"
+    );
+    assert!(
+        stderr.contains("javac 21.0.2 cannot build the standard library, which is Java 25"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("panicked"), "{stderr}");
+    assert!(!old.exists(), "a refused build wrote {}", old.display());
+
+    let newer = tmp.path().join("newer");
+    let out = build("28-ea", &newer);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut classes = Vec::new();
+    collect_files_with_ext(&newer, "class", &mut classes);
+    assert!(classes.len() > 1000, "{} classes", classes.len());
+    for class in &classes {
+        let bytes = fs::read(class).expect("class file");
+        assert_eq!(
+            u16::from_be_bytes([bytes[6], bytes[7]]),
+            69,
+            "{}",
+            class.display()
+        );
+    }
+    let build_jdk = fs::read(newer.join("java/lang/BuildJdk.class")).expect("BuildJdk");
+    let has = |text: &str| build_jdk.windows(text.len()).any(|w| w == text.as_bytes());
+    // `java.version` names the javac; the release and class version are the library's.
+    assert!(has("28-ea") && has("69.0") && !has("72.0"), "BuildJdk");
+}
+
+/// The default library folder's lock file and stamp are not followed through symbolic links,
+/// an empty stamp does not make a folder the compiler's, a rebuild swaps folders by renaming,
+/// and folders left by an interrupted rebuild are named but never removed.
+#[test]
+fn the_default_library_folder_follows_no_links_and_swaps_by_rename() {
+    let copied = CopiedCompiler::new();
+    let bin = copied.dir.path().join("bin");
+    let elsewhere = copied.dir.path().join("elsewhere");
+    fs::create_dir(&elsewhere).expect("elsewhere");
+
+    let lock = bin.join("stdlib.lock");
+    std::os::unix::fs::symlink(elsewhere.join("made-by-lock"), &lock).expect("lock link");
+    let out = copied.compile("hello");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("cannot lock") && stderr.contains("--stdlib"),
+        "{stderr}"
+    );
+    assert!(
+        !elsewhere.join("made-by-lock").exists(),
+        "the lock link was followed"
+    );
+    fs::remove_file(&lock).expect("clear lock link");
+
+    let stdlib = copied.stdlib();
+    fs::create_dir(&stdlib).expect("stdlib dir");
+    fs::write(stdlib.join("keep.txt"), "mine").expect("user file");
+    fs::write(elsewhere.join("stamp"), "x").expect("stamp target");
+    std::os::unix::fs::symlink(elsewhere.join("stamp"), stdlib.join(".brolgac-stamp"))
+        .expect("stamp link");
+    let out = copied.compile("hello");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "replaced a folder with a linked stamp: {stderr}"
+    );
+    assert!(stderr.contains(&stdlib.display().to_string()), "{stderr}");
+    assert_eq!(
+        fs::read_to_string(stdlib.join("keep.txt")).expect("survives"),
+        "mine"
+    );
+    fs::remove_file(stdlib.join(".brolgac-stamp")).expect("clear stamp link");
+    fs::write(stdlib.join(".brolgac-stamp"), "").expect("empty stamp");
+    let out = copied.compile("hello");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "replaced a folder with an empty stamp: {stderr}"
+    );
+    assert_eq!(
+        fs::read_to_string(stdlib.join("keep.txt")).expect("survives"),
+        "mine"
+    );
+    fs::remove_dir_all(&stdlib).expect("clear stdlib");
+
+    let crashed_old = bin.join("stdlib.old-crash");
+    fs::create_dir(&crashed_old).expect("old leftover");
+    fs::write(crashed_old.join(".brolgac-stamp"), "x").expect("old stamp");
+    let crashed_build = bin.join("stdlib.building-crash");
+    fs::create_dir(&crashed_build).expect("building leftover");
+    let out = copied.compile("hello");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(
+        crashed_old.exists() && crashed_build.exists(),
+        "a leftover was removed"
+    );
+    assert!(
+        stderr.contains("interrupted library rebuild")
+            && stderr.contains("stdlib.old-crash")
+            && stderr.contains("stdlib.building-crash"),
+        "{stderr}"
+    );
+    fs::remove_dir_all(&crashed_old).expect("clear leftover");
+    fs::remove_dir_all(&crashed_build).expect("clear leftover");
+
+    fs::write(stdlib.join(".brolgac-stamp"), "1 2 3 4\n").expect("age the library");
+    let out = copied.compile("hello");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_ne!(
+        fs::read_to_string(stdlib.join(".brolgac-stamp")).expect("stamp"),
+        "1 2 3 4\n"
+    );
+    let leftovers: Vec<_> = fs::read_dir(&bin)
+        .expect("bin")
+        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("stdlib.old-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+/// A compiler reading the library holds a shared lock on `stdlib.lock`, so a compiler that
+/// finds the library stale waits for it before building or replacing anything, and then
+/// rebuilds it.
+#[test]
+fn a_stale_library_is_not_replaced_while_a_reader_holds_it() {
+    let copied = CopiedCompiler::new();
+    let first = copied.compile("hello");
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let stamp = copied.stdlib().join(".brolgac-stamp");
+    fs::write(&stamp, "1 2 3 4\n").expect("make the library stale");
+
+    let reader = fs::File::open(copied.dir.path().join("bin/stdlib.lock")).expect("lock file");
+    reader.lock_shared().expect("shared lock");
+    let mut child = Command::new(copied.dir.path().join("bin/brolgac"))
+        .current_dir(copied.dir.path())
+        .args([
+            "-cp",
+            "classes",
+            "--main",
+            "Hello",
+            "-o",
+            "hello-2",
+            "--runtime",
+        ])
+        .arg(runtime_staticlib())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn compiler");
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert!(
+        child.try_wait().expect("poll").is_none(),
+        "finished while the reader held the lock"
+    );
+    let building: Vec<_> = fs::read_dir(copied.dir.path().join("bin"))
+        .expect("bin")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains("building"))
+        .collect();
+    assert!(
+        building.is_empty(),
+        "started building under a reader: {building:?}"
+    );
+    assert_eq!(fs::read_to_string(&stamp).expect("stamp"), "1 2 3 4\n");
+
+    reader.unlock().expect("unlock");
+    let out = child.wait_with_output().expect("wait");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("built the standard library"), "{stderr}");
+    assert_ne!(fs::read_to_string(&stamp).expect("stamp"), "1 2 3 4\n");
+}
+
+/// Whether the binary at `exe` has a static symbol table.
+fn has_symbol_table(exe: &Path) -> bool {
+    use object::Object;
+
+    let bytes = fs::read(exe).expect("the binary is readable");
+    let file = object::File::parse(&*bytes).expect("the binary is an object file");
+    file.section_by_name(".symtab").is_some()
+}
+
+/// The encodings of the instructions in the program's generated methods (`jm_` symbols) of the
+/// binary at `exe`, with how many use each.
+#[cfg(target_arch = "x86_64")]
+fn generated_encodings(exe: &Path) -> std::collections::BTreeMap<String, usize> {
+    use iced_x86::{Decoder, DecoderOptions};
+    use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
+
+    let bytes = fs::read(exe).expect("the binary is readable");
+    let file = object::File::parse(&*bytes).expect("the binary is an object file");
+    let mut counts = std::collections::BTreeMap::new();
+    for symbol in file.symbols() {
+        let name = symbol.name().expect("a symbol has a readable name");
+        if symbol.kind() != SymbolKind::Text || !name.starts_with("jm_") || symbol.size() == 0 {
+            continue;
+        }
+        let section = file
+            .section_by_index(symbol.section_index().expect("a text symbol has a section"))
+            .expect("a symbol's section exists");
+        let code = section
+            .data_range(symbol.address(), symbol.size())
+            .expect("a symbol's range lies in its section")
+            .expect("a text section has file data");
+        for instr in Decoder::with_ip(64, code, symbol.address(), DecoderOptions::NONE) {
+            *counts.entry(format!("{:?}", instr.encoding())).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+/// Every test build verifies its CLIF, and the check changes no byte of what is built.
+#[test]
+fn the_codegen_verifier_is_on_in_a_test_build_and_changes_no_byte() {
+    for opt in [OptConfig::all_enabled(), OptConfig::disabled()] {
+        assert_eq!(test_build(opt).verify_codegen, VerifyCodegen::On);
+    }
+    let (work, classes) = javac_with_stdlib(&[fixture("StripParity.java")]);
+    let build = |verify_codegen| {
+        let exe = work.path().join("built");
+        let opt = OptConfig {
+            verify_codegen,
+            ..OptConfig::all_enabled()
+        };
+        compile_program_to_executable_with_opts(
+            &classes,
+            "StripParity",
+            runtime_staticlib(),
+            &exe,
+            opt,
+        )
+        .expect("compile");
+        fs::read(&exe).expect("the built binary")
+    };
+    assert!(build(VerifyCodegen::On) == build(VerifyCodegen::Off));
+}
+
+/// Stripping changes only the file's size. Built both ways, a program prints what the JVM prints,
+/// stack traces included, and a panic in the runtime reads the same whatever `RUST_BACKTRACE` says.
+#[test]
+fn a_program_prints_the_same_stripped_and_with_symbols() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let work = TempDir::new().expect("temp dir");
+    let classes = work.path().join("classes");
+    let javac = javac_command()
+        .arg("-d")
+        .arg(&classes)
+        .arg(fixture("StripParity.java"))
+        .cached_output()
+        .expect("javac");
+    assert!(
+        javac.status.success(),
+        "{}",
+        String::from_utf8_lossy(&javac.stderr)
+    );
+    let build = |flags: &[&str], name: &str| {
+        let exe = work.path().join(name);
+        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .args(flags)
+            .arg("-cp")
+            .arg(&classes)
+            .args(["--main", "StripParity", "--no-project", "-o"])
+            .arg(&exe)
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib())
+            .output()
+            .expect("brolgac");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        exe
+    };
+    let stripped = build(&[], "stripped");
+    let kept = build(&["--no-strip"], "kept");
+    assert!(!has_symbol_table(&stripped));
+    assert!(has_symbol_table(&kept));
+    let size = |exe: &Path| fs::metadata(exe).unwrap().len();
+    assert!(size(&stripped) < size(&kept));
+
+    let java = oracle::java()
+        .arg("-cp")
+        .arg(&classes)
+        .arg("StripParity")
+        .output()
+        .expect("java");
+    let observed = |out: &std::process::Output| {
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    for exe in [&stripped, &kept] {
+        let out = Command::new(exe).test_output("StripParity");
+        assert_eq!(observed(&out), observed(&java), "{}", exe.display());
+    }
+
+    // A value the runtime cannot read makes it panic.
+    for backtrace in ["0", "1", "full"] {
+        let [without, with] = [&stripped, &kept].map(|exe| {
+            let out = Command::new(exe)
+                .env("JRT_GC_STRESS", "often")
+                .env("RUST_BACKTRACE", backtrace)
+                .test_output("StripParity");
+            assert_eq!(out.status.signal(), Some(libc::SIGABRT), "{out:?}");
+            observed(&out)
+        });
+        assert_eq!(without, with, "RUST_BACKTRACE={backtrace}");
+        let (_, stdout, stderr) = without;
+        assert_eq!(stdout, "");
+        let lines: Vec<&str> = stderr.lines().collect();
+        assert!(
+            matches!(
+                lines[..],
+                [place, message]
+                    if place.starts_with("brolga runtime panicked at ")
+                        && message.starts_with("invalid JRT_GC_STRESS=\"often\"")
+            ),
+            "RUST_BACKTRACE={backtrace}: {stderr}"
+        );
+    }
+}
+
+/// Rust's default panic hook prints instruction pointers when `RUST_BACKTRACE` asks, and a
+/// privileged program's caller must not see them. The panic hook is the first call `main` makes,
+/// so no runtime code can panic before it exists, and the signal handlers are the second.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn main_installs_the_panic_hook_before_anything_else() {
+    use iced_x86::{Decoder, DecoderOptions, FlowControl, Mnemonic, OpKind};
+    use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
+
+    let work = TempDir::new().expect("temp dir");
+    let classes = work.path().join("classes");
+    let javac = javac_command()
+        .arg("-d")
+        .arg(&classes)
+        .arg(fixture("StripParity.java"))
+        .cached_output()
+        .expect("javac");
+    assert!(
+        javac.status.success(),
+        "{}",
+        String::from_utf8_lossy(&javac.stderr)
+    );
+    let exe = work.path().join("kept");
+    let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .args(["--no-strip", "--no-project", "--main", "StripParity", "-cp"])
+        .arg(&classes)
+        .arg("-o")
+        .arg(&exe)
+        .arg("--stdlib")
+        .arg(stdlib_dir())
+        .arg("--runtime")
+        .arg(runtime_staticlib())
+        .output()
+        .expect("brolgac");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let bytes = fs::read(&exe).expect("the binary is readable");
+    let file = object::File::parse(&*bytes).expect("the binary is an object file");
+    let symbol = |name: &str| {
+        file.symbols()
+            .find(|s| s.kind() == SymbolKind::Text && s.name() == Ok(name) && s.size() > 0)
+            .unwrap_or_else(|| panic!("the binary has no function {name}"))
+    };
+    let main = symbol("main");
+    let section = file
+        .section_by_index(main.section_index().expect("main has a section"))
+        .expect("main's section exists");
+    let code = section
+        .data_range(main.address(), main.size())
+        .expect("main's range lies in its section")
+        .expect("a text section has file data");
+    // Cranelift calls a runtime function through a register loaded with its address.
+    let mut loaded = std::collections::HashMap::new();
+    let mut calls = Vec::new();
+    for instr in Decoder::with_ip(64, code, main.address(), DecoderOptions::NONE) {
+        if instr.mnemonic() == Mnemonic::Lea && instr.is_ip_rel_memory_operand() {
+            loaded.insert(instr.op0_register(), instr.ip_rel_memory_address());
+        } else if instr.flow_control() == FlowControl::IndirectCall
+            && instr.op0_kind() == OpKind::Register
+        {
+            calls.push(loaded[&instr.op0_register()]);
+        } else if instr.flow_control() == FlowControl::Call {
+            calls.push(instr.near_branch_target());
+        }
+        if calls.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(
+        calls,
+        [
+            symbol("jrt_install_panic_hook").address(),
+            symbol("jrt_install_signal_handlers").address()
+        ],
+        "main's first two calls"
+    );
+}
+
+/// A default build needs only x86-64-v2, whatever CPU built it: its generated methods hold no
+/// VEX or EVEX instruction. `--target-cpu=native` uses the build machine's AVX where it has
+/// one. Both print what the JVM prints, and the settings record names each level.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_default_build_needs_only_x86_64_v2_and_records_its_level() {
+    let work = TempDir::new().expect("temp dir");
+    let classes = work.path().join("classes");
+    let javac = javac_command()
+        .arg("-d")
+        .arg(&classes)
+        .arg(workspace_root().join("tests/fixtures/OrbitSteps.java"))
+        .cached_output()
+        .expect("javac");
+    assert!(
+        javac.status.success(),
+        "{}",
+        String::from_utf8_lossy(&javac.stderr)
+    );
+    let java = oracle::java()
+        .arg("-cp")
+        .arg(&classes)
+        .arg("OrbitSteps")
+        .output()
+        .expect("java")
+        .stdout;
+    let build = |flags: &[&str], name: &str| {
+        let exe = work.path().join(name);
+        // `generated_encodings` finds the methods by symbol.
+        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .args(flags)
+            .arg("--no-strip")
+            .arg("-cp")
+            .arg(&classes)
+            .arg("--main")
+            .arg("OrbitSteps")
+            .arg("--no-project")
+            .arg("-o")
+            .arg(&exe)
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib())
+            .output()
+            .expect("brolgac");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            Command::new(&exe).test_output("OrbitSteps").stdout,
+            java,
+            "{flags:?}"
+        );
+        let settings = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .arg("--settings")
+            .arg(&exe)
+            .output()
+            .expect("brolgac --settings");
+        (exe, String::from_utf8(settings.stdout).unwrap())
+    };
+
+    let (default, record) = build(&[], "default");
+    assert!(record.contains("target-cpu = \"x86-64-v2\""), "{record}");
+    let encodings = generated_encodings(&default);
+    assert!(
+        encodings.get("Legacy").is_some_and(|&n| n > 1000),
+        "{encodings:?}"
+    );
+    assert_eq!(encodings.len(), 1, "only legacy encodings: {encodings:?}");
+
+    let (native, record) = build(&["--target-cpu=native"], "native");
+    assert!(record.contains("target-cpu = \"native\""), "{record}");
+    if std::arch::is_x86_feature_detected!("avx") {
+        let encodings = generated_encodings(&native);
+        assert!(
+            encodings.contains_key("VEX"),
+            "native uses AVX: {encodings:?}"
+        );
+    }
+}
+
+/// A project file sets the program's settings, each command-line override is printed, and the
+/// binary records the settings it was built with. The record holds the same bytes across build
+/// settings, a rebuild gives the same binary, the same classes in another folder give the same
+/// binary, and a file above a directory holding `.git` never applies. `java` with and without `-ea` gives the expected output.
+#[test]
+fn project_file_sets_settings_reports_overrides_and_is_recorded() {
+    let work = TempDir::new().expect("temp dir");
+    let app = work.path().join("app");
+    fs::create_dir_all(app.join("src")).unwrap();
+    fs::create_dir(app.join(".git")).unwrap();
+    fs::write(
+        app.join("src/Hi.java"),
+        "public class Hi { public static void main(String[] a) { boolean on = false; \
+         assert on = true; System.out.println(\"assertions \" + on); } }",
+    )
+    .unwrap();
+    let javac = javac_command()
+        .arg("-d")
+        .arg(app.join("build"))
+        .arg(app.join("src/Hi.java"))
+        .cached_output()
+        .expect("javac");
+    assert!(
+        javac.status.success(),
+        "{}",
+        String::from_utf8_lossy(&javac.stderr)
+    );
+    fs::write(
+        app.join("brolga.toml"),
+        "[program]\nmain = \"Hi\"\nclasspath = [\"build\"]\nassertions = false\n",
+    )
+    .unwrap();
+
+    let java = |ea: bool| {
+        let mut cmd = oracle::java();
+        if ea {
+            cmd.arg("-ea");
+        }
+        let out = cmd
+            .arg("-cp")
+            .arg(app.join("build"))
+            .arg("Hi")
+            .output()
+            .expect("java");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let build = |cwd: &Path, args: &[&str], exe: &str| {
+        let exe = work.path().join(exe);
+        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(cwd)
+            .args(args)
+            .arg("-o")
+            .arg(&exe)
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib())
+            .output()
+            .expect("brolgac");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{stderr}");
+        (exe, stderr)
+    };
+    let run = |exe: &Path| String::from_utf8(Command::new(exe).test_output("Hi").stdout).unwrap();
+    let settings = |exe: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .arg("--settings")
+            .arg(exe)
+            .output()
+            .expect("brolgac --settings");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    // The file alone: no override, assertions off as it says.
+    let (plain, stderr) = build(&app, &[], "plain");
+    assert!(!stderr.contains("from the command line"), "{stderr}");
+    assert_eq!(run(&plain), java(false));
+
+    // `-ea` overrides the file, and the build says so.
+    let (ea, stderr) = build(&app, &["-ea"], "ea");
+    assert!(
+        stderr.contains("brolgac: assertions = true from the command line, brolga.toml says false"),
+        "{stderr}"
+    );
+    assert_eq!(run(&ea), java(true));
+    let record = settings(&ea);
+    for line in [
+        "project-file = true",
+        "main = \"Hi\"",
+        "classpath = [\"build\"]",
+        "[[overrides]]",
+    ] {
+        assert!(record.contains(line), "{line} missing from\n{record}");
+    }
+    assert!(
+        !record.contains(&*work.path().to_string_lossy()),
+        "no absolute path:\n{record}"
+    );
+
+    // A rebuild is the same bytes, and the optimizer's settings leave the record alone.
+    let (again, _) = build(&app, &[], "again");
+    assert_eq!(fs::read(&plain).unwrap(), fs::read(&again).unwrap());
+    for flags in [
+        &["--opt-java=off"][..],
+        &["--trap-proofs"],
+        &["--opt-java=off", "--trap-proofs"],
+    ] {
+        let (exe, _) = build(&app, flags, "flags");
+        assert_eq!(settings(&exe), settings(&plain), "{flags:?}");
+        assert_eq!(run(&exe), java(false), "{flags:?}");
+    }
+
+    // Found from a subdirectory.
+    let (sub, stderr) = build(&app.join("src"), &[], "sub");
+    assert!(stderr.contains("brolgac: project file"), "{stderr}");
+    assert_eq!(run(&sub), java(false));
+
+    // A file above `.git` does not apply; the command line then reports itself in one line.
+    fs::write(
+        work.path().join("brolga.toml"),
+        "[program]\nmain = \"Nope\"\n",
+    )
+    .unwrap();
+    let other = work.path().join("other");
+    fs::create_dir_all(other.join(".git")).unwrap();
+    let cp = app.join("build").display().to_string();
+    let (from_other, stderr) = build(&other, &["-cp", &cp, "--main", "Hi"], "from-other");
+    assert!(
+        !stderr.contains("brolga.toml"),
+        "naming the program prints nothing: {stderr}"
+    );
+
+    // The same class in a folder with a longer name, named by an absolute path, gives the same
+    // bytes, and neither binary holds a path of this machine.
+    let moved = work.path().join("a-folder-with-a-longer-name/build");
+    fs::create_dir_all(&moved).unwrap();
+    fs::copy(app.join("build/Hi.class"), moved.join("Hi.class")).unwrap();
+    let moved_cp = moved.display().to_string();
+    let (moved_exe, _) = build(&other, &["-cp", &moved_cp, "--main", "Hi"], "moved");
+    let bytes = fs::read(&from_other).unwrap();
+    assert!(
+        bytes == fs::read(&moved_exe).unwrap(),
+        "the class path's folder changed the binary:\n{}",
+        settings(&moved_exe)
+    );
+    let work_path = work.path().to_string_lossy();
+    assert!(
+        !bytes
+            .windows(work_path.len())
+            .any(|w| w == work_path.as_bytes()),
+        "the binary holds {work_path}"
+    );
+    let (_, stderr) = build(&other, &["-cp", &cp, "--main", "Hi", "-ea"], "other-ea");
+    assert!(
+        stderr.contains("brolgac: no brolga.toml; from the command line: assertions = true\n"),
+        "{stderr}"
+    );
+    let (_, stderr) = build(
+        &other,
+        &["--no-project", "-cp", &cp, "--main", "Hi"],
+        "quiet",
+    );
+    assert!(!stderr.contains("brolga.toml"), "{stderr}");
+
+    // Under `--run` both streams are the program's, with or without a file, overridden or not.
+    let jvm = |ea: bool| {
+        let mut cmd = oracle::java();
+        if ea {
+            cmd.arg("-ea");
+        }
+        cmd.arg("-cp")
+            .arg(app.join("build"))
+            .arg("Hi")
+            .output()
+            .expect("java")
+    };
+    let brolgac = |cwd: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(cwd)
+            .args(args)
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .test_output("Hi")
+    };
+    let run_overridden = brolgac(&app, &["-ea", "--run"]);
+    assert_same_output("--run over brolga.toml", &run_overridden, &jvm(true));
+    let run_no_file = brolgac(&other, &["-cp", &cp, "--main", "Hi", "--run"]);
+    assert_same_output("--run without brolga.toml", &run_no_file, &jvm(false));
+
+    // `--check` lists the override in its report and prints nothing about settings.
+    let check = brolgac(&app, &["-ea", "--check", "--format=json"]);
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&check.stdout).expect("check JSON");
+    assert_eq!(
+        report["project_overrides"],
+        serde_json::json!([{"setting": "assertions", "file": false, "command-line": true}])
+    );
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(!stderr.contains("from the command line"), "{stderr}");
+}
+
+/// A folder with the classes `First` and `Second`, which print their own names, and an empty
+/// folder `out` for builds to write into.
+struct OutputFolder {
+    work: TempDir,
+}
+
+impl OutputFolder {
+    fn new() -> Self {
+        let work = TempDir::new().expect("temp dir");
+        let sources = ["First", "Second"].map(|name| {
+            let path = work.path().join(format!("{name}.java"));
+            let text = format!(
+                "public class {name} {{ public static void main(String[] args) \
+                 {{ System.out.println(\"{name}\"); }} }}"
+            );
+            fs::write(&path, text).expect("write source");
+            path
+        });
+        let compiled = javac_command()
+            .arg("-d")
+            .arg(work.path().join("classes"))
+            .args(&sources)
+            .cached_output()
+            .expect("run javac");
+        assert!(
+            compiled.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        fs::create_dir(work.path().join("out")).expect("output folder");
+        Self { work }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.work.path().join(name)
+    }
+
+    fn build(&self, main: &str, output: &str, runtime: &Path) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_brolgac"));
+        cmd.current_dir(self.path("out"))
+            .args(["--no-project", "--main", main, "-o", output, "-cp"])
+            .arg(self.path("classes"))
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime);
+        cmd
+    }
+
+    /// The names in `out`.
+    fn written(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.path("out"))
+            .expect("read the output folder")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn run(&self, output: &str) -> String {
+        let run = Command::new(self.path("out").join(output)).test_output(output);
+        assert!(
+            run.status.success(),
+            "{output}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        String::from_utf8(run.stdout).expect("UTF-8 output")
+    }
+
+    /// Puts the shell script `body` first on `cmd`'s `PATH` as `cc`. The script finds the real
+    /// one in `$REAL_CC`.
+    fn replace_cc(&self, cmd: &mut Command, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = std::env::var_os("PATH").expect("PATH");
+        let real = std::env::split_paths(&path)
+            .map(|dir| dir.join("cc"))
+            .find(|cc| cc.is_file())
+            .expect("cc on PATH");
+        let bin = self.path("bin");
+        let script = bin.join("cc");
+        if !script.exists() {
+            fs::create_dir_all(&bin).expect("script folder");
+            fs::write(&script, format!("#!/bin/sh\n{body}")).expect("write script");
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).expect("chmod");
+        }
+        let with_script =
+            std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)))
+                .expect("PATH");
+        cmd.env("PATH", with_script).env("REAL_CC", real);
+    }
+}
+
+fn assert_built(cmd: &mut Command) {
+    let out = cmd.output().expect("run brolgac");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A build changes its output and no file beside it, so a user's files there survive, whatever
+/// they are called. An output that already exists is replaced.
+#[test]
+fn a_build_writes_only_its_output() {
+    let folder = OutputFolder::new();
+    let out = folder.path("out");
+    fs::write(out.join("app.o"), "mine").expect("write");
+    fs::write(out.join("server.o"), "mine too").expect("write");
+    fs::write(folder.path("elsewhere"), "linked to").expect("write");
+    std::os::unix::fs::symlink(folder.path("elsewhere"), out.join("link.o")).expect("symlink");
+    fs::create_dir(out.join("folder.o")).expect("mkdir");
+    fs::write(out.join("folder.o/kept"), "kept").expect("write");
+
+    // `server.v2` shares a stem with `server.o`, and `own.o` is itself named as an object file.
+    for output in ["app", "link", "folder", "server.v2", "own.o"] {
+        assert_built(&mut folder.build("First", output, runtime_staticlib()));
+        assert_eq!(folder.run(output), "First\n", "{output}");
+    }
+    fs::write(out.join("app"), "an old build").expect("write");
+    assert_built(&mut folder.build("Second", "app", runtime_staticlib()));
+    assert_eq!(folder.run("app"), "Second\n");
+
+    assert_eq!(
+        folder.written(),
+        [
+            "app",
+            "app.o",
+            "folder",
+            "folder.o",
+            "link",
+            "link.o",
+            "own.o",
+            "server.o",
+            "server.v2"
+        ]
+    );
+    let read = |path: PathBuf| fs::read_to_string(path).expect("read");
+    assert_eq!(read(out.join("app.o")), "mine");
+    assert_eq!(read(out.join("server.o")), "mine too");
+    assert_eq!(read(out.join("folder.o/kept")), "kept");
+    assert_eq!(read(folder.path("elsewhere")), "linked to");
+    assert!(
+        fs::symlink_metadata(out.join("link.o"))
+            .expect("link.o")
+            .is_symlink()
+    );
+}
+
+/// A failed link leaves no file behind, and its message says what the object file's path is.
+#[test]
+fn a_failed_link_leaves_nothing_behind() {
+    let folder = OutputFolder::new();
+    fs::write(folder.path("out/app.o"), "mine").expect("write");
+    // An archive with no members, so every runtime symbol the program uses is undefined.
+    let runtime = folder.path("empty.a");
+    fs::write(&runtime, "!<arch>\n").expect("write archive");
+    let temp = folder.path("tmp");
+    fs::create_dir(&temp).expect("mkdir");
+
+    let out = folder
+        .build("First", "app", &runtime)
+        .env("TMPDIR", &temp)
+        .output()
+        .expect("run brolgac");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    for expected in [
+        "linker failed: /proc/",
+        "in the linker's output is the object file brolgac made from your program",
+        "undefined reference to",
+    ] {
+        assert!(stderr.contains(expected), "{expected}: {stderr}");
+    }
+    assert_eq!(folder.written(), ["app.o"]);
+    assert_eq!(
+        fs::read_to_string(folder.path("out/app.o")).expect("read"),
+        "mine"
+    );
+    assert_eq!(fs::read_dir(&temp).expect("read tmp").count(), 0);
+}
+
+/// A build whose link fails leaves the output path as it was, whether the linker wrote nothing
+/// or stopped part way. So does one whose copy of the linked executable stops part way.
+#[test]
+fn a_failed_link_keeps_the_previous_output() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+
+    const FAIL_PART_WAY: &str = r#"
+while [ "$1" != "-o" ]; do shift; done
+echo partial > "$2"
+exit 1
+"#;
+    let folder = OutputFolder::new();
+    let out = folder.path("out");
+    assert_built(&mut folder.build("First", "app", runtime_staticlib()));
+    fs::write(folder.path("target"), "linked to").expect("write");
+    symlink(folder.path("target"), out.join("link")).expect("symlink");
+    let identity = || {
+        ["app", "link"].map(|name| {
+            let found = fs::symlink_metadata(out.join(name)).expect(name);
+            (found.ino(), found.mode(), found.mtime(), found.mtime_nsec())
+        })
+    };
+    let before = identity();
+    let bytes = fs::read(out.join("app")).expect("read app");
+    let empty = folder.path("empty.a");
+    fs::write(&empty, "!<arch>\n").expect("write archive");
+    let temp = folder.path("tmp");
+    fs::create_dir(&temp).expect("mkdir");
+    // A `cp` that fills part of its destination, then fails.
+    let tools = folder.path("failing-cp");
+    fs::create_dir(&tools).expect("mkdir");
+    fs::write(
+        tools.join("cp"),
+        "#!/bin/sh\necho partial > \"$3\"\necho disk full >&2\nexit 1\n",
+    )
+    .expect("write script");
+    fs::set_permissions(tools.join("cp"), fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = std::env::var_os("PATH").expect("PATH");
+    let with_failing_cp =
+        std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(&path)))
+            .expect("PATH");
+
+    for output in ["app", "link"] {
+        let undefined_symbols = folder.build("Second", output, &empty);
+        let mut part_way = folder.build("Second", output, runtime_staticlib());
+        folder.replace_cc(&mut part_way, FAIL_PART_WAY);
+        let mut no_copy = folder.build("Second", output, runtime_staticlib());
+        no_copy.env("PATH", &with_failing_cp);
+        for (mut cmd, expected) in [
+            (undefined_symbols, "linker failed"),
+            (part_way, "linker failed"),
+            (no_copy, "disk full"),
+        ] {
+            let failed = cmd.env("TMPDIR", &temp).output().expect("run brolgac");
+            let stderr = String::from_utf8_lossy(&failed.stderr);
+            assert_eq!(failed.status.code(), Some(1), "{stderr}");
+            assert!(stderr.contains(expected), "{expected}: {stderr}");
+        }
+    }
+
+    assert_eq!(identity(), before);
+    assert_eq!(fs::read(out.join("app")).expect("read app"), bytes);
+    assert_eq!(
+        fs::read_link(out.join("link")).expect("still a link"),
+        folder.path("target")
+    );
+    assert_eq!(
+        fs::read_to_string(folder.path("target")).expect("read"),
+        "linked to"
+    );
+    assert_eq!(folder.written(), ["app", "link"]);
+    assert_eq!(fs::read_dir(&temp).expect("read tmp").count(), 0);
+}
+
+/// A build treats an output that is not a plain file as `cc -o` does: a symlink to a file with
+/// contents is replaced, a device takes the bytes, and a directory or a missing folder is an
+/// error.
+#[test]
+fn an_output_that_is_not_a_plain_file_is_treated_as_cc_treats_it() {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt, symlink};
+
+    let folder = OutputFolder::new();
+    let out = folder.path("out");
+    let source = folder.path("empty.c");
+    fs::write(&source, "int main(void) { return 0; }\n").expect("write");
+    let cc = |output: &str| {
+        Command::new("cc")
+            .arg(&source)
+            .args(["-o", output])
+            .current_dir(&out)
+            .output()
+            .expect("run cc")
+    };
+    let brolgac = |output: &str| {
+        folder
+            .build("First", output, runtime_staticlib())
+            .output()
+            .expect("run brolgac")
+    };
+    type Build<'a> = &'a dyn Fn(&str) -> std::process::Output;
+    let both: [(&str, Build); 2] = [("cc", &cc), ("brolgac", &brolgac)];
+
+    for (who, build) in both {
+        let target = folder.path(&format!("{who}-target"));
+        fs::write(&target, "linked to").expect("write");
+        let [link, device, directory] =
+            ["link", "device", "directory"].map(|kind| format!("{who}-{kind}"));
+        symlink(&target, out.join(&link)).expect("symlink");
+        symlink("/dev/null", out.join(&device)).expect("symlink");
+        fs::create_dir(out.join(&directory)).expect("mkdir");
+        fs::write(out.join(&directory).join("kept"), "kept").expect("write");
+
+        for output in [&link, &device] {
+            let built = build(output);
+            assert!(
+                built.status.success(),
+                "{output}: {}",
+                String::from_utf8_lossy(&built.stderr)
+            );
+        }
+        assert!(
+            fs::symlink_metadata(out.join(&link))
+                .expect("link")
+                .is_file(),
+            "{who} replaces the link"
+        );
+        assert_eq!(fs::read_to_string(&target).expect("read"), "linked to");
+        assert_eq!(
+            fs::read_link(out.join(&device)).expect("still a link"),
+            Path::new("/dev/null"),
+            "{who}"
+        );
+        assert!(
+            fs::metadata(out.join(&device))
+                .expect("device")
+                .file_type()
+                .is_char_device(),
+            "{who}"
+        );
+
+        for output in [directory.as_str(), "missing/app"] {
+            assert!(!build(output).status.success(), "{who}: {output}");
+        }
+        assert_eq!(
+            fs::read_to_string(out.join(&directory).join("kept")).expect("read"),
+            "kept"
+        );
+        assert!(!out.join("missing").exists(), "{who}");
+    }
+
+    assert_eq!(folder.run("brolgac-link"), "First\n");
+    let mode = |name: &str| {
+        fs::metadata(out.join(name))
+            .expect(name)
+            .permissions()
+            .mode()
+    };
+    assert_eq!(mode("brolgac-link"), mode("cc-link"));
+    let refused = brolgac("brolgac-directory");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("cannot write the output brolgac-directory: "),
+        "{stderr}"
+    );
+    // A link to nothing is replaced too, where `cc` would create its target.
+    symlink(folder.path("absent"), out.join("brolgac-dangling")).expect("symlink");
+    assert_built(&mut folder.build("First", "brolgac-dangling", runtime_staticlib()));
+    assert_eq!(folder.run("brolgac-dangling"), "First\n");
+    assert!(!folder.path("absent").exists());
+
+    // Nothing is left of the copies that could not be renamed.
+    assert_eq!(
+        folder.written(),
+        [
+            "brolgac-dangling",
+            "brolgac-device",
+            "brolgac-directory",
+            "brolgac-link",
+            "cc-device",
+            "cc-directory",
+            "cc-link"
+        ]
+    );
+}
+
+/// Two builds whose links overlap each link their own object file, into different outputs or
+/// into the same one, which ends up holding one of the two executables whole.
+#[test]
+fn builds_at_once_into_one_folder_link_their_own_objects() {
+    // The first build's `cc` writes half of its executable where it was told to, waits while the
+    // second writes all of its own, then writes the other half. Were the two told to write one
+    // file, it would hold parts of both. Each also keeps what it linked.
+    const IN_TURNS: &str = r#"
+out=
+previous=
+for argument in "$@"; do
+    [ "$previous" = -o ] && out=$argument
+    previous=$argument
+done
+whole="$TURNS/$ROLE"
+"$REAL_CC" "$@" -o "$whole" || exit 1
+await() {
+    tries=0
+    while [ ! -e "$TURNS/$1" ]; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 2400 ] || exit 1
+        sleep 0.05
+    done
+}
+if [ "$ROLE" = First ]; then
+    half=$(($(wc -c < "$whole") / 2))
+    head -c "$half" "$whole" > "$out"
+    touch "$TURNS/half-written"
+    await all-written
+    dd if="$whole" of="$out" bs="$half" skip=1 seek=1 conv=notrunc status=none
+    chmod +x "$out"
+else
+    await half-written
+    cat "$whole" > "$out"
+    chmod +x "$out"
+    touch "$TURNS/all-written"
+fi
+"#;
+    let folder = OutputFolder::new();
+    let read = |path: PathBuf| fs::read(path).expect("read an executable");
+    // The two names differ only after the dot.
+    for (round, outputs) in [["app.first", "app.second"], ["app", "app"]]
+        .iter()
+        .enumerate()
+    {
+        let turns = folder.path(&format!("turns-{round}"));
+        fs::create_dir(&turns).expect("mkdir");
+        let builds: Vec<_> = ["First", "Second"]
+            .into_iter()
+            .zip(outputs)
+            .map(|(main, output)| {
+                let mut cmd = folder.build(main, output, runtime_staticlib());
+                folder.replace_cc(&mut cmd, IN_TURNS);
+                cmd.env("TURNS", &turns)
+                    .env("ROLE", main)
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .expect("spawn brolgac")
+            })
+            .collect();
+        for build in builds {
+            let out = build.wait_with_output().expect("wait for brolgac");
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        let linked = ["First", "Second"].map(|main| read(turns.join(main)));
+        let built = outputs.map(|output| read(folder.path("out").join(output)));
+        if outputs[0] == outputs[1] {
+            assert!(
+                linked.contains(&built[0]),
+                "the output is neither executable"
+            );
+        } else {
+            assert!(built == linked, "an output is not its own executable");
+        }
+    }
+    assert_eq!(folder.run("app.first"), "First\n");
+    assert_eq!(folder.run("app.second"), "Second\n");
+    let last = folder.run("app");
+    assert!(last == "First\n" || last == "Second\n", "{last}");
+    assert_eq!(folder.written(), ["app", "app.first", "app.second"]);
+}
+
+/// A umask that takes the owner's own access still gives an executable with the mode `cc` would
+/// give. An empty `TMPDIR` means `/tmp` and not the current folder, and one that cannot be
+/// written is reported as that.
+#[test]
+fn the_link_does_not_depend_on_the_umask_or_an_empty_tmpdir() {
+    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+
+    let under_umask = |mut cmd: Command, umask: libc::mode_t| {
+        // SAFETY: `umask` is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(move || {
+                libc::umask(umask);
+                Ok(())
+            });
+        }
+        cmd
+    };
+    let folder = OutputFolder::new();
+    // Compiled ahead, since `cc` cannot compile under a umask that takes read access from the
+    // files it passes between its stages.
+    let source = folder.path("main.c");
+    fs::write(&source, "int main(void) { return 0; }\n").expect("write source");
+    let object = folder.path("main.o");
+    let mut compile = Command::new("cc");
+    compile.arg("-c").arg(&source).arg("-o").arg(&object);
+    assert_built(&mut compile);
+    let mode = |path: PathBuf| {
+        let found = fs::metadata(path).expect("the executable");
+        found.permissions().mode() & 0o777
+    };
+    for umask in [0o022, 0o077, 0o222, 0o477] {
+        let reference = folder.path(&format!("cc-{umask:o}"));
+        let mut cc = Command::new("cc");
+        cc.arg(&object).arg("-o").arg(&reference);
+        assert_built(&mut under_umask(cc, umask));
+        let output = format!("app-{umask:o}");
+        // Once where there is no output, and once over the one just built.
+        for _ in 0..2 {
+            let build = folder.build("First", &output, runtime_staticlib());
+            assert_built(&mut under_umask(build, umask));
+        }
+        assert_eq!(
+            mode(folder.path("out").join(&output)),
+            mode(reference),
+            "umask {umask:o}"
+        );
+        // A program that cannot read its own file cannot be traced, which LeakSanitizer needs.
+        let owner_only = fs::Permissions::from_mode(0o700);
+        fs::set_permissions(folder.path("out").join(&output), owner_only).expect("chmod");
+        assert_eq!(folder.run(&output), "First\n");
+    }
+
+    let linked_to = folder.path("linked-to");
+    let mut build = folder.build("First", "app", runtime_staticlib());
+    folder.replace_cc(
+        &mut build,
+        "printf '%s\\n' \"$@\" > \"$LINKED_TO\"\nexec \"$REAL_CC\" \"$@\"\n",
+    );
+    assert_built(build.env("LINKED_TO", &linked_to).env("TMPDIR", ""));
+    let arguments = fs::read_to_string(&linked_to).expect("cc's arguments");
+    assert!(
+        arguments
+            .lines()
+            .any(|a| a.starts_with("/tmp/brolgac-link-")),
+        "{arguments}"
+    );
+
+    let failed = folder
+        .build("First", "app", runtime_staticlib())
+        .env("TMPDIR", folder.path("absent"))
+        .output()
+        .expect("run brolgac");
+    let stderr = String::from_utf8_lossy(&failed.stderr);
+    assert_eq!(failed.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("cannot make a folder for the linker's output under"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("linker failed"), "{stderr}");
+}
+
+/// A build stopped by a signal while the linker runs leaves the output path as it was and
+/// nothing beside it. The linker's unfinished output stays in its folder under `TMPDIR`. The
+/// linker opens the object file by its path and inherits no descriptor for it.
+#[test]
+fn a_signal_during_the_link_keeps_the_previous_output() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+
+    const STALL: &str = r#"
+ls -l /proc/$$/fd > "$PROBE/descriptors"
+head -c 4 "$1" > "$PROBE/magic"
+while [ "$1" != "-o" ]; do shift; done
+echo partial > "$2"
+touch "$PROBE/linking"
+exec sleep 600
+"#;
+    let folder = OutputFolder::new();
+    fs::write(folder.path("out/app"), "the previous build").expect("write");
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGKILL] {
+        let probe = folder.path(&format!("probe-{signal}"));
+        let temp = probe.join("tmp");
+        fs::create_dir_all(&temp).expect("mkdir");
+        let mut cmd = folder.build("First", "app", runtime_staticlib());
+        folder.replace_cc(&mut cmd, STALL);
+        cmd.env("PROBE", &probe)
+            .env("TMPDIR", &temp)
+            .process_group(0);
+        // SAFETY: `signal` is async-signal-safe. A test run in the background inherits an
+        // ignored SIGINT, which the compiler would inherit in turn.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                libc::signal(libc::SIGTERM, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        let mut build = cmd.spawn().expect("spawn brolgac");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while !probe.join("linking").exists() {
+            assert!(
+                build.try_wait().expect("poll brolgac").is_none(),
+                "brolgac ended before it linked"
+            );
+            assert!(std::time::Instant::now() < deadline, "no link started");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let pid = libc::pid_t::try_from(build.id()).expect("pid");
+        // SAFETY: the child has not been waited for, so its pid is still its own.
+        assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+        let status = build.wait().expect("wait for brolgac");
+        // SAFETY: the group holds only what this build started: the stalled linker.
+        assert_eq!(unsafe { libc::kill(-pid, libc::SIGKILL) }, 0);
+
+        assert_eq!(status.signal(), Some(signal));
+        assert_eq!(folder.written(), ["app"], "signal {signal}");
+        assert_eq!(
+            fs::read_to_string(folder.path("out/app")).expect("read"),
+            "the previous build",
+            "signal {signal}"
+        );
+        let left: Vec<String> = fs::read_dir(&temp)
+            .expect("read tmp")
+            .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            matches!(&left[..], [one] if one.starts_with("brolgac-link-")),
+            "signal {signal}: {left:?}"
+        );
+        assert_eq!(fs::read(probe.join("magic")).expect("magic"), b"\x7fELF");
+        let descriptors = fs::read_to_string(probe.join("descriptors")).expect("descriptors");
+        assert!(!descriptors.contains("memfd"), "{descriptors}");
+    }
+}
+
+/// Runs `brolgac` in `work` on `classes` with the test library and runtime.
+fn brolgac_in(work: &Path, classes: &str, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .current_dir(work)
+        .args(["--no-project", "-cp", classes, "--main", "app.Main"])
+        .args(args)
+        .arg("--stdlib")
+        .arg(stdlib_dir())
+        .arg("--runtime")
+        .arg(runtime_staticlib())
+        .output()
+        .expect("run brolgac")
+}
+
+/// Compiles `main` (the body of `app.Main.main`) beside `Helper` and `Report` into `classes`.
+fn why_program(work: &Path, classes: &str, main: &str) {
+    let src = work.join(format!("{classes}-src/app"));
+    fs::create_dir_all(&src).expect("source folder");
+    let sources = [
+        (
+            "Main.java",
+            format!(
+                "package app;\npublic class Main {{\n    public static void main(String[] args) {{\n        {main}\n    }}\n}}\n"
+            ),
+        ),
+        (
+            "Helper.java",
+            "package app;\npublic class Helper {\n    static String go() {\n        return new Report().render();\n    }\n}\n".to_owned(),
+        ),
+        (
+            "Report.java",
+            "package app;\npublic class Report {\n    String render() {\n        return java.time.LocalDate.of(2026, 12, 13)\n            .format(java.time.format.DateTimeFormatter.ofPattern(\"yyyy MMM dd\"));\n    }\n}\n".to_owned(),
+        ),
+        (
+            "Absent.java",
+            "package app;\npublic class Absent {\n    static int f() { return 1; }\n}\n".to_owned(),
+        ),
+    ];
+    let mut args = vec!["-d".to_owned(), classes.to_owned()];
+    for (name, text) in sources {
+        fs::write(src.join(name), text).expect("write source");
+        args.push(format!("{classes}-src/app/{name}"));
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_tool(work, "javac", &args);
+}
+
+/// `--why` prints a chain to a class, step by step, and the chain is the reason: with
+/// the call it names taken out, nothing reaches the class. A class the program has and does not
+/// reach, and one it lacks, are each named as such. The option leaves the binary unchanged, and
+/// `--check` gives the same chain.
+#[test]
+fn why_names_the_chain_and_removing_its_reference_drops_the_class() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    why_program(
+        work,
+        "with",
+        "if (args.length > 3) System.out.println(Helper.go());",
+    );
+    why_program(work, "without", "System.out.println(args.length);");
+
+    let text = brolgac_in(work, "with", &["-o", "with-why", "--why=app.Report"]);
+    let stderr = String::from_utf8_lossy(&text.stderr);
+    assert!(text.status.success(), "{stderr}");
+    let chain: Vec<&str> = stderr
+        .lines()
+        .skip_while(|line| !line.starts_with("why app.Report: reached"))
+        .skip(1)
+        .take_while(|line| line.starts_with("  "))
+        .map(str::trim)
+        .collect();
+    assert_eq!(chain.len(), 3, "{stderr}");
+    assert!(
+        chain[0].starts_with("main") && chain[0].contains("app/Main.main"),
+        "{stderr}"
+    );
+    assert!(
+        chain[1].starts_with("call") && chain[1].contains("app/Helper.go()"),
+        "{stderr}"
+    );
+    assert!(
+        chain[1].contains("from app/Main.main([Ljava/lang/String;)V (pc="),
+        "{stderr}"
+    );
+    // `new` both initializes and instantiates the class; either reaches it.
+    assert!(
+        chain[2].starts_with("new") && chain[2].contains("app/Report "),
+        "{stderr}"
+    );
+    assert!(chain[2].contains("from app/Helper.go()"), "{stderr}");
+
+    // The option changes no byte of the binary.
+    let plain = brolgac_in(work, "with", &["-o", "with-plain"]);
+    assert!(plain.status.success());
+    assert_eq!(
+        fs::read(work.join("with-why")).expect("binary"),
+        fs::read(work.join("with-plain")).expect("binary"),
+        "--why changed the binary"
+    );
+
+    // The same chain as JSON, from a build and from `--check`.
+    let json_chain = |args: &[&str]| {
+        let out = brolgac_in(work, "with", args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+        assert_eq!(report["why"]["status"], "reached", "{report}");
+        report["why"]["chain"].clone()
+    };
+    let built = json_chain(&["-o", "with-json", "--why=app.Report", "--format=json"]);
+    let checked = json_chain(&["--check", "--why=app.Report", "--format=json"]);
+    assert_eq!(built, checked);
+    let kinds: Vec<&str> = built
+        .as_array()
+        .expect("steps")
+        .iter()
+        .map(|step| step["kind"].as_str().expect("a kind"))
+        .collect();
+    assert_eq!(kinds, ["main", "call", "new"]);
+    assert_eq!(built[1]["location"]["class"], "app/Main");
+    assert_eq!(built[2]["location"]["method_name"], "go");
+
+    // Without the call the chain names, nothing reaches the class.
+    for (classes, target, status) in [
+        ("without", "app.Report", "not reached"),
+        ("with", "app.Absent", "not reached"),
+        ("with", "nope.Gone", "not in the program"),
+    ] {
+        let out = brolgac_in(work, classes, &["-o", "other", &format!("--why={target}")]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        assert!(
+            stderr.contains(&format!("why {target}: {status}\n"))
+                || stderr.contains(&format!("why {target}: {status} (")),
+            "{classes} {target}: {stderr}"
+        );
+    }
+
+    // `--size-drivers` needs a build, and neither option explains `--run`.
+    for args in [
+        &["--check", "--size-drivers"][..],
+        &["--run", "--why=app.Report"][..],
+        &["-o", "x", "--size-drivers=0"][..],
+    ] {
+        let out = brolgac_in(work, "with", args);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+/// Compiles the program of `why_follows_dispatch_services_and_lambdas` into `classes`, with a
+/// service file for `app.Main$Greeter`.
+fn why_dispatch_program(work: &Path, classes: &str) {
+    let src = work.join(format!("{classes}-src/app"));
+    fs::create_dir_all(&src).expect("source folder");
+    let main = r#"package app;
+
+import java.util.ServiceLoader;
+
+public class Main {
+    public interface Greeter { String greet(); }
+    public static class Provided implements Greeter {
+        public String greet() { return ViaProvider.text(); }
+    }
+    static class Outer { static class Inner { static int go() { return 7; } } }
+
+    public static void main(String[] args) {
+        // The runtime calls `toString` too; only this `new` creates a `Money`.
+        Object money = step1();
+        System.out.println(money);
+        // The pass reaches the call to `describe` before it reaches `new Late` in `make`.
+        Base early = new Plain();
+        early.describe();
+        Base late = make();
+        late.describe();
+        // It reaches `new Shout` before the first call to `loud`.
+        Base shout = new Shout();
+        System.out.println(shout.loud());
+        for (Greeter g : ServiceLoader.load(Greeter.class)) System.out.println(g.greet());
+        Runnable lambda = () -> ViaLambda.hit();
+        lambda.run();
+        Runnable reference = Main::work;
+        reference.run();
+        System.out.println(Outer.Inner.go() + Helper.one() + args.length);
+    }
+
+    static Object step1() { return step2(); }
+    static Object step2() { return new Money(5); }
+    static Base make() { return new Late(); }
+    static void work() { ViaReference.hit(); }
+}
+
+class Money {
+    final int cents;
+    Money(int cents) { this.cents = cents; }
+    @Override public String toString() { return ViaMoney.text(cents); }
+}
+abstract class Base {
+    abstract void describe();
+    String loud() { return "base"; }
+}
+class Plain extends Base { void describe() {} }
+class Late extends Base { void describe() { ViaLate.run(); } }
+class Shout extends Base { void describe() {} String loud() { return ViaShout.text(); } }
+class ViaMoney { static String text(int cents) { return "$" + cents; } }
+class ViaLate { static void run() { System.out.println("late"); } }
+class ViaShout { static String text() { return "shout"; } }
+class ViaProvider { static String text() { return "provided"; } }
+class ViaLambda { static void hit() { System.out.println("lambda"); } }
+class ViaReference { static void hit() { System.out.println("reference"); } }
+class Helper { static int one() { return 1; } }
+"#;
+    fs::write(src.join("Main.java"), main).expect("write source");
+    run_tool(
+        work,
+        "javac",
+        &["-d", classes, &format!("{classes}-src/app/Main.java")],
+    );
+    let services = work.join(classes).join("META-INF/services");
+    fs::create_dir_all(&services).expect("services folder");
+    fs::write(services.join("app.Main$Greeter"), "app.Main$Provided\n").expect("service file");
+}
+
+/// A method dispatch reaches needs its call and its class's instantiation. The chain follows
+/// the one a chain from `main` reaches, the `new` when `main` reaches both, and names the
+/// other: in either order of the two, and for a class whose method a runtime call also
+/// dispatches to. Service providers, lambdas and method references are named by what they
+/// stand for, not by generated code, a generated class asked for by name is named with what it
+/// stands for, and a nested class can be named with dots. `--size-drivers` leaves out a
+/// method the link drops, and neither option changes the binary.
+#[test]
+fn why_follows_dispatch_services_and_lambdas() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    why_dispatch_program(work, "classes");
+    let report = |target: &str| -> Vec<serde_json::Value> {
+        let out = brolgac_in(
+            work,
+            "classes",
+            &["--check", &format!("--why={target}"), "--format=json"],
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+        assert_eq!(report["why"]["status"], "reached", "{target}: {report}");
+        report["why"]["chain"].as_array().expect("steps").clone()
+    };
+    let chain = |target: &str| -> Vec<serde_json::Value> {
+        let steps = report(target);
+        let text = serde_json::to_string(&steps).expect("JSON");
+        assert!(
+            !text.contains("ServiceTable") && !text.contains("BundleTable"),
+            "{target} names generated code: {text}"
+        );
+        steps
+    };
+    let step_to = |steps: &[serde_json::Value], to: &str| -> usize {
+        steps
+            .iter()
+            .position(|s| s["to"] == to)
+            .unwrap_or_else(|| panic!("no step to {to}: {steps:#?}"))
+    };
+
+    // The class itself: its `new`, not the runtime's call to `toString`.
+    let money = chain("app.Money");
+    let kinds: Vec<&str> = money.iter().map(|s| s["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["main", "call", "call", "new"], "{money:#?}");
+    assert_eq!(money[3]["location"]["method_name"], "step2");
+
+    // Through `Money.toString`, which the runtime also calls: the chain starts at `main`, runs
+    // through the `new` in `step2`, and names the call beside the dispatch.
+    let via_money = chain("app.ViaMoney");
+    assert_eq!(via_money[0]["kind"], "main", "{via_money:#?}");
+    let at = step_to(&via_money, "app/Money.toString()Ljava/lang/String;");
+    assert_eq!(via_money[at - 1]["to"], "app/Money instantiated");
+    assert_eq!(via_money[at - 1]["location"]["method_name"], "step2");
+    assert_eq!(via_money[at]["needs"][0]["cause"], "call", "{via_money:#?}");
+
+    // `main` reaches both the call and the `new`, whichever the pass reached first: the chain
+    // follows the `new` and names the call.
+    for (target, method, instance, made_in, called) in [
+        (
+            "app.ViaLate",
+            "app/Late.describe()V",
+            "app/Late instantiated",
+            "make",
+            "app/Base.describe()V",
+        ),
+        (
+            "app.ViaShout",
+            "app/Shout.loud()Ljava/lang/String;",
+            "app/Shout instantiated",
+            "main",
+            "app/Base.loud()Ljava/lang/String;",
+        ),
+    ] {
+        let steps = chain(target);
+        let at = step_to(&steps, method);
+        assert_eq!(steps[at - 1]["to"], instance, "{steps:#?}");
+        assert_eq!(steps[at - 1]["location"]["method_name"], made_in);
+        assert_eq!(steps[at]["needs"][0]["cause"], "call", "{steps:#?}");
+        assert_eq!(steps[at]["needs"][0]["to"], called);
+        assert_eq!(steps[at]["needs"][0]["location"]["method_name"], "main");
+    }
+
+    // A provider: the service, and the file that lists it.
+    let via_provider = chain("app.ViaProvider");
+    let at = step_to(&via_provider, "the providers of service app.Main$Greeter");
+    assert_eq!(via_provider[at]["kind"], "service_provider");
+    let at = step_to(&via_provider, "app/Main$Provided instantiated");
+    let via = via_provider[at]["via"].as_str().expect("the file");
+    assert!(
+        via.starts_with("listed in ") && via.ends_with("META-INF/services/app.Main$Greeter"),
+        "{via}"
+    );
+
+    // A lambda and a method reference: a step to the method they call, from where they are
+    // written, and nothing of the class the compiler made for them.
+    for (target, calls, written) in [
+        ("app.ViaLambda", "app/Main.lambda$main$0()V", "a lambda"),
+        ("app.ViaReference", "app/Main.work()V", "a method reference"),
+    ] {
+        let steps = chain(target);
+        let at = step_to(&steps, calls);
+        assert_eq!(steps[at]["via"], written, "{steps:#?}");
+        assert_eq!(steps[at]["location"]["method_name"], "main");
+        assert_eq!(steps[at]["needs"][0]["to"], "java/lang/Runnable.run()V");
+        assert!(
+            !serde_json::to_string(&steps)
+                .expect("JSON")
+                .contains("$$Lambda$"),
+            "{target}: {steps:#?}"
+        );
+    }
+
+    // A generated class asked for by its own name: the chain ends at it, with what it stands
+    // for.
+    for (target, ends_with) in [
+        (
+            "app.Main$$Lambda$1",
+            "a method reference calling app/Main.work()V",
+        ),
+        ("brolga.internal.ServiceTable", "the service table"),
+    ] {
+        let steps = report(target);
+        let last = steps.last().expect("a step");
+        assert!(steps.len() > 1, "{target}: {steps:#?}");
+        assert_eq!(last["via"], ends_with, "{target}: {steps:#?}");
+        assert!(
+            last["to"]
+                .as_str()
+                .is_some_and(|to| to.starts_with(&target.replace('.', "/"))),
+            "{target}: {steps:#?}"
+        );
+    }
+
+    // A nested class, named with dots.
+    let nested = chain("app.Main.Outer.Inner");
+    assert_eq!(
+        nested.last().expect("a step")["to"],
+        "app/Main$Outer$Inner.go()I"
+    );
+
+    // `--throws` prints only its own report, so it does not take `--why`.
+    let out = brolgac_in(
+        work,
+        "classes",
+        &["--check", "--why=app.Money", "--throws-all"],
+    );
+    assert_eq!(out.status.code(), Some(2));
+
+    // The ranking leaves out `Helper.one`, which every caller inlines and the link drops, and
+    // neither option changes a byte of the binary.
+    let build = |output: &str, args: &[&str]| -> std::process::Output {
+        let mut all = vec!["-o", output];
+        all.extend(args);
+        let out = brolgac_in(work, "classes", &all);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out
+    };
+    build("plain", &[]);
+    build("why", &["--why=app.ViaLate"]);
+    let ranked = build("ranked", &["--size-drivers=100", "--format=json"]);
+    let report: serde_json::Value = serde_json::from_slice(&ranked.stdout).expect("JSON");
+    let callees: Vec<&str> = report["size_drivers"]["references"]
+        .as_array()
+        .expect("references")
+        .iter()
+        .map(|r| r["callee"].as_str().expect("a callee"))
+        .collect();
+    assert!(
+        callees.contains(&"app/Main.step1()Ljava/lang/Object;"),
+        "{callees:?}"
+    );
+    assert!(!callees.contains(&"app/Helper.one()I"), "{callees:?}");
+    build("symbols", &["--no-strip"]);
+    let symbols = Command::new("nm")
+        .current_dir(work)
+        .arg("symbols")
+        .output()
+        .expect("run nm");
+    assert!(symbols.status.success());
+    assert!(
+        !String::from_utf8_lossy(&symbols.stdout).contains("app_Helper"),
+        "the link kept Helper.one, so the test no longer shows a dropped method"
+    );
+    let plain = fs::read(work.join("plain")).expect("binary");
+    for other in ["why", "ranked"] {
+        assert!(
+            fs::read(work.join(other)).expect("binary") == plain,
+            "{other} differs from the plain build"
+        );
+    }
+}
+
+/// A fact about the program decides which arm of `Thread.currentThread` the binary keeps: the
+/// one that reads `ShutdownHooks.running` without threads, the other with them. A chain through
+/// the arm pruning removes says so. (`why_follows_the_instantiation_a_shared_call_reaches` shows
+/// a step in code that runs only once a fact holds.)
+#[test]
+fn why_follows_the_arm_a_fact_keeps() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let programs = [
+        (
+            "single",
+            "System.out.println(Thread.currentThread().getName());",
+        ),
+        (
+            "threads",
+            "Thread worker = new Thread(() -> System.out.println(Thread.currentThread().getName()));\n        worker.start();\n        try { worker.join(); } catch (InterruptedException e) { throw new RuntimeException(e); }",
+        ),
+    ];
+    for (classes, main) in programs {
+        let src = work.join(format!("{classes}-src/app"));
+        fs::create_dir_all(&src).expect("source folder");
+        fs::write(
+            src.join("Main.java"),
+            format!(
+                "package app;\npublic class Main {{\n    public static void main(String[] args) {{\n        {main}\n    }}\n}}\n"
+            ),
+        )
+        .expect("write source");
+        run_tool(
+            work,
+            "javac",
+            &["-d", classes, &format!("{classes}-src/app/Main.java")],
+        );
+    }
+    let chain = |classes: &str| -> Vec<serde_json::Value> {
+        let out = brolgac_in(
+            work,
+            classes,
+            &[
+                "--check",
+                "--why=brolga.internal.ShutdownHooks",
+                "--format=json",
+            ],
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+        assert_eq!(report["why"]["status"], "reached", "{report}");
+        report["why"]["chain"].as_array().expect("steps").clone()
+    };
+    let in_current_thread =
+        |step: &serde_json::Value| step["location"]["method_name"] == "currentThread";
+
+    // Without threads the arm stays, and the chain runs through it as through any code.
+    let single = chain("single");
+    let last = single.last().expect("a step");
+    assert!(in_current_thread(last), "{single:#?}");
+    assert!(
+        single.iter().all(|s| s.get("pruned").is_none()),
+        "{single:#?}"
+    );
+    assert!(
+        single
+            .iter()
+            .flat_map(|s| s["needs"].as_array().into_iter().flatten())
+            .all(|n| n["cause"] != "fact"),
+        "{single:#?}"
+    );
+
+    // With threads pruning removes that arm: the chain still needs it, as nothing else reaches
+    // the class, and marks the step.
+    let threads = chain("threads");
+    let last = threads.last().expect("a step");
+    assert!(in_current_thread(last), "{threads:#?}");
+    assert_eq!(last["pruned"], true, "{threads:#?}");
+}
+
+/// Compiles `files`, each a class of package `app` with its source, into `classes`, and writes
+/// each service file of `services`, by service and the providers it lists.
+fn why_sources(work: &Path, classes: &str, files: &[(&str, &str)], services: &[(&str, &str)]) {
+    let src = work.join(format!("{classes}-src/app"));
+    fs::create_dir_all(&src).expect("source folder");
+    let mut args = vec!["-d".to_owned(), classes.to_owned()];
+    for (class, body) in files {
+        fs::write(src.join(format!("{class}.java")), body).expect("write source");
+        args.push(format!("{classes}-src/app/{class}.java"));
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_tool(work, "javac", &args);
+    let folder = work.join(classes).join("META-INF/services");
+    fs::create_dir_all(&folder).expect("services folder");
+    for (service, providers) in services {
+        fs::write(folder.join(service), providers).expect("service file");
+    }
+}
+
+/// The `--why` report for `target` in the program in `classes`, as JSON.
+fn why_report(work: &Path, classes: &str, target: &str) -> serde_json::Value {
+    let out = brolgac_in(
+        work,
+        classes,
+        &["--check", &format!("--why={target}"), "--format=json"],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    report["why"].clone()
+}
+
+/// The steps of the `--why` chain to `target` in the program in `classes`.
+fn why_steps(work: &Path, classes: &str, target: &str) -> Vec<serde_json::Value> {
+    let why = why_report(work, classes, target);
+    assert_eq!(why["status"], "reached", "{target}: {why}");
+    why["chain"].as_array().expect("steps").clone()
+}
+
+/// Every generated factory implements one `create`, so each call to it dispatches to every
+/// provider and bundle class. A chain to a provider or a bundle's neighbour still runs through
+/// the lookup that lists it, and names no shared call beside it: with two services, one
+/// iterated and one only loaded, the loaded one's provider is there because of its own load,
+/// and a zone provider is there because of `ZoneId.of`, not a bundle looked up before it.
+/// Removing the load the chain names takes the provider out. A step that dispatch reaches in
+/// code that runs only once a fact holds names both the call and the fact's cause. A class
+/// created in two places is named by one `new`, and by the other once that one is gone.
+#[test]
+fn why_follows_the_instantiation_a_shared_call_reaches() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let to = |steps: &[serde_json::Value]| -> Vec<String> {
+        steps
+            .iter()
+            .map(|s| format!("{} {}", s["to"], s["via"]))
+            .collect()
+    };
+
+    // Two services: `Runnable` is iterated, `Supplier` only loaded.
+    let services = |load: &str| {
+        format!(
+            "package app;\npublic class Main {{\n    public static void main(String[] args) {{\n        for (Runnable r : java.util.ServiceLoader.load(Runnable.class)) r.run();\n        {load}\n    }}\n}}\n"
+        )
+    };
+    let providers = [
+        (
+            "R",
+            "package app;\npublic class R implements Runnable {\n    public void run() { System.out.println(\"r\"); }\n}\n",
+        ),
+        (
+            "Q",
+            "package app;\npublic class Q implements java.util.function.Supplier<String> {\n    public String get() { return \"q\"; }\n}\n",
+        ),
+    ];
+    let files = [
+        ("java.lang.Runnable", "app.R\n"),
+        ("java.util.function.Supplier", "app.Q\n"),
+    ];
+    let with = services(
+        "System.out.println(java.util.ServiceLoader.load(java.util.function.Supplier.class) != null);",
+    );
+    let without = services("System.out.println(args.length);");
+    why_sources(
+        work,
+        "services",
+        &[&[("Main", with.as_str())][..], &providers].concat(),
+        &files,
+    );
+    why_sources(
+        work,
+        "unloaded",
+        &[&[("Main", without.as_str())][..], &providers].concat(),
+        &files,
+    );
+    let q = why_steps(work, "services", "app.Q");
+    let names = to(&q);
+    assert!(
+        names
+            .iter()
+            .any(|n| n.contains("the providers of service java.util.function.Supplier")),
+        "{q:#?}"
+    );
+    assert!(names.iter().all(|n| !n.contains("Runnable")), "{q:#?}");
+    let last = q.last().expect("a step");
+    assert_eq!(last["to"], "app/Q instantiated", "{q:#?}");
+    assert!(last["needs"].is_null(), "{q:#?}");
+    assert_eq!(
+        why_report(work, "unloaded", "app.Q")["status"],
+        "not_reached"
+    );
+
+    // A bundle looked up before a zone provider is needed.
+    why_sources(
+        work,
+        "zones",
+        &[
+            (
+                "Main",
+                "package app;\npublic class Main {\n    public static void main(String[] args) {\n        java.util.ResourceBundle bundle = java.util.ResourceBundle.getBundle(\"app.Msg\");\n        System.out.println(bundle.getString(\"hi\"));\n        System.out.println(java.time.ZoneId.of(\"Test/Zone\"));\n    }\n}\n",
+            ),
+            (
+                "Msg",
+                "package app;\npublic class Msg extends java.util.ListResourceBundle {\n    protected Object[][] getContents() { return new Object[][] {{\"hi\", \"hello\"}}; }\n}\n",
+            ),
+            (
+                "Z",
+                "package app;\nimport java.time.zone.ZoneRules;\npublic class Z extends java.time.zone.ZoneRulesProvider {\n    protected java.util.Set<String> provideZoneIds() { return java.util.Set.of(\"Test/Zone\"); }\n    protected ZoneRules provideRules(String id, boolean caching) { return ZoneRules.of(java.time.ZoneOffset.ofHours(3)); }\n    protected java.util.NavigableMap<String, ZoneRules> provideVersions(String id) { return new java.util.TreeMap<>(java.util.Map.of(\"1\", provideRules(id, false))); }\n}\n",
+            ),
+        ],
+        &[("java.time.zone.ZoneRulesProvider", "app.Z\n")],
+    );
+    let z = why_steps(work, "zones", "app.Z");
+    let text = serde_json::to_string(&z).expect("JSON");
+    assert!(!text.contains("ServiceFactory"), "{z:#?}");
+    let names = to(&z);
+    assert!(
+        names.iter().any(|n| n.contains("java/time/ZoneId.of(")),
+        "{z:#?}"
+    );
+    assert!(
+        names
+            .iter()
+            .all(|n| !n.contains("bundle") && !n.contains("ResourceBundle")),
+        "{z:#?}"
+    );
+    assert!(
+        names
+            .iter()
+            .any(|n| n.contains("the providers of service java.time.zone.ZoneRulesProvider")),
+        "{z:#?}"
+    );
+
+    // A handler that only an uncaught exception's dispatch calls, in the arm that runs once a
+    // program can set a handler.
+    why_sources(
+        work,
+        "handler",
+        &[(
+            "Main",
+            "package app;\npublic class Main {\n    public static void main(String[] args) throws Exception {\n        Thread.setDefaultUncaughtExceptionHandler(new Handler());\n        Thread worker = new Thread(() -> { throw new IllegalStateException(\"boom\"); });\n        worker.start();\n        worker.join();\n    }\n}\nclass Handler implements Thread.UncaughtExceptionHandler {\n    public void uncaughtException(Thread t, Throwable e) { ViaHandler.report(e); }\n}\nclass ViaHandler {\n    static void report(Throwable e) { System.out.println(\"caught \" + e.getMessage()); }\n}\n",
+        )],
+        &[],
+    );
+    let handler = why_steps(work, "handler", "app.ViaHandler");
+    let at = handler
+        .iter()
+        .position(|s| {
+            s["to"] == "app/Handler.uncaughtException(Ljava/lang/Thread;Ljava/lang/Throwable;)V"
+        })
+        .unwrap_or_else(|| panic!("no dispatch step: {handler:#?}"));
+    let needs = handler[at]["needs"].as_array().expect("needs");
+    assert_eq!(needs.len(), 2, "{handler:#?}");
+    assert_eq!(needs[0]["cause"], "call");
+    assert_eq!(needs[0]["location"]["method_name"], "dispatchUncaught");
+    assert_eq!(needs[1]["cause"], "fact");
+    assert_eq!(
+        needs[1]["to"],
+        "java/lang/Thread.setDefaultUncaughtExceptionHandler(Ljava/lang/Thread$UncaughtExceptionHandler;)V"
+    );
+
+    // A class created in two places.
+    let twice = |first: &str| {
+        format!(
+            "package app;\npublic class Main {{\n    public static void main(String[] args) {{\n        System.out.println(args.length > 5 ? first() : second());\n    }}\n    static Object first() {{ return {first}; }}\n    static Object second() {{ return new Twice(2); }}\n}}\nclass Twice {{\n    final int n;\n    Twice(int n) {{ this.n = n; }}\n}}\n"
+        )
+    };
+    why_sources(work, "twice", &[("Main", &twice("new Twice(1)"))], &[]);
+    why_sources(work, "once", &[("Main", &twice("null"))], &[]);
+    for (classes, made_in) in [("twice", "first"), ("once", "second")] {
+        let steps = why_steps(work, classes, "app.Twice");
+        let last = steps.last().expect("a step");
+        assert_eq!(last["kind"], "new", "{steps:#?}");
+        assert_eq!(last["location"]["method_name"], made_in, "{steps:#?}");
+    }
+}
+
+/// A class the runtime brings in by itself is explained by its runtime root, in one step, also
+/// when the program's own code leads to another `new` of it.
+#[test]
+fn why_explains_a_class_the_runtime_holds_by_its_root() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    why_sources(
+        work,
+        "logs",
+        &[(
+            "Main",
+            "package app;\npublic class Main {\n    public static void main(String[] args) {\n        java.util.logging.Logger.getLogger(\"x\").info(\"hello\");\n    }\n}\n",
+        )],
+        &[],
+    );
+    let steps = why_steps(work, "logs", "java.lang.OutOfMemoryError");
+    assert_eq!(steps.len(), 1, "{steps:#?}");
+    assert_eq!(steps[0]["kind"], "runtime_root", "{steps:#?}");
+    assert_eq!(steps[0]["to"], "java/lang/OutOfMemoryError instantiated");
+}
+
+/// The reference `--size-drivers` ranks first brings in at least the bytes it states: a build
+/// without it has that many fewer bytes of Java methods, and not much more fewer (the optimizer
+/// may treat what is left differently). Two runs print the same ranking.
+#[test]
+fn the_top_size_driver_saves_at_least_the_bytes_it_states() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    why_program(
+        work,
+        "with",
+        "if (args.length > 3) System.out.println(Helper.go());",
+    );
+    why_program(work, "without", "System.out.println(args.length);");
+    let ranking = |classes: &str| {
+        let out = brolgac_in(
+            work,
+            classes,
+            &[
+                "-o",
+                &format!("{classes}-bin"),
+                "--size-drivers=3",
+                "--format=json",
+            ],
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+        (report["size_drivers"].clone(), out.stdout)
+    };
+    let (with, first) = ranking("with");
+    let (_, second) = ranking("with");
+    assert_eq!(first, second, "two runs rank differently");
+    let top = &with["references"][0];
+    assert_eq!(top["location"]["class"], "app/Main", "{with}");
+    assert_eq!(top["callee"], "app/Helper.go()Ljava/lang/String;", "{with}");
+    let stated = top["bytes"].as_u64().expect("bytes");
+    let (without, _) = ranking("without");
+    let before = with["method_bytes"].as_u64().expect("bytes");
+    let after = without["method_bytes"].as_u64().expect("bytes");
+    let saved = before - after;
+    assert!(
+        saved >= stated,
+        "the ranking states {stated} bytes, and removing the call saved {saved}"
+    );
+    assert!(
+        saved <= stated + stated / 4,
+        "the ranking states {stated} bytes, and removing the call saved {saved}, much more"
+    );
+    assert!(with["text_bytes"].as_u64().expect("bytes") > before);
+}
+
+/// No invocation ends with a panic because a standard stream cannot be written. Output that
+/// cannot be written to a full standard output ends the run with status 1 and the reason on
+/// standard error, and with standard error full too it still ends with status 1. A reader that
+/// closed the pipe ends the run quietly with the status it would have had, also when standard
+/// error is closed. A standard error that is full or closed changes no status. Every invocation
+/// the usage line names is listed here, run or with the reason it is not.
+#[test]
+fn an_unwritable_standard_stream_never_ends_the_run_with_a_panic() {
+    let work = TempDir::new().unwrap();
+    fs::write(
+        work.path().join("Native.java"),
+        "public class Native {\n    static native int m();\n    \
+         public static void main(String[] a) {\n        System.out.println(m());\n    }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        work.path().join("calls.txt"),
+        "java/lang/String length ()I instance\n",
+    )
+    .unwrap();
+    let classes = javac_class_dir(&[
+        workspace_root().join("tests/budget/Hello.java"),
+        work.path().join("Native.java"),
+    ]);
+    let brolgac = |args: &[String], stdout: Stdio, stderr: Stdio| {
+        Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(work.path())
+            .args(args)
+            .stdin(fs::File::open(work.path().join("calls.txt")).unwrap())
+            .stdout(stdout)
+            .stderr(stderr)
+            .output()
+            .unwrap()
+    };
+    let full = || {
+        Stdio::from(
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        )
+    };
+    let closed = || {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        Stdio::from(writer)
+    };
+    let program = |main: &str, args: &[&str]| -> Vec<String> {
+        let mut all: Vec<String> = vec![
+            "--no-project".into(),
+            "-cp".into(),
+            classes.path().display().to_string(),
+            "--stdlib".into(),
+            stdlib_dir().display().to_string(),
+            "--runtime".into(),
+            runtime_staticlib().display().to_string(),
+            "--main".into(),
+            main.into(),
+        ];
+        all.extend(args.iter().map(|arg| (*arg).to_owned()));
+        all
+    };
+    let alone = |args: &[&str]| -> Vec<String> { args.iter().map(|a| (*a).to_owned()).collect() };
+    // Each invocation, the status it ends with when every stream can be written, and what it
+    // writes to standard output, by the name its message gives it; `None` writes nothing there.
+    let cases: Vec<(Vec<String>, i32, Option<&str>)> = vec![
+        (alone(&["--help"]), 0, Some("the help")),
+        (alone(&["--explain"]), 0, Some("the explanation")),
+        (alone(&["--version"]), 0, Some("the version")),
+        (alone(&["--builtin-classes"]), 0, Some("the class list")),
+        (alone(&["--builtin-calls"]), 0, Some("the answers")),
+        (
+            program("Hello", &["-o", "hello", "--format=json"]),
+            0,
+            Some("the report"),
+        ),
+        (alone(&["--settings", "hello"]), 0, Some("the settings")),
+        (
+            program("Native", &["-o", "native", "--format=json"]),
+            3,
+            Some("the report"),
+        ),
+        (
+            program("Hello", &["--check", "--format=json"]),
+            0,
+            Some("the report"),
+        ),
+        (
+            program("Native", &["--check", "--format=json"]),
+            3,
+            Some("the report"),
+        ),
+        (
+            program("Hello", &["--check", "--format=text"]),
+            0,
+            Some("the report"),
+        ),
+        (
+            program("Hello", &["--check", "--throws-all"]),
+            0,
+            Some("the report"),
+        ),
+        (
+            program("Hello", &["-o", "hello-ir", "--dump-ir"]),
+            0,
+            Some("the IR"),
+        ),
+        (program("Hello", &["-o", "hello-text"]), 0, None),
+        (program("Native", &["-o", "native-text"]), 3, None),
+    ];
+    // `--notices` reads the notices of a release, which a development build lacks; `dist` runs
+    // it from a release archive. `--build-stdlib` compiles the whole library each time.
+    let not_run = ["--notices", "--build-stdlib"];
+    let usage = brolgac(&[], Stdio::piped(), Stdio::piped());
+    let usage = String::from_utf8_lossy(&usage.stderr);
+    let modes = usage
+        .lines()
+        .find(|line| line.contains("--settings"))
+        .expect("the usage line lists the invocations that are not builds");
+    for mode in modes
+        .split_whitespace()
+        .filter(|word| word.starts_with("--"))
+    {
+        let name = mode.split('=').next().unwrap();
+        assert!(
+            not_run.contains(&name) || cases.iter().any(|(args, _, _)| args[0] == name),
+            "{name} from the usage line is not in the cases"
+        );
+    }
+
+    for (args, written, what) in &cases {
+        let written = Some(*written);
+        let out = brolgac(args, Stdio::piped(), Stdio::piped());
+        assert_eq!(
+            out.status.code(),
+            written,
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(out.stdout.is_empty(), what.is_none(), "{args:?}");
+
+        let out = brolgac(args, full(), Stdio::piped());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("panicked"), "{args:?} full: {stderr}");
+        match what {
+            Some(what) => {
+                assert_eq!(out.status.code(), Some(1), "{args:?} full: {stderr}");
+                assert!(
+                    stderr.contains(&format!(
+                        "brolgac: cannot write {what} to standard output: "
+                    )),
+                    "{args:?} full: {stderr}"
+                );
+            }
+            None => assert_eq!(out.status.code(), written, "{args:?} full: {stderr}"),
+        }
+
+        let out = brolgac(args, closed(), Stdio::piped());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), written, "{args:?} closed: {stderr}");
+        assert!(
+            !stderr.contains("cannot write") && !stderr.contains("panicked"),
+            "{args:?} closed: {stderr}"
+        );
+
+        // With standard error unwritable, nothing can be said, and nothing panics.
+        let out = brolgac(args, Stdio::piped(), full());
+        assert_eq!(out.status.code(), written, "{args:?} standard error full");
+        let out = brolgac(args, Stdio::piped(), closed());
+        assert_eq!(out.status.code(), written, "{args:?} standard error closed");
+        let out = brolgac(args, full(), full());
+        let status = if what.is_some() { Some(1) } else { written };
+        assert_eq!(out.status.code(), status, "{args:?} both full");
+        let out = brolgac(args, closed(), closed());
+        assert_eq!(out.status.code(), written, "{args:?} both closed");
+    }
+    assert!(work.path().join("hello").is_file(), "the binary stays");
+}

@@ -1,0 +1,14 @@
+diff --git a/crates/brolga-rt/src/sched/init.rs b/crates/brolga-rt/src/sched/init.rs
+index 5d55ffc..defe38a 100644
+--- a/crates/brolga-rt/src/sched/init.rs
++++ b/crates/brolga-rt/src/sched/init.rs
+@@ -80,6 +80,9 @@ impl<C: Clock> Scheduler<C> {
+             .waiters
+             .pop_front(ListId::ClassInit(key), &mut self.tasks)
+         {
++            if entry.waiters.is_empty() {
++                continue;
++            }
+             self.make_ready(waiter, super::Wake::InitEnded);
+         }
+     }

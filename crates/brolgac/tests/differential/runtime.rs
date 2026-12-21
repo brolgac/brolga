@@ -1,0 +1,5183 @@
+//! Garbage collection, stack traces, limits, signals, hooks and memory.
+
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::OnceLock,
+};
+
+use brolgac::{CompileArtifacts, Limits, OptConfig, ProgramSettings};
+use tempfile::TempDir;
+
+use super::common::{
+    CachedJavac, Compiled, Invocation, IrText, apply_trace_rule, assert_class_dir_parity_all_modes,
+    assert_class_dir_parity_in, assert_differential_parity, assert_differential_parity_with_opts,
+    assert_fixture_merged_streams_parity, assert_fixture_parity_all_modes,
+    assert_multi_source_differential_parity_with_env, assert_same_output, classes_with_stdlib,
+    collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_options,
+    compile_program_to_executable_with_opts, copy_dir, dies_with_test, fixture, fixtures_dir,
+    java_classpath, javac_command, javac_sources_dir, javac_with_stdlib, join_rethrowing, run_tool,
+    runtime_staticlib, spawn_in_test, stdlib_classes, test_build, under_asan, under_gc_stress,
+    workspace_root,
+};
+use crate::{
+    oracle,
+    test_program::{self, TestProgram},
+};
+
+#[path = "runtime/library_no_switch.rs"]
+mod library_no_switch;
+#[path = "runtime/may_switch.rs"]
+mod may_switch;
+#[path = "runtime/tasks.rs"]
+mod tasks;
+
+/// Identity hashes are positive, mostly distinct, fixed for an object's life and new for a new
+/// object, and their low bits are not an address's.
+#[test]
+fn identity_hash_codes_behave_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("IdentityHash", &[]);
+}
+
+#[test]
+fn runtime_version_reports_the_build_jdk_in_every_mode() {
+    assert_fixture_parity_all_modes("RuntimeVersion", &[]);
+}
+
+#[test]
+fn runtime_version_members_match_openjdk() {
+    assert_fixture_parity_all_modes("RuntimeVersionMembers", &[]);
+}
+
+/// Link the test functions into the executable so the dynamic ASan runtime still loads first.
+fn program_with_fixed_entropy(class: &str) -> (TempDir, PathBuf) {
+    const SOURCE: &str = "\
+#define _GNU_SOURCE
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/random.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+int clock_gettime(clockid_t id, struct timespec *now) {
+    if (id != CLOCK_REALTIME) return syscall(SYS_clock_gettime, id, now);
+    now->tv_sec = 1700000000;
+    now->tv_nsec = 0;
+    return 0;
+}
+ssize_t getrandom(void *buf, size_t len, unsigned int flags) {
+    const char *mode = getenv(\"BROLGAC_TEST_ENTROPY\");
+    if (!mode || len != 8 || flags) return syscall(SYS_getrandom, buf, len, flags);
+    if (strcmp(mode, \"fail\") == 0) {
+        errno = EIO;
+        return -1;
+    }
+    memset(buf, *mode, len);
+    return len;
+}
+";
+    let (workdir, binaries) = javac_with_stdlib(&[fixture(&format!("{class}.java"))]);
+    let dir = workdir.path();
+    let exe = dir.join(class);
+    let runtime = dir.join("runtime.ld");
+    fs::write(dir.join("clock.c"), SOURCE).expect("write test functions");
+    run_tool(dir, "cc", &["-c", "-fPIC", "-o", "clock.o", "clock.c"]);
+    // Include the object unconditionally, even if libasan also defines clock_gettime.
+    fs::write(
+        &runtime,
+        format!(
+            "INPUT(\"{}\" \"{}\")",
+            dir.join("clock.o").display(),
+            runtime_staticlib().display()
+        ),
+    )
+    .expect("write linker script");
+    compile_program_to_executable_with_opts(
+        &binaries,
+        class,
+        &runtime,
+        &exe,
+        OptConfig::all_enabled(),
+    )
+    .expect("brolgac compilation failed");
+    (workdir, exe)
+}
+
+#[test]
+fn unseeded_random_values_differ_between_runs_at_one_clock_reading() {
+    let (workdir, exe) = program_with_fixed_entropy("UnseededRandom");
+    let jvm_file = workdir.path().join("jvm.txt");
+    let jvm = || {
+        let out = oracle::java()
+            .arg("-cp")
+            .arg(workdir.path())
+            .arg("UnseededRandom")
+            .arg(&jvm_file)
+            .output()
+            .expect("run java");
+        assert!(out.status.success(), "{out:?}");
+        out
+    };
+    jvm();
+    let expected = jvm();
+    assert!(!expected.stdout.is_empty());
+    let file = workdir.path().join("native.txt");
+    let run = |seed: Option<&str>| {
+        let mut cmd = Command::new(&exe);
+        if let Some(seed) = seed {
+            cmd.env("BROLGAC_TEST_ENTROPY", seed);
+        } else {
+            cmd.env_remove("BROLGAC_TEST_ENTROPY");
+        }
+        let out = cmd.arg(&file).test_output("UnseededRandom");
+        assert!(out.status.success(), "{out:?}");
+        let drawn = fs::read_to_string(&file).expect("read the draws");
+        assert!(drawn.starts_with("clock 1700000000000\n"), "{drawn}");
+        (out, drawn)
+    };
+    run(None);
+    assert_same_output("fresh seeds", &run(None).0, &expected);
+    // Vary only the kernel result. An address or another clock in the seed breaks replay.
+    let first = run(Some("A")).1;
+    assert_eq!(first, run(Some("A")).1);
+    assert_same_output("changed seed", &run(Some("B")).0, &expected);
+}
+
+#[test]
+fn table_witnesses_need_no_random_seed() {
+    let (workdir, exe) = program_with_fixed_entropy("UnseededRandom");
+    let jvm = oracle::java()
+        .arg("-cp")
+        .arg(workdir.path())
+        .arg("UnseededRandom")
+        .output()
+        .expect("run java");
+    assert!(jvm.status.success(), "{jvm:?}");
+    let out = Command::new(&exe)
+        .env("BROLGAC_TEST_ENTROPY", "fail")
+        .test_output("UnseededRandom prime check");
+    assert_same_output("table witnesses", &out, &jvm);
+}
+
+#[test]
+fn gc_stress_matches_openjdk() {
+    let artifacts = assert_differential_parity("GcStress");
+    assert!(
+        artifacts.jrt_ir().contains("jrt.register_global_root"),
+        "{}",
+        artifacts.jrt_ir()
+    );
+    assert!(
+        artifacts.jrt_ir().contains("jrt_gc_collect"),
+        "{}",
+        artifacts.jrt_ir()
+    );
+}
+
+#[test]
+fn gc_stack_map_stress_matches_openjdk() {
+    assert_differential_parity_with_opts("GcStackMapStress", OptConfig::disabled());
+    assert_differential_parity_with_opts("GcStackMapStress", OptConfig::all_enabled());
+}
+
+#[test]
+fn gc_stress_every_allocation_matches_openjdk() {
+    let fixtures = workspace_root().join("tests").join("fixtures");
+    let stress_env = [("JRT_GC_STRESS", "1")];
+
+    for (file, entry) in [
+        ("GcStackMapStress.java", "GcStackMapStress"),
+        ("Exceptions.java", "Exceptions"),
+        ("RecordsAndSwitches.java", "RecordsAndSwitches"),
+        ("InlineCastsAndAlloc.java", "InlineCastsAndAlloc"),
+        ("InlineArrayAlloc.java", "InlineArrayAlloc"),
+        ("ManualClockWindows.java", "ManualClockWindows"),
+    ] {
+        assert_multi_source_differential_parity_with_env(
+            &[fixtures.join(file)],
+            entry,
+            OptConfig::all_enabled(),
+            &stress_env,
+        );
+    }
+}
+
+#[test]
+fn trace_rule_masks_only_traces_that_lost_library_frames() {
+    let jvm = "E: a\n\tat P.f(P.java:1)\n\tat java.base/java.util.L.g(L.java:9)\n\tat P.main(P.java:2)\n\
+               Caused by: E: b\n\tat P.h(P.java:3)\n\t... 3 more\n\
+               after\n\
+               E: c\n\tat P.f(P.java:1)\nCaused by: E: d\n\t... 1 more\n";
+    let ours = "E: a\n\tat P.f(P.java:1)\n\tat java.base/java.util.L.g(L.java:7)\n\tat P.main(P.java:2)\n\
+                Caused by: E: b\n\tat P.h(P.java:3)\n\t... 2 more\n\
+                after\n\
+                E: c\n\tat P.f(P.java:1)\nCaused by: E: d\n\t... 1 more\n";
+    let (a, b) = apply_trace_rule(ours.as_bytes(), jvm.as_bytes());
+    assert_eq!(a, b);
+    assert!(
+        a.contains("\t... <n> more\n") && a.contains("\t... 1 more\n"),
+        "{a}"
+    );
+
+    let wrong_count = ours.replace("E: d\n\t... 1 more", "E: d\n\t... 2 more");
+    let (a, b) = apply_trace_rule(wrong_count.as_bytes(), jvm.as_bytes());
+    assert_ne!(
+        a, b,
+        "a trace that lost no library frame compares its count"
+    );
+
+    let wrong_line = ours.replace("P.h(P.java:3)", "P.h(P.java:4)");
+    let (a, b) = apply_trace_rule(wrong_line.as_bytes(), jvm.as_bytes());
+    assert_ne!(a, b, "program frames compare exactly");
+
+    // Program classes in packages the JDK also uses, and a default-package class named `jdk`,
+    // print without a module and are compared like any program frame.
+    for frame in [
+        "javax.demo.J.f(J.java:2)",
+        "sun.demo.S.f(S.java:2)",
+        "jdk.demo.K.f(K.java:2)",
+        "com.sun.demo.C.f(C.java:2)",
+        "jdk.f(Main.java:3)",
+        "app//L.f(L.java:2)",
+    ] {
+        let jvm = format!("E: a\n\tat {frame}\n");
+        let (a, b) = apply_trace_rule(jvm.as_bytes(), jvm.as_bytes());
+        assert_eq!(a, b);
+        assert!(a.contains(frame), "{frame} is kept: {a}");
+        let wrong = jvm.replace(":2)", ":5)").replace(":3)", ":6)");
+        let (a, b) = apply_trace_rule(wrong.as_bytes(), jvm.as_bytes());
+        assert_ne!(a, b, "{frame} with a wrong line must fail");
+    }
+    for frame in [
+        "java.logging/java.util.logging.Logger.log(Logger.java:1)",
+        "java.base@25/java.lang.Thread.run(Thread.java:1)",
+        "loader/mod@1.0/p.Q.f(Q.java:1)",
+    ] {
+        let jvm = format!("E: a\n\tat {frame}\n");
+        let (a, _) = apply_trace_rule(jvm.as_bytes(), b"E: a\n");
+        assert_eq!(a, "E: a\n", "{frame} is a library frame");
+    }
+}
+
+/// Runs the single-file fixture in all three modes with `settings` on both sides: `-ea`,
+/// `-Xmx` and `-Xss` for the JVM, the same settings compiled into the program.
+fn assert_fixture_parity_with_settings(
+    class_name: &str,
+    settings: ProgramSettings,
+) -> (CompileArtifacts, CompileArtifacts) {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
+        workdir.path(),
+    );
+    assert_class_dir_parity_in(
+        workdir.path(),
+        class_name,
+        &[Invocation::default()],
+        settings,
+        None,
+        IrText::Drop,
+    )
+}
+
+#[test]
+fn system_properties_and_environment_match_openjdk() {
+    let env = [
+        ("BROLGA_FIXTURE_PLAIN", "plain"),
+        ("BROLGA_FIXTURE_EQUALS", "a=b=c"),
+        ("BROLGA_FIXTURE_EMPTY", ""),
+    ];
+    assert_fixture_parity_all_modes("SystemProperties", &env);
+    let c_locale = [env[0], env[1], env[2], ("LC_ALL", "C")];
+    assert_fixture_parity_all_modes("SystemProperties", &c_locale);
+    // In the C locale the JVM's default locale is US English, as a built program's always is.
+    assert_fixture_parity_all_modes("DefaultLocale", &[("LC_ALL", "C")]);
+}
+
+/// Program classes in `javax`, `sun`, `jdk` and `com.sun`, and a default-package class named
+/// `jdk`: their frames print without a module and are compared exactly.
+#[test]
+fn stack_traces_of_program_classes_in_jdk_package_names_match_openjdk() {
+    let root = fixtures_dir().join("packages").join("StackTracePackages");
+    let mut sources = Vec::new();
+    collect_files_with_ext(&root, "java", &mut sources);
+    sources.sort();
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(&[sources], workdir.path());
+    assert_class_dir_parity_all_modes(workdir.path(), "StackTracePackages", &[], None);
+}
+
+#[test]
+fn exit_keeps_buffered_bytes_exactly_as_the_jvm_does() {
+    assert_fixture_parity_all_modes("IoExitStreams", &[]);
+    assert_fixture_merged_streams_parity("IoExitStreams", &[]);
+}
+
+#[test]
+fn uncaught_exceptions_print_through_system_err() {
+    assert_fixture_parity_all_modes("IoUncaught", &[]);
+    assert_fixture_parity_all_modes("IoUncaughtRedirected", &[]);
+    assert_fixture_parity_all_modes("IoUncaughtToString", &[]);
+    for fixture in ["IoUncaught", "IoUncaughtRedirected", "IoUncaughtToString"] {
+        assert_fixture_merged_streams_parity(fixture, &[]);
+    }
+}
+
+#[test]
+fn thread_dump_stack_matches_openjdk() {
+    assert_fixture_parity_all_modes("ThreadDumpStack", &[]);
+}
+
+#[test]
+fn stack_traces_match_openjdk() {
+    assert_fixture_parity_all_modes("StackTraces", &[]);
+}
+
+/// Capture allocates in every constructor and in every throw the runtime makes, and building a
+/// trace allocates strings and elements while holding the exception.
+#[test]
+fn stack_traces_survive_gc_stress() {
+    assert_fixture_parity_all_modes("StackTraces", &[("JRT_GC_STRESS", "1")]);
+}
+
+#[test]
+fn stack_traces_through_static_initializers_match_openjdk() {
+    assert_fixture_parity_all_modes("StackTraceInitializers", &[]);
+}
+
+#[test]
+fn stack_trace_overrides_match_openjdk() {
+    assert_fixture_parity_all_modes("StackTraceOverrides", &[]);
+}
+
+/// A class without a `SourceFile` attribute prints `Unknown Source` whether or not it has line
+/// numbers, and one without a `LineNumberTable` prints its file alone.
+#[test]
+fn stack_traces_without_debug_attributes_match_openjdk() {
+    for debug in ["-g:none", "-g:lines", "-g:source"] {
+        let workdir = TempDir::new().expect("failed to create temp dir");
+        let javac = javac_command()
+            .arg(debug)
+            .arg("-d")
+            .arg(workdir.path())
+            .arg(fixtures_dir().join("StackTraceDebugInfo.java"))
+            .cached_output()
+            .expect("failed to invoke javac");
+        assert!(
+            javac.status.success(),
+            "javac {debug} failed: {}",
+            String::from_utf8_lossy(&javac.stderr)
+        );
+        assert_class_dir_parity_all_modes(workdir.path(), "StackTraceDebugInfo", &[], None);
+    }
+}
+
+/// Running out of heap under a maximum: caught in a loop, around each kind of allocating
+/// operation with the heap full, and in a class initializer.
+#[test]
+fn out_of_memory_error_matches_openjdk() {
+    let settings = ProgramSettings {
+        limits: Limits {
+            max_heap: Some(24 << 20),
+            stack_size: None,
+        },
+        ..Default::default()
+    };
+    assert_fixture_parity_with_settings("HeapLimit", settings);
+}
+
+/// An array longer than the JVM allows throws `OutOfMemoryError` naming the size limit, ahead of
+/// the heap check, for every element type and through every way to allocate one.
+#[test]
+fn arrays_past_the_length_limit_throw_as_on_the_jvm() {
+    let settings = ProgramSettings {
+        limits: Limits {
+            max_heap: Some(64 << 20),
+            stack_size: None,
+        },
+        ..Default::default()
+    };
+    assert_fixture_parity_with_settings("ArraySizeLimit", settings);
+}
+
+/// `Runtime`'s memory methods keep `free <= total <= max`, with a maximum heap and without.
+#[test]
+fn runtime_memory_matches_openjdk() {
+    let limited = ProgramSettings {
+        limits: Limits {
+            max_heap: Some(64 << 20),
+            stack_size: None,
+        },
+        ..Default::default()
+    };
+    assert_fixture_parity_with_settings("RuntimeMemory", limited);
+    assert_fixture_parity_with_settings("RuntimeMemory", ProgramSettings::default());
+}
+
+/// `maxMemory` is the limit in force: the environment's, else the program's, else the
+/// machine's physical memory.
+#[test]
+fn runtime_max_memory_is_the_limit_in_force() {
+    let meminfo = fs::read_to_string("/proc/meminfo").expect("read meminfo");
+    let physical = meminfo
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:")?.strip_suffix("kB"))
+        .expect("MemTotal")
+        .trim()
+        .parse::<i64>()
+        .expect("a number")
+        * 1024;
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("RuntimeMemory.java")]);
+    for (compiled, runs) in [
+        (None, [(None, physical), (Some("48m"), 48 << 20)]),
+        (Some(64 << 20), [(None, 64 << 20), (Some("32m"), 32 << 20)]),
+    ] {
+        let exe = workdir.path().join("RuntimeMemory");
+        let settings = ProgramSettings {
+            limits: Limits {
+                max_heap: compiled,
+                stack_size: None,
+            },
+            ..Default::default()
+        };
+        compile_program_to_executable_with_options(
+            &binaries,
+            "RuntimeMemory",
+            runtime_staticlib(),
+            &exe,
+            OptConfig::all_enabled(),
+            settings,
+        )
+        .expect("brolgac compilation failed");
+        for (variable, expected) in runs {
+            let mut command = Command::new(&exe);
+            command.arg("exact").env_remove("BROLGA_MAX_HEAP");
+            if let Some(value) = variable {
+                command.env("BROLGA_MAX_HEAP", value);
+            }
+            let out = command.test_output("RuntimeMemory");
+            assert_eq!(
+                String::from_utf8(out.stdout).unwrap(),
+                format!("{expected} {expected}\n"),
+                "compiled {compiled:?}, BROLGA_MAX_HEAP {variable:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn runtime_processors_matches_openjdk() {
+    assert_fixture_parity_with_settings("RuntimeProcessors", ProgramSettings::default());
+}
+
+/// The processor count is the JVM's under the same affinity mask, and `Runtime.gc` collects.
+#[test]
+fn available_processors_follows_the_affinity_mask() {
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("RuntimeProcessors.java")]);
+    let exe = workdir.path().join("RuntimeProcessors");
+    compile_program_to_executable_with_opts(
+        &binaries,
+        "RuntimeProcessors",
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+    )
+    .expect("brolgac compilation failed");
+
+    let status = fs::read_to_string("/proc/self/status").expect("read status");
+    let allowed: Vec<u32> = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+        .expect("Cpus_allowed_list")
+        .trim()
+        .split(',')
+        .flat_map(|range| {
+            let (first, last) = range.split_once('-').unwrap_or((range, range));
+            let number = |text: &str| text.parse::<u32>().expect("a processor number");
+            number(first)..=number(last)
+        })
+        .collect();
+    for size in [1, 3, allowed.len()] {
+        let mask = allowed
+            .iter()
+            .take(size)
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let jvm = oracle::Java::wrap(Command::new("taskset"))
+            .args(["-c", &mask, "java", oracle::NO_PERF_DATA, "-cp"])
+            .arg(workdir.path())
+            .args(["RuntimeProcessors", "count"])
+            .output()
+            .expect("run java under taskset");
+        assert!(jvm.status.success(), "{mask}: {jvm:?}");
+        let native = Command::new("taskset")
+            .args(["-c", &mask])
+            .arg(&exe)
+            .arg("count")
+            .test_output("RuntimeProcessors");
+        assert_eq!(
+            String::from_utf8_lossy(&native.stdout),
+            String::from_utf8_lossy(&jvm.stdout),
+            "processors {mask}"
+        );
+    }
+
+    let collects = Command::new(&exe)
+        .arg("collects")
+        .test_output("RuntimeProcessors");
+    assert_eq!(String::from_utf8_lossy(&collects.stdout), "8388608\ntrue\n");
+}
+
+/// Runtime-built exception messages are fresh strings, and a loop of distinct ones finishes
+/// under a heap far smaller than the messages together.
+#[test]
+fn exception_messages_are_fresh_strings() {
+    let settings = ProgramSettings {
+        limits: Limits {
+            max_heap: Some(4 << 20),
+            stack_size: None,
+        },
+        ..Default::default()
+    };
+    assert_fixture_parity_with_settings("ExceptionMessages", settings);
+}
+
+/// A hundred thousand distinct strings interned and dropped finish in a 64 MiB heap, because an
+/// interned string no program reference holds can be collected, as on the JVM.
+#[test]
+fn interned_strings_nothing_references_are_collected() {
+    let settings = ProgramSettings {
+        limits: Limits {
+            max_heap: Some(64 << 20),
+            stack_size: None,
+        },
+        ..Default::default()
+    };
+    assert_fixture_parity_with_settings("InternRetention", settings);
+}
+
+/// Unbounded recursion of several shapes, at the default stack size and a smaller one.
+#[test]
+fn stack_overflow_error_matches_openjdk() {
+    for stack_size in [1 << 20, 256 << 10] {
+        let settings = ProgramSettings {
+            limits: Limits {
+                max_heap: None,
+                stack_size: Some(stack_size),
+            },
+            ..Default::default()
+        };
+        assert_fixture_parity_with_settings("StackLimit", settings);
+    }
+}
+
+/// A `fillInStackTrace` override that constructs another exception of its class recurses
+/// through the built-in constructor, which the runtime runs, so the runtime checks the stack
+/// before each call.
+#[test]
+fn recursive_fill_in_stack_trace_ends_in_stack_overflow_error() {
+    for stack_size in [1 << 20, 256 << 10] {
+        let settings = ProgramSettings {
+            limits: Limits {
+                max_heap: None,
+                stack_size: Some(stack_size),
+            },
+            ..Default::default()
+        };
+        assert_fixture_parity_with_settings("FillInStackTraceRecursion", settings);
+    }
+}
+
+/// The default thread stack is the JVM's on this architecture, tested by proxy: the fixture's
+/// depth overflows a 1 MiB stack and fits in a 2 MiB one, so parity at the default settings tells
+/// the two defaults apart. The JVM runs interpreted, because its compiled frames are about twice
+/// its interpreted ones and which it uses depends on when the JIT compiles. `-Xint` does not
+/// change its stack size.
+///
+/// The fixture's `DEPTH` must exceed the deepest level every side reaches at 1 MiB and stay below
+/// the deepest each reaches at 2 MiB. `DefaultStack probe` prints that level. When chosen:
+///
+/// | Side | x86-64 1m / 2m | aarch64 1m / 2040k |
+/// | --- | ---: | ---: |
+/// | JVM interpreter | 894 / 1,887 | 878 / 1,849 |
+/// | native, optimizer on or off | 1,109 / 2,220 | 1,128 / 2,250 |
+///
+/// To recalibrate, run the probe on the JVM with `-Xint -Xss1m` and `-Xss2m` and natively with
+/// `--stack-size 1m` and `2m`, on both architectures, and set `DEPTH` between the largest 1 MiB
+/// level and the smallest 2 MiB one. If none lies between, change the parameter count.
+#[test]
+fn default_stack_size_matches_openjdk() {
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("DefaultStack.java")]);
+    let stdout = |out: std::process::Output| {
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let jvm = |xss: Option<&str>, args: &[&str]| {
+        stdout(
+            oracle::java()
+                .arg("-Xint")
+                .args(xss.map(|x| format!("-Xss{x}")))
+                .arg("-cp")
+                .arg(workdir.path())
+                .arg("DefaultStack")
+                .args(args)
+                .output()
+                .expect("failed to invoke java"),
+        )
+    };
+    let (small, large) = (jvm(Some("1m"), &[]), jvm(Some("2m"), &[]));
+    assert!(
+        small.contains("overflowed") && large.contains("reached"),
+        "the JVM's interpreter must overflow the fixture's depth at 1 MiB and reach it at 2 MiB, \
+         but printed {small:?} at -Xss1m (probe: {:?}) and {large:?} at -Xss2m (probe: {:?}); \
+         recalibrate DEPTH as this test's comment says",
+        jvm(Some("1m"), &["probe"]),
+        jvm(Some("2m"), &["probe"]),
+    );
+    // The explicit sizes run first, so a mismatch at the default means the default is wrong.
+    for (xss, stack_size, expected) in [
+        (Some("1m"), Some(1 << 20), small),
+        (Some("2m"), Some(2 << 20), large),
+        (None, None, jvm(None, &[])),
+    ] {
+        let label = xss.unwrap_or("default");
+        let exe = workdir.path().join(format!("DefaultStack-{label}"));
+        let settings = ProgramSettings {
+            limits: Limits {
+                max_heap: None,
+                stack_size,
+            },
+            ..Default::default()
+        };
+        compile_program_to_executable_with_options(
+            &binaries,
+            "DefaultStack",
+            runtime_staticlib(),
+            &exe,
+            test_build(OptConfig::all_enabled()),
+            settings,
+        )
+        .expect("brolgac compilation failed");
+        let native =
+            |args: &[&str]| stdout(Command::new(&exe).args(args).test_output("DefaultStack"));
+        let printed = native(&[]);
+        if printed != expected {
+            let moved = match (xss, printed.contains("overflowed")) {
+                (None, _) => {
+                    "both explicit sizes matched, so the default stack size is not the JVM's"
+                }
+                (Some(_), true) => "native frames grew: the depth overflowed where the JVM's fit",
+                (Some(_), false) => {
+                    "native frames shrank: the depth fit where the JVM's overflowed"
+                }
+            };
+            panic!(
+                "DefaultStack at stack size {label}: native printed {printed:?}, the JVM's \
+                 interpreter {expected:?}. {moved}. Probe: native {:?}, JVM {:?}. Recalibrate \
+                 DEPTH as this test's comment says.",
+                native(&["probe"]),
+                jvm(xss, &["probe"]),
+            );
+        }
+    }
+}
+
+/// The environment overrides the limits compiled into a program, and an unusable value or a
+/// limit too small to start ends the process before `main` with a message and status 1.
+#[test]
+fn limit_settings_follow_the_environment() {
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("LimitSettings.java")]);
+    let exe = workdir.path().join("LimitSettings");
+    let settings = ProgramSettings {
+        limits: Limits {
+            max_heap: Some(4 << 20),
+            stack_size: Some(64 << 10),
+        },
+        ..Default::default()
+    };
+    compile_program_to_executable_with_options(
+        &binaries,
+        "LimitSettings",
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+        settings,
+    )
+    .expect("brolgac compilation failed");
+    let run = |env: &[(&str, &str)]| {
+        let out = Command::new(&exe)
+            .envs(env.iter().copied())
+            .test_output("LimitSettings");
+        (
+            out.status.code(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let on_stack = |kb: &str, env: &[(&str, &str)]| {
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(format!("ulimit -s {kb} && exec \"$0\""))
+            .arg(&exe)
+            .envs(env.iter().copied())
+            .test_output("LimitSettings");
+        (
+            out.status.code(),
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let fits = "array 8388608\ndepth 20000\n";
+    let fails = "array java.lang.OutOfMemoryError: Java heap space\n\
+                 depth java.lang.StackOverflowError\n";
+    assert_eq!(run(&[]), (Some(0), fails.to_owned(), String::new()));
+    // A small thread stack keeps a smaller reserve, down to `MIN_STACK_RESERVE`, so a program
+    // that needs little stack still starts, whatever stack size it asks for.
+    for kb in ["256", "128", "112"] {
+        for env in [&[][..], &[("BROLGA_STACK_SIZE", "1m")][..]] {
+            assert_eq!(
+                on_stack(kb, env),
+                (Some(0), fails.to_owned(), String::new()),
+                "{kb} KB stack, {env:?}"
+            );
+        }
+    }
+    let roomy = [("BROLGA_MAX_HEAP", "64m"), ("BROLGA_STACK_SIZE", "8M")];
+    // A limit past the address space (the first is 2^48 bytes), ones near half of it, and an
+    // unlimited one all start the program with the stack size it asked for.
+    for kb in ["274877906944", "68719476736", "17179869184", "unlimited"] {
+        assert_eq!(
+            on_stack(kb, &[]),
+            (Some(0), fails.to_owned(), String::new()),
+            "{kb} KB stack limit"
+        );
+        assert_eq!(
+            on_stack(kb, &roomy),
+            (Some(0), fits.to_owned(), String::new()),
+            "{kb} KB stack limit, {roomy:?}"
+        );
+    }
+    assert_eq!(run(&roomy), (Some(0), fits.to_owned(), String::new()));
+    // Stack size 0 means the default, 1m, which holds the recursion.
+    let (_, out, _) = run(&[("BROLGA_STACK_SIZE", "0")]);
+    assert!(out.ends_with("depth 20000\n"), "{out}");
+
+    let startup = |what: &str| format!("Error occurred during initialization\n{what}\n");
+    assert_eq!(
+        run(&[("BROLGA_MAX_HEAP", "1")]),
+        (Some(1), String::new(), startup("Too small maximum heap"))
+    );
+    assert_eq!(
+        run(&[("BROLGA_STACK_SIZE", "1")]),
+        (
+            Some(1),
+            String::new(),
+            startup("Too small thread stack size")
+        )
+    );
+    // A thread stack with less than the smallest reserve below `main` cannot start.
+    assert_eq!(
+        on_stack("48", &[]),
+        (
+            Some(1),
+            String::new(),
+            startup("Too small thread stack size")
+        )
+    );
+    for (var, what) in [
+        ("BROLGA_MAX_HEAP", "maximum heap size"),
+        ("BROLGA_STACK_SIZE", "thread stack size"),
+    ] {
+        for bad in ["-1", "+8m", " 8m", "8m ", "", "8x", "99999999999999999999"] {
+            assert_eq!(
+                run(&[(var, bad)]),
+                (
+                    Some(1),
+                    String::new(),
+                    format!("Invalid {what}: {var}={bad}\n")
+                ),
+                "{var}={bad:?}"
+            );
+        }
+    }
+    assert_eq!(
+        run(&[("BROLGA_MAX_HEAP", "0")]),
+        (
+            Some(1),
+            String::new(),
+            "Invalid maximum heap size: BROLGA_MAX_HEAP=0\n".to_owned()
+        )
+    );
+}
+
+/// A program starts with SIGINT at its default action even when the test run inherited it as
+/// ignored, as a run started in the background by a shell does. The test runs itself again with
+/// SIGINT ignored, and the inner run starts a shell that signals itself.
+#[test]
+fn programs_start_with_default_signal_dispositions() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::time::Duration;
+    use test_program::{RunLimits, run_with_limits};
+
+    const INNER: &str = "BROLGAC_TEST_INNER_SIGNAL_RUN";
+    if std::env::var_os(INNER).is_some() {
+        let status = fs::read_to_string("/proc/self/status").expect("read own status");
+        let ignored = status
+            .lines()
+            .find_map(|line| line.strip_prefix("SigIgn:"))
+            .expect("a SigIgn line");
+        let ignored = u64::from_str_radix(ignored.trim(), 16).expect("hex signal set");
+        assert_ne!(
+            ignored & (1 << (libc::SIGINT - 1)),
+            0,
+            "SIGINT is ignored here"
+        );
+        let ran = run_with_limits(
+            Command::new("sh").args(["-c", "kill -INT $$; echo survived"]),
+            "self-signalling shell",
+            Stdio::null(),
+            RunLimits {
+                cpu_time: Duration::from_secs(10),
+                ..RunLimits::DEFAULT
+            },
+        )
+        .expect("the shell stays inside its limits");
+        assert_eq!(ran.status.signal(), Some(libc::SIGINT), "{ran:?}");
+        assert!(ran.stdout.is_empty(), "the shell went on after its signal");
+        return;
+    }
+    // Starts the launcher once here, so that the inner run finds it built and closed. Two
+    // processes that build it together can start it while the other still has it open.
+    run_with_limits(
+        &mut Command::new("true"),
+        "true",
+        Stdio::null(),
+        RunLimits::DEFAULT,
+    )
+    .expect("true stays inside its limits");
+    let mut inner = Command::new(std::env::current_exe().expect("the test binary"));
+    inner
+        .args([
+            "--exact",
+            "runtime::programs_start_with_default_signal_dispositions",
+        ])
+        .env(INNER, "1");
+    // SAFETY: `signal` is async-signal-safe.
+    unsafe {
+        inner.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let out = inner.output().expect("run the test binary again");
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A stopped test program reports the fixture and the limit that stopped it.
+#[test]
+fn runaway_programs_report_the_limit_they_hit() {
+    use std::time::Duration;
+    use test_program::{RunLimits, run_with_limits};
+
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("Runaway.java")]);
+    let exe = workdir.path().join("Runaway");
+    compile_program_to_executable_with_opts(
+        &binaries,
+        "Runaway",
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+    )
+    .expect("compile the runaway fixture");
+
+    let limits = RunLimits {
+        memory_mib: 64,
+        cpu_time: Duration::from_secs(10),
+        ..RunLimits::DEFAULT
+    };
+    let allocates = run_with_limits(
+        Command::new(&exe)
+            .arg("allocate")
+            .env_remove("BROLGA_MAX_HEAP"),
+        "Runaway allocation",
+        Stdio::null(),
+        limits,
+    )
+    .expect_err("retaining arrays forever must hit the memory limit");
+    assert_eq!(
+        allocates.to_string(),
+        "Runaway allocation exceeded its 64 MiB resident memory limit",
+    );
+
+    let spins = run_with_limits(
+        &mut Command::new(&exe),
+        "Runaway loop",
+        Stdio::null(),
+        RunLimits {
+            cpu_time: Duration::from_millis(250),
+            ..limits
+        },
+    )
+    .expect_err("a loop without allocations must hit the CPU-time limit");
+    assert_eq!(
+        spins.to_string(),
+        "Runaway loop exceeded its 250ms CPU-time limit",
+    );
+}
+
+/// The time limits count the program's CPU time and its stretches without any, not the
+/// wall-clock time a busy machine takes to schedule it.
+#[test]
+fn time_limits_follow_cpu_use_not_the_clock() {
+    use std::time::Duration;
+    use test_program::{LimitExceeded, RunLimits, TimeLimit, run_with_limits};
+
+    let run = |script: &str, limits: RunLimits| {
+        run_with_limits(
+            Command::new("sh").args(["-c", script]),
+            "shell script",
+            Stdio::null(),
+            limits,
+        )
+    };
+    let limits = RunLimits {
+        cpu_time: Duration::from_millis(200),
+        idle_time: Duration::from_secs(30),
+        ..RunLimits::DEFAULT
+    };
+
+    // A second of waiting is five times the CPU limit and fails nothing, as when a loaded host
+    // schedules a correct program late.
+    let waited = run("sleep 1", limits).expect("a program that waits uses no CPU");
+    assert!(waited.status.success());
+
+    // A program that waits for something that never comes is stopped by the idle limit.
+    let hung = run(
+        "sleep 1000",
+        RunLimits {
+            idle_time: Duration::from_millis(300),
+            ..limits
+        },
+    )
+    .expect_err("a hung program must hit the idle limit");
+    assert_eq!(
+        hung,
+        LimitExceeded::Time {
+            fixture: "shell script".into(),
+            limit: TimeLimit::Idle,
+            duration: Duration::from_millis(300),
+        }
+    );
+
+    // One that keeps a little CPU use going and never finishes is stopped by the wall-clock
+    // backstop, ten times the CPU limit.
+    let trickles = run("while :; do sleep 0.05; done", limits)
+        .expect_err("a program that never finishes must hit the wall-clock limit");
+    assert_eq!(
+        trickles,
+        LimitExceeded::Time {
+            fixture: "shell script".into(),
+            limit: TimeLimit::Wall,
+            duration: Duration::from_secs(2),
+        }
+    );
+}
+
+/// A program that prints a line and then waits for good, on a thread with a name to look for in
+/// a thread dump.
+fn hanging_jvm_program() -> TempDir {
+    let sources = TempDir::new().expect("a scratch folder");
+    let source = sources.path().join("OracleHang.java");
+    fs::write(
+        &source,
+        r#"public class OracleHang {
+    public static void main(String[] args) throws Exception {
+        Thread worker = new Thread(() -> {
+            try {
+                Thread.sleep(Long.MAX_VALUE);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }, "never-ending-worker");
+        worker.start();
+        System.out.println("started");
+        System.out.flush();
+        worker.join();
+    }
+}
+"#,
+    )
+    .expect("write the hanging program");
+    let classes = TempDir::new().expect("a scratch folder");
+    compile_java_stages(&[vec![source]], classes.path());
+    classes
+}
+
+/// The JVM side of a differential test has no way to end a JVM that never does, unless the
+/// harness does it. The run ends at its limit and fails with the JVM's thread dump.
+#[test]
+fn a_jvm_that_never_ends_is_stopped_and_reported_with_its_thread_dump() {
+    use std::time::{Duration, Instant};
+
+    let classes = hanging_jvm_program();
+    // Long enough for a loaded host to start the JVM and its worker thread.
+    let limit = Duration::from_secs(15);
+    let started = Instant::now();
+    let hang = oracle::java()
+        .limit(limit)
+        .arg("-cp")
+        .arg(classes.path())
+        .arg("OracleHang")
+        .try_output()
+        .expect("start java")
+        .expect_err("a JVM that never ends must be stopped");
+    assert!(
+        started.elapsed() < limit + Duration::from_secs(60),
+        "the run took {:?}",
+        started.elapsed()
+    );
+    let message = hang.to_string();
+    for needed in [
+        "did not end within 15s",
+        "never-ending-worker",
+        "OracleHang.main",
+    ] {
+        assert!(
+            message.contains(needed),
+            "{needed:?} is missing from\n{message}"
+        );
+    }
+    assert_eq!(
+        String::from_utf8_lossy(hang.stdout()).lines().next(),
+        Some("started")
+    );
+}
+
+/// The same when the test reads the JVM's streams itself, so the dump comes from `jcmd` and not
+/// from the standard output.
+#[test]
+fn a_jvm_on_streams_the_test_reads_is_stopped_with_its_thread_dump() {
+    use std::time::Duration;
+
+    let classes = hanging_jvm_program();
+    let hang = oracle::java()
+        .limit(Duration::from_secs(15))
+        .arg("-cp")
+        .arg(classes.path())
+        .arg("OracleHang")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start java")
+        .wait_or_hang()
+        .expect("wait for java")
+        .expect_err("a JVM that never ends must be stopped");
+    let message = hang.to_string();
+    for needed in [
+        "did not end within 15s",
+        "never-ending-worker",
+        "OracleHang.main",
+    ] {
+        assert!(
+            message.contains(needed),
+            "{needed:?} is missing from\n{message}"
+        );
+    }
+}
+
+/// With no maximum heap and an address space limit, the system allocator refuses instead. A
+/// refused allocation collects before it fails, so the program recovers from its first error as
+/// on the JVM. With nothing left, the implicit exceptions are still thrown and caught, because
+/// building an exception, its message and its trace takes nothing from the Rust heap. ASan
+/// reserves more address space than the limit allows, and a collection at every allocation would
+/// take hours to fill the heap, so neither applies here.
+#[test]
+fn system_allocator_refusal_throws_as_on_the_jvm() {
+    assert_parity_under_address_limit("SystemMemoryLimit");
+}
+
+/// The runtime's own buffers (number and name formatting, string building, case mapping,
+/// interning) under the same limit. Whichever allocation the limit refuses first, the heap's or a
+/// buffer's, the program sees `OutOfMemoryError` and goes on, where Rust's allocation-failure
+/// message used to end the process.
+#[test]
+fn system_allocator_refusal_in_runtime_buffers_throws_as_on_the_jvm() {
+    assert_parity_under_address_limit("SystemMemoryBuffers");
+}
+
+/// Runs the fixture `name` on the JVM with a 16 MiB heap and natively with no maximum heap under a 64 MB
+/// address space limit, and requires the same output. The serial collector's result does not
+/// depend on thread scheduling; G1 at this heap size once failed the fixture's last allocation on
+/// a loaded machine. ASan reserves more address space than the limit allows, and a collection at
+/// every allocation would take hours to fill the heap, so neither applies.
+fn assert_parity_under_address_limit(name: &str) {
+    if under_asan() {
+        return;
+    }
+    let (workdir, binaries) = javac_with_stdlib(&[fixture(&format!("{name}.java"))]);
+
+    let jvm = oracle::java()
+        .arg("-Xmx16m")
+        .arg("-XX:+UseSerialGC")
+        .arg("-cp")
+        .arg(workdir.path())
+        .arg(name)
+        .output()
+        .expect("failed to invoke java");
+    assert!(jvm.status.success(), "{jvm:?}");
+    let expected = String::from_utf8(jvm.stdout).expect("java prints UTF-8");
+
+    let exe = workdir.path().join(name);
+    compile_program_to_executable_with_options(
+        &binaries,
+        name,
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+        ProgramSettings::default(),
+    )
+    .expect("brolgac compilation failed");
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -v 64000 && exec \"$0\"")
+        .arg(&exe)
+        .env_remove("JRT_GC_STRESS")
+        .test_output(name);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{}\n{stdout}\n{stderr}", out.status);
+    assert_eq!(stdout, expected, "{stderr}");
+}
+
+/// A write that has to wait copies its array in a program with a hook. With no memory for the
+/// copy it throws `OutOfMemoryError`, and the stream still works. The JVM keeps such a copy
+/// outside its heap, where `-Xmx` does not reach, so this checks the native program alone. ASan
+/// reserves more address space than the limit allows, so it is skipped there.
+#[test]
+fn a_waiting_write_with_no_memory_for_its_copy_throws() {
+    if under_asan() {
+        return;
+    }
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("WriteCopyMemory.java")]);
+    let exe = workdir.path().join("WriteCopyMemory");
+    compile_program_to_executable_with_options(
+        &binaries,
+        "WriteCopyMemory",
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+        ProgramSettings::default(),
+    )
+    .expect("brolgac compilation failed");
+    let (name, fifo) = make_fifo(&workdir, "fifo")
+        .split_once('=')
+        .expect("a variable and its value");
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -v 320000 && exec \"$0\"")
+        .arg(&exe)
+        .env(name, fifo)
+        .test_output("WriteCopyMemory");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{}\n{stderr}", out.status);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "refused: Java heap space\nsmall\nhook\n",
+        "{stderr}"
+    );
+}
+
+/// The heap cannot take the stack's address space after startup, and registered hooks keep
+/// their own stacks even when the heap fills what remains. ASan maps too much address space for
+/// this limit.
+#[test]
+fn a_deep_call_with_the_address_space_full_throws_and_runs_hooks() {
+    if under_asan() {
+        return;
+    }
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("DeepWhenFull.java")]);
+    let exe = workdir.path().join("DeepWhenFull");
+    compile_program_to_executable_with_options(
+        &binaries,
+        "DeepWhenFull",
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+        ProgramSettings::default(),
+    )
+    .expect("brolgac compilation failed");
+    for args in [&[][..], &["two"][..]] {
+        let jvm = oracle::java()
+            .arg("-Xmx128m")
+            .arg("-XX:+UseSerialGC")
+            .arg("-cp")
+            .arg(workdir.path())
+            .arg("DeepWhenFull")
+            .args(args)
+            .output()
+            .expect("failed to invoke java");
+        assert!(jvm.status.success(), "{jvm:?}");
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg("ulimit -v 307200 && exec \"$0\" \"$@\"")
+            .arg(&exe)
+            .args(args)
+            .env_remove("JRT_GC_STRESS")
+            .test_output("DeepWhenFull");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
+        let mut actual: Vec<_> = stdout.lines().collect();
+        let expected = String::from_utf8(jvm.stdout).expect("java prints UTF-8");
+        let mut expected: Vec<_> = expected.lines().collect();
+        actual.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(actual, expected, "{stderr}");
+        assert!(
+            stdout.contains("full: StackOverflowError, deep true"),
+            "{stdout}"
+        );
+        assert!(stdout.contains("hook 1"), "{stdout}");
+        assert_eq!(stdout.contains("hook 2"), !args.is_empty());
+    }
+
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg("ulimit -s 131072 && ulimit -v 64000 && exec \"$0\"")
+        .arg(&exe)
+        .env("BROLGA_STACK_SIZE", "128m")
+        .test_output("DeepWhenFull");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Not enough address space for a stack"),
+        "{out:?}"
+    );
+}
+
+/// When `System`'s initializer fails, the program reports the failure natively and exits with
+/// status 1, as the JVM fails to start. Only a changed library can make `System` fail, so the
+/// test builds one from a copy whose `System` initializer throws.
+#[test]
+fn failed_system_initializer_is_reported_natively() {
+    let work = TempDir::new().unwrap();
+    let workspace = work.path().join("workspace");
+    for root in brolgac::stdlib::SOURCE_ROOTS {
+        copy_dir(&workspace_root().join(root), &workspace.join(root));
+    }
+    let system = workspace.join("jstdlib/java/lang/System.java");
+    let source = fs::read_to_string(&system).unwrap();
+    let source = source.replacen(
+        "    static {\n",
+        "    static {\n        if (\"\".isEmpty()) {\n            throw new IllegalStateException(\"system marker\");\n        }\n",
+        1,
+    );
+    fs::write(&system, source).unwrap();
+    let stdlib = work.path().join("stdlib");
+    brolgac::stdlib::compile(&workspace, &stdlib).unwrap_or_else(|e| panic!("{e}"));
+
+    let program = work.path().join("program");
+    fs::create_dir_all(&program).unwrap();
+    fs::write(
+        program.join("Main.java"),
+        "public class Main { public static void main(String[] a) { System.out.println(\"main\"); } }",
+    )
+    .unwrap();
+    let javac = javac_command()
+        .arg("-d")
+        .arg(&program)
+        .arg(program.join("Main.java"))
+        .output()
+        .unwrap();
+    assert!(
+        javac.status.success(),
+        "{}",
+        String::from_utf8_lossy(&javac.stderr)
+    );
+    let exe = work.path().join("main");
+    let compile = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .arg("-cp")
+        .arg(&program)
+        .args(["--main", "Main", "-o"])
+        .arg(&exe)
+        .arg("--stdlib")
+        .arg(&stdlib)
+        .arg("--runtime")
+        .arg(runtime_staticlib())
+        .output()
+        .unwrap();
+    assert!(
+        compile.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    let run = Command::new(&exe).test_output("Main with a failing System initializer");
+    assert_eq!(
+        (
+            run.status.code(),
+            String::from_utf8(run.stdout).unwrap(),
+            String::from_utf8(run.stderr).unwrap()
+        ),
+        (
+            Some(1),
+            String::new(),
+            "Error occurred during initialization of VM\n\
+             java.lang.ExceptionInInitializerError\n"
+                .to_owned()
+        )
+    );
+}
+
+/// The runtime creates objects of its root classes without a `new`, and so without running
+/// their initializers. Our library gives each of them an initializer no program can observe:
+/// none is lazy. A library supplied in place of ours is unsupported.
+#[test]
+fn runtime_root_classes_have_no_lazy_initializer() {
+    use brolgac::{
+        layout::RUNTIME_CLASSES,
+        testing::{WrongAnalysis, class_init_outcome},
+    };
+
+    let entry = "RuntimeClassInit";
+    let (_workdir, binaries) = javac_with_stdlib(&[fixture("RuntimeClassInit.java")]);
+    let outcome = class_init_outcome(&binaries, entry, WrongAnalysis::default()).unwrap();
+    // Arrays have no initializer, and `Cloneable` is an interface, which has no instances.
+    let classes = RUNTIME_CLASSES
+        .iter()
+        .map(|(c, _)| *c)
+        .filter(|c| !c.starts_with('[') && *c != "java/lang/Cloneable");
+    for class in classes {
+        assert!(
+            outcome.initialized.contains(class),
+            "{entry} does not initialize {class}"
+        );
+        assert!(
+            !outcome.lazy.contains(class),
+            "{class} has a lazy initializer"
+        );
+    }
+}
+
+/// The JVM's own launcher. A version manager's wrapper on the `PATH` can change the signal
+/// dispositions it hands on.
+fn java_launcher() -> &'static Path {
+    static LAUNCHER: OnceLock<PathBuf> = OnceLock::new();
+    LAUNCHER.get_or_init(|| {
+        let out = oracle::java()
+            .args(["-XshowSettings:properties", "-version"])
+            .output()
+            .expect("failed to invoke java");
+        let settings = String::from_utf8_lossy(&out.stderr);
+        let home = settings
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("java.home = "))
+            .expect("java prints java.home");
+        Path::new(home).join("bin").join("java")
+    })
+}
+
+/// A fixture compiled once and run many times, `MODE` picking what each run does.
+struct ModalFixture {
+    class: &'static str,
+    classes: TempDir,
+    /// The program compiled ahead of time, with and without the Java optimizer.
+    exes: [(&'static str, PathBuf); 2],
+    /// The class files the JIT reads.
+    jit_inputs: Vec<PathBuf>,
+}
+
+impl ModalFixture {
+    fn new(class: &'static str) -> Self {
+        let classes = TempDir::new().expect("failed to create temp dir");
+        compile_java_stages(
+            &[vec![fixtures_dir().join(format!("{class}.java"))]],
+            classes.path(),
+        );
+        let mut app_classes = Vec::new();
+        collect_files_with_ext(classes.path(), "class", &mut app_classes);
+        app_classes.sort();
+        let mut binaries: Vec<Vec<u8>> = stdlib_classes().to_vec();
+        for p in &app_classes {
+            binaries.push(fs::read(p).expect("failed to read .class file"));
+        }
+        let exes = [
+            ("optimized", OptConfig::all_enabled()),
+            ("unoptimized", OptConfig::disabled()),
+        ]
+        .map(|(label, opt)| {
+            let exe = classes.path().join(label);
+            compile_program_to_executable_with_options(
+                &binaries,
+                class,
+                runtime_staticlib(),
+                &exe,
+                opt,
+                Default::default(),
+            )
+            .expect("brolgac compilation failed");
+            (label, exe)
+        });
+        let stdlib = classes.path().join("jstdlib");
+        fs::create_dir_all(&stdlib).expect("failed to create jstdlib dir");
+        let mut jit_inputs = Vec::new();
+        for (idx, bytes) in stdlib_classes().iter().enumerate() {
+            let p = stdlib.join(format!("stdlib_{idx}.class"));
+            fs::write(&p, bytes).expect("failed to write jstdlib .class file");
+            jit_inputs.push(p);
+        }
+        jit_inputs.extend(app_classes);
+        Self {
+            class,
+            classes,
+            exes,
+            jit_inputs,
+        }
+    }
+
+    /// The AOT builds, and the JIT when `jit` asks for it.
+    fn compiled(&self, jit: bool) -> Vec<Compiled<'_>> {
+        let mut all: Vec<_> = self
+            .exes
+            .iter()
+            .map(|(label, exe)| Compiled::Binary(label, exe))
+            .collect();
+        all.extend(jit.then_some(Compiled::Jit));
+        all
+    }
+
+    /// The command that runs the program on the JVM, or compiled, under `env` with
+    /// `signal_setup`, which sets the signal dispositions both sides inherit whatever the test
+    /// process's own are.
+    fn command(&self, how: Option<Compiled<'_>>, mode: &str, signal_setup: &[&str]) -> Command {
+        let Some(how) = how else {
+            return self.jvm_command(mode, signal_setup, &[]);
+        };
+        let mut cmd = Self::env_command(mode, signal_setup);
+        match how {
+            Compiled::Binary(_, exe) => {
+                cmd.arg(exe);
+            }
+            Compiled::Jit => {
+                cmd.arg(env!("CARGO_BIN_EXE_brolgac"))
+                    .args(&self.jit_inputs)
+                    .args(["--main", self.class, "--run"]);
+            }
+        }
+        cmd
+    }
+
+    /// [`Self::command`] on the JVM, with further options for it.
+    fn jvm_command(&self, mode: &str, signal_setup: &[&str], options: &[&str]) -> Command {
+        let mut cmd = Self::env_command(mode, signal_setup);
+        cmd.arg(java_launcher())
+            .args(oracle::java().get_args())
+            .args(options)
+            .arg("-cp")
+            .arg(self.classes.path())
+            .arg(self.class);
+        cmd
+    }
+
+    fn env_command(mode: &str, signal_setup: &[&str]) -> Command {
+        let mut cmd = Command::new("env");
+        cmd.arg("--default-signal=HUP,INT,TERM")
+            .args(signal_setup)
+            .env("MODE", mode);
+        cmd
+    }
+
+    fn what(&self, how: Compiled<'_>, mode: &str) -> String {
+        let label = match how {
+            Compiled::Binary(label, _) => label,
+            Compiled::Jit => "JIT",
+        };
+        format!("{} {mode} ({label})", self.class)
+    }
+}
+
+#[test]
+fn shutdown_hooks_match_openjdk() {
+    let fixture = ModalFixture::new("ShutdownHooks");
+    // Hooks run in an order the JVM leaves open, so their lines are compared sorted.
+    let sorted = |bytes: &[u8]| {
+        let text = String::from_utf8_lossy(bytes);
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.sort_unstable();
+        lines.join("\n")
+    };
+    let modes = [
+        "return",
+        "exit",
+        "runtimeExit",
+        "uncaught",
+        "halt",
+        "haltInHook",
+        "api",
+        "during",
+        "many",
+        "throwing",
+        "threadLocals",
+        "allocating",
+        "deep",
+        "inInitializer",
+        "exitDeepInHook",
+    ];
+    std::thread::scope(|scope| {
+        let fixture = &fixture;
+        let runs = modes.map(|mode| {
+            scope.spawn(move || {
+                // `deep` exits just short of a stack overflow. The stack its frames leave free
+                // depends on whether the JVM has compiled them, so it only interprets them.
+                let options: &[&str] = if mode == "deep" { &["-Xint"] } else { &[] };
+                let mut jvm = signalled_process(fixture.jvm_command(mode, &[], options), &[], mode);
+                if mode == "many" {
+                    jvm.stdout = sorted(&jvm.stdout).into_bytes();
+                }
+                for how in fixture.compiled(matches!(mode, "exit" | "many")) {
+                    let what = fixture.what(how, mode);
+                    let mut actual = fixture.command(Some(how), mode, &[]).test_output(&what);
+                    if mode == "many" {
+                        actual.stdout = sorted(&actual.stdout).into_bytes();
+                    }
+                    assert_same_output(&what, &actual, &jvm);
+                }
+            })
+        });
+        for run in runs {
+            join_rethrowing(run);
+        }
+    });
+}
+
+/// One step in driving a program that waits to be signalled.
+#[derive(Clone, Copy)]
+enum Step {
+    /// Read the program's output up to and including this line.
+    Await(&'static str),
+    Signal(libc::c_int),
+    /// Write this to the program's input.
+    Input(&'static str),
+    /// Close the test's end of the program's output, so that its next write has no reader. A
+    /// [`Step::Signal`] or [`Step::Input`] may follow.
+    HangUp,
+    /// Give the program a moment to fill its output pipe and block. On a slow machine the next
+    /// step only comes before it does.
+    Settle,
+    /// Wait for the program to end, leaving its output unread.
+    AwaitEnd,
+    /// Give a program that must not end a moment to do so, then kill it. A slow machine can
+    /// only make a program that would have ended look as if it would not.
+    Kill,
+}
+
+/// Follows `steps` and returns everything the program wrote to standard output. Every wait is
+/// for the program's own output, so no step depends on timing.
+fn follow_steps(
+    output: impl std::io::Read + std::os::fd::AsFd,
+    mut input: impl Write,
+    signal: &dyn Fn(libc::c_int),
+    kill: &dyn Fn(),
+    steps: &[Step],
+) -> Vec<u8> {
+    let mut output = Some(output);
+    let mut seen = Vec::new();
+    for &step in steps {
+        match step {
+            Step::Await(line) => {
+                let output = output.as_mut().expect("the output is open");
+                let wanted = format!("{line}\n");
+                let mut byte = [0];
+                while !seen.ends_with(wanted.as_bytes()) {
+                    // A program that ends early is reported by the comparison.
+                    if output.read(&mut byte).expect("read the program's output") == 0 {
+                        return seen;
+                    }
+                    seen.push(byte[0]);
+                }
+            }
+            Step::Signal(number) => signal(number),
+            Step::Input(text) => input
+                .write_all(text.as_bytes())
+                .expect("write the program's input"),
+            Step::HangUp => hang_up(output.take().expect("the output is open")),
+            Step::Settle => std::thread::sleep(std::time::Duration::from_millis(300)),
+            Step::AwaitEnd => {
+                use std::os::fd::AsRawFd;
+                let output = output.as_ref().expect("the output is open");
+                let mut hangup = libc::pollfd {
+                    fd: output.as_fd().as_raw_fd(),
+                    events: 0,
+                    revents: 0,
+                };
+                // The pipe hangs up when the program ends, which its time limit ensures.
+                // SAFETY: One live `pollfd`.
+                let ready = unsafe { libc::poll(&mut hangup, 1, -1) };
+                assert_eq!(ready, 1, "wait for the program to end");
+            }
+            Step::Kill => {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                kill();
+            }
+        }
+    }
+    if let Some(mut output) = output {
+        output
+            .read_to_end(&mut seen)
+            .expect("read the program's output");
+    }
+    seen
+}
+
+/// Closes the reading end of a pipe or socket, and returns once a write to it has no reader.
+///
+/// Another test thread may be starting a process, which holds a copy of every descriptor from its
+/// fork to its exec. Until that copy closes too, the pipe still has a reader.
+fn hang_up(output: impl std::os::fd::AsFd) {
+    use std::os::fd::AsRawFd;
+
+    let fd = output.as_fd().as_raw_fd();
+    // SAFETY: `shutdown` takes no pointers, and `output` keeps `fd` open.
+    if unsafe { libc::shutdown(fd, libc::SHUT_RDWR) } == 0 {
+        // It ends the connection itself, whatever copies of the descriptor there are.
+        return;
+    }
+    let writer = fs::File::options()
+        .write(true)
+        .open(format!("/proc/self/fd/{fd}"))
+        .expect("open the pipe's writing end");
+    drop(output);
+    let mut pipe = libc::pollfd {
+        fd: writer.as_raw_fd(),
+        events: 0,
+        revents: 0,
+    };
+    // A pipe's writing end reports an error once the last reader is gone.
+    // SAFETY: One live `pollfd`.
+    let ready = unsafe { libc::poll(&mut pipe, 1, 60_000) };
+    assert_eq!(
+        (ready, pipe.revents),
+        (1, libc::POLLERR),
+        "wait for the pipe to lose its readers"
+    );
+}
+
+/// [`follow_steps`] on a process the test supervisor does not run: the JVM, or `docker`.
+fn signalled_process(cmd: Command, steps: &[Step], what: &str) -> std::process::Output {
+    let (output, child_output) = std::io::pipe().expect("stdout pipe");
+    signalled_process_over(cmd, output, child_output.into(), steps, what)
+}
+
+/// [`signalled_process`] with standard output on a channel the caller made.
+fn signalled_process_over(
+    mut cmd: Command,
+    output: impl std::io::Read + std::os::fd::AsFd,
+    child_output: std::os::fd::OwnedFd,
+    steps: &[Step],
+    what: &str,
+) -> std::process::Output {
+    use std::{io::Read, sync::mpsc, time::Duration};
+
+    let mut child = dies_with_test(&mut cmd)
+        .stdin(Stdio::piped())
+        .stdout(child_output)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("{what}: failed to start: {e}"));
+    // The command holds the program's end, and the channel only hangs up once that is closed.
+    drop(cmd);
+    let pid_u32 = child.id();
+    let pid = libc::pid_t::try_from(pid_u32).expect("a pid fits in pid_t");
+    let send = move |number| {
+        // SAFETY: The child is not reaped until after the last call, so the pid is its own.
+        assert_eq!(unsafe { libc::kill(pid, number) }, 0, "signal the process");
+    };
+    let mut stderr = child.stderr.take().expect("stderr is piped");
+    let errors = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stderr.read_to_end(&mut bytes).expect("read stderr");
+        bytes
+    });
+    let (done, deadline) = mpsc::channel::<()>();
+    let watchdog = std::thread::spawn(move || {
+        if deadline.recv_timeout(Duration::from_secs(120)) != Err(mpsc::RecvTimeoutError::Timeout) {
+            return None;
+        }
+        let stopped = oracle::stop(pid_u32, || None);
+        (stopped.jvms > 0).then_some(stopped.report)
+    });
+    let stdout = follow_steps(
+        output,
+        child.stdin.take().expect("stdin is piped"),
+        &send,
+        &|| send(libc::SIGKILL),
+        steps,
+    );
+    // The deadline holds until the program has exited, which `has_exited` sees without reaping
+    // it, so the watchdog's pid is still the child's.
+    has_exited(pid, true);
+    drop(done);
+    if let Some(report) = watchdog.join().expect("the watchdog panicked") {
+        panic!(
+            "{what}: the JVM did not end within two minutes\n{report}\n--- stdout ---\n{}",
+            String::from_utf8_lossy(&stdout)
+        );
+    }
+    std::process::Output {
+        status: child.wait().expect("failed to wait for the process"),
+        stdout,
+        stderr: errors.join().expect("stderr reader panicked"),
+    }
+}
+
+/// Whether the child `pid` has exited, waiting until it has when `block` is set. The child is left
+/// unreaped, so its pid is not reused until something reaps it.
+fn has_exited(pid: libc::pid_t, block: bool) -> bool {
+    let id = libc::id_t::try_from(pid).expect("a pid is positive");
+    let flags = libc::WEXITED | libc::WNOWAIT | if block { 0 } else { libc::WNOHANG };
+    loop {
+        // SAFETY: An all-zero `siginfo_t` is a valid value, and the zero `si_pid` stays when no
+        // child has exited.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `waitid` writes one `siginfo_t` through a pointer to a local.
+        let result = unsafe { libc::waitid(libc::P_PID, id, &mut info, flags) };
+        if result == -1 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+        {
+            continue;
+        }
+        assert_eq!(
+            result,
+            0,
+            "look at the child: {}",
+            std::io::Error::last_os_error()
+        );
+        // SAFETY: `waitid` filled in a child's exit, or left the field zero.
+        return unsafe { info.si_pid() } != 0;
+    }
+}
+
+struct SignalCase {
+    mode: &'static str,
+    /// Options to `env` that change the signal dispositions the program starts with.
+    setup: &'static [&'static str],
+    steps: Vec<Step>,
+    jit: bool,
+}
+
+fn assert_signal_parity(fixture: &ModalFixture, cases: &[SignalCase]) {
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = cases
+            .iter()
+            .map(|case| {
+                scope.spawn(move || {
+                    let what = format!("{} on the JVM", case.mode);
+                    let jvm = signalled_process(
+                        fixture.command(None, case.mode, case.setup),
+                        &case.steps,
+                        &what,
+                    );
+                    for how in fixture.compiled(case.jit) {
+                        let what = format!("{} {:?}", fixture.what(how, case.mode), case.setup);
+                        let cmd = fixture.command(Some(how), case.mode, case.setup);
+                        let (stdout, mut actual) = test_program::signalled_output(
+                            &cmd,
+                            &what,
+                            |output, input, stop, signal| {
+                                follow_steps(output, input, signal, stop, &case.steps)
+                            },
+                        );
+                        actual.stdout = stdout;
+                        let mut jvm = jvm.clone();
+                        // What a program had written to a full pipe depends on when the signal
+                        // arrived.
+                        if case.mode == "writing" {
+                            actual.stdout.clear();
+                            jvm.stdout.clear();
+                        }
+                        // A signal during the hooks that run after `main` returns races on
+                        // the JVM, which exits with 0 or 143. `Runtime.exit` documents that
+                        // it does nothing once the shutdown has begun, so the status is 0.
+                        if case.mode == "duringReturnHooks" {
+                            jvm.status = std::os::unix::process::ExitStatusExt::from_raw(0);
+                        }
+                        assert_same_output(&what, &actual, &jvm);
+                    }
+                })
+            })
+            .collect();
+        for run in runs {
+            join_rethrowing(run);
+        }
+    });
+}
+
+/// A case whose signal arrives once the program says it is ready.
+fn when_ready(mode: &'static str, signal: libc::c_int) -> SignalCase {
+    SignalCase {
+        mode,
+        setup: &[],
+        steps: vec![Step::Await("ready"), Step::Signal(signal)],
+        jit: false,
+    }
+}
+
+/// The shutdown sequence as the `Runtime` documentation describes it and OpenJDK 25 runs it:
+/// the hooks run beside the program's threads, which keep running, and the process ends when
+/// the hooks end. A hook that waits for `main` gets it, `main` can return or call `exit` during
+/// the hooks, `halt` ends at once, a second signal changes nothing, a daemon runs beside the
+/// hooks, and a hook that waits for good keeps the process alive until SIGKILL. The shutdowns
+/// that `exit` and the last thread's end begin let the hooks run past a thread that never
+/// blocks, and a signal at a prompt runs the hooks. A hook that closes the stream `main` waits
+/// in and opens another file leaves both whole, and `main`'s end of a FIFO stays open until its
+/// transfer ends. A write sends what its array held when it began,
+/// whatever other threads do, a file opens while a hook waits for it without sleeping, and a hook
+/// cannot be removed once the signal has come. Each case runs plain and, where a collection
+/// could free what a waiting thread holds, collecting on every allocation.
+#[test]
+fn the_shutdown_sequence_matches_openjdk_in_each_case() {
+    use libc::SIGTERM;
+
+    let stress: &'static [&'static str] = &["JRT_GC_STRESS=1"];
+    let signalled = |mode, setup| SignalCase {
+        setup,
+        ..when_ready(mode, SIGTERM)
+    };
+    let mut cases = Vec::new();
+    for mode in [
+        "continues",
+        "mainReturns",
+        "synchronized",
+        "longLibrary",
+        "mainExit",
+        "hookHalt",
+        "mainHalt",
+        "daemon",
+        "prompt",
+    ] {
+        cases.push(signalled(mode, &[]));
+        cases.push(signalled(mode, stress));
+    }
+    let signal_twice = |mode, marker, then: &[Step]| {
+        let mut steps = vec![
+            Step::Await("ready"),
+            Step::Signal(SIGTERM),
+            Step::Await(marker),
+            Step::Signal(SIGTERM),
+        ];
+        steps.extend_from_slice(then);
+        SignalCase {
+            mode,
+            setup: &[],
+            steps,
+            jit: false,
+        }
+    };
+    cases.push(signal_twice("secondSignal", "hook-start", &[]));
+    cases.push(signal_twice("lockForever", "hook-enter", &[Step::Kill]));
+    cases.push(signal_twice("hookExit", "other-hook", &[Step::Kill]));
+    for mode in ["exitSpinning", "workerLastDaemonSpins"] {
+        cases.push(SignalCase {
+            mode,
+            setup: &[],
+            steps: Vec::new(),
+            jit: false,
+        });
+    }
+    cases.push(SignalCase {
+        jit: true,
+        ..signalled("continues", &[])
+    });
+    let fifo_dir = TempDir::new().expect("create a temp dir");
+    // `main` has to wait in the stream before the signal comes.
+    let waiting = [Step::Await("ready"), Step::Settle, Step::Signal(SIGTERM)];
+    let ready = [Step::Await("ready"), Step::Signal(SIGTERM)];
+    for (mode, steps) in [
+        ("closedWhileReading", &waiting[..]),
+        ("closedWhileWriting", &waiting),
+        ("closedOnlyReader", &waiting),
+        ("closedOnlyWriter", &waiting),
+        ("arrayChangedWhileWriting", &waiting),
+        ("twoWriters", &waiting),
+        ("readsWhileMainSkips", &waiting),
+        ("opensWhileHookSpins", &ready),
+        ("opensWhileHookYields", &ready),
+        ("opensFifoWhileHookYields", &ready),
+        ("opensFifoWhileHookWorks", &ready),
+        ("daemonOpens", &[]),
+    ] {
+        for stress in ["JRT_GC_STRESS=0", "JRT_GC_STRESS=1"] {
+            let fifo = make_fifo(&fifo_dir, &format!("{mode}-{stress}"));
+            cases.push(SignalCase {
+                mode,
+                setup: Box::leak(Box::new([fifo, stress])),
+                steps: steps.to_vec(),
+                jit: false,
+            });
+        }
+    }
+    let program = ModalFixture::new("ShutdownSequence");
+    assert_signal_parity(&program, &cases);
+    assert_removal_after_a_signal_is_refused(&program);
+}
+
+/// A hook cannot be removed once a signal has arrived. The JVM, which starts its shutdown on
+/// another thread, is signalled when ready and waits for the hook before it removes. Our program
+/// gets no signal from the test. A preloaded library raises it inside a `stat`, so it is there,
+/// with no poll since, through a long library call and at the removal.
+fn assert_removal_after_a_signal_is_refused(program: &ModalFixture) {
+    const MODE: &str = "removesAfterSignal";
+
+    let work = TempDir::new().expect("create a temp dir");
+    fs::write(
+        work.path().join("raise_at_stat.c"),
+        include_str!("raise_at_stat.c"),
+    )
+    .expect("write the shim");
+    run_tool(
+        work.path(),
+        "cc",
+        &[
+            "-shared",
+            "-fPIC",
+            "-O1",
+            "-o",
+            "raise_at_stat.so",
+            "raise_at_stat.c",
+            "-ldl",
+        ],
+    );
+    let shim = work.path().join("raise_at_stat.so");
+    let marker = work.path().join("marker");
+    let marker_setting = format!("MARKER={}", marker.to_str().expect("a UTF-8 path"));
+    for stress in ["JRT_GC_STRESS=0", "JRT_GC_STRESS=1"] {
+        let setup = [stress, marker_setting.as_str()];
+        let mut on_jvm = program.command(None, MODE, &setup);
+        on_jvm.env("AWAIT_HOOK", "1");
+        let steps = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
+        let jvm = signalled_process(on_jvm, &steps, "removesAfterSignal on the JVM");
+        for how in program.compiled(false) {
+            let what = format!("{} {stress}", program.what(how, MODE));
+            let mut cmd = program.command(Some(how), MODE, &setup);
+            cmd.env_remove("AWAIT_HOOK")
+                .env("LD_PRELOAD", &shim)
+                .env("RAISE_AT_STAT", &marker);
+            allow_preload(&mut cmd);
+            let (stdout, mut actual) =
+                test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
+                    follow_steps(output, input, signal, stop, &[])
+                });
+            actual.stdout = stdout;
+            assert_same_output(&what, &actual, &jvm);
+        }
+    }
+}
+
+/// Lets a preloaded library into a program that an ASan build made, whose runtime checks that it
+/// loads first.
+fn allow_preload(cmd: &mut Command) {
+    if under_asan() {
+        let asan = match std::env::var("ASAN_OPTIONS") {
+            Ok(options) => format!("{options}:verify_asan_link_order=0"),
+            Err(_) => "verify_asan_link_order=0".to_owned(),
+        };
+        cmd.env("ASAN_OPTIONS", asan);
+    }
+}
+
+/// Runs the program with standard error on the channel of standard output.
+const ONE_CHANNEL: [&str; 3] = ["sh", "-c", "exec \"$0\" \"$@\" 2>&1"];
+
+/// Starts a reader of `FIFO` that leaves after one byte, and runs the program beside it.
+const LEAVING_READER: [&str; 3] = [
+    "sh",
+    "-c",
+    "head -c 1 \"$FIFO\" >/dev/null & exec \"$0\" \"$@\"",
+];
+
+/// A write with no reader throws `IOException: Broken pipe` from the file streams and sets
+/// `checkError` on the print streams. The program goes on, its `finally` blocks and hook run, and
+/// its status is its own, also when an exception ends it or standard error has no reader either.
+/// A reader that leaves while a write waits for room does the same. SIGPIPE and SIGXFSZ from
+/// another process change nothing, and the program starts with both handled even when it inherits
+/// them ignored. With a hook registered the runtime writes another way, so each case runs with one
+/// and without.
+#[test]
+fn a_write_with_no_reader_matches_openjdk() {
+    use libc::{SIGPIPE, SIGXFSZ};
+
+    let fifo_dir = TempDir::new().expect("create a temp dir");
+    let after_closing = &[Step::Await("ready"), Step::HangUp, Step::Input("closed\n")][..];
+    let while_writing = &[Step::Await("ready"), Step::Settle, Step::HangUp][..];
+    let signalled = &[
+        Step::Await("ready"),
+        Step::Settle,
+        Step::Signal(SIGPIPE),
+        Step::Signal(SIGXFSZ),
+        Step::Settle,
+        Step::Signal(SIGPIPE),
+        Step::Signal(SIGXFSZ),
+    ][..];
+    let signalled_at_read = &[signalled, &[Step::Input("typed\n")]].concat()[..];
+    let mut cases = Vec::new();
+    for (mode, start, steps) in [
+        ("files", &[][..], &[][..]),
+        ("text", &[], &[]),
+        ("newReader", &[], &[]),
+        ("stdout", &[], after_closing),
+        ("stdout", &["--ignore-signal=PIPE"], after_closing),
+        ("stdout", &["--block-signal=PIPE"], after_closing),
+        ("stdoutExit", &[], after_closing),
+        ("stdoutUncaught", &[], after_closing),
+        ("both", &ONE_CHANNEL, after_closing),
+        ("bothUncaught", &ONE_CHANNEL, after_closing),
+        ("leaving", &[], while_writing),
+        ("leavingFile", &LEAVING_READER, &[]),
+        ("leavingString", &LEAVING_READER, &[]),
+        ("disposition", &[], &[]),
+        ("disposition", &["--ignore-signal=PIPE,XFSZ"], &[]),
+        ("signalledAtRead", &[], signalled_at_read),
+        ("signalledAtSleep", &[], signalled),
+        ("signalledAtLoop", &[], signalled),
+        ("signalledAtWrite", &[], signalled),
+    ] {
+        for hook in [false, true] {
+            let fifo = make_fifo(&fifo_dir, &format!("{}", cases.len()));
+            let (options, command): (Vec<&str>, Vec<&str>) =
+                start.iter().partition(|word| word.starts_with("--"));
+            let mut setup = options;
+            setup.push(fifo);
+            setup.extend(hook.then_some("HOOK=1"));
+            setup.extend(command);
+            cases.push(SignalCase {
+                mode,
+                setup: Vec::leak(setup),
+                steps: steps.to_vec(),
+                jit: matches!(mode, "files" | "stdout" | "disposition"),
+            });
+        }
+    }
+    let fixture = ModalFixture::new("BrokenPipe");
+    assert_signal_parity(&fixture, &cases);
+
+    // A parent process can hand a program a socket for standard output.
+    for kind in [libc::SOCK_STREAM, libc::SOCK_SEQPACKET] {
+        let messages = |socket: std::fs::File| Messages {
+            socket,
+            unread: Default::default(),
+        };
+        let (output, child_output) = socket_pair(kind);
+        let jvm = signalled_process_over(
+            fixture.command(None, "stdout", &["HOOK=1"]),
+            messages(output.into()),
+            child_output,
+            after_closing,
+            "writing to a closed socket on the JVM",
+        );
+        for how in fixture.compiled(false) {
+            let what = fixture.what(how, "stdout on a closed socket");
+            let cmd = fixture.command(Some(how), "stdout", &["HOOK=1"]);
+            let (stdout, mut actual) = test_program::signalled_output_over(
+                &cmd,
+                &what,
+                socket_pair(kind),
+                |output, input, stop, signal| {
+                    let output = Messages {
+                        socket: output,
+                        unread: Default::default(),
+                    };
+                    follow_steps(output, input, signal, stop, after_closing)
+                },
+            );
+            actual.stdout = stdout;
+            assert_same_output(&what, &actual, &jvm);
+        }
+    }
+}
+
+/// A program that starts with a standard stream closed keeps the files and folders it opens apart
+/// from that stream: printing on it adds nothing to an open file, and closing it closes no folder.
+/// The JVM ends with a segmentation fault when standard input is closed this way, so the delete
+/// runs on the compiled program alone.
+#[test]
+fn an_opened_file_never_takes_the_number_of_a_closed_standard_stream() {
+    let closed = |redirect: &str| -> [String; 3] {
+        ["sh", "-c", &format!("exec \"$0\" \"$@\" {redirect}")].map(String::from)
+    };
+    for class in ["StandardDescriptors478", "StandardDescriptorsHooked478"] {
+        let fixture = ModalFixture::new(class);
+        let hooked = class == "StandardDescriptorsHooked478";
+        let modes: &[_] = if hooked {
+            &[("out", ">&-"), ("in", "<&-")]
+        } else {
+            &[("out", ">&-"), ("err", "2>&-")]
+        };
+        for &(mode, redirect) in modes {
+            let start = closed(redirect);
+            let start = start.each_ref().map(String::as_str);
+            let jvm = (mode != "in").then(|| {
+                oracle::Java::wrap(fixture.command(None, mode, &start))
+                    .output()
+                    .expect("the JVM runs")
+            });
+            for how in fixture.compiled(true) {
+                let what = fixture.what(how, mode);
+                let native = fixture.command(Some(how), mode, &start).test_output(&what);
+                if let Some(jvm) = &jvm {
+                    assert_same_output(&what, &native, jvm);
+                } else {
+                    assert!(native.status.success(), "{what}: {native:?}");
+                    assert_eq!(
+                        String::from_utf8_lossy(&native.stdout),
+                        "mine=false other=true\n",
+                        "{what}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Runs the program with a file size limit of 65536 bytes. POSIX counts the limit in units of 512.
+const SIZE_LIMIT: [&str; 3] = ["sh", "-c", "ulimit -f 128 && exec \"$0\" \"$@\""];
+
+/// [`SIZE_LIMIT`] with standard output in the file `OUT`, then with standard error there too.
+const LIMITED_OUTPUT: [&str; 3] = ["sh", "-c", "ulimit -f 128 && exec \"$0\" \"$@\" >\"$OUT\""];
+const LIMITED_STREAMS: [&str; 3] = [
+    "sh",
+    "-c",
+    "ulimit -f 128 && exec \"$0\" \"$@\" >\"$OUT\" 2>&1",
+];
+
+/// A write or a `setLength` past the file size limit throws `IOException: File too large` and
+/// keeps what fits, and one on standard output sets `checkError`. The program goes on, its
+/// `finally` blocks and hook run, and its status is its own, whether it starts with SIGXFSZ at its
+/// default action, ignored or blocked.
+#[test]
+fn a_write_past_the_file_size_limit_matches_openjdk() {
+    let dir = TempDir::new().expect("create a temp dir");
+    let source = dir.path().join("source");
+    fs::write(&source, [0; 200_000]).expect("write the file to copy");
+    let mut cases = Vec::new();
+    for (mode, disposition, command) in [
+        ("files", "--default-signal=XFSZ", &SIZE_LIMIT),
+        ("files", "--ignore-signal=XFSZ", &SIZE_LIMIT),
+        ("files", "--block-signal=XFSZ", &SIZE_LIMIT),
+        ("stdout", "--default-signal=XFSZ", &LIMITED_OUTPUT),
+        ("stdoutExit", "--default-signal=XFSZ", &LIMITED_OUTPUT),
+        ("uncaught", "--default-signal=XFSZ", &LIMITED_OUTPUT),
+        ("uncaughtBoth", "--default-signal=XFSZ", &LIMITED_STREAMS),
+    ] {
+        for hook in [false, true] {
+            let out = dir.path().join(format!("out{}", cases.len()));
+            // The compiler stays in the process of a JIT run, where the limit would stop it
+            // storing an entry in the test build's JIT cache.
+            let mut setup = vec![disposition, "--unset=BROLGAC_TEST_JIT_CACHE"];
+            for (name, path) in [("DIR", dir.path()), ("SOURCE", &source), ("OUT", &out)] {
+                setup.push(String::leak(format!("{name}={}", path.display())));
+            }
+            setup.extend(hook.then_some("HOOK=1"));
+            setup.extend(command);
+            cases.push(SignalCase {
+                mode,
+                setup: Vec::leak(setup),
+                steps: Vec::new(),
+                jit: cases.is_empty(),
+            });
+        }
+    }
+    assert_signal_parity(&ModalFixture::new("FileSizeLimit"), &cases);
+}
+
+/// What the runtime itself prints on standard error, such as the refusal of a bad limit, is lost
+/// when standard error cannot take it, and the program still ends with the status it has for that.
+#[test]
+fn a_runtime_report_that_cannot_be_written_keeps_the_status() {
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("BrokenPipe.java")]);
+    let exe = workdir.path().join("BrokenPipe");
+    compile_program_to_executable_with_opts(
+        &binaries,
+        "BrokenPipe",
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+    )
+    .expect("brolgac compilation failed");
+    let full = fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("open /dev/full");
+    let (reader, closed) = std::io::pipe().expect("a pipe");
+    drop(reader);
+    for (name, stderr) in [
+        ("a full device", Stdio::from(full)),
+        ("a closed pipe", closed.into()),
+    ] {
+        let status = dies_with_test(&mut Command::new(&exe))
+            .env("BROLGA_MAX_HEAP", "none")
+            .stderr(stderr)
+            .status()
+            .expect("start the program");
+        assert_eq!(status.code(), Some(1), "{name}: {status}");
+    }
+}
+
+/// A timed wait on a condition releases the lock for its length, so the shutdown hook a signal
+/// starts finds the lock free.
+#[test]
+fn a_timed_condition_wait_releases_the_lock_to_a_hook_as_on_openjdk() {
+    // The program is in its wait only a moment after it prints `ready`.
+    let cases: Vec<SignalCase> = ["nanos", "time", "until", "writeNanos", "writeTime"]
+        .into_iter()
+        .map(|mode| SignalCase {
+            mode,
+            setup: &[],
+            steps: vec![
+                Step::Await("ready"),
+                Step::Settle,
+                Step::Signal(libc::SIGTERM),
+            ],
+            jit: false,
+        })
+        .collect();
+    assert_signal_parity(&ModalFixture::new("LocksSignalled"), &cases);
+}
+
+#[test]
+fn thread_sleep_and_interrupts_match_openjdk() {
+    assert_fixture_parity_all_modes("ThreadSleep", &[]);
+}
+
+/// Default and builder names, flags, states at the start and end, argument checks, and what
+/// an uncaught exception prints. Ids differ from the JVM's, so the fixture masks them.
+#[test]
+fn thread_names_flags_and_checks_match_openjdk() {
+    assert_fixture_parity_all_modes("ThreadIdentity", &[]);
+}
+
+#[test]
+fn thread_groups_and_stack_trace_listing_match_openjdk() {
+    assert_fixture_parity_all_modes("ThreadGroups", &[]);
+}
+
+#[test]
+fn a_shutdown_hook_appears_in_all_stack_traces() {
+    assert_fixture_parity_all_modes("ThreadGroupHooks", &[]);
+}
+
+#[test]
+fn common_pool_and_delayer_threads_appear_in_all_stack_traces() {
+    assert_fixture_parity_all_modes("ThreadGroupPool", &[]);
+}
+
+#[test]
+fn thread_group_uncaught_handler_receives_direct_and_nested_failures() {
+    assert_fixture_parity_all_modes("ThreadGroupHandlerOnly", &[]);
+}
+
+#[test]
+fn thread_group_uncaught_priority_matches_openjdk() {
+    assert_fixture_parity_all_modes("ThreadGroupHandlerPriority", &[]);
+}
+
+/// Permits, blockers and timed parks, what an interrupt ends and what an unpark leaves alone, an
+/// ended thread whose task a later one reuses, and a notify an interrupt must not lose.
+#[test]
+fn parks_and_interrupts_between_threads_match_openjdk() {
+    assert_fixture_parity_all_modes("ThreadPark", &[]);
+}
+
+/// Fixed, single-thread and cached pools: thread names and replacement, `shutdown`,
+/// `shutdownNow`, `close` with and without an interrupt, `invokeAll` and `invokeAny`.
+#[test]
+fn executor_pools_match_openjdk() {
+    assert_fixture_parity_all_modes("ExecutorPools", &[]);
+}
+
+/// Program code that throws inside an executor or a future, a replacement thread that cannot be
+/// had, and time limits and arguments that are bad from the start.
+#[test]
+fn executor_and_future_failures_match_openjdk() {
+    assert_fixture_parity_all_modes("ExecutorFailures", &[]);
+}
+
+/// A fan-out on the thread-per-task executor, its `close` and `shutdownNow`, and a task dropped
+/// because a virtual thread does not keep the program alive.
+#[test]
+fn a_virtual_thread_executor_matches_openjdk() {
+    assert_fixture_parity_all_modes("ExecutorVirtual", &[]);
+}
+
+/// `ThreadPoolExecutor`: the documented exceptions, a thread for each task up to the core size,
+/// then the queue, then threads up to the maximum, then the handler; the four handlers over three
+/// queues, before and after shutdown; the hooks and the counts inside them; a thread a task's
+/// exception ended is replaced; prestarting; sizes, keep-alive time and core time-out changed
+/// while running; `remove` and `purge`; `shutdown`, `shutdownNow`, `awaitTermination` with an
+/// interrupt and with no time, and `close`; and the pools `Executors` makes, cast to the class.
+#[test]
+fn thread_pool_executor_matches_openjdk() {
+    assert_fixture_parity_all_modes("ThreadPoolMethods", &[]);
+}
+
+/// A cached pool that `main` never shuts down ends its idle thread when the keep-alive time,
+/// set short through the cast to `ThreadPoolExecutor`, is over, and the program ends.
+#[test]
+fn a_forgotten_cached_pool_ends_with_its_idle_time() {
+    assert_fixture_parity_all_modes("ThreadPoolForgotten", &[]);
+}
+
+/// Code a pool calls may call back into the pool, let other threads run, or throw, and the pool
+/// stays whole: a factory that submits, shuts the pool down, throws, or makes no thread or a used
+/// one; a handler that submits again or shuts down; hooks that throw; a queue of the program's
+/// that refuses, throws, submits or shuts down from `offer`, or throws from `take`; tasks that
+/// submit to, resize, shut down and wait for their own pool; a thread whose `interrupt`
+/// throws; and what the pool decided before such a call still holds when it acts: `purge`
+/// removes the future it asked, a queue that starts a thread from `isEmpty` does not take the
+/// pool past its maximum, the last thread stays when its timed `poll` refilled the queue, and
+/// `invokeAny` makes each future as it submits it.
+#[test]
+fn a_thread_pool_stays_whole_across_the_code_it_calls() {
+    assert_fixture_parity_all_modes("ThreadPoolCallbacks", &[]);
+}
+
+/// `FutureTask`'s states, messages, hooks, waits and cancellation, and `Future`'s default methods.
+#[test]
+fn future_outcomes_match_openjdk() {
+    assert_fixture_parity_all_modes("FutureOutcomes", &[]);
+}
+
+/// The `CHAIN_LENGTH` of the fixtures that complete long chains of stages. A collection on every
+/// allocation takes time in proportion to the live heap, so under GC stress they are shorter.
+fn chain_length() -> &'static str {
+    if under_gc_stress() { "5000" } else { "100000" }
+}
+
+/// `CompletableFuture` stages on futures the program completes, with no thread: values, failures,
+/// wrapping, cancellation, `allOf`, `anyOf` and a chain too long for a recursive completion.
+#[test]
+fn completable_future_stages_match_openjdk() {
+    assert_fixture_parity_all_modes("CompletableStages", &[("CHAIN_LENGTH", chain_length())]);
+}
+
+/// Stages on the common pool and on executors, nested waits, time-outs and interrupted waits.
+#[test]
+fn completable_future_async_stages_match_openjdk() {
+    assert_fixture_parity_all_modes("CompletableAsync", &[]);
+}
+
+#[test]
+fn a_futures_dependents_run_in_openjdks_order() {
+    assert_fixture_parity_all_modes("CompletionOrder", &[("CHAIN_LENGTH", chain_length())]);
+}
+
+#[test]
+fn a_programs_own_completion_stage_inherits_the_default_methods() {
+    assert_fixture_parity_all_modes("CompletionStageDefaults", &[]);
+}
+
+/// Threads contending for a `ReentrantLock` queue and park: queue reporting, a fair lock's order,
+/// a timed `tryLock` behind a waiter, interrupts and timeouts, as the API documentation specifies.
+#[test]
+fn reentrant_locks_queue_contending_threads() {
+    assert_fixture_parity_all_modes("LocksContended", &[]);
+}
+
+/// A `Condition` wait gives up every hold and takes it back; `signal` wakes the longest waiter,
+/// `signalAll` every one, and interrupts and timeouts end a wait as the API documentation says.
+#[test]
+fn condition_waits_match_openjdk() {
+    assert_fixture_parity_all_modes("LocksConditionWait", &[]);
+}
+
+#[test]
+fn expired_timed_lock_waits_release_and_leave_their_queues() {
+    let oracle_dir = TempDir::new().expect("create oracle classes dir");
+    compile_java_stages(&[vec![fixture("LocksTimedFar.java")]], oracle_dir.path());
+    let oracle_output = java_classpath(oracle_dir.path(), ".", "LocksTimedFar");
+    assert_eq!(
+        oracle_output,
+        concat!(
+            "awaitNanos MIN: ok\n",
+            "await MIN: ok\n",
+            "tryLock MIN: ok\n",
+            "tryLock saturated DAYS: ok\n",
+            "read tryLock MIN: ok\n",
+            "write tryLock MIN: ok\n",
+            "fair awaitNanos MIN: ok\n",
+            "fair awaitNanos zero: ok\n",
+            "free tryLock MIN: ok\n",
+            "interrupted tryLock MIN: ok\n",
+            "interrupted await MIN: ok\n",
+            "semaphore MIN: ok\n",
+            "latch MIN: ok\n",
+            "poll MIN: ok\n",
+            "offer MIN: ok\n",
+            "future MIN: ok\n",
+            "park MIN: ok\n",
+        ),
+        "the JVM must complete every timed-wait case"
+    );
+    assert_fixture_parity_all_modes("LocksTimedFar", &[]);
+}
+
+/// Threads wait on a `CountDownLatch` until it opens, and queue on a `Semaphore`: a fair one
+/// lets waiters go first except to an untimed `tryAcquire`, a first waiter that wants more than
+/// there is keeps the others waiting, and interrupts and time-outs end a wait.
+#[test]
+fn latches_and_semaphores_queue_waiting_threads() {
+    assert_fixture_parity_all_modes("LatchSemaphoreThreads", &[]);
+}
+
+/// While one thread is inside the code a copy-on-write list's bulk change calls, another
+/// thread's change waits for it, so the bulk change stays whole and the other one is kept; two
+/// threads that each search and then write give one outcome.
+#[test]
+fn copy_on_write_changes_stay_whole_between_threads() {
+    assert_fixture_parity_all_modes("CopyOnWriteThreads", &[]);
+}
+
+/// A thread in the middle of an iteration, or inside the code a search or a bulk call of a
+/// `ConcurrentLinkedQueue` or `ConcurrentLinkedDeque` runs, goes on over a collection that
+/// another thread changed at the switch; two threads walk one in turns; and a producer, a
+/// consumer and an iterating observer share one.
+#[test]
+fn concurrent_linked_queues_stay_whole_between_threads() {
+    assert_fixture_parity_all_modes("ConcurrentLinkedThreads", &[]);
+}
+
+/// Threads wait on the blocking queues: several takers and several adders are all served, by
+/// name in the order they came on the fair queue; timed waits are served or run out; an
+/// interrupt ends a wait or stops one from starting; a waiter that leaves does not hold up the
+/// one behind it; every removing method lets a waiting adder in; `drainTo` moves what was there
+/// and then lets adders in; a `SynchronousQueue` hands over between threads; and callbacks that
+/// let other threads run lose and repeat no element.
+#[test]
+fn blocking_queues_serve_waiting_threads_in_order() {
+    assert_fixture_parity_all_modes("BlockingQueueThreads", &[]);
+}
+
+/// A producer and a consumer thread pass a million elements through an `ArrayBlockingQueue` and
+/// through a `LinkedBlockingQueue`, in order and with none missing.
+#[test]
+fn a_producer_and_a_consumer_exchange_a_million_elements_in_order() {
+    assert_fixture_parity_all_modes("BlockingQueueExchange", &[]);
+}
+
+/// A thread in the middle of an iteration, or inside a comparison, a function or a test that a
+/// `ConcurrentSkipListMap` runs, goes on over a map that another thread changed at the switch;
+/// a function is applied again to what the other thread wrote, so two threads that count in
+/// `compute` and `merge`, each inside its function as the other writes, lose no count; and a
+/// producer, a consumer and an iterating observer share one.
+#[test]
+fn skip_list_maps_and_sets_stay_whole_between_threads() {
+    assert_fixture_parity_all_modes("SkipListThreads", &[]);
+}
+
+/// Readers share a `ReentrantReadWriteLock`, writers wait for them, a fair reader waits behind a
+/// queued writer, and downgrading, upgrading and giving up behave as the API documentation says.
+#[test]
+fn read_write_locks_queue_contending_threads() {
+    assert_fixture_parity_all_modes("LocksReadWrite", &[]);
+}
+
+/// Read holds are found by the thread's identity, whatever its `hashCode` and `equals` say.
+#[test]
+fn read_holds_belong_to_the_thread_not_to_its_hash() {
+    assert_fixture_parity_all_modes("LocksThreadIdentity", &[]);
+}
+
+/// `ThreadLocalRandom.current()` is one object, and each thread draws from a generator of its own.
+#[test]
+fn thread_local_random_matches_openjdk() {
+    assert_fixture_parity_all_modes("ThreadRandom", &[]);
+}
+
+/// With the kernel's random bytes fixed, a thread that takes turns with another draws what it
+/// draws when it runs alone. The JVM's seeds cannot be fixed, so it gives no expected values.
+#[test]
+fn thread_local_random_draws_are_not_changed_by_another_thread() {
+    let (_workdir, exe) = program_with_fixed_entropy("ThreadRandom");
+    let run = |mode: &str| {
+        let out = Command::new(&exe)
+            .env("BROLGAC_TEST_ENTROPY", "A")
+            .arg(mode)
+            .test_output("ThreadRandom");
+        assert!(out.status.success(), "{out:?}");
+        out
+    };
+    let alone = run("alone");
+    assert_same_output("by turns", &run("turns"), &alone);
+}
+
+/// Each thread's `ThreadLocal` values are its own across switches; inheritable ones are copied at
+/// construction unless a builder turns that off; a nested `initialValue` grows the values.
+#[test]
+fn thread_locals_are_per_thread_and_inherited_at_construction() {
+    assert_fixture_parity_all_modes("ThreadLocalsPerThread", &[]);
+}
+
+/// A subclass's constructor body runs after its thread has taken the inheritable values, and a
+/// `childValue` that throws leaves the constructor or the builder.
+#[test]
+fn a_thread_inherits_before_a_subclass_constructor_body_runs() {
+    assert_fixture_parity_all_modes("ThreadLocalsSubclass", &[]);
+}
+
+/// `setCurrentBlocker` reads nothing of `Thread`'s before the running thread is made.
+#[test]
+fn a_blocker_can_be_set_before_any_thread_is_made() {
+    assert_fixture_parity_all_modes("ThreadBlockerFirst", &[]);
+}
+
+/// With no hook registered the program ends without running the hooks' method, which reads what
+/// only a made `Thread` sets.
+#[test]
+fn a_program_that_registers_no_hook_ends_with_no_thread_made() {
+    assert_fixture_parity_all_modes("HookNeverRegistered", &[]);
+    assert_fixture_parity_all_modes("HookNeverRegistered", &[("HOOK_EXIT", "1")]);
+}
+
+/// Threads that take turns set, change and remove inheritable values; each keeps its own, and a
+/// child made after each change copies the value its parent held when the child was constructed.
+#[test]
+fn inheritable_values_stay_per_thread_while_threads_take_turns() {
+    assert_fixture_parity_all_modes("InheritConcurrent", &[]);
+}
+
+/// In a program that starts no thread, a shutdown hook takes main's inheritable values at its
+/// construction and starts its other thread locals empty.
+#[test]
+fn a_hook_inherits_thread_locals_at_construction() {
+    assert_fixture_parity_all_modes("ThreadLocalHooks", &[]);
+}
+
+/// In a program that starts no thread, a `ThreadLocal` and its value are collected together: one
+/// made in a loop stays within a heap that could not hold all the values at once.
+#[test]
+fn dropped_thread_locals_do_not_keep_their_values() {
+    let settings = ProgramSettings {
+        limits: Limits {
+            max_heap: Some(32 << 20),
+            stack_size: None,
+        },
+        ..Default::default()
+    };
+    assert_fixture_parity_with_settings("ThreadLocalsDropped", settings);
+}
+
+/// In a program with threads, a plain `ThreadLocal` and the values every thread holds in it are
+/// collected together: instances made in a loop on main and on a second thread stay within a heap
+/// that could not hold all the values at once.
+#[test]
+fn dropped_thread_locals_do_not_keep_their_values_in_a_program_with_threads() {
+    let settings = ProgramSettings {
+        limits: Limits {
+            max_heap: Some(32 << 20),
+            stack_size: None,
+        },
+        ..Default::default()
+    };
+    assert_fixture_parity_with_settings("ThreadLocalsDroppedThreaded", settings);
+}
+
+/// A long-lived `ThreadLocal` used by many short-lived threads does not keep the value of each
+/// thread that ended, while the threads still alive keep theirs.
+#[test]
+fn a_thread_local_does_not_keep_the_values_of_ended_threads() {
+    let settings = ProgramSettings {
+        limits: Limits {
+            max_heap: Some(32 << 20),
+            stack_size: None,
+        },
+        ..Default::default()
+    };
+    assert_fixture_parity_with_settings("ThreadLocalsEndedThreads", settings);
+}
+
+/// Whether a program can start a thread is decided when it is built, so values stored before the
+/// first start are where each thread looks for them.
+#[test]
+fn thread_locals_stored_before_a_thread_starts_are_found() {
+    assert_fixture_parity_all_modes("ThreadLocalsBeforeStart", &[]);
+}
+
+/// An exception that escapes a thread goes to its own handler, the default one, or the printed
+/// report; a handler or report that throws gets the JVM's line; main's handler sees main's new
+/// name, and the status stays 1.
+#[test]
+fn uncaught_exceptions_reach_the_handlers_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("ThreadHandlers", &[]);
+}
+
+/// A program that starts no thread sets the default handler, which a stack overflow escaping
+/// main reaches at the top of the stack.
+#[test]
+fn the_default_handler_takes_an_overflow_that_escapes_main() {
+    assert_fixture_parity_all_modes("MainDefaultHandler", &[]);
+}
+
+/// A child that joins main wakes when main ends, after main's exception has reached the default
+/// handler while main was alive.
+#[test]
+fn a_thread_that_joins_main_wakes_when_main_ends() {
+    assert_fixture_parity_all_modes("ThreadJoinsMain", &[]);
+}
+
+/// A new thread is a daemon when the thread that makes it is, unless it is set otherwise.
+#[test]
+fn a_new_thread_inherits_its_daemon_flag_unless_set() {
+    assert_fixture_parity_all_modes("ThreadDaemons", &[]);
+}
+
+/// Each shutdown hook runs on a thread of its own, so hooks wait for each other; a hook started
+/// before the shutdown does not run again; the process ends when the hooks end, even with a
+/// non-daemon thread a hook started still asleep.
+#[test]
+fn each_shutdown_hook_runs_on_a_thread_of_its_own() {
+    assert_fixture_parity_all_modes("ShutdownHookThreads", &[]);
+}
+
+/// Every timed call at the edges of its range: negative, zero, `Long.MIN_VALUE` and
+/// `Long.MAX_VALUE` times, and deadlines whose sum with the clock overflows. Each either returns
+/// at once or waits for another thread's act, as on the JVM.
+#[test]
+fn timed_calls_at_the_edges_of_their_range_match_the_jvm() {
+    assert_fixture_parity_all_modes("ThreadTimeLimits", &[]);
+}
+
+/// `TimeUnit.timedWait` and `TimeUnit.timedJoin` match OpenJDK on non-positive, sub-millisecond,
+/// ordinary, interrupted, null, unowned and overflowing timeouts.
+#[test]
+fn time_unit_timed_wait_and_join_match_the_jvm() {
+    assert_fixture_parity_all_modes("TimeUnitTimed", &[]);
+}
+
+/// A worker's `exit` runs the hooks, and a hook's `halt` ends the process with its status.
+#[test]
+fn a_hook_halts_after_a_worker_exits() {
+    assert_fixture_parity_all_modes("ExitThenHalt", &[]);
+}
+
+#[test]
+fn thread_local_random_and_random_streams_match_openjdk() {
+    assert_fixture_parity_all_modes("RandomStreams", &[]);
+}
+
+#[test]
+fn random_generator_defaults_match_openjdk() {
+    assert_fixture_parity_all_modes("RandomGeneratorDefaults", &[]);
+}
+
+#[test]
+fn default_gaussian_and_exponential_samplers_pass_the_same_distribution_checks_as_openjdk() {
+    assert_fixture_parity_all_modes("RandomDistributions", &[]);
+}
+
+#[test]
+fn signals_stop_a_program_with_hooks_as_on_openjdk() {
+    use libc::{SIGHUP, SIGINT, SIGTERM};
+    let mut cases: Vec<SignalCase> = [
+        "recursion",
+        "mutualRecursion",
+        "allocating",
+        "stream",
+        "catching",
+        "initializer",
+        "removed",
+        "printed",
+        "hookThrows",
+        "unhookedPrinted",
+        "unhookedReading",
+        "unhookedSleeping",
+    ]
+    .map(|mode| when_ready(mode, SIGTERM))
+    .into();
+    // Before the sleep begins, and well inside it.
+    cases.push(when_ready("sleeping", SIGINT));
+    cases.push(SignalCase {
+        mode: "sleeping",
+        setup: &[],
+        steps: vec![Step::Await("ready"), Step::Settle, Step::Signal(SIGTERM)],
+        jit: true,
+    });
+    for signal in [SIGTERM, SIGINT, SIGHUP] {
+        cases.push(when_ready("loop", signal));
+        cases.push(when_ready("unhookedLoop", signal));
+    }
+    cases.push(SignalCase {
+        jit: true,
+        ..when_ready("reading", SIGTERM)
+    });
+    // The signal finds the program blocked on a full pipe, which nothing reads until it has
+    // ended.
+    cases.push(SignalCase {
+        mode: "writing",
+        setup: &[],
+        steps: vec![
+            Step::Await("ready"),
+            Step::Settle,
+            Step::Signal(SIGTERM),
+            Step::AwaitEnd,
+        ],
+        jit: false,
+    });
+    // Every byte arrives, in order, through a pipe that is often full.
+    cases.push(SignalCase {
+        mode: "output",
+        setup: &[],
+        steps: vec![Step::Settle],
+        jit: false,
+    });
+    cases.push(SignalCase {
+        mode: "duringSignalHooks",
+        setup: &[],
+        steps: vec![
+            Step::Await("ready"),
+            Step::Signal(SIGTERM),
+            Step::Await("in hook"),
+            Step::Signal(SIGINT),
+            Step::Signal(SIGTERM),
+            Step::Input("g"),
+        ],
+        jit: false,
+    });
+    for mode in ["duringExitHooks", "duringReturnHooks"] {
+        cases.push(SignalCase {
+            mode,
+            setup: &[],
+            steps: vec![
+                Step::Await("in hook"),
+                Step::Signal(SIGTERM),
+                Step::Input("g"),
+            ],
+            jit: false,
+        });
+    }
+    // `Runtime.exit` blocks for good once the shutdown has begun, and no signal ends that.
+    cases.push(SignalCase {
+        mode: "exitInHook",
+        setup: &[],
+        steps: vec![Step::Await("in hook"), Step::Signal(SIGTERM), Step::Kill],
+        jit: false,
+    });
+    // A signal ignored at startup stays ignored.
+    for (setup, signal) in [
+        (&["--ignore-signal=TERM"], SIGTERM),
+        (&["--ignore-signal=INT"], SIGINT),
+        (&["--ignore-signal=HUP"], SIGHUP),
+    ] {
+        cases.push(SignalCase {
+            mode: "ignored",
+            setup,
+            steps: vec![Step::Await("ready"), Step::Signal(signal), Step::Input("g")],
+            jit: false,
+        });
+    }
+    // A signal blocked at startup is unblocked.
+    for (setup, signal) in [
+        (&["--block-signal=TERM"], SIGTERM),
+        (&["--block-signal=INT"], SIGINT),
+        (&["--block-signal=HUP"], SIGHUP),
+    ] {
+        cases.push(SignalCase {
+            setup,
+            ..when_ready("loop", signal)
+        });
+    }
+    assert_signal_parity(&ModalFixture::new("Signals"), &cases);
+}
+
+#[test]
+fn signals_stop_a_program_without_hooks_as_on_openjdk() {
+    use libc::{SIGHUP, SIGINT, SIGTERM};
+    let mut cases: Vec<SignalCase> = [SIGTERM, SIGINT, SIGHUP]
+        .map(|signal| when_ready("loop", signal))
+        .into();
+    cases.push(SignalCase {
+        jit: true,
+        ..when_ready("reading", SIGTERM)
+    });
+    cases.push(SignalCase {
+        mode: "halt",
+        setup: &[],
+        steps: vec![Step::Await("ready")],
+        jit: false,
+    });
+    assert_signal_parity(&ModalFixture::new("SignalsUnhooked"), &cases);
+}
+
+#[test]
+fn deletion_waits_for_completed_shutdown_during_signals_and_deadlock() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let fixture = ModalFixture::new("FileDeleteSignals");
+    for mode in ["read", "open", "write"] {
+        for signal in [libc::SIGTERM, libc::SIGHUP] {
+            for how in [None]
+                .into_iter()
+                .chain(fixture.compiled(false).into_iter().map(Some))
+            {
+                let dir = TempDir::new().expect("create a work directory");
+                if mode == "open" {
+                    let path =
+                        std::ffi::CString::new(dir.path().join("fifo").as_os_str().as_bytes())
+                            .expect("FIFO path has no NUL");
+                    // SAFETY: `path` is a live NUL-terminated string.
+                    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+                }
+                let mut command = fixture.command(how, mode, &[]);
+                command.current_dir(dir.path());
+                let steps = [
+                    Step::Await("ready"),
+                    Step::Settle,
+                    Step::Signal(signal),
+                    Step::AwaitEnd,
+                ];
+                let output = signalled_process(command, &steps, mode);
+                assert_eq!(output.status.code(), Some(128 + signal), "{mode} {signal}");
+                assert!(!dir.path().join("kept").exists(), "{mode} {signal}");
+            }
+        }
+    }
+    for how in fixture.compiled(false) {
+        let dir = TempDir::new().expect("create a work directory");
+        let mut command = fixture.command(Some(how), "deadlock", &[]);
+        command.current_dir(dir.path());
+        let output = signalled_process(
+            command,
+            &[Step::Await("in hook"), Step::AwaitEnd],
+            "deadlock during shutdown",
+        );
+        assert_eq!(output.status.code(), Some(1));
+        assert!(dir.path().join("kept").exists(), "deadlock keeps the file");
+    }
+}
+
+/// Reads a socket a whole message at a time, so that a short read loses nothing.
+struct Messages<R> {
+    socket: R,
+    unread: std::collections::VecDeque<u8>,
+}
+
+impl<R: std::io::Read> std::io::Read for Messages<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.unread.is_empty() {
+            let mut message = vec![0; 1 << 17];
+            let n = self.socket.read(&mut message)?;
+            self.unread.extend(&message[..n]);
+        }
+        self.unread.read(buf)
+    }
+}
+
+impl<R: std::os::fd::AsFd> std::os::fd::AsFd for Messages<R> {
+    fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        self.socket.as_fd()
+    }
+}
+
+/// A connected pair of Unix sockets of the given type.
+fn socket_pair(kind: libc::c_int) -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let mut ends = [0; 2];
+    // SAFETY: `ends` has room for the two descriptors.
+    let made = unsafe {
+        libc::socketpair(
+            libc::AF_UNIX,
+            kind | libc::SOCK_CLOEXEC,
+            0,
+            ends.as_mut_ptr(),
+        )
+    };
+    assert_eq!(made, 0, "socketpair: {}", std::io::Error::last_os_error());
+    // SAFETY: Both are new descriptors with no other owner.
+    ends.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) }).into()
+}
+
+/// A parent process can hand a program a socket for standard output. The signal finds the program
+/// blocked on it, full, as in the `writing` case on a pipe.
+#[test]
+fn a_signal_stops_a_program_writing_to_a_full_socket_as_on_openjdk() {
+    let fixture = ModalFixture::new("Signals");
+    let steps = [
+        Step::Await("ready"),
+        Step::Settle,
+        Step::Signal(libc::SIGTERM),
+        Step::AwaitEnd,
+    ];
+    let messages = |socket: std::fs::File| Messages {
+        socket,
+        unread: Default::default(),
+    };
+    for (name, kind) in [
+        ("stream", libc::SOCK_STREAM),
+        ("seqpacket", libc::SOCK_SEQPACKET),
+    ] {
+        let (output, child_output) = socket_pair(kind);
+        let mut jvm = signalled_process_over(
+            fixture.command(None, "writing", &[]),
+            messages(output.into()),
+            child_output,
+            &steps,
+            &format!("writing to a {name} socket on the JVM"),
+        );
+        // How much was written depends on when the signal arrived.
+        jvm.stdout.clear();
+        for how in fixture.compiled(false) {
+            let what = fixture.what(how, &format!("writing to a {name} socket"));
+            let cmd = fixture.command(Some(how), "writing", &[]);
+            let (_, actual) = test_program::signalled_output_over(
+                &cmd,
+                &what,
+                socket_pair(kind),
+                |output, input, stop, signal| {
+                    let output = Messages {
+                        socket: output,
+                        unread: Default::default(),
+                    };
+                    follow_steps(output, input, signal, stop, &steps)
+                },
+            );
+            assert_same_output(&what, &actual, &jvm);
+        }
+    }
+}
+
+/// The image the corpus runs programs in, as `scripts/corpus_run.py` pins it.
+fn container_image() -> String {
+    let script = workspace_root().join("scripts").join("corpus_run.py");
+    fs::read_to_string(script)
+        .expect("read scripts/corpus_run.py")
+        .lines()
+        .find_map(|line| line.strip_prefix("IMAGE = \""))
+        .and_then(|rest| rest.strip_suffix('"'))
+        .expect("corpus_run.py names its image")
+        .to_owned()
+}
+
+/// A container this test started, removed even when the test fails.
+struct Container(String);
+
+impl Drop for Container {
+    fn drop(&mut self) {
+        // A container that ran to its end has already removed itself.
+        let _ = Command::new("docker")
+            .args(["rm", "--force", &self.0])
+            .output();
+    }
+}
+
+/// A program with a hook tries each write without blocking, which a file refuses. Its standard
+/// output can be a file from the start, already written to, or open for appending.
+#[test]
+fn a_program_with_a_hook_writes_to_an_inherited_file() {
+    let fixture = ModalFixture::new("Signals");
+    let redirected = |how: Option<Compiled<'_>>| {
+        let program = fixture.command(how, "output", &[]);
+        let scratch = tempfile::tempdir().expect("scratch folder");
+        let mut shell = Command::new("sh");
+        shell
+            .arg("-c")
+            .arg(concat!(
+                r#"{ echo before; "$@"; echo after; } > shared && "#,
+                r#"echo before > appended && "$@" >> appended && echo after >> appended && "#,
+                "cmp shared appended && cat shared"
+            ))
+            .arg("sh")
+            .arg(program.get_program())
+            .args(program.get_args())
+            .envs(
+                program
+                    .get_envs()
+                    .map(|(name, value)| (name, value.expect("a set variable"))),
+            )
+            .current_dir(scratch.path());
+        (shell, scratch)
+    };
+    let (shell, _scratch) = redirected(None);
+    let jvm = oracle::Java::wrap(shell).output().expect("run the JVM");
+    assert!(jvm.status.success(), "the JVM failed: {}", jvm.status);
+    for how in fixture.compiled(false) {
+        let what = fixture.what(how, "output into a file");
+        let (mut shell, _scratch) = redirected(Some(how));
+        assert_same_output(&what, &shell.test_output(&what), &jvm);
+    }
+}
+
+/// The kernel delivers a signal to the first process of a container only when that process has
+/// a handler for it (pid_namespaces(7)). `docker run` forwards the signals it gets.
+#[test]
+fn signals_stop_a_containers_first_process() {
+    // The leak check cannot run in a container with no capabilities.
+    if under_asan() {
+        return;
+    }
+    let image = &container_image();
+    let local = Command::new("docker")
+        .args(["image", "inspect", image])
+        .output()
+        .is_ok_and(|out| out.status.success());
+    if !local {
+        println!("SKIP pid1: no docker, or {image} is not local");
+        return;
+    }
+    let hooked = ModalFixture::new("Signals");
+    let unhooked = ModalFixture::new("SignalsUnhooked");
+    std::thread::scope(|scope| {
+        let runs = [
+            (&hooked, "loop", libc::SIGTERM),
+            (&hooked, "reading", libc::SIGINT),
+            (&unhooked, "loop", libc::SIGHUP),
+            (&unhooked, "reading", libc::SIGTERM),
+        ]
+        .map(|(fixture, mode, signal)| {
+            scope.spawn(move || {
+                let what = format!("{} {mode} as PID 1", fixture.class);
+                let steps = [Step::Await("ready"), Step::Signal(signal)];
+                let jvm = signalled_process(fixture.command(None, mode, &[]), &steps, &what);
+                let name = format!(
+                    "brolgac-pid1-{}-{}-{mode}",
+                    std::process::id(),
+                    fixture.class
+                );
+                let owner =
+                    std::env::var("BROLGAC_CONTAINER_OWNER").unwrap_or_else(|_| name.clone());
+                let _container = Container(name.clone());
+                let mut run = Command::new("docker");
+                run.args(["run", "--rm", "--interactive", "--name", &name])
+                    .arg("--label")
+                    .arg(format!("brolgac.owner={owner}"))
+                    .args(["--network", "none", "--read-only", "--cap-drop", "ALL"])
+                    .args(["--security-opt", "no-new-privileges", "--pids-limit", "256"])
+                    .args(["--memory", "2g", "--user", "65534:65534"])
+                    .arg("--env")
+                    .arg(format!("MODE={mode}"))
+                    .arg("--volume")
+                    .arg(format!("{}:/program:ro", fixture.exes[0].1.display()))
+                    .args([image, "/program"]);
+                assert_same_output(&what, &signalled_process(run, &steps, &what), &jvm);
+            })
+        });
+        for run in runs {
+            join_rethrowing(run);
+        }
+    });
+}
+
+/// A compiled loop skips its poll only when it is proven to end quickly. A loop that only looks
+/// counted never ends, so this test hangs on it if its poll is missing. A loop with a slow or
+/// long body ends, so without its poll the hook runs late and reports that the loop is over.
+#[test]
+fn signals_stop_loops_that_must_poll() {
+    let cases = [
+        "stepFromVariable",
+        "stepIsZero",
+        "boundMoves",
+        "longCounter",
+        "byteCounter",
+        "wrapsPastLessOrEqual",
+        "wrapsPastGreaterOrEqual",
+        "wrapsPastByStride",
+        "wrapsPastParameterByStride",
+        "strideMissesNotEqual",
+        "counterReset",
+        "stepSkipped",
+        "staleCounter",
+        "throwSkipsStep",
+        "innerLoopForever",
+        "slowIntDivision",
+        "slowTwoRemainders",
+        "slowLongRemainder",
+        "slowDoubleDivision",
+        "slowDoubleRemainder",
+        "slowSquareRoot",
+        "slowConversion",
+        "slowLongBody",
+    ]
+    .map(|mode| when_ready(mode, libc::SIGTERM));
+    assert_signal_parity(&ModalFixture::new("SignalLoops"), &cases);
+}
+
+/// Makes a FIFO in `dir` and returns the setting of `FIFO` that names it.
+fn make_fifo(dir: &TempDir, name: &str) -> &'static str {
+    use std::os::unix::ffi::OsStrExt;
+
+    let fifo = dir.path().join(name);
+    let path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).expect("a path has no NUL");
+    // SAFETY: `path` is a live NUL-terminated string.
+    let made = unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
+    assert_eq!(made, 0, "mkfifo: {}", std::io::Error::last_os_error());
+    Box::leak(format!("FIFO={}", fifo.display()).into_boxed_str())
+}
+
+/// A signal that arrives while library code runs waits until the library returns to program
+/// code or waits, so a hook sees every library object whole: a `ConcurrentHashMap` caught
+/// moving each entry to new bins still finds every key. Program loops whose every step is a
+/// library call still stop, as does one whose body is only an inlined library call and an
+/// inlined program call, and so does a program waiting to open a FIFO that no one writes, or
+/// to read one whose writer never writes, even when the signal came during a library call
+/// before the open.
+#[test]
+fn a_signal_waits_for_library_code_and_the_hook_sees_it_whole_as_on_openjdk() {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let fifo_dir = TempDir::new().expect("create a temp dir");
+    let unopened: &[&str] = Box::leak(Box::new([make_fifo(&fifo_dir, "unopened")]));
+    let silent: &[&str] = Box::leak(Box::new([make_fifo(&fifo_dir, "silent")]));
+    // Linux opens a FIFO for reading and writing at once without waiting. This end writes
+    // nothing, so the program's open returns and its read waits.
+    let _writer = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_CLOEXEC)
+        .open(fifo_dir.path().join("silent"))
+        .expect("open the FIFO's other end");
+    let cases = [
+        // Every allocation collecting would take hours over three million entries.
+        SignalCase {
+            setup: &["JRT_GC_STRESS=0"],
+            ..when_ready("mapGrowing", libc::SIGTERM)
+        },
+        SignalCase {
+            jit: true,
+            ..when_ready("listLoop", libc::SIGTERM)
+        },
+        when_ready("mapLoop", libc::SIGTERM),
+        when_ready("callsLoop", libc::SIGTERM),
+        SignalCase {
+            setup: unopened,
+            ..when_ready("sortThenFifo", libc::SIGTERM)
+        },
+        // The open or the read has begun before the signal comes.
+        SignalCase {
+            mode: "fifo",
+            setup: unopened,
+            steps: vec![
+                Step::Await("ready"),
+                Step::Settle,
+                Step::Signal(libc::SIGTERM),
+            ],
+            jit: false,
+        },
+        SignalCase {
+            mode: "fifo",
+            setup: silent,
+            steps: vec![
+                Step::Await("ready"),
+                Step::Settle,
+                Step::Signal(libc::SIGTERM),
+            ],
+            jit: false,
+        },
+    ];
+    assert_signal_parity(&ModalFixture::new("SignalLibrary"), &cases);
+}
+
+/// javac ends a `synchronized` block with a handler that an edge enters backward, so the handler
+/// polls for signals. The poll comes after the handler has read the exception it caught.
+#[test]
+fn a_synchronized_block_ends_a_program_that_has_hooks_as_on_openjdk() {
+    let cases = [
+        SignalCase {
+            mode: "exit",
+            setup: &[],
+            steps: vec![],
+            jit: true,
+        },
+        when_ready("spin", libc::SIGTERM),
+        when_ready("throwing", libc::SIGTERM),
+        when_ready("calling", libc::SIGTERM),
+    ];
+    assert_signal_parity(&ModalFixture::new("SyncPoll"), &cases);
+}
+
+/// A program that starts no thread keeps running beside its hook after a signal. In
+/// `hookWrite`, `main` spins when the signal comes, and the hook writes a field `main` read
+/// before the loop: `main`, resumed from the loop's poll, reads the new value. In `generate`,
+/// `main` spins in a library loop whose only program code is an inlined supplier, which polls
+/// where the library enters it. `generateStatic`, `iterateStatic`, `iterateArgument` and
+/// `iterateIdentity` do the same with callbacks the optimizer inlines until nothing of the
+/// callback's own frame is left, or nothing but its return. In `rootAcrossPoll`, collecting on every allocation, an array
+/// that only `main`'s frame holds stays whole while the hook allocates. In `sleeping` and
+/// `waiting`, every task waits when the signal comes, so the scheduler sees it while idle; `main`
+/// wakes or is released while the hook runs, and the hook ends after `main` has printed.
+#[test]
+fn a_program_keeps_running_beside_its_hook_after_a_signal_as_on_openjdk() {
+    let cases = [
+        SignalCase {
+            jit: true,
+            ..when_ready("hookWrite", libc::SIGTERM)
+        },
+        when_ready("generate", libc::SIGTERM),
+        when_ready("generateStatic", libc::SIGTERM),
+        when_ready("iterateStatic", libc::SIGTERM),
+        when_ready("iterateArgument", libc::SIGTERM),
+        when_ready("iterateIdentity", libc::SIGTERM),
+        SignalCase {
+            setup: &["JRT_GC_STRESS=1"],
+            ..when_ready("rootAcrossPoll", libc::SIGTERM)
+        },
+        when_ready("sleeping", libc::SIGTERM),
+        when_ready("waiting", libc::SIGTERM),
+    ];
+    assert_signal_parity(&ModalFixture::new("SignalSwitch"), &cases);
+}
+
+/// The fixture above fails when load elimination takes a poll for an op that runs nothing:
+/// `main` then reads the value it loaded before the loop, or never leaves the loop. A build with
+/// proof checks and no wrong fact passes the check that no task switches inside a method proved
+/// unable to switch.
+#[test]
+fn a_poll_taken_for_an_op_that_runs_nothing_hides_the_hook_s_write() {
+    let entry = "SignalSwitch";
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("SignalSwitch.java")]);
+    let run = |planted: bool| {
+        let exe = workdir.path().join(format!("{entry}-{planted}"));
+        brolgac::testing::compile_program_removing(
+            &binaries,
+            entry,
+            runtime_staticlib(),
+            &exe,
+            OptConfig {
+                proof_checks: brolgac::ProofChecks::Trap,
+                ..OptConfig::all_enabled()
+            },
+            brolgac::testing::WrongAnalysis {
+                poll_effect_free: planted,
+                ..Default::default()
+            },
+        )
+        .expect("compilation must succeed");
+        let mut cmd = Command::new("env");
+        cmd.env("MODE", "hookWrite").arg(&exe);
+        let steps = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
+        signalled_process(cmd, &steps, &format!("{entry} planted {planted}"))
+    };
+    let checked = run(false);
+    assert_eq!(
+        String::from_utf8_lossy(&checked.stdout),
+        "ready\nhook wrote\nmain 0 42\nhook end\n",
+        "{checked:?}"
+    );
+    assert_eq!(checked.status.code(), Some(143), "{checked:?}");
+    // The planted build shows the fault itself, and never the true output. Either `main` keeps
+    // the `done` it loaded before its loop, so the hook, which lets `main` run at each of its
+    // own polls, gives up after ten seconds and halts with status 3, or `main` leaves the loop
+    // and prints the `value` it loaded before it.
+    let planted = run(true);
+    let outcome = (
+        String::from_utf8_lossy(&planted.stdout).into_owned(),
+        planted.status.code(),
+    );
+    let never_saw_done = (
+        "ready\nhook wrote\nmain never saw done\n".to_owned(),
+        Some(3),
+    );
+    let stale_value = (
+        "ready\nhook wrote\nmain 0 0\nhook end\n".to_owned(),
+        Some(143),
+    );
+    assert!(
+        outcome == never_saw_done || outcome == stale_value,
+        "{planted:?}"
+    );
+}
+
+/// Lowering fails the compile when the placement of polls leaves out the poll where library code
+/// enters inlined program code. In each program a stream's library loop calls a callback that the
+/// optimizer inlines until nothing of the callback's own frame is left, or nothing but its
+/// return, so no surviving op shows where the program code was entered. The hook is a thread with
+/// nothing to run, so the stream's callbacks are the program's only lambdas. The true build of
+/// each compiles.
+#[test]
+fn a_callback_entered_with_no_poll_fails_the_compile() {
+    let shapes = [
+        (
+            "GenerateStatic",
+            "System.out.println(IntStream.generate(() -> step()).sum());",
+        ),
+        (
+            "IterateStatic",
+            "IntStream.iterate(0, x -> step()).forEach(x -> {});",
+        ),
+        (
+            "IterateArgument",
+            "IntStream.iterate(0, x -> step(x)).forEach(x -> {});",
+        ),
+        (
+            "IterateIdentity",
+            "IntStream.iterate(0, x -> x).forEach(x -> {});",
+        ),
+    ];
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = shapes
+            .iter()
+            .map(|&(class, statement)| {
+                spawn_in_test(scope, move || {
+                    let source = format!(
+                        "import java.util.stream.IntStream;\n\
+                         public class {class} {{\n\
+                         \x20   static volatile int v;\n\
+                         \x20   static int step() {{ return ++v; }}\n\
+                         \x20   static int step(int x) {{ return x + 1; }}\n\
+                         \x20   public static void main(String[] args) {{\n\
+                         \x20       Runtime.getRuntime().addShutdownHook(new Thread());\n\
+                         \x20       {statement}\n\
+                         \x20   }}\n\
+                         }}\n"
+                    );
+                    let classes = javac_sources_dir(&[(&format!("{class}.java"), &source)]);
+                    let binaries = classes_with_stdlib(classes.path());
+                    let build = |unpolled_entries: bool| {
+                        let exe = classes.path().join(format!("{class}-{unpolled_entries}"));
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            brolgac::testing::compile_program_removing(
+                                &binaries,
+                                class,
+                                runtime_staticlib(),
+                                &exe,
+                                OptConfig::all_enabled(),
+                                // The lambda's adapter begins with a poll, which would stand
+                                // right before the entry inlined into it.
+                                brolgac::testing::WrongAnalysis {
+                                    unpolled_entries,
+                                    unpolled_adapters: unpolled_entries,
+                                    ..Default::default()
+                                },
+                            )
+                        }))
+                    };
+                    assert!(
+                        matches!(build(false), Ok(Ok(_))),
+                        "{class}: the true build compiles"
+                    );
+                    let panic = build(true).expect_err("the planted build fails the compile");
+                    let message = panic
+                        .downcast_ref::<String>()
+                        .map(String::as_str)
+                        .or_else(|| panic.downcast_ref::<&str>().copied())
+                        .unwrap_or_default();
+                    assert!(
+                        message.contains(&format!("enters program code `{class}.lambda$main$"))
+                            && message.ends_with("from the library with no poll on the way"),
+                        "{class}: {message}"
+                    );
+                })
+            })
+            .collect();
+        for run in runs {
+            join_rethrowing(run);
+        }
+    });
+}
+
+/// A method reference or a constructor reference to library code becomes a class with no frame
+/// of its own, and a library loop that calls it runs no program method. A signal stops that loop
+/// in the unoptimized build, the optimized build and the JIT, and the hook runs as it does on
+/// OpenJDK. The last two modes run program code in the loop and need nothing new.
+#[test]
+fn a_signal_stops_a_library_loop_that_calls_a_method_reference() {
+    let cases = [
+        SignalCase {
+            jit: true,
+            ..when_ready("bound", libc::SIGTERM)
+        },
+        SignalCase {
+            jit: true,
+            ..when_ready("constructor", libc::SIGTERM)
+        },
+        SignalCase {
+            jit: true,
+            ..when_ready("unbound", libc::SIGTERM)
+        },
+        when_ready("bridge", libc::SIGTERM),
+        when_ready("inlined", libc::SIGTERM),
+        when_ready("static", libc::SIGTERM),
+        when_ready("interface", libc::SIGTERM),
+        when_ready("lambda", libc::SIGTERM),
+        when_ready("programReference", libc::SIGTERM),
+    ];
+    assert_signal_parity(&ModalFixture::new("SignalAdapters"), &cases);
+}
+
+/// The poll at the head of an adapter stands in the method that made it, at the line of the
+/// reference, also after the optimizer has inlined the reference's target into the adapter, and
+/// for the bridge the functional interface's second method gets. The target's own locations
+/// (here `Math.abs`) must not become the poll's line.
+#[test]
+fn an_adapter_polls_at_the_line_of_its_reference_after_optimization() {
+    let sources = [
+        (
+            "Line",
+            "import java.util.stream.IntStream;\n\
+             public class Line {\n\
+             \x20   public static void main(String[] args) {\n\
+             \x20       Runtime.getRuntime().addShutdownHook(new Thread());\n\
+             \x20       System.out.println(IntStream.iterate(0, Math::abs).limit(3).sum());\n\
+             \x20   }\n\
+             }\n",
+            "Line.main:5",
+            1,
+        ),
+        (
+            "Bridged",
+            "import java.util.stream.Stream;\n\
+             public class Bridged {\n\
+             \x20   interface Maker { StringBuilder get(); }\n\
+             \x20   interface Builder extends java.util.function.Supplier<StringBuilder>, Maker {}\n\
+             \x20   public static void main(String[] args) {\n\
+             \x20       Runtime.getRuntime().addShutdownHook(new Thread());\n\
+             \x20       Builder builder = StringBuilder::new;\n\
+             \x20       System.out.println(Stream.generate(builder).limit(3).count());\n\
+             \x20   }\n\
+             }\n",
+            "Bridged.main:7",
+            // The loop calls the bridge, `get()Object`, so only that method is reachable.
+            1,
+        ),
+    ];
+    for (class, source, expected, methods) in sources {
+        let classes = javac_sources_dir(&[(&format!("{class}.java"), source)]);
+        let binaries = classes_with_stdlib(classes.path());
+        for opt in [OptConfig::all_enabled(), OptConfig::disabled()] {
+            let polls = brolgac::testing::poll_frames(&binaries, class, &opt)
+                .expect("the program compiles");
+            let adapter_prefix = format!("jm_{class}_24_24Lambda_24");
+            let adapters: Vec<_> = polls
+                .iter()
+                .filter(|(symbol, _)| symbol.starts_with(&adapter_prefix))
+                .collect();
+            assert_eq!(adapters.len(), methods, "{class}: {polls:?}");
+            for (symbol, at) in adapters {
+                assert_eq!(at, &[expected], "{class} {symbol}");
+            }
+        }
+    }
+}
+
+/// Lowering fails the compile when an adapter a program created for a method reference can be
+/// entered from library code with no poll. The unoptimized build enters it by a call, so the
+/// adapter must begin with a poll. The optimizer can inline it into a library loop, and then a
+/// poll must stand where the loop enters it. The true build of each compiles.
+#[test]
+fn an_adapter_entered_with_no_poll_fails_the_compile() {
+    let build =
+        |class: &str, statement: &str, opt: OptConfig, wrong: brolgac::testing::WrongAnalysis| {
+            let source = format!(
+                "import java.util.stream.*;\n\
+             public class {class} {{\n\
+             \x20   public static void main(String[] args) {{\n\
+             \x20       Runtime.getRuntime().addShutdownHook(new Thread());\n\
+             \x20       {statement}\n\
+             \x20   }}\n\
+             }}\n"
+            );
+            let classes = javac_sources_dir(&[(&format!("{class}.java"), &source)]);
+            let binaries = classes_with_stdlib(classes.path());
+            let exe = classes.path().join("adapter");
+            let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                brolgac::testing::compile_program_removing(
+                    &binaries,
+                    class,
+                    runtime_staticlib(),
+                    &exe,
+                    opt,
+                    wrong,
+                )
+            }));
+            built.map_err(|panic| {
+                panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+                    .unwrap_or_default()
+            })
+        };
+    let no_head_poll = brolgac::testing::WrongAnalysis {
+        unpolled_adapters: true,
+        ..Default::default()
+    };
+    let no_entry_poll = brolgac::testing::WrongAnalysis {
+        unpolled_entries: true,
+        ..Default::default()
+    };
+    let bound = "System.out.println(IntStream.generate(\"abc\"::length).sum());";
+    // The optimizer inlines this adapter into the list's loop.
+    let inlined =
+        "new java.util.ArrayList<>(java.util.List.of(\"a\", \"b\")).forEach(String::length);";
+    for opt in [OptConfig::all_enabled(), OptConfig::disabled()] {
+        for (class, statement) in [("Bound", bound), ("Inlined", inlined)] {
+            assert!(
+                matches!(
+                    build(class, statement, opt.clone(), Default::default()),
+                    Ok(Ok(_))
+                ),
+                "{class}: the true build compiles"
+            );
+            let message = build(class, statement, opt.clone(), no_head_poll)
+                .expect_err("a build whose adapters begin with no poll fails the compile");
+            assert!(
+                message.contains("an adapter a program created")
+                    && message.ends_with("does not begin with a poll"),
+                "{class}: {message}"
+            );
+        }
+    }
+    let message = build("Inlined", inlined, OptConfig::all_enabled(), no_entry_poll)
+        .expect_err("a build whose entries have no poll fails the compile");
+    assert!(
+        message.contains("enters program code `Inlined.main`")
+            && message.ends_with("from the library with no poll on the way"),
+        "{message}"
+    );
+}
+
+/// A loop proven to end has no poll inside, so a signal that arrives in it is seen after it.
+#[test]
+fn a_signal_waits_for_a_loop_that_ends() {
+    let fixture = ModalFixture::new("SignalLoops");
+    std::thread::scope(|scope| {
+        let fixture = &fixture;
+        let runs = [
+            "endsUpToMaximum",
+            "endsDownToMinimum",
+            "endsByStride",
+            "endsNotEqual",
+            "endsAtParameter",
+            "endsDividingByConstant",
+            "endsFilteringByRemainder",
+        ]
+        .map(|mode| {
+            scope.spawn(move || {
+                let steps = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
+                let mut jvm = signalled_process(fixture.command(None, mode, &[]), &steps, mode);
+                // The JVM may stop in the middle of the loop.
+                jvm.stdout = String::from_utf8_lossy(&jvm.stdout)
+                    .replace("hook inside the loop", "hook")
+                    .into_bytes();
+                for how in fixture.compiled(false) {
+                    let what = fixture.what(how, mode);
+                    let cmd = fixture.command(Some(how), mode, &[]);
+                    let (stdout, mut actual) = test_program::signalled_output(
+                        &cmd,
+                        &what,
+                        |output, input, stop, signal| {
+                            follow_steps(output, input, signal, stop, &steps)
+                        },
+                    );
+                    actual.stdout = stdout;
+                    assert_same_output(&what, &actual, &jvm);
+                }
+            })
+        });
+        for run in runs {
+            join_rethrowing(run);
+        }
+    });
+}
+
+/// A fixture built once, run under several environments on OpenJDK and as an optimized native
+/// binary.
+struct Launched {
+    class_name: &'static str,
+    classes: TempDir,
+    exe: PathBuf,
+    _exe_dir: TempDir,
+}
+
+impl Launched {
+    fn new(class_name: &'static str) -> Self {
+        let classes = TempDir::new().expect("a scratch folder");
+        compile_java_stages(
+            &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
+            classes.path(),
+        );
+        let mut binaries: Vec<Vec<u8>> = stdlib_classes().to_vec();
+        let mut paths = Vec::new();
+        collect_files_with_ext(classes.path(), "class", &mut paths);
+        paths.sort();
+        for path in &paths {
+            binaries.push(fs::read(path).expect("a class file reads"));
+        }
+        let exe_dir = TempDir::new().expect("a scratch folder");
+        let exe = exe_dir.path().join(class_name);
+        compile_program_to_executable_with_opts(
+            &binaries,
+            class_name,
+            runtime_staticlib(),
+            &exe,
+            OptConfig::all_enabled(),
+        )
+        .unwrap_or_else(|e| panic!("{class_name} compilation failed: {e}"));
+        Launched {
+            class_name,
+            classes,
+            exe,
+            _exe_dir: exe_dir,
+        }
+    }
+
+    fn jvm(&self, env: &[(&str, &str)]) -> std::process::Output {
+        oracle::java()
+            .arg("-cp")
+            .arg(self.classes.path())
+            .arg(self.class_name)
+            .envs(env.iter().copied())
+            .stdin(Stdio::null())
+            .output()
+            .expect("java runs")
+    }
+
+    fn native(&self, env: &[(&str, &str)]) -> std::process::Output {
+        Command::new(&self.exe)
+            .envs(env.iter().copied())
+            .test_output(self.class_name)
+    }
+
+    /// Compares a run with the JVM's, for options the JVM refuses and this runtime refuses with a
+    /// line of its own after the JVM's message. That line must name the flag that skips the
+    /// option; the rest of the output must equal the JVM's.
+    fn assert_parity_with_hint(&self, env: &[(&str, &str)]) {
+        let native = self.native(env);
+        let (stderr, hint) = split_hint(&native);
+        assert!(
+            hint.starts_with("brolgac: ") && hint.contains("-XX:+IgnoreUnrecognizedVMOptions"),
+            "{env:?}: the last line is {hint:?}"
+        );
+        let stripped = std::process::Output {
+            stderr: stderr.into_bytes(),
+            ..native
+        };
+        assert_same_output(
+            &format!("{} under {env:?}", self.class_name),
+            &stripped,
+            &self.jvm(env),
+        );
+    }
+
+    /// [`Self::jvm`] with `dir` as the working directory.
+    fn jvm_in(&self, dir: &Path, env: &[(&str, &str)]) -> std::process::Output {
+        oracle::java()
+            .arg("-cp")
+            .arg(self.classes.path())
+            .arg(self.class_name)
+            .current_dir(dir)
+            .envs(env.iter().copied())
+            .stdin(Stdio::null())
+            .output()
+            .expect("java runs")
+    }
+
+    /// [`Self::native`] with `dir` as the working directory.
+    fn native_in(&self, dir: &Path, env: &[(&str, &str)]) -> std::process::Output {
+        Command::new(&self.exe)
+            .current_dir(dir)
+            .envs(env.iter().copied())
+            .test_output(self.class_name)
+    }
+
+    fn assert_parity(&self, env: &[(&str, &str)]) {
+        assert_same_output(
+            &format!("{} under {env:?}", self.class_name),
+            &self.native(env),
+            &self.jvm(env),
+        );
+    }
+}
+
+const TOOL_OPTIONS: &str = "JAVA_TOOL_OPTIONS";
+
+/// The standard error of `out` without its last line, and that line.
+fn split_hint(out: &std::process::Output) -> (String, String) {
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let body = stderr
+        .strip_suffix('\n')
+        .expect("stderr ends with a newline");
+    let at = body.rfind('\n').map_or(0, |at| at + 1);
+    (stderr[..at].to_owned(), body[at..].to_owned())
+}
+
+/// `out` without the lines this runtime adds for each option it skips, which the JVM does not
+/// print, and those lines.
+fn without_skip_lines(out: &std::process::Output) -> (std::process::Output, Vec<String>) {
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let (skips, kept): (Vec<&str>, Vec<&str>) = stderr
+        .lines()
+        .partition(|line| line.starts_with("brolgac: skipped JAVA_TOOL_OPTIONS option: "));
+    let mut kept = kept.join("\n");
+    if !kept.is_empty() {
+        kept.push('\n');
+    }
+    (
+        std::process::Output {
+            status: out.status,
+            stdout: out.stdout.clone(),
+            stderr: kept.into_bytes(),
+        },
+        skips.iter().map(|line| (*line).to_owned()).collect(),
+    )
+}
+
+#[test]
+fn java_tool_options_set_system_properties_as_on_openjdk() {
+    // Definitions, quoting, a later definition winning, the empty name, and the properties the
+    // JVM keeps against `-D`. Every mode runs this one.
+    let options = "-Dx=1 -Dx=2 -Dy='a b' \"-D\"z -Dw= -D'p q'=a=b -D=v -Duser.name=zed \
+                   -Djava.version=ZZ -Djava.specification.version=ZZ -Djava.vm.name=ZZ \
+                   -Djava.vendor=ZZ -Djava.class.version=ZZ -Dnative.encoding=ZZ";
+    assert_fixture_parity_all_modes("JavaToolOptions", &[(TOOL_OPTIONS, options)]);
+}
+
+#[test]
+fn java_tool_options_reach_the_platform_properties_programs_read() {
+    let options = "-Duser.timezone=Asia/Tokyo -Dfile.encoding=ISO-8859-1 -Duser.language=de \
+                   -Duser.country=DE -Djava.io.tmpdir=/var/tmp -Duser.dir=/usr";
+    assert_fixture_parity_all_modes("JavaToolOptions", &[(TOOL_OPTIONS, options)]);
+}
+
+#[test]
+fn java_tool_options_set_the_heap_and_stack_limits_as_on_openjdk() {
+    for options in [
+        "-Xmx64m",
+        "-Xmx2G -Xss2m",
+        "-Xmx1t",
+        "-Xmx64m -Xmx128m -Xss0 -Dx=1",
+    ] {
+        assert_fixture_parity_all_modes("JavaToolOptions", &[(TOOL_OPTIONS, options)]);
+    }
+}
+
+#[test]
+fn an_empty_java_tool_options_only_prints_the_pickup_line() {
+    let launched = Launched::new("JavaToolOptions");
+    for options in ["", "   ", "-Dx=1 "] {
+        launched.assert_parity(&[(TOOL_OPTIONS, options)]);
+    }
+    let out = launched.native(&[(TOOL_OPTIONS, "")]);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Picked up JAVA_TOOL_OPTIONS: \n"
+    );
+}
+
+#[test]
+fn java_tool_options_that_cannot_be_used_end_the_program_as_on_openjdk() {
+    let launched = Launched::new("JavaToolOptions");
+    for options in [
+        "-Dx='open",
+        "-Dx=\"open'",
+        "-Xmx",
+        "-Xmx0",
+        "-Xmx64x",
+        "-Xmx1.5g",
+        "-Xss",
+        "-Xssfast",
+        "-Dx=1 -Xmx-1",
+        "-XX:IgnoreUnrecognizedVMOptions",
+        "-XX:IgnoreUnrecognizedVMOptions=1",
+        "-XX:+IgnoreUnrecognizedVMOptions=1",
+        "-XX:-IgnoreUnrecognizedVMOptions=1",
+        "-XX:+IgnoreUnrecognizedVMOptions -Xmx0",
+        "-XX:+IgnoreUnrecognizedVMOptions -XX:MaxHeapSize",
+        "-XX:+IgnoreUnrecognizedVMOptions -Xss",
+        "-XX:+IgnoreUnrecognizedVMOptions -XX:ThreadStackSize=abc",
+        "-Xmx0 -XX:+Bogus",
+    ] {
+        launched.assert_parity(&[(TOOL_OPTIONS, options)]);
+    }
+}
+
+/// An option the runtime does not handle ends the program in the JVM's words for that form, and
+/// one more line names the flag that starts it anyway. The JVM reports the first such option.
+#[test]
+fn an_unknown_java_tool_option_stops_the_program_as_on_openjdk() {
+    let launched = Launched::new("JavaToolOptions");
+    for options in [
+        "-XX:+Bogus",
+        "-XX:-Bogus",
+        "-XX:Bogus",
+        "-XX:Bogus=3",
+        "-XX:BogusSize=3",
+        "-XX:+Bogus=3",
+        "-XX:",
+        "-XX:+",
+        "-XX:=3",
+        "-Xbogus",
+        "-X",
+        "-bogus",
+        "--bogus",
+        "--bogus=3",
+        "-",
+        "plain",
+        "-Dx y=1",
+        "''",
+        "-Dx=1 -XX:+Bogus -Xbogus",
+        "-XX:-IgnoreUnrecognizedVMOptions -XX:+Bogus",
+        "-XX:+IgnoreUnrecognizedVMOptions -XX:-IgnoreUnrecognizedVMOptions -Xbogus",
+        "-XX:+Bogus -Xmx0",
+    ] {
+        launched.assert_parity_with_hint(&[(TOOL_OPTIONS, options)]);
+    }
+}
+
+/// The JVM knows these, so it starts. This runtime does not handle them, and "no list of options
+/// that pass silently" means it stops, with the message it gives an unknown option.
+#[test]
+fn a_jvm_option_the_runtime_lacks_is_refused_until_the_flag_skips_it() {
+    let launched = Launched::new("JavaToolOptions");
+    for (option, message) in [
+        ("-XX:+UseG1GC", "Unrecognized VM option 'UseG1GC'"),
+        ("-Xms8m", "Unrecognized option: -Xms8m"),
+        ("-ea", "Unrecognized option: -ea"),
+    ] {
+        let jvm = launched.jvm(&[(TOOL_OPTIONS, option)]);
+        assert_eq!(jvm.status.code(), Some(0), "{option}: the JVM starts");
+        let out = launched.native(&[(TOOL_OPTIONS, option)]);
+        assert_eq!(out.status.code(), Some(1), "{option}: {out:?}");
+        assert!(out.stdout.is_empty(), "{option}: {out:?}");
+        let (stderr, hint) = split_hint(&out);
+        assert_eq!(
+            stderr,
+            format!(
+                "Picked up JAVA_TOOL_OPTIONS: {option}\n{message}\n\
+                 Error: Could not create the Java Virtual Machine.\n\
+                 Error: A fatal exception has occurred. Program will exit.\n"
+            )
+        );
+        assert!(hint.contains("-XX:+IgnoreUnrecognizedVMOptions"), "{hint}");
+    }
+}
+
+/// With the flag, in any position and in the JVM's last-setting-wins order, the options the
+/// runtime does not handle are skipped, each named on a line of its own. Nothing else differs
+/// from the JVM.
+#[test]
+fn the_ignore_flag_skips_each_unknown_option_and_names_it() {
+    let launched = Launched::new("JavaToolOptions");
+    let flag = "-XX:+IgnoreUnrecognizedVMOptions";
+    for (options, skipped) in [
+        (
+            format!("{flag} -XX:+Bogus -XX:BogusSize=3 -Xbogus --bogus -bogus"),
+            vec![
+                "-XX:+Bogus",
+                "-XX:BogusSize=3",
+                "-Xbogus",
+                "--bogus",
+                "-bogus",
+            ],
+        ),
+        (
+            format!("-XX:+Bogus -Dx=1 {flag} -Xbogus"),
+            vec!["-XX:+Bogus", "-Xbogus"],
+        ),
+        (format!("-Xbogus -Xmx64m {flag}"), vec!["-Xbogus"]),
+        (
+            format!("-XX:-IgnoreUnrecognizedVMOptions {flag} -XX:+UseG1GC -Xms8m -ea"),
+            vec!["-XX:+UseG1GC", "-Xms8m", "-ea"],
+        ),
+        (format!("{flag} word -"), vec!["word", "-"]),
+        (format!("{flag} -Dx=1"), vec![]),
+    ] {
+        let native = launched.native(&[(TOOL_OPTIONS, &options)]);
+        let jvm = launched.jvm(&[(TOOL_OPTIONS, &options)]);
+        let (stripped, lines) = without_skip_lines(&native);
+        assert_same_output(&options, &stripped, &jvm);
+        let expected: Vec<String> = skipped
+            .iter()
+            .map(|option| format!("brolgac: skipped JAVA_TOOL_OPTIONS option: {option}"))
+            .collect();
+        assert_eq!(lines, expected, "{options}");
+    }
+}
+
+/// The flag does not skip a limit this runtime cannot honour. The JVM starts for each of these,
+/// because it honours the flags or skips the spelling, and skipping one here would remove a
+/// deployer's limit.
+#[test]
+fn the_ignore_flag_does_not_skip_a_limit_the_runtime_cannot_honour() {
+    let launched = Launched::new("JavaToolOptions");
+    let flag = "-XX:+IgnoreUnrecognizedVMOptions";
+    for option in ["-xmx64m", "-XMX64m", "-xss512k"] {
+        let options = format!("{flag} {option}");
+        let out = launched.native(&[(TOOL_OPTIONS, &options)]);
+        assert_eq!(out.status.code(), Some(1), "{options}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!(
+                "Picked up JAVA_TOOL_OPTIONS: {options}\nUnrecognized option: {option}\n\
+                 Error: Could not create the Java Virtual Machine.\n\
+                 Error: A fatal exception has occurred. Program will exit.\n"
+            ),
+            "no hint, because the flag would not help"
+        );
+    }
+    for option in [
+        "-XX:MaxRAMPercentage=10",
+        "-XX:MaxRAM=1g",
+        "-XX:MinRAMPercentage=50",
+    ] {
+        for options in [format!("{flag} {option}"), format!("{option} {flag}")] {
+            let out = launched.native(&[(TOOL_OPTIONS, &options)]);
+            assert_eq!(out.status.code(), Some(1), "{options}: {out:?}");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                stderr.contains(&format!("does not support {option}")),
+                "{options}: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_limit_variables_win_over_java_tool_options() {
+    let launched = Launched::new("JavaToolOptions");
+    let out = launched.native(&[(TOOL_OPTIONS, "-Xmx64m"), ("BROLGA_MAX_HEAP", "32m")]);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("maxMemory = 33554432\n"),
+        "{out:?}"
+    );
+    let out = launched.native(&[(TOOL_OPTIONS, "-Xmx64m")]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("maxMemory = 67108864\n"));
+}
+
+#[test]
+fn the_other_java_option_variables_are_not_read() {
+    let launched = Launched::new("JavaToolOptions");
+    let env = [
+        ("JDK_JAVA_OPTIONS", "-Dx=jdk"),
+        ("_JAVA_OPTIONS", "-Dx=underscore"),
+        ("JAVA_OPTS", "-Dx=opts"),
+    ];
+    let out = launched.native(&env);
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("x = <null>"));
+}
+
+/// Heap limits in the spellings the JVM accepts, and the ones it refuses.
+#[test]
+fn java_tool_options_take_the_jvms_other_spellings_of_a_limit() {
+    let launched = Launched::new("JavaToolOptions");
+    for options in [
+        "-Xmx0x4000000",
+        "-Xmx0X40M",
+        "-XX:MaxHeapSize=64m",
+        "-XX:MaxHeapSize=0x4000000",
+        "-Xmx64m -XX:MaxHeapSize=128m",
+        "-XX:MaxHeapSize=128m -Xmx64m",
+        "-XX:ThreadStackSize=512",
+        "-XX:ThreadStackSize=0",
+        // Refused by the JVM, and so here.
+        "-XX:MaxHeapSize=",
+        "-XX:MaxHeapSize=abc",
+        "-XX:MaxHeapSize=0",
+        "-XX:MaxHeapSize",
+        "-XX:ThreadStackSize=abc",
+        "-xmx64m",
+        "-XMX64m",
+        "-xss512k",
+    ] {
+        launched.assert_parity(&[(TOOL_OPTIONS, options)]);
+    }
+}
+
+/// A flag that would limit the heap from the machine's memory cannot be honoured, and a program
+/// that dropped it would run with no limit, so it ends naming the flag.
+#[test]
+fn java_tool_options_refuse_a_heap_limit_they_cannot_apply() {
+    let launched = Launched::new("JavaToolOptions");
+    for option in [
+        "-XX:MaxRAMPercentage=10",
+        "-XX:MaxRAM=1g",
+        "-XX:MinRAMPercentage=50",
+    ] {
+        let out = launched.native(&[(TOOL_OPTIONS, option)]);
+        assert_eq!(out.status.code(), Some(1), "{option}: {out:?}");
+        assert!(out.stdout.is_empty(), "{option}: {out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(&format!("does not support {option}")) && stderr.contains("-Xmx"),
+            "{option}: {stderr}"
+        );
+    }
+}
+
+/// The compiled limit stands for the JVM's command line, which wins over the variable in both
+/// directions.
+#[test]
+fn the_compiled_heap_limit_wins_over_java_tool_options_as_the_command_line_does() {
+    let classes = TempDir::new().expect("a scratch folder");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("JavaToolOptions.java")]],
+        classes.path(),
+    );
+    for (compiled, tool) in [(64 << 20, "-Xmx128m"), (128 << 20, "-Xmx64m")] {
+        let settings = ProgramSettings {
+            limits: Limits {
+                max_heap: Some(compiled),
+                stack_size: None,
+            },
+            ..Default::default()
+        };
+        assert_class_dir_parity_in(
+            classes.path(),
+            "JavaToolOptions",
+            &[Invocation {
+                env: &[(TOOL_OPTIONS, tool)],
+                ..Default::default()
+            }],
+            settings,
+            None,
+            IrText::Drop,
+        );
+    }
+}
+
+/// The same order for the stack: the variable, then the compiled size, then the tool options.
+#[test]
+fn the_compiled_stack_size_wins_over_java_tool_options() {
+    let (_classes, binaries) = javac_with_stdlib(&[fixture("RecursionDepth.java")]);
+    let exe_dir = TempDir::new().expect("a scratch folder");
+    let build = |name: &str, stack_size: Option<usize>| {
+        let exe = exe_dir.path().join(name);
+        let settings = ProgramSettings {
+            limits: Limits {
+                max_heap: None,
+                stack_size,
+            },
+            ..Default::default()
+        };
+        compile_program_to_executable_with_options(
+            &binaries,
+            "RecursionDepth",
+            runtime_staticlib(),
+            &exe,
+            OptConfig::all_enabled(),
+            settings,
+        )
+        .expect("brolgac compilation failed");
+        exe
+    };
+    let small = build("small", Some(512 << 10));
+    let large = build("large", Some(16 << 20));
+    let unset = build("unset", None);
+    let depth = |exe: &Path, env: &[(&str, &str)]| {
+        let out = Command::new(exe)
+            .env_remove("BROLGA_STACK_SIZE")
+            .envs(env.iter().copied())
+            .test_output("RecursionDepth");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    assert_eq!(depth(&small, &[(TOOL_OPTIONS, "-Xss16m")]), "shallow");
+    assert_eq!(depth(&large, &[(TOOL_OPTIONS, "-Xss512k")]), "deep");
+    assert_eq!(depth(&unset, &[(TOOL_OPTIONS, "-Xss16m")]), "deep");
+    assert_eq!(
+        depth(&unset, &[(TOOL_OPTIONS, "-XX:ThreadStackSize=16384")]),
+        "deep"
+    );
+    assert_eq!(depth(&unset, &[(TOOL_OPTIONS, "-Xss512k")]), "shallow");
+    assert_eq!(
+        depth(
+            &small,
+            &[(TOOL_OPTIONS, "-Xss512k"), ("BROLGA_STACK_SIZE", "16m")]
+        ),
+        "deep"
+    );
+}
+
+/// A relative path in `java.nio.file` resolves against `-Duser.dir` in every call, so no program
+/// can see one call use another folder than the next. `java.io` opens against the working
+/// directory, as on the JVM.
+#[test]
+fn nio_paths_follow_a_user_dir_option_in_every_call_as_on_openjdk() {
+    let launched = Launched::new("UserDirNio");
+    let run = |native: bool| {
+        let base = TempDir::new().expect("a scratch folder");
+        let work = TempDir::new().expect("a scratch folder");
+        fs::write(work.path().join("outside.txt"), "outside").expect("the file is written");
+        let option = format!("-Duser.dir={}", base.path().display());
+        let env = [(TOOL_OPTIONS, option.as_str()), ("MODE", "nio")];
+        let out = if native {
+            launched.native_in(work.path(), &env)
+        } else {
+            launched.jvm_in(work.path(), &env)
+        };
+        let created: Vec<bool> = ["out/logs", "io.txt"]
+            .iter()
+            .map(|name| base.path().join(name).exists())
+            .collect();
+        // The folder's name differs between the runs, and the `Picked up` line shows it.
+        let named = base.path().display().to_string();
+        let without = |bytes: &[u8]| {
+            String::from_utf8_lossy(bytes)
+                .replace(&named, "<base>")
+                .into_bytes()
+        };
+        let out = std::process::Output {
+            stdout: without(&out.stdout),
+            stderr: without(&out.stderr),
+            ..out
+        };
+        (out, created)
+    };
+    let (jvm, jvm_created) = run(false);
+    let (native, native_created) = run(true);
+    assert_same_output("UserDirNio nio", &native, &jvm);
+    assert_eq!(
+        native_created, jvm_created,
+        "what each run left in the folder"
+    );
+    assert!(String::from_utf8_lossy(&native.stdout).contains("read back: nio"));
+}
+
+/// A relative `-Duser.dir` gives `File.getCanonicalPath` the path as written, where it used to
+/// throw an unchecked exception.
+#[test]
+fn a_relative_user_dir_gives_a_canonical_path_as_on_openjdk() {
+    let launched = Launched::new("UserDirNio");
+    let work = TempDir::new().expect("a scratch folder");
+    let env = [(TOOL_OPTIONS, "-Duser.dir=rel"), ("MODE", "canonical")];
+    assert_same_output(
+        "UserDirNio canonical",
+        &launched.native_in(work.path(), &env),
+        &launched.jvm_in(work.path(), &env),
+    );
+}
+
+/// The default charset, the temporary folder and the date `Properties.store` writes are the ones
+/// the program started with.
+#[test]
+fn the_startup_charset_and_temporary_folder_ignore_later_property_changes() {
+    let launched = Launched::new("StartupProperties");
+    let tmp = TempDir::new().expect("a scratch folder");
+    let tmp_option = format!("-Djava.io.tmpdir={}", tmp.path().display());
+    for options in [
+        format!("-Dfile.encoding=ISO-8859-1 {tmp_option}"),
+        format!("-Dfile.encoding=utf8 {tmp_option}"),
+        format!("-Dfile.encoding=Bogus {tmp_option}"),
+        format!("'-Djava.properties.date=one day' {tmp_option}"),
+        format!("-Djava.properties.date= {tmp_option}"),
+        tmp_option.clone(),
+    ] {
+        launched.assert_parity(&[(TOOL_OPTIONS, options.as_str())]);
+    }
+    // COMPAT names the native encoding, which `LC_ALL=C` makes ASCII.
+    let compat = format!("-Dfile.encoding=COMPAT {tmp_option}");
+    launched.assert_parity(&[(TOOL_OPTIONS, compat.as_str()), ("LC_ALL", "C")]);
+    assert_eq!(
+        fs::read_dir(tmp.path()).expect("the folder reads").count(),
+        0,
+        "the program removed its temporary files"
+    );
+}
+
+/// Case mapping that follows the default locale follows a `-Duser.language` option.
+#[test]
+fn a_user_language_option_selects_the_case_mapping_rules_as_on_openjdk() {
+    for language in ["tr", "az", "lt", "en"] {
+        let option = format!("-Duser.language={language}");
+        assert_fixture_parity_all_modes("LocaleCaseMapping", &[(TOOL_OPTIONS, option.as_str())]);
+    }
+}
+
+/// The open-window fixture with `open_window.c` loaded, which puts a signal inside its open.
+struct OpenWindow {
+    fixture: ModalFixture,
+    work: TempDir,
+    shim: PathBuf,
+    fifo: PathBuf,
+}
+
+impl OpenWindow {
+    fn new() -> Self {
+        let work = TempDir::new().expect("scratch dir");
+        fs::write(
+            work.path().join("open_window.c"),
+            include_str!("open_window.c"),
+        )
+        .expect("write the shim");
+        run_tool(
+            work.path(),
+            "cc",
+            &[
+                "-shared",
+                "-fPIC",
+                "-O1",
+                "-o",
+                "open_window.so",
+                "open_window.c",
+                "-ldl",
+                "-lpthread",
+            ],
+        );
+        let shim = work.path().join("open_window.so");
+        let fifo = work.path().join("fifo");
+        let path = std::ffi::CString::new(fifo.to_str().expect("a UTF-8 path"))
+            .expect("a path holds no NUL");
+        // SAFETY: `path` is a C string.
+        let made = unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
+        assert_eq!(made, 0, "mkfifo: {}", std::io::Error::last_os_error());
+        Self {
+            fixture: ModalFixture::new("OpenWindow"),
+            work,
+            shim,
+            fifo,
+        }
+    }
+
+    /// Runs the program `how`, or on the JVM, with the shim and `env`.
+    fn run(
+        &self,
+        how: Option<Compiled<'_>>,
+        path: &Path,
+        env: &[(&str, &str)],
+        steps: &[Step],
+    ) -> std::process::Output {
+        let what = how.map_or_else(
+            || "OpenWindow on the JVM".to_owned(),
+            |how| format!("{} {env:?}", self.fixture.what(how, "")),
+        );
+        let mut cmd = self.fixture.command(how, "", &[]);
+        cmd.env("LD_PRELOAD", &self.shim)
+            .env("OPEN_WINDOW_PATH", path)
+            .envs(env.iter().copied());
+        allow_preload(&mut cmd);
+        if how.is_none() {
+            return signalled_process(cmd, steps, &what);
+        }
+        let (stdout, mut output) =
+            test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
+                follow_steps(output, input, signal, stop, steps)
+            });
+        output.stdout = stdout;
+        output
+    }
+}
+
+/// The lines of a run's standard output, in order of their text.
+fn sorted_lines(output: &std::process::Output) -> Vec<String> {
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    lines.sort_unstable();
+    lines
+}
+
+/// What `open_window.c` records.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Seen {
+    CreateOk,
+    CreateRefused,
+    ArmOk,
+    ArmRefused,
+    StopOk,
+    StopRefused,
+    Periodic,
+    Signal,
+    Enter,
+    Retry,
+    Stat,
+    StatInterrupted,
+    AfterStat,
+    Marker,
+}
+
+/// A run's events, each with the signal it concerns or 0, and the run with the shim's lines
+/// taken out of its standard error.
+struct Log {
+    events: Vec<(Seen, i32)>,
+    output: std::process::Output,
+}
+
+impl Log {
+    fn read(mut output: std::process::Output) -> Self {
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        let mut events = Vec::new();
+        let mut rest = String::new();
+        for line in text.lines() {
+            let Some(event) = line.strip_prefix("shim: ") else {
+                rest.push_str(line);
+                rest.push('\n');
+                continue;
+            };
+            let (name, signal) = event.rsplit_once(' ').expect("a name and a signal");
+            let seen = match name {
+                "create-ok" => Seen::CreateOk,
+                "create-refused" => Seen::CreateRefused,
+                "arm-ok" => Seen::ArmOk,
+                "arm-refused" => Seen::ArmRefused,
+                "stop-ok" => Seen::StopOk,
+                "stop-refused" => Seen::StopRefused,
+                "periodic" => Seen::Periodic,
+                "signal" => Seen::Signal,
+                "enter" => Seen::Enter,
+                "retry" => Seen::Retry,
+                "stat" => Seen::Stat,
+                "stat-interrupted" => Seen::StatInterrupted,
+                "after-stat" => Seen::AfterStat,
+                "marker" => Seen::Marker,
+                // `unexpected`, a call the system itself refused, ends here too.
+                _ => panic!("the shim failed: {text}"),
+            };
+            events.push((seen, signal.parse().expect("a signal number")));
+        }
+        output.stderr = rest.into_bytes();
+        Self { events, output }
+    }
+
+    fn count(&self, seen: Seen) -> usize {
+        self.events.iter().filter(|event| event.0 == seen).count()
+    }
+
+    /// Asserts that a tick the runtime armed is stopped, or its stop tried, before the program
+    /// goes on to another attempt, looks at the file, or runs a hook. A refused arm leaves none
+    /// to stop, because a one-shot that has fired is spent.
+    fn assert_stopped_before_going_on(&self, what: &str) {
+        let mut owed = false;
+        for &(seen, _) in &self.events {
+            match seen {
+                Seen::ArmOk => owed = true,
+                Seen::ArmRefused | Seen::StopOk | Seen::StopRefused => owed = false,
+                Seen::Retry | Seen::Stat | Seen::StatInterrupted | Seen::Marker => {
+                    assert!(
+                        !owed,
+                        "{what}: {seen:?} came before the stop in {:?}",
+                        self.events
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Asserts that `order` happened in that order, with anything between.
+    fn assert_order(&self, order: &[(Seen, i32)], what: &str) {
+        let mut events = self.events.iter();
+        for wanted in order {
+            assert!(
+                events.any(|event| event == wanted),
+                "{what}: no {wanted:?} in its place in {:?}",
+                self.events
+            );
+        }
+    }
+}
+
+/// A signal that lands after the runtime's last look and before the `open` of a FIFO ends the
+/// wait with no second signal, in every build and under `--run`, as on the JVM. An open that
+/// fails as the signal lands reports its own error, whatever stopping the timer leaves behind.
+#[test]
+fn a_signal_just_before_an_open_ends_its_wait() {
+    let program = OpenWindow::new();
+    let steps = [Step::Await("ready")];
+    for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+        let number = signal.to_string();
+        let env = [
+            ("OPEN_WINDOW_SIGNAL", number.as_str()),
+            ("OPEN_WINDOW_MODE", "window"),
+            ("OPEN_WINDOW_LOG", "1"),
+        ];
+        let jvm = Log::read(program.run(None, &program.fifo, &env, &steps));
+        for how in program.fixture.compiled(true) {
+            let what = format!("{} signal {signal}", program.fixture.what(how, "window"));
+            let run = Log::read(program.run(Some(how), &program.fifo, &env, &steps));
+            assert_same_output(&what, &run.output, &jvm.output);
+            run.assert_order(
+                &[
+                    (Seen::Signal, signal),
+                    (Seen::ArmOk, signal),
+                    (Seen::Enter, 0),
+                    (Seen::Marker, 0),
+                ],
+                &what,
+            );
+            run.assert_stopped_before_going_on(&what);
+            assert_eq!(run.count(Seen::Signal), 1, "{what}");
+            assert_eq!(run.count(Seen::Periodic), 0, "{what}");
+        }
+    }
+
+    // The JVM gives the message for a name that does not exist, and the status of a run that a
+    // signal stops.
+    let missing = program.work.path().join("missing");
+    let jvm = program.run(None, &missing, &[], &steps);
+    let term = libc::SIGTERM;
+    let number = term.to_string();
+    let stopped_jvm = program.run(
+        None,
+        &program.fifo,
+        &[
+            ("OPEN_WINDOW_SIGNAL", number.as_str()),
+            ("OPEN_WINDOW_MODE", "blocked"),
+        ],
+        &steps,
+    );
+    for (refuse, stopped) in [("", Seen::StopOk), ("stop", Seen::StopRefused)] {
+        let env = [
+            ("OPEN_WINDOW_SIGNAL", number.as_str()),
+            ("OPEN_WINDOW_MODE", "enoent"),
+            ("OPEN_WINDOW_REFUSE", refuse),
+            ("OPEN_WINDOW_LOG", "1"),
+        ];
+        for how in program.fixture.compiled(true) {
+            let what = format!("{} {refuse}", program.fixture.what(how, "enoent"));
+            let run = Log::read(program.run(Some(how), &missing, &env, &steps));
+            assert_eq!(sorted_lines(&run.output), sorted_lines(&jvm), "{what}");
+            assert_eq!(
+                run.output.status.code(),
+                stopped_jvm.status.code(),
+                "{what}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&run.output.stderr),
+                String::from_utf8_lossy(&jvm.stderr),
+                "{what}"
+            );
+            run.assert_stopped_before_going_on(&what);
+            assert_eq!(run.count(Seen::Periodic), 0, "{what}");
+            run.assert_order(
+                &[(Seen::ArmOk, term), (stopped, term), (Seen::Marker, 0)],
+                &what,
+            );
+            assert_eq!(run.count(stopped), 1, "{what}");
+        }
+    }
+}
+
+/// An open that no signal reaches makes no timer call, under `--run` too, where the runtime is
+/// reset around the program.
+#[test]
+fn an_open_no_signal_reaches_makes_no_timer_call() {
+    let program = OpenWindow::new();
+    let regular = program.work.path().join("regular");
+    fs::write(&regular, b"A").expect("write the file");
+    let steps = [Step::Await("ready")];
+    let jvm = program.run(None, &regular, &[], &steps);
+    let env = [("OPEN_WINDOW_REFUSE", "arm,stop"), ("OPEN_WINDOW_LOG", "1")];
+    for how in program.fixture.compiled(true) {
+        let what = program.fixture.what(how, "no signal");
+        let run = Log::read(program.run(Some(how), &regular, &env, &steps));
+        assert_same_output(&what, &run.output, &jvm);
+        assert_eq!(run.count(Seen::Marker), 1, "{what}");
+        // The three timers show that the shim is in place.
+        assert_eq!(run.count(Seen::CreateOk), 3, "{what}");
+        for set in [
+            Seen::ArmOk,
+            Seen::ArmRefused,
+            Seen::StopOk,
+            Seen::StopRefused,
+        ] {
+            assert_eq!(run.count(set), 0, "{what}");
+        }
+    }
+}
+
+/// One way the system refuses a timer call, and what must happen then.
+struct Refusal {
+    /// The shim's mode, which says when the signals come.
+    mode: &'static str,
+    /// The calls the shim refuses.
+    refused: &'static str,
+    /// Events that must come in this order.
+    order: Vec<(Seen, i32)>,
+    /// How many signals the shim sends.
+    signals: usize,
+}
+
+/// A refused timer call ends nothing. Where it leaves the window open, a second signal ends the
+/// wait, and a signal that finds the open waiting ends it at once.
+#[test]
+fn a_refused_timer_call_ends_nothing() {
+    let program = OpenWindow::new();
+    let steps = [Step::Await("ready")];
+    let term = libc::SIGTERM;
+    let number = term.to_string();
+    let jvm = program.run(
+        None,
+        &program.fifo,
+        &[
+            ("OPEN_WINDOW_SIGNAL", number.as_str()),
+            ("OPEN_WINDOW_MODE", "blocked"),
+        ],
+        &steps,
+    );
+    let signal = (Seen::Signal, term);
+    let enter = (Seen::Enter, 0);
+    let marker = (Seen::Marker, 0);
+    let refusal = |mode, refused, order: &[(Seen, i32)], signals| Refusal {
+        mode,
+        refused,
+        order: order.to_vec(),
+        signals,
+    };
+    let armed = (Seen::ArmOk, term);
+    let not_armed = (Seen::ArmRefused, term);
+    let cases = [
+        refusal(
+            "blocked",
+            "create",
+            &[(Seen::CreateRefused, term), enter, signal, marker],
+            1,
+        ),
+        refusal("blocked", "arm", &[enter, signal, not_armed, marker], 1),
+        refusal(
+            "rescue",
+            "arm",
+            &[signal, not_armed, enter, signal, marker],
+            2,
+        ),
+        refusal(
+            "rearm",
+            "rearm",
+            &[signal, armed, not_armed, enter, signal, marker],
+            2,
+        ),
+        refusal(
+            "blocked",
+            "stop",
+            &[enter, signal, armed, (Seen::StopRefused, term), marker],
+            1,
+        ),
+    ];
+    for Refusal {
+        mode,
+        refused: refuse,
+        order,
+        signals,
+    } in cases
+    {
+        let env = [
+            ("OPEN_WINDOW_SIGNAL", number.as_str()),
+            ("OPEN_WINDOW_MODE", mode),
+            ("OPEN_WINDOW_REFUSE", refuse),
+            ("OPEN_WINDOW_LOG", "1"),
+        ];
+        for how in program.fixture.compiled(true) {
+            let what = format!("{} {refuse}", program.fixture.what(how, mode));
+            let run = Log::read(program.run(Some(how), &program.fifo, &env, &steps));
+            assert_same_output(&what, &run.output, &jvm);
+            run.assert_order(&order, &what);
+            run.assert_stopped_before_going_on(&what);
+            assert_eq!(run.count(Seen::Signal), signals, "{what}");
+            assert_eq!(run.count(Seen::Periodic), 0, "{what}");
+            if refuse == "create" {
+                assert_eq!(run.count(Seen::ArmOk), 0, "{what}");
+                assert_eq!(run.count(Seen::ArmRefused), 0, "{what}");
+            }
+        }
+    }
+}
+
+/// A signal that interrupts the look at the file, once the shutdown has begun, does not take
+/// the ready hook's turn away: the look is made again before the FIFO is opened.
+#[test]
+fn an_interrupted_look_at_a_file_leaves_the_hooks_their_turn() {
+    let program = OpenWindow::new();
+    let steps = [Step::Await("ready")];
+    let term = libc::SIGTERM;
+    let number = term.to_string();
+    let env = |mode: &'static str| {
+        [
+            ("OPEN_WINDOW_SIGNAL", number.clone()),
+            ("OPEN_WINDOW_MODE", mode.to_owned()),
+            ("OPEN_WINDOW_LOG", "1".to_owned()),
+        ]
+    };
+    fn borrowed<'a>(env: &'a [(&'a str, String)]) -> Vec<(&'a str, &'a str)> {
+        env.iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect()
+    }
+    let jvm = Log::read(program.run(None, &program.fifo, &borrowed(&env("window")), &steps));
+    for how in program.fixture.compiled(true) {
+        let what = program.fixture.what(how, "statfail");
+        let run = Log::read(program.run(
+            Some(how),
+            &program.fifo,
+            &borrowed(&env("statfail")),
+            &steps,
+        ));
+        assert_same_output(&what, &run.output, &jvm.output);
+        run.assert_order(
+            &[
+                (Seen::Signal, term),
+                (Seen::StatInterrupted, 0),
+                (Seen::Stat, 0),
+                (Seen::Marker, 0),
+            ],
+            &what,
+        );
+        assert_eq!(run.count(Seen::StatInterrupted), 3, "{what}");
+        assert_eq!(run.count(Seen::Stat), 1, "{what}");
+        // The hooks end the program, so the FIFO is not entered again.
+        assert_eq!(run.count(Seen::Retry), 0, "{what}");
+        run.assert_stopped_before_going_on(&what);
+    }
+}
+
+/// A look that succeeds is made once, though it leaves `EINTR` in `errno`: the look at the
+/// FIFO, and the hook's look at a file that exists.
+#[test]
+fn a_look_that_succeeds_is_made_once_whatever_errno_holds() {
+    let program = OpenWindow::new();
+    let mut after = program.fifo.clone().into_os_string();
+    after.push(".after");
+    fs::write(after, b"A").expect("write the file the hook opens");
+    let steps = [Step::Await("ready")];
+    let term = libc::SIGTERM;
+    let number = term.to_string();
+    let env = [
+        ("OPEN_WINDOW_SIGNAL", number.as_str()),
+        ("OPEN_WINDOW_MODE", "statstale"),
+        ("OPEN_WINDOW_LOG", "1"),
+    ];
+    let jvm = Log::read(program.run(None, &program.fifo, &env, &steps));
+    for how in program.fixture.compiled(true) {
+        let what = program.fixture.what(how, "statstale");
+        let run = Log::read(program.run(Some(how), &program.fifo, &env, &steps));
+        assert_same_output(&what, &run.output, &jvm.output);
+        assert_eq!(run.count(Seen::Stat), 1, "{what}: {:?}", run.events);
+        assert_eq!(run.count(Seen::AfterStat), 1, "{what}: {:?}", run.events);
+        // The hook runs, and opens its file after its one look.
+        run.assert_order(
+            &[(Seen::Stat, 0), (Seen::AfterStat, 0), (Seen::Marker, 0)],
+            &what,
+        );
+        assert_eq!(run.count(Seen::Marker), 1, "{what}: {:?}", run.events);
+    }
+}
+
+/// A look at the file that takes several tick periods has no tick running beside it.
+#[test]
+fn a_slow_look_at_a_file_has_no_tick_beside_it() {
+    let program = OpenWindow::new();
+    let steps = [Step::Await("ready")];
+    let term = libc::SIGTERM;
+    let number = term.to_string();
+    let env = [
+        ("OPEN_WINDOW_SIGNAL", number.as_str()),
+        ("OPEN_WINDOW_MODE", "statslow"),
+        ("OPEN_WINDOW_LOG", "1"),
+    ];
+    let jvm = Log::read(program.run(None, &program.fifo, &env, &steps));
+    for how in program.fixture.compiled(true) {
+        let what = program.fixture.what(how, "statslow");
+        let run = Log::read(program.run(Some(how), &program.fifo, &env, &steps));
+        assert_same_output(&what, &run.output, &jvm.output);
+        run.assert_order(
+            &[
+                (Seen::Signal, term),
+                (Seen::ArmOk, term),
+                (Seen::Enter, 0),
+                (Seen::StopOk, term),
+                (Seen::Stat, 0),
+                (Seen::Marker, 0),
+            ],
+            &what,
+        );
+        let looked = run
+            .events
+            .iter()
+            .position(|event| event.0 == Seen::Stat)
+            .expect("the look is recorded");
+        assert!(
+            !run.events[looked..].iter().any(|e| e.0 == Seen::ArmOk),
+            "{what}: {:?}",
+            run.events
+        );
+        run.assert_stopped_before_going_on(&what);
+    }
+}
+
+/// The write-window fixture with `write_window.c` loaded, which holds the program's marked write
+/// in the kernel.
+struct WriteWindow {
+    fixture: ModalFixture,
+    _work: TempDir,
+    shim: PathBuf,
+}
+
+/// One run of it: what the shim recorded, and the run with those lines taken out of its standard
+/// error.
+struct WriteRun {
+    events: Vec<String>,
+    output: std::process::Output,
+}
+
+impl WriteRun {
+    /// How many events have `name`, with or without a value.
+    fn count(&self, name: &str) -> usize {
+        self.events
+            .iter()
+            .filter(|event| event.split(' ').next() == Some(name))
+            .count()
+    }
+
+    /// The marked writes that returned a count.
+    fn writes(&self) -> Vec<&String> {
+        self.all("wrote")
+    }
+
+    /// The messages left in the datagram socket.
+    fn messages(&self) -> Vec<&String> {
+        self.all("message")
+    }
+
+    /// The events of `name` that have a value.
+    fn all(&self, name: &str) -> Vec<&String> {
+        self.events
+            .iter()
+            .filter(|event| {
+                event
+                    .split_once(' ')
+                    .is_some_and(|(first, _)| first == name)
+            })
+            .collect()
+    }
+
+    /// Asserts that the first event equal to each of `wanted` comes in that order.
+    fn assert_order(&self, what: &str, wanted: &[&str]) {
+        let at: Vec<Option<usize>> = wanted
+            .iter()
+            .map(|wanted| self.events.iter().position(|event| event == wanted))
+            .collect();
+        assert!(
+            at.iter().all(Option::is_some) && at.is_sorted(),
+            "{what}: {wanted:?} in {:?}",
+            self.events
+        );
+    }
+}
+
+impl WriteWindow {
+    fn new() -> Self {
+        let work = TempDir::new().expect("scratch dir");
+        fs::write(
+            work.path().join("write_window.c"),
+            include_str!("write_window.c"),
+        )
+        .expect("write the shim");
+        run_tool(
+            work.path(),
+            "cc",
+            &[
+                "-shared",
+                "-fPIC",
+                "-O1",
+                "-o",
+                "write_window.so",
+                "write_window.c",
+                "-ldl",
+                "-lpthread",
+            ],
+        );
+        let shim = work.path().join("write_window.so");
+        Self {
+            fixture: ModalFixture::new("WriteWindow"),
+            _work: work,
+            shim,
+        }
+    }
+
+    /// Runs the program compiled `how` with the shim and `env`.
+    fn run(&self, how: Compiled<'_>, mode: &str, env: &[(&str, &str)], steps: &[Step]) -> WriteRun {
+        let what = format!("{} {env:?}", self.fixture.what(how, mode));
+        let mut cmd = self.fixture.command(Some(how), mode, &[]);
+        cmd.env("LD_PRELOAD", &self.shim)
+            .env("WRITE_WINDOW_LOG", "1")
+            .env("WRITE_WINDOW_SIGNAL", libc::SIGTERM.to_string())
+            .envs(env.iter().copied());
+        allow_preload(&mut cmd);
+        let (stdout, mut output) =
+            test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
+                follow_steps(output, input, signal, stop, steps)
+            });
+        output.stdout = stdout;
+        let text = String::from_utf8_lossy(&output.stderr).into_owned();
+        let (events, rest): (Vec<&str>, Vec<&str>) =
+            text.lines().partition(|line| line.starts_with("shim: "));
+        let events = events
+            .iter()
+            .map(|line| line["shim: ".len()..].to_owned())
+            .collect();
+        output.stderr = rest
+            .iter()
+            .flat_map(|line| format!("{line}\n").into_bytes())
+            .collect();
+        WriteRun { events, output }
+    }
+
+    /// What the JVM does with the same program, signalled once it is ready.
+    fn jvm(&self, mode: &str, target: &str, steps: &[Step]) -> std::process::Output {
+        let mut cmd = self.fixture.command(None, mode, &[]);
+        cmd.env("TARGET", target);
+        signalled_process(cmd, steps, &format!("WriteWindow {mode} on the JVM"))
+    }
+}
+
+/// Asserts the status, the standard error and, in any order, the lines of standard output.
+/// Hooks run beside the writer on the JVM, so it leaves the order open.
+fn assert_same_lines(what: &str, native: &std::process::Output, jvm: &std::process::Output) {
+    assert_eq!(native.status.code(), jvm.status.code(), "{what}");
+    assert_eq!(sorted_lines(native), sorted_lines(jvm), "{what}");
+    assert_eq!(
+        String::from_utf8_lossy(&native.stderr),
+        String::from_utf8_lossy(&jvm.stderr),
+        "{what}"
+    );
+}
+
+/// A signal that lands after the wait for room and before the `write` that may block, or between
+/// that write's look at the signal and the call, runs the hook with no second signal. No write is
+/// made while the signal is pending, which the held write would show by stalling.
+#[test]
+fn a_signal_just_before_a_blocking_write_runs_the_hook() {
+    let program = WriteWindow::new();
+    for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+        let number = signal.to_string();
+        let steps = [Step::Await("ready"), Step::Signal(signal)];
+        for target in ["out", "file"] {
+            let jvm = program.jvm("held", target, &steps);
+            for (nowait, point) in [("full", "write"), ("refused", "write"), ("full", "wait")] {
+                let env = [
+                    ("TARGET", target),
+                    ("WRITE_WINDOW_SIGNAL", number.as_str()),
+                    ("WRITE_WINDOW_NOWAIT", nowait),
+                    ("WRITE_WINDOW_RAISE", point),
+                    ("WRITE_WINDOW_HOLD", "1"),
+                ];
+                for how in program.fixture.compiled(true) {
+                    let what = format!("{} {env:?}", program.fixture.what(how, "held"));
+                    let run = program.run(how, "held", &env, &[]);
+                    assert_same_lines(&what, &run.output, &jvm);
+                    assert_eq!(run.count("raise"), 1, "{what}: {:?}", run.events);
+                    assert_eq!(run.count("interrupted"), 1, "{what}: {:?}", run.events);
+                    assert_eq!(run.count("stalled"), 0, "{what}: {:?}", run.events);
+                }
+            }
+        }
+    }
+}
+
+/// During a signal's shutdown, a write by a thread that was not writing when the signal came
+/// does not keep a ready hook from running.
+#[test]
+fn a_ready_hook_interrupts_another_threads_blocked_write() {
+    let program = WriteWindow::new();
+    let term = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
+    for target in ["out", "file"] {
+        let jvm = program.jvm("later", target, &term);
+        for nowait in ["full", "refused"] {
+            let env = [
+                ("TARGET", target),
+                ("WRITE_WINDOW_NOWAIT", nowait),
+                ("WRITE_WINDOW_HOLD", "1"),
+            ];
+            for how in program.fixture.compiled(true) {
+                let what = format!("{} {env:?}", program.fixture.what(how, "later"));
+                let run = program.run(how, "later", &env, &term);
+                assert_same_lines(&what, &run.output, &jvm);
+                assert_eq!(run.count("interrupted"), 1, "{what}: {:?}", run.events);
+                assert_eq!(run.count("stalled"), 0, "{what}: {:?}", run.events);
+            }
+        }
+    }
+}
+
+/// No write is interrupted when `System.exit` or the end of the last thread began the shutdown,
+/// or when a hook writes.
+#[test]
+fn a_write_outside_a_signal_shutdown_or_by_a_hook_sets_no_timer() {
+    let program = WriteWindow::new();
+    let term = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
+    for (mode, steps) in [("exit", &[][..]), ("natural", &[]), ("hookwriter", &term)] {
+        let jvm = program.jvm(mode, "out", steps);
+        let env = [("WRITE_WINDOW_NOWAIT", "full"), ("WRITE_WINDOW_HOLD", "1")];
+        for how in program.fixture.compiled(true) {
+            let what = program.fixture.what(how, mode);
+            let run = program.run(how, mode, &env, steps);
+            assert_same_lines(&what, &run.output, &jvm);
+            assert_eq!(run.count("held"), 1, "{what}: {:?}", run.events);
+            assert_eq!(run.count("stalled"), 1, "{what}: {:?}", run.events);
+            assert_eq!(run.count("arm"), 0, "{what}: {:?}", run.events);
+        }
+    }
+}
+
+/// A write to a descriptor whose type the runtime cannot ask for goes in one call, as before,
+/// though the question would be answered the second time.
+#[test]
+fn a_write_to_a_descriptor_of_unknown_type_stays_whole() {
+    let program = WriteWindow::new();
+    let jvm = program.jvm("large", "out", &[]);
+    for target in ["out", "file"] {
+        // Alone, and with a call that no signal cut short.
+        for interrupted in [None, Some(("WRITE_WINDOW_EINTR", "1"))] {
+            let mut env = vec![
+                ("TARGET", target),
+                ("WRITE_WINDOW_NOWAIT", "refused"),
+                ("WRITE_WINDOW_FSTAT", "fail"),
+            ];
+            env.extend(interrupted);
+            for how in program.fixture.compiled(true) {
+                let what = format!("{} {env:?}", program.fixture.what(how, "large"));
+                let run = program.run(how, "large", &env, &[]);
+                assert_same_output(&what, &run.output, &jvm);
+                assert_eq!(run.count("fstat-failed"), 1, "{what}: {:?}", run.events);
+                let faked = usize::from(interrupted.is_some());
+                assert_eq!(run.count("faked-eintr"), faked, "{what}: {:?}", run.events);
+                assert_eq!(run.writes(), ["wrote 12288"], "{what}: {:?}", run.events);
+            }
+        }
+    }
+}
+
+/// The JVM's output without the large write, which a compiled run here sends to the shim's
+/// datagram socket and not to standard output.
+fn without_the_large_write(mut jvm: std::process::Output) -> std::process::Output {
+    jvm.stdout = jvm
+        .stdout
+        .split_inclusive(|&byte| byte == b'\n')
+        .filter(|line| !line.starts_with(b"MARK"))
+        .flatten()
+        .copied()
+        .collect();
+    jvm
+}
+
+/// A timer's tick that cuts short the write of an unknown descriptor, before it moved anything,
+/// leaves the write whole: a datagram socket that has room only once a hook has run gets one
+/// message.
+#[test]
+fn a_timer_tick_does_not_split_an_unknown_descriptors_write() {
+    let program = WriteWindow::new();
+    let term = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
+    let jvm = without_the_large_write(program.jvm("largelater", "file", &term));
+    let env = [
+        ("TARGET", "file"),
+        ("WRITE_WINDOW_NOWAIT", "refused"),
+        ("WRITE_WINDOW_FSTAT", "fail"),
+        ("WRITE_WINDOW_DGRAM", "1"),
+    ];
+    for how in program.fixture.compiled(true) {
+        let what = format!("{} {env:?}", program.fixture.what(how, "largelater"));
+        let run = program.run(how, "largelater", &env, &term);
+        assert_same_lines(&what, &run.output, &jvm);
+        assert_eq!(run.count("fstat-failed"), 1, "{what}: {:?}", run.events);
+        assert_eq!(run.count("stalled"), 0, "{what}: {:?}", run.events);
+        run.assert_order(&what, &["arm", "interrupted", "hook", "wrote 12288"]);
+        assert_eq!(
+            run.messages(),
+            ["message 12288"],
+            "{what}: {:?}",
+            run.events
+        );
+    }
+}
+
+/// A signal that comes while the runtime asks an unknown descriptor's type leaves the write of
+/// the whole range to be made after the hooks' turn, in one call.
+#[test]
+fn a_signal_before_an_unknown_descriptors_write_does_not_split_it() {
+    let program = WriteWindow::new();
+    for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+        let number = signal.to_string();
+        let steps = [Step::Await("ready"), Step::Signal(signal)];
+        for target in ["out", "file"] {
+            let jvm = program.jvm("largeheld", target, &steps);
+            // A file stream's socket has room only once a hook has run. A write of standard
+            // output holds the monitor that the hook's print needs, and is held in the shim's
+            // own pipe instead.
+            let file = target == "file";
+            let jvm = if file {
+                without_the_large_write(jvm)
+            } else {
+                jvm
+            };
+            let env = [
+                ("TARGET", target),
+                ("WRITE_WINDOW_SIGNAL", number.as_str()),
+                ("WRITE_WINDOW_NOWAIT", "refused"),
+                ("WRITE_WINDOW_FSTAT", "fail"),
+                ("WRITE_WINDOW_RAISE", "fstat"),
+                if file {
+                    ("WRITE_WINDOW_DGRAM", "1")
+                } else {
+                    ("WRITE_WINDOW_HOLD", "1")
+                },
+            ];
+            for how in program.fixture.compiled(true) {
+                let what = format!("{} {env:?}", program.fixture.what(how, "largeheld"));
+                let run = program.run(how, "largeheld", &env, &[]);
+                assert_same_lines(&what, &run.output, &jvm);
+                assert_eq!(run.count("raise"), 1, "{what}: {:?}", run.events);
+                assert_eq!(run.count("stalled"), 0, "{what}: {:?}", run.events);
+                assert_eq!(run.writes(), ["wrote 12288"], "{what}: {:?}", run.events);
+                if file {
+                    let raised = format!("raise {signal}");
+                    run.assert_order(&what, &[&raised, "hook", "wrote 12288"]);
+                    assert_eq!(
+                        run.messages(),
+                        ["message 12288"],
+                        "{what}: {:?}",
+                        run.events
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A system that refuses to arm the timer leaves the write waiting, with its bytes intact.
+#[test]
+fn a_refused_timer_leaves_a_write_and_its_bytes_alone() {
+    let program = WriteWindow::new();
+    let term = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
+    let jvm = program.jvm("held", "out", &term);
+    let env = [
+        ("WRITE_WINDOW_NOWAIT", "full"),
+        ("WRITE_WINDOW_RAISE", "write"),
+        ("WRITE_WINDOW_HOLD", "1"),
+        ("WRITE_WINDOW_REFUSE", "arm"),
+    ];
+    for how in program.fixture.compiled(true) {
+        let what = program.fixture.what(how, "refused arm");
+        let run = program.run(how, "held", &env, &[]);
+        assert_same_lines(&what, &run.output, &jvm);
+        assert!(run.count("arm-refused") > 0, "{what}: {:?}", run.events);
+        assert_eq!(run.count("stalled"), 1, "{what}: {:?}", run.events);
+    }
+}
+
+/// The runtime entries, of `names`, whose address the compiled program code of `exe` takes or
+/// calls. Cranelift calls a runtime function through a register loaded with its address.
+#[cfg(target_arch = "x86_64")]
+fn entries_the_program_calls<'a>(exe: &Path, names: &[&'a str]) -> Vec<&'a str> {
+    use iced_x86::{Decoder, DecoderOptions, FlowControl, Instruction, Mnemonic};
+    use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
+
+    let bytes = fs::read(exe).expect("read the executable");
+    let file = object::File::parse(&*bytes).expect("an ELF file");
+    let mut targets = std::collections::HashSet::new();
+    for symbol in file.symbols().filter(|s| {
+        s.kind() == SymbolKind::Text && s.name().is_ok_and(|n| n == "main" || n.starts_with("jm_"))
+    }) {
+        let section = file
+            .section_by_index(symbol.section_index().expect("code has a section"))
+            .expect("the section exists");
+        let code = section
+            .data_range(symbol.address(), symbol.size())
+            .expect("the function lies in its section")
+            .expect("a text section has file data");
+        let decoder = Decoder::with_ip(64, code, symbol.address(), DecoderOptions::NONE);
+        for instr in decoder.into_iter().collect::<Vec<Instruction>>() {
+            if instr.mnemonic() == Mnemonic::Lea && instr.is_ip_rel_memory_operand() {
+                targets.insert(instr.ip_rel_memory_address());
+            } else if instr.flow_control() == FlowControl::Call {
+                targets.insert(instr.near_branch_target());
+            }
+        }
+    }
+    names
+        .iter()
+        .copied()
+        .filter(|&name| {
+            file.symbols()
+                .any(|s| s.name() == Ok(name) && targets.contains(&s.address()))
+        })
+        .collect()
+}
+
+/// The code of a program that can register a hook calls the entries whose opens and writes a
+/// timer can interrupt, in place of their bases, and no other program's code does. No executable holds
+/// the installer of `--run`.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn only_a_program_that_can_register_a_hook_calls_the_hook_entries() {
+    use brolgac::Symbols;
+    use object::{Object, ObjectSymbol};
+
+    let replace = "java.nio.file.Files.move(java.nio.file.Path.of(args[0]), \
+                   java.nio.file.Path.of(args[1]), \
+                   java.nio.file.StandardCopyOption.REPLACE_EXISTING);";
+    // One call of each write entry: standard output's, and a file's.
+    let writes = "System.out.println(); \
+                  try (var out = new java.io.FileOutputStream(args[1])) { out.write(1); }";
+    let hook = "Runtime.getRuntime().addShutdownHook(new Thread(() -> {}));";
+    let bases: Vec<&str> = brolga_rt::hook_entries().iter().map(|e| e.base).collect();
+    let alternates: Vec<&str> = brolga_rt::hook_entries()
+        .iter()
+        .map(|e| e.spec.name)
+        .collect();
+    let names = [bases.as_slice(), alternates.as_slice()].concat();
+    let work = TempDir::new().expect("temp dir");
+    for (class, hooks) in [("Plain", ""), ("Hooked", hook)] {
+        let source = work.path().join(format!("{class}.java"));
+        fs::write(
+            &source,
+            format!(
+                "public class {class} {{ public static void main(String[] args) \
+                 throws java.io.IOException {{ {hooks} {replace} {writes} }} }}"
+            ),
+        )
+        .expect("write the source");
+        let (_classes, binaries) = javac_with_stdlib(&[source]);
+        for (mode, config) in [
+            ("opt", OptConfig::all_enabled()),
+            ("unopt", OptConfig::disabled()),
+        ] {
+            let exe = work.path().join(format!("{class}-{mode}"));
+            let opt = OptConfig {
+                symbols: Symbols::Kept,
+                ..test_build(config)
+            };
+            compile_program_to_executable_with_opts(
+                &binaries,
+                class,
+                runtime_staticlib(),
+                &exe,
+                opt,
+            )
+            .expect("compiles");
+
+            let expected: Vec<&str> = if hooks.is_empty() {
+                // Such a program sets no runner.
+                bases
+                    .iter()
+                    .copied()
+                    .filter(|&base| base != "jrt_set_shutdown_runner")
+                    .collect()
+            } else {
+                alternates.clone()
+            };
+            let called = entries_the_program_calls(&exe, &names);
+            assert_eq!(called, expected, "{class} {mode}");
+
+            let bytes = fs::read(&exe).expect("read the executable");
+            let file = object::File::parse(&*bytes).expect("an ELF file");
+            assert!(
+                !file
+                    .symbols()
+                    .filter_map(|s| s.name().ok())
+                    .any(|name| name.contains("reinstall_signal")),
+                "{class} {mode}"
+            );
+        }
+    }
+}
+
+#[test]
+fn message_digests_match_openjdk() {
+    assert_fixture_parity_all_modes("MessageDigests", &[]);
+}
+
+/// A program's own `MessageDigest` sees the calls, ranges and buffers it sees on the JVM.
+#[test]
+fn a_programs_own_message_digest_behaves_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("MessageDigestSubclasses", &[]);
+}

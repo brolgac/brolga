@@ -1,0 +1,22 @@
+{
+  "commit": "ffe05f7572f83b82b8706565610ec4aec4c83a8d",
+  "date": "2026-12-20",
+  "machine": "13th Gen Intel(R) Core(TM) i9-13900HX",
+  "run_placement": {
+    "java": "all available CPUs",
+    "brolgac": "CPU 8",
+    "ni": "CPU 8"
+  },
+  "run_locale": "C.UTF-8",
+  "measured": "Measured 2026-12-20, OpenJDK 25 on an Intel Core i9-13900HX.",
+  "hello_run_ms": 0.651,
+  "race_slower": 30,
+  "tool": {
+    "program": "grammatica",
+    "run_ms": {
+      "brolga": 3.9490000000000003,
+      "java": 56.078500000000005
+    },
+    "native_image_ms": 2.4450000000000003
+  }
+}

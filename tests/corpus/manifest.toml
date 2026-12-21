@@ -1,0 +1,3608 @@
+# Corpus sources, read by scripts/corpus_fetch.py, scripts/corpus_check.py and scripts/corpus_run.py.
+candidate_names = [
+  "craftinginterpreters",
+  "projog",
+  "Jatalog",
+  "aya",
+  "luaj",
+  "abcl",
+  "jphp",
+  "roda",
+  "opennars",
+  "bau-lang",
+  "fuzion",
+  "sric",
+  "tiny-basic-compiler",
+  "LemonC",
+  "Latte-lang",
+  "grammatica",
+  "jemu",
+  "spice86",
+  "symon",
+  "jPC",
+  "computational-economy",
+  "freej2me",
+  "Digital",
+  "calvin-chess-engine",
+  "chess22k",
+  "BlackWidow-Chess",
+  "solution-finder",
+  "B2P-Penicilin-Tablut-AI",
+  "mini-jvm",
+  "kanzi",
+  "Whitebox-crypto-AES-java",
+  "cfr",
+  "proguard",
+  "tiny-remapper",
+  "ck",
+  "yGuard",
+  "mindustry-server",
+  "pitest",
+  "progex",
+  "CFLint",
+  "epubcheck",
+  "DaisyDiff",
+  "snowy-json",
+  "edireader",
+  "metadata-extractor",
+  "zxing",
+  "ant-ivy",
+  "creadur-rat",
+  "jbake",
+  "telosys-cli",
+  "configgen",
+  "MDTool",
+  "scriptella-etl",
+  "fim",
+  "Mallet",
+  "sunflow",
+  "petsciiator",
+  "minced",
+  "claudb",
+  "LSM-Tree",
+  "cpsolver",
+  "apgdiff",
+  "jacksum",
+  "griffin",
+  "zipalign-java",
+  "pure-java-raytracer",
+  "jpass",
+  "portecle",
+  "fernflower",
+  "simple-binary-encoding",
+  "jenesis",
+  "brackit",
+  "VehicleRoutingProblem",
+  "spring-initializr-tui",
+  "fractalrabbit",
+  "Jaco",
+  "dvbinspector",
+  "dualsub",
+  "jstall",
+  "Java-humanify",
+  "ForgeScope",
+  "Pixelitor",
+  "floci-cli",
+  "solr-import-export-json",
+  "JSON2RDF",
+  "jpdfsigner",
+]
+#
+# Each source is fetched at `commit` with a sparse checkout of `fetch` into a cache outside
+# version control. Each unit is compiled with `javac -proc:none` on its own and checked on its own,
+# so units of one source may reuse class names.
+#
+# Unit fields:
+#   include     files, or folders ending in "/" (every .java file below them, recursively).
+#               A table { path, as } copies one file under a new name before compiling.
+#   exclude     files to drop from the expanded folders
+#   sourcepath  folders javac reads referenced classes from. Their classes are not output
+#   stubs       folders in this repository compiled first and put on the class path
+#   jars        names of [[jar]] entries put on the class path
+#   javac_args  extra javac options for the pinned source level or JDK modules
+#   binary      check the source's pinned release jar instead of compiling Java sources
+#
+#   drivers     folders in this repository with programs we wrote to run a library or benchmark
+#   runs        programs to execute, each { name, main, args, exit_code, sources, assertions }.
+#               args defaults to [] and exit_code, the JVM exit code that makes the reference
+#               usable, to 0. sources lists extra files, relative to the package root, that javac
+#               must be given because they declare a top-level class whose name differs from the
+#               file name. assertions = true runs both sides with -ea. modes lists build modes run
+#               once more after the default binary matches: unopt (optimizer off), jit (`--run`)
+#               and gc-stress (a collection on every allocation). stress_args replaces args for
+#               gc-stress, and the JVM runs again with them. A unit without runs is only checked
+#   not_run     programs left out of execution, each { name, reason }
+#   resources   folders whose files the runs find with getResourceAsStream; they go on the class
+#               path of the JVM run and of the brolgac compile
+#
+# Paths in include, exclude, sourcepath and resources are relative to the checkout. Paths in stubs and drivers
+# are relative to this repository.
+#
+# A run is compiled from its main class alone. Every included file is placed by its package, and
+# javac reads the files it reaches from the included files, the drivers and the stubs, so classes
+# the program never references are not compiled.
+
+schema_version = 2
+
+[[source]]
+name = "avian"
+tier = "easy"
+kind = "program"
+repository = "https://github.com/ReadyTalk/avian.git"
+commit = "0871979b298add320ca63f65060acb7532c8a0dd"
+licence = "ISC"
+licence_files = ["LICENSE.txt"]
+fetch = ["/LICENSE.txt", "/test/"]
+notes = "The 12 vetted self-checking programs. Each throws on failure."
+
+[[source.unit]]
+name = "tests"
+include = [
+    "test/Integers.java",
+    "test/Longs.java",
+    "test/Floats.java",
+    "test/Strings.java",
+    "test/Collections.java",
+    "test/Tree.java",
+    "test/Enums.java",
+    "test/Exceptions.java",
+    "test/Switch.java",
+    "test/Initializers.java",
+    "test/StringBuilderTest.java",
+    "test/FormatStrings.java",
+]
+runs = [
+    { name = "Integers", main = "Integers" },
+    { name = "Longs", main = "Longs" },
+    { name = "Floats", main = "Floats" },
+    { name = "Strings", main = "Strings" },
+    { name = "Collections", main = "Collections" },
+    { name = "Tree", main = "Tree" },
+    { name = "Enums", main = "Enums" },
+    { name = "Exceptions", main = "Exceptions" },
+    { name = "Switch", main = "Switch" },
+    { name = "Initializers", main = "Initializers" },
+    { name = "StringBuilderTest", main = "StringBuilderTest" },
+    { name = "FormatStrings", main = "FormatStrings" },
+]
+
+[[source]]
+name = "benchmarksgame"
+tier = "easy"
+kind = "program"
+repository = "https://salsa.debian.org/benchmarksgame-team/archive-alioth-benchmarksgame.git"
+commit = "ec9e748193825c3572a627b7c6a43ac9e885c5bd"
+licence = "BSD-3-Clause"
+licence_files = ["LICENSE.md"]
+fetch = [
+    "/LICENSE.md",
+    "/contributed-source-code/benchmarksgame/nbody/*.java",
+    "/contributed-source-code/benchmarksgame/spectralnorm/*.java",
+    "/contributed-source-code/benchmarksgame/fannkuchredux/*.java",
+]
+notes = "Single-threaded Java variants only. Files are renamed to match their public class. fannkuchredux.java, fannkuchredux.java-3.java and spectralnorm.java-2.java use threads and are left out."
+
+[[source.unit]]
+name = "nbody-1"
+include = [{ path = "contributed-source-code/benchmarksgame/nbody/nbody.java", as = "nbody.java" }]
+runs = [{ name = "nbody-1", main = "nbody", args = ["1000"] }]
+
+[[source.unit]]
+name = "nbody-2"
+include = [{ path = "contributed-source-code/benchmarksgame/nbody/nbody.java-2.java", as = "nbody.java" }]
+runs = [{ name = "nbody-2", main = "nbody", args = ["1000"] }]
+
+[[source.unit]]
+name = "nbody-3"
+include = [{ path = "contributed-source-code/benchmarksgame/nbody/nbody.java-3.java", as = "nbody.java" }]
+runs = [{ name = "nbody-3", main = "nbody", args = ["1000"] }]
+
+[[source.unit]]
+name = "nbody-4"
+include = [{ path = "contributed-source-code/benchmarksgame/nbody/nbody.java-4.java", as = "nbody.java" }]
+runs = [{ name = "nbody-4", main = "nbody", args = ["1000"] }]
+
+[[source.unit]]
+name = "nbody-5"
+include = [{ path = "contributed-source-code/benchmarksgame/nbody/nbody.java-5.java", as = "nbody.java" }]
+runs = [{ name = "nbody-5", main = "nbody", args = ["1000"] }]
+
+[[source.unit]]
+name = "spectralnorm-1"
+include = [{ path = "contributed-source-code/benchmarksgame/spectralnorm/spectralnorm.java", as = "spectralnorm.java" }]
+runs = [{ name = "spectralnorm-1", main = "spectralnorm", args = ["100"] }]
+
+[[source.unit]]
+name = "fannkuchredux-2"
+include = [{ path = "contributed-source-code/benchmarksgame/fannkuchredux/fannkuchredux.java-2.java", as = "fannkuchredux.java" }]
+runs = [{ name = "fannkuchredux-2", main = "fannkuchredux", args = ["7"] }]
+
+[[source]]
+name = "are-we-fast-yet"
+tier = "medium"
+kind = "program"
+repository = "https://github.com/smarr/are-we-fast-yet.git"
+commit = "23a67e76d396e0e28e877dbe3cff766f61b1b523"
+licence = "MIT, except NBody and Mandelbrot (BSD-3-Clause) and Richards and DeltaBlue (Sun Labs terms, linked only)"
+licence_files = ["LICENSE.md"]
+fetch = ["/LICENSE.md", "/benchmarks/Java/src/"]
+notes = "All 14 benchmarks with the stock Harness. Harness and Run print timings, so each run uses our driver, which runs one benchmark once at a problem size the benchmark can verify."
+
+[[source.unit]]
+name = "benchmarks"
+include = ["benchmarks/Java/src/"]
+drivers = ["tests/corpus/drivers/are-we-fast-yet"]
+runs = [
+    { name = "Bounce", main = "RunBounce" },
+    { name = "CD", main = "RunCD" },
+    { name = "DeltaBlue", main = "RunDeltaBlue" },
+    { name = "Havlak", main = "RunHavlak" },
+    { name = "Json", main = "RunJson" },
+    { name = "List", main = "RunList" },
+    { name = "Mandelbrot", main = "RunMandelbrot" },
+    { name = "NBody", main = "RunNBody" },
+    { name = "Permute", main = "RunPermute" },
+    { name = "Queens", main = "RunQueens" },
+    { name = "Richards", main = "RunRichards" },
+    { name = "Sieve", main = "RunSieve" },
+    { name = "Storage", main = "RunStorage" },
+    { name = "Towers", main = "RunTowers" },
+]
+
+[[source]]
+name = "j2cl-integration"
+tier = "medium"
+kind = "program"
+repository = "https://github.com/google/j2cl.git"
+commit = "6f07f2f114603bcf34964f611b04ffcede18db38"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = [
+    "/LICENSE",
+    "/transpiler/javatests/com/google/j2cl/integration/java/",
+    "/transpiler/javatests/com/google/j2cl/integration/testing/",
+]
+notes = """130 of 204 integration tests. Dropped: tests whose BUILD sets enable_jvm_test = False, \
+tests with JavaScript or other native files or super-* platform overrides, and tests that import \
+jsinterop, AutoValue, Guava, box2d, or annotation processing APIs. Kept tests may import \
+marker annotations that have no meaning on the JVM, which tests/corpus/stubs/j2cl provides."""
+
+[[source.unit]]
+name = "tests"
+include = [
+    "transpiler/javatests/com/google/j2cl/integration/testing/Asserts.java",
+    "transpiler/javatests/com/google/j2cl/integration/testing/AssertsBase.java",
+    "transpiler/javatests/com/google/j2cl/integration/testing/Environment.java",
+    "transpiler/javatests/com/google/j2cl/integration/testing/J2ktIncompatible.java",
+    "transpiler/javatests/com/google/j2cl/integration/testing/J2ktPublic.java",
+    "transpiler/javatests/com/google/j2cl/integration/testing/Platform.java",
+    "transpiler/javatests/com/google/j2cl/integration/testing/TestUtils.java",
+    "transpiler/javatests/com/google/j2cl/integration/java/abstractinnerclass/",
+    "transpiler/javatests/com/google/j2cl/integration/java/alllongoperations/",
+    "transpiler/javatests/com/google/j2cl/integration/java/argumentimplicitcasts/",
+    "transpiler/javatests/com/google/j2cl/integration/java/arithmeticexception/",
+    "transpiler/javatests/com/google/j2cl/integration/java/arraycastsinglesideeffect/",
+    "transpiler/javatests/com/google/j2cl/integration/java/arrayinsertion/",
+    "transpiler/javatests/com/google/j2cl/integration/java/arrayliteral/",
+    "transpiler/javatests/com/google/j2cl/integration/java/arrayobjectcalls/",
+    "transpiler/javatests/com/google/j2cl/integration/java/arrayofboxedtype/",
+    "transpiler/javatests/com/google/j2cl/integration/java/arrayreadwrite/",
+    "transpiler/javatests/com/google/j2cl/integration/java/assertsimple/",
+    "transpiler/javatests/com/google/j2cl/integration/java/backwardbridgemethod/",
+    "transpiler/javatests/com/google/j2cl/integration/java/binaryexpressions/",
+    "transpiler/javatests/com/google/j2cl/integration/java/blockscoping/",
+    "transpiler/javatests/com/google/j2cl/integration/java/breakstatement/",
+    "transpiler/javatests/com/google/j2cl/integration/java/bridgemethods/",
+    "transpiler/javatests/com/google/j2cl/integration/java/captures/",
+    "transpiler/javatests/com/google/j2cl/integration/java/cascadedstaticinit/",
+    "transpiler/javatests/com/google/j2cl/integration/java/castsenabled/",
+    "transpiler/javatests/com/google/j2cl/integration/java/casttoprimitives/",
+    "transpiler/javatests/com/google/j2cl/integration/java/circularcompiletimeconstant/",
+    "transpiler/javatests/com/google/j2cl/integration/java/cloneable/",
+    "transpiler/javatests/com/google/j2cl/integration/java/complexcascadingconstructor/",
+    "transpiler/javatests/com/google/j2cl/integration/java/continuestatement/",
+    "transpiler/javatests/com/google/j2cl/integration/java/cyclicclinits/",
+    "transpiler/javatests/com/google/j2cl/integration/java/defaultinitvalue/",
+    "transpiler/javatests/com/google/j2cl/integration/java/depsdeep/",
+    "transpiler/javatests/com/google/j2cl/integration/java/depsshallow/",
+    "transpiler/javatests/com/google/j2cl/integration/java/devirtualizedsupermethodcall/",
+    "transpiler/javatests/com/google/j2cl/integration/java/dowhilestatement/",
+    "transpiler/javatests/com/google/j2cl/integration/java/emptyclass/",
+    "transpiler/javatests/com/google/j2cl/integration/java/emptyclasswithfields/",
+    "transpiler/javatests/com/google/j2cl/integration/java/emptyclasswithparent/",
+    "transpiler/javatests/com/google/j2cl/integration/java/enums/",
+    "transpiler/javatests/com/google/j2cl/integration/java/enumspecialfunctions/",
+    "transpiler/javatests/com/google/j2cl/integration/java/exceptionnotcaught/",
+    "transpiler/javatests/com/google/j2cl/integration/java/exports/",
+    "transpiler/javatests/com/google/j2cl/integration/java/externalunqualifiedstaticfield/",
+    "transpiler/javatests/com/google/j2cl/integration/java/fieldmethodclasscollision/",
+    "transpiler/javatests/com/google/j2cl/integration/java/fieldshadowing/",
+    "transpiler/javatests/com/google/j2cl/integration/java/finallyblock/",
+    "transpiler/javatests/com/google/j2cl/integration/java/flexibleconstructor/",
+    "transpiler/javatests/com/google/j2cl/integration/java/foreachstatement/",
+    "transpiler/javatests/com/google/j2cl/integration/java/forstatement/",
+    "transpiler/javatests/com/google/j2cl/integration/java/gwtincompatible/",
+    "transpiler/javatests/com/google/j2cl/integration/java/hasnosideeffects/",
+    "transpiler/javatests/com/google/j2cl/integration/java/ifstatement/",
+    "transpiler/javatests/com/google/j2cl/integration/java/implementsgenericinterface/",
+    "transpiler/javatests/com/google/j2cl/integration/java/implicitparenthesis/",
+    "transpiler/javatests/com/google/j2cl/integration/java/importinnerclass/",
+    "transpiler/javatests/com/google/j2cl/integration/java/importsfullyqualified/",
+    "transpiler/javatests/com/google/j2cl/integration/java/inlineinstancefieldinit/",
+    "transpiler/javatests/com/google/j2cl/integration/java/innerclassinheritance/",
+    "transpiler/javatests/com/google/j2cl/integration/java/innerclassinitorder/",
+    "transpiler/javatests/com/google/j2cl/integration/java/instancecompiletimeconstant/",
+    "transpiler/javatests/com/google/j2cl/integration/java/instanceinitorder/",
+    "transpiler/javatests/com/google/j2cl/integration/java/instanceinnerclass/",
+    "transpiler/javatests/com/google/j2cl/integration/java/instancequalifieronstaticfield/",
+    "transpiler/javatests/com/google/j2cl/integration/java/interfaceabstractimpl/",
+    "transpiler/javatests/com/google/j2cl/integration/java/interfacedevirtualize/",
+    "transpiler/javatests/com/google/j2cl/integration/java/intersectiontype/",
+    "transpiler/javatests/com/google/j2cl/integration/java/iteratormethodresolution/",
+    "transpiler/javatests/com/google/j2cl/integration/java/j2ktjvminterop/",
+    "transpiler/javatests/com/google/j2cl/integration/java/labeledstatement/",
+    "transpiler/javatests/com/google/j2cl/integration/java/lambdas/",
+    "transpiler/javatests/com/google/j2cl/integration/java/logging/",
+    "transpiler/javatests/com/google/j2cl/integration/java/loggingstripped/",
+    "transpiler/javatests/com/google/j2cl/integration/java/longimplicitcasts/",
+    "transpiler/javatests/com/google/j2cl/integration/java/longoperationsinglesideeffect/",
+    "transpiler/javatests/com/google/j2cl/integration/java/methodreferences/",
+    "transpiler/javatests/com/google/j2cl/integration/java/multipleabstractparents/",
+    "transpiler/javatests/com/google/j2cl/integration/java/multiplecatch/",
+    "transpiler/javatests/com/google/j2cl/integration/java/multipleconstructors/",
+    "transpiler/javatests/com/google/j2cl/integration/java/multipleroottypes/",
+    "transpiler/javatests/com/google/j2cl/integration/java/narrowingprimitiveconversion/",
+    "transpiler/javatests/com/google/j2cl/integration/java/nestedanonymousclass/",
+    "transpiler/javatests/com/google/j2cl/integration/java/nestedgenericclass/",
+    "transpiler/javatests/com/google/j2cl/integration/java/nestedtrycatch/",
+    "transpiler/javatests/com/google/j2cl/integration/java/newinnerclasswithsameouter/",
+    "transpiler/javatests/com/google/j2cl/integration/java/npecatch/",
+    "transpiler/javatests/com/google/j2cl/integration/java/nullability/",
+    "transpiler/javatests/com/google/j2cl/integration/java/numberchilddevirtualcalls/",
+    "transpiler/javatests/com/google/j2cl/integration/java/numberdevirtualcalls/",
+    "transpiler/javatests/com/google/j2cl/integration/java/numberobjectcalls/",
+    "transpiler/javatests/com/google/j2cl/integration/java/objectchilddevirtualcalls/",
+    "transpiler/javatests/com/google/j2cl/integration/java/objectdevirtualcalls/",
+    "transpiler/javatests/com/google/j2cl/integration/java/optimizedenums/",
+    "transpiler/javatests/com/google/j2cl/integration/java/overloadedmethods/",
+    "transpiler/javatests/com/google/j2cl/integration/java/overwrittentypevariables/",
+    "transpiler/javatests/com/google/j2cl/integration/java/packagecrosscall/",
+    "transpiler/javatests/com/google/j2cl/integration/java/packageprivatemethods/",
+    "transpiler/javatests/com/google/j2cl/integration/java/parallelhierarchies/",
+    "transpiler/javatests/com/google/j2cl/integration/java/polymorphicclassmethods/",
+    "transpiler/javatests/com/google/j2cl/integration/java/polymorphicinterfacemethods/",
+    "transpiler/javatests/com/google/j2cl/integration/java/privatecrosscall/",
+    "transpiler/javatests/com/google/j2cl/integration/java/protectedcrosscall/",
+    "transpiler/javatests/com/google/j2cl/integration/java/recordclass/",
+    "transpiler/javatests/com/google/j2cl/integration/java/returnimplicitcasts/",
+    "transpiler/javatests/com/google/j2cl/integration/java/simplecascadingconstructor/",
+    "transpiler/javatests/com/google/j2cl/integration/java/simpleliterals/",
+    "transpiler/javatests/com/google/j2cl/integration/java/staticblocklocalvar/",
+    "transpiler/javatests/com/google/j2cl/integration/java/staticcompiletimeconstant/",
+    "transpiler/javatests/com/google/j2cl/integration/java/staticfieldcompoundassignment/",
+    "transpiler/javatests/com/google/j2cl/integration/java/staticfieldinitializer/",
+    "transpiler/javatests/com/google/j2cl/integration/java/staticfields/",
+    "transpiler/javatests/com/google/j2cl/integration/java/staticinitorder/",
+    "transpiler/javatests/com/google/j2cl/integration/java/staticinitsuper/",
+    "transpiler/javatests/com/google/j2cl/integration/java/staticnestedclass/",
+    "transpiler/javatests/com/google/j2cl/integration/java/strictequality/",
+    "transpiler/javatests/com/google/j2cl/integration/java/stringconversion/",
+    "transpiler/javatests/com/google/j2cl/integration/java/stringdevirtualcalls/",
+    "transpiler/javatests/com/google/j2cl/integration/java/stringescapecodes/",
+    "transpiler/javatests/com/google/j2cl/integration/java/subclassgenericclass/",
+    "transpiler/javatests/com/google/j2cl/integration/java/supercallnondefault/",
+    "transpiler/javatests/com/google/j2cl/integration/java/superfieldaccess/",
+    "transpiler/javatests/com/google/j2cl/integration/java/supermethodcall/",
+    "transpiler/javatests/com/google/j2cl/integration/java/switchexpression/",
+    "transpiler/javatests/com/google/j2cl/integration/java/switchstatement/",
+    "transpiler/javatests/com/google/j2cl/integration/java/synchronizedblock/",
+    "transpiler/javatests/com/google/j2cl/integration/java/ternaryexpression/",
+    "transpiler/javatests/com/google/j2cl/integration/java/trywithresource/",
+    "transpiler/javatests/com/google/j2cl/integration/java/typewildcards/",
+    "transpiler/javatests/com/google/j2cl/integration/java/unaryexpressions/",
+    "transpiler/javatests/com/google/j2cl/integration/java/underflowoverflowconversion/",
+    "transpiler/javatests/com/google/j2cl/integration/java/unusedmultiexpressionreturn/",
+    "transpiler/javatests/com/google/j2cl/integration/java/varargs/",
+    "transpiler/javatests/com/google/j2cl/integration/java/variables/",
+    "transpiler/javatests/com/google/j2cl/integration/java/whilestatement/",
+    "transpiler/javatests/com/google/j2cl/integration/java/wideningfloatconversion/",
+    "transpiler/javatests/com/google/j2cl/integration/java/wideningprimitiveconversion/",
+]
+stubs = ["tests/corpus/stubs/j2cl"]
+runs = [
+    { name = "abstractinnerclass", main = "abstractinnerclass.Main" },
+    { name = "alllongoperations", main = "alllongoperations.Main" },
+    { name = "argumentimplicitcasts", main = "argumentimplicitcasts.Main" },
+    { name = "arithmeticexception", main = "arithmeticexception.Main" },
+    { name = "arraycastsinglesideeffect", main = "arraycastsinglesideeffect.Main" },
+    { name = "arrayinsertion", main = "arrayinsertion.Main" },
+    { name = "arrayliteral", main = "arrayliteral.Main" },
+    { name = "arrayobjectcalls", main = "arrayobjectcalls.Main" },
+    { name = "arrayofboxedtype", main = "arrayofboxedtype.Main" },
+    { name = "arrayreadwrite", main = "arrayreadwrite.Main" },
+    { name = "assertsimple", main = "assertsimple.Main", assertions = true },
+    { name = "backwardbridgemethod", main = "backwardbridgemethod.Main" },
+    { name = "binaryexpressions", main = "binaryexpressions.Main" },
+    { name = "blockscoping", main = "blockscoping.Main" },
+    { name = "breakstatement", main = "breakstatement.Main" },
+    { name = "bridgemethods", main = "bridgemethods.Main" },
+    { name = "captures", main = "captures.Main" },
+    { name = "cascadedstaticinit", main = "cascadedstaticinit.Main" },
+    { name = "castsenabled", main = "castsenabled.Main" },
+    { name = "casttoprimitives", main = "casttoprimitives.Main" },
+    { name = "circularcompiletimeconstant", main = "circularcompiletimeconstant.Main" },
+    { name = "cloneable", main = "cloneable.Main" },
+    { name = "complexcascadingconstructor", main = "complexcascadingconstructor.Main" },
+    { name = "continuestatement", main = "continuestatement.Main" },
+    { name = "cyclicclinits", main = "cyclicclinits.Main" },
+    { name = "defaultinitvalue", main = "defaultinitvalue.Main" },
+    { name = "depsdeep", main = "depsdeep.Main" },
+    { name = "depsshallow", main = "depsshallow.Main" },
+    { name = "devirtualizedsupermethodcall", main = "devirtualizedsupermethodcall.Main" },
+    { name = "dowhilestatement", main = "dowhilestatement.Main" },
+    { name = "emptyclass", main = "emptyclass.Main" },
+    { name = "emptyclasswithfields", main = "emptyclasswithfields.Main" },
+    { name = "emptyclasswithparent", main = "emptyclasswithparent.Main" },
+    { name = "enums", main = "enums.Main" },
+    { name = "enumspecialfunctions", main = "enumspecialfunctions.Main" },
+    { name = "exceptionnotcaught", main = "exceptionnotcaught.Main" },
+    { name = "exports", main = "exports.Main" },
+    { name = "externalunqualifiedstaticfield", main = "externalunqualifiedstaticfield.Main" },
+    { name = "fieldmethodclasscollision", main = "fieldmethodclasscollision.Main" },
+    { name = "fieldshadowing", main = "fieldshadowing.Main" },
+    { name = "finallyblock", main = "finallyblock.Main" },
+    { name = "flexibleconstructor", main = "flexibleconstructor.Main" },
+    { name = "foreachstatement", main = "foreachstatement.Main" },
+    { name = "forstatement", main = "forstatement.Main" },
+    { name = "gwtincompatible", main = "gwtincompatible.Main" },
+    { name = "hasnosideeffects", main = "hasnosideeffects.Main" },
+    { name = "ifstatement", main = "ifstatement.Main" },
+    { name = "implementsgenericinterface", main = "implementsgenericinterface.Main" },
+    { name = "implicitparenthesis", main = "implicitparenthesis.Main" },
+    { name = "importinnerclass", main = "importinnerclass.Main" },
+    { name = "importsfullyqualified", main = "importsfullyqualified.Main" },
+    { name = "inlineinstancefieldinit", main = "inlineinstancefieldinit.Main" },
+    { name = "innerclassinheritance", main = "innerclassinheritance.Main" },
+    { name = "innerclassinitorder", main = "innerclassinitorder.Main" },
+    { name = "instancecompiletimeconstant", main = "instancecompiletimeconstant.Main" },
+    { name = "instanceinitorder", main = "instanceinitorder.Main" },
+    { name = "instanceinnerclass", main = "instanceinnerclass.Main" },
+    { name = "instancequalifieronstaticfield", main = "instancequalifieronstaticfield.Main" },
+    { name = "interfaceabstractimpl", main = "interfaceabstractimpl.Main" },
+    { name = "interfacedevirtualize", main = "interfacedevirtualize.Main" },
+    { name = "intersectiontype", main = "intersectiontype.Main" },
+    { name = "iteratormethodresolution", main = "iteratormethodresolution.Main" },
+    { name = "j2ktjvminterop", main = "j2ktjvminterop.Main" },
+    { name = "labeledstatement", main = "labeledstatement.Main" },
+    { name = "lambdas", main = "lambdas.Main" },
+    { name = "logging", main = "logging.Main" },
+    { name = "loggingstripped", main = "loggingstripped.Main" },
+    { name = "longimplicitcasts", main = "longimplicitcasts.Main" },
+    { name = "longoperationsinglesideeffect", main = "longoperationsinglesideeffect.Main" },
+    { name = "methodreferences", main = "methodreferences.Main" },
+    { name = "multipleabstractparents", main = "multipleabstractparents.Main" },
+    { name = "multiplecatch", main = "multiplecatch.Main" },
+    { name = "multipleconstructors", main = "multipleconstructors.Main" },
+    { name = "multipleroottypes", main = "multipleroottypes.Main", sources = ["multipleroottypes/MainRootType.java"] },
+    { name = "narrowingprimitiveconversion", main = "narrowingprimitiveconversion.Main" },
+    { name = "nestedanonymousclass", main = "nestedanonymousclass.Main" },
+    { name = "nestedgenericclass", main = "nestedgenericclass.Main" },
+    { name = "nestedtrycatch", main = "nestedtrycatch.Main" },
+    { name = "newinnerclasswithsameouter", main = "newinnerclasswithsameouter.Main" },
+    { name = "npecatch", main = "npecatch.Main" },
+    { name = "nullability", main = "nullability.Main" },
+    { name = "numberchilddevirtualcalls", main = "numberchilddevirtualcalls.Main" },
+    { name = "numberdevirtualcalls", main = "numberdevirtualcalls.Main" },
+    { name = "numberobjectcalls", main = "numberobjectcalls.Main" },
+    { name = "objectchilddevirtualcalls", main = "objectchilddevirtualcalls.Main" },
+    { name = "objectdevirtualcalls", main = "objectdevirtualcalls.Main" },
+    { name = "optimizedenums", main = "optimizedenums.Main" },
+    { name = "overloadedmethods", main = "overloadedmethods.Main" },
+    { name = "overwrittentypevariables", main = "overwrittentypevariables.Main" },
+    { name = "packagecrosscall", main = "packagecrosscall.Main" },
+    { name = "packageprivatemethods", main = "packageprivatemethods.Main" },
+    { name = "parallelhierarchies", main = "parallelhierarchies.Main" },
+    { name = "polymorphicclassmethods", main = "polymorphicclassmethods.Main" },
+    { name = "polymorphicinterfacemethods", main = "polymorphicinterfacemethods.Main" },
+    { name = "privatecrosscall", main = "privatecrosscall.Main" },
+    { name = "protectedcrosscall", main = "protectedcrosscall.Main" },
+    { name = "recordclass", main = "recordclass.Main" },
+    { name = "returnimplicitcasts", main = "returnimplicitcasts.Main" },
+    { name = "simplecascadingconstructor", main = "simplecascadingconstructor.Main" },
+    { name = "simpleliterals", main = "simpleliterals.Main" },
+    { name = "staticblocklocalvar", main = "staticblocklocalvar.Main" },
+    { name = "staticcompiletimeconstant", main = "staticcompiletimeconstant.Main" },
+    { name = "staticfieldcompoundassignment", main = "staticfieldcompoundassignment.Main" },
+    { name = "staticfieldinitializer", main = "staticfieldinitializer.Main" },
+    { name = "staticfields", main = "staticfields.Main" },
+    { name = "staticinitorder", main = "staticinitorder.Main" },
+    { name = "staticinitsuper", main = "staticinitsuper.Main" },
+    { name = "staticnestedclass", main = "staticnestedclass.Main" },
+    { name = "strictequality", main = "strictequality.Main" },
+    { name = "stringconversion", main = "stringconversion.Main" },
+    { name = "stringdevirtualcalls", main = "stringdevirtualcalls.Main" },
+    { name = "stringescapecodes", main = "stringescapecodes.Main" },
+    { name = "subclassgenericclass", main = "subclassgenericclass.Main" },
+    { name = "supercallnondefault", main = "supercallnondefault.Main" },
+    { name = "superfieldaccess", main = "superfieldaccess.Main" },
+    { name = "supermethodcall", main = "supermethodcall.Main" },
+    { name = "switchexpression", main = "switchexpression.Main" },
+    { name = "switchstatement", main = "switchstatement.Main" },
+    { name = "synchronizedblock", main = "synchronizedblock.Main" },
+    { name = "ternaryexpression", main = "ternaryexpression.Main" },
+    { name = "trywithresource", main = "trywithresource.Main" },
+    { name = "typewildcards", main = "typewildcards.Main" },
+    { name = "unaryexpressions", main = "unaryexpressions.Main" },
+    { name = "underflowoverflowconversion", main = "underflowoverflowconversion.Main" },
+    { name = "unusedmultiexpressionreturn", main = "unusedmultiexpressionreturn.Main" },
+    { name = "varargs", main = "varargs.Main" },
+    { name = "variables", main = "variables.Main" },
+    { name = "whilestatement", main = "whilestatement.Main" },
+    { name = "wideningfloatconversion", main = "wideningfloatconversion.Main" },
+    { name = "wideningprimitiveconversion", main = "wideningprimitiveconversion.Main" },
+]
+
+[[source]]
+name = "commonmark-java"
+tier = "hard"
+kind = "program"
+repository = "https://github.com/commonmark/commonmark-java.git"
+commit = "e3ed39956f03598de90ff74d47ee1e052c39efb2"
+licence = "BSD-2-Clause"
+licence_files = ["LICENSE.txt"]
+fetch = ["/LICENSE.txt", "/commonmark/src/main/"]
+notes = "The core module. module-info.java is left out so the classes compile on the class path."
+
+[[source.unit]]
+name = "core"
+include = ["commonmark/src/main/java/"]
+exclude = ["commonmark/src/main/java/module-info.java"]
+resources = ["commonmark/src/main/resources/"]
+drivers = ["tests/corpus/drivers/commonmark-java"]
+runs = [{ name = "RenderMarkdown", main = "RenderMarkdown" }]
+
+[[source]]
+name = "minimal-json"
+tier = "hard"
+kind = "program"
+repository = "https://github.com/ralfstx/minimal-json.git"
+commit = "c091e6985620da04d5abcd902aafb6c9583c48ea"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/com.eclipsesource.json/src/main/java/"]
+notes = "The library module only, without the performance tests."
+
+[[source.unit]]
+name = "core"
+include = ["com.eclipsesource.json/src/main/java/"]
+drivers = ["tests/corpus/drivers/minimal-json"]
+runs = [{ name = "JsonRoundTrip", main = "JsonRoundTrip" }]
+
+[[source]]
+name = "exp4j"
+tier = "hard"
+kind = "program"
+repository = "https://github.com/fasseg/exp4j.git"
+commit = "4657309f9cd95ca8b6e5e1ef855167d4f9d21d83"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Expression.evaluateAsync uses ExecutorService. It is compiled as it stands and reported."
+
+[[source.unit]]
+name = "core"
+include = ["src/main/java/"]
+drivers = ["tests/corpus/drivers/exp4j"]
+runs = [{ name = "EvaluateExpressions", main = "EvaluateExpressions" }]
+
+[[source]]
+name = "snakeyaml-engine"
+tier = "hard"
+kind = "program"
+repository = "https://github.com/snakeyaml/snakeyaml-engine.git"
+commit = "a3c49d95687c58923785d62682244c469282a463"
+licence = "Apache-2.0"
+licence_files = ["LICENSE.txt"]
+fetch = ["/LICENSE.txt", "/src/main/java/"]
+notes = "The YAML 1.2 parser and emitter. module-info.java is left out so the classes compile on the class path."
+
+[[source.unit]]
+name = "core"
+include = ["src/main/java/"]
+exclude = ["src/main/java/module-info.java"]
+drivers = ["tests/corpus/drivers/snakeyaml-engine"]
+runs = [
+    # Four generated records keep the gc-stress run short; forty take about 48 s.
+    { name = "YamlRoundTrip", main = "YamlRoundTrip", modes = ["unopt", "jit", "gc-stress"], stress_args = ["4"] },
+]
+
+[[source]]
+name = "commons-cli"
+tier = "hard"
+kind = "program"
+repository = "https://github.com/apache/commons-cli.git"
+commit = "d74613321325f6081fa0206c4ab608ab65d80e2e"
+licence = "Apache-2.0"
+licence_files = ["LICENSE.txt", "NOTICE.txt"]
+fetch = ["/LICENSE.txt", "/NOTICE.txt", "/src/main/java/"]
+notes = "Tag rel/commons-cli-1.11.0. Main library sources only."
+
+[[source.unit]]
+name = "core"
+include = ["src/main/java/"]
+drivers = ["tests/corpus/drivers/commons-cli"]
+runs = [
+    { name = "ParseOptions", main = "ParseOptions" },
+    { name = "TypedOptions", main = "TypedOptions" },
+]
+
+[[source]]
+name = "jbock"
+tier = "hard"
+kind = "program"
+repository = "https://github.com/jbock-java/jbock.git"
+commit = "1ccf59c277d4384a2c622c63e10cb7fac7e99601"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/jbock/src/main/java/"]
+notes = "Tag 6.3. Runtime library only; module-info.java is left out so the classes compile on the class path. The driver's parser was generated with jbock-compiler 6.3.1 (there is no 6.3) inside a container and checked in beside the driver."
+
+[[source.unit]]
+name = "core"
+include = ["jbock/src/main/java/"]
+exclude = ["jbock/src/main/java/module-info.java"]
+drivers = ["tests/corpus/drivers/jbock"]
+runs = [{ name = "ParseCommand", main = "ParseCommand" }]
+
+[[source]]
+name = "gson"
+tier = "hard"
+kind = "program"
+repository = "https://github.com/google/gson.git"
+commit = "fcd416909db2bea96eb916bcfb2d0a83cb9b86c3"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/gson/src/main/java/"]
+notes = "Tag gson-parent-2.15.0. Only the gson module's main sources; module-info.java is left out so the classes compile on the class path. tests/corpus/stubs/gson provides the filled-in GsonBuildConfig template (2.15.0) and empty marker stubs for com.google.errorprone:error_prone_annotations:2.50.0, because corpus_run.py does not support jars on runnable units."
+
+[[source.unit]]
+name = "core"
+include = ["gson/src/main/java/"]
+exclude = ["gson/src/main/java/module-info.java"]
+stubs = ["tests/corpus/stubs/gson"]
+drivers = ["tests/corpus/drivers/gson"]
+runs = [
+    { name = "StreamJson", main = "StreamJson" },
+    { name = "TreeJson", main = "TreeJson" },
+    { name = "MapObject", main = "MapObject" },
+]
+
+[[source]]
+name = "teavm-classlib"
+tier = "candidate"
+kind = "library"
+repository = "https://github.com/konsoletyper/teavm.git"
+commit = "96bc6bd76fb9fb0d6fb3ec9f076385d59805fe38"
+licence = "Apache-2.0"
+licence_files = ["LICENSE", "NOTICE"]
+fetch = [
+    "/LICENSE",
+    "/NOTICE",
+    "/gradle/libs.versions.toml",
+    "/classlib/src/main/java/",
+    "/core/src/main/java/",
+    "/platform/src/main/java/",
+    "/interop/core/src/main/java/",
+    "/jso/core/src/main/java/",
+    "/jso/apis/src/main/java/",
+    "/jso/impl/src/main/java/",
+    "/metaprogramming/api/src/main/java/",
+    "/metaprogramming/impl/src/main/java/",
+    "/extension/apis/src/main/java/",
+    "/extension/spi/src/main/java/",
+    "/extension/spi-util/src/main/java/",
+]
+notes = """A class library fork candidate, not a corpus program. The whole classlib module is compiled \
+under TeaVM's own package names. Sibling modules are on the source path only, so their classes \
+are not checked, and references to them show how coupled each package is. Jar versions come from \
+gradle/libs.versions.toml at this commit."""
+
+[source.report]
+strip_package_prefix = "org/teavm/classlib/"
+
+[[source.unit]]
+name = "classlib"
+include = ["classlib/src/main/java/"]
+sourcepath = [
+    "core/src/main/java",
+    "platform/src/main/java",
+    "interop/core/src/main/java",
+    "jso/core/src/main/java",
+    "jso/apis/src/main/java",
+    "jso/impl/src/main/java",
+    "metaprogramming/api/src/main/java",
+    "metaprogramming/impl/src/main/java",
+    "extension/apis/src/main/java",
+    "extension/spi/src/main/java",
+    "extension/spi-util/src/main/java",
+]
+jars = ["hppc", "jackson-annotations", "joda-time", "rhino", "asm", "asm-tree", "asm-commons", "jzlib", "jetbrains-annotations"]
+
+# Jars from Maven Central, used only on the javac class path. Nothing in them is executed.
+
+[[jar]]
+name = "hppc"
+coordinates = "com.carrotsearch:hppc:0.10.0"
+sha256 = "edc83b336476a2b06f7c17d09b17e98bb07678daf968c9825cc14275bdf20a26"
+
+[[jar]]
+name = "jackson-annotations"
+coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.21"
+sha256 = "53ca085f4a150f703f49e1aabd935bd03b43e1ea3d55d135438292af22cef56b"
+
+[[jar]]
+name = "joda-time"
+coordinates = "joda-time:joda-time:2.12.2"
+sha256 = "8d4d807adc8e92a83913d9ccd61e634b4907c78d88f3016d06b3b3d2b4795a02"
+
+[[jar]]
+name = "rhino"
+coordinates = "org.mozilla:rhino:1.9.1"
+sha256 = "12dbb224cea124a5d32968722e8eb161c967bf15f3c9a795d1b05592b1147975"
+
+[[jar]]
+name = "asm"
+coordinates = "org.ow2.asm:asm:9.10.1"
+sha256 = "ed825d10ab1399c8c0cb669e688cf0c8c82629b4c8399b58352b68e92ca10fcb"
+
+[[jar]]
+name = "asm-tree"
+coordinates = "org.ow2.asm:asm-tree:9.10.1"
+sha256 = "3dfb0d5b6a106cd40b5b250e39935fbf2f927f4477546a5369a3ac609cf0506b"
+
+[[jar]]
+name = "asm-commons"
+coordinates = "org.ow2.asm:asm-commons:9.10.1"
+sha256 = "6d0abefb7cbf972ea16edb37ec14835372505063a45f976ab7ea889ed9497895"
+
+[[jar]]
+name = "jzlib"
+coordinates = "com.jcraft:jzlib:1.1.3"
+sha256 = "89b1360f407381bf61fde411019d8cbd009ebb10cff715f3669017a031027560"
+
+[[jar]]
+name = "jetbrains-annotations"
+coordinates = "org.jetbrains:annotations:26.0.2"
+sha256 = "2037be378980d3ba9333e97955f3b2cde392aa124d04ca73ce2eee6657199297"
+
+# Application candidates for issue #397. Check-only; no third-party code runs.
+
+[[source]]
+name = "projog"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/s-webber/projog.git"
+commit = "21871d7d165a3dbf61c381c2dfc7031de5c341a4"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/org/projog/tools/ProjogConsole.java"
+
+[[source.unit]]
+name = "app"
+main = "org.projog.tools.ProjogConsole"
+include = ["src/main/java/"]
+jars = ["app-org-projog-projog-clp-0-3-0"]
+
+[[source]]
+name = "Jatalog"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/wernsey/Jatalog.git"
+commit = "9678b0640b88ffc26abf99b22ed671d83d96d726"
+licence = "Apache-2.0"
+licence_files = ["LICENSE.txt"]
+fetch = ["/LICENSE.txt", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/za/co/wstoop/jatalog/Shell.java"
+
+[[source.unit]]
+name = "app"
+main = "za.co.wstoop.jatalog.Shell"
+include = ["src/main/java/"]
+
+[[source]]
+name = "luaj"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/luaj/luaj.git"
+commit = "daf3da94e3cdba0ac6a289148d7e38bd53d3fe64"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/core/", "/src/jse/"]
+notes = "Check-only candidate; main class source: src/jse/lua.java"
+
+[[source.unit]]
+name = "app"
+main = "lua"
+include = ["src/core/", "src/jse/"]
+jars = ["app-org-apache-bcel-bcel-5-2"]
+javac_args = ["-source", "8", "-target", "8"]
+
+[[source]]
+name = "abcl"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/armedbear/abcl.git"
+commit = "f62e256463467d4e4ccb3b70ffb3f5bc7b7c5ad9"
+licence = "GPL-2.0"
+licence_files = ["COPYING"]
+fetch = ["/COPYING", "/src/"]
+notes = "Check-only candidate; main class source: src/org/armedbear/lisp/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "org.armedbear.lisp.Main"
+include = ["src/"]
+
+[[source]]
+name = "opennars"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/opennars/opennars.git"
+commit = "4d1bdb0f599ccf6ed44edfc398f02f930713d30f"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/org/opennars/main/Shell.java"
+
+[[source.unit]]
+name = "app"
+main = "org.opennars.main.Shell"
+include = ["src/main/java/"]
+jars = ["app-org-apache-commons-commons-lang3-3-7", "app-com-google-guava-guava-25-1-jre"]
+
+[[source]]
+name = "bau-lang"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/thomasmueller/bau-lang.git"
+commit = "9c06a549c22c02f9c1eadb393216f0353681e0dd"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/org/bau/tools/Transpile.java"
+
+[[source.unit]]
+name = "app"
+main = "org.bau.tools.Transpile"
+include = ["src/main/java/"]
+
+[[source]]
+name = "sric"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/sric-language/sric.git"
+commit = "72bb1e6da80c36a88d2fc12f81364d0197be2336"
+licence = "AFL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/compiler/src/main/java/"]
+notes = "Check-only candidate; main class source: compiler/src/main/java/sric/compiler/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "sric.compiler.Main"
+include = ["compiler/src/main/java/"]
+jars = ["app-com-google-code-gson-gson-2-8-6"]
+
+[[source]]
+name = "tiny-basic-compiler"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/grahamedgecombe/tiny-basic-compiler.git"
+commit = "6ae28413d930bb410af5036ec8cff38b0b56a717"
+licence = "ISC"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/grahamedgecombe/tinybasic/TinyBasicCompiler.java"
+
+[[source.unit]]
+name = "app"
+main = "com.grahamedgecombe.tinybasic.TinyBasicCompiler"
+include = ["src/main/java/"]
+
+[[source]]
+name = "grammatica"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/cederberg/grammatica.git"
+commit = "2d1bbe912907b0275246adc98ae0def497fbe826"
+licence = "BSD-3-Clause"
+licence_files = ["LICENSE.md"]
+fetch = ["/LICENSE.md", "/src/java/", "/src/grammar/"]
+notes = "Check-only candidate; main class source: src/java/net/percederberg/grammatica/Grammatica.java"
+
+[[source.unit]]
+name = "app"
+main = "net.percederberg.grammatica.Grammatica"
+include = ["src/java/"]
+
+[[source]]
+name = "symon"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/sethm/symon.git"
+commit = "76d1dce859e26a2f6e6f76adc41306c3378a0b62"
+licence = "MIT"
+licence_files = ["COPYING"]
+fetch = ["/COPYING", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/loomcom/symon/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "com.loomcom.symon.Main"
+include = ["src/main/java/"]
+jars = ["app-ch-qos-logback-logback-classic-1-5-16", "app-commons-cli-commons-cli-1-5-0", "app-org-slf4j-slf4j-api-2-0-17", "app-ch-qos-logback-logback-core-1-5-16"]
+
+[[source]]
+name = "jPC"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/h0MER247/jPC.git"
+commit = "0f7b0691e273f5156646b54795b5137187c9f2dc"
+licence = "GPL-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/"]
+notes = "Check-only candidate; main class source: src/Main/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "Main.Main"
+include = ["src/"]
+jars = ["app-javax-xml-bind-jaxb-api-2-3-1"]
+
+[[source]]
+name = "computational-economy"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/uwol/computational-economy.git"
+commit = "d84278346f936b92e2876b12299004dc094d0547"
+licence = "GPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/io/github/uwol/compecon/simulation/minimal/impl/EvaluationSimulationImpl.java"
+
+[[source.unit]]
+name = "app"
+main = "io.github.uwol.compecon.simulation.minimal.impl.EvaluationSimulationImpl"
+include = ["src/main/java/"]
+jars = ["app-com-google-guava-guava-32-1-2-jre", "app-org-jfree-jfreechart-1-0-14", "app-org-jfree-jcommon-1-0-17"]
+left_out = [
+    { classes = ["sun/misc/Unsafe"], reason = "JDK module jdk.unsupported (declined in tests/status/features.toml), not a third-party jar" },
+]
+
+[[source]]
+name = "freej2me"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/hex007/freej2me.git"
+commit = "eb4ac87e9a0b212ba701691eb67ee4892b2b1173"
+licence = "GPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/"]
+notes = "Check-only candidate; main class source: src/org/recompile/freej2me/FreeJ2ME.java"
+
+[[source.unit]]
+name = "app"
+main = "org.recompile.freej2me.FreeJ2ME"
+include = ["src/"]
+
+[[source]]
+name = "Digital"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/hneemann/Digital.git"
+commit = "d4f2825320af7c72bb6aa87a0949c2dad9875702"
+licence = "GPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/CLI.java"
+
+[[source.unit]]
+name = "app"
+main = "CLI"
+include = ["src/main/java/"]
+jars = ["app-com-thoughtworks-xstream-xstream-1-4-20", "app-org-json-json-20220924", "app-org-slf4j-slf4j-api-1-7-24", "app-org-slf4j-slf4j-simple-1-7-24"]
+
+[[source]]
+name = "calvin-chess-engine"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/kelseyde/calvin-chess-engine.git"
+commit = "3111f9518c7057fc3b257e5df2468d3af09d79d6"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/kelseyde/calvin/Application.java"
+
+[[source.unit]]
+name = "app"
+main = "com.kelseyde.calvin.Application"
+include = ["src/main/java/"]
+javac_args = ["--add-modules", "jdk.incubator.vector"]
+
+[[source]]
+name = "chess22k"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/sandermvdb/chess22k.git"
+commit = "189434c09dc917bf27026cbfb01c5ca88eb55319"
+licence = "GPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/nl/s22k/chess/engine/MainEngine.java"
+
+[[source.unit]]
+name = "app"
+main = "nl.s22k.chess.engine.MainEngine"
+include = ["src/main/java/"]
+
+[[source]]
+name = "BlackWidow-Chess"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/amir650/BlackWidow-Chess.git"
+commit = "af7b720f045ebffb444046c33e3578ef68b9c882"
+licence = "LGPL-2.1"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/"]
+notes = "Check-only candidate; main class source: src/BlackWidow.java"
+
+[[source.unit]]
+name = "app"
+main = "BlackWidow"
+include = ["src/"]
+
+[[source]]
+name = "solution-finder"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/knewjade/solution-finder.git"
+commit = "0e7c935a5399159a3d9c42fb8721e3c6842ae17d"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "Main"
+include = ["src/main/java/"]
+jars = ["app-commons-cli-commons-cli-1-5-0"]
+
+[[source]]
+name = "B2P-Penicilin-Tablut-AI"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/AlessandroPomponio/B2P-Penicilin-Tablut-AI.git"
+commit = "c8a5664c86a51154afd5c193c567d98441a2146d"
+licence = "BSD-3-Clause"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/", "/AGalassi/"]
+notes = "Check-only candidate; main class source: src/b2p/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "b2p.Main"
+include = ["src/", "AGalassi/"]
+jars = ["app-com-google-code-gson-gson-2-2-2"]
+exclude = ["src/b2p/state/bitboard/bitset/test/BitSetMoveTest.java", "src/b2p/state/bitboard/bitset/test/BitSetStateTest.java"]
+
+[[source]]
+name = "mini-jvm"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/guxingke/mini-jvm.git"
+commit = "cf4b7b992360466c6f3a551f13f7265b955d202d"
+licence = "LGPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/jvm-core/src/main/java/", "/jvm-tools/src/main/java/"]
+notes = "Check-only candidate; main class source: jvm-core/src/main/java/com/gxk/jvm/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "com.gxk.jvm.Main"
+include = ["jvm-core/src/main/java/", "jvm-tools/src/main/java/"]
+jars = ["app-org-slf4j-slf4j-simple-1-7-12"]
+
+[[source]]
+name = "kanzi"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/flanglet/kanzi.git"
+commit = "db16278a3ee9ed1da4c5ab0c58aa7803becad92c"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/java/src/main/java/"]
+notes = "Check-only candidate; main class source: java/src/main/java/io/github/flanglet/kanzi/app/Kanzi.java"
+
+[[source.unit]]
+name = "app"
+main = "io.github.flanglet.kanzi.app.Kanzi"
+include = ["java/src/main/java/"]
+
+[[source]]
+name = "Whitebox-crypto-AES-java"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/ph4r05/Whitebox-crypto-AES-java.git"
+commit = "8cf7e2b5af989eda1997d07d0074c93c7ceb9b4c"
+licence = "BSD-3-Clause"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/cz/muni/fi/xklinec/whiteboxAES/App.java"
+
+[[source.unit]]
+name = "app"
+main = "cz.muni.fi.xklinec.whiteboxAES.App"
+include = ["src/main/java/"]
+jars = ["app-org-bouncycastle-bcprov-jdk15on-1-49"]
+
+[[source]]
+name = "proguard"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/Guardsquare/proguard.git"
+commit = "4c7bf4cbeddc022aeb181f3880432dc15e254fa4"
+licence = "GPL-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/base/src/main/java/"]
+notes = "Check-only candidate; main class source: base/src/main/java/proguard/ProGuard.java"
+
+[[source.unit]]
+name = "app"
+main = "proguard.ProGuard"
+include = ["base/src/main/java/"]
+jars = ["app-org-apache-logging-log4j-log4j-api-2-26-1", "app-org-apache-logging-log4j-log4j-core-2-26-1", "app-com-guardsquare-proguard-core-9-4-1", "app-com-google-code-gson-gson-2-11-0", "jetbrains-annotations", "app-org-json-json-20231013", "app-org-jetbrains-kotlin-kotlin-stdlib-2-4-0", "app-org-jetbrains-kotlin-kotlin-metadata-jvm-2-4-0"]
+left_out = [
+    { classes = ["org/osgi/framework/"], reason = "provided scope dependency org.osgi:org.osgi.core:6.0.0 of org.apache.logging.log4j:log4j-api:2.26.1" },
+]
+
+[[source]]
+name = "tiny-remapper"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/FabricMC/tiny-remapper.git"
+commit = "4c71cd62a92ffe600049ba6814a2178a2ed728de"
+licence = "LGPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/net/fabricmc/tinyremapper/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "net.fabricmc.tinyremapper.Main"
+include = ["src/main/java/"]
+jars = ["app-org-ow2-asm-asm-9-9-1", "app-org-ow2-asm-asm-commons-9-9-1", "app-org-ow2-asm-asm-tree-9-9-1", "app-org-ow2-asm-asm-util-9-9-1", "app-net-fabricmc-mapping-io-0-7-1"]
+
+[[source]]
+name = "ck"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/mauricioaniche/ck.git"
+commit = "8a1ef916d597d33ad619d748b616bb7dbc3f0c36"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/github/mauricioaniche/ck/Runner.java"
+
+[[source.unit]]
+name = "app"
+main = "com.github.mauricioaniche.ck.Runner"
+include = ["src/main/java/"]
+jars = ["app-org-reflections-reflections-0-9-12", "app-org-eclipse-jdt-org-eclipse-jdt-core-3-44-0", "app-com-google-guava-guava-30-1-1-jre", "app-org-slf4j-slf4j-log4j12-1-7-30", "app-commons-io-commons-io-2-10-0", "app-org-apache-commons-commons-lang3-3-12-0", "app-org-apache-commons-commons-csv-1-8", "app-org-eclipse-platform-org-eclipse-core-runtime-3-33-100", "app-log4j-log4j-1-2-17", "app-org-osgi-org-osgi-core-6-0-0", "app-org-eclipse-platform-org-eclipse-equinox-common-3-20-100"]
+left_out = [
+    { classes = ["org/eclipse/core/resources/"], reason = "org.eclipse.platform:org.eclipse.core.resources:3.23.100 licence (EPL-2.0) is not on scripts/third_party.py's list" },
+    { classes = ["org/eclipse/jdt/internal/compiler/"], reason = "org.eclipse.jdt:ecj:3.44.0 licence (EPL-2.0) is not on scripts/third_party.py's list" },
+]
+
+[[source]]
+name = "yGuard"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/yWorks/yGuard.git"
+commit = "f4720c9b4d60ff8f2c0531c5d0c11973de7d6196"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/yworks/yguard/ObfuscatorTask.java"
+
+[[source.unit]]
+name = "app"
+main = "com.yworks.yguard.ObfuscatorTask"
+include = ["src/main/java/"]
+jars = ["app-org-ow2-asm-asm-9-9-1", "app-org-apache-ant-ant-1-10-14"]
+
+[[source]]
+name = "pitest"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/hcoles/pitest.git"
+commit = "5c58f5bf5a0d1d1c65261d2eeb1e477fd14d01a9"
+licence = "Apache-2.0"
+licence_files = ["LICENSE.txt"]
+fetch = ["/LICENSE.txt", "/pitest/src/main/java/", "/pitest-entry/src/main/java/", "/pitest-command-line/src/main/java/"]
+notes = "Check-only candidate; main class source: pitest-command-line/src/main/java/org/pitest/mutationtest/commandline/MutationCoverageReport.java"
+
+[[source.unit]]
+name = "app"
+main = "org.pitest.mutationtest.commandline.MutationCoverageReport"
+include = ["pitest/src/main/java/", "pitest-entry/src/main/java/", "pitest-command-line/src/main/java/"]
+jars = ["app-org-ow2-asm-asm-9-11-1", "app-org-ow2-asm-asm-commons-9-11-1", "app-org-ow2-asm-asm-tree-9-11-1", "app-org-ow2-asm-asm-util-9-11-1", "app-net-sf-jopt-simple-jopt-simple-5-0-4", "app-junit-junit-4-13-2", "app-org-hamcrest-hamcrest-core-1-3", "app-org-apache-commons-commons-text-1-11-0"]
+
+[[source]]
+name = "epubcheck"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/w3c/epubcheck.git"
+commit = "6000e8e2e9d2625af371bad953993772f0dd8860"
+licence = "BSD-3-Clause"
+licence_files = ["LICENSE.md"]
+fetch = ["/LICENSE.md", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/adobe/epubcheck/tool/Checker.java"
+
+[[source.unit]]
+name = "app"
+main = "com.adobe.epubcheck.tool.Checker"
+include = ["src/main/java/"]
+jars = ["app-com-ibm-icu-icu4j-77-1", "app-net-sf-saxon-saxon-he-11-4", "app-nu-validator-galimatias-0-1-3", "app-org-apache-commons-commons-compress-1-28-0", "app-org-relaxng-jing-20181222", "app-org-w3c-css-sac-1-3", "app-com-google-guava-guava-33-7-1-jre", "app-com-twelvemonkeys-imageio-imageio-jpeg-3-9-4", "app-com-fasterxml-jackson-core-jackson-core-2-18-11", "app-com-fasterxml-jackson-core-jackson-databind-2-18-11", "app-xerces-xercesimpl-2-12-2", "app-com-jayway-jsonpath-json-path-assert-2-8-0", "app-org-slf4j-slf4j-nop-1-7-36", "app-com-fasterxml-jackson-core-jackson-annotations-2-18-11"]
+left_out = [
+    { classes = ["sun/misc/Unsafe"], reason = "JDK module jdk.unsupported (declined in tests/status/features.toml), not a third-party jar" },
+]
+
+[[source]]
+name = "DaisyDiff"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/DaisyDiff/DaisyDiff.git"
+commit = "a7228a3f4eb2020262382bcbbcfb2ebb12ef9b08"
+licence = "Apache-2.0"
+licence_files = ["LICENSE.txt"]
+fetch = ["/LICENSE.txt", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/org/outerj/daisy/diff/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "org.outerj.daisy.diff.Main"
+include = ["src/main/java/"]
+jars = ["app-net-sourceforge-nekohtml-nekohtml-1-9-22", "app-org-eclipse-platform-org-eclipse-core-runtime-3-33-100", "app-xerces-xercesimpl-2-12-2", "app-org-eclipse-platform-org-eclipse-equinox-common-3-20-100"]
+
+[[source]]
+name = "snowy-json"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/ssilverman/snowy-json.git"
+commit = "b4a2dcc4274322a09f8409176d675918b4e9321a"
+licence = "AGPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/qindesign/json/schema/Coverage.java"
+
+[[source.unit]]
+name = "app"
+main = "com.qindesign.json.schema.Coverage"
+include = ["src/main/java/"]
+jars = ["app-io-github-classgraph-classgraph-4-8-102", "app-com-ibm-icu-icu4j-68-2", "app-com-google-code-gson-gson-2-8-6"]
+exclude = ["src/main/java/module-info.java"]
+
+[[source]]
+name = "edireader"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/BerryWorksSoftware/edireader.git"
+commit = "484bab324ee44ff06f60371667670e6aeca02e31"
+licence = "GPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/berryworks/edireader/formatter/Formatter.java"
+
+[[source.unit]]
+name = "app"
+main = "com.berryworks.edireader.formatter.Formatter"
+include = ["src/main/java/"]
+jars = ["app-org-slf4j-slf4j-api-2-0-17"]
+
+[[source]]
+name = "metadata-extractor"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/drewnoakes/metadata-extractor.git"
+commit = "dae0203dfae811edefa9c961b45aa9766d9117d2"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/Source/"]
+notes = "Check-only candidate; main class source: Source/com/drew/imaging/ImageMetadataReader.java"
+
+[[source.unit]]
+name = "app"
+main = "com.drew.imaging.ImageMetadataReader"
+include = ["Source/"]
+jars = ["app-com-adobe-xmp-xmpcore-6-1-11"]
+
+[[source]]
+name = "zxing"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/zxing/zxing.git"
+commit = "d3aa750c63418a6048030950834daa269cc47a91"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/core/src/main/java/", "/javase/src/main/java/"]
+notes = "Check-only candidate; main class source: javase/src/main/java/com/google/zxing/client/j2se/CommandLineRunner.java"
+
+[[source.unit]]
+name = "app"
+main = "com.google.zxing.client.j2se.CommandLineRunner"
+include = ["core/src/main/java/", "javase/src/main/java/"]
+jars = ["app-org-jcommander-jcommander-1-85", "app-com-github-jai-imageio-jai-imageio-core-1-4-0"]
+
+[[source]]
+name = "configgen"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/stallboy/configgen.git"
+commit = "2329983d02477e8091981b2376af1593eb41ea0b"
+licence = "MIT"
+licence_files = ["license.txt"]
+fetch = ["/license.txt", "/src/"]
+notes = "Check-only candidate; main class source: src/configgen/gen/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "configgen.gen.Main"
+include = ["src/"]
+jars = ["app-org-apache-poi-poi-5-1-0", "app-org-apache-poi-poi-ooxml-5-1-0", "app-org-apache-poi-poi-ooxml-lite-5-1-0", "app-org-apache-xmlbeans-xmlbeans-5-0-2", "app-commons-codec-commons-codec-1-15", "app-commons-io-commons-io-2-11-0", "app-org-apache-commons-commons-compress-1-21", "app-org-apache-commons-commons-collections4-4-4", "app-org-apache-commons-commons-math3-3-6-1", "app-com-zaxxer-sparsebitset-1-2", "app-org-apache-logging-log4j-log4j-api-2-14-1"]
+exclude = ["src/configgen/util/CSVParserTest.java", "src/configgen/util/ListParserTest.java", "src/configgen/util/FileNameExtractTest.java", "src/configgen/util/NestListParserTest.java", "src/configgen/util/ExcelWriterTest.java"]
+left_out = [
+    { classes = ["net/sf/saxon/"], reason = "provided scope dependency net.sf.saxon:Saxon-HE:10.6 of org.apache.xmlbeans:xmlbeans:5.0.2 (absent from configgen lib/); licence (MPL-2.0) is also not on scripts/third_party.py's list" },
+]
+
+[[source]]
+name = "MDTool"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/cevin15/MDTool.git"
+commit = "ea174456792ffb0ac43478e84a51d71614080db3"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/youbenzi/mdtool/export/HTMLDecorator.java"
+
+[[source.unit]]
+name = "app"
+main = "com.youbenzi.mdtool.export.HTMLDecorator"
+include = ["src/main/java/"]
+
+[[source]]
+name = "scriptella-etl"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/scriptella/scriptella-etl.git"
+commit = "216e124d90be6bb6bf527b913c968cf90bd8d8a5"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/core/src/java/", "/drivers/src/java/", "/tools/src/java/"]
+notes = "Check-only candidate; main class source: tools/src/java/scriptella/tools/launcher/EtlLauncher.java"
+
+[[source.unit]]
+name = "app"
+main = "scriptella.tools.launcher.EtlLauncher"
+include = ["core/src/java/", "drivers/src/java/", "tools/src/java/"]
+jars = ["app-com-fasterxml-jackson-core-jackson-core-2-22-4", "app-org-apache-commons-commons-jexl-2-0-1", "app-org-apache-ant-ant-1-10-17", "app-com-sun-mail-javax-mail-1-6-2", "app-javax-activation-activation-1-1-1", "app-org-codehaus-janino-janino-3-1-12", "app-org-codehaus-janino-commons-compiler-3-1-12", "app-org-springframework-spring-context-7-0-9", "app-org-springframework-spring-jdbc-7-0-9", "app-org-apache-velocity-velocity-engine-core-2-4-1", "app-org-apache-commons-commons-lang3-3-20-0", "app-org-slf4j-slf4j-api-1-7-36", "app-commons-logging-commons-logging-1-3-5", "app-io-micrometer-micrometer-observation-1-16-7", "app-io-micrometer-micrometer-commons-1-16-7", "app-org-jspecify-jspecify-1-0-0", "app-com-h2database-h2-2-4-240", "rhino", "app-org-mozilla-rhino-engine-1-9-1", "app-org-springframework-spring-beans-7-0-9", "app-org-springframework-spring-core-7-0-9"]
+left_out = [
+    { classes = ["kotlin/enums/EnumEntriesKt"], reason = "optional Kotlin DSL reference in org.springframework:spring-context:7.0.9; kotlin-stdlib is not declared in its published POM or Gradle metadata" },
+]
+
+[[source]]
+name = "fim"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/evrignaud/fim.git"
+commit = "c1d60cb2cabcf6966fd96ea10e0feb466c575040"
+licence = "GPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/org/fim/Fim.java"
+
+[[source.unit]]
+name = "app"
+main = "org.fim.Fim"
+include = ["src/main/java/"]
+jars = ["app-com-fasterxml-jackson-core-jackson-databind-2-22-2", "app-com-google-code-gson-gson-2-14-0", "app-com-google-guava-guava-33-7-1-jre", "app-commons-cli-commons-cli-1-11-0", "app-commons-io-commons-io-2-22-0", "app-org-apache-commons-commons-csv-1-14-1", "app-org-apache-commons-commons-lang3-3-20-0", "app-org-atteo-evo-inflector-2-0", "app-org-slf4j-slf4j-api-2-0-18", "app-com-fasterxml-jackson-core-jackson-core-2-22-2", "jackson-annotations", "app-commons-codec-commons-codec-1-16-0"]
+left_out = [
+    { classes = ["sun/misc/Unsafe"], reason = "JDK module jdk.unsupported (declined in tests/status/features.toml), not a third-party jar" },
+]
+
+[[source]]
+name = "Mallet"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/mimno/Mallet.git"
+commit = "2de54cbab526ee2a89f2a6e9bc03d822ccbafa66"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/cc/mallet/classify/tui/Csv2Vectors.java"
+
+[[source.unit]]
+name = "app"
+main = "cc.mallet.classify.tui.Csv2Vectors"
+include = ["src/main/java/"]
+jars = ["app-com-carrotsearch-hppc-0-8-1", "app-com-google-errorprone-error-prone-annotations-2-24-1"]
+
+[[source]]
+name = "petsciiator"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/EgonOlsen71/petsciiator.git"
+commit = "2202d258bbc673942fe4a01d2bd00c24aa239b1a"
+licence = "Unlicense"
+licence_files = ["LICENSE.txt"]
+fetch = ["/LICENSE.txt", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/sixtyfour/petscii/Petsciiator.java"
+
+[[source.unit]]
+name = "app"
+main = "com.sixtyfour.petscii.Petsciiator"
+include = ["src/main/java/"]
+jars = ["app-com-twelvemonkeys-imageio-imageio-metadata-3-11-0", "app-com-twelvemonkeys-imageio-imageio-core-3-11-0", "app-com-twelvemonkeys-imageio-imageio-webp-3-11-0", "app-com-twelvemonkeys-common-common-image-3-11-0", "app-com-twelvemonkeys-common-common-io-3-11-0", "app-com-twelvemonkeys-common-common-lang-3-11-0"]
+
+[[source]]
+name = "minced"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/ctSkennerton/minced.git"
+commit = "10f0a26eaedad0f5969e79def0721b20db2626cd"
+licence = "GPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/CRISPR.java", "/CRISPRFinder.java", "/CRISPRUtil.java", "/DNASequence.java", "/FASTAReader.java", "/IntervalSearchTree.java", "/SearchUtil.java", "/minced.java"]
+notes = "Check-only candidate; main class source: minced.java"
+
+[[source.unit]]
+name = "app"
+main = "minced"
+include = ["CRISPR.java", "CRISPRFinder.java", "CRISPRUtil.java", "DNASequence.java", "FASTAReader.java", "IntervalSearchTree.java", "SearchUtil.java", "minced.java"]
+
+[[source]]
+name = "LSM-Tree"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/tomfran/LSM-Tree.git"
+commit = "4ab0480ca64ab7a6f44c7ea8bc60d49d8aeb1514"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/tomfran/lsm/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "com.tomfran.lsm.Main"
+include = ["src/main/java/"]
+jars = ["app-it-unimi-dsi-fastutil-8-5-12", "app-it-unimi-dsi-dsiutils-2-7-3", "app-commons-codec-commons-codec-1-16-0", "app-org-apache-commons-commons-math3-3-6-1"]
+
+[[source]]
+name = "cpsolver"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/UniTime/cpsolver.git"
+commit = "956649b757f49b95a63bb2923fb670c1454bd445"
+licence = "LGPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/"]
+notes = "Check-only candidate; main class source: src/org/cpsolver/coursett/Test.java"
+
+[[source.unit]]
+name = "app"
+main = "org.cpsolver.coursett.Test"
+include = ["src/"]
+jars = ["app-org-apache-logging-log4j-log4j-core-2-25-4", "app-org-dom4j-dom4j-2-1-5", "app-org-apache-logging-log4j-log4j-api-2-25-4"]
+left_out = [
+    { classes = ["org/osgi/framework/"], reason = "provided scope dependency org.osgi:org.osgi.core:6.0.0 of org.apache.logging.log4j:log4j-api:2.25.4" },
+]
+
+[[source]]
+name = "apgdiff"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/fordfrog/apgdiff.git"
+commit = "71920d4ed32c49f42e5891e5409c9f4a0cb3ddfe"
+licence = "MIT"
+licence_files = ["license.txt"]
+fetch = ["/license.txt", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/cz/startnet/utils/pgdiff/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "cz.startnet.utils.pgdiff.Main"
+include = ["src/main/java/"]
+
+[[source]]
+name = "jacksum"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/jonelo/jacksum.git"
+commit = "ba57d05caba3bb9bf4cb40dafed9fae80b86ee12"
+licence = "GPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/net/jacksum/cli/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "net.jacksum.cli.Main"
+include = ["src/main/java/"]
+
+[[source]]
+name = "griffin"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/pawandubey/griffin.git"
+commit = "2c15a3aabeeb490d97299ef8d73ca8406730330e"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/pawandubey/griffin/Griffin.java"
+
+[[source.unit]]
+name = "app"
+main = "com.pawandubey.griffin.Griffin"
+include = ["src/main/java/"]
+jars = ["app-org-kohsuke-args4j-args4j-maven-plugin-2-32", "app-com-github-rjeschke-txtmark-0-13", "app-com-moandjiezana-toml-toml4j-0-4-0", "app-io-undertow-undertow-core-2-2-14-final", "app-com-github-jknack-handlebars-4-1-2", "app-org-zeroturnaround-zt-zip-1-13", "app-org-slf4j-slf4j-simple-1-7-12", "app-org-mapdb-mapdb-1-0-7", "app-args4j-args4j-2-32", "app-com-google-code-gson-gson-2-3-1", "app-org-jboss-logging-jboss-logging-3-4-1-final"]
+
+[[source]]
+name = "zipalign-java"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/iyxan23/zipalign-java.git"
+commit = "a04c408fb5248ff6144cdb896dcef342ed9d6933"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/iyxan23/zipalignjava/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "com.iyxan23.zipalignjava.Main"
+include = ["src/main/java/"]
+
+[[source]]
+name = "pure-java-raytracer"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/carl-vbn/pure-java-raytracer.git"
+commit = "23300fca6e9cb6eb0a830c0cd875bdae56734eb7"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/"]
+notes = "Check-only candidate; main class source: src/carlvbn/raytracing/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "carlvbn.raytracing.Main"
+include = ["src/"]
+
+[[source]]
+name = "jpass"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/gaborbata/jpass.git"
+commit = "62b5fd270cfa53588fa01e5b841002ac073186ca"
+licence = "BSD-3-Clause"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/jpass/JPass.java"
+
+[[source.unit]]
+name = "app"
+main = "jpass.JPass"
+include = ["src/main/java/"]
+jars = ["app-com-fasterxml-jackson-dataformat-jackson-dataformat-xml-2-16-2", "app-com-formdev-flatlaf-3-4-1", "app-com-formdev-svgsalamander-1-1-4", "app-com-fasterxml-jackson-core-jackson-core-2-16-2", "app-com-fasterxml-jackson-core-jackson-databind-2-16-2"]
+
+[[source]]
+name = "portecle"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/scop/portecle.git"
+commit = "67456dc1729f28be03ab2079a329c585ad1d96df"
+licence = "GPL-2.0"
+licence_files = ["LICENSE.txt"]
+fetch = ["/LICENSE.txt", "/src/"]
+notes = "Check-only candidate; main class source: src/main/net/sf/portecle/FPortecle.java"
+
+[[source.unit]]
+name = "app"
+main = "net.sf.portecle.FPortecle"
+include = ["src/"]
+jars = ["app-org-bouncycastle-bcprov-jdk15on-1-62", "app-org-bouncycastle-bcpkix-jdk15on-1-62"]
+
+[[jar]]
+name = "app-ch-qos-logback-logback-classic-1-5-16"
+coordinates = "ch.qos.logback:logback-classic:1.5.16"
+sha256 = "f985a33a68d900badec5b0c3c613ab9db66415d2cf378987357ded9da5370e32"
+
+[[jar]]
+name = "app-com-adobe-xmp-xmpcore-6-1-11"
+coordinates = "com.adobe.xmp:xmpcore:6.1.11"
+sha256 = "8f7033c579b99fa0d9d6ddcb9448875b5e4b577c350002278ce46997d678b737"
+
+[[jar]]
+name = "app-com-carrotsearch-hppc-0-8-1"
+coordinates = "com.carrotsearch:hppc:0.8.1"
+sha256 = "f540703478636d88f699f4666242e6fc9175a996c08ddceaf02106517b970406"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-core-2-18-11"
+coordinates = "com.fasterxml.jackson.core:jackson-core:2.18.11"
+sha256 = "825fa72dfb9e2f8a642322f1390dbac22c30d15ebd6dc6b3772158821ee124eb"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-databind-2-18-11"
+coordinates = "com.fasterxml.jackson.core:jackson-databind:2.18.11"
+sha256 = "075ad94a76c3edf83e1972dc26f476361eb6b9d0e260d93fc11105509bc79cab"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-databind-2-22-2"
+coordinates = "com.fasterxml.jackson.core:jackson-databind:2.22.2"
+sha256 = "d0da14c12b16b5d54719aa172d83b542ff4abeb8b0fb7db476fde8ceece760ca"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-dataformat-jackson-dataformat-xml-2-16-2"
+coordinates = "com.fasterxml.jackson.dataformat:jackson-dataformat-xml:2.16.2"
+sha256 = "e742105a875ef3f95de2a6b271053635c5e3064c65ca41cb626fe5d28fb6f9a6"
+
+[[jar]]
+name = "app-com-formdev-flatlaf-3-4-1"
+coordinates = "com.formdev:flatlaf:3.4.1"
+sha256 = "8b4bbd34727f80e74555b2be3d8dcb994434654986c64f4298162247a9d35ffc"
+
+[[jar]]
+name = "app-com-formdev-svgsalamander-1-1-4"
+coordinates = "com.formdev:svgSalamander:1.1.4"
+sha256 = "e0f1a4d91cc4f6ce08e8b441b1b326b898e250366a9f4c489371284c784d3211"
+
+[[jar]]
+name = "app-com-github-jai-imageio-jai-imageio-core-1-4-0"
+coordinates = "com.github.jai-imageio:jai-imageio-core:1.4.0"
+sha256 = "8ad3c68e9efffb10ac87ff8bc589adf64b04a729c5194c079efd0643607fd72a"
+
+[[jar]]
+name = "app-com-github-jknack-handlebars-4-1-2"
+coordinates = "com.github.jknack:handlebars:4.1.2"
+sha256 = "0bb943a31ca4c39052cdc3e31bfcd08f19a61174f103b4e60734092cfc06ff90"
+
+[[jar]]
+name = "app-com-github-rjeschke-txtmark-0-13"
+coordinates = "com.github.rjeschke:txtmark:0.13"
+sha256 = "c0266f44d62dedb532f03ccb29afb1b8061adfbadc6743899d4d02fba0f0b068"
+
+[[jar]]
+name = "app-com-google-code-gson-gson-2-14-0"
+coordinates = "com.google.code.gson:gson:2.14.0"
+sha256 = "2cbd119bf1961c28788310963dc80ba65f58cdeec1dd139c8bdb1240faa2c36f"
+
+[[jar]]
+name = "app-com-google-code-gson-gson-2-2-2"
+coordinates = "com.google.code.gson:gson:2.2.2"
+sha256 = "0f2b5f715a5506cc14ed352e5ff406b4c480a06344a479629b85e76c2aae7faa"
+
+[[jar]]
+name = "app-com-google-code-gson-gson-2-8-6"
+coordinates = "com.google.code.gson:gson:2.8.6"
+sha256 = "c8fb4839054d280b3033f800d1f5a97de2f028eb8ba2eb458ad287e536f3f25f"
+
+[[jar]]
+name = "app-com-google-guava-guava-25-1-jre"
+coordinates = "com.google.guava:guava:25.1-jre"
+sha256 = "6db0c3a244c397429c2e362ea2837c3622d5b68bb95105d37c21c36e5bc70abf"
+
+[[jar]]
+name = "app-com-google-guava-guava-30-1-1-jre"
+coordinates = "com.google.guava:guava:30.1.1-jre"
+sha256 = "44ce229ce26d880bf3afc362bbfcec34d7e6903d195bbb1db9f3b6e0d9834f06"
+
+[[jar]]
+name = "app-com-google-guava-guava-32-1-2-jre"
+coordinates = "com.google.guava:guava:32.1.2-jre"
+sha256 = "bc65dea7cfd9e4dacf8419d8af0e741655857d27885bb35d943d7187fc3a8fce"
+
+[[jar]]
+name = "app-com-google-guava-guava-33-7-1-jre"
+coordinates = "com.google.guava:guava:33.7.1-jre"
+sha256 = "796d8e28ac64e83a47c4c5935a8fecc4682650a04bbdead738ef0f5a3a0e6c46"
+
+[[jar]]
+name = "app-com-ibm-icu-icu4j-68-2"
+coordinates = "com.ibm.icu:icu4j:68.2"
+sha256 = "9bd7bf869a44ba8aeb0cddd7e6616e88cd4795ba5bfce2230447cb0e185a646c"
+
+[[jar]]
+name = "app-com-ibm-icu-icu4j-77-1"
+coordinates = "com.ibm.icu:icu4j:77.1"
+sha256 = "b3640b9f416a4411fd33c59abbeea8fd57d024c23e1819bf9673220a97499fe3"
+
+[[jar]]
+name = "app-com-jayway-jsonpath-json-path-assert-2-8-0"
+coordinates = "com.jayway.jsonpath:json-path-assert:2.8.0"
+sha256 = "5de6305e6e1df4f4c1ad603f1d7ac2394b474c767b8165701a492643ac34a56a"
+
+[[jar]]
+name = "app-com-moandjiezana-toml-toml4j-0-4-0"
+coordinates = "com.moandjiezana.toml:toml4j:0.4.0"
+sha256 = "e045d985a5dee236462bd759688526d48677a55a28757b7277804c19d153743d"
+
+[[jar]]
+name = "app-com-thoughtworks-xstream-xstream-1-4-20"
+coordinates = "com.thoughtworks.xstream:xstream:1.4.20"
+sha256 = "87df0f0be57c92037d0110fbb225a30b651702dc275653d285afcfef31bc2e81"
+
+[[jar]]
+name = "app-com-twelvemonkeys-imageio-imageio-core-3-11-0"
+coordinates = "com.twelvemonkeys.imageio:imageio-core:3.11.0"
+sha256 = "aa519466faff54f5e12973718567ab4ab3c3d14c5c5bed7fc0eeed4239a48eb9"
+
+[[jar]]
+name = "app-com-twelvemonkeys-imageio-imageio-jpeg-3-9-4"
+coordinates = "com.twelvemonkeys.imageio:imageio-jpeg:3.9.4"
+sha256 = "cdc95ecde53b012774790ead020879af6c76928c8d8e0be4b964528937ec1b7d"
+
+[[jar]]
+name = "app-com-twelvemonkeys-imageio-imageio-metadata-3-11-0"
+coordinates = "com.twelvemonkeys.imageio:imageio-metadata:3.11.0"
+sha256 = "de3d3baa60836ef60698a7f9bcfdb3e1802e8140a1d5342d666152e6a991e596"
+
+[[jar]]
+name = "app-com-twelvemonkeys-imageio-imageio-webp-3-11-0"
+coordinates = "com.twelvemonkeys.imageio:imageio-webp:3.11.0"
+sha256 = "760a0ca18833948fd30afb34525c56f5bff193e7783d485220b68e0d543c4140"
+
+[[jar]]
+name = "app-com-zaxxer-sparsebitset-1-2"
+coordinates = "com.zaxxer:SparseBitSet:1.2"
+sha256 = "91e6b318c901a0f2dd1f6ce781d62474435ae627d22fbac9b21bbc39ffd804b6"
+
+[[jar]]
+name = "app-commons-cli-commons-cli-1-11-0"
+coordinates = "commons-cli:commons-cli:1.11.0"
+sha256 = "8f7f8605d68e15bf32db61ec94eac6fdafc51b1bdbe1e0e0802b57d23f387792"
+
+[[jar]]
+name = "app-commons-cli-commons-cli-1-5-0"
+coordinates = "commons-cli:commons-cli:1.5.0"
+sha256 = "bc8bb01fc0fad250385706e20f927ddcff6173f6339b387dc879237752567ac6"
+
+[[jar]]
+name = "app-commons-codec-commons-codec-1-15"
+coordinates = "commons-codec:commons-codec:1.15"
+sha256 = "b3e9f6d63a790109bf0d056611fbed1cf69055826defeb9894a71369d246ed63"
+
+[[jar]]
+name = "app-commons-codec-commons-codec-1-16-0"
+coordinates = "commons-codec:commons-codec:1.16.0"
+sha256 = "56595fb20b0b85bc91d0d503dad50bb7f1b9afc0eed5dffa6cbb25929000484d"
+
+[[jar]]
+name = "app-commons-io-commons-io-2-10-0"
+coordinates = "commons-io:commons-io:2.10.0"
+sha256 = "15093cffda2a0c65783c1d371de55548303cc158df94a66fc6cd15d25c3e2ef8"
+
+[[jar]]
+name = "app-commons-io-commons-io-2-11-0"
+coordinates = "commons-io:commons-io:2.11.0"
+sha256 = "961b2f6d87dbacc5d54abf45ab7a6e2495f89b75598962d8c723cea9bc210908"
+
+[[jar]]
+name = "app-commons-io-commons-io-2-22-0"
+coordinates = "commons-io:commons-io:2.22.0"
+sha256 = "2b9a7b1f726fb86216dbd2c8321eabe0221dbd5b1be81c18e1cb53811b104758"
+
+[[jar]]
+name = "app-io-github-classgraph-classgraph-4-8-102"
+coordinates = "io.github.classgraph:classgraph:4.8.102"
+sha256 = "6fef88241f1c165017a4fe69fb660f7b90167115f813a5a45a241b87b8b7c1b3"
+
+[[jar]]
+name = "app-io-undertow-undertow-core-2-2-14-final"
+coordinates = "io.undertow:undertow-core:2.2.14.Final"
+sha256 = "f13f5d335a5f69b03bfac3b692210edc287dad5f9cd02cd0fc7b8a3fe6026139"
+
+[[jar]]
+name = "app-it-unimi-dsi-dsiutils-2-7-3"
+coordinates = "it.unimi.dsi:dsiutils:2.7.3"
+sha256 = "3b0482807b5d1b2793a2db5e204eed5cf6b161afc1ffb21a9a3df516cc8dca03"
+
+[[jar]]
+name = "app-it-unimi-dsi-fastutil-8-5-12"
+coordinates = "it.unimi.dsi:fastutil:8.5.12"
+sha256 = "b5543ee08d062d551cf0a5c9bc0fb70588b0382079029ba48941fa9c9be8a5d4"
+
+[[jar]]
+name = "app-net-fabricmc-mapping-io-0-7-1"
+coordinates = "net.fabricmc:mapping-io:0.7.1"
+sha256 = "1419e8ee795ca3cf86f707a6a2f10e613257e9c1ce91a1101602c07b7cff7a48"
+
+[[jar]]
+name = "app-net-sf-saxon-saxon-he-11-4"
+coordinates = "net.sf.saxon:Saxon-HE:11.4"
+sha256 = "42e35494dc2e6b5e97256ae7cdf2b7ce30439c352566f35de02bed3a06a2b169"
+
+[[jar]]
+name = "app-nu-validator-galimatias-0-1-3"
+coordinates = "nu.validator:galimatias:0.1.3"
+sha256 = "b37cbc4513584ed6aa1d8f7529ebe77abbe28c1f54ec63b0ff28a00a2d9d2a9a"
+
+[[jar]]
+name = "app-org-apache-ant-ant-1-10-14"
+coordinates = "org.apache.ant:ant:1.10.14"
+sha256 = "4cbbd9243de4c1042d61d9a15db4c43c90ff93b16d78b39481da1c956c8e9671"
+
+[[jar]]
+name = "app-org-apache-commons-commons-collections4-4-4"
+coordinates = "org.apache.commons:commons-collections4:4.4"
+sha256 = "1df8b9430b5c8ed143d7815e403e33ef5371b2400aadbe9bda0883762e0846d1"
+
+[[jar]]
+name = "app-org-apache-commons-commons-compress-1-21"
+coordinates = "org.apache.commons:commons-compress:1.21"
+sha256 = "6aecfd5459728a595601cfa07258d131972ffc39b492eb48bdd596577a2f244a"
+
+[[jar]]
+name = "app-org-apache-commons-commons-compress-1-28-0"
+coordinates = "org.apache.commons:commons-compress:1.28.0"
+sha256 = "e1522945218456f3649a39bc4afd70ce4bd466221519dba7d378f2141a4642ca"
+
+[[jar]]
+name = "app-org-apache-commons-commons-csv-1-14-1"
+coordinates = "org.apache.commons:commons-csv:1.14.1"
+sha256 = "32be0e1e76673092f5d12cb790bd2acb6c2ab04c4ea6efc69ea5ee17911c24fe"
+
+[[jar]]
+name = "app-org-apache-commons-commons-csv-1-8"
+coordinates = "org.apache.commons:commons-csv:1.8"
+sha256 = "a8bd56652ed4668d9d5a33994ae52f59b9e39c8eb0ebcb6684e68aeee7579a61"
+
+[[jar]]
+name = "app-org-apache-commons-commons-lang3-3-12-0"
+coordinates = "org.apache.commons:commons-lang3:3.12.0"
+sha256 = "d919d904486c037f8d193412da0c92e22a9fa24230b9d67a57855c5c31c7e94e"
+
+[[jar]]
+name = "app-org-apache-commons-commons-lang3-3-20-0"
+coordinates = "org.apache.commons:commons-lang3:3.20.0"
+sha256 = "69e5c9fa35da7a51a5fd2099dfe56a2d8d32cf233e2f6d770e796146440263f4"
+
+[[jar]]
+name = "app-org-apache-commons-commons-lang3-3-7"
+coordinates = "org.apache.commons:commons-lang3:3.7"
+sha256 = "6e8dc31e046508d9953c96534edf0c2e0bfe6f468966b5b842b3f87e43b6a847"
+
+[[jar]]
+name = "app-org-apache-commons-commons-math3-3-6-1"
+coordinates = "org.apache.commons:commons-math3:3.6.1"
+sha256 = "1e56d7b058d28b65abd256b8458e3885b674c1d588fa43cd7d1cbb9c7ef2b308"
+
+[[jar]]
+name = "app-org-apache-commons-commons-text-1-11-0"
+coordinates = "org.apache.commons:commons-text:1.11.0"
+sha256 = "2acf30a070b19163d5a480eae411a281341e870020e3534c6d5d4c8472739e30"
+
+[[jar]]
+name = "app-org-apache-logging-log4j-log4j-core-2-25-4"
+coordinates = "org.apache.logging.log4j:log4j-core:2.25.4"
+sha256 = "10fee2c0485d54fa44ee75d314f6295508f7b932281873db61a91b88073200e6"
+
+[[jar]]
+name = "app-org-apache-poi-poi-ooxml-lite-5-1-0"
+coordinates = "org.apache.poi:poi-ooxml-lite:5.1.0"
+sha256 = "06e5fd9e0e45a70dc931ac383c0e94e124d28ac5a1dc9de7a1c386993012153d"
+
+[[jar]]
+name = "app-org-apache-poi-poi-ooxml-5-1-0"
+coordinates = "org.apache.poi:poi-ooxml:5.1.0"
+sha256 = "24651631d1170e752b8cc3e0c158a81cb930eae02aac8d2a67c567b1aa0e50f1"
+
+[[jar]]
+name = "app-org-apache-poi-poi-5-1-0"
+coordinates = "org.apache.poi:poi:5.1.0"
+sha256 = "ee22f0b822add28215ee304f044b1d68e693d3af614ab53c6dd08a1e4b9b7aa3"
+
+[[jar]]
+name = "app-org-apache-xmlbeans-xmlbeans-5-0-2"
+coordinates = "org.apache.xmlbeans:xmlbeans:5.0.2"
+sha256 = "6c061ec293566a167dc8597289c039b0636dea7284f718a9d8e5fb1884af1305"
+
+[[jar]]
+name = "app-org-atteo-evo-inflector-2-0"
+coordinates = "org.atteo:evo-inflector:2.0"
+sha256 = "61099a7a59d7bb22d441b52f074e74861ff0915fc57282202f00159f390d3562"
+
+[[jar]]
+name = "app-org-bouncycastle-bcpkix-jdk15on-1-62"
+coordinates = "org.bouncycastle:bcpkix-jdk15on:1.62"
+sha256 = "a3f033b5d761974e865ead3473656bb2e1a4049e3ef4eb0742225b1e1f4032db"
+
+[[jar]]
+name = "app-org-bouncycastle-bcprov-jdk15on-1-49"
+coordinates = "org.bouncycastle:bcprov-jdk15on:1.49"
+sha256 = "96b4b8d46e38e5a08b5ee6eec23c5951d95bdac35c08f935e999bbbe6b15ba9d"
+
+[[jar]]
+name = "app-org-bouncycastle-bcprov-jdk15on-1-62"
+coordinates = "org.bouncycastle:bcprov-jdk15on:1.62"
+sha256 = "2fa0ab71b154da29ac134097bc6bbacd90987dd4c4005516159e6494d1d52ea2"
+
+[[jar]]
+name = "app-org-dom4j-dom4j-2-1-5"
+coordinates = "org.dom4j:dom4j:2.1.5"
+sha256 = "c45367e490d6c818d4c990bf9682e7766822d66324b6087e14d50e940383fa75"
+
+[[jar]]
+name = "app-org-eclipse-jdt-org-eclipse-jdt-core-3-44-0"
+coordinates = "org.eclipse.jdt:org.eclipse.jdt.core:3.44.0"
+sha256 = "5cc842b72f8c87086747d464c1c375680c84eaae2dfd83f53a43205a221bf5e7"
+
+[[jar]]
+name = "app-org-jcommander-jcommander-1-85"
+coordinates = "org.jcommander:jcommander:1.85"
+sha256 = "fa7552d2831a2b20778d86851d093edca68fbc0a77f792b6223110e4fae67a70"
+
+[[jar]]
+name = "app-org-jfree-jfreechart-1-0-14"
+coordinates = "org.jfree:jfreechart:1.0.14"
+sha256 = "e268fff64bd3b94a42537ecfae979fee397891e60cababe178a6564760931a0f"
+
+[[jar]]
+name = "app-org-json-json-20220924"
+coordinates = "org.json:json:20220924"
+sha256 = "57d65f5883bd65fa41e6d06cb7dcaceb73a49338bb8a4611c9e22d2a3f674a97"
+
+[[jar]]
+name = "app-org-json-json-20231013"
+coordinates = "org.json:json:20231013"
+sha256 = "0f18192df289114e17aa1a0d0a7f8372cc9f5c7e4f7e39adcf8906fe714fa7d3"
+
+[[jar]]
+name = "app-org-kohsuke-args4j-args4j-maven-plugin-2-32"
+coordinates = "org.kohsuke.args4j:args4j-maven-plugin:2.32"
+sha256 = "04798b71f25a34487531e460075e851c4328efa2bf065c944b4c4c429cd0d6ba"
+
+[[jar]]
+name = "app-org-mapdb-mapdb-1-0-7"
+coordinates = "org.mapdb:mapdb:1.0.7"
+sha256 = "8ed81d4cd86829c1995fe58bceb242c41a9241bc675f767bfd73ed08cf5a45b6"
+
+[[jar]]
+name = "app-org-ow2-asm-asm-commons-9-9-1"
+coordinates = "org.ow2.asm:asm-commons:9.9.1"
+sha256 = "c2319e014ce7199f2b7f7d56d6bb991863168c3f4b6cd6c9f542a4937ef7ef88"
+
+[[jar]]
+name = "app-org-ow2-asm-asm-tree-9-9-1"
+coordinates = "org.ow2.asm:asm-tree:9.9.1"
+sha256 = "0f3555096b720b820bbacab0b515589bee0200bee099bda14c561738ae837ba1"
+
+[[jar]]
+name = "app-org-ow2-asm-asm-util-9-9-1"
+coordinates = "org.ow2.asm:asm-util:9.9.1"
+sha256 = "c5ebbbeaf68126af094b42fa4800f59bc4413abd02d95b9aefad722cd257e207"
+
+[[jar]]
+name = "app-org-ow2-asm-asm-9-9-1"
+coordinates = "org.ow2.asm:asm:9.9.1"
+sha256 = "6f3828a215c920059a5efa2fb55c233d6c54ec5cadca99ce1b1bdd10077c7ddd"
+
+[[jar]]
+name = "app-org-projog-projog-clp-0-3-0"
+coordinates = "org.projog:projog-clp:0.3.0"
+sha256 = "18ab52fb9e4d8bd69f72cacc6f5f91c65c8532f2cdf3bca5bfc2eec60861a94b"
+
+[[jar]]
+name = "app-org-reflections-reflections-0-9-12"
+coordinates = "org.reflections:reflections:0.9.12"
+sha256 = "d168f58d32f2ae7ac5a8d5d9092adeee526c604b41125dcb45eea877960a99cf"
+
+[[jar]]
+name = "app-org-relaxng-jing-20181222"
+coordinates = "org.relaxng:jing:20181222"
+sha256 = "e5e13fa92d9461f37b7c3d760780ea07cca5b7947440f99ebb7608b5b168aaa3"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-api-2-0-17"
+coordinates = "org.slf4j:slf4j-api:2.0.17"
+sha256 = "7b751d952061954d5abfed7181c1f645d336091b679891591d63329c622eb832"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-api-2-0-18"
+coordinates = "org.slf4j:slf4j-api:2.0.18"
+sha256 = "44508fd1576500688c790b190acdd16fec4f8c79a3e0b900afd70503cf055f55"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-log4j12-1-7-30"
+coordinates = "org.slf4j:slf4j-log4j12:1.7.30"
+sha256 = "4d41e01c40caf8a6c74add2b073055d8a4ce1c30e58154177b13f12d78abbe7b"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-nop-1-7-36"
+coordinates = "org.slf4j:slf4j-nop:1.7.36"
+sha256 = "c214958b07816cb4412b30c7bdbd4308ffdc6ba2a83767b8f3a9229cbd9274d6"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-simple-1-7-12"
+coordinates = "org.slf4j:slf4j-simple:1.7.12"
+sha256 = "ff15e390d71e9852c296fb63986995609dc8c6681f9eff45ef65281a94649acd"
+
+[[jar]]
+name = "app-org-w3c-css-sac-1-3"
+coordinates = "org.w3c.css:sac:1.3"
+sha256 = "003785669f921aafe4f137468dd20a01a36111e94fd7449f26c16e7924d82d23"
+
+[[jar]]
+name = "app-org-zeroturnaround-zt-zip-1-13"
+coordinates = "org.zeroturnaround:zt-zip:1.13"
+sha256 = "d0ed92c019633916c7393afa3adcdd6aa116bbb0f047420e0f1ed8df85cdc47b"
+
+[[jar]]
+name = "app-xerces-xercesimpl-2-12-2"
+coordinates = "xerces:xercesImpl:2.12.2"
+sha256 = "6fc991829af1708d15aea50c66f0beadcd2cfeb6968e0b2f55c1b0909883fe16"
+
+[[source]]
+name = "mindustry-server"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/Anuken/Mindustry.git"
+commit = "19a0f40d44514f4802a8b79770456e7e32e34da0"
+licence = "GPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE"]
+binary_url = "https://github.com/Anuken/Mindustry/releases/download/v160.8/server-release.jar"
+binary_sha256 = "faeaf247a8b622de940181a96cb21cb20692d3c3da4e8ac3f79cb4af5059aa6c"
+notes = "Mindustry v160.8 headless server release jar; Main-Class mindustry.server.ServerLauncher."
+
+[[source.unit]]
+name = "server"
+main = "mindustry.server.ServerLauncher"
+binary = true
+left_out = [
+    { classes = ["sun/misc/Unsafe"], reason = "JDK module jdk.unsupported (declined in tests/status/features.toml), not a third-party jar" },
+]
+
+[[source]]
+name = "CFLint"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/cflint/CFLint.git"
+commit = "4a5d8a2ed57e51aa041f43a0640399cac488202e"
+licence = "BSD-3-Clause"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/src/main/java/"]
+notes = "Check-only candidate; main class source: src/main/java/com/cflint/cli/CFLintCLI.java."
+
+[[source.unit]]
+name = "app"
+main = "com.cflint.cli.CFLintCLI"
+include = ["src/main/java/"]
+jars = ["app-com-github-cfparser-cfml-parsing-2-11-0", "app-commons-cli-commons-cli-1-2", "app-ro-fortsoft-pf4j-pf4j-0-6", "app-org-apache-ant-ant-1-10-14", "app-com-sun-xml-bind-jaxb-impl-2-1-17", "app-com-fasterxml-jackson-core-jackson-databind-2-12-7-1", "app-net-java-dev-stax-utils-stax-utils-20070216", "app-commons-io-commons-io-2-15-1", "app-com-fasterxml-jackson-core-jackson-core-2-12-7", "app-com-fasterxml-jackson-core-jackson-annotations-2-12-7", "app-com-fasterxml-jackson-module-jackson-module-jaxb-annotations-2-12-7", "app-com-github-cfparser-cfml-dictionary-2-5-0", "app-javax-xml-bind-jaxb-api-2-3-1", "app-net-htmlparser-jericho-jericho-html-3-4", "app-org-antlr-antlr4-runtime-4-7", "app-org-antlr-antlr-runtime-3-5-2", "app-javolution-javolution-5-5-1", "app-org-slf4j-slf4j-api-1-7-21", "app-org-slf4j-slf4j-simple-1-7-21"]
+left_out = [
+    { classes = ["org/apache/commons/logging/"], reason = "optional dependency commons-logging:commons-logging:1.1.1 of net.htmlparser.jericho:jericho-html:3.4" },
+    { classes = ["org/apache/logging/log4j/"], reason = "optional dependency org.apache.logging.log4j:log4j-api:2.4.1 of net.htmlparser.jericho:jericho-html:3.4" },
+]
+
+[[jar]]
+name = "app-args4j-args4j-2-32"
+coordinates = "args4j:args4j:2.32"
+sha256 = "85781fe21bd389c2d1e0d67c901dc19547a8840af87b9c7950bddb5847207cea"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-annotations-2-18-11"
+coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.18.11"
+sha256 = "9eab0d36da981645392427eedcb087e13be542488e37f935723dc0be50d18a53"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-core-2-16-2"
+coordinates = "com.fasterxml.jackson.core:jackson-core:2.16.2"
+sha256 = "4f43e2f1430b2d2413e8e5a3d79138e57e891d6a961b18c28ac90859639d8664"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-core-2-22-2"
+coordinates = "com.fasterxml.jackson.core:jackson-core:2.22.2"
+sha256 = "ff167a6317be15895706c26668f45b898efe40ab8780970658210fe1393d52a6"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-databind-2-16-2"
+coordinates = "com.fasterxml.jackson.core:jackson-databind:2.16.2"
+sha256 = "53b6025d98c357068296e4b134242443a248c2c582800879f1c4ea93b54bafa6"
+
+[[jar]]
+name = "app-com-google-code-gson-gson-2-11-0"
+coordinates = "com.google.code.gson:gson:2.11.0"
+sha256 = "57928d6e5a6edeb2abd3770a8f95ba44dce45f3b23b7a9dc2b309c581552a78b"
+
+[[jar]]
+name = "app-com-google-errorprone-error-prone-annotations-2-24-1"
+coordinates = "com.google.errorprone:error_prone_annotations:2.24.1"
+sha256 = "19fe2f7155d20ea093168527999da98108103ee546d1e8b726bc4b27c31a3c30"
+
+[[jar]]
+name = "app-com-guardsquare-proguard-core-9-4-1"
+coordinates = "com.guardsquare:proguard-core:9.4.1"
+sha256 = "3c9de1b921af2cf83c4619fed621419f1119975003b6bbc0e902a890766bfdb9"
+
+[[jar]]
+name = "app-javax-xml-bind-jaxb-api-2-3-1"
+coordinates = "javax.xml.bind:jaxb-api:2.3.1"
+sha256 = "88b955a0df57880a26a74708bc34f74dcaf8ebf4e78843a28b50eae945732b06"
+
+[[jar]]
+name = "app-org-apache-bcel-bcel-5-2"
+coordinates = "org.apache.bcel:bcel:5.2"
+sha256 = "7b87e2fd9ac3205a6e5ba9ef5e58a8f0ab8d1a0e0d00cb2a761951fa298cc733"
+
+[[jar]]
+name = "app-org-apache-logging-log4j-log4j-api-2-25-4"
+coordinates = "org.apache.logging.log4j:log4j-api:2.25.4"
+sha256 = "c4b642a7f047275215de117e0e3847eb2c7711d84a0aa7433e7b3c096daf341d"
+
+[[jar]]
+name = "app-org-apache-logging-log4j-log4j-api-2-26-1"
+coordinates = "org.apache.logging.log4j:log4j-api:2.26.1"
+sha256 = "f1810a4704ccce019d02bba029dc02a4f2ac0c997f647b465e7d409c1927f822"
+
+[[jar]]
+name = "app-org-apache-logging-log4j-log4j-core-2-26-1"
+coordinates = "org.apache.logging.log4j:log4j-core:2.26.1"
+sha256 = "2ec8c3bf5a6d7c89be8620116a2fc973f7dda1ad0261ad393c4d4726edfd3dcb"
+
+[[jar]]
+name = "app-org-jfree-jcommon-1-0-17"
+coordinates = "org.jfree:jcommon:1.0.17"
+sha256 = "90a5f9ceaed977edfe8f514dcb15ddf5001cf9111a8fcd87b7cd8b0bb6231acc"
+
+[[jar]]
+name = "app-org-ow2-asm-asm-commons-9-11-1"
+coordinates = "org.ow2.asm:asm-commons:9.11.1"
+sha256 = "6a5095ec53726156a78b2cd2efd45bc4e877754eca7c234f61224a53d6bfa661"
+
+[[jar]]
+name = "app-org-ow2-asm-asm-tree-9-11-1"
+coordinates = "org.ow2.asm:asm-tree:9.11.1"
+sha256 = "2b15c3c1b288a9fad3bb2cd6d988ba9521554914ed1f2a2029141fa3f483154a"
+
+[[jar]]
+name = "app-org-ow2-asm-asm-util-9-11-1"
+coordinates = "org.ow2.asm:asm-util:9.11.1"
+sha256 = "23fdffacdfc38f447cbd8b80e058f462451fa5d4709e437067d530fa6513579d"
+
+[[jar]]
+name = "app-org-ow2-asm-asm-9-11-1"
+coordinates = "org.ow2.asm:asm:9.11.1"
+sha256 = "ae4e6e10d59d0a1500317764b21881ad883f8550e33c66e6142f7032c6fb566c"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-api-1-7-24"
+coordinates = "org.slf4j:slf4j-api:1.7.24"
+sha256 = "baf3c7fe15fefeaf9e5b000d94547379dc48370f22a8797e239c127e7d7756ec"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-core-2-22-4"
+coordinates = "com.fasterxml.jackson.core:jackson-core:2.22.4"
+sha256 = "2d30c375cddea9657a1e1ef97547a2694b663b355facb4de53a097782b312d1a"
+
+[[jar]]
+name = "app-com-h2database-h2-2-4-240"
+coordinates = "com.h2database:h2:2.4.240"
+sha256 = "29b70e427cc1c40cdc376283adbb0cc62853073797bb5fe5761f81fe73d57ce0"
+
+[[jar]]
+name = "app-com-sun-mail-javax-mail-1-6-2"
+coordinates = "com.sun.mail:javax.mail:1.6.2"
+sha256 = "45b515e7104944c09e45b9c7bb1ce5dff640486374852dd2b2e80cc3752dfa11"
+
+[[jar]]
+name = "app-com-twelvemonkeys-common-common-image-3-11-0"
+coordinates = "com.twelvemonkeys.common:common-image:3.11.0"
+sha256 = "121f7c62b690d2d524eabcf1f31ac4c677c148f6c32d7429ccc03a64516aaf93"
+
+[[jar]]
+name = "app-com-twelvemonkeys-common-common-io-3-11-0"
+coordinates = "com.twelvemonkeys.common:common-io:3.11.0"
+sha256 = "99d2c27df5d4c3ce0249a3daa2ad49c39643a3df653c07cbe2282988892558ca"
+
+[[jar]]
+name = "app-com-twelvemonkeys-common-common-lang-3-11-0"
+coordinates = "com.twelvemonkeys.common:common-lang:3.11.0"
+sha256 = "17b84aa54a7b3ce6230f61567ee6ba3932cbe3d01645b05387ed30715d3b7afa"
+
+[[jar]]
+name = "app-commons-logging-commons-logging-1-3-5"
+coordinates = "commons-logging:commons-logging:1.3.5"
+sha256 = "6d7a744e4027649fbb50895df9497d109f98c766a637062fe8d2eabbb3140ba4"
+
+[[jar]]
+name = "app-io-micrometer-micrometer-commons-1-16-7"
+coordinates = "io.micrometer:micrometer-commons:1.16.7"
+sha256 = "cd1ad64a94650a2ed3988a4ab48c9a7fad40c4986a81e328194dd757b5170273"
+
+[[jar]]
+name = "app-io-micrometer-micrometer-observation-1-16-7"
+coordinates = "io.micrometer:micrometer-observation:1.16.7"
+sha256 = "74f9e4d51ef30c141de8a2409879282e572eef98665e033e8922c2fbee16862d"
+
+[[jar]]
+name = "app-javax-activation-activation-1-1-1"
+coordinates = "javax.activation:activation:1.1.1"
+sha256 = "ae475120e9fcd99b4b00b38329bd61cdc5eb754eee03fe66c01f50e137724f99"
+
+[[jar]]
+name = "app-junit-junit-4-13-2"
+coordinates = "junit:junit:4.13.2"
+sha256 = "8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3"
+
+[[jar]]
+name = "app-net-sf-jopt-simple-jopt-simple-5-0-4"
+coordinates = "net.sf.jopt-simple:jopt-simple:5.0.4"
+sha256 = "df26cc58f235f477db07f753ba5a3ab243ebe5789d9f89ecf68dd62ea9a66c28"
+
+[[jar]]
+name = "app-net-sourceforge-nekohtml-nekohtml-1-9-22"
+coordinates = "net.sourceforge.nekohtml:nekohtml:1.9.22"
+sha256 = "452978e8b6667c7b8357fd3f0a2f2f405e4560a7148143a69181735da5d19045"
+
+[[jar]]
+name = "app-org-apache-ant-ant-1-10-17"
+coordinates = "org.apache.ant:ant:1.10.17"
+sha256 = "8be692e02837f41a47a3d21cde6655792142fdf42fe23bcb16d7129cad9b2284"
+
+[[jar]]
+name = "app-org-apache-commons-commons-jexl-2-0-1"
+coordinates = "org.apache.commons:commons-jexl:2.0.1"
+sha256 = "f3692a66a032e8f8566fbc3b5ffbfae05c38775cd8b33108e129b2cfdba66241"
+
+[[jar]]
+name = "app-org-apache-velocity-velocity-engine-core-2-4-1"
+coordinates = "org.apache.velocity:velocity-engine-core:2.4.1"
+sha256 = "1c19157d1171d560088e485be97c93a7a2f7e9f56e517f0a30273c5c39df6231"
+
+[[jar]]
+name = "app-org-codehaus-janino-commons-compiler-3-1-12"
+coordinates = "org.codehaus.janino:commons-compiler:3.1.12"
+sha256 = "17ea25d860225f4b59d0a512b4995f2e4711bdae5e15736cbcd5f6ce4dda8f7c"
+
+[[jar]]
+name = "app-org-codehaus-janino-janino-3-1-12"
+coordinates = "org.codehaus.janino:janino:3.1.12"
+sha256 = "5699878c31e71c9a94cf472f95a2dad52ca7b0449c099276b8bd7e992a43595b"
+
+[[jar]]
+name = "app-org-eclipse-platform-org-eclipse-core-runtime-3-33-100"
+coordinates = "org.eclipse.platform:org.eclipse.core.runtime:3.33.100"
+sha256 = "8bb3a4bb4e9657db954b522371bc9ba363175b697381f5e8bda919bc1dbd32dd"
+
+[[jar]]
+name = "app-org-hamcrest-hamcrest-core-1-3"
+coordinates = "org.hamcrest:hamcrest-core:1.3"
+sha256 = "66fdef91e9739348df7a096aa384a5685f4e875584cce89386a7a47251c4d8e9"
+
+[[jar]]
+name = "app-org-jspecify-jspecify-1-0-0"
+coordinates = "org.jspecify:jspecify:1.0.0"
+sha256 = "1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab"
+
+[[jar]]
+name = "app-org-mozilla-rhino-engine-1-9-1"
+coordinates = "org.mozilla:rhino-engine:1.9.1"
+sha256 = "362d461cd689e73e99734f3915e5a2dc67dd50f60f10098b821d8376733d9305"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-api-1-7-36"
+coordinates = "org.slf4j:slf4j-api:1.7.36"
+sha256 = "d3ef575e3e4979678dc01bf1dcce51021493b4d11fb7f1be8ad982877c16a1c0"
+
+[[jar]]
+name = "app-org-springframework-spring-context-7-0-9"
+coordinates = "org.springframework:spring-context:7.0.9"
+sha256 = "7552a2fcfa30cea53eb14d7a65a7a8e1b1dd82e832a7164fb7e6fb105f438858"
+
+[[jar]]
+name = "app-org-springframework-spring-jdbc-7-0-9"
+coordinates = "org.springframework:spring-jdbc:7.0.9"
+sha256 = "ca0d9af1c5721eef8cac1f94c8b9d27a753248bc33c86e3472bd3d1dbd78f450"
+
+[[jar]]
+name = "app-log4j-log4j-1-2-17"
+coordinates = "log4j:log4j:1.2.17"
+sha256 = "1d31696445697720527091754369082a6651bd49781b6005deb94e56753406f9"
+
+[[jar]]
+name = "app-org-eclipse-platform-org-eclipse-equinox-common-3-20-100"
+coordinates = "org.eclipse.platform:org.eclipse.equinox.common:3.20.100"
+sha256 = "bb20b4d03ebebab03cbdf60bbfed92be0f7365646fd246cb252fe6dbb3ebd448"
+
+[[jar]]
+name = "app-org-osgi-org-osgi-core-6-0-0"
+coordinates = "org.osgi:org.osgi.core:6.0.0"
+sha256 = "1c1bb435eb34cbf1f743653da38f604d45d53fbc95979053768cd3fc293cb931"
+
+[[jar]]
+name = "app-org-springframework-spring-beans-7-0-9"
+coordinates = "org.springframework:spring-beans:7.0.9"
+sha256 = "ff218b827a25c9e8929b0cd56dfb56916cea9d5b669ed97dc7cb262508ff548b"
+
+[[jar]]
+name = "app-org-springframework-spring-core-7-0-9"
+coordinates = "org.springframework:spring-core:7.0.9"
+sha256 = "5195f4722699b39878d99a832549fe65df2890b159d063b88fff31b1ca65ae36"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-databind-2-12-7-1"
+coordinates = "com.fasterxml.jackson.core:jackson-databind:2.12.7.1"
+sha256 = "3f504cac405ce066d5665ff69541484d5322f35ac7a7ec6104cf86a01008e02d"
+
+[[jar]]
+name = "app-com-github-cfparser-cfml-parsing-2-11-0"
+coordinates = "com.github.cfparser:cfml.parsing:2.11.0"
+sha256 = "8966c37dc40c1bded188777d069156d8aef5c879684a28d34d203512f756a875"
+
+[[jar]]
+name = "app-com-sun-xml-bind-jaxb-impl-2-1-17"
+coordinates = "com.sun.xml.bind:jaxb-impl:2.1.17"
+sha256 = "f83be88b892d2e29947b3ee32ab095f203155477c9bcc34fe02fa9dde8136d06"
+
+[[jar]]
+name = "app-commons-cli-commons-cli-1-2"
+coordinates = "commons-cli:commons-cli:1.2"
+sha256 = "e7cd8951956d349b568b7ccfd4f5b2529a8c113e67c32b028f52ffda371259d9"
+
+[[jar]]
+name = "app-commons-io-commons-io-2-15-1"
+coordinates = "commons-io:commons-io:2.15.1"
+sha256 = "a58af12ee1b68cfd2ebb0c27caef164f084381a00ec81a48cc275fd7ea54e154"
+
+[[jar]]
+name = "app-net-java-dev-stax-utils-stax-utils-20070216"
+coordinates = "net.java.dev.stax-utils:stax-utils:20070216"
+sha256 = "7c7fd0892cb3362ed2e43ce2f76c8f18f2d7ff1d371ed7490775b7368f3fee9a"
+
+[[jar]]
+name = "app-ro-fortsoft-pf4j-pf4j-0-6"
+coordinates = "ro.fortsoft.pf4j:pf4j:0.6"
+sha256 = "19ecd527060f3f360cae01c6188e852129fef291b95d3bef3f5dcc4db0709d88"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-annotations-2-12-7"
+coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.12.7"
+sha256 = "3cacef714a89f3d68b69fa11263afa55a6aa2fdef1fff93ded22caa16b54687c"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-core-2-12-7"
+coordinates = "com.fasterxml.jackson.core:jackson-core:2.12.7"
+sha256 = "3987a6a335046e226e56b81d69668fb5a91b155ea7fd96b0851adbb7d4ac1ca6"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-module-jackson-module-jaxb-annotations-2-12-7"
+coordinates = "com.fasterxml.jackson.module:jackson-module-jaxb-annotations:2.12.7"
+sha256 = "84686ef549abf053ee3632925b024be3f330bc6f34f7e166f0537799e7f90dbd"
+
+[[jar]]
+name = "app-com-github-cfparser-cfml-dictionary-2-5-0"
+coordinates = "com.github.cfparser:cfml.dictionary:2.5.0"
+sha256 = "59b37381cc1419e13adabf00f063dfbaf600cde1d156bd2c2c2b36497e3eaf38"
+
+[[jar]]
+name = "app-javolution-javolution-5-5-1"
+coordinates = "javolution:javolution:5.5.1"
+sha256 = "6de167427fb5ad34fe533cb36a8b3427fa6052a2b99781874396ed5cca9f8ed1"
+
+[[jar]]
+name = "app-net-htmlparser-jericho-jericho-html-3-4"
+coordinates = "net.htmlparser.jericho:jericho-html:3.4"
+sha256 = "20631d4b755e89dfb906c0dd3ca0b5212d9a6d446e4598849d652faa082bc73a"
+
+[[jar]]
+name = "app-org-antlr-antlr-runtime-3-5-2"
+coordinates = "org.antlr:antlr-runtime:3.5.2"
+sha256 = "ce3fc8ecb10f39e9a3cddcbb2ce350d272d9cd3d0b1e18e6fe73c3b9389c8734"
+
+[[jar]]
+name = "app-org-antlr-antlr4-runtime-4-7"
+coordinates = "org.antlr:antlr4-runtime:4.7"
+sha256 = "2a61943f803bbd1d0e02dffd19b92a418f83340c994346809e3b51e2231aa6c0"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-api-1-7-21"
+coordinates = "org.slf4j:slf4j-api:1.7.21"
+sha256 = "1d5aeb6bd98b0fdd151269eae941c05f6468a791ea0f1e68d8e7fe518af3e7df"
+
+# Modern-Java application candidates for issue #447. Check-only; no third-party code runs.
+
+[[source]]
+name = "fernflower"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/JetBrains/fernflower.git"
+commit = "ecf7b18382338c0b13e9a05624a83e9fc58d4343"
+licence = "Apache-2.0"
+licence_files = ["LICENSE.txt"]
+fetch = ["/LICENSE.txt", "/build.gradle.kts", "/src/"]
+notes = "Check-only modern-Java candidate (release 21, 4465 stars, from akullpp/awesome-java); main class source: src/org/jetbrains/java/decompiler/main/decompiler/ConsoleDecompiler.java"
+
+[[source.unit]]
+name = "app"
+main = "org.jetbrains.java.decompiler.main.decompiler.ConsoleDecompiler"
+include = ["src/"]
+jars = ["app-org-jetbrains-annotations-26-1-0"]
+
+[[source]]
+name = "simple-binary-encoding"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/aeron-io/simple-binary-encoding.git"
+commit = "55f3427ea225c35c0d973b9811b813d1c7dd4d0a"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/build.gradle", "/gradle/libs.versions.toml", "/sbe-tool/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 17, 3538 stars, from akullpp/awesome-java); main class source: sbe-tool/src/main/java/uk/co/real_logic/sbe/SbeTool.java"
+
+[[source.unit]]
+name = "app"
+main = "uk.co.real_logic.sbe.SbeTool"
+include = ["sbe-tool/src/main/java/"]
+exclude = ["sbe-tool/src/main/java/module-info.java"]
+jars = ["app-org-agrona-agrona-2-7-2"]
+
+[[source]]
+name = "jenesis"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/jenesis/jenesis.git"
+commit = "7b1ca567b3286009e7eaca9aa8773b55d96bfe76"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/pom.xml", "/sources/"]
+notes = "Check-only modern-Java candidate (release 25, 104 stars, from github-code-search); main class source: sources/build/jenesis/Jpx.java"
+
+[[source.unit]]
+name = "app"
+main = "build.jenesis.Jpx"
+include = ["sources/"]
+exclude = ["sources/module-info.java"]
+
+[[source]]
+name = "brackit"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/sirixdb/brackit.git"
+commit = "e6515a9ffa0a9565db7baa024b1a9a9c42ec63c0"
+licence = "BSD-3-Clause"
+licence_files = ["LICENSE.txt"]
+fetch = ["/LICENSE.txt", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 25, 51 stars, from github-code-search); main class source: src/main/java/io/brackit/query/BrackitJq.java"
+
+[[source.unit]]
+name = "app"
+main = "io.brackit.query.BrackitJq"
+include = ["src/main/java/"]
+exclude = ["src/main/java/module-info.java"]
+jars = ["app-org-magicwerk-brownies-collections-0-9-14"]
+javac_args = ["--add-modules=jdk.incubator.vector"]
+
+[[source]]
+name = "VehicleRoutingProblem"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/afurculita/VehicleRoutingProblem.git"
+commit = "9b491d55ee8ea9e428b3405cbed43c95d3ef45fd"
+licence = "GPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 21, 81 stars, from github-code-search); main class source: src/main/java/ro/uaic/info/VRPRunner.java"
+
+[[source.unit]]
+name = "app"
+main = "ro.uaic.info.VRPRunner"
+include = ["src/main/java/"]
+jars = ["app-org-jcommander-jcommander-3-0"]
+
+[[source]]
+name = "spring-initializr-tui"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/danvega/spring-initializr-tui.git"
+commit = "f8792d5f02451b18d0ef4d04b29cb250f12f4edb"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 25, 170 stars, from github-code-search); main class source: src/main/java/dev/danvega/initializr/SpringInitializrTui.java"
+
+[[source.unit]]
+name = "app"
+main = "dev.danvega.initializr.SpringInitializrTui"
+include = ["src/main/java/"]
+jars = ["app-dev-tamboui-tamboui-toolkit-0-6-0", "app-dev-tamboui-tamboui-core-0-6-0", "app-dev-tamboui-tamboui-widgets-0-6-0", "app-dev-tamboui-tamboui-tui-0-6-0", "app-dev-tamboui-tamboui-jline3-backend-0-6-0", "app-dev-tamboui-tamboui-css-0-6-0", "app-tools-jackson-core-jackson-databind-3-0-4", "app-tools-jackson-core-jackson-core-3-0-4", "jackson-annotations"]
+
+[[source]]
+name = "fractalrabbit"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/NationalSecurityAgency/fractalrabbit.git"
+commit = "346e6c5156f554949915df2328f8f33bf979aac0"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 25, 189 stars, from github-code-search); main class source: src/main/java/fractalRabbitGenerator/MainClassFR.java"
+
+[[source.unit]]
+name = "app"
+main = "fractalRabbitGenerator.MainClassFR"
+include = ["src/main/java/"]
+jars = ["app-org-apache-commons-commons-math3-3-6-1", "app-com-google-guava-guava-33-8-0-jre", "app-org-apache-commons-commons-csv-1-9-0", "app-org-knowm-xchart-xchart-3-8-1", "app-org-knowm-xchart-xchart-demo-3-8-1"]
+
+[[source]]
+name = "Jaco"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/zl1nq/Jaco.git"
+commit = "ca1a4111af23ec967cd68f7cb2147d91a4056011"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 21, 103 stars, from github-code-search); main class source: src/main/java/com/jaco/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "com.jaco.Main"
+include = ["src/main/java/"]
+jars = ["app-org-apache-httpcomponents-client5-httpclient5-5-5-2", "app-org-apache-httpcomponents-core5-httpcore5-5-3-4", "app-org-apache-httpcomponents-core5-httpcore5-h2-5-3-4", "app-org-jsoup-jsoup-1-23-2", "app-org-jline-jline-3-29-0", "app-com-fasterxml-jackson-core-jackson-databind-2-18-2", "app-com-fasterxml-jackson-core-jackson-core-2-18-2", "app-com-fasterxml-jackson-core-jackson-annotations-2-18-2", "app-com-fasterxml-jackson-dataformat-jackson-dataformat-yaml-2-18-2", "app-org-yaml-snakeyaml-2-3", "app-org-slf4j-slf4j-api-2-0-16", "app-ch-qos-logback-logback-classic-1-5-16", "app-ch-qos-logback-logback-core-1-5-16"]
+left_out = [
+    { classes = ["com/google/re2j/"], reason = "optional dependency com.google.re2j:re2j:1.8 of org.jsoup:jsoup:1.23.2; Go License is not on scripts/third_party.py's list" },
+    { classes = ["org/brotli/dec/"], reason = "optional dependency org.brotli:dec:0.1.2 of org.apache.httpcomponents.client5:httpclient5:5.5.2" },
+]
+
+[[source]]
+name = "dvbinspector"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/EricBerendsen/dvbinspector.git"
+commit = "82ced0ad1768e21f8ea3850e7113a0f13083301d"
+licence = "GPL-3.0"
+licence_files = ["COPYING"]
+fetch = ["/COPYING", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 21, 243 stars, from github-code-search); main class source: src/main/java/nl/digitalekabeltelevisie/main/DVBinspector.java"
+
+[[source.unit]]
+name = "app"
+main = "nl.digitalekabeltelevisie.main.DVBinspector"
+include = ["src/main/java/"]
+jars = ["app-org-jfree-jfreechart-1-5-6", "app-com-opencsv-opencsv-5-12-0", "app-org-apache-commons-commons-lang3-3-18-0", "app-com-googlecode-soundlibs-jlayer-1-0-1-4"]
+
+[[source]]
+name = "dualsub"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/bonigarcia/dualsub.git"
+commit = "a4caf04a0cd79bd9fab6bde0726afcd88b2d9f1d"
+licence = "GPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 21, 218 stars, from github-code-search); main class source: src/main/java/io/github/bonigarcia/dualsub/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "io.github.bonigarcia.dualsub.Main"
+include = ["src/main/java/"]
+jars = ["app-com-github-albfernandez-juniversalchardet-2-5-2", "app-com-formdev-flatlaf-3-8", "app-com-miglayout-miglayout-swing-11-5-2", "app-com-miglayout-miglayout-core-11-5-2", "app-org-slf4j-slf4j-api-2-0-20", "app-org-slf4j-slf4j-simple-2-0-20", "app-com-google-code-gson-gson-2-15-0", "app-info-picocli-picocli-4-7-7"]
+
+[[source]]
+name = "jstall"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/parttimenerd/jstall.git"
+commit = "29b1c53da95643570776df067c411b5ab3413aed"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 17, 54 stars, from github-code-search); main class source: src/main/java/me/bechberger/jstall/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "me.bechberger.jstall.Main"
+include = ["src/main/java/"]
+jars = ["app-me-bechberger-util-femtojson-0-4-2", "app-me-bechberger-jthreaddump-0-5-8", "app-me-bechberger-ap-loader-all-4-6-14", "app-org-jetbrains-annotations-26-1-0", "app-me-bechberger-util-femtocli-0-4-4"]
+left_out = [
+    { classes = ["com/sun/tools/attach/"], reason = "JDK module jdk.attach, not a third-party jar" },
+]
+
+[[source]]
+name = "Java-humanify"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/Initial-One/Java-humanify.git"
+commit = "e66c814ec9388132a9eb3211703b9ba9aca5db54"
+licence = "Apache-2.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 17, 154 stars, from github-code-search); main class source: src/main/java/com/initialone/jhumanify/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "com.initialone.jhumanify.Main"
+include = ["src/main/java/"]
+jars = ["app-info-picocli-picocli-4-7-6", "app-com-github-javaparser-javaparser-symbol-solver-core-3-26-2", "app-com-github-javaparser-javaparser-core-3-26-2", "app-com-fasterxml-jackson-core-jackson-databind-2-17-1", "app-com-fasterxml-jackson-core-jackson-core-2-17-1", "app-com-fasterxml-jackson-core-jackson-annotations-2-17-1", "app-com-squareup-okhttp3-okhttp-4-12-0", "app-com-squareup-okio-okio-jvm-3-6-0", "app-org-jetbrains-kotlin-kotlin-stdlib-1-8-21", "app-com-google-googlejavaformat-google-java-format-1-22-0", "app-com-google-guava-guava-33-8-0-jre"]
+left_out = [
+    { classes = ["sun/misc/Unsafe"], reason = "JDK module jdk.unsupported (declined in tests/status/features.toml), not a third-party jar" },
+]
+
+[[jar]]
+name = "app-ch-qos-logback-logback-core-1-5-16"
+coordinates = "ch.qos.logback:logback-core:1.5.16"
+sha256 = "f15e206b98ca25294506d2dadfe5ce2a6da9df9cf7c85d8e7191f99a422df3c9"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-annotations-2-17-1"
+coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.17.1"
+sha256 = "fccad82e13172c0e4384db71577219c9b8631c0820f4b18daaa57016fb661c76"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-annotations-2-18-2"
+coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.18.2"
+sha256 = "581bd61000ef7648943f781ca05689e56d03f6052748365a8e2b3a9b5d3fa32f"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-core-2-17-1"
+coordinates = "com.fasterxml.jackson.core:jackson-core:2.17.1"
+sha256 = "ddb26c8a1f1a84535e8213c48b35b253370434e3287b3cf15777856fc4e58ce6"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-core-2-18-2"
+coordinates = "com.fasterxml.jackson.core:jackson-core:2.18.2"
+sha256 = "d8054ae7c0d1c2d2f55d28e46026ebe5892881f3fab5f439233184381c3b4a1f"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-databind-2-17-1"
+coordinates = "com.fasterxml.jackson.core:jackson-databind:2.17.1"
+sha256 = "b6ca2f7d5b1ab245cec5495ec339773d2d90554c48592590673fb18f4400a948"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-databind-2-18-2"
+coordinates = "com.fasterxml.jackson.core:jackson-databind:2.18.2"
+sha256 = "4b364e6850dc89172fcf1d4dd26b8ff5488eda44ff4657e22dd265203dd5ab3c"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-dataformat-jackson-dataformat-yaml-2-18-2"
+coordinates = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.18.2"
+sha256 = "381a1c0711e4bb88561a6c0008b5a945465628ca07764ccd66a0d97ee07ad612"
+
+[[jar]]
+name = "app-com-formdev-flatlaf-3-8"
+coordinates = "com.formdev:flatlaf:3.8"
+sha256 = "8d8489dee6b9512a669be7670fd2d010f6a7dcfb23b622329ce3c61f8529e76b"
+
+[[jar]]
+name = "app-com-github-albfernandez-juniversalchardet-2-5-2"
+coordinates = "com.github.albfernandez:juniversalchardet:2.5.2"
+sha256 = "d744fe24d37748d99443146e99c668bfbe13bb305387ec65f3c398788679db5b"
+
+[[jar]]
+name = "app-com-github-javaparser-javaparser-core-3-26-2"
+coordinates = "com.github.javaparser:javaparser-core:3.26.2"
+sha256 = "3e3e0c65d57d12797dbead3df1ebb28e7583737d0cd1f2a898dba6febd50ab88"
+
+[[jar]]
+name = "app-com-github-javaparser-javaparser-symbol-solver-core-3-26-2"
+coordinates = "com.github.javaparser:javaparser-symbol-solver-core:3.26.2"
+sha256 = "34c7ee5e4b860ebcc9ccf828e9a5217bbd6ab940b4bf897ec65aebc4056e044a"
+
+[[jar]]
+name = "app-com-google-code-gson-gson-2-15-0"
+coordinates = "com.google.code.gson:gson:2.15.0"
+sha256 = "96d3dd843dc2911de01cdabcd50064cb9e860353102a0a78c96fd833d396fc7d"
+
+[[jar]]
+name = "app-com-google-googlejavaformat-google-java-format-1-22-0"
+coordinates = "com.google.googlejavaformat:google-java-format:1.22.0"
+sha256 = "4f4bdba0f2a3d7e84be47683a0c2a4ba69024d29d906d09784181f68f04af792"
+
+[[jar]]
+name = "app-com-google-guava-guava-33-8-0-jre"
+coordinates = "com.google.guava:guava:33.8.0-jre"
+sha256 = "97b79ec3f2c0a6313a0c2df51ce1abdf8907e6531803467b81efcaaf99b35161"
+
+[[jar]]
+name = "app-com-googlecode-soundlibs-jlayer-1-0-1-4"
+coordinates = "com.googlecode.soundlibs:jlayer:1.0.1.4"
+sha256 = "863a51470ab4d581c6269dcd5a0471a226932ec5b2ef3f79fe86ab559387ac5c"
+
+[[jar]]
+name = "app-com-miglayout-miglayout-core-11-5-2"
+coordinates = "com.miglayout:miglayout-core:11.5.2"
+sha256 = "c2cfbbd26d08de283183af4ebfbb1e629c284e72e8cd577014672ab8e6e43756"
+
+[[jar]]
+name = "app-com-miglayout-miglayout-swing-11-5-2"
+coordinates = "com.miglayout:miglayout-swing:11.5.2"
+sha256 = "f7e1f78da60b5a2abc4f7d00cdb5eaaa7a7425cf46a4c5d6ad7922d298f626db"
+
+[[jar]]
+name = "app-com-opencsv-opencsv-5-12-0"
+coordinates = "com.opencsv:opencsv:5.12.0"
+sha256 = "f1c55d80a92c8ecfe3f15fb71785d5b156f3674cb5b9ad55dcfd378ffeed2960"
+
+[[jar]]
+name = "app-com-squareup-okhttp3-okhttp-4-12-0"
+coordinates = "com.squareup.okhttp3:okhttp:4.12.0"
+sha256 = "b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0"
+
+[[jar]]
+name = "app-com-squareup-okio-okio-jvm-3-6-0"
+coordinates = "com.squareup.okio:okio-jvm:3.6.0"
+sha256 = "67543f0736fc422ae927ed0e504b98bc5e269fda0d3500579337cb713da28412"
+
+[[jar]]
+name = "app-dev-tamboui-tamboui-core-0-6-0"
+coordinates = "dev.tamboui:tamboui-core:0.6.0"
+sha256 = "8df9aa491753cb30907fc298c0df941c66dcd1cea16e75308be32ff02c3b2516"
+
+[[jar]]
+name = "app-dev-tamboui-tamboui-css-0-6-0"
+coordinates = "dev.tamboui:tamboui-css:0.6.0"
+sha256 = "336e15a535a4bda76a45bae24192557b3bf380944138dff718e6cbaa1680cade"
+
+[[jar]]
+name = "app-dev-tamboui-tamboui-jline3-backend-0-6-0"
+coordinates = "dev.tamboui:tamboui-jline3-backend:0.6.0"
+sha256 = "cfa0ba02f32db2e5cf688b9fef1104c87aa9ee76b1f4882c5f00b994cef74e8c"
+
+[[jar]]
+name = "app-dev-tamboui-tamboui-toolkit-0-6-0"
+coordinates = "dev.tamboui:tamboui-toolkit:0.6.0"
+sha256 = "f624695a4f12cf42f3eaf4d2e7f787eeed3740054c90b017cad99eef211f3086"
+
+[[jar]]
+name = "app-dev-tamboui-tamboui-tui-0-6-0"
+coordinates = "dev.tamboui:tamboui-tui:0.6.0"
+sha256 = "fe898a0e93b90e142f0a7873afad7f57b5643c4abf5ee7ee6c2df3ff6cb4b699"
+
+[[jar]]
+name = "app-dev-tamboui-tamboui-widgets-0-6-0"
+coordinates = "dev.tamboui:tamboui-widgets:0.6.0"
+sha256 = "59793de74b7fd14a2df0e2b20e281a1c44a8d5e8390f69beddb1e8101d0e848f"
+
+[[jar]]
+name = "app-info-picocli-picocli-4-7-6"
+coordinates = "info.picocli:picocli:4.7.6"
+sha256 = "ed441183f309b93f104ca9e071e314a4062a893184e18a3c7ad72ec9cba12ba0"
+
+[[jar]]
+name = "app-info-picocli-picocli-4-7-7"
+coordinates = "info.picocli:picocli:4.7.7"
+sha256 = "f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8"
+
+[[jar]]
+name = "app-me-bechberger-ap-loader-all-4-6-14"
+coordinates = "me.bechberger:ap-loader-all:4.6-14"
+sha256 = "649ae6a0dd9183938593e7240b2fcccbbcaed3bdb86beeafdb9afc5d9923553e"
+
+[[jar]]
+name = "app-me-bechberger-jthreaddump-0-5-8"
+coordinates = "me.bechberger:jthreaddump:0.5.8"
+sha256 = "b7d7d2b3693457afb60ca4952f6e169622f1586d3dd102135da1fd0bbd6aa5ba"
+
+[[jar]]
+name = "app-me-bechberger-util-femtocli-0-4-4"
+coordinates = "me.bechberger.util:femtocli:0.4.4"
+sha256 = "e57f837a05c9a7e4e75d88e8b2295fc908a3fdb69f0cb791bb98540da34598c7"
+
+[[jar]]
+name = "app-me-bechberger-util-femtojson-0-4-2"
+coordinates = "me.bechberger.util:femtojson:0.4.2"
+sha256 = "056860de941d324f204d35ad18d195771ba2eb547a37983025e661b24f939afd"
+
+[[jar]]
+name = "app-org-agrona-agrona-2-7-2"
+coordinates = "org.agrona:agrona:2.7.2"
+sha256 = "eb32ab584c6bd7574c9ff15880841b3cda21b7e5a4ffb7b46c697c418d5d089e"
+
+[[jar]]
+name = "app-org-apache-commons-commons-csv-1-9-0"
+coordinates = "org.apache.commons:commons-csv:1.9.0"
+sha256 = "c418d6aab4db4f1f70983d355de8d7c1e755c754820a92294da2e5f5081022cc"
+
+[[jar]]
+name = "app-org-apache-commons-commons-lang3-3-18-0"
+coordinates = "org.apache.commons:commons-lang3:3.18.0"
+sha256 = "4eeeae8d20c078abb64b015ec158add383ac581571cddc45c68f0c9ae0230720"
+
+[[jar]]
+name = "app-org-apache-httpcomponents-client5-httpclient5-5-5-2"
+coordinates = "org.apache.httpcomponents.client5:httpclient5:5.5.2"
+sha256 = "5aec3f3447ec816e593e380b59fbe3e42083318af6b215bc177386f7742f6146"
+
+[[jar]]
+name = "app-org-apache-httpcomponents-core5-httpcore5-5-3-4"
+coordinates = "org.apache.httpcomponents.core5:httpcore5:5.3.4"
+sha256 = "f2b2fd7a0164e8c3120cd8437bc9fea439239e165c17262b3e907daa7e979f80"
+
+[[jar]]
+name = "app-org-apache-httpcomponents-core5-httpcore5-h2-5-3-4"
+coordinates = "org.apache.httpcomponents.core5:httpcore5-h2:5.3.4"
+sha256 = "1fb4f34e4b612e7c127ad693335583587850b17ce9b1c366f9de1ca49fe2c781"
+
+[[jar]]
+name = "app-org-jcommander-jcommander-3-0"
+coordinates = "org.jcommander:jcommander:3.0"
+sha256 = "b884e8dc1e0c3cca42312357bc030cd1db921afb891c9181b697676a59c06101"
+
+[[jar]]
+name = "app-org-jetbrains-annotations-26-1-0"
+coordinates = "org.jetbrains:annotations:26.1.0"
+sha256 = "ebc7aec252ed0c7d2d04c039d7f00e69f7b86b1f493c741d67b3ef31b986b054"
+
+[[jar]]
+name = "app-org-jetbrains-kotlin-kotlin-stdlib-1-8-21"
+coordinates = "org.jetbrains.kotlin:kotlin-stdlib:1.8.21"
+sha256 = "042a1cd1ac976cdcfe5eb63f1d8e0b0b892c9248e15a69c8cfba495d546ea52a"
+
+[[jar]]
+name = "app-org-jfree-jfreechart-1-5-6"
+coordinates = "org.jfree:jfreechart:1.5.6"
+sha256 = "be7ae6310ca005ac98eceb74fa514af88cad098c808845786f762ca08a5b4bb3"
+
+[[jar]]
+name = "app-org-jline-jline-3-29-0"
+coordinates = "org.jline:jline:3.29.0"
+sha256 = "99c22a966838ba4291e69a5dd5689afd049500eb9362b23baace731f9c9c97dd"
+
+[[jar]]
+name = "app-org-jsoup-jsoup-1-23-2"
+coordinates = "org.jsoup:jsoup:1.23.2"
+sha256 = "e9d8c856856680427f096d156f02a414289985c930998fcb519ce5be39b42003"
+
+[[jar]]
+name = "app-org-knowm-xchart-xchart-3-8-1"
+coordinates = "org.knowm.xchart:xchart:3.8.1"
+sha256 = "610bb64d90bac7d2aeb25e7476d8b8df3d0f484315442dcab62685ff707c5ba5"
+
+[[jar]]
+name = "app-org-knowm-xchart-xchart-demo-3-8-1"
+coordinates = "org.knowm.xchart:xchart-demo:3.8.1"
+sha256 = "e966104c6e989078a766a22da6646125c5f3590f5f96b3b73da59e01f81668be"
+
+[[jar]]
+name = "app-org-magicwerk-brownies-collections-0-9-14"
+coordinates = "org.magicwerk:brownies-collections:0.9.14"
+sha256 = "a36159e7a365658a76ab01891559c7ed1730cd638c6f5bbf2ac5dfb8140e501b"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-api-2-0-16"
+coordinates = "org.slf4j:slf4j-api:2.0.16"
+sha256 = "a12578dde1ba00bd9b816d388a0b879928d00bab3c83c240f7013bf4196c579a"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-api-2-0-20"
+coordinates = "org.slf4j:slf4j-api:2.0.20"
+sha256 = "7e1446499b359675d8aabe6af2de86b85e72ae8a2a932c0b40d0e5ba57097439"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-simple-2-0-17"
+coordinates = "org.slf4j:slf4j-simple:2.0.17"
+sha256 = "ddfea59ac074c6d3e24ac2c38622d2d963895e17f70b38ed4bdae4d780be6964"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-simple-2-0-20"
+coordinates = "org.slf4j:slf4j-simple:2.0.20"
+sha256 = "8e701404786a4f87219d39d4853c86dfe4e86ae99376a39749df6c08e75022e0"
+
+[[jar]]
+name = "app-org-yaml-snakeyaml-2-3"
+coordinates = "org.yaml:snakeyaml:2.3"
+sha256 = "63a76fe66b652360bd4c2c107e6f0258daa7d4bb492008ba8c26fcd230ff9146"
+
+[[jar]]
+name = "app-tools-jackson-core-jackson-core-3-0-4"
+coordinates = "tools.jackson.core:jackson-core:3.0.4"
+sha256 = "e07428df3c608f90a39f030d14755cea514b944e8148b2f95c9521e082c6959b"
+
+[[jar]]
+name = "app-tools-jackson-core-jackson-databind-3-0-4"
+coordinates = "tools.jackson.core:jackson-databind:3.0.4"
+sha256 = "bd2159939b413651415bb9c4e08f14aac75748008af9bb95855918a3bd92474d"
+
+[[jar]]
+name = "app-ch-qos-logback-logback-classic-1-6-3"
+coordinates = "ch.qos.logback:logback-classic:1.6.3"
+sha256 = "beebede8db065fe1b72909ecc66bb49acda618901635d86c25fce14a5915e37e"
+
+[[jar]]
+name = "app-ch-qos-logback-logback-core-1-6-3"
+coordinates = "ch.qos.logback:logback-core:1.6.3"
+sha256 = "a6967a28c8b086dee75a694d2f6fb8830c71153539866d7d8af065c9b6df91e0"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-annotations-2-18-3"
+coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.18.3"
+sha256 = "8aa5740d80b5a5025508b41bbadbaa1fb3772267c628b2e30681a4f45f8b8931"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-annotations-2-22"
+coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.22"
+sha256 = "21ddb598807d3a51a876704eb979d9296e1c6a6f47ab1826ff88c6d6a127a2d0"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-core-2-18-3"
+coordinates = "com.fasterxml.jackson.core:jackson-core:2.18.3"
+sha256 = "056bc4d3e5e53ce821450fa97b3f9e0f8dde125cf6da6884353bb1f09582e1d9"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-core-jackson-databind-2-18-3"
+coordinates = "com.fasterxml.jackson.core:jackson-databind:2.18.3"
+sha256 = "510bdda75a7a6186c5bf33b851239488a1450906ae5757121f2e1cc48a7e108f"
+
+[[jar]]
+name = "app-com-fasterxml-jackson-dataformat-jackson-dataformat-yaml-2-18-3"
+coordinates = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.18.3"
+sha256 = "3ca00e47cfcb43e79438ddcfc8fc735e9ebac3824fb7769138609be6bd56e483"
+
+[[jar]]
+name = "app-com-github-librepdf-openpdf-1-3-28"
+coordinates = "com.github.librepdf:openpdf:1.3.28"
+sha256 = "4ffd0c4dc3a8f2fc040bd586a6929abad8fe5cfff1af88dd942105452b34064d"
+
+[[jar]]
+name = "app-com-twelvemonkeys-common-common-image-3-15-3"
+coordinates = "com.twelvemonkeys.common:common-image:3.15.3"
+sha256 = "702f6edcbc91046c8a41c15d3a35e19aa3196536507169654370e3467e48c481"
+
+[[jar]]
+name = "app-com-twelvemonkeys-common-common-io-3-15-3"
+coordinates = "com.twelvemonkeys.common:common-io:3.15.3"
+sha256 = "f5a164b4868ccef6baee5139d99b1b299fcc8f809dec882435b9a8fd61d473d3"
+
+[[jar]]
+name = "app-com-twelvemonkeys-common-common-lang-3-15-3"
+coordinates = "com.twelvemonkeys.common:common-lang:3.15.3"
+sha256 = "24454ab8b23d8aaf54bb3a54e2187fdb5d96561905157852bdf75dddb730f426"
+
+[[jar]]
+name = "app-com-twelvemonkeys-imageio-imageio-core-3-15-3"
+coordinates = "com.twelvemonkeys.imageio:imageio-core:3.15.3"
+sha256 = "14d96b09384c48484b376127a0338f66875e94a67c99a3e94440a724bf1e0f09"
+
+[[jar]]
+name = "app-com-twelvemonkeys-imageio-imageio-jpeg-3-15-3"
+coordinates = "com.twelvemonkeys.imageio:imageio-jpeg:3.15.3"
+sha256 = "91996d60eff6904bb2291bf01e0554b85a9f35060ffc85f2aeaddf62a589b4f3"
+
+[[jar]]
+name = "app-com-twelvemonkeys-imageio-imageio-pnm-3-15-3"
+coordinates = "com.twelvemonkeys.imageio:imageio-pnm:3.15.3"
+sha256 = "4230e4fd6438de0d3f47b18dad88868865ae360c4fa77d4441bd637f6f6ac86e"
+
+[[jar]]
+name = "app-com-twelvemonkeys-imageio-imageio-tga-3-15-3"
+coordinates = "com.twelvemonkeys.imageio:imageio-tga:3.15.3"
+sha256 = "87e3f8a0de1d4858fa89ae06886e18d1c97e2d0195a6466a17d135791bcf53a3"
+
+[[jar]]
+name = "app-com-twelvemonkeys-imageio-imageio-webp-3-15-3"
+coordinates = "com.twelvemonkeys.imageio:imageio-webp:3.15.3"
+sha256 = "70d8fe5daddcdebfc3f548014bc8bb00dfee10d082c303e77c0fd5b177cf50b2"
+
+[[jar]]
+name = "app-commons-codec-commons-codec-1-22-1"
+coordinates = "commons-codec:commons-codec:1.22.1"
+sha256 = "78a5d732fbd715e2d10bd7150d2f8030bae57267f8aacc5c88f642cb6c2e5d3f"
+
+[[jar]]
+name = "app-info-picocli-picocli-4-7-0"
+coordinates = "info.picocli:picocli:4.7.0"
+sha256 = "3f6ffb10ce853ef2f6f934b467ccc13c9c1708b4d83a1a5664fdb07e078e8e1c"
+
+[[jar]]
+name = "app-io-undertow-undertow-core-2-3-21-final"
+coordinates = "io.undertow:undertow-core:2.3.21.Final"
+sha256 = "f2d04081996efc46abc77b1e03eae98c3ee12a29423bd05dc11341383af3ca19"
+
+[[jar]]
+name = "app-io-undertow-undertow-servlet-2-3-21-final"
+coordinates = "io.undertow:undertow-servlet:2.3.21.Final"
+sha256 = "f58a88f55707a8fda037b39302c1f261ea92c03d2e922dcb2de2054e8a96b551"
+
+[[jar]]
+name = "app-javax-json-javax-json-api-1-1-4"
+coordinates = "javax.json:javax.json-api:1.1.4"
+sha256 = "0bdb79a0a5e0cce2d8d2d339ad53453cdf90045fe34c5e4b19b064bb1aee5876"
+
+[[jar]]
+name = "app-net-jafama-jafama-2-3-2"
+coordinates = "net.jafama:jafama:2.3.2"
+sha256 = "f5550bba9c6e14731c4542024180b4c430b26f8f2fb70cadf709a4de6f076991"
+
+[[jar]]
+name = "app-org-apache-httpcomponents-httpclient-4-5-14"
+coordinates = "org.apache.httpcomponents:httpclient:4.5.14"
+sha256 = "c8bc7e1c51a6d4ce72f40d2ebbabf1c4b68bfe76e732104b04381b493478e9d6"
+
+[[jar]]
+name = "app-org-apache-httpcomponents-httpcore-4-4-16"
+coordinates = "org.apache.httpcomponents:httpcore:4.4.16"
+sha256 = "6c9b3dd142a09dc468e23ad39aad6f75a0f2b85125104469f026e52a474e464f"
+
+[[jar]]
+name = "app-org-apache-jena-jena-arq-6-1-0"
+coordinates = "org.apache.jena:jena-arq:6.1.0"
+sha256 = "bc0fac2551db4b8616c861aab5b3bb5c7a3897e4516e8990bbab234a5a8f904c"
+
+[[jar]]
+name = "app-org-apache-jena-jena-base-6-1-0"
+coordinates = "org.apache.jena:jena-base:6.1.0"
+sha256 = "e5bf4dfd42ccd5e0ab731d4f6e405ad7273866fbb73fb2665be6045f52e94d15"
+
+[[jar]]
+name = "app-org-apache-jena-jena-core-6-1-0"
+coordinates = "org.apache.jena:jena-core:6.1.0"
+sha256 = "53378ad0a542d4ea467b79ecc1224ab7d2d28b2336772d351251778e692312b4"
+
+[[jar]]
+name = "app-org-apache-jena-jena-iri3986-6-1-0"
+coordinates = "org.apache.jena:jena-iri3986:6.1.0"
+sha256 = "8aa4be44c8715807608b2594feb2f03ddb59070998a8e5c2fe298b9cbeca6903"
+
+[[jar]]
+name = "app-org-apache-solr-solr-solrj-9-10-0"
+coordinates = "org.apache.solr:solr-solrj:9.10.0"
+sha256 = "395386ca4075669e41c42317dc19ce6fb2eb68c8be5db51f1cb39fa7cf76be13"
+
+[[jar]]
+name = "app-org-bouncycastle-bcpkix-jdk18on-1-79"
+coordinates = "org.bouncycastle:bcpkix-jdk18on:1.79"
+sha256 = "3639a24ddf9ba4b7eba0659b44770e91eba816421888e571f285aadefe532cd6"
+
+[[jar]]
+name = "app-org-bouncycastle-bcprov-jdk18on-1-79"
+coordinates = "org.bouncycastle:bcprov-jdk18on:1.79"
+sha256 = "0d81ecc3124536b539bce9aa3fe9621b7f84c9cee371b635a5b31c78b79ab1da"
+
+[[jar]]
+name = "app-org-bouncycastle-bcutil-jdk18on-1-79"
+coordinates = "org.bouncycastle:bcutil-jdk18on:1.79"
+sha256 = "c70b88ada58938cbc2f005d40329054078bcfa1149e6ffc03e9242eb6ab21836"
+
+[[jar]]
+name = "app-org-eclipse-persistence-org-eclipse-persistence-moxy-5-0-1"
+coordinates = "org.eclipse.persistence:org.eclipse.persistence.moxy:5.0.1"
+sha256 = "345d48a7961cc9f057e599f5301cee6a91b33f131f38e6000a67d89758ab50bb"
+
+[[jar]]
+name = "app-org-glassfish-javax-json-1-1-4"
+coordinates = "org.glassfish:javax.json:1.1.4"
+sha256 = "17fdeb7e22375a7fb40bb0551306f6dcf2b5743078668adcdf6c642c9a9ec955"
+
+[[jar]]
+name = "app-org-jboss-threads-jboss-threads-3-9-1"
+coordinates = "org.jboss.threads:jboss-threads:3.9.1"
+sha256 = "d3af2f6b942eae683ff2de7dfe68467f8d570cbba8db37fe858977349c3bf2aa"
+
+[[jar]]
+name = "app-org-jboss-xnio-xnio-api-3-8-16-final"
+coordinates = "org.jboss.xnio:xnio-api:3.8.16.Final"
+sha256 = "3572098fe1687dabd90f0222080fb158f63ca771c42ef1d39974434849f78bc4"
+
+[[jar]]
+name = "app-org-jboss-xnio-xnio-nio-3-8-16-final"
+coordinates = "org.jboss.xnio:xnio-nio:3.8.16.Final"
+sha256 = "cee1ad9674ff4615f492a314a986c77b7c223ae03255c77aacc60c6cea62d59c"
+
+[[jar]]
+name = "app-org-swinglabs-swingx-swingx-all-1-6-5-1"
+coordinates = "org.swinglabs.swingx:swingx-all:1.6.5-1"
+sha256 = "2a4f82979cd16d8f1c9eea232a985dff62bf69c4794a37b96099b20d322907c0"
+
+[[jar]]
+name = "app-org-xerial-sqlite-jdbc-3-54-1-0"
+coordinates = "org.xerial:sqlite-jdbc:3.54.1.0"
+sha256 = "f8dce420a6016278497f4f0560f65602b9db858de141b541cf91a4644ebe4639"
+
+[[jar]]
+name = "app-software-amazon-awssdk-auth-2-25-31"
+coordinates = "software.amazon.awssdk:auth:2.25.31"
+sha256 = "c1c497229450005244ffbaabddaee6523513230ab92f1d47dd8387e0ded19256"
+
+[[jar]]
+name = "app-software-amazon-awssdk-aws-core-2-25-31"
+coordinates = "software.amazon.awssdk:aws-core:2.25.31"
+sha256 = "c6198d6899b09497dc1172d8fddeeb70cd7bef20ee32fda99bd429d850bf89a5"
+
+[[jar]]
+name = "app-software-amazon-awssdk-endpoints-spi-2-25-31"
+coordinates = "software.amazon.awssdk:endpoints-spi:2.25.31"
+sha256 = "ad5e96ec0e9bfde319dc1c6dde0adedd03788ddb3c395102760fa23db729e9aa"
+
+[[jar]]
+name = "app-software-amazon-awssdk-http-client-spi-2-25-31"
+coordinates = "software.amazon.awssdk:http-client-spi:2.25.31"
+sha256 = "2bf9c74c3f7109b1433ce6298f4c9ca80a2f7e9f4a91e34a38ea128723b8b231"
+
+[[jar]]
+name = "app-software-amazon-awssdk-identity-spi-2-25-31"
+coordinates = "software.amazon.awssdk:identity-spi:2.25.31"
+sha256 = "7a651ede42786b0c54ba4c4725e907fd8e0e4a3c5965e86f2c966cbac413ef32"
+
+[[jar]]
+name = "app-software-amazon-awssdk-profiles-2-25-31"
+coordinates = "software.amazon.awssdk:profiles:2.25.31"
+sha256 = "4bd8745809f8e0d0ed31a9ad5cca93a9125833ca6e0515ee2cce52a53ced8d36"
+
+[[jar]]
+name = "app-software-amazon-awssdk-regions-2-25-31"
+coordinates = "software.amazon.awssdk:regions:2.25.31"
+sha256 = "d498d04cc01a07654266329d5ac064f9d22ecc8f236a8dd5aebd21ae95343d31"
+
+[[jar]]
+name = "app-software-amazon-awssdk-s3-2-25-31"
+coordinates = "software.amazon.awssdk:s3:2.25.31"
+sha256 = "5bcc668eaa74d4f150bf51b779479b9b8e73c6e754ceecc711560d2d5268f821"
+
+[[jar]]
+name = "app-software-amazon-awssdk-sdk-core-2-25-31"
+coordinates = "software.amazon.awssdk:sdk-core:2.25.31"
+sha256 = "c606f7016b47dc778159d5b0be29c31ab3d17293949f78416f9fcdc941917e35"
+
+[[jar]]
+name = "app-software-amazon-awssdk-sts-2-25-31"
+coordinates = "software.amazon.awssdk:sts:2.25.31"
+sha256 = "6685b30dc3a3604c90892e8155890f7c8c59c0164abb7dbcdb3fca296e27c95a"
+
+[[jar]]
+name = "app-software-amazon-awssdk-utils-2-25-31"
+coordinates = "software.amazon.awssdk:utils:2.25.31"
+sha256 = "2447752895f9c6bba770b8414a548fbe4ed1dee34fc943c1f28ff2263f16955b"
+
+[[excluded]]
+name = "craftinginterpreters"
+repository = "https://github.com/munificent/craftinginterpreters"
+commit = "795e23c80a929a886df53e926f1ed502b4c6ec87"
+reason = "Generator must create `Expr.java` and `Stmt.java` before `javac -proc:none`."
+
+[[excluded]]
+name = "aya"
+repository = "https://github.com/aya-lang/aya"
+commit = "121f3ebab59e384443f54b287c2b638dda633fcf"
+reason = "`javac`: `package com.mathlibrary.exception does not exist`; the listed core jar returned 404 from Maven Central."
+
+[[excluded]]
+name = "jphp"
+repository = "https://github.com/jphp-group/jphp"
+commit = "eefaac6d8195025ba53c2b7b0996a9c128b2ffb7"
+reason = "`javac --release 8`: `package com.sun.org.apache.bcel.internal.generic does not exist` and `sun.misc` is unavailable."
+
+[[excluded]]
+name = "roda"
+repository = "https://github.com/fergusq/roda"
+commit = "136603b0b122f418a890c7f17827e2f452d3b769"
+reason = "`javac`: `package org.kaivos.nept.parser does not exist`."
+
+[[excluded]]
+name = "fuzion"
+repository = "https://github.com/tokiwa-software/fuzion"
+commit = "dbb1d483e83b32f743f553c2076639396e38fd0d"
+reason = "`javac`: generated `AbstractInterpreter2` is missing; Gson and LSP classes are also absent."
+
+[[excluded]]
+name = "LemonC"
+repository = "https://github.com/yananlemon/LemonC"
+commit = "f1207b3b493f1cb867e2a01d2080e63e8071b8bd"
+reason = "`javac`: `package jasmin does not exist`; the declared jar returned 404 from Maven Central."
+
+[[excluded]]
+name = "Latte-lang"
+repository = "https://github.com/wkgcass/Latte-lang"
+commit = "a2ec38153041f716274d96629a2f4fc6aef79c8b"
+reason = "`javac`: `StringReader is abstract; cannot be instantiated`."
+
+[[excluded]]
+name = "jemu"
+repository = "https://github.com/ArkoSammy12/jemu"
+commit = "31b1e17c1a07a8ab14539e82f4d39a31d6cb758c"
+reason = "`javac`: `net.miginfocom.layout` is missing; sealed classes also require separate named module compilation."
+
+[[excluded]]
+name = "spice86"
+repository = "https://github.com/kevinferrare/spice86"
+commit = "d8b037b3ad5a8257a61acfb9faa35d495150c803"
+reason = "`javac`: `package javafx.scene.input does not exist`; JavaFX platform jars were not resolved."
+
+[[excluded]]
+name = "cfr"
+repository = "https://github.com/leibnitz27/cfr"
+commit = "c4145259dfcd8ad3e99004e4d9ecb0aed55dcc5a"
+reason = "`javac`: generated class `CfrVersionInfo` is missing."
+
+[[excluded]]
+name = "progex"
+repository = "https://github.com/ghaffarian/progex"
+commit = "b8c75255305ba45dbcf7d895f81f415375edcd5e"
+reason = "`javac`: `package ghaffarian.nanologger does not exist`; listed GitHub artifacts returned 404 from Maven Central."
+
+[[excluded]]
+name = "ant-ivy"
+repository = "https://github.com/apache/ant-ivy"
+commit = "e82f1882b1fdc580fc1c5dcd0935115ad963a747"
+reason = "`javac`: `package org.apache.oro.text does not exist`; further optional libraries and an API mismatch remain."
+
+[[excluded]]
+name = "creadur-rat"
+repository = "https://github.com/apache/creadur-rat"
+commit = "08a6944eff511e29f722d82fedfae663b6da314f"
+reason = "`javac`: `package org.apache.commons.lang3 does not exist`; the parent managed dependency set remains unresolved."
+
+[[excluded]]
+name = "jbake"
+repository = "https://github.com/jbake-org/jbake"
+commit = "ee32be317336158be567e002744398ef86c89afd"
+reason = "`javac`: `package org.apache.commons.configuration2 does not exist`; the Gradle variable based dependency set remains unresolved."
+
+[[excluded]]
+name = "telosys-cli"
+repository = "https://github.com/telosys-tools-bricks/telosys-cli"
+commit = "b7571df69cc4fa92b92ddde3c8284d31d70db32c"
+reason = "`javac`: `package org.telosys.tools.commons does not exist`; the declared Telosys artifacts returned 404 from Maven Central."
+
+[[excluded]]
+name = "sunflow"
+repository = "https://github.com/fpsunflower/sunflow"
+commit = "15fa9c6cc6729934181bb877e67f1d1c13679f89"
+reason = "`javac`: Janino `IClassBodyEvaluator` is unavailable with the tried Central jar; the bundled jar version is unspecified."
+
+[[excluded]]
+name = "claudb"
+repository = "https://github.com/tonivade/claudb"
+commit = "3509b4a2924c47836b53955d82efc73fb35cdd7a"
+reason = "`javac`: `package com.github.tonivade.resp.protocol does not exist`; the build file did not resolve its version."
+
+[[source]]
+name = "ForgeScope"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/brunnojob/ForgeScope.git"
+commit = "4caa79ba207865b65bbde31a6f5ef8814e3b1a5e"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 21, 283 stars, from github-code-search); main class source: src/main/java/dev/forgescope/Main.java"
+
+[[source.unit]]
+name = "app"
+main = "dev.forgescope.Main"
+include = ["src/main/java/"]
+jars = ["app-org-xerial-sqlite-jdbc-3-54-1-0", "app-org-slf4j-slf4j-api-1-7-36", "app-org-slf4j-slf4j-nop-1-7-36"]
+
+[[source]]
+name = "Pixelitor"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/lbalazscs/Pixelitor.git"
+commit = "2c6018fbf21498c658f23b35d8dceac9981ed88c"
+licence = "GPL-3.0"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 25, 267 stars, from github-code-search); main class source: src/main/java/pixelitor/Pixelitor.java"
+
+[[source.unit]]
+name = "app"
+main = "pixelitor.Pixelitor"
+include = ["src/main/java/"]
+jars = ["app-org-swinglabs-swingx-swingx-all-1-6-5-1", "app-net-jafama-jafama-2-3-2", "app-com-twelvemonkeys-imageio-imageio-jpeg-3-15-3", "app-com-twelvemonkeys-imageio-imageio-tga-3-15-3", "app-com-twelvemonkeys-imageio-imageio-pnm-3-15-3", "app-com-twelvemonkeys-imageio-imageio-webp-3-15-3", "app-com-twelvemonkeys-imageio-imageio-core-3-15-3", "app-com-twelvemonkeys-common-common-lang-3-15-3", "app-com-twelvemonkeys-common-common-io-3-15-3", "app-com-twelvemonkeys-common-common-image-3-15-3", "app-com-formdev-flatlaf-3-8"]
+
+[[source]]
+name = "floci-cli"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/floci-io/floci-cli.git"
+commit = "59dfcc923611af7c7521335bd98f1a5d70baf997"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 25, 198 stars, from github-code-search); main class source: src/main/java/io/floci/cli/FlociCli.java"
+
+[[source.unit]]
+name = "app"
+main = "io.floci.cli.FlociCli"
+include = ["src/main/java/"]
+jars = ["app-info-picocli-picocli-4-7-6", "app-com-fasterxml-jackson-core-jackson-databind-2-18-3", "app-com-fasterxml-jackson-core-jackson-core-2-18-3", "app-com-fasterxml-jackson-core-jackson-annotations-2-18-3", "app-com-fasterxml-jackson-dataformat-jackson-dataformat-yaml-2-18-3", "app-org-yaml-snakeyaml-2-3"]
+
+[[source]]
+name = "solr-import-export-json"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/freedev/solr-import-export-json.git"
+commit = "aabdd1e0bd087b93c86544369899dfce60d335a2"
+licence = "Apache-2.0"
+licence_files = ["LICENSE.txt"]
+fetch = ["/LICENSE.txt", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 17, 101 stars, from github-code-search); main class source: src/main/java/it/damore/solr/importexport/App.java"
+
+[[source.unit]]
+name = "app"
+main = "it.damore.solr.importexport.App"
+include = ["src/main/java/"]
+jars = ["app-ch-qos-logback-logback-classic-1-6-3", "app-ch-qos-logback-logback-core-1-6-3", "app-org-slf4j-slf4j-api-2-0-17", "app-org-apache-solr-solr-solrj-9-10-0", "app-org-apache-httpcomponents-httpclient-4-5-14", "app-org-apache-httpcomponents-httpcore-4-4-16", "app-commons-codec-commons-codec-1-22-1", "app-org-eclipse-persistence-org-eclipse-persistence-moxy-5-0-1", "app-commons-cli-commons-cli-1-11-0", "app-com-fasterxml-jackson-core-jackson-databind-2-22-2", "app-com-fasterxml-jackson-core-jackson-annotations-2-22", "app-com-fasterxml-jackson-core-jackson-core-2-22-2", "app-org-slf4j-jcl-over-slf4j-2-0-17", "app-org-apache-httpcomponents-httpmime-4-5-14", "app-org-apache-solr-solr-api-9-10-0"]
+
+[[source]]
+name = "JSON2RDF"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/AtomGraph/JSON2RDF.git"
+commit = "e858e9484c29b34e3c82804457ddfe30866178a4"
+licence = "Apache-2.0"
+licence_files = ["LICENSE.md"]
+fetch = ["/LICENSE.md", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 17, 95 stars, from github-code-search); main class source: src/main/java/com/atomgraph/etl/json/JSON2RDF.java"
+
+[[source.unit]]
+name = "app"
+main = "com.atomgraph.etl.json.JSON2RDF"
+include = ["src/main/java/"]
+jars = ["app-org-slf4j-slf4j-api-2-0-17", "app-org-slf4j-slf4j-simple-2-0-17", "app-javax-json-javax-json-api-1-1-4", "app-org-glassfish-javax-json-1-1-4", "app-org-apache-jena-jena-arq-6-1-0", "app-org-apache-jena-jena-core-6-1-0", "app-org-apache-jena-jena-base-6-1-0", "app-org-apache-jena-jena-iri3986-6-1-0", "app-info-picocli-picocli-4-7-0", "app-com-github-andrewoma-dexx-collection-0-7", "app-com-github-ben-manes-caffeine-caffeine-3-2-3", "app-commons-codec-commons-codec-1-22-0", "app-org-apache-commons-commons-lang3-3-20-0", "app-org-apache-thrift-libthrift-0-22-0"]
+left_out = [
+    { classes = ["com/google/protobuf/"], reason = "com.google.protobuf:protobuf-java:4.34.1 licence (BSD-3-Clause) is not on scripts/third_party.py's list" },
+]
+
+[[source]]
+name = "jpdfsigner"
+tier = "apps"
+kind = "program"
+repository = "https://github.com/zerodha/jpdfsigner.git"
+commit = "0137e42f087dcc62e090ce8181b58c48d56c1942"
+licence = "MIT"
+licence_files = ["LICENSE"]
+fetch = ["/LICENSE", "/pom.xml", "/src/main/java/"]
+notes = "Check-only modern-Java candidate (release 25, 72 stars, from github-code-search); main class source: src/main/java/com/zerodha/jpdfsigner/OpenPdfSigner.java"
+
+[[source.unit]]
+name = "app"
+main = "com.zerodha.jpdfsigner.OpenPdfSigner"
+include = ["src/main/java/"]
+jars = ["app-io-undertow-undertow-core-2-3-21-final", "app-io-undertow-undertow-servlet-2-3-21-final", "app-org-jboss-threads-jboss-threads-3-9-1", "app-org-jboss-xnio-xnio-api-3-8-16-final", "app-org-jboss-xnio-xnio-nio-3-8-16-final", "app-org-bouncycastle-bcprov-jdk18on-1-79", "app-org-bouncycastle-bcpkix-jdk18on-1-79", "app-org-bouncycastle-bcutil-jdk18on-1-79", "app-com-github-librepdf-openpdf-1-3-28", "app-com-google-code-gson-gson-2-11-0", "app-org-apache-commons-commons-lang3-3-18-0", "app-software-amazon-awssdk-s3-2-25-31", "app-software-amazon-awssdk-sts-2-25-31", "app-software-amazon-awssdk-sdk-core-2-25-31", "app-software-amazon-awssdk-aws-core-2-25-31", "app-software-amazon-awssdk-auth-2-25-31", "app-software-amazon-awssdk-regions-2-25-31", "app-software-amazon-awssdk-utils-2-25-31", "app-software-amazon-awssdk-http-client-spi-2-25-31", "app-software-amazon-awssdk-identity-spi-2-25-31", "app-software-amazon-awssdk-endpoints-spi-2-25-31", "app-software-amazon-awssdk-profiles-2-25-31", "app-org-jboss-logging-jboss-logging-3-4-3-final", "app-org-reactivestreams-reactive-streams-1-0-4", "app-org-slf4j-slf4j-api-1-7-30", "app-org-wildfly-common-wildfly-common-2-0-1", "app-software-amazon-awssdk-arns-2-25-31", "app-software-amazon-awssdk-checksums-2-25-31", "app-software-amazon-awssdk-checksums-spi-2-25-31", "app-software-amazon-awssdk-http-auth-2-25-31", "app-software-amazon-awssdk-http-auth-aws-2-25-31", "app-software-amazon-awssdk-http-auth-spi-2-25-31", "app-software-amazon-awssdk-json-utils-2-25-31", "app-software-amazon-awssdk-metrics-spi-2-25-31", "app-software-amazon-awssdk-protocol-core-2-25-31", "app-software-amazon-awssdk-aws-xml-protocol-2-25-31", "app-io-smallrye-common-smallrye-common-constraint-2-12-0", "app-io-smallrye-common-smallrye-common-cpu-2-12-0", "app-io-smallrye-common-smallrye-common-expression-2-4-0", "app-io-smallrye-common-smallrye-common-function-2-12-0", "app-io-smallrye-common-smallrye-common-net-2-4-0", "app-org-wildfly-client-wildfly-client-config-1-0-1-final", "app-software-amazon-awssdk-aws-query-protocol-2-25-31", "app-software-amazon-awssdk-third-party-jackson-core-2-25-31", "app-software-amazon-eventstream-eventstream-1-0-1"]
+left_out = [
+    { classes = ["org/apache/fop/"], reason = "optional dependency org.apache.xmlgraphics:fop:2.7 of com.github.librepdf:openpdf:1.3.28" },
+    { classes = ["org/apache/log4j/"], reason = "provided scope dependency log4j:log4j:1.2.17 of org.jboss.logging:jboss-logging:3.4.3.Final" },
+    { classes = ["org/apache/logging/log4j/"], reason = "provided scope dependency org.apache.logging.log4j:log4j-api:2.17.1 of org.jboss.logging:jboss-logging:3.4.3.Final" },
+    { classes = ["org/jboss/logmanager/"], reason = "provided scope dependency org.jboss.logmanager:jboss-logmanager:2.1.18.Final of org.jboss.logging:jboss-logging:3.4.3.Final" },
+    { classes = ["org/osgi/framework/"], reason = "provided optional dependency org.osgi:org.osgi.core:6.0.0 of org.jboss.xnio:xnio-api:3.8.16.Final" },
+    { classes = ["org/slf4j/impl/StaticLoggerBinder"], reason = "optional SLF4J 1.7 binding; jpdfsigner/pom.xml declares no SLF4J binding" },
+    { classes = ["software/amazon/awssdk/crt/"], reason = "optional dependency software.amazon.awssdk.crt:aws-crt:0.29.9 of software.amazon.awssdk:s3:2.25.31 and http-auth-aws:2.25.31" },
+    { classes = ["sun/misc/Unsafe"], reason = "JDK module jdk.unsupported (declined in tests/status/features.toml), not a third-party jar" },
+]
+
+# Transitive jars pinned for corpus apps (#445).
+
+[[jar]]
+name = "app-com-github-andrewoma-dexx-collection-0-7"
+coordinates = "com.github.andrewoma.dexx:collection:0.7"
+sha256 = "e50cbc8379325ee17e8127eed7eb88fb70b94ba16e5e3d97e12401a1fc248fb8"
+licence = "MIT"
+
+[[jar]]
+name = "app-com-github-ben-manes-caffeine-caffeine-3-2-3"
+coordinates = "com.github.ben-manes.caffeine:caffeine:3.2.3"
+sha256 = "ca70c90a5d1ce1511880ce9c93d4ad22108f61111d3daf91eb52762b571bd179"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-com-google-code-gson-gson-2-3-1"
+coordinates = "com.google.code.gson:gson:2.3.1"
+sha256 = "13f44a2f6ead058da80a91ee650c073871942468e684a9bf6a0d0319138924ce"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-commons-codec-commons-codec-1-22-0"
+coordinates = "commons-codec:commons-codec:1.22.0"
+sha256 = "d164fe79f262c32d9b18a0b5b2d317d1c27653d5e98fd2b998c24bf901c72ce4"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-org-slf4j-jcl-over-slf4j-2-0-17"
+coordinates = "org.slf4j:jcl-over-slf4j:2.0.17"
+sha256 = "affd06771589ebfe454bb11315a4f466ecaa135b95f3e7939534cf1d2fd7064c"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-org-apache-httpcomponents-httpmime-4-5-14"
+coordinates = "org.apache.httpcomponents:httpmime:4.5.14"
+sha256 = "d401243d5c6eae928a37121b6e819158c8c32ea0584793e7285bb489ab2a3d17"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-org-apache-logging-log4j-log4j-api-2-14-1"
+coordinates = "org.apache.logging.log4j:log4j-api:2.14.1"
+sha256 = "8caf58db006c609949a0068110395a33067a2bad707c3da35e959c0473f9a916"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-org-apache-solr-solr-api-9-10-0"
+coordinates = "org.apache.solr:solr-api:9.10.0"
+sha256 = "ead657c0b7cf655531a58e727fa99bb9ba65bc6d1966a842e24fc957cfbdd611"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-org-apache-thrift-libthrift-0-22-0"
+coordinates = "org.apache.thrift:libthrift:0.22.0"
+sha256 = "dfd26d55b0c88e065ec795cdf8a823128021eebd310e4895cbb4289b56445383"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-org-jboss-logging-jboss-logging-3-4-1-final"
+coordinates = "org.jboss.logging:jboss-logging:3.4.1.Final"
+sha256 = "8efe877d93e5e1057a1388b2950503b88b0c28447364fde08adbec61e524eeb8"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-org-jboss-logging-jboss-logging-3-4-3-final"
+coordinates = "org.jboss.logging:jboss-logging:3.4.3.Final"
+sha256 = "0b324cca4d550060e51e70cc0045a6cce62f264278ec1f5082aafeb670fcac49"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-org-jetbrains-kotlin-kotlin-metadata-jvm-2-4-0"
+coordinates = "org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0"
+sha256 = "9aadc51c588e76c8cf3d83d4090e46a4b687f2edaa1fdf65aa9fe44223294927"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-org-jetbrains-kotlin-kotlin-stdlib-2-4-0"
+coordinates = "org.jetbrains.kotlin:kotlin-stdlib:2.4.0"
+sha256 = "ccb14ff83fabcb11458b798dbc9824748ccdffeec79c9aba789e6ed1cda86b1c"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-org-reactivestreams-reactive-streams-1-0-4"
+coordinates = "org.reactivestreams:reactive-streams:1.0.4"
+sha256 = "f75ca597789b3dac58f61857b9ac2e1034a68fa672db35055a8fb4509e325f28"
+licence = "MIT-0"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-api-1-7-30"
+coordinates = "org.slf4j:slf4j-api:1.7.30"
+sha256 = "cdba07964d1bb40a0761485c6b1e8c2f8fd9eb1d19c53928ac0d7f9510105c57"
+licence = "MIT"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-simple-1-7-21"
+coordinates = "org.slf4j:slf4j-simple:1.7.21"
+sha256 = "a20179cc3ded2d7e2f5def4ccb34b2d0836e2f8c9e79352a6babd6a6559cc8e0"
+licence = "MIT"
+
+[[jar]]
+name = "app-org-slf4j-slf4j-simple-1-7-24"
+coordinates = "org.slf4j:slf4j-simple:1.7.24"
+sha256 = "f355241d362fe9a3400c7bcb4e4d49927fecf09901dc46d940a6ca91bcf48191"
+licence = "MIT"
+
+[[jar]]
+name = "app-org-wildfly-common-wildfly-common-2-0-1"
+coordinates = "org.wildfly.common:wildfly-common:2.0.1"
+sha256 = "fa4a710db7ae3e598a5f41639eb54e9f7b09de5fd0f58f56bd6070f21d956374"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-awssdk-arns-2-25-31"
+coordinates = "software.amazon.awssdk:arns:2.25.31"
+sha256 = "0ddcc8dda37ec5d1335d00f40b11080f4d88a706dba2f5538007f9b4f2bcabd3"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-awssdk-aws-xml-protocol-2-25-31"
+coordinates = "software.amazon.awssdk:aws-xml-protocol:2.25.31"
+sha256 = "043dc37f20b03c68ef6a2a76ab26aac5c5b480a2903e23724a2539ca88aaf57b"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-awssdk-checksums-2-25-31"
+coordinates = "software.amazon.awssdk:checksums:2.25.31"
+sha256 = "a29d06341cb2e2cdefb538fe938950c51aa49d381d0e83a1ba8b33f5d561b7d5"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-awssdk-checksums-spi-2-25-31"
+coordinates = "software.amazon.awssdk:checksums-spi:2.25.31"
+sha256 = "89276714079e4825fea89e773b7c2c96fa0b168bc4f1c7973011e5f716fe5696"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-awssdk-http-auth-2-25-31"
+coordinates = "software.amazon.awssdk:http-auth:2.25.31"
+sha256 = "7ad021354a1c7d1be49b64aaaf3a4ef229b8bf2625a507372976edadc82e9ed6"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-awssdk-http-auth-aws-2-25-31"
+coordinates = "software.amazon.awssdk:http-auth-aws:2.25.31"
+sha256 = "1f26ff778957551a061ed54fd0a1d8f42a530c94ebe52623a8c759266780d635"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-awssdk-http-auth-spi-2-25-31"
+coordinates = "software.amazon.awssdk:http-auth-spi:2.25.31"
+sha256 = "8cc2e20205fb0d4174a8df2734e2928f9aefa2a7809fcde9e79686e2e2fbafc8"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-awssdk-json-utils-2-25-31"
+coordinates = "software.amazon.awssdk:json-utils:2.25.31"
+sha256 = "7539a9f50a1151a1a91e23c524a599f9029b7c3ea68721d558e09ae38c266390"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-awssdk-metrics-spi-2-25-31"
+coordinates = "software.amazon.awssdk:metrics-spi:2.25.31"
+sha256 = "c1bab4c3e198bc36bdd60557e47895bfc93cfb341111bcfbfc2c7dc0ada9366e"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-awssdk-protocol-core-2-25-31"
+coordinates = "software.amazon.awssdk:protocol-core:2.25.31"
+sha256 = "b088c0a374986c5788511791cd03623146f197764789a520f7ff200c015180f0"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-io-smallrye-common-smallrye-common-constraint-2-12-0"
+coordinates = "io.smallrye.common:smallrye-common-constraint:2.12.0"
+sha256 = "9000921eabb4d1a6f76ccf2376d3524041af62038740df1d10cf0f75b5c93630"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-io-smallrye-common-smallrye-common-cpu-2-12-0"
+coordinates = "io.smallrye.common:smallrye-common-cpu:2.12.0"
+sha256 = "9d1dd7d4234c58d89198d777fa1c6b7ad553366f5f6354b81cdc23204ef77090"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-io-smallrye-common-smallrye-common-expression-2-4-0"
+coordinates = "io.smallrye.common:smallrye-common-expression:2.4.0"
+sha256 = "be71fdb758e7ba5ff3ebbd9ac2df23ec3656ed73484c624192e13c42c1e8e7e8"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-io-smallrye-common-smallrye-common-function-2-12-0"
+coordinates = "io.smallrye.common:smallrye-common-function:2.12.0"
+sha256 = "f67b7de9ae9d52e47577e392538b1ce57296fae2e20d6b60d093bcd04b045a2c"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-io-smallrye-common-smallrye-common-net-2-4-0"
+coordinates = "io.smallrye.common:smallrye-common-net:2.4.0"
+sha256 = "c303c14b6f8dcfebbb3bf230c1c294e4c3f990e060b4a2c70e8ffcea3c9a6dee"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-org-wildfly-client-wildfly-client-config-1-0-1-final"
+coordinates = "org.wildfly.client:wildfly-client-config:1.0.1.Final"
+sha256 = "80a4e963ce94ebb043ecb0f2c0e77d327f23dc87d81350b863752eedfa2c3bb3"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-awssdk-aws-query-protocol-2-25-31"
+coordinates = "software.amazon.awssdk:aws-query-protocol:2.25.31"
+sha256 = "84bd50ba64b61fa1437ccf35d1fa9168a58f784a570f20425418e3b9841ca33a"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-awssdk-third-party-jackson-core-2-25-31"
+coordinates = "software.amazon.awssdk:third-party-jackson-core:2.25.31"
+sha256 = "5674052ade0a49b0e211ad2570aac88e54d7799ac33b172dda625dea611b7868"
+licence = "Apache-2.0"
+
+[[jar]]
+name = "app-software-amazon-eventstream-eventstream-1-0-1"
+coordinates = "software.amazon.eventstream:eventstream:1.0.1"
+sha256 = "0c37d8e696117f02c302191b8110b0d0eb20fa412fce34c3a269ec73c16ce822"
+licence = "Apache-2.0"

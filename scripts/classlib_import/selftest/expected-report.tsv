@@ -1,0 +1,24 @@
+applied	java/lang/Widget.java	Remove	removed()
+applied	java/lang/Widget.java	Rename	clone0() -> clone
+applied	java/util/Gadget.java	Superclass	java.lang.Object
+applied	java/util/Sprocket.java	Rename	equals0(java.lang.Object) -> equals
+applied	java/util/Sprocket.java	Rename	equals(java.lang.Object) replaced by equals0(java.lang.Object)
+dropped	java/lang/Widget.java	Import
+dropped	java/lang/Widget.java	NoSideEffects
+dropped	java/lang/Widget.java	NoSideEffects
+file	java/lang/Gizmo.java	org/teavm/classlib/java/lang/TGizmo.java	java.lang.Gizmo
+file	java/lang/Long.java	org/teavm/classlib/java/lang/TLong.java	java.lang.Long
+file	java/lang/Widget.java	org/teavm/classlib/java/lang/TWidget.java	java.lang.Widget
+file	java/time/Moment.java	org/threeten/bp/Moment.java	java.time.Moment
+file	java/time/temporal/Unit.java	org/threeten/bp/temporal/Unit.java	java.time.temporal.Unit
+file	java/util/Cog.java	org/teavm/classlib/java/util/TCog.java	java.util.Cog
+file	java/util/Gadget.java	org/teavm/classlib/java/util/TGadget.java	java.util.Gadget
+file	java/util/Gear.java	org/teavm/classlib/java/util/TGear.java	java.util.Gear
+file	java/util/Sprocket.java	org/teavm/classlib/java/util/TSprocket.java	java.util.Sprocket
+native	java/lang/Long	compare	(JJ)I
+native	java/lang/Widget	size	(Ljava/lang/Widget;[Ljava/lang/Widget;Ljava/lang/String;)I
+refused	org/teavm/classlib/java/lang/TBsd.java	licence header is not Apache-2.0
+refused	org/teavm/classlib/java/lang/TDelegating.java	TeaVM annotation @org.teavm.interop.DelegateTo is not handled by the import tool
+refused	org/teavm/classlib/java/lang/TInteger.java	java.lang.Integer is rewritten by TeaVM's NumericClassTransformer, BaseClassesTransformation
+refused	org/teavm/classlib/java/util/TCollide.java	Random would resolve to java.util.Random
+transformed	java/lang/Long.java	NumericClassTransformer, BaseClassesTransformation

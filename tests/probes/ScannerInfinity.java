@@ -1,0 +1,2 @@
+import java.util.Scanner;
+public class ScannerInfinity { public static void main(String[] a) { for (String t : new String[] {"∞", "-∞", "+∞", "∞1", "1∞", "-NaN"}) { Scanner s = new Scanner(t); String r; try { r = String.valueOf(s.nextFloat()); } catch (Exception e) { r = e.getClass().getSimpleName() + ": " + e.getMessage(); } System.out.println(t + " float -> " + r + " / hasNextFloat " + new Scanner(t).hasNextFloat()); } } }

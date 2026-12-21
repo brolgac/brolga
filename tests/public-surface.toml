@@ -1,0 +1,608 @@
+# The public surface of brolgac and who agreed to it. `scripts/public_surface.py` compares this list
+# with the compiler, the runtime and the library, and fails on an item that is missing here and on an
+# entry that matches nothing. The owner agrees to each addition (decision 0150).
+#
+# `by` is the number of the decision record or issue that adopted the names. "pending" means that
+# nobody is on record as agreeing; `why` says what the names are. A release needs every pending entry
+# settled (docs/releases/RELEASING.md). Only a library entry may be a pattern.
+
+[[approved]]
+sort = "option"
+by = "0017"
+names = [
+    "--main", "-cp", "--classpath", "--resources", "--resources=referenced", "--resources=all", "-ea", "--max-heap",
+    "--stack-size", "--project", "--no-project", "--settings", "--run", "--format", "--format=json",
+]
+
+[[approved]]
+sort = "option"
+by = "0045"
+names = [
+    "--check", "--throws", "--throws-all",
+]
+
+[[approved]]
+sort = "option"
+by = "0037"
+names = [
+    "--target-cpu", "--target-cpu=baseline", "--target-cpu=native",
+]
+
+[[approved]]
+sort = "option"
+by = "0007"
+names = [
+    "--trap-proofs",
+]
+
+[[approved]]
+sort = "option"
+by = "0088"
+names = [
+    "--no-strip",
+]
+
+[[approved]]
+sort = "option"
+by = "0112"
+names = [
+    "--notices",
+]
+
+[[approved]]
+sort = "option"
+by = "0049"
+names = [
+    "--version", "--stdlib", "--runtime",
+]
+
+[[approved]]
+sort = "option"
+by = "0058"
+names = [
+    "--build-stdlib",
+]
+
+[[approved]]
+sort = "option"
+by = "#24"
+names = [
+    "--check-exceptions", "--check-exceptions=immediate", "--check-exceptions=transitive",
+]
+
+[[approved]]
+sort = "option"
+by = "#43"
+names = [
+    "--why", "--size-drivers",
+]
+
+[[approved]]
+sort = "option"
+by = "#256"
+names = [
+    "--verify-codegen",
+]
+
+[[approved]]
+sort = "option"
+by = "#375"
+names = [
+    "--builtin-calls", "--builtin-classes", "--class-path", "--dump-ir", "--enable-assertions", "--format=text",
+    "--help", "--opt-java", "--opt-java=off", "--opt-java=on", "--opt-stats", "--perf", "--timings",
+    "--verify-each-pass", "-h", "-o",
+]
+
+[[approved]]
+sort = "project-key"
+by = "0017"
+names = [
+    "program.assertions", "program.classpath", "program.main", "program.max-heap", "program.resources",
+    "program.stack-size",
+]
+
+[[approved]]
+sort = "environment"
+by = "0017"
+names = [
+    "BROLGA_MAX_HEAP", "BROLGA_STACK_SIZE",
+]
+
+[[approved]]
+sort = "environment"
+by = "#125"
+names = [
+    "JAVA_TOOL_OPTIONS",
+]
+
+[[approved]]
+sort = "environment"
+by = "0089"
+names = [
+    "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES",
+]
+
+[[approved]]
+sort = "environment"
+by = "0032"
+names = [
+    "JAVA_HOME", "PATH",
+]
+
+[[approved]]
+sort = "environment"
+by = "0101"
+names = [
+    "JRT_GC_STRESS", "JRT_STACK_HIGH_WATER", "JRT_TASK_STACK_HIGH_WATER",
+]
+
+[[approved]]
+sort = "environment"
+by = "0072"
+names = [
+    "BROLGAC_TEST_JIT_CACHE",
+]
+
+[[approved]]
+sort = "environment"
+by = "#375"
+why = "javac reads it, so the compiler builds its library again when it changes."
+names = [
+    "JDK_JAVAC_OPTIONS",
+]
+
+[[approved]]
+sort = "environment"
+by = "#375"
+why = "Links a program with AddressSanitizer. Only `just asan` sets it, but any build obeys it."
+names = [
+    "JRT_LINK_ASAN",
+]
+
+[[approved]]
+sort = "json"
+by = "#275"
+names = [
+    "FindingKind.ReservedPackageReference",
+]
+
+[[approved]]
+sort = "json"
+by = "#375"
+names = ["FindingKind.FinalizerNeverRuns", "FindingKind.FinalizerNeverRuns.class"]
+
+[[approved]]
+sort = "json"
+by = "#46"
+names = [
+    "Finding.category", "Finding.kind", "Finding.message", "Finding.location",
+    "FindingLocation.class", "FindingLocation.method_name", "FindingLocation.method_descriptor",
+    "FindingLocation.bytecode_offset", "FindingLocation.line",
+    "FindingKind.type", "FindingKind.UnsupportedInstruction", "FindingKind.UnsupportedInstruction.opcode",
+    "FindingKind.UnsupportedInstruction.mnemonic", "FindingKind.UnsupportedConstant",
+    "FindingKind.UnsupportedConstant.constant_kind", "FindingKind.UnsupportedBootstrap",
+    "FindingKind.UnsupportedBootstrap.owner", "FindingKind.UnsupportedBootstrap.name",
+    "FindingKind.UnsupportedBootstrap.descriptor", "FindingKind.UnsupportedObjectMethodsTarget",
+    "FindingKind.UnsupportedObjectMethodsTarget.method_name", "FindingKind.UnsupportedMethodHandleKind",
+    "FindingKind.UnsupportedMethodHandleKind.handle_kind", "FindingKind.UnadaptableLambdaType",
+    "FindingKind.UnadaptableLambdaType.from", "FindingKind.UnadaptableLambdaType.to",
+    "FindingKind.LambdaNonInterface", "FindingKind.LambdaNonInterface.class",
+    "FindingKind.LambdaImplementationMismatch", "FindingKind.LambdaImplementationMismatch.handle_kind",
+    "FindingKind.LambdaImplementationMismatch.owner", "FindingKind.LambdaImplementationMismatch.name",
+    "FindingKind.LambdaImplementationMismatch.descriptor", "FindingKind.LambdaImplementationMismatch.mismatch",
+    "FindingKind.LambdaParameterCount", "FindingKind.LambdaParameterCount.part",
+    "FindingKind.LambdaParameterCount.expected", "FindingKind.LambdaParameterCount.found",
+    "FindingKind.UnresolvedClass", "FindingKind.UnresolvedClass.class", "FindingKind.UnresolvedMethod",
+    "FindingKind.UnresolvedMethod.call_kind", "FindingKind.UnresolvedMethod.owner",
+    "FindingKind.UnresolvedMethod.name", "FindingKind.UnresolvedMethod.descriptor",
+    "FindingKind.UnresolvedMethod.missing_class", "FindingKind.NativeMethod", "FindingKind.NativeMethod.owner",
+    "FindingKind.NativeMethod.name", "FindingKind.NativeMethod.descriptor", "FindingKind.UnresolvedField",
+    "FindingKind.UnresolvedField.owner", "FindingKind.UnresolvedField.name",
+    "FindingKind.UnresolvedField.descriptor", "FindingKind.UnresolvedField.is_static",
+    "FindingKind.UnresolvedField.missing_class", "FindingKind.UnsupportedExceptionConstructor",
+    "FindingKind.UnsupportedExceptionConstructor.owner", "FindingKind.UnsupportedExceptionConstructor.descriptor",
+    "FindingKind.StringConstructionThroughLocal", "FindingKind.UnstructuredLocking",
+    "FindingKind.UnstructuredLocking.fault", "FindingKind.ObjectUsedBeforeConstructor",
+    "FindingKind.ObjectUsedBeforeConstructor.class", "FindingKind.RedefinesBuiltinClass",
+    "FindingKind.RedefinesBuiltinClass.class", "FindingKind.DuplicateClass", "FindingKind.DuplicateClass.class",
+    "FindingKind.CircularHierarchy", "FindingKind.CircularHierarchy.class", "FindingKind.ReservedPackage",
+    "FindingKind.ReservedPackage.class", "FindingKind.ReservedPackageReference.class",
+    "FindingKind.ReservedPackageReference.target", "FindingKind.ReservedMethodName",
+    "FindingKind.ReservedMethodName.class", "FindingKind.ReservedMethodName.method", "FindingKind.PreviewClassFile",
+    "FindingKind.PreviewClassFile.class", "FindingKind.PreviewClassFile.major", "FindingKind.PreviewClassFile.minor",
+    "FindingKind.NewerClassFile", "FindingKind.NewerClassFile.class", "FindingKind.NewerClassFile.major",
+    "FindingKind.NewerClassFile.minor", "FindingKind.NewerClassFile.source", "FindingKind.DynamicServiceLoad",
+    "FindingKind.DynamicServiceLoad.descriptor", "FindingKind.UnreadModuleProvides",
+    "FindingKind.UnreadModuleProvides.source", "FindingKind.UnreadModuleProvides.module",
+    "FindingKind.UnreadModuleProvides.service", "FindingKind.UnreadModuleProvides.provider",
+    "FindingKind.UnreadModuleProvides.remedy", "FindingKind.ListedLoggerFinder", "FindingKind.UnsupportedEnumLabel",
+    "FindingKind.UnsupportedEnumLabel.class", "FindingKind.UnsupportedEnumLabel.constant",
+    "FindingKind.UnsupportedEnumLabel.defect", "FindingKind.MissingImplementation",
+    "FindingKind.MissingImplementation.class", "FindingKind.MissingImplementation.owner",
+    "FindingKind.MissingImplementation.name", "FindingKind.MissingImplementation.descriptor",
+    "FindingKind.AbstractLibraryClass", "FindingKind.AbstractLibraryClass.class", "FindingKind.WrongSupertype",
+    "FindingKind.MissingSupertype", "FindingKind.UnloadableSuperclass", "FindingKind.UnprovenAccess",
+    "FindingKind.UnprovenAccess.owner", "FindingKind.UnprovenAccess.name", "FindingKind.UnprovenAccess.descriptor",
+    "FindingKind.BootstrapSiteMismatch", "FindingKind.BootstrapSiteMismatch.site",
+    "FindingKind.MissingBootstrapArguments", "FindingKind.MissingBootstrapArguments.owner",
+    "FindingKind.MissingBootstrapArguments.name", "FindingKind.MissingBootstrapArguments.expected",
+    "FindingKind.MissingBootstrapArguments.found", "FindingKind.ConcatRecipeMismatch",
+    "FindingKind.ConcatRecipeMismatch.part", "FindingKind.ConcatRecipeMismatch.tags",
+    "FindingKind.ConcatRecipeMismatch.supplied", "FindingKind.ConcatTooManySlots",
+    "FindingKind.ConcatTooManySlots.slots", "FindingKind.MalformedDescriptor",
+    "FindingKind.MalformedDescriptor.descriptor",
+    "WrongSupertype.class", "WrongSupertype.supertype", "WrongSupertype.edge",
+    "SupertypeEdge.Superclass", "SupertypeEdge.Superinterface",
+    "UnloadableSuperclass.class", "UnloadableSuperclass.superclass",
+    "ProvidesRemedy.ServiceFile", "ProvidesRemedy.UnusableOnClassPath", "ProvidesRemedy.UnsupportedService",
+    "MissingSupertype.class", "MissingSupertype.supertype", "MissingSupertype.edge",
+    "MethodHandleKind.GetField", "MethodHandleKind.GetStatic", "MethodHandleKind.PutField",
+    "MethodHandleKind.PutStatic", "MethodHandleKind.InvokeVirtual", "MethodHandleKind.InvokeStatic",
+    "MethodHandleKind.InvokeSpecial", "MethodHandleKind.NewInvokeSpecial", "MethodHandleKind.InvokeInterface",
+    "LockingFault.EnterNotFromLocal", "LockingFault.ExitNotFromLocal", "LockingFault.ExitWithoutLock",
+    "LockingFault.ExitOutOfOrder", "LockingFault.HeldLocalOverwritten", "LockingFault.ReturnWhileHeld",
+    "LockingFault.ThrowWhileHeld", "LockingFault.PathsDisagree", "LockingFault.Subroutine",
+    "LambdaPart.InstantiatedType", "LambdaPart.Bridge", "LambdaPart.Implementation",
+    "ImplementationMismatch.MethodIsStatic", "ImplementationMismatch.MethodIsInstance",
+    "ImplementationMismatch.OwnerIsInterface", "ImplementationMismatch.OwnerIsClass", "ImplementationMismatch.Name",
+    "EnumLabelDefect.NotEnum", "EnumLabelDefect.NotConstant", "EnumLabelDefect.NoStaticValues",
+    "EnumLabelDefect.ValuesNotClone", "EnumLabelDefect.ArrayNotStoredOnce", "EnumLabelDefect.ConstantAfterArray",
+    "EnumLabelDefect.UnreadableCode",
+    "ConstantKind.kind", "ConstantKind.MethodHandle", "ConstantKind.MethodType", "ConstantKind.Dynamic",
+    "ConstantKind.Class", "ConstantKind.Module", "ConstantKind.Package", "ConstantKind.Other",
+    "ConstantKind.Other.tag",
+    "ConcatPart.Argument", "ConcatPart.Constant",
+    "CallKind.static", "CallKind.special", "CallKind.virtual", "CallKind.interface",
+    "BootstrapMismatch.mismatch", "BootstrapMismatch.BootstrapHandle",
+    "BootstrapMismatch.BootstrapHandle.handle_kind", "BootstrapMismatch.BootstrapHandle.descriptor",
+    "BootstrapMismatch.RecordClass", "BootstrapMismatch.RecordClass.class", "BootstrapMismatch.NotARecord",
+    "BootstrapMismatch.NotARecord.class", "BootstrapMismatch.RecordCallSite",
+    "BootstrapMismatch.RecordCallSite.method_name", "BootstrapMismatch.RecordCallSite.descriptor",
+    "BootstrapMismatch.RecordComponentCount", "BootstrapMismatch.RecordComponentCount.components",
+    "BootstrapMismatch.RecordComponentCount.names", "BootstrapMismatch.RecordComponentCount.getters",
+    "BootstrapMismatch.RecordGetter", "BootstrapMismatch.RecordGetter.index", "BootstrapMismatch.RecordGetter.owner",
+    "BootstrapMismatch.RecordGetter.name", "BootstrapMismatch.RecordGetter.descriptor",
+    "BootstrapMismatch.ConcatCallSite", "BootstrapMismatch.ConcatCallSite.descriptor",
+    "BootstrapMismatch.SwitchCallSite", "BootstrapMismatch.SwitchCallSite.method_name",
+    "BootstrapMismatch.SwitchCallSite.descriptor", "BootstrapMismatch.SwitchLabel",
+    "BootstrapMismatch.SwitchLabel.label", "BootstrapMismatch.SwitchLabel.selector",
+    "FindingCategory.Unsupported", "FindingCategory.InherentlySlow", "FindingCategory.Unoptimized",
+    "FindingCategory.MissedHere", "FindingCategory.Ignored",
+]
+
+[[approved]]
+sort = "json"
+by = "#43"
+names = [
+    "WhyReport.why", "WhyReport.size_drivers",
+    "WhyAnswer.status", "WhyAnswer.reached", "WhyAnswer.reached.target", "WhyAnswer.reached.chain",
+    "WhyAnswer.reached.other_classes", "WhyAnswer.not_reached", "WhyAnswer.not_reached.target",
+    "WhyAnswer.not_in_program", "WhyAnswer.not_in_program.target",
+    "ChainStep.kind", "ChainStep.location", "ChainStep.to", "ChainStep.via", "ChainStep.pruned", "ChainStep.needs",
+    "OtherCause.cause", "OtherCause.kind", "OtherCause.location", "OtherCause.to", "OtherCause.via",
+    "EdgeKind.main", "EdgeKind.runtime_root", "EdgeKind.body", "EdgeKind.call", "EdgeKind.new",
+    "EdgeKind.static_field", "EdgeKind.initializes", "EdgeKind.enum_label", "EdgeKind.service_provider",
+    "EdgeKind.class_initializer", "EdgeKind.virtual_target", "EdgeKind.interface_target",
+    "EdgeKind.runtime_callback", "EdgeKind.registration",
+    "CauseKind.call", "CauseKind.instance", "CauseKind.fact",
+    "Ranking.method_bytes", "Ranking.text_bytes", "Ranking.references",
+    "RankedReference.location", "RankedReference.callee", "RankedReference.bytes", "RankedReference.methods",
+]
+
+[[approved]]
+sort = "json"
+by = "0045"
+names = [
+    "ThrowsQueryReport.schema_version", "ThrowsQueryReport.entry_class", "ThrowsQueryReport.analysis_scope",
+    "ThrowsQueryReport.runtime_errors",
+    "ThrowsQueryResult.status", "ThrowsQueryResult.ok", "ThrowsQueryResult.ok.query", "ThrowsQueryResult.ok.methods",
+    "ThrowsQueryResult.error", "ThrowsQueryResult.error.error",
+    "ThrowsQueryScope.kind", "ThrowsQueryScope.method", "ThrowsQueryScope.method.query",
+    "ThrowsQueryScope.program_methods",
+    "ThrowsQueryError.kind", "ThrowsQueryError.unsupported_program",
+    "ThrowsQueryError.unsupported_program.unsupported_findings", "ThrowsQueryError.invalid_method_query",
+    "ThrowsQueryError.invalid_method_query.query", "ThrowsQueryError.unknown_method",
+    "ThrowsQueryError.unknown_method.query", "ThrowsQueryError.ambiguous_method",
+    "ThrowsQueryError.ambiguous_method.query", "ThrowsQueryError.ambiguous_method.candidates",
+    "MethodRef.class", "MethodRef.method", "MethodRef.descriptor",
+    "MethodThrowsReport.class", "MethodThrowsReport.method", "MethodThrowsReport.descriptor",
+    "MethodThrowsReport.file", "MethodThrowsReport.exceptions",
+    "ThrownException.class", "ThrownException.reasons",
+    "ThrowReason.kind", "ThrowReason.explicit_throw", "ThrowReason.explicit_throw.site",
+    "ThrowReason.explicit_throw.static_type_fallback", "ThrowReason.implicit_check",
+    "ThrowReason.implicit_check.check", "ThrowReason.implicit_check.site", "ThrowReason.call",
+    "ThrowReason.call.dispatch", "ThrowReason.call.declared", "ThrowReason.call.callees", "ThrowReason.call.site",
+    "ThrowReason.runtime_native", "ThrowReason.runtime_native.runtime_fn", "ThrowReason.runtime_native.declared",
+    "ThrowReason.runtime_native.site", "ThrowReason.class_init", "ThrowReason.class_init.class",
+    "ThrowReason.class_init.site",
+    "SourceSite.class", "SourceSite.method", "SourceSite.descriptor", "SourceSite.file", "SourceSite.line",
+    "SourceSite.pc",
+    "ImplicitCheckKind.null", "ImplicitCheckKind.bounds", "ImplicitCheckKind.cast", "ImplicitCheckKind.array_store",
+    "ImplicitCheckKind.arithmetic", "ImplicitCheckKind.negative_size",
+    "CallDispatchKind.static", "CallDispatchKind.special", "CallDispatchKind.virtual", "CallDispatchKind.interface",
+    "CallDispatchKind.runtime_callback",
+    "RuntimeErrorPolicy.excluded_implicit", "RuntimeErrorPolicy.note",
+    "AnalysisScope.kind", "AnalysisScope.note",
+]
+
+[[approved]]
+sort = "json"
+by = "0048"
+names = [
+    "ExceptionFindingsSection.status", "ExceptionFindingsSection.analyzed", "ExceptionFindingsSection.not_run",
+    "ExceptionFindingsSection.not_run.unsupported_findings",
+    "ExceptionFindingsReport.scope", "ExceptionFindingsReport.scope_note", "ExceptionFindingsReport.findings",
+    "ExceptionFinding.kind", "ExceptionFinding.location", "ExceptionFinding.file",
+    "ExceptionFindingKind.type", "ExceptionFindingKind.local_unthrown_declared_exception",
+    "ExceptionFindingKind.local_unthrown_declared_exception.exception",
+    "ExceptionFindingKind.whole_program_unthrown_declared_exception",
+    "ExceptionFindingKind.whole_program_unthrown_declared_exception.exception",
+    "ExceptionFindingKind.whole_program_unthrown_declared_exception.declaring_callees",
+    "ExceptionFindingKind.local_unreachable_catch", "ExceptionFindingKind.local_unreachable_catch.caught",
+    "ExceptionFindingKind.whole_program_unreachable_catch",
+    "ExceptionFindingKind.whole_program_unreachable_catch.caught",
+    "ExceptionCheckScope.local", "ExceptionCheckScope.whole_program",
+]
+
+[[approved]]
+sort = "json"
+by = "0017"
+names = [
+    "Override.setting", "Override.file", "Override.command-line",
+    "ProjectSetting.main", "ProjectSetting.classpath", "ProjectSetting.resources", "ProjectSetting.assertions",
+    "ProjectSetting.max-heap", "ProjectSetting.stack-size",
+]
+
+[[approved]]
+sort = "json"
+by = "#375"
+why = "The `--perf` section of a check report. Its names may change in any 0.x release (docs/findings-json.md)."
+names = [
+    "PerformanceSection.status", "PerformanceSection.analyzed", "PerformanceSection.not_run",
+    "PerformanceSection.not_run.unsupported_findings",
+    "PerformanceReport.ordering", "PerformanceReport.features", "PerformanceReport.program_findings",
+    "PerformanceReport.library_summary", "PerformanceReport.unoptimized_demand",
+    "PerfFinding.category", "PerfFinding.kind", "PerfFinding.location", "PerfFinding.loop_depth",
+    "PerfFinding.reason", "PerfFinding.blocker", "PerfFinding.copies",
+    "PerfKind.AllocationEscapes", "PerfKind.CallNotDevirtualized", "PerfKind.CallNotInlined",
+    "PerfKind.NullCheckInLoop", "PerfKind.BoundsCheckInLoop", "PerfKind.StoreCheckInLoop", "PerfKind.CastInLoop",
+    "PerfKind.RepeatedLoad", "PerfKind.InterfaceCall", "PerfKind.InterfaceTypeCheck", "PerfKind.Boxing",
+    "PerfKind.RegexCompiledPerCall", "PerfKind.FormatParsedPerCall",
+    "Blocker.blocker", "Blocker.Devirt", "Blocker.Inline", "Blocker.Escape", "Blocker.Escape.use",
+    "Blocker.Escape.at", "Blocker.NullBeforeLoop", "Blocker.Bounds", "Blocker.Store", "Blocker.Cast", "Blocker.Load",
+    "Blocker.Load.killer", "Blocker.Load.at",
+    "StoreBlocker.type", "StoreBlocker.ElementTypeUnknown", "StoreBlocker.ValueTypeUnknown",
+    "LoadKiller.type", "LoadKiller.FieldStore", "LoadKiller.FieldStore.owner", "LoadKiller.FieldStore.name",
+    "LoadKiller.StaticStore", "LoadKiller.StaticStore.owner", "LoadKiller.StaticStore.name", "LoadKiller.ArrayStore",
+    "LoadKiller.Call", "LoadKiller.Call.owner", "LoadKiller.Call.name", "LoadKiller.ClassInit",
+    "LoadKiller.ClassInit.class", "LoadKiller.Other", "LoadKiller.Other.op",
+    "InlineBlocker.type", "InlineBlocker.CalleeTooLarge", "InlineBlocker.CalleeTooLarge.operations",
+    "InlineBlocker.CalleeTooLarge.limit", "InlineBlocker.CalleeTooManyBlocks",
+    "InlineBlocker.CalleeTooManyBlocks.blocks", "InlineBlocker.CalleeTooManyBlocks.limit",
+    "InlineBlocker.CalleeHasExceptionFlow", "InlineBlocker.CalleeNeverReturns", "InlineBlocker.Recursive",
+    "InlineBlocker.SpecialCallee", "InlineBlocker.CallerTooLarge", "InlineBlocker.CallerTooLarge.caller_operations",
+    "InlineBlocker.CallerTooLarge.callee_operations", "InlineBlocker.CallerTooLarge.limit",
+    "InlineBlocker.WouldStrandCalleeCalls", "InlineBlocker.WouldStrandCalleeCalls.caller_operations",
+    "InlineBlocker.WouldStrandCalleeCalls.callee_operations", "InlineBlocker.WouldStrandCalleeCalls.stranded_calls",
+    "InlineBlocker.WouldStrandCalleeCalls.stranded_operations", "InlineBlocker.WouldStrandCalleeCalls.limit",
+    "InlineBlocker.CallerInlineLimit", "InlineBlocker.CallerInlineLimit.limit", "InlineBlocker.InsideTryBlock",
+    "InlineBlocker.ReceiverMayBeNull", "InlineBlocker.OutOfLocalSlots",
+    "EscapeUse.type", "EscapeUse.PassedToCall", "EscapeUse.PassedToCall.owner", "EscapeUse.PassedToCall.name",
+    "EscapeUse.Returned", "EscapeUse.Thrown", "EscapeUse.StoredInField", "EscapeUse.StoredInField.owner",
+    "EscapeUse.StoredInField.name", "EscapeUse.StoredInStaticField", "EscapeUse.StoredInStaticField.owner",
+    "EscapeUse.StoredInStaticField.name", "EscapeUse.StoredInArray", "EscapeUse.MergedAtBranch",
+    "EscapeUse.StoredInLocal", "EscapeUse.ComparedWithOther", "EscapeUse.CastToOtherType",
+    "EscapeUse.CastToOtherType.target", "EscapeUse.Other", "EscapeUse.Other.op",
+    "DevirtBlocker.type", "DevirtBlocker.SeveralTargets", "DevirtBlocker.SeveralTargets.targets",
+    "DevirtBlocker.ArrayReceiver", "DevirtBlocker.ArrayReceiver.static_type", "DevirtBlocker.TargetNotCompiled",
+    "DevirtBlocker.TargetNotCompiled.receiver_class",
+    "CastBlocker.type", "CastBlocker.TypeUnknown", "CastBlocker.KnownOnlyAs", "CastBlocker.KnownOnlyAs.class",
+    "BoundsBlocker.type", "BoundsBlocker.CounterNotComparedWithLength", "BoundsBlocker.NoLengthTest",
+    "BoundsBlocker.NotProvenNonNegative",
+    "LibraryCount.package", "LibraryCount.category", "LibraryCount.kind", "LibraryCount.sites",
+    "FeatureEntry.kind", "FeatureEntry.category", "FeatureEntry.reason",
+    "Demand.kind", "Demand.program_sites", "Demand.library_sites",
+]
+
+[[approved]]
+sort = "json"
+by = "#375"
+names = [
+    "ResourcePlan.embedded", "ResourcePlan.warnings",
+    "ResourceListing.name", "ResourceListing.size", "ResourceListing.origin", "ResourceListing.hidden",
+]
+
+[[approved]]
+sort = "json"
+by = "#46"
+names = [
+    "BuildReport.schema_version", "BuildReport.outcome", "BuildReport.findings", "BuildReport.error",
+    "BuildOutcome.built", "BuildOutcome.refused", "BuildOutcome.failed",
+    "CheckReport.schema_version", "CheckReport.scope", "CheckReport.summary", "CheckReport.class_path_findings",
+    "CheckReport.ranked_gaps", "CheckReport.missing_jdk_classes", "CheckReport.missing_dependencies",
+    "CheckReport.program_classes", "CheckReport.stdlib_issues", "CheckReport.performance", "CheckReport.exceptions",
+    "CheckReport.resources", "CheckReport.project_overrides", "CheckReport.why",
+    "RankedGap.category", "RankedGap.kind", "RankedGap.program_classes", "RankedGap.program_methods",
+    "RankedGap.occurrences",
+    "MissingClassReport.class", "MissingClassReport.program_classes", "MissingClassReport.program_methods",
+    "MissingClassReport.direct_references", "MissingClassReport.members", "MissingClassReport.referenced_by",
+    "MissingClassMember.member", "MissingClassMember.program_classes", "MissingClassMember.program_methods",
+    "MissingClassMember.occurrences",
+    "MissingMemberKind.kind", "MissingMemberKind.Method", "MissingMemberKind.Method.call_kind",
+    "MissingMemberKind.Method.owner", "MissingMemberKind.Method.name", "MissingMemberKind.Method.descriptor",
+    "MissingMemberKind.Field", "MissingMemberKind.Field.owner", "MissingMemberKind.Field.name",
+    "MissingMemberKind.Field.descriptor", "MissingMemberKind.Field.is_static",
+    "ClassReport.class", "ClassReport.methods_clean", "ClassReport.methods_total", "ClassReport.methods",
+    "MethodReport.name", "MethodReport.descriptor", "MethodReport.partially_analyzed", "MethodReport.findings",
+    "CheckSummary.program_classes_clean", "CheckSummary.program_classes_total", "CheckSummary.program_methods_clean",
+    "CheckSummary.program_methods_total", "CheckSummary.program_findings", "CheckSummary.stdlib_classes_clean",
+    "CheckSummary.stdlib_classes_total", "CheckSummary.stdlib_methods_clean", "CheckSummary.stdlib_methods_total",
+    "CheckSummary.stdlib_findings", "CheckSummary.missing_jdk_classes", "CheckSummary.missing_dependencies",
+    "CheckScope.kind", "CheckScope.whole_input", "CheckScope.reachable", "CheckScope.reachable.entry_class",
+]
+
+[[approved]]
+sort = "library"
+by = "0142"
+names = [
+    "brolga.internal.*",
+]
+
+[[approved]]
+sort = "library"
+by = "0051"
+names = [
+    "java.time.format.DateTimeFormatterBuilder$InstantPrinterParser", "java.time.format.DateTimeParseContext",
+    "java.time.format.DateTimePrintContext",
+]
+
+[[approved]]
+sort = "library"
+by = "0075"
+names = [
+    "*.__jrtStream()Ljava/util/stream/Stream;",
+]
+
+[[approved]]
+sort = "library"
+by = "#375"
+why = "Hooks that one library package calls in another. javac cannot compile a call of one, but a program's subclass that declares the same name and types would replace it."
+names = [
+    "*.__jrt*",
+]
+
+[[approved]]
+sort = "library"
+by = "#375"
+why = "The lists behind `List.of` and `Stream.toList`, used from two packages. javac cannot compile a use of it."
+names = [
+    "java.util.TemplateCollections", "java.util.TemplateCollections$*",
+]
+
+[[approved]]
+sort = "option"
+by = "#487"
+names = ["--explain"]
+
+[[approved]]
+sort = "json"
+by = "#487"
+names = ["Finding.cause", "RankedGap.cause", "Finding.feature_line", "RankedGap.feature_line"]
+
+[[approved]]
+sort = "json"
+by = "#498"
+names = ["Finding.gap", "RankedGap.gap"]
+
+[[approved]]
+sort = "explanation"
+by = "#498"
+names = ["CompletionService", "StampedReferences"]
+
+[[approved]]
+sort = "explanation"
+by = "#498"
+names = ["ClassLookup"]
+
+[[approved]]
+sort = "explanation"
+by = "#512"
+names = ["RMI", "Observable"]
+
+[[approved]]
+sort = "explanation"
+by = "#487"
+names = [
+    "AbstractLibraryClass",
+    "AtomicFieldUpdaters",
+    "BootstrapSiteMismatch",
+    "CircularHierarchy",
+    "ClassFileAPI",
+    "ClassMetadata",
+    "CompletableFuture",
+    "ConcatRecipeMismatch",
+    "ConcatTooManySlots",
+    "ConcurrencyExtras",
+    "Crypto",
+    "Desktop",
+    "DuplicateClass",
+    "DynamicServiceLoad",
+    "FileAttributes",
+    "FileSystem",
+    "FileWatching",
+    "Finalization",
+    "FinalizerNeverRuns",
+    "ForeignMemory",
+    "ForkJoin",
+    "HijrahCalendar",
+    "Instrumentation",
+    "JMX",
+    "JNDI",
+    "Jar",
+    "JavaSerialization",
+    "KEM",
+    "KeyDerivation",
+    "KeyStores",
+    "LambdaImplementationMismatch",
+    "LambdaNonInterface",
+    "LambdaParameterCount",
+    "LanguageModel",
+    "LegacyDateTime",
+    "ListedLoggerFinder",
+    "Logging",
+    "LoggingConfiguration",
+    "MalformedDescriptor",
+    "MethodHandles",
+    "MissingBootstrapArguments",
+    "MissingDependency",
+    "MissingFromLibrary",
+    "MissingImplementation",
+    "ModulePath",
+    "NativeMethod",
+    "NewerClassFile",
+    "NioChannels",
+    "ObjectUsedBeforeConstructor",
+    "Preferences",
+    "PreviewClassFile",
+    "ProcessExecution",
+    "RedefinesBuiltinClass",
+    "References",
+    "Reflection",
+    "ReservedMethodName",
+    "ReservedPackage",
+    "ReservedPackageReference",
+    "ResourceBundle",
+    "ResourceURLs",
+    "RuntimeBytecode",
+    "RuntimeClassLoading",
+    "SQL",
+    "Scanner",
+    "ScheduledExecutors",
+    "ScopedValues",
+    "Scripting",
+    "SecureRandom",
+    "SecurityManager",
+    "StackWalker",
+    "StreamGatherers",
+    "StringConstructionThroughLocal",
+    "TextSegmentation",
+    "ThreadControl",
+    "URIAndURL",
+    "UnadaptableLambdaType",
+    "UnloadableSuperclass",
+    "UnprovenAccess",
+    "UnreadModuleProvides",
+    "Unsafe",
+    "UnstructuredLocking",
+    "UnsupportedBootstrap",
+    "UnsupportedConstant",
+    "UnsupportedEnumLabel",
+    "UnsupportedExceptionConstructor",
+    "UnsupportedInstruction",
+    "UnsupportedMethodHandleKind",
+    "UnsupportedObjectMethodsTarget",
+    "VersionMismatch",
+    "WrongSupertype",
+    "XML",
+    "Zip",
+]

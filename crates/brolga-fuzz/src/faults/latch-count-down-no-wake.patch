@@ -1,0 +1,12 @@
+diff --git a/jstdlib/java/util/concurrent/CountDownLatch.java b/jstdlib/java/util/concurrent/CountDownLatch.java
+index 58ed265..7b43d70 100644
+--- a/jstdlib/java/util/concurrent/CountDownLatch.java
++++ b/jstdlib/java/util/concurrent/CountDownLatch.java
+@@ -73,7 +73,6 @@ public class CountDownLatch {
+         if (count > 0 && --count == 0) {
+             if (Threads.cooperative()) {
+                 if (queue != null) {
+-                    queue.wakeFirst();
+                 }
+             }
+         }

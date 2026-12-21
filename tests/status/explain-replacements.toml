@@ -1,0 +1,237 @@
+# Each code page has a complete Java example matching a marked, executed fixture region.
+# The shared fixture calls each example from main and compares all modes with OpenJDK.
+[[replacement]]
+page = "ScopedValues"
+code = true
+
+[[replacement]]
+page = "StreamGatherers"
+code = true
+
+[[replacement]]
+page = "References"
+code = true
+
+[[replacement]]
+page = "ClassMetadata"
+code = true
+
+[[replacement]]
+page = "AtomicFieldUpdaters"
+code = true
+
+[[replacement]]
+page = "ResourceURLs"
+code = true
+
+[[replacement]]
+page = "NioChannels"
+code = true
+
+[[replacement]]
+page = "ScheduledExecutors"
+code = true
+
+[[replacement]]
+page = "ForkJoin"
+code = true
+
+[[replacement]]
+page = "ConcurrencyExtras"
+code = true
+
+[[replacement]]
+page = "CompletionService"
+code = true
+
+[[replacement]]
+page = "StampedReferences"
+code = true
+
+[[replacement]]
+page = "LoggingConfiguration"
+code = true
+
+[[replacement]]
+page = "StackWalker"
+code = true
+
+[[replacement]]
+page = "TextSegmentation"
+code = true
+
+[[replacement]]
+page = "FileWatching"
+code = true
+
+[[replacement]]
+page = "MethodHandles"
+code = true
+
+[[replacement]]
+page = "Preferences"
+code = true
+
+[[replacement]]
+page = "CompletableFuture"
+code = true
+
+[[replacement]]
+page = "Reflection"
+code = true
+
+[[replacement]]
+page = "Scanner"
+code = true
+
+[[replacement]]
+page = "Finalization"
+code = true
+
+[[replacement]]
+page = "ThreadControl"
+code = true
+
+[[replacement]]
+page = "RuntimeClassLoading"
+none = "No runtime bytecode loading mechanism."
+
+[[replacement]]
+page = "ClassLookup"
+code = true
+
+[[replacement]]
+page = "Unsafe"
+code = true
+
+[[replacement]]
+page = "JavaSerialization"
+code = true
+
+[[replacement]]
+page = "FileAttributes"
+code = true
+
+[[replacement]]
+page = "Logging"
+code = true
+
+[[replacement]]
+page = "ResourceBundle"
+code = true
+test = "resource_bundles_match_java_cp"
+source = "tests/fixtures/resourcebundle/src/app/Bundles.java"
+
+[[replacement]]
+page = "ModulePath"
+code = true
+test = "module_provides_on_the_class_path_match_java_cp_and_warn"
+source = "tests/support/modulepath/Main.java"
+
+[[replacement]]
+page = "URIAndURL"
+code = true
+
+[[replacement]]
+page = "Jar"
+code = true
+
+[[replacement]]
+page = "JMX"
+code = true
+
+[[replacement]]
+page = "RMI"
+none = "Remote objects require a JVM."
+
+[[replacement]]
+page = "Observable"
+code = true
+
+[[replacement]]
+page = "ClassFileAPI"
+none = "No class-file API in the compiled program."
+
+[[replacement]]
+page = "Crypto"
+none = "No cipher implementation."
+
+[[replacement]]
+page = "Desktop"
+none = "No GUI toolkit."
+
+[[replacement]]
+page = "FileSystem"
+none = "No Path.toUri implementation; path text does not encode a URI."
+
+[[replacement]]
+page = "ForeignMemory"
+none = "No native-memory or foreign-call API."
+
+[[replacement]]
+page = "HijrahCalendar"
+none = "The calendar was removed after wrong date results."
+
+[[replacement]]
+page = "Instrumentation"
+none = "No Java-agent or runtime class-redefinition mechanism."
+
+[[replacement]]
+page = "JNDI"
+none = "No naming or LDAP provider."
+
+[[replacement]]
+page = "KEM"
+none = "No KEM algorithm or provider."
+
+[[replacement]]
+page = "KeyDerivation"
+none = "No KDF algorithm or provider."
+
+[[replacement]]
+page = "KeyStores"
+none = "No key-store format or provider."
+
+[[replacement]]
+page = "LanguageModel"
+none = "No source-language model inside the compiled program."
+
+[[replacement]]
+page = "LegacyDateTime"
+code = true
+
+[[replacement]]
+page = "NativeMethod"
+none = "No JNI call path; a Java rewrite depends on the operation."
+
+[[replacement]]
+page = "ProcessExecution"
+none = "No child-process creation API."
+
+[[replacement]]
+page = "RuntimeBytecode"
+none = "No class loading after the native build."
+
+[[replacement]]
+page = "SQL"
+none = "No JDBC or SQL types."
+
+[[replacement]]
+page = "Scripting"
+none = "No dynamic script engine."
+
+[[replacement]]
+page = "SecureRandom"
+code = true
+
+[[replacement]]
+page = "SecurityManager"
+none = "No in-program security manager; use OS isolation."
+
+[[replacement]]
+page = "XML"
+none = "No XML parser."
+
+[[replacement]]
+page = "Zip"
+none = "No ZIP or GZIP codec in the program."

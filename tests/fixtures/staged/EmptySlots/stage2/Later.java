@@ -1,0 +1,3 @@
+interface Later {
+    int m();
+}

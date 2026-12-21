@@ -1,0 +1,898 @@
+//! Collections, streams, collectors, spliterators and concurrency utilities.
+
+use super::common::{
+    assert_differential_parity, assert_fixture_parity_all_modes, run_fixture_natively,
+};
+
+#[test]
+fn collections_and_optional_match_openjdk() {
+    let artifacts = assert_differential_parity("CollectionsAndOptional");
+    assert!(
+        artifacts.java_ir().contains("java/util/Optional"),
+        "{}",
+        artifacts.java_ir()
+    );
+    assert!(
+        artifacts.java_ir().contains("java/util/HashMap"),
+        "{}",
+        artifacts.java_ir()
+    );
+}
+
+#[test]
+fn util_hash_order_matches_openjdk() {
+    assert_fixture_parity_all_modes("UtilHashOrder", &[]);
+}
+
+#[test]
+fn util_lists_match_openjdk() {
+    assert_fixture_parity_all_modes("UtilLists", &[]);
+}
+
+#[test]
+fn util_sorted_collections_match_openjdk() {
+    assert_fixture_parity_all_modes("UtilSorted", &[]);
+}
+
+#[test]
+fn mixed_enum_ordering_and_factories_match_openjdk() {
+    assert_fixture_parity_all_modes("MixedEnums", &[]);
+}
+
+#[test]
+fn enum_factories_preserve_initialization_order() {
+    assert_fixture_parity_all_modes("EnumInitOrder", &[]);
+}
+
+#[test]
+fn empty_foreign_enum_map_put_all_preserves_entries() {
+    assert_fixture_parity_all_modes("EnumMapPutAll", &[]);
+}
+
+#[test]
+fn util_arrays_and_objects_match_openjdk() {
+    assert_fixture_parity_all_modes("UtilArraysObjects", &[]);
+}
+
+#[test]
+fn arrays_compare_overloads_match_openjdk() {
+    assert_fixture_parity_all_modes("ArraysCompare", &[]);
+}
+
+#[test]
+fn bit_sets_match_openjdk() {
+    assert_fixture_parity_all_modes("BitSets", &[]);
+}
+
+#[test]
+fn immutable_collections_min_hash_match_openjdk() {
+    assert_fixture_parity_all_modes("ImmutableCollectionsMinHash", &[]);
+}
+
+#[test]
+fn tokenizer_and_joiner_match_openjdk() {
+    assert_fixture_parity_all_modes("TokenizerAndJoiner", &[]);
+}
+
+#[test]
+fn spliterators_and_stream_support_match_openjdk() {
+    assert_fixture_parity_all_modes("SpliteratorsAndStreamSupport", &[]);
+}
+
+/// What a library stream's `spliterator()` reports, by source and by operation.
+#[test]
+fn stream_spliterators_match_openjdk() {
+    assert_fixture_parity_all_modes("StreamSpliterators", &[]);
+}
+
+/// Which streams of tree, concurrent and set-backed map views know their size.
+#[test]
+fn view_stream_sizes_match_openjdk() {
+    assert_fixture_parity_all_modes("ViewStreamSizes", &[]);
+}
+
+/// Each collection's characteristics, sizes and splits.
+#[test]
+fn collection_spliterators_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectionSpliterators", &[]);
+}
+
+/// When a spliterator binds, what a change does to it, and how the factories' spliterators split.
+#[test]
+fn spliterator_binding_matches_openjdk() {
+    assert_fixture_parity_all_modes("SpliteratorBinding", &[]);
+}
+
+/// `stream()` and `parallelStream()` of a program's collection read the `spliterator()` it
+/// declares, and a subclass of a library collection without one behaves as on the JVM.
+#[test]
+fn stream_user_spliterators_match_openjdk() {
+    assert_fixture_parity_all_modes("StreamUserSpliterators", &[]);
+}
+
+/// How far a spliterator or stream gets around a change, and which tree views bind early.
+#[test]
+fn spliterator_timing_matches_openjdk() {
+    assert_fixture_parity_all_modes("SpliteratorTiming", &[]);
+}
+
+/// `distinct()` passes elements that arrive reporting `DISTINCT`, through every stage.
+#[test]
+fn stream_overridden_access_matches_openjdk() {
+    assert_fixture_parity_all_modes("StreamOverriddenAccess", &[]);
+}
+
+#[test]
+fn stream_entry_set_views_match_openjdk() {
+    assert_fixture_parity_all_modes("StreamEntrySetViews", &[]);
+}
+
+#[test]
+fn stream_distinct_sources_match_openjdk() {
+    assert_fixture_parity_all_modes("StreamDistinctSources", &[]);
+}
+
+#[test]
+fn collections_sorted_wrappers_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectionsSortedWrappers", &[]);
+}
+
+#[test]
+fn uuids_match_openjdk() {
+    assert_fixture_parity_all_modes("Uuids", &[]);
+}
+
+#[test]
+fn thread_locals_match_openjdk() {
+    assert_fixture_parity_all_modes("ThreadLocals", &[]);
+}
+
+#[test]
+fn atomics_match_openjdk() {
+    assert_fixture_parity_all_modes("Atomics", &[]);
+}
+
+/// Every method of `AtomicIntegerArray` and `AtomicLongArray`, their exceptions, and update
+/// functions that change the array themselves.
+#[test]
+fn atomic_arrays_match_openjdk() {
+    assert_fixture_parity_all_modes("AtomicArrays", &[]);
+}
+
+/// An atomic's update function that yields while another thread changes the value runs again,
+/// so neither update is lost.
+#[test]
+fn atomic_updates_keep_a_change_made_while_the_function_yields() {
+    assert_fixture_parity_all_modes("AtomicRetry", &[]);
+}
+
+#[test]
+fn locks_match_openjdk() {
+    assert_fixture_parity_all_modes("LocksOneThread", &[]);
+}
+
+#[test]
+fn locks_call_no_override_of_their_own_methods() {
+    assert_fixture_parity_all_modes("LocksOverrides", &[]);
+}
+
+/// `CountDownLatch` and `Semaphore` on one thread and in a shutdown hook: counts, permits below
+/// zero and at the ends of an `int`, the documented exceptions in the order the JVM checks them,
+/// interrupts, and waits whose time runs out.
+#[test]
+fn latches_and_semaphores_match_openjdk() {
+    assert_fixture_parity_all_modes("LatchSemaphoreOneThread", &[]);
+}
+
+#[test]
+fn lock_boundaries_match_openjdk() {
+    assert_fixture_parity_all_modes("LocksBoundaries", &[]);
+}
+
+/// A call that only another thread could end waits for good on the JVM, so there is no output to
+/// match. The lock classes do not yet wait for another thread, and each such call throws an
+/// `Error` that names it and the limit.
+#[test]
+fn locks_that_only_another_thread_could_release_throw_an_error_naming_the_call() {
+    let forever = |call: &str| {
+        format!(
+            "java.lang.Error: {call} would wait for another thread, which these locks do not \
+             support yet"
+        )
+    };
+    let expected = [
+        format!("await: {}", forever("Condition.await")),
+        format!(
+            "awaitUninterruptibly: {}",
+            forever("Condition.awaitUninterruptibly")
+        ),
+        format!(
+            "write lock while reading: {}",
+            forever("ReentrantReadWriteLock.WriteLock.lock")
+        ),
+        format!(
+            "write lockInterruptibly while reading: {}",
+            forever("ReentrantReadWriteLock.WriteLock.lock")
+        ),
+        "false".to_owned(),
+        "write tryLock timed while reading: returned".to_owned(),
+    ]
+    .join("\n");
+    assert_eq!(
+        run_fixture_natively("LocksWouldWait", &[], &[]).trim_end(),
+        expected
+    );
+}
+
+#[test]
+fn concurrent_hash_map_contract_matches_openjdk() {
+    assert_fixture_parity_all_modes("ConcurrentHashMapContract", &[]);
+}
+
+/// A `ConcurrentHashMap` compute is atomic while its function yields, so another thread's write
+/// of the key comes after it; other threads' computations are not recursive; a conditional remove
+/// is atomic; a lookup finds its key while another thread grows the table.
+#[test]
+fn concurrent_hash_map_stays_atomic_when_a_callback_yields() {
+    assert_fixture_parity_all_modes("ConcurrentMapYields", &[]);
+}
+
+/// Every method of `CopyOnWriteArrayList`, of its sublists and of its reversed views, with the
+/// documented exceptions; iterators, and the spliterators of the list and its sublists, keep the
+/// elements they were made with; a sublist and its reversed view share their range, and both
+/// throw `ConcurrentModificationException` after the list changed behind them.
+#[test]
+fn copy_on_write_lists_match_openjdk() {
+    assert_fixture_parity_all_modes("CopyOnWriteLists", &[]);
+}
+
+/// Every method of `CopyOnWriteArraySet`, and callbacks that change the set or throw.
+#[test]
+fn copy_on_write_sets_match_openjdk() {
+    assert_fixture_parity_all_modes("CopyOnWriteSets", &[]);
+}
+
+/// An `equals`, a comparator, a function or a collection that changes the list or throws while
+/// the list calls it gets the JVM's outcome and leaves the list holding what the callback and
+/// the call wrote, never a half-made state. An `equals` that changes the list every time it is
+/// called does not keep `addIfAbsent` or `remove` going.
+#[test]
+fn copy_on_write_lists_stay_whole_when_a_callback_changes_them() {
+    assert_fixture_parity_all_modes("CopyOnWriteCallbacks", &[]);
+}
+
+/// Where OpenJDK 25 departs from the documentation, this library follows the documentation: a
+/// reversed view's `remove(Object)` removes an equal element also when the search changed the
+/// list, its `toArray(T[])` fills an array that is large enough, its `addAll` checks the index
+/// of an empty collection, a sublist's `addAll` fails after a change behind it, and a sublist
+/// keeps the size of its range when a `replaceAll` or `sort` callback changed it and was written
+/// over. The JVM prints another outcome for each line.
+#[test]
+fn copy_on_write_views_follow_the_documentation_where_openjdk_does_not() {
+    let expected = [
+        "reversed remove while equals adds in front: true [K9, K0, K2, K3]",
+        "reversed remove while equals removes it: false [K0, K2, K3]",
+        "reversed toArray into a larger array: true [K3, K2, K1, K0, null, 6] [K0, K1, K2, K3]",
+        "reversed addAll of nothing at a bad index: java.lang.IndexOutOfBoundsException \
+         [K0, K1, K2, K3]",
+        "reversed sublist addAll of nothing after the list grew: \
+         java.util.ConcurrentModificationException [K0, K1, K2, K3, K4]",
+        "sublist replaceAll while the function adds to the sublist: 1 [K2] K2 [K0, K1, K2, K3]",
+        "sublist sort while the comparator clears the sublist: 2 [K2, K1] K1 [K0, K2, K1, K3]",
+        "sublist addAll while toArray adds to the list: \
+         java.util.ConcurrentModificationException [K9, K0, K1, K2, K3]",
+    ];
+    assert_eq!(
+        run_fixture_natively("CopyOnWriteDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// Every method of `ConcurrentLinkedQueue` and `ConcurrentLinkedDeque` and of the deque's
+/// reversed views, with the documented exceptions and the refusal of null at every entry;
+/// iterators and spliterators follow the collection and never throw
+/// `ConcurrentModificationException`.
+#[test]
+fn concurrent_linked_queues_match_openjdk() {
+    assert_fixture_parity_all_modes("ConcurrentLinkedMethods", &[]);
+}
+
+/// An `equals`, a `toString`, a function or a collection that changes the queue or deque, or
+/// throws, while the collection calls it gets the JVM's outcome and leaves the collection whole,
+/// with a size that is the number of its elements. Every case makes a finite number of changes;
+/// a callback that puts a new element behind the walk on every call keeps it going, here and on
+/// the JVM, and no case does that.
+#[test]
+fn concurrent_linked_queues_stay_whole_when_a_callback_changes_them() {
+    assert_fixture_parity_all_modes("ConcurrentLinkedCallbacks", &[]);
+}
+
+/// Where the two classes differ from OpenJDK 25 on purpose. No public method of
+/// `ConcurrentLinkedQueue` or `ConcurrentLinkedDeque` calls another one that a subclass can
+/// override; OpenJDK 25's do in 16 of the 53 calls the fixture makes, such as `add`, which calls
+/// `offer`, and the deque's `clear`, which calls `pollFirst`, and its documentation states none
+/// of them. A spliterator's split leaves at least one element behind, as `Spliterator` documents
+/// for an ordered one; OpenJDK 25's deque, made from a collection of one element, hands that
+/// element to the split. The fixture lists what the JVM prints.
+#[test]
+fn concurrent_linked_queues_differ_from_openjdk_where_intended() {
+    let expected = [
+        "0 of 53 calls reached another method of the class",
+        "queue splits leave an element behind: true",
+        "deque splits leave an element behind: true",
+    ];
+    assert_eq!(
+        run_fixture_natively("ConcurrentLinkedDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// `ArrayBlockingQueue`, `LinkedBlockingQueue`, `LinkedBlockingDeque` and `SynchronousQueue` on
+/// one thread: every public method, the documented exceptions, timed waits that run out, an
+/// interrupt that is already set, and a random run checked against a list after every step.
+#[test]
+fn blocking_queues_match_openjdk() {
+    assert_fixture_parity_all_modes("BlockingQueueMethods", &[]);
+}
+
+/// A blocking queue stays whole when an `equals`, a predicate, a consumer or a collection it
+/// calls adds to it, takes from it or throws, in the cases where OpenJDK does too.
+#[test]
+fn blocking_queues_stay_whole_when_a_callback_changes_them() {
+    assert_fixture_parity_all_modes("BlockingQueueCallbacks", &[]);
+}
+
+/// What this library does where it differs from OpenJDK 25 on the blocking queues. The first
+/// nineteen lines are callbacks that change the queue, for which the API promises nothing: the
+/// JVM prints another outcome for at least one kind of queue on each, and on fifteen of them it
+/// leaves a queue that throws from `toString` or a walk that does not end. Then come an
+/// iterator, a `drainTo` whose collection uses the queue or waits for another thread to, and
+/// the choices the API leaves open; the JVM's outcome is given beside each.
+#[test]
+fn blocking_queues_differ_from_openjdk_only_where_listed() {
+    let expected = [
+        // The JVM's linked queues answer true.
+        "contains what equals adds: false [K0, K1, K2, K3, K60, K60, K60, K60]",
+        // The JVM's linked deque does not end.
+        "contains while equals takes the first: true []",
+        // The JVM's linked queue does not end.
+        "contains while equals clears: false []",
+        // The JVM answers true and its array and linked queues are left broken; its deque does
+        // not end.
+        "remove while equals takes the first: false []",
+        // The JVM answers true and leaves [K2, K3], or a broken linked queue.
+        "remove what equals takes: false []",
+        // The JVM's linked queue does not end.
+        "remove while equals clears: false []",
+        // The JVM answers true and leaves [K1], or a broken linked queue.
+        "remove while equals clears and adds an equal: false [K7, K1]",
+        // The JVM's array queue is left broken, here and on the next five.
+        "removeIf while the predicate adds: true [K1, K3, K10, K11, K12, K13]",
+        "removeIf while the predicate takes the first: false []",
+        "removeIf while the predicate clears: false []",
+        "removeIf while the predicate removes what it accepts: false []",
+        "removeAll while contains adds: true [K2, K3, K10, K11, K12, K13]",
+        "retainAll while contains takes the first: false []",
+        // The JVM's array queue passes nulls to the action; its linked queues pass all four.
+        "forEach while the action clears: [K0] []",
+        // The JVM moves the same four and leaves the queue broken, or throws
+        // NullPointerException.
+        "drainTo while add takes the next: 4 [K0, K1, K2, K3] []",
+        // The JVM moves K0 and three nulls and leaves the queue broken, or throws.
+        "drainTo while add clears: 4 [K0, K1, K2, K3] []",
+        // The JVM's array and linked queues refuse every offer made during the drain and keep
+        // K2 to K7. Here the offers take the room, and the six that the collection did not add
+        // have none to come back to.
+        "drainTo a full queue while add fills the room: thrown after [K0, K1] [K101, K102, K103, \
+         K104, K105, K106, K107, K108]",
+        // The JVM's array queue throws NullPointerException; its linked queues pass all four.
+        "spliterator while the action removes: [K0, K2] [K0, K2]",
+        // The JVM's deque does not end.
+        "removeLastOccurrence while equals takes the last: false []",
+        // The JVM's array iterator does not see the 2 and its remove throws
+        // IllegalStateException after forEachRemaining.
+        "array iterator made before an add, then remove: [1, 2] removed [1]",
+        "linked iterator made before an add, then remove: [1, 2] removed [1]",
+        // The JVM's drain holds the queue's lock while the collection adds, and its queue still
+        // counts the element: the put waits for itself for good, and the thread that takes
+        // cannot run before the drain ends, so a collection that waits for it waits in vain.
+        "array drainTo of a full queue of one while add puts to it: 1 [A size 1 room 0] [A2]",
+        "array drainTo of one while add waits for a taker: 1 [A] B added, interrupt false; taker \
+         B, interrupt false []",
+        "array drainTo of one while add waits for a taker and then throws: refused [] B added, \
+         interrupt false; taker B, interrupt false [A]",
+        "linked drainTo of a full queue of one while add puts to it: 1 [A size 1 room 0] [A2]",
+        "linked drainTo of one while add waits for a taker: 1 [A] B added, interrupt false; \
+         taker B, interrupt false []",
+        "linked drainTo of one while add waits for a taker and then throws: refused [] B added, \
+         interrupt false; taker B, interrupt false [A]",
+        // The JVM promises no order among the waiters of these three.
+        "ArrayBlockingQueue, not fair, three takers: t0 A, interrupt false; t1 B, interrupt \
+         false; t2 C, interrupt false",
+        "ArrayBlockingQueue, not fair, three adders: A added, interrupt false; B added, \
+         interrupt false [A, B] C added, interrupt false [X, Y, A] [B, C]",
+        "LinkedBlockingQueue, not fair, three takers: t0 A, interrupt false; t1 B, interrupt \
+         false; t2 C, interrupt false",
+        "LinkedBlockingQueue, not fair, three adders: A added, interrupt false; B added, \
+         interrupt false [A, B] C added, interrupt false [X, Y, A] [B, C]",
+        "LinkedBlockingDeque, not fair, three takers: t0 A, interrupt false; t1 B, interrupt \
+         false; t2 C, interrupt false",
+        "LinkedBlockingDeque, not fair, three adders: A added, interrupt false; B added, \
+         interrupt false [A, B] C added, interrupt false [X, Y, A] [B, C]",
+        // The JVM's array queue leaves the adders waiting after these three.
+        "array removeIf with adders waiting: true A added, interrupt false; B added, interrupt \
+         false [A, B]",
+        "array retainAll with an adder waiting: true C added, interrupt false [B, C]",
+        "array removeAll with an adder waiting: true D added, interrupt false [D]",
+        // The JVM serves the last to come first.
+        "synchronous queue, not fair, three takers: t0 A, interrupt false; t1 B, interrupt \
+         false; t2 C, interrupt false",
+        "synchronous queue, not fair, three adders: [D, E, F] D added, interrupt false; E added, \
+         interrupt false; F added, interrupt false",
+        // On the JVM the poll takes the element back unless the taker has run, and a fair
+        // queue's poll gives null.
+        "array put then poll with a taker waiting: null 0 t0 A, interrupt false",
+        // The waiter is interrupted and then served before it has run: here it returns what it
+        // was served with the interrupt set, and on the JVM whichever of the two it sees first
+        // wins.
+        "array taker interrupted, then an element added: t0 B, interrupt true; t1 C, interrupt \
+         false []",
+        "array adder interrupted, then room made: XY A added, interrupt true; B added, interrupt \
+         false [A, B]",
+        "fair array put then poll with a taker waiting: null 0 t0 A, interrupt false",
+        "fair array taker interrupted, then an element added: t0 B, interrupt true; t1 C, \
+         interrupt false []",
+        "fair array adder interrupted, then room made: XY A added, interrupt true; B added, \
+         interrupt false [A, B]",
+    ];
+    assert_eq!(
+        run_fixture_natively("BlockingQueueDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// Where this library's `ThreadPoolExecutor` does something else than OpenJDK 25's: an
+/// `afterExecute` that throws is called once for its task, `close` waits with no time limit and
+/// calls no `awaitTermination` of a subclass, a factory that runs the pool's `Runnable` itself
+/// runs nothing, a second run of that `Runnable` returns at once, a task rejected after the
+/// queue took it is taken back by identity though an equal one is queued, a factory that submits
+/// and shuts down has its thread started for the queued task, a `start` that runs its thread and
+/// throws leaves no count behind, and a timed `invokeAny` ends when the executor cancelled what
+/// it was given. The fixture says what the JVM does in each case.
+#[test]
+fn thread_pools_differ_from_openjdk_only_where_listed() {
+    let expected = [
+        "task",
+        "afterExecute null",
+        "uncaught: after",
+        "close calls [shutdown]",
+        "a factory that runs the worker: asked 2 pool 0 active 0 queued 1 completed 0 shutdown \
+         false terminating false terminated false",
+        "left 1 pool 0 active 0 queued 0 completed 0 shutdown true terminating false terminated \
+         true",
+        "a second run of a pool thread's task ended: pool 1 active 0 queued 0 completed 1 \
+         shutdown false terminating false terminated false",
+        "an offer that shuts down, with an equal task queued: later rejected, ran [earlier]",
+        "a factory that submits and shuts down: outer rejected, terminated true, ran [inner], \
+         asked 1",
+        "a start that runs the thread and throws: threw start pool 0 active 0 queued 0 completed \
+         1 shutdown true terminating false terminated true, prestart false",
+        "invokeAny on an executor that cancels: failed with CancellationException",
+    ];
+    assert_eq!(
+        run_fixture_natively("ThreadPoolDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// Every method of `ConcurrentSkipListMap` and `ConcurrentSkipListSet` and of their key sets,
+/// values, entry sets, range views, descending views and views of views, with the documented
+/// exceptions, the refusal of null and of a key outside a view's range; the views write through
+/// and reverse back to an equal view; the documented spliterator characteristics; and a seeded
+/// run of changes beside a `TreeMap` with iterators left open across them, which never throw
+/// `ConcurrentModificationException` and show every key that stayed exactly once, in order.
+#[test]
+fn skip_list_maps_and_sets_match_openjdk() {
+    assert_fixture_parity_all_modes("SkipListMethods", &[]);
+}
+
+/// A `compareTo`, a comparator, an `equals`, a `toString`, a function or an argument that
+/// changes the map or set, or throws, while the collection calls it gets the JVM's outcome and
+/// leaves the collection whole: in order, of the size it reports, with every key it shows
+/// found. Every case makes a finite number of changes.
+#[test]
+fn skip_list_maps_and_sets_stay_whole_when_a_callback_changes_them() {
+    assert_fixture_parity_all_modes("SkipListCallbacks", &[]);
+}
+
+/// Where the two classes differ from OpenJDK 25 on purpose. No public method of
+/// `ConcurrentSkipListMap` or `ConcurrentSkipListSet` calls another one that a subclass can
+/// override, and a view works on the mappings and not through the map; OpenJDK 25's reach an
+/// overridden method in 61 of the 182 calls the fixture makes. The spliterators of range and
+/// descending views report what the documentation gives for the map's own views. A spliterator
+/// looks for its first element at its first use. An iterator's `next` that a comparison ended
+/// with an exception has passed nothing. `values().remove` does not report a mapping that the
+/// `equals` it called removed, and `removeAll` and `retainAll` of the values and the entry set
+/// leave a mapping whose value the collection replaced while it was asked. The fixture lists
+/// what the JVM prints.
+#[test]
+fn skip_list_maps_and_sets_differ_from_openjdk_where_intended() {
+    let expected = [
+        "0 of 182 calls reached a method of the subclass they are not",
+        "a range's key set: ORDERED DISTINCT SORTED NONNULL CONCURRENT",
+        "a range's values: ORDERED NONNULL CONCURRENT",
+        "a range's entry set: ORDERED DISTINCT SORTED NONNULL CONCURRENT",
+        "the descending key set: ORDERED DISTINCT SORTED NONNULL CONCURRENT",
+        "the descending map's values: ORDERED NONNULL CONCURRENT",
+        "the descending map's entry set: ORDERED DISTINCT SORTED NONNULL CONCURRENT",
+        "a set's range: ORDERED DISTINCT SORTED NONNULL CONCURRENT",
+        "a set's descending set: ORDERED DISTINCT SORTED NONNULL CONCURRENT",
+        "the descending entry set's order: 1",
+        "a spliterator made before the elements gives [1, 2, 3]",
+        "an iterator whose step met a comparison that throws throws, and then gives 30",
+        "values().remove of a value whose mapping its equals removed: false {1=one, 3=three}",
+        "values().removeAll when the collection gives the key another value: false {1=keep, 2=b}",
+        "values().retainAll when the collection gives the key another value: false {1=keep, 2=b}",
+        "entrySet().removeAll when the collection gives the key another value: false {1=keep, 2=b}",
+        "entrySet().retainAll when the collection gives the key another value: false {1=keep, 2=b}",
+    ];
+    assert_eq!(
+        run_fixture_natively("SkipListDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+#[test]
+fn concurrent_map_defaults_match_openjdk() {
+    assert_fixture_parity_all_modes("ConcurrentMapDefaults", &[]);
+}
+
+#[test]
+fn copy_of_identity_matches_openjdk() {
+    assert_fixture_parity_all_modes("CopyOfIdentity", &[]);
+}
+
+#[test]
+fn unmodifiable_stream_results_match_openjdk() {
+    assert_fixture_parity_all_modes("UnmodifiableStreamResults", &[]);
+}
+
+#[test]
+fn stream_empty_matches_openjdk() {
+    assert_fixture_parity_all_modes("StreamEmpty", &[]);
+}
+
+#[test]
+fn collections_empty_and_singleton_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectionsEmptyAndSingleton", &[]);
+}
+
+#[test]
+fn collections_empty_traversals_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectionsEmptyIterators", &[]);
+}
+
+#[test]
+fn enumeration_adapters_match_openjdk() {
+    assert_fixture_parity_all_modes("EnumerationAdapters", &[]);
+}
+
+#[test]
+fn tree_map_range_views_match_openjdk() {
+    assert_fixture_parity_all_modes("TreeMapRangeViews", &[]);
+}
+
+/// A TreeMap or TreeSet view checks a key against its bounds with the same receivers, arguments
+/// and number of calls as the JVM, for natural ordering and for a comparator.
+#[test]
+fn tree_map_range_checks_compare_as_openjdk() {
+    assert_fixture_parity_all_modes("TreeMapRangeCompare", &[]);
+}
+
+/// Each default method of `Map`, `ConcurrentMap` and `NavigableMap` calls the map's own methods
+/// in the JVM's order, for a present key, an absent key and a key mapped to null.
+#[test]
+fn map_default_methods_call_what_the_jvm_calls() {
+    assert_fixture_parity_all_modes("MapDefaultCalls", &[]);
+}
+
+/// `SortedMap.reversed()` gives a map that is not navigable a view in the opposite order whose
+/// writes reach the map, a synchronized sorted map's view locks as on the JVM, and each of the
+/// three `reversed()` descriptors resolves as it does there.
+#[test]
+fn sorted_map_reversed_matches_openjdk() {
+    assert_fixture_parity_all_modes("SortedMapReversed", &[]);
+}
+
+/// The view `SortedMap.reversed()` gives a map that is itself a range answers for a bound outside
+/// that range, a range of the view refuses its own excluded bound as a bound, and the view's
+/// iterator visits a key put ahead of it.
+#[test]
+fn sorted_map_reversed_meets_ranges_as_openjdk() {
+    assert_fixture_parity_all_modes("SortedMapReversedRange", &[]);
+}
+
+#[test]
+fn tree_map_navigation_matches_openjdk() {
+    assert_fixture_parity_all_modes("TreeMapNavigation", &[]);
+}
+
+#[test]
+fn most_used_collection_members_match_openjdk() {
+    assert_fixture_parity_all_modes("MembersCollections", &[]);
+}
+
+#[test]
+fn collection_and_map_contracts_match_openjdk() {
+    assert_fixture_parity_all_modes("UtilContracts", &[]);
+}
+
+#[test]
+fn collection_wrappers_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectionWrappers", &[]);
+}
+
+/// `Hashtable`'s compute family, `forEach` and `replaceAll` throw when their function changes the
+/// table, follow the JVM's null rules, and visit entries in the JVM's order.
+#[test]
+fn hashtable_defaults_match_openjdk() {
+    assert_fixture_parity_all_modes("HashtableDefaults", &[]);
+}
+
+/// Which monitor each public method of `Vector`, `Stack`, `Hashtable`, `Properties`, the
+/// synchronized wrappers and their views takes, and whether its callbacks run under it, row for
+/// row against the JVM's lock map.
+#[test]
+fn synchronized_collections_lock_what_the_jvm_locks() {
+    assert_fixture_parity_all_modes("LockMapCollections", &[]);
+}
+
+/// Every public method of the sorted and navigable synchronized wrappers and their views takes
+/// the monitor the JVM's lock map shows.
+#[test]
+fn sorted_synchronized_wrappers_lock_what_the_jvm_locks() {
+    assert_fixture_parity_all_modes("LockMapSorted", &[]);
+}
+
+/// A call through a `Collections.synchronized*` wrapper or one of its views is one step to another
+/// thread even when its callback yields, and so is a walk made under the wrapper's lock.
+#[test]
+fn synchronized_wrappers_stay_atomic_when_a_callback_yields() {
+    assert_fixture_parity_all_modes("SynchronizedWrappersYield", &[]);
+}
+
+/// A `Vector`, `Hashtable` or `Properties` call whose callback yields is one step to another
+/// thread wherever the JVM holds the monitor across the callback, and a `Properties` read that
+/// yields still finds its key while another thread grows the table.
+#[test]
+fn synchronized_collections_stay_atomic_when_a_callback_yields() {
+    assert_fixture_parity_all_modes("CollectionCallbacksYield", &[]);
+}
+
+/// `Properties.store`, `save`, `storeToXML`, `loadFromXML` and `list(PrintWriter)` write and
+/// read the JVM's text, refuse what the JVM refuses, and hold the table's monitor where the JVM
+/// holds it for what the API documentation promises: every read of an XML document.
+#[test]
+fn properties_store_and_load_match_openjdk() {
+    assert_fixture_parity_all_modes("PropertiesStoreLoad", &[]);
+}
+
+/// Where `Properties` differs from the JVM on purpose (decision 0137): stream callbacks
+/// of `store` and `storeToXML` run outside the monitor, malformed UTF-8 is refused with
+/// `InvalidPropertiesFormatException`, a failed load keeps every entry before the failure, a raw
+/// four-byte character is read, and the stream is closed once. The fixture notes the JVM's
+/// output for each.
+#[test]
+fn properties_xml_differs_from_openjdk_where_intended() {
+    let expected = concat!(
+        "== stream callbacks run outside the monitor\n",
+        "store(Writer) [-, -flush]\n",
+        "store(OutputStream) [-, -flush]\n",
+        "storeToXML [-, -flush]\n",
+        "== malformed UTF-8 is refused\n",
+        "trailing byte FF: java.util.InvalidPropertiesFormatException {a=1, pre=x} closed 1\n",
+        "trailing bytes F0 9F 98: java.util.InvalidPropertiesFormatException {a=1, pre=x} closed 1\n",
+        "byte FF in a value: java.util.InvalidPropertiesFormatException {a=1, pre=x} closed 1\n",
+        "bytes F0 9F 98 in a value: java.util.InvalidPropertiesFormatException {a=1, pre=x} closed 1\n",
+        "bytes F4 90 80 80 in a value: java.util.InvalidPropertiesFormatException {a=1, pre=x} closed 1\n",
+        "lone byte 80: java.util.InvalidPropertiesFormatException {a=1, pre=x} closed 1\n",
+        "overlong C0 AF: java.util.InvalidPropertiesFormatException {a=1, pre=x} closed 1\n",
+        "encoded surrogate ED A0 80: java.util.InvalidPropertiesFormatException {a=1, pre=x} closed 1\n",
+        "C3 before <: java.util.InvalidPropertiesFormatException {a=1, pre=x} closed 1\n",
+        "== a failed load keeps the entries before the failure\n",
+        "byte F5 at 3000: java.util.InvalidPropertiesFormatException, kept 108\n",
+        "byte F5 at 5000: java.util.InvalidPropertiesFormatException, kept 182\n",
+        "byte F5 at 9000: java.util.InvalidPropertiesFormatException, kept 330\n",
+        "== a raw four-byte character is read\n",
+        "key k<d83d><de00> value v<d83d><de00>\n",
+        "== the stream is closed once\n",
+        "read: ok {a=1, pre=x} closed 1\n",
+        "refused: java.util.InvalidPropertiesFormatException {a=1, pre=x} closed 1\n",
+        "unsupported encoding: java.io.UnsupportedEncodingException: NOPE {pre=x} closed 1\n",
+        "read, close throws: java.io.IOException: close 1 {a=1, pre=x} closed 1\n",
+        "refused, close throws: java.util.InvalidPropertiesFormatException (suppressed close 1) {a=1, pre=x} closed 1\n",
+        "read fails, close throws IllegalStateException: java.io.IOException: read (the read's) suppressed [java.lang.IllegalStateException: close] {a=1}\n",
+    );
+    assert_eq!(
+        run_fixture_natively("PropertiesXmlDifferences", &[], &[]),
+        expected
+    );
+}
+
+#[test]
+fn map_key_set_remove_matches_openjdk() {
+    assert_fixture_parity_all_modes("MapKeySetRemove", &[]);
+}
+
+#[test]
+fn collections_sort_matches_openjdk() {
+    assert_fixture_parity_all_modes("CollectionsSort", &[]);
+}
+
+#[test]
+fn checked_collections_match_openjdk() {
+    assert_fixture_parity_all_modes("CheckedCollections", &[]);
+}
+
+#[test]
+fn equals_receiver_matches_openjdk() {
+    assert_fixture_parity_all_modes("EqualsReceiver", &[]);
+}
+
+#[test]
+fn collections_rotate_matches_openjdk() {
+    assert_fixture_parity_all_modes("CollectionsRotate", &[]);
+}
+
+#[test]
+fn array_deque_iterator_remove_matches_openjdk() {
+    assert_fixture_parity_all_modes("ArrayDequeIteratorRemove", &[]);
+}
+
+#[test]
+fn iterator_fail_fast_matches_openjdk() {
+    assert_fixture_parity_all_modes("IteratorFailFast", &[]);
+}
+
+#[test]
+fn collections_long_lists_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectionsLongLists", &[]);
+}
+
+#[test]
+fn linked_list_iterators_match_openjdk() {
+    assert_fixture_parity_all_modes("LinkedListIterators", &[]);
+}
+
+#[test]
+fn optional_or_else_throw_matches_openjdk() {
+    assert_fixture_parity_all_modes("OptionalOrElseThrow", &[]);
+}
+
+#[test]
+fn optional_members_match_openjdk() {
+    assert_fixture_parity_all_modes("OptionalMembers", &[]);
+}
+
+#[test]
+fn collections_binary_search_matches_openjdk() {
+    assert_fixture_parity_all_modes("CollectionsBinarySearch", &[]);
+}
+
+#[test]
+fn collections_reverse_and_rotate_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectionsReverseRotate", &[]);
+}
+
+#[test]
+fn abstract_collection_to_array_matches_openjdk() {
+    assert_fixture_parity_all_modes("AbstractCollectionToArray", &[]);
+}
+
+#[test]
+fn tree_map_null_keys_match_openjdk() {
+    assert_fixture_parity_all_modes("TreeMapNullKeys", &[]);
+}
+
+#[test]
+fn stream_source_modification_matches_openjdk() {
+    assert_fixture_parity_all_modes("StreamSourceModification", &[]);
+}
+
+#[test]
+fn linked_hash_map_access_order_matches_openjdk() {
+    assert_fixture_parity_all_modes("LinkedHashMapAccessOrder", &[]);
+}
+
+#[test]
+fn random_sequences_match_openjdk() {
+    assert_fixture_parity_all_modes("RandomSequences", &[]);
+}
+
+/// A stream accepts one operation: a second one, or any after `close`, throws.
+#[test]
+fn stream_state_matches_openjdk() {
+    assert_fixture_parity_all_modes("StreamState", &[]);
+}
+
+/// Each element passes through the stages in turn, short-circuits stop reading the source,
+/// and `sorted` waits for all of its input.
+#[test]
+fn stream_laziness_matches_openjdk() {
+    assert_fixture_parity_all_modes("StreamLaziness", &[]);
+}
+
+#[test]
+fn stream_operations_match_openjdk() {
+    assert_fixture_parity_all_modes("StreamOperations", &[]);
+}
+
+/// An `ArrayList` changed during a stream throws where and when the JVM throws.
+#[test]
+fn stream_modification_matches_openjdk() {
+    assert_fixture_parity_all_modes("StreamModification", &[]);
+}
+
+/// `count()` on a sized stream skips `map`.
+#[test]
+fn stream_map_count_matches_openjdk() {
+    assert_fixture_parity_all_modes("StreamMapCount", &[]);
+}
+
+#[test]
+fn optional_and_statistics_text_matches_openjdk() {
+    assert_fixture_parity_all_modes("OptionalAndStatisticsText", &[]);
+}
+
+#[test]
+fn collector_characteristics_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectorCharacteristics", &[]);
+}
+
+#[test]
+fn collector_results_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectorResults", &[]);
+}
+
+#[test]
+fn collectors_grouping_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectorsGrouping", &[]);
+}
+
+#[test]
+fn stream_list_sources_match_openjdk() {
+    assert_fixture_parity_all_modes("StreamListSources", &[]);
+}
+
+/// LongStream's sources, stages and terminal operations, including ranges past the int range,
+/// a count that traverses when the range's size does not fit in a long, and average over an
+/// overflowed sum.
+#[test]
+fn long_stream_operations_match_openjdk() {
+    assert_fixture_parity_all_modes("LongStreamOperations", &[]);
+}
+
+/// DoubleStream's ordering and equality for NaN and negative zero, its compensated sums, and
+/// the statistics text.
+#[test]
+fn double_stream_operations_match_openjdk() {
+    assert_fixture_parity_all_modes("DoubleStreamOperations", &[]);
+}
+
+/// The conversions between object, int, long and double streams.
+#[test]
+fn primitive_stream_bridges_match_openjdk() {
+    assert_fixture_parity_all_modes("PrimitiveStreamBridges", &[]);
+}
+
+/// Which summation scheme DoubleStream.sum and DoubleSummaryStatistics follow, and which merge
+/// rule combine follows, against candidates the fixture computes itself.
+#[test]
+fn double_stream_sum_matches_openjdk() {
+    assert_fixture_parity_all_modes("DoubleStreamSum", &[]);
+}
+
+#[test]
+fn stream_interface_defaults_match_openjdk() {
+    assert_fixture_parity_all_modes("StreamInterfaceDefaults", &[]);
+}

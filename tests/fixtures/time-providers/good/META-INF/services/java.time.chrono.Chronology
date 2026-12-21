@@ -1,0 +1,5 @@
+# Class path order: a built-in ID shadows IsoClash, and TypeFirst matches "shared" first.
+tp.IsoClash
+tp.TypeFirst
+tp.IdSecond
+tp.Cal

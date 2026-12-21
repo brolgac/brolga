@@ -1,0 +1,153 @@
+package java.nio.charset;
+
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+
+/**
+ * UTF-8. The decoder replaces a malformed sequence as the longest prefix that a well-formed
+ * sequence could start with, except that an encoded surrogate counts as one three-byte sequence.
+ */
+final class Utf8Charset extends Charset {
+    Utf8Charset() {
+        super("UTF-8", new String[] { "UTF8", "unicode-1-1-utf-8" });
+    }
+
+    @Override
+    public boolean contains(Charset cs) {
+        return true;
+    }
+
+    @Override
+    public CharsetDecoder newDecoder() {
+        return new Decoder(this);
+    }
+
+    @Override
+    public CharsetEncoder newEncoder() {
+        return new Encoder(this);
+    }
+
+    private static final class Decoder extends CharsetDecoder {
+        Decoder(Charset cs) {
+            super(cs, 1.0f, 1.0f);
+        }
+
+        @Override
+        protected CoderResult decodeLoop(ByteBuffer in, CharBuffer out) {
+            while (in.hasRemaining()) {
+                int pos = in.position();
+                int b0 = in.get(pos) & 0xFF;
+                if (b0 < 0x80) {
+                    if (!out.hasRemaining()) {
+                        return CoderResult.OVERFLOW;
+                    }
+                    out.put((char) b0);
+                    in.position(pos + 1);
+                    continue;
+                }
+                int need;
+                int min = 0x80;
+                int max = 0xBF;
+                if (b0 >= 0xC2 && b0 <= 0xDF) {
+                    need = 1;
+                } else if (b0 >= 0xE0 && b0 <= 0xEF) {
+                    need = 2;
+                    if (b0 == 0xE0) {
+                        min = 0xA0;
+                    }
+                } else if (b0 >= 0xF0 && b0 <= 0xF4) {
+                    need = 3;
+                    if (b0 == 0xF0) {
+                        min = 0x90;
+                    } else if (b0 == 0xF4) {
+                        max = 0x8F;
+                    }
+                } else {
+                    return CoderResult.malformedForLength(1);
+                }
+                int available = in.limit() - pos - 1;
+                int codePoint = b0 & (0x3F >> need);
+                for (int k = 0; k < need; ++k) {
+                    if (k == available) {
+                        return CoderResult.UNDERFLOW;
+                    }
+                    int b = in.get(pos + 1 + k) & 0xFF;
+                    if (b < (k == 0 ? min : 0x80) || b > (k == 0 ? max : 0xBF)) {
+                        return CoderResult.malformedForLength(k + 1);
+                    }
+                    codePoint = codePoint << 6 | b & 0x3F;
+                }
+                if (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE) {
+                    return CoderResult.malformedForLength(3);
+                }
+                if (out.remaining() < Character.charCount(codePoint)) {
+                    return CoderResult.OVERFLOW;
+                }
+                if (codePoint < Character.MIN_SUPPLEMENTARY_CODE_POINT) {
+                    out.put((char) codePoint);
+                } else {
+                    out.put(Character.highSurrogate(codePoint));
+                    out.put(Character.lowSurrogate(codePoint));
+                }
+                in.position(pos + 1 + need);
+            }
+            return CoderResult.UNDERFLOW;
+        }
+    }
+
+    private static final class Encoder extends CharsetEncoder {
+        Encoder(Charset cs) {
+            super(cs, 1.1f, 3.0f);
+        }
+
+        @Override
+        protected CoderResult encodeLoop(CharBuffer in, ByteBuffer out) {
+            while (in.hasRemaining()) {
+                int pos = in.position();
+                char c = in.get(pos);
+                if (c < 0x80) {
+                    if (!out.hasRemaining()) {
+                        return CoderResult.OVERFLOW;
+                    }
+                    out.put((byte) c);
+                    in.position(pos + 1);
+                } else if (c < 0x800) {
+                    if (out.remaining() < 2) {
+                        return CoderResult.OVERFLOW;
+                    }
+                    out.put((byte) (0xC0 | c >> 6));
+                    out.put((byte) (0x80 | c & 0x3F));
+                    in.position(pos + 1);
+                } else if (!Character.isSurrogate(c)) {
+                    if (out.remaining() < 3) {
+                        return CoderResult.OVERFLOW;
+                    }
+                    out.put((byte) (0xE0 | c >> 12));
+                    out.put((byte) (0x80 | c >> 6 & 0x3F));
+                    out.put((byte) (0x80 | c & 0x3F));
+                    in.position(pos + 1);
+                } else if (Character.isHighSurrogate(c)) {
+                    if (in.remaining() < 2) {
+                        return CoderResult.UNDERFLOW;
+                    }
+                    char low = in.get(pos + 1);
+                    if (!Character.isLowSurrogate(low)) {
+                        return CoderResult.malformedForLength(1);
+                    }
+                    if (out.remaining() < 4) {
+                        return CoderResult.OVERFLOW;
+                    }
+                    int codePoint = Character.toCodePoint(c, low);
+                    out.put((byte) (0xF0 | codePoint >> 18));
+                    out.put((byte) (0x80 | codePoint >> 12 & 0x3F));
+                    out.put((byte) (0x80 | codePoint >> 6 & 0x3F));
+                    out.put((byte) (0x80 | codePoint & 0x3F));
+                    in.position(pos + 2);
+                } else {
+                    return CoderResult.malformedForLength(1);
+                }
+            }
+            return CoderResult.UNDERFLOW;
+        }
+    }
+}

@@ -1,0 +1,3 @@
+The compiler reads class files, and the class files come from javac.
+It writes one binary. The binary starts fast, and it is small.
+Nothing else is needed to run it: no JVM, no jar, no class path.

@@ -1,0 +1,335 @@
+//! Closed-world Class Hierarchy Analysis (CHA) devirtualization on the `java` dialect.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::{collections::BTreeSet, sync::Arc};
+
+use brolga_frontend::{
+    ClassInfo, ProgramMetadata, ResolvedMethod,
+    hierarchy::Visibility,
+    java_dialect::{
+        DispatchCall, DispatchKind, JavaCheckExceptionOp, JavaDispatchCheckOp, JavaGetStaticOp,
+        JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeVirtualOp, JavaNewOp,
+        JavaNonnullFoldCheckOp,
+    },
+};
+use pliron::{
+    builtin::{
+        op_interfaces::{OneRegionInterface, SingleBlockRegionInterface, SymbolOpInterface},
+        ops::{FuncOp, ModuleOp},
+    },
+    context::{Context, Ptr},
+    linked_list::ContainsLinkedList,
+    op::Op,
+    operation::Operation,
+    r#type::Typed,
+    value::Value,
+};
+
+use crate::opt::{
+    OpProvenance,
+    check_exception::{drop_covering_check, erase_unreachable_blocks},
+    decisions::{DecisionLog, DevirtBlocker},
+    singleton_fields::SingletonFields,
+    unwrap_upcast,
+};
+
+/// Rewrites monomorphic `java.invoke_virtual` and `java.invoke_interface` sites into direct
+/// `java.invoke_special` calls using closed-world CHA and exact allocation-site receiver types.
+/// Only classes in `instantiated` can be receivers, so other subtypes do not count. A
+/// `java.dispatch_check` right before each direct call records the dispatch it replaces, so a
+/// test build can check the choice; a private method is selected as resolved and gets none.
+/// Also removes no-op `Object.<init>()V` and `Record.<init>()V` calls on non-null receivers so
+/// constructors become pure field stores eligible for inlining and scalar replacement.
+/// Each call left dispatched is recorded in `log` with the reason.
+pub fn run_cha_devirt(
+    ctx: &mut Context,
+    module: ModuleOp,
+    metadata: &ProgramMetadata,
+    instantiated: &FxHashSet<String>,
+    singletons: &SingletonFields,
+    provenance: &mut OpProvenance<'_>,
+    log: &mut DecisionLog,
+) -> usize {
+    log.begin_devirt();
+    let top_ops: Vec<Ptr<Operation>> = module.get_body(ctx, 0).deref(ctx).iter(ctx).collect();
+    let mut defined_funcs: FxHashSet<String> = FxHashSet::default();
+    let mut funcs: Vec<FuncOp> = Vec::new();
+    for op_ptr in top_ops {
+        if let Some(func) = Operation::get_op::<FuncOp>(op_ptr, ctx) {
+            defined_funcs.insert(func.get_symbol_name(ctx).to_string());
+            funcs.push(func);
+        }
+    }
+
+    let mut devirtualized = 0;
+
+    // The possible receivers, in metadata order, so lookups scale with them, not with the
+    // whole class path.
+    let receivers: Vec<&ClassInfo> = metadata
+        .classes
+        .iter()
+        .filter(|c| !c.is_interface && !c.is_abstract && instantiated.contains(&c.name))
+        .collect();
+
+    // A dispatched call's target depends only on its owner, name and descriptor within one run:
+    // the hierarchy, the instantiated classes and the compiled functions do not change.
+    let mut dispatch: FxHashMap<(String, String, String), Result<String, DevirtBlocker>> =
+        FxHashMap::default();
+
+    for func in funcs {
+        let mut dropped_check = false;
+        let blocks: Vec<_> = func.get_region(ctx).deref(ctx).iter(ctx).collect();
+        for bb in blocks {
+            // Erasing `Object.<init>` may erase the check after it, so the walk leaves checks out.
+            let ops: Vec<Ptr<Operation>> = bb
+                .deref(ctx)
+                .iter(ctx)
+                .filter(|&op| !Operation::is_op::<JavaCheckExceptionOp>(op, ctx))
+                .collect();
+            for op_ptr in ops {
+                if let Some(sp) = Operation::get_op::<JavaInvokeSpecialOp>(op_ptr, ctx) {
+                    let owner = sp.owner(ctx);
+                    let name = sp.name(ctx);
+                    let desc = sp.descriptor(ctx);
+                    if (owner == "java/lang/Object" || owner == "java/lang/Record")
+                        && name == "<init>"
+                        && desc == "()V"
+                        && receiver_proven_nonnull(ctx, sp)
+                    {
+                        if sp.receiver_proven_nonnull(ctx) {
+                            let receiver = op_ptr.deref(ctx).get_operand(0);
+                            let check = JavaNonnullFoldCheckOp::for_receiver(ctx, receiver);
+                            check.get_operation().insert_before(ctx, op_ptr);
+                            provenance.replace(op_ptr, check.get_operation());
+                        }
+                        dropped_check |= drop_covering_check(ctx, op_ptr);
+                        Operation::erase(op_ptr, ctx);
+                        continue;
+                    }
+                }
+
+                let (kind, owner, name, desc, was_nonnull) = if let Some(v) =
+                    Operation::get_op::<JavaInvokeVirtualOp>(op_ptr, ctx)
+                {
+                    (
+                        DispatchKind::Virtual,
+                        v.owner(ctx),
+                        v.name(ctx),
+                        v.descriptor(ctx),
+                        v.is_nonnull(ctx),
+                    )
+                } else if let Some(i) = Operation::get_op::<JavaInvokeInterfaceOp>(op_ptr, ctx) {
+                    (
+                        DispatchKind::Interface,
+                        i.owner(ctx),
+                        i.name(ctx),
+                        i.descriptor(ctx),
+                        i.is_nonnull(ctx),
+                    )
+                } else {
+                    continue;
+                };
+
+                let args: Vec<Value> = op_ptr.deref(ctx).operands().collect();
+                if args.is_empty() {
+                    continue;
+                }
+                let recv = unwrap_upcast(ctx, args[0]);
+
+                let exact_cls = recv.defining_op().and_then(|def_op| {
+                    if let Some(new) = Operation::get_op::<JavaNewOp>(def_op, ctx) {
+                        Some(new.class_name(ctx))
+                    } else {
+                        let get = Operation::get_op::<JavaGetStaticOp>(def_op, ctx)?;
+                        singletons.class_of(ctx, metadata, get).map(str::to_owned)
+                    }
+                });
+
+                let Some(resolved) = metadata
+                    .resolve_method(&owner, &name, &desc)
+                    .filter(|r| !r.method.is_static)
+                else {
+                    continue;
+                };
+                let (target_owner, proven_nonnull) =
+                    if resolved.method.visibility == Visibility::Private {
+                        if !defined_funcs.contains(&resolved.method.symbol) {
+                            log.devirt(op_ptr, || DevirtBlocker::TargetNotCompiled {
+                                receiver_class: resolved.declarer.name.clone(),
+                            });
+                            continue;
+                        }
+                        (
+                            resolved.declarer.name.clone(),
+                            was_nonnull || exact_cls.is_some(),
+                        )
+                    } else if let Some(cls) = exact_cls {
+                        match selected_owner(metadata, &cls, kind, resolved, &defined_funcs) {
+                            Some(impl_owner) => (impl_owner, true),
+                            None => {
+                                log.devirt(op_ptr, || DevirtBlocker::TargetNotCompiled {
+                                    receiver_class: cls,
+                                });
+                                continue;
+                            }
+                        }
+                    } else {
+                        let decision = dispatch
+                            .entry((owner.clone(), name.clone(), desc.clone()))
+                            .or_insert_with(|| {
+                                monomorphic_owner(
+                                    metadata,
+                                    &receivers,
+                                    &owner,
+                                    kind,
+                                    resolved,
+                                    &defined_funcs,
+                                )
+                            })
+                            .clone();
+                        match decision {
+                            Ok(impl_owner) => (impl_owner, was_nonnull),
+                            Err(blocker) => {
+                                log.devirt(op_ptr, || blocker);
+                                continue;
+                            }
+                        }
+                    };
+
+                let res_ty = if op_ptr.deref(ctx).get_num_results() > 0 {
+                    Some(op_ptr.deref(ctx).get_result(0).get_type(ctx))
+                } else {
+                    None
+                };
+
+                // The check before an `invokeinterface` covers the direct call too.
+                let interface = (kind == DispatchKind::Interface).then(|| owner.clone());
+                if resolved.method.visibility != Visibility::Private {
+                    let call = Arc::new(DispatchCall {
+                        kind,
+                        owner,
+                        name: name.clone(),
+                        descriptor: desc.clone(),
+                        target: target_owner.clone(),
+                    });
+                    let check = JavaDispatchCheckOp::new(ctx, args[0], call);
+                    check.get_operation().insert_before(ctx, op_ptr);
+                    provenance.replace(op_ptr, check.get_operation());
+                }
+                let direct = JavaInvokeSpecialOp::new(ctx, target_owner, name, desc, args, res_ty);
+                if !proven_nonnull {
+                    direct.set_check_receiver_null(ctx, true);
+                } else if was_nonnull {
+                    direct.set_receiver_proven_nonnull(ctx);
+                }
+                if let Some(interface) = interface {
+                    direct.set_receiver_interface(ctx, interface);
+                }
+                direct.get_operation().insert_before(ctx, op_ptr);
+                provenance.replace(op_ptr, direct.get_operation());
+                if res_ty.is_some() {
+                    let old_res = op_ptr.deref(ctx).get_result(0);
+                    let new_res = direct.get_operation().deref(ctx).get_result(0);
+                    old_res.replace_all_uses_with(ctx, &new_res);
+                }
+                Operation::erase(op_ptr, ctx);
+                devirtualized += 1;
+            }
+        }
+        if dropped_check {
+            erase_unreachable_blocks(ctx, func);
+        }
+    }
+
+    devirtualized
+}
+
+/// Whether the receiver of `call` cannot be null: an object `java.new` creates, or a call that
+/// does not check its receiver. The JVM throws for a null receiver even when the method does
+/// nothing, so only such a call may be erased.
+fn receiver_proven_nonnull(ctx: &Context, call: JavaInvokeSpecialOp) -> bool {
+    let receiver = unwrap_upcast(ctx, call.get_operation().deref(ctx).get_operand(0));
+    let from_new = receiver
+        .defining_op()
+        .is_some_and(|def| Operation::is_op::<JavaNewOp>(def, ctx));
+    from_new || !call.checks_receiver_null(ctx)
+}
+
+/// The declaring class of the one method every subtype of `owner` in `receivers` selects. With
+/// no such subtype no receiver reaches the call, so the resolved method is as good a target as
+/// any and keeps the call inlinable. A null receiver throws at the call's null check, and for an
+/// interface call any other object throws at its `java.check_receiver`.
+///
+/// That conclusion holds only if `receivers` names every class whose objects exist, which is
+/// the precondition reachability analysis provides (`reach::Reachability::instantiated`,
+/// including the classes the runtime creates). A binary built with proof checks aborts on any
+/// allocation of a class outside that set.
+fn monomorphic_owner(
+    metadata: &ProgramMetadata,
+    receivers: &[&ClassInfo],
+    owner: &str,
+    kind: DispatchKind,
+    resolved: ResolvedMethod<'_>,
+    defined_funcs: &FxHashSet<String>,
+) -> Result<String, DevirtBlocker> {
+    if ProgramMetadata::arrays_are_subtypes_of(owner) {
+        // Arrays are instances too, and they select `Object`'s methods in the runtime.
+        return Err(DevirtBlocker::ArrayReceiver {
+            static_type: owner.to_owned(),
+        });
+    }
+    let subtypes: Vec<&ClassInfo> = receivers
+        .iter()
+        .copied()
+        .filter(|c| metadata.is_subtype(&c.name, owner))
+        .collect();
+    if subtypes.is_empty() {
+        let compiled = !resolved.method.is_abstract
+            && !resolved.method.is_runtime
+            && defined_funcs.contains(&resolved.method.symbol);
+        return if compiled {
+            Ok(resolved.declarer.name.clone())
+        } else {
+            Err(DevirtBlocker::TargetNotCompiled {
+                receiver_class: resolved.declarer.name.clone(),
+            })
+        };
+    }
+    let mut targets: BTreeSet<String> = BTreeSet::new();
+    for sub in subtypes {
+        let selected = selected_owner(metadata, &sub.name, kind, resolved, defined_funcs)
+            .ok_or_else(|| DevirtBlocker::TargetNotCompiled {
+                receiver_class: sub.name.clone(),
+            })?;
+        targets.insert(selected);
+    }
+    let mut targets = targets.into_iter();
+    match (targets.next(), targets.len()) {
+        (Some(only), 0) => Ok(only),
+        (first, _) => Err(DevirtBlocker::SeveralTargets {
+            targets: first.into_iter().chain(targets).collect(),
+        }),
+    }
+}
+
+/// The declaring class of the compiled method selected for `resolved` on receivers of exactly
+/// `class`. An `invokeinterface` that selects a method that is not public throws
+/// `IllegalAccessError`, so its itable entry holds a stub and it has no such method.
+fn selected_owner(
+    metadata: &ProgramMetadata,
+    class: &str,
+    kind: DispatchKind,
+    resolved: ResolvedMethod<'_>,
+    defined_funcs: &FxHashSet<String>,
+) -> Option<String> {
+    let (name, desc) = (&resolved.method.name, &resolved.method.descriptor);
+    metadata
+        .select_override(class, &resolved.declarer.name, name, desc)
+        .filter(|s| {
+            !s.method.is_abstract
+                && !s.method.is_runtime
+                && defined_funcs.contains(&s.method.symbol)
+                && (kind == DispatchKind::Virtual || s.method.visibility == Visibility::Public)
+        })
+        .map(|s| s.declarer.name.clone())
+}

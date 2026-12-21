@@ -1,0 +1,8 @@
+clean	clean
+unrecorded	classlib/src/p/Split.java is not recorded in classlib/imported.toml
+unknown source	p.Split: derived from p.Missing, which classlib/imported.toml does not record
+other licences	p.Split: its recorded header and licences are not those of p.Source
+other header	classlib/src/p/Split.java does not start with its upstream Apache-2.0 header
+no split notice	classlib/src/p/Split.java: its change notice does not say "split from p.Source"
+BSD notice missing	classlib/NOTICE lacks the BSD-3-Clause notice of classlib/src/p/Split.java, which release archives must reproduce
+file missing	classlib/src/p/Split.java is recorded but missing

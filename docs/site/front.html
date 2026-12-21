@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>brolga: modern Java that starts in under a millisecond</title>
+<meta name="description" content="brolga compiles a modern subset of Java to small native programs that need no JVM.">
+<link rel="icon" href="brolga.svg">
+<style>
+:root {
+  --night: #0f172a; --slate: #384b6b; --plumage: #f1f5f9; --white: #f8fafc; --crest: #d63b2a;
+  --ground: var(--plumage); --ink: #0f172a; --soft: #475569; --line: #cbd5e1;
+  --ni: #a3b1c4; --java: #64748b; --code: #0f172a;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --ground: #17223a; --ink: #f1f5f9; --soft: #b3c0d2; --line: #33435f; --crest: #ef4e3a; --ni: #56698a; --java: #8b9cb5; --code: #0b1222; }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 1.125rem/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif; }
+a { color: inherit; text-decoration-color: var(--crest); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+a:hover { text-decoration-thickness: 4px; }
+:focus-visible { outline: 3px solid #fbbf24; outline-offset: 3px; }
+.wrap { width: min(1120px, 100% - 3rem); margin-inline: auto; }
+h1, h2 { letter-spacing: -0.035em; line-height: 1.02; font-weight: 800; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2.9rem, 7.4vw, 5.6rem); max-width: 11ch; }
+h2 { font-size: clamp(2rem, 4.2vw, 3.1rem); max-width: 18ch; }
+p { margin: 0; max-width: 60ch; text-wrap: pretty; }
+
+.hero { background: var(--night); color: var(--white); overflow: hidden; }
+.hero .wrap { position: relative; }
+.hero nav { display: flex; align-items: baseline; gap: 1.75rem; padding-block: 1.5rem; font-size: 1rem; position: relative; z-index: 1; }
+.hero nav b { margin-right: auto; font-size: 1.25rem; letter-spacing: -0.02em; }
+.hero nav a { text-decoration: none; } .hero nav a:hover { text-decoration: underline; }
+.bird { position: absolute; width: min(54vw, 640px); height: auto; right: min(-7vw, -90px); top: 1.5rem; }
+.pitch { position: relative; padding-block: clamp(3rem, 9vw, 7rem) clamp(3rem, 7vw, 5.5rem); }
+.pitch p { margin-top: 1.75rem; max-width: 34ch; font-size: 1.35rem; line-height: 1.45; color: #cbd5e1; }
+.go { display: flex; flex-wrap: wrap; align-items: center; gap: 1.5rem; margin-top: 2.25rem; }
+.button { background: #ef4e3a; color: #0f172a; font-weight: 700; text-decoration: none; padding: .85rem 1.5rem; border-radius: 999px; }
+.button:hover { background: #ff6a55; }
+
+.race { background: #16213a; padding-block: 3rem 3.25rem; position: relative; --ni: #56698a; --java: #8b9cb5; --crest: #ef4e3a; }
+.race h2 { font-size: clamp(1.6rem, 3vw, 2.2rem); max-width: none; }
+.race p { color: #cbd5e1; margin-top: .75rem; }
+.race .lanes { margin-top: 2rem; }
+.race .under { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; margin-top: 1.5rem; color: #b3c0d2; font-size: 1rem; }
+button { font: inherit; font-weight: 600; color: inherit; background: none; border: 2px solid #526a91; border-radius: 999px; padding: .4rem 1.1rem; cursor: pointer; }
+button:hover { border-color: currentColor; }
+
+.lane { display: grid; grid-template-columns: 8.5rem 1fr 5.5rem; align-items: center; gap: 1rem; margin-block: .55rem; }
+.track { height: 2.1rem; display: block; }
+.bar { display: block; height: 100%; width: var(--share); min-width: 4px; border-radius: 0 5px 5px 0; background: var(--ni); }
+.java .bar { background: var(--java); } .brolga .bar { background: var(--crest); }
+.value { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.brolga .who { font-weight: 700; }
+.running .bar { animation: run calc(var(--ms) * 1ms) linear both; }
+.running .value { animation: show .15s calc(var(--ms) * 1ms) both; }
+@keyframes run { from { width: 0; } }
+@keyframes show { from { opacity: 0; } }
+
+section { padding-block: clamp(4rem, 9vw, 7rem); }
+section p + p { margin-top: 1rem; }
+.case { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2rem clamp(2rem, 6vw, 5rem); align-items: center; }
+.case p { margin-top: 1.25rem; color: var(--soft); }
+.case + .case { margin-top: clamp(4.5rem, 10vw, 8rem); }
+figure { margin: 0; } figcaption { margin-top: .75rem; text-align: center; color: var(--soft); font-size: .9rem; }
+.scatter { display: block; width: 100%; height: auto; overflow: visible; }
+.scatter text { text-anchor: middle; fill: var(--soft); font-size: 18px; } .scatter .end { text-anchor: end; } .scatter .key { text-anchor: start; fill: var(--ink); }
+.scatter circle { stroke: var(--ground); stroke-width: 1.5; } 
+.scatter .program line { stroke: var(--ink); stroke-width: 2; visibility: hidden; pointer-events: none; }
+.scatter .program:hover line { visibility: visible; } .scatter .program:hover circle { stroke: var(--ink); }
+.scatter .java { fill: var(--java); } .scatter .ni { fill: var(--ni); } .scatter .brolga { fill: var(--crest); }
+.scatter .grid { stroke: var(--line); }
+
+.slate { background: var(--slate); color: var(--white); }
+.slate p { color: #dbe4f0; margin-top: 1.25rem; }
+pre { margin: 2rem 0 0; background: var(--code); color: #e2e8f0; border-radius: 10px; padding: 1.4rem 1.6rem; overflow-x: auto; font: 1rem/1.75 ui-monospace, "Cascadia Code", "SF Mono", Menlo, "DejaVu Sans Mono", monospace; }
+pre i { font-style: normal; color: #8fa3c0; user-select: none; } pre b { color: #fbbf24; font-weight: 500; }
+
+.scroll { overflow-x: auto; margin-top: 2.25rem; }
+table { border-collapse: collapse; width: 100%; min-width: 44rem; }
+th, td { text-align: left; padding: .95rem 1rem .95rem 0; border-bottom: 1px solid var(--line); }
+thead th { font-size: 1rem; color: var(--soft); font-weight: 600; }
+tr.us { font-weight: 700; } tr.us .dots { color: var(--crest); }
+.dots { letter-spacing: .12em; color: var(--ni); white-space: nowrap; } .dots s { text-decoration: none; opacity: .28; }
+.note { margin-top: 1.25rem; color: var(--soft); font-size: 1rem; }
+footer { padding-block: 2.5rem; color: var(--soft); font-size: 1rem; border-top: 1px solid var(--line); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; }
+
+@media (max-width: 800px) {
+  .case { grid-template-columns: 1fr; }
+  .bird { opacity: .32; width: 108vw; right: -46vw; top: 3rem; }
+  .lane { grid-template-columns: 1fr auto; gap: .15rem 1rem; margin-block: 1rem; } .track { grid-row: 2; grid-column: 1 / -1; height: 1.6rem; }
+  .hero nav { gap: 1.1rem; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .running .bar, .running .value { animation: none; } }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <img class="bird" src="brolga-large.svg" alt="">
+    <nav><b>brolga</b><a href="#install">Install</a><a href="status/index.html">What works</a><a href="{{REPO}}">Source</a></nav>
+    <div class="pitch">
+      <h1>Modern Java that starts in under a millisecond.</h1>
+      <p>brolga compiles <a href="#catch">a modern subset of Java</a> into small native programs. There's no JVM to install and no warm-up. <a href="{{REPO}}/blob/{{TAG}}/PERFORMANCE.md">Hello world</a> runs from start to exit in {{HELLO_RUN}}.</p>
+      <div class="go"><a class="button" href="#install">Install brolga</a><a href="#compare">How it compares</a></div>
+    </div>
+  </div>
+  <div class="race">
+    <div class="wrap">
+      <h2>A tool should be finished before you notice it ran.</h2>
+      <p>Grammatica, one of the open-source applications we test with, reads a grammar and writes a Java parser for it. It's {{TOOL_LINES}} lines of Java.</p>
+      <div class="lanes" id="race">
+{{RACE}}
+      </div>
+      <div class="under"><span>Shown {{SLOWER}} times slower than it runs.</span><button type="button" id="again">Run it again</button></div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="wrap">
+      <div class="case">
+        <div><h2>A fraction of the memory.</h2><p>Even a tiny program takes about {{JAVA_LEAST}} MiB on OpenJDK, because the JVM and its compiler have to fit in memory too. On brolga it takes {{BROLGA_LEAST}}.</p></div>
+        <figure>{{MEMORY}}<figcaption>Across the {{MEMORY_COUNT}} programs we test.</figcaption></figure>
+      </div>
+      <div class="case">
+        <div><h2>Native builds without the wait.</h2><p>The largest of our test programs, at {{LARGEST_LINES}} lines of Java, builds in {{BROLGA_LARGEST}} seconds. GraalVM Native Image takes {{NI_LARGEST}}, and about {{NI_LEAST}} even for a tiny program. In return it supports more of Java, and Grammatica runs faster on it ({{TOOL_NI}}).</p></div>
+        <figure>{{BUILD}}<figcaption>Across the {{BUILD_COUNT}} programs we test.</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="slate" id="install">
+    <div class="wrap">
+      <h2>From Java to native in three commands.</h2>
+      <p>You need Linux, JDK 25 or later, and a C compiler for linking. <a href="install.html">The install guide</a> has the details.</p>
+<pre><i>$ </i>mise use github:{{REPO_NAME}}@{{VERSION}}
+
+<i>$ </i>javac -d classes WordCount.java
+<i>$ </i>brolgac -cp classes --main WordCount -o wordcount
+<i>$ </i>./wordcount sample.txt
+<b>3 lines, 38 words, 26 distinct</b></pre>
+    </div>
+  </section>
+
+  <section id="compare">
+    <div class="wrap">
+      <h2>Where brolga fits.</h2>
+      <div class="scroll"><table>
+        <thead><tr><th></th><th>Speed on short runs</th><th>Speed on long runs</th><th>Memory efficiency</th><th>Build speed</th><th>Java compatibility</th></tr></thead>
+        <tbody>
+          <tr><th>OpenJDK 25</th><td class="dots">●●<s>●●●</s></td><td class="dots">●●●●●</td><td class="dots">●●<s>●●●</s></td><td class="dots">●●●●<s>●</s></td><td>Full</td></tr>
+          <tr><th>GraalVM Native Image</th><td class="dots">●●●●<s>●</s></td><td class="dots">●●●●<s>●</s></td><td class="dots">●●●●<s>●</s></td><td class="dots">●<s>●●●●</s></td><td>Most of Java</td></tr>
+          <tr class="us"><th>brolga (target)</th><td class="dots">●●●●<s>●</s></td><td class="dots">●●●●<s>●</s></td><td class="dots">●●●●●</td><td class="dots">●●●<s>●●</s></td><td>A modern subset</td></tr>
+        </tbody>
+      </table></div>
+      <p class="note">More dots are better, and build speed includes <code>javac</code>. These scores are approximate, and brolga's are what we're aiming for. <a href="{{REPO}}/blob/{{TAG}}/PERFORMANCE.md">Performance</a> has the measurements.</p>
+    </div>
+  </section>
+
+  <section id="catch" style="padding-top:0">
+    <div class="wrap case" style="align-items:start">
+      <h2>What's the catch?</h2>
+      <div>
+        <p style="margin-top:0">brolga compiles a modern subset of Java. Most reflection is left out, because it keeps a compiler from seeing the whole program. So are AWT, Swing and the JDK's older leftovers.</p>
+        <p>It's also young. <a href="{{REPO}}/milestone/13">Networking</a> and <a href="{{REPO}}/milestone/16">threads that run in parallel</a> are planned, so servers and most games have to wait.</p>
+        <p>If your program uses something brolga doesn't have, the build stops and tells you what and where. <a href="{{REPO}}/blob/{{TAG}}/docs/jdk-differences.md">See the differences from the JDK.</a></p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer><div class="wrap"><span>{{MEASURED}}</span><a href="{{REPO}}">Source on GitHub</a><a href="{{REPO}}/releases">Releases</a>{{MAIN_STATUS}}<span>MIT or Apache 2.0</span></div></footer>
+
+<script>
+const race = document.getElementById("race");
+for (const lane of race.querySelectorAll(".lane")) {
+  lane.style.setProperty("--ms", lane.querySelector(".bar").dataset.ms);
+}
+function run() {
+  race.classList.remove("running");
+  void race.offsetWidth;
+  race.classList.add("running");
+}
+document.getElementById("again").addEventListener("click", run);
+new IntersectionObserver((seen, watcher) => {
+  if (seen[0].isIntersecting) { run(); watcher.disconnect(); }
+}, { threshold: 0.6 }).observe(race);
+</script>
+</body>
+</html>

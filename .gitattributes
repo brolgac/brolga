@@ -1,0 +1,7 @@
+# This service file has CRLF line endings on purpose.
+tests/fixtures/services/dir/META-INF/services/svc.Greeter -text
+
+# Two branches that each add a decision append a row to the index; keep both rows.
+docs/decisions/README.md merge=union
+docs/contributors/*.txt -text
+docs/contributors/*.sig -text

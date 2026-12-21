@@ -1,0 +1,6 @@
+# The nightly toolchain of the Miri and AddressSanitizer suites (scripts/nightly.py).
+# `just miri`, `just asan` and `just verify` run on it. The stable pin is rust-toolchain.toml.
+
+[toolchain]
+channel = "nightly-2026-12-02"
+components = ["miri", "rust-src"]
