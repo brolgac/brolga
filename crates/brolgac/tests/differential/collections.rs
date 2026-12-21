@@ -51,6 +51,31 @@ fn empty_foreign_enum_map_put_all_preserves_entries() {
 }
 
 #[test]
+fn arrays_parallel_prefix_matches_openjdk() {
+    let (_, optimized) = assert_fixture_parity_keeping_ir("ArraysParallelPrefix");
+    assert!(
+        optimized
+            .jrt_ir()
+            .contains("java_util_Arrays__parallelPrefix"),
+        "{}",
+        optimized.jrt_ir()
+    );
+}
+
+/// A program that uses `Arrays` without `parallelPrefix` links none of its overloads.
+#[test]
+fn only_a_program_that_calls_parallel_prefix_links_it() {
+    let (unoptimized, optimized) = assert_fixture_parity_keeping_ir("ArraysWithoutParallelPrefix");
+    for artifacts in [&unoptimized, &optimized] {
+        assert!(
+            !artifacts.jrt_ir().contains("parallelPrefix"),
+            "{}",
+            artifacts.jrt_ir()
+        );
+    }
+}
+
+#[test]
 fn util_arrays_and_objects_match_openjdk() {
     assert_fixture_parity_all_modes("UtilArraysObjects", &[]);
 }

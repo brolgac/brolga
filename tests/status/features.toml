@@ -1148,6 +1148,12 @@ fixtures = ["CopyOfIdentity", "UnmodifiableStreamResults", "CollectionsEmptyAndS
 tests = ["crates/brolgac/tests/differential/collections.rs::only_a_program_that_uses_an_empty_sorted_collection_links_one"]
 
 [[runtime]]
+name = "`Arrays.parallelPrefix`"
+status = "supported"
+note = "All eight overloads, for `int[]`, `long[]`, `double[]` and `T[]`, whole array and range. They run on the calling thread, from the first element to the last, so the function sees the running result as its first argument. The checks come in the JVM's order: a null function, then a null array, then `fromIndex > toIndex` (`IllegalArgumentException`), then a negative `fromIndex` or a `toIndex` past the end (`ArrayIndexOutOfBoundsException`); all of them before the first call, and an empty or one-element range calls nothing. An element the function stored before it threw stays stored, and the element it threw on and those after it are unchanged, as the JVM leaves a small array. The documentation promises nothing about the array after a throw, and the JVM's splitting of a large array leaves other elements changed. A function that is not associative, or that has side effects, which the documentation excludes, gets the left-to-right result, where the JVM's differs for a large array (fixture `ArraysParallelPrefix`)."
+fixtures = ["ArraysParallelPrefix"]
+
+[[runtime]]
 name = "`SortedMap.reversed()`"
 status = "supported"
 note = "A sorted map that is not navigable gets a view in the opposite order that reads and writes through the map's own methods; a navigable one gets `descendingMap()`. The view of a map that is itself a range answers for bounds outside that range, a range of the view refuses a bound outside itself, its excluded bound included, and an iterator reads the map as it is at each step, so it visits a key put ahead of it. Two differences are kept. In a range of the view (its `headMap`, `tailMap` or `subMap`), a second `Iterator.remove` with no `next` between throws `IllegalStateException`, as `Iterator` documents, where the JVM removes the same key again. With a comparator that accepts null, a null bound of such a range is a key here, where the JVM takes it as no bound."
