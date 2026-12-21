@@ -198,6 +198,14 @@ fn atomic_arrays_match_openjdk() {
     assert_fixture_parity_all_modes("AtomicArrays", &[]);
 }
 
+/// `AtomicMarkableReference` and `AtomicStampedReference` compare references with `==`,
+/// `AbstractOwnableSynchronizer` keeps an owner, and `Executors.unconfigurableExecutorService`
+/// passes each call on and hides the executor's other methods.
+#[test]
+fn atomic_pairs_match_openjdk() {
+    assert_fixture_parity_all_modes("AtomicPairs", &[]);
+}
+
 /// An atomic's update function that yields while another thread changes the value runs again,
 /// so neither update is lost.
 #[test]
