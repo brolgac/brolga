@@ -28,7 +28,7 @@ Cranelift 0.138.1 was used. In 0.139.0 the addresses of functions in the same mo
 ## What is given up
 
 - An address used in a loop still takes one register or stack slot for as long as the loop runs. `lock` stays 1.5 points and exp4j 0.5 points behind the patched Cranelift.
-- `storage` ran 5% faster with `enable_licm=false`, with the same number of instructions. This change doesn't bring that, and the cause is not known.
+- `storage` ran 5% faster with `enable_licm=false`, with about the same number of instructions (+0.3%). This change doesn't bring that, and the cause is not known.
 
 ## What would reopen it
 
