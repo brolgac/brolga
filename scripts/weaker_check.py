@@ -190,33 +190,66 @@ def group_ends(toks):
 
 
 def declarations(words, ends):
-    """{index of a `const` or `static`: index of the name it declares}. Those in
-    `*const libc::c_char`, `<const N` and `const {` declare none. public_surface.py reads by this
-    rule too."""
+    """{index of a `const` or `static` that declares an item: (index of its name, slice of its
+    value)}. public_surface.py reads by this rule too."""
     openers = {end: start for start, end in ends.items()}
     found = {}
     for i, word in enumerate(words):
-        if word not in ("const", "static") or (word == "const" and opens_no_item(words, openers, i)):
+        if word not in ("const", "static"):
             continue
         at = i + 2 if words[i:i + 2] == ["static", "mut"] else i + 1
-        # A declaration is a name and one `:`, which the `::` of a global type may follow.
+        # An item starts with a name and one `:`, which the `::` of a global type may follow.
         name, *after = words[at:at + 4]
         if re.fullmatch(r"\w+", name) and after[:1] == [":"] and (after[1:2] != [":"] or after[2:3] == [":"]):
-            found[i] = at
+            value = item_value(words, ends, openers, i, at + 2)
+            if value is not None:
+                found[i] = at, value
     return found
 
 
-def opens_no_item(words, openers, i):
-    """Whether the `const` at `i` belongs to a pointer, `*const T`, or to a generic parameter,
-    `<const N`."""
-    before = i - 1
-    if before >= 0 and words[before] == "*":
-        # In a macro, `$(…)*` and `$(…),*` repeat, and an item may follow.
-        return not any(words[j] == ")" and words[openers[j + 1] - 1] == "$" for j in (before - 1, before - 2))
-    # Past the attributes of a generic parameter.
-    while before >= 0 and words[before] == "]" and words[openers[before + 1] - 1] == "#":
-        before = openers[before + 1] - 2
-    return before >= 0 and words[before] in ("<", ",")
+def item_value(words, ends, openers, i, at):
+    """The slice of the value of the item that the `const` or `static` at `i` declares, or None for
+    a generic parameter or a bounded pointer. `at` is where its type starts. An item's type runs to
+    `=` or `;` on its own level, and those of `<const N: usize>` and `*const T: Send` end another
+    way."""
+    angles, j = 0, at
+    while angles or words[j] not in ("=", ";"):
+        if words[j] == "<":
+            angles += 1
+        elif words[j] == ">" and words[j - 1] != "-":
+            if not angles:
+                return None
+            angles -= 1
+        elif not angles and words[j] in (",", "{", ")", "]", "}"):
+            return None
+        j = ends[j] if words[j] in CLOSERS else j + 1
+    if words[j] == ";":
+        if words[i - 1:i] == ["*"]:
+            raise Unparsed(f"`*const {words[i + 1]}: …;` may bound a pointer or declare a constant")
+        return slice(j, j)
+    # A generic parameter's default, `<const N: usize = 4>`, reaches `=` too.
+    after = j + 2 if words[j + 1] == "-" else j + 1
+    after = ends[after] if words[after] == "{" else after + 1
+    if words[after] in (",", ">") and in_angles(words, openers, i):
+        return None
+    end = j + 1
+    while words[end] not in (";", ")", "]", "}"):
+        end = ends[end] if words[end] in CLOSERS else end + 1
+    return slice(j + 1, end)
+
+
+def in_angles(words, openers, i):
+    """Whether a `<` before `i` on its level is still open."""
+    angles, j = 0, i - 1
+    while j >= 0 and words[j] not in (";", "(", "[", "{"):
+        if words[j] in (")", "]", "}"):
+            j = openers[j + 1]
+        elif words[j] == "<":
+            angles += 1
+        elif words[j] == ">" and words[j - 1] not in ("-", "="):
+            angles -= 1
+        j -= 1
+    return angles > 0
 
 
 CFG_TEST = ("cfg", "(", "test", ")")
@@ -372,15 +405,10 @@ def parse_rust(text):
             # A nested function is found too, because the scan goes on inside the body.
             attributes, i = [], j + 1
         elif i in declared:
-            name = declared[i]
-            j = name + 2
-            while words[j] not in ("=", ";"):
-                j = ends[j] if words[j] in CLOSERS else j + 1
-            end = j
-            while words[end] != ";":
-                end = ends[end] if words[end] in CLOSERS else end + 1
-            constants[words[name]] = (line, tuple(words[j + 1:end]))
-            attributes, i = [], end + 1
+            name, value = declared[i]
+            constants[words[name]] = (line, tuple(words[value]))
+            # The scan goes on through the value, so that nothing after it can be skipped.
+            i = name + 1
         else:
             if after == "(" and IR_CHECK.fullmatch(word) and words[i - 1:i] != ["fn"]:
                 checks[word] += 1
@@ -813,7 +841,11 @@ def selftest():
             BUDGET: "[machine]\nhello = 100\n",
             APPS: '{"apps": {"a": {"gaps": [{"k": 1}]}}}\n',
             "crates/c/tests/pointer.rs": ("struct S { p: *const libc::c_char }\n"
-                                          "#[test]\nfn after_a_pointer() {}\nstatic LAST: u8 = 1;\n"),
+                                          "#[test]\nfn after_a_pointer() { assert!(1 < 2); }\nstatic LAST: u8 = 1;\n"
+                                          "macro_rules! m { ($($a:ty),*) => { impl<T> M for W<T> "
+                                          "where $( $a: Send, )* *const T: Send {} } }\n"
+                                          "#[test]\nfn after_a_repetition() { assert!(2 < 3); }\n"
+                                          "declare!(limit, const MAX_ROWS: usize = 1;);\n"),
         }
 
         def commit(changes):
@@ -858,8 +890,11 @@ def selftest():
             ({tests: None, "crates/c/tests/old/t.rs": files[tests]}, ("ignored", "crates/c/tests/old/t.rs")),
             (edit(lib, "mod inner;\n", ""), ("ignored", "crates/c/src/inner.rs")),
             (edit(lib, "#[test] fn unit() { assert!(true); }", ""), ("removed", lib)),
-            (edit("crates/c/tests/pointer.rs", "#[test]\nfn after_a_pointer() {}\n", ""),
+            (edit("crates/c/tests/pointer.rs", "#[test]\nfn after_a_pointer() { assert!(1 < 2); }\n", ""),
              ("removed", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "#[test]\nfn after_a_repetition() { assert!(2 < 3); }\n", ""),
+             ("removed", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "usize = 1;", "usize = 2;"), ("raised", "crates/c/tests/pointer.rs")),
             # A test that checks less.
             (edit(tests, "assert_eq!(x, 1);", "let _ = x;"), ("edited", tests)),
             (edit(tests, "s.starts_with('a')", "true"), ("edited", tests)),
@@ -939,10 +974,26 @@ def selftest():
             ("static mut COUNT: usize = 0;", ["COUNT"]),
             ("const D: ::a::Name = 0;", ["D"]),
             ("macro_rules! m { ($(#[$m:meta])* const E: u8 = 0;) => { $(x),* const F: u8 = 0; } }", ["E", "F"]),
+            ("macro_rules! m { ($($a:ty),*) => { impl<T> M for T where $( $a: Send, )* *const T: Send {} } }", []),
+            ('declare!(env, const KEY: &str = "NEW";);', ["KEY"]),
+            ("declare!(limit, const MAX_ROWS: usize = 1);", ["MAX_ROWS"]),
+            ("struct S<const N: usize = 4>(u8);", []),
+            ("struct S<const N: usize = 4> where u8: Copy;", []),
+            ("trait T<const A: i8 = -1, const B: usize = { 2 }> {}", []),
+            ("const X: bool = A > B;", ["X"]),
+            ("const F: fn(u8) -> HashMap<u8, [u8; 2]> = f;", ["F"]),
         ]:
             rust = parse_rust(text + rest)
             tests = [f.name for f in rust.functions if f.test]
             assert (tests, list(rust.constants)) == (["seen"], [*constants, "LAST"]), (text, tests, rust.constants)
+
+        # A bound on a pointer reads like a constant here, so it stops the script.
+        try:
+            parse_rust("struct S<T>(T) where *const T: Send;")
+        except Unparsed:
+            pass
+        else:
+            raise AssertionError("an ambiguous `*const T: Send;` was read")
 
         # A copy that differs from the base's hands over to the base's.
         git("checkout", "-q", "--detach", base, repo=repo)

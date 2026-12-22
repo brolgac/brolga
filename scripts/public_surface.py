@@ -113,15 +113,13 @@ class Source:
         """The strings each constant holds, by its name. A `static mut` holds none, because a
         write can change it."""
         found = {}
-        for name in declarations(self.words, self.ends).values():
-            j = name + 2
-            while self.words[j] not in ("=", ";"):
-                j = self.ends[j] if self.words[j] in ("(", "[") else j + 1
-            end = j
-            while self.words[end] != ";":
-                end = self.ends[end] if self.words[end] in ("(", "[", "{") else end + 1
+        try:
+            declared = declarations(self.words, self.ends)
+        except Unparsed as e:
+            raise Unparsed(f"{self.path}: {e}") from e
+        for name, value in declared.values():
             mutable = self.words[name - 1] == "mut"
-            found[self.words[name]] = [] if mutable else strings(self.words[j:end])
+            found[self.words[name]] = [] if mutable else strings(self.words[value])
         return found
 
 
@@ -737,6 +735,12 @@ def selftest():
             assert len(problems) == 1 and f": {item} is not in" in problems[0], (item, problems)
         (repo / "docs/explain/NewCause.md").unlink()
         write(whole)
+        # A constant that a macro is handed after a comma is this file's own.
+        macro = Source("a.rs", 'macro_rules! declare { ($tag:ident, $i:item) => { $i }; } '
+                               'declare!(env, const KEY: &str = "NEW";); fn f() { std::env::var(KEY); }')
+        files = [macro, Source("b.rs", 'const KEY: &str = "OLD";')]
+        assert environment(files, all_constants(files)) == {"NEW"}
+
         # What the script cannot read is an error and not silence.
         for path, text in [("crates/brolga-rt/src/lib.rs", runtime + "fn odd() { let name = pick(); own_variable(name); }"),
                            ("crates/brolgac/src/report.rs", report.replace('"message", &text', "name, &text")),
