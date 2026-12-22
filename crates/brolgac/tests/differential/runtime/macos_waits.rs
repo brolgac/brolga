@@ -26,6 +26,10 @@ use crate::{
 };
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_signal_just_before_a_wait_runs_the_hook() {
     // A write that fills a pipe waits inside `write` here, and has tests of its own.
     signal_just_before_waits(
@@ -39,17 +43,29 @@ fn a_signal_just_before_a_wait_runs_the_hook() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_signal_as_a_wait_ends_is_not_lost() {
     signal_as_waits_end(&WaitWindow::on(Waits::Macos));
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_read_of_a_closed_descriptor_reports_its_error() {
     read_of_a_closed_descriptor(&WaitWindow::on(Waits::Macos));
 }
 
 /// The handler wakes the alarm's helper with a `write`, which the shim has leave `errno` set.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_signal_handler_keeps_errno() {
     let program = OpenWindow::on(Waits::Macos);
     let missing = program.work.path().join("missing");
@@ -75,6 +91,10 @@ fn a_signal_handler_keeps_errno() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_signal_stops_a_program_writing_to_a_full_terminal_as_on_openjdk() {
     signals_stop_a_writer_to_a_full_terminal(&WaitWindow::on(Waits::Macos));
 }
@@ -82,6 +102,10 @@ fn a_signal_stops_a_program_writing_to_a_full_terminal_as_on_openjdk() {
 /// The ticks the shim sleeps through come before the `open` of a FIFO, so only a later one ends
 /// it. A program that starts with the tick's signal blocked unblocks it.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_signal_just_before_an_open_ends_its_wait() {
     let program = OpenWindow::on(Waits::Macos);
     let missing = program.work.path().join("missing");
@@ -127,16 +151,28 @@ fn a_signal_just_before_an_open_ends_its_wait() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn signals_stop_a_program_with_hooks_as_on_openjdk() {
     signals_stop_hooked_programs(&ModalFixture::on("Signals", Waits::Macos));
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_signal_stops_a_program_writing_to_a_full_socket_as_on_openjdk() {
     signals_stop_a_writer_to_a_full_socket(&ModalFixture::on("Signals", Waits::Macos));
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_program_with_a_hook_writes_to_an_inherited_file() {
     hooked_programs_write_to_an_inherited_file(&ModalFixture::on("Signals", Waits::Macos));
 }
@@ -144,6 +180,10 @@ fn a_program_with_a_hook_writes_to_an_inherited_file() {
 /// A signal that lands between a write's look for one and the `write` that waits runs the hook
 /// with no second signal.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_signal_just_before_a_blocking_write_runs_the_hook() {
     let program = WriteWindow::on(Waits::Macos);
     for signal in STOP_SIGNALS {
@@ -172,6 +212,10 @@ fn a_signal_just_before_a_blocking_write_runs_the_hook() {
 /// A write that waits is ended during every shutdown, whether a signal, `System.exit` or the end
 /// of the last thread began it, and whether a hook or a daemon writes.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn every_blocked_write_of_a_shutdown_is_ended() {
     let program = WriteWindow::on(Waits::Macos);
     let term = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
@@ -242,6 +286,10 @@ fn large_write_with_a_signal_pending(
 /// A pending signal cuts nothing while the pipe has room: the whole write goes before the hook
 /// runs, though the hook prints to the same pipe.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_write_with_room_goes_on_while_a_signal_is_pending() {
     let program = WriteWindow::on(Waits::Macos);
     large_write_with_a_signal_pending(&program, "file", &[], |what, run| {
@@ -252,6 +300,10 @@ fn a_write_with_room_goes_on_while_a_signal_is_pending() {
 /// A write that moves less than it was offered goes on from the count it returned. Standard
 /// output's monitor keeps the hook's line behind the write.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_write_goes_on_from_the_count_the_call_returned() {
     let program = WriteWindow::on(Waits::Macos);
     let short = [("WRITE_WINDOW_SHORT", "100")];
@@ -264,6 +316,10 @@ fn a_write_goes_on_from_the_count_the_call_returned() {
 /// A datagram socket that has room only once a hook has run gets one message, when a tick ends a
 /// write that began during the shutdown.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_tick_does_not_split_a_datagram() {
     let program = WriteWindow::on(Waits::Macos);
     let term = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
@@ -286,6 +342,10 @@ fn a_tick_does_not_split_a_datagram() {
 
 /// And when the signal lands just before the write of one that began with no signal.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_signal_does_not_split_a_datagram() {
     let program = WriteWindow::on(Waits::Macos);
     for signal in STOP_SIGNALS {
@@ -355,6 +415,10 @@ fn on_a_nonblocking_pipe(fixture: &ModalFixture, mode: &str) -> Vec<(String, Out
 /// A pipe that does not block takes what it holds and then fails the write, before a shutdown
 /// and during one, as on the JVM.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_nonblocking_pipe_fails_a_write_that_has_no_room() {
     let fixture = ModalFixture::on("NonblockingWrite", Waits::Macos);
     for mode in ["before", "during"] {
@@ -372,6 +436,10 @@ fn a_nonblocking_pipe_fails_a_write_that_has_no_room() {
 
 /// A program that cannot have its alarm says which call failed, and does not start.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_refused_pipe_or_thread_stops_the_program_before_it_starts() {
     let program = WaitWindow::on(Waits::Macos);
     for (refused, call) in [("pipe", "pipe"), ("thread", "pthread_create")] {
@@ -429,6 +497,10 @@ fn make_fifo(path: &Path) {
 /// A write into a full pipe that only another hook reads ends, whoever writes and however the
 /// shutdown began, with every byte there once and in order. It holds with Linux's writes too.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_hooks_write_that_another_hook_drains_ends() {
     let fixtures = [Waits::Host, Waits::Macos].map(|waits| ModalFixture::on("DrainedWrite", waits));
     let ignored: &[&str] = &["--ignore-signal=HUP,INT,TERM"];
@@ -465,6 +537,10 @@ fn a_hooks_write_that_another_hook_drains_ends() {
 
 /// A write that has room keeps the turn, so another hook's line does not land inside it.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_hooks_line_that_has_room_is_not_split() {
     let fixture = ModalFixture::on("LongHookLines", Waits::Macos);
     let run = |how, what: &str| signalled_process(fixture.command(how, "natural", &[]), &[], what);
@@ -477,6 +553,10 @@ fn a_hooks_line_that_has_room_is_not_split() {
 
 /// A write cut by a signal that stops nothing keeps the turn, as a waiting write does on Linux.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_write_cut_before_a_shutdown_keeps_the_turn() {
     let program = WriteWindow::on(Waits::Macos);
     let fixture = ModalFixture::on("LineBesideThread", Waits::Macos);
@@ -506,6 +586,10 @@ fn a_write_cut_before_a_shutdown_keeps_the_turn() {
 
 /// A write that finds no room waits for it before it writes, so no `write` has to be ended.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+)]
 fn a_write_with_no_room_waits_before_it_writes() {
     let program = WriteWindow::on(Waits::Macos);
     let fixture = ModalFixture::on("DrainedWrite", Waits::Macos);
