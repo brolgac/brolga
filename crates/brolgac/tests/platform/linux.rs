@@ -83,6 +83,25 @@ impl ProcessHandle {
 
     /// Sends `signal`. A signal to a process that has been reaped is dropped.
     pub fn signal(&self, signal: libc::c_int) {
+        if let Err(err) = self.send(signal) {
+            assert_eq!(
+                err.raw_os_error(),
+                Some(libc::ESRCH),
+                "signal a test program: {err}"
+            );
+        }
+    }
+
+    /// Whether the process has yet to be reaped, so that its pid is still its own.
+    fn unreaped(&self) -> bool {
+        match self.send(0) {
+            Ok(()) => true,
+            Err(err) if err.raw_os_error() == Some(libc::ESRCH) => false,
+            Err(err) => panic!("pidfd_send_signal: {err}"),
+        }
+    }
+
+    fn send(&self, signal: libc::c_int) -> io::Result<()> {
         // SAFETY: The call takes a descriptor and a signal by value, with no signal information.
         let sent = unsafe {
             libc::syscall(
@@ -93,13 +112,10 @@ impl ProcessHandle {
                 0,
             )
         };
-        if sent != 0 {
-            let err = io::Error::last_os_error();
-            assert_eq!(
-                err.raw_os_error(),
-                Some(libc::ESRCH),
-                "signal a test program: {err}"
-            );
+        if sent == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
         }
     }
 
@@ -125,6 +141,25 @@ impl ProcessHandle {
         child.wait()
     }
 }
+
+/// A handle on `pid`, which the process list gave as a child of the process `parent`, itself held
+/// by `held`. None when it is gone or can no longer be shown to be that child.
+pub fn hold_child(pid: u32, parent: u32, held: &ProcessHandle) -> Option<ProcessHandle> {
+    let child = match ProcessHandle::open(pid) {
+        Ok(child) => child,
+        // EINVAL means that the pid now names a thread of another process.
+        Err(err) if matches!(err.raw_os_error(), Some(libc::ESRCH | libc::EINVAL)) => return None,
+        Err(err) => panic!("pidfd_open of process {pid}: {err}"),
+    };
+    // The parent is read after the handle is taken. A parent that is unreaped after that read
+    // still had its pid during it.
+    let stat = fs::read_to_string(proc_file(pid, "stat")).ok()?;
+    let listed = parent_field(&stat) == Some(parent);
+    (listed && held.unreaped()).then_some(child)
+}
+
+/// Every descendant that can be signalled is held.
+pub fn end_unheld_descendants(_root: u32) {}
 
 /// The peak resident memory and peak address space of `pid`, in KiB. None while the process has
 /// no memory map, as exec and exit can leave it. `wait4` would not do, because its resident size
@@ -179,6 +214,9 @@ pub fn process_state(pid: u32) -> Option<char> {
     Some(state.unwrap_or_else(|| panic!("the stat of process {pid} has no state: {stat:?}")))
 }
 
+/// What [`waiting_report`] says of each thread that sleeps.
+pub const SLEEPING_THREAD: &str = " S in ";
+
 /// What each thread of `pid` is doing, for a report that the process makes no progress.
 pub fn waiting_report(pid: u32) -> String {
     let read = |path: PathBuf| {
@@ -225,14 +263,16 @@ pub fn processes() -> Vec<(u32, u32)> {
         let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else {
             continue;
         };
-        let parent = stat_fields(&stat)
-            .and_then(|mut fields| fields.nth(1))
-            .and_then(|field| field.parse::<u32>().ok());
-        if let Some(parent) = parent {
+        if let Some(parent) = parent_field(&stat) {
             found.push((pid, parent));
         }
     }
     found
+}
+
+/// The parent's pid, from the text of a `stat` file.
+fn parent_field(stat: &str) -> Option<u32> {
+    stat_fields(stat)?.nth(1)?.parse().ok()
 }
 
 /// The command name of `pid`, or None when it is gone.

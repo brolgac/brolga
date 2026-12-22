@@ -71,6 +71,16 @@ pub fn waiting_report(_pid: u32) -> String {
     unported("waiting_report")
 }
 
+pub fn hold_child(_pid: u32, _parent: u32, _held: &ProcessHandle) -> Option<ProcessHandle> {
+    unported("hold_child")
+}
+
+pub fn end_unheld_descendants(_root: u32) {
+    unported("end_unheld_descendants")
+}
+
+pub const SLEEPING_THREAD: &str = "";
+
 pub const LISTS_PROCESSES: bool = false;
 
 pub fn processes() -> Vec<(u32, u32)> {

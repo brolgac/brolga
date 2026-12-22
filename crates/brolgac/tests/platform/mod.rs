@@ -37,10 +37,10 @@ mod os;
 mod os;
 
 pub use os::{
-    LISTS_PROCESSES, ProcessHandle, address_space_limit, cpu_ticks, end_with_starting_thread,
-    executable, has_attribute, kill_group, memory_peaks, pipe_capacity, process_name,
-    process_state, processes, release_unused_heap, seqpacket_pair, set_attribute, supervise_launch,
-    waiting_report,
+    LISTS_PROCESSES, ProcessHandle, SLEEPING_THREAD, address_space_limit, cpu_ticks,
+    end_unheld_descendants, end_with_starting_thread, executable, has_attribute, hold_child,
+    kill_group, memory_peaks, pipe_capacity, process_name, process_state, processes,
+    release_unused_heap, seqpacket_pair, set_attribute, supervise_launch, waiting_report,
 };
 
 /// Whether a step that needs Linux runs here. Elsewhere it reports the skip once for each reason,

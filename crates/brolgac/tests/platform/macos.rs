@@ -10,19 +10,23 @@
 //!   footprint, so a program can pass a limit by what it allocates between two samples.
 //! - Only the program's own footprint is sampled, not that of the processes it starts.
 //! - The watcher ends a program's process group. A process that leaves the group survives.
+//! - Nothing holds a process that the test run did not start, so none below a child is signalled by
+//!   its pid.
 
 use std::{
     ffi::{CString, OsStr},
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
     io,
     mem::{size_of, zeroed},
     os::{
-        fd::{BorrowedFd, OwnedFd},
-        unix::{ffi::OsStrExt, process::CommandExt},
+        fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
+        unix::{ffi::OsStrExt, fs::PermissionsExt, process::CommandExt},
     },
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus},
     ptr,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -34,9 +38,6 @@ const NANOS_PER_TICK: u128 = 10_000_000;
 
 /// How often [`ProcessHandle::exited_within`] looks.
 const EXIT_POLL: Duration = Duration::from_millis(1);
-
-/// How often a watcher with a memory bound reads the program's footprint.
-const WATCH_NANOS: libc::c_long = 20_000_000;
 
 fn last_errno() -> libc::c_int {
     io::Error::last_os_error().raw_os_error().unwrap_or(0)
@@ -221,6 +222,9 @@ pub fn process_state(pid: u32) -> Option<char> {
         'R'
     })
 }
+
+/// What [`waiting_report`] says of each thread that sleeps.
+pub const SLEEPING_THREAD: &str = " waiting";
 
 /// What each thread of `pid` is doing, for a report that the process makes no progress. macOS
 /// does not say what a thread waits for.
@@ -437,6 +441,24 @@ impl ProcessHandle {
     }
 }
 
+/// No handle names a process that this one did not start, so none is given.
+pub fn hold_child(_pid: u32, _parent: u32, _held: &ProcessHandle) -> Option<ProcessHandle> {
+    None
+}
+
+/// Ends the group of `root`, an unreaped child, when it leads one that is not this process's own.
+/// Until `root` is reaped its pid, and so the group's id, names nothing else.
+pub fn end_unheld_descendants(root: u32) {
+    let root = native(root);
+    // SAFETY: These calls take no memory.
+    let leads = unsafe { libc::getpgid(root) == root && libc::getpgrp() != root };
+    if leads {
+        // It fails on a group that holds only ended processes, which need no signal.
+        // SAFETY: killpg takes both arguments by value.
+        unsafe { libc::killpg(root, libc::SIGKILL) };
+    }
+}
+
 /// How long an ended leader may take to show as a zombie.
 const ZOMBIE_WAIT: Duration = Duration::from_secs(1);
 
@@ -483,251 +505,222 @@ pub fn supervise_launch(cmd: &mut Command, bound_mib: Option<u64>) {
     );
 }
 
-fn watch(cmd: &mut Command, bound: Option<u64>) {
-    cmd.process_group(0);
-    let test = native(std::process::id());
-    // SAFETY: The closure and the processes it forks make system calls only. They allocate no
-    // memory and take no lock.
-    unsafe { cmd.pre_exec(move || start_watcher(test, bound)) };
+/// How long a launch waits for its watcher.
+const READY_DEADLINE: Duration = Duration::from_secs(30);
+
+const WATCHER_FLAGS: &[&str] = &["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror"];
+
+/// The watcher, built from `watcher.c` once for each source.
+fn watcher_path() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/platform/watcher.c");
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        fs::create_dir_all(dir).expect("create test build scratch");
+        let mut key = DefaultHasher::new();
+        include_bytes!("watcher.c").hash(&mut key);
+        std::env::consts::ARCH.hash(&mut key);
+        WATCHER_FLAGS.hash(&mut key);
+        let path = dir.join(format!("watcher-{:016x}", key.finish()));
+        if !path.is_file() {
+            let staging = tempfile::NamedTempFile::new_in(dir)
+                .expect("stage the watcher")
+                .into_temp_path();
+            let built = Command::new("cc")
+                .args(WATCHER_FLAGS)
+                .arg(source)
+                .arg("-o")
+                .arg(&staging)
+                .output()
+                .expect("invoke cc for the watcher");
+            assert!(
+                built.status.success(),
+                "could not compile the watcher: {}",
+                String::from_utf8_lossy(&built.stderr),
+            );
+            fs::set_permissions(&staging, fs::Permissions::from_mode(0o700))
+                .expect("make the watcher executable");
+            staging.persist(&path).expect("publish the watcher");
+        }
+        path
+    })
 }
 
-/// Runs between fork and exec. The watcher is forked twice, so that the program has no child it
-/// did not start.
-fn start_watcher(test: libc::pid_t, bound: Option<u64>) -> io::Result<()> {
-    let errno = || io::Error::from_raw_os_error(last_errno());
-    // SAFETY: These calls take no memory.
-    let program = unsafe { libc::getpid() };
-    // SAFETY: As above.
-    if unsafe { libc::getpgrp() } != program {
-        report(b"the program does not lead its process group");
-        return Err(io::Error::from_raw_os_error(libc::EPERM));
-    }
-    let mut ready = [0; 2];
-    // SAFETY: `ready` has room for the two descriptors.
-    if unsafe { libc::pipe(ready.as_mut_ptr()) } != 0 {
-        report(b"pipe failed");
-        return Err(errno());
-    }
-    // SAFETY: The child makes system calls only.
-    let middle = unsafe { libc::fork() };
-    if middle == -1 {
-        report(b"fork failed");
-        return Err(errno());
-    }
-    if middle == 0 {
+fn watch(cmd: &mut Command, bound: Option<u64>) {
+    watch_with(cmd, watcher_path(), bound, READY_DEADLINE);
+}
+
+fn watch_with(cmd: &mut Command, watcher: &Path, bound: Option<u64>, deadline: Duration) {
+    cmd.process_group(0);
+    let start = Start {
+        watcher: c_string(watcher.as_os_str().as_bytes()),
+        test: native(std::process::id()),
+        test_text: c_string(std::process::id().to_string().as_bytes()),
+        bound_text: c_string(bound.unwrap_or(0).to_string().as_bytes()),
+        deadline_ms: deadline.as_millis().try_into().expect("a deadline in int"),
+        // The program's own standard error is lost when its launch fails.
+        log: io::stderr()
+            .as_fd()
+            .try_clone_to_owned()
+            .expect("copy standard error"),
+    };
+    // SAFETY: Between fork and exec the closure makes bare system calls only. It allocates no
+    // memory and takes no lock.
+    unsafe { cmd.pre_exec(move || start.run()) };
+}
+
+/// What starting a watcher needs, made before the fork.
+struct Start {
+    watcher: CString,
+    test: libc::pid_t,
+    test_text: CString,
+    bound_text: CString,
+    deadline_ms: libc::c_int,
+    log: OwnedFd,
+}
+
+/// What the ready pipe said.
+enum Ready {
+    Yes,
+    Closed,
+    Late,
+}
+
+impl Start {
+    /// Runs between fork and exec, in the process that becomes the program.
+    fn run(&self) -> io::Result<()> {
+        let errno = || io::Error::from_raw_os_error(last_errno());
+        // SAFETY: These calls take no memory.
+        let program = unsafe { libc::getpid() };
         // SAFETY: As above.
-        match unsafe { libc::fork() } {
-            0 => watcher(test, program, bound, ready[1]),
-            // SAFETY: `_exit` is async-signal-safe.
-            -1 => unsafe { libc::_exit(1) },
-            // SAFETY: As above.
-            _ => unsafe { libc::_exit(0) },
+        if unsafe { libc::getpgrp() } != program {
+            self.report(b"the program does not lead its process group");
+            return Err(io::Error::from_raw_os_error(libc::EPERM));
         }
-    }
-    // SAFETY: The descriptor is this process's own.
-    unsafe { libc::close(ready[1]) };
-    let mut status = 0;
-    // SAFETY: `status` is a live local.
-    while unsafe { libc::waitpid(middle, &mut status, 0) } == -1 {
-        if last_errno() != libc::EINTR {
-            report(b"waitpid for the watcher failed");
+        let mut ready = [0; 2];
+        // SAFETY: `ready` has room for the two descriptors.
+        if unsafe { libc::pipe(ready.as_mut_ptr()) } != 0 {
+            self.report(b"pipe failed");
             return Err(errno());
         }
-    }
-    let mut byte = 0_u8;
-    let read = loop {
-        // SAFETY: `byte` has room for one byte.
-        let read = unsafe { libc::read(ready[0], (&raw mut byte).cast(), 1) };
-        if read != -1 || last_errno() != libc::EINTR {
-            break read;
-        }
-    };
-    // SAFETY: The descriptor is this process's own.
-    unsafe { libc::close(ready[0]) };
-    if read != 1 {
-        report(b"no watcher started");
-        return Err(io::Error::from_raw_os_error(libc::ECHILD));
-    }
-    // A test that ended before the watcher registered may have left its pid to another process.
-    // SAFETY: `getppid` takes no memory.
-    if unsafe { libc::getppid() } != test {
-        // SAFETY: `_exit` is async-signal-safe.
-        unsafe { libc::_exit(1) };
-    }
-    Ok(())
-}
-
-/// Writes a line to standard error with `write` alone.
-fn report(what: &[u8]) {
-    for part in [b"tests/platform watcher: ".as_slice(), what, b"\n"] {
-        // SAFETY: `part` is live for its length.
-        unsafe { libc::write(libc::STDERR_FILENO, part.as_ptr().cast(), part.len()) };
-    }
-}
-
-/// Ends every process in this one's group, itself included. The group is the program's, and its id
-/// cannot name another group while this process belongs to it.
-fn end_group() -> ! {
-    // SAFETY: A pid of 0 names the caller's own process group.
-    unsafe { libc::kill(0, libc::SIGKILL) };
-    // SAFETY: `_exit` is async-signal-safe.
-    unsafe { libc::_exit(1) }
-}
-
-/// Reports what failed and ends the program, which cannot be left running unwatched.
-fn give_up(what: &[u8]) -> ! {
-    report(what);
-    end_group()
-}
-
-/// Closes every descriptor but `keep`. A copy of another test's pipe would keep that test from
-/// ever reading to its end. Standard error stays when it is a file, for [`give_up`].
-fn close_descriptors(keep: [libc::c_int; 2]) {
-    // SAFETY: An all-zero `stat` is a valid value, and `fstat` writes one.
-    let mut stat: libc::stat = unsafe { zeroed() };
-    // SAFETY: As above.
-    let file = unsafe { libc::fstat(libc::STDERR_FILENO, &mut stat) } == 0
-        && stat.st_mode & libc::S_IFMT == libc::S_IFREG;
-    let keeps = |fd| keep.contains(&fd) || (file && fd == libc::STDERR_FILENO);
-    // SAFETY: The record holds only integers.
-    let mut open: [libc::proc_fdinfo; 256] = unsafe { zeroed() };
-    loop {
-        // SAFETY: `open` has room for the size passed.
-        let read = unsafe {
-            libc::proc_pidinfo(
-                libc::getpid(),
-                libc::PROC_PIDLISTFDS,
-                0,
-                open.as_mut_ptr().cast(),
-                libc::c_int::try_from(size_of_val(&open)).unwrap_or(0),
+        let mut ready_text = [0; 12];
+        let ready_text = decimal(ready[1].unsigned_abs(), &mut ready_text);
+        let arguments: [*const libc::c_char; 5] = [
+            self.watcher.as_ptr(),
+            self.test_text.as_ptr(),
+            self.bound_text.as_ptr(),
+            ready_text.as_ptr().cast(),
+            ptr::null(),
+        ];
+        let environment: [*const libc::c_char; 1] = [ptr::null()];
+        let mut middle = 0;
+        // SAFETY: The path and arguments are NUL-terminated, both lists end in null, and there
+        // are no file actions or attributes.
+        let spawned = unsafe {
+            libc::posix_spawn(
+                &mut middle,
+                self.watcher.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                arguments.as_ptr().cast(),
+                environment.as_ptr().cast(),
             )
         };
-        if read <= 0 {
-            give_up(b"proc_pidinfo(PROC_PIDLISTFDS) failed");
+        // SAFETY: The descriptor is this process's own.
+        unsafe { libc::close(ready[1]) };
+        if spawned != 0 {
+            self.report(b"posix_spawn of the watcher failed");
+            return Err(io::Error::from_raw_os_error(spawned));
         }
-        let count = usize::try_from(read).unwrap_or(0) / size_of::<libc::proc_fdinfo>();
-        let mut closed = false;
-        for entry in open.iter().take(count) {
-            if !keeps(entry.proc_fd) {
-                // SAFETY: Nothing in this process uses the descriptor.
-                closed |= unsafe { libc::close(entry.proc_fd) } == 0;
+        let answer = self.await_ready(ready[0]);
+        // SAFETY: The descriptor is this process's own.
+        unsafe { libc::close(ready[0]) };
+        if matches!(answer, Ready::Late) {
+            end_watcher(program);
+        }
+        let mut status = 0;
+        // SAFETY: `status` is a live local.
+        while unsafe { libc::waitpid(middle, &mut status, 0) } == -1 {
+            if last_errno() != libc::EINTR {
+                self.report(b"waitpid for the watcher failed");
+                return Err(errno());
             }
         }
-        if !closed {
-            return;
+        match answer {
+            Ready::Yes => {}
+            Ready::Closed => {
+                self.report(b"no watcher started");
+                return Err(io::Error::from_raw_os_error(libc::ECHILD));
+            }
+            Ready::Late => {
+                self.report(b"the watcher did not report ready in time");
+                return Err(io::Error::from_raw_os_error(libc::ETIMEDOUT));
+            }
+        }
+        // A test that ended before the watcher registered may have left its pid to another
+        // process.
+        // SAFETY: `getppid` takes no memory.
+        if unsafe { libc::getppid() } != self.test {
+            // SAFETY: `_exit` is async-signal-safe.
+            unsafe { libc::_exit(1) };
+        }
+        Ok(())
+    }
+
+    fn await_ready(&self, pipe: libc::c_int) -> Ready {
+        let mut wait = libc::pollfd {
+            fd: pipe,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        loop {
+            // SAFETY: One `pollfd` is passed.
+            match unsafe { libc::poll(&mut wait, 1, self.deadline_ms) } {
+                0 => return Ready::Late,
+                -1 if last_errno() == libc::EINTR => continue,
+                _ => {}
+            }
+            let mut byte = 0_u8;
+            // SAFETY: `byte` has room for one byte.
+            match unsafe { libc::read(pipe, (&raw mut byte).cast(), 1) } {
+                1 => return Ready::Yes,
+                -1 if last_errno() == libc::EINTR => {}
+                _ => return Ready::Closed,
+            }
+        }
+    }
+
+    /// Writes a line to the test run's standard error with `write` alone.
+    fn report(&self, what: &[u8]) {
+        for part in [b"tests/platform watcher: ".as_slice(), what, b"\n"] {
+            // SAFETY: `part` is live for its length.
+            unsafe { libc::write(self.log.as_raw_fd(), part.as_ptr().cast(), part.len()) };
         }
     }
 }
 
-/// A `kevent` change that reports the `events` of `pid`.
-fn events_of(pid: libc::pid_t, events: u32) -> libc::kevent {
-    // SAFETY: An all-zero `kevent` is a valid value.
-    let mut change: libc::kevent = unsafe { zeroed() };
-    change.ident = usize::try_from(pid).unwrap_or(0);
-    change.filter = libc::EVFILT_PROC;
-    change.flags = libc::EV_ADD;
-    change.fflags = events;
-    change
-}
-
-/// The watcher: waits for the test or the program to end, and reads the program's footprint
-/// while it has a bound to hold. The bound starts at the program's exec, since until then the
-/// program is a copy of the test process.
-fn watcher(test: libc::pid_t, program: libc::pid_t, bound: Option<u64>, ready: libc::c_int) -> ! {
-    // Nothing but SIGKILL ends the watcher, so a test that signals the group leaves it running.
-    // SAFETY: `sigfillset` initializes the set that `sigprocmask` reads.
-    unsafe {
-        let mut all: libc::sigset_t = zeroed();
-        libc::sigfillset(&mut all);
-        libc::sigprocmask(libc::SIG_SETMASK, &all, ptr::null_mut());
-    }
-    // SAFETY: `kqueue` takes no argument.
-    let queue = unsafe { libc::kqueue() };
-    if queue == -1 {
-        give_up(b"kqueue failed");
-    }
-    for (pid, events, what) in [
-        (
-            test,
-            libc::NOTE_EXIT,
-            b"kevent could not watch the test process".as_slice(),
-        ),
-        (
-            program,
-            libc::NOTE_EXIT | libc::NOTE_EXEC,
-            b"kevent could not watch the program",
-        ),
-    ] {
-        let change = events_of(pid, events);
-        // SAFETY: One change is read and no event is written.
-        if unsafe { libc::kevent(queue, &change, 1, ptr::null_mut(), 0, ptr::null()) } == -1 {
-            // A test that is already gone is no failure to report.
-            if pid == test && last_errno() == libc::ESRCH {
-                end_group();
-            }
-            give_up(what);
-        }
-    }
-    close_descriptors([queue, ready]);
-    // SAFETY: One byte is read from a live array, and the descriptor is this process's own.
-    unsafe {
-        if libc::write(ready, b"+".as_ptr().cast(), 1) != 1 {
-            give_up(b"write to the program failed");
-        }
-        libc::close(ready);
-    }
-    let pause = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: WATCH_NANOS,
-    };
-    let timeout = if bound.is_some() {
-        &raw const pause
-    } else {
-        ptr::null()
-    };
-    let mut running = false;
+/// The digits of `number` and a NUL, written at the end of `into`, which starts all zero.
+fn decimal(mut number: u32, into: &mut [u8; 12]) -> &[u8] {
+    let mut at = into.len() - 1;
     loop {
-        // SAFETY: An all-zero `kevent` is a valid value.
-        let mut event: libc::kevent = unsafe { zeroed() };
-        // SAFETY: There is room for the one event asked for.
-        let got = unsafe { libc::kevent(queue, ptr::null(), 0, &mut event, 1, timeout) };
-        if got == -1 && last_errno() != libc::EINTR {
-            give_up(b"kevent failed");
-        }
-        if got == 1 {
-            let (ident, events) = (event.ident, event.fflags);
-            if usize::try_from(test) == Ok(ident) {
-                end_group();
-            }
-            if events & libc::NOTE_EXIT != 0 {
-                // SAFETY: `_exit` is async-signal-safe.
-                unsafe { libc::_exit(0) };
-            }
-            running = true;
-        }
-        let Some(bound) = bound.filter(|_| running) else {
-            continue;
-        };
-        // SAFETY: The record holds only integers.
-        let mut usage: libc::rusage_info_v4 = unsafe { zeroed() };
-        // SAFETY: The flavor names the record passed.
-        let read = unsafe {
-            libc::proc_pid_rusage(
-                program,
-                libc::RUSAGE_INFO_V4,
-                (&raw mut usage).cast::<libc::rusage_info_t>(),
-            )
-        };
-        if read != 0 {
-            // A program that is gone is reported by the queue on the next turn.
-            if last_errno() != libc::ESRCH {
-                give_up(b"proc_pid_rusage failed");
-            }
-        } else if usage.ri_phys_footprint > bound {
-            report(b"the program passed its memory bound");
-            end_group();
+        at -= 1;
+        into[at] = b'0' + u8::try_from(number % 10).expect("a digit");
+        number /= 10;
+        if number == 0 {
+            return &into[at..];
         }
     }
+}
+
+/// Ends a watcher that did not report ready. This process leaves its group and ends what stayed.
+/// The group's id is this process's pid, so it names no other group.
+fn end_watcher(program: libc::pid_t) {
+    // SAFETY: These calls take no memory.
+    let left = unsafe { libc::setpgid(0, libc::getpgid(libc::getppid())) } == 0;
+    // A group that cannot be left is ended with this process in it.
+    let group = if left { -program } else { 0 };
+    // SAFETY: A negative pid names a group, and 0 the caller's own.
+    unsafe { libc::kill(group, libc::SIGKILL) };
 }
 
 /// macOS cannot be asked how much a pipe holds.
@@ -800,12 +793,14 @@ pub fn release_unused_heap() {}
 #[cfg(test)]
 mod tests {
     use std::{
-        os::unix::process::ExitStatusExt,
+        fs,
+        os::unix::{fs::PermissionsExt, process::ExitStatusExt},
+        path::Path,
         process::{Command, Stdio},
-        time::Duration,
+        time::{Duration, Instant},
     };
 
-    use super::{ProcessHandle, supervise_launch};
+    use super::{ProcessHandle, supervise_launch, watch_with};
 
     #[test]
     fn a_program_over_its_bound_is_ended_without_the_supervisor() {
@@ -824,5 +819,24 @@ mod tests {
             "the watcher left a program of 256 MiB running past a bound of 64 MiB"
         );
         assert_eq!(status.signal(), Some(libc::SIGKILL), "{status}");
+    }
+
+    #[test]
+    fn a_watcher_that_is_not_ready_fails_the_launch() {
+        let dir = tempfile::tempdir().expect("a folder for a watcher");
+        let hung = dir.path().join("hung");
+        fs::write(&hung, "#!/bin/sh\nexec sleep 60\n").expect("write a watcher");
+        fs::set_permissions(&hung, fs::Permissions::from_mode(0o700)).expect("make it executable");
+        for (watcher, error) in [
+            (hung.as_path(), libc::ETIMEDOUT),
+            (Path::new("/usr/bin/false"), libc::ECHILD),
+        ] {
+            let mut command = Command::new("true");
+            watch_with(&mut command, watcher, None, Duration::from_secs(2));
+            let started = Instant::now();
+            let failed = command.spawn().expect_err("the launch fails");
+            assert_eq!(failed.raw_os_error(), Some(error), "{failed}");
+            assert!(started.elapsed() < Duration::from_secs(30), "{failed}");
+        }
     }
 }

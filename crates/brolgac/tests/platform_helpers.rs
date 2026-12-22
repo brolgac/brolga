@@ -152,8 +152,11 @@ fn the_helpers_describe_a_child_from_its_start_to_its_end() {
     );
     let waiting = platform::waiting_report(pid);
     assert!(
-        !waiting.is_empty(),
-        "`waiting_report` is wrong: it names no thread of a running child"
+        !waiting.is_empty()
+            && waiting
+                .split("; ")
+                .all(|thread| thread.contains(platform::SLEEPING_THREAD)),
+        "`waiting_report` is wrong: every thread of the child sleeps, and it said {waiting:?}"
     );
 
     let peaks = platform::memory_peaks(pid);
