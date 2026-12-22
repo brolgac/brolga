@@ -92,6 +92,7 @@ check:
     python3 scripts/agent_signal.py selftest
     python3 scripts/bot_endorsement.py selftest
     python3 scripts/native_image_compare.py selftest
+    python3 scripts/compare_builds.py selftest
     python3 scripts/weaker_check.py selftest
     python3 scripts/github_checks.py selftest
     python3 scripts/public_surface.py selftest

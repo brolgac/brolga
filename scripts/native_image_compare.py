@@ -101,11 +101,12 @@ BUILD_PIDS = "4096"
 RUN_MEMORY = corpus_run.SANDBOX_MEMORY
 RUN_PIDS = corpus_run.SANDBOX_PIDS
 RUN_CORE = "8"
+RUN_LOCALE = "C.UTF-8"
 BUILD_CONTAINER = (f"no network, read-only root, no capabilities, no new privileges, user 65534, "
                    f"memory {BUILD_MEMORY}, pids {BUILD_PIDS}, all cores, /tmp a tmpfs that allows exec")
 RUN_CONTAINER = (f"`{RUN_IMAGE.split('@')[0]}` pinned by digest, no network, read-only root, no "
                  f"capabilities, no new privileges, user 65534, memory {RUN_MEMORY}, pids {RUN_PIDS}, "
-                 f"core {RUN_CORE} only (java-multicore and site java: every core), LC_ALL=C.UTF-8")
+                 f"core {RUN_CORE} only (java-multicore and site java: every core), LC_ALL={RUN_LOCALE}")
 REQUIRED_OUTPUTS = {
     "grammatica": ("GrammarAnalyzer.java", "GrammarParser.java", "GrammarTokenizer.java", "GrammarConstants.java"),
     "kanzi": ("text.knz",),
@@ -126,6 +127,75 @@ NOTES = [
     "Native Image supports far more of Java than brolgac (reflection with configuration, threads, "
     "the whole JDK library). Part of brolgac's faster build is doing less.",
 ]
+
+
+# ---------------------------------------------------------------------------------------------
+# What the functions below read
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Context:
+    """What building a program's classes and running it need. compare_builds.py uses it too, so make
+    one with `context`, and give a new field no default."""
+    cache: pathlib.Path
+    helper: pathlib.Path             # the measuring helper, compiled
+    jdk: pathlib.Path
+    jdk_conf: pathlib.Path
+    annotations: pathlib.Path        # the compiled test annotations
+    jars: dict
+    inputs: dict                     # the folder mounted at /input, by input kind
+    warmup: int
+    runs: int
+    site_programs: bool              # whether java runs on every core
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class Comparison(Context):
+    """What this script's own run adds: one compiler and what to measure with it."""
+    out: pathlib.Path
+    configs: list
+    builds: int
+    brolgac: pathlib.Path
+    runtime: pathlib.Path
+    stdlib: pathlib.Path
+
+
+def context(cache, out, programs, warmup, runs, site_programs=False):
+    """A Context for `programs`, with what it has to make written into the existing folder `out`."""
+    inputs = program_inputs(cache, out, programs)
+    helper = out / "measure"
+    subprocess.run(["cc", "-static", "-O2", "-o", str(helper), str(HERE / "measure.c")], check=True)
+    jdk = pathlib.Path(shutil.which("java")).resolve().parents[1]
+    annotations = out / "annotations"
+    javac(helper, out, "annotations",
+          ["-d", str(annotations), *map(str, corpus_lib.java_files_under(REPO / "tests" / "annotations"))])
+    return Context(cache=cache, helper=helper, jdk=jdk, jdk_conf=(jdk / "lib" / "jvm.cfg").resolve().parent,
+                   annotations=annotations, jars=corpus_lib.jars_by_name(corpus_lib.load_manifest()),
+                   inputs=inputs, warmup=warmup, runs=runs, site_programs=site_programs)
+
+
+def program_inputs(cache, out, programs):
+    """Checks or writes the input files that `programs` read."""
+    inputs = {}
+    if any(p.input_kind == "grammatica" for p in programs):
+        grammar = cache / "sources/grammatica/src/grammar/grammar.grammar"
+        if not grammar.is_file():
+            raise SystemExit("grammatica grammar is missing; run scripts/corpus_fetch.py --only grammatica")
+        if hashlib.sha256(grammar.read_bytes()).hexdigest() != "7dc5d2b0bf5a4d63b1b335ca1b45f31e110fd0cd276d19844c80f38a3ec3075a":
+            raise SystemExit("grammatica grammar differs from the measured pinned input")
+        inputs["grammatica"] = grammar.parent
+    if any(p.input_kind == "kanzi" for p in programs):
+        folder = out / "kanzi-input"
+        folder.mkdir()
+        size = 6_000_000
+        with (folder / "text.txt").open("wb") as stream:
+            index = 0
+            while stream.tell() < size:
+                line = f"Record {index:08d}: the cranes gather beside the river at dawn; value {index % 997}.\n".encode()
+                stream.write(line[:size - stream.tell()])
+                index += 1
+        inputs["kanzi"] = folder
+    return inputs
 
 
 # ---------------------------------------------------------------------------------------------
@@ -365,18 +435,18 @@ def load_average():
     return float(pathlib.Path("/proc/loadavg").read_text().split()[0])
 
 
-def brolgac_inputs(ctx, built):
+def brolgac_inputs(stdlib, built):
     """The program's classes as an argument, or with its jars as a class path."""
-    stdlib = ["--no-project", "--stdlib", str(ctx.stdlib), "--main", built.main]
+    options = ["--no-project", "--stdlib", str(stdlib), "--main", built.main]
     if built.jars or built.classes.suffix == ".jar":
-        return [*stdlib, "-cp", os.pathsep.join(map(str, [built.classes, *built.jars]))]
-    return [*stdlib, str(built.classes)]
+        return [*options, "-cp", os.pathsep.join(map(str, [built.classes, *built.jars]))]
+    return [*options, str(built.classes)]
 
 
 def build_brolgac(ctx, built, work, builds=None):
     binary = work / "brolgac.bin"
     # `--no-strip`, because `sizes` reports the binary both with symbols and without.
-    samples = measure_host(ctx.helper, [str(ctx.brolgac), "--no-strip", *brolgac_inputs(ctx, built), "-o", str(binary),
+    samples = measure_host(ctx.helper, [str(ctx.brolgac), "--no-strip", *brolgac_inputs(ctx.stdlib, built), "-o", str(binary),
                                         "--runtime", str(ctx.runtime)], work, "brolgac-build", runs=builds or ctx.builds)
     return binary, summarize_builds(samples)
 
@@ -429,6 +499,32 @@ def percentiles(values):
     return tenths[0], tenths[-1]
 
 
+def sandbox(pinned=True):
+    """The start of the command for every program run, so that all sides get one sandbox and one
+    locale."""
+    return ["docker", "run", "--rm", "--init", "--network", "none", "--read-only", "--cap-drop", "ALL",
+            "--security-opt", "no-new-privileges", "--pids-limit", RUN_PIDS, "--memory", RUN_MEMORY,
+            *(["--cpuset-cpus", RUN_CORE] if pinned else []), "--user", "65534:65534",
+            "-e", f"LC_ALL={RUN_LOCALE}"]
+
+
+def input_mount(ctx, input_kind):
+    return ["-v", f"{ctx.inputs[input_kind]}:/input:ro"] if input_kind else []
+
+
+def output_digests(out, input_kind):
+    """The checksums of what the last launch in `out` printed and of the files it wrote."""
+    artifacts = sorted(p for p in out.rglob("*") if p.is_file() and p.name not in {"stdout", "runs.json"})
+    artifact_hash = hashlib.sha256()
+    for path in artifacts:
+        artifact_hash.update(str(path.relative_to(out)).encode())
+        artifact_hash.update(path.read_bytes())
+    stdout = (out / "stdout").read_bytes()
+    if input_kind == "kanzi":
+        stdout = re.sub(rb" in [0-9]+ ms(?=\n)", b" in <elapsed> ms", stdout)
+    return {"stdout_md5": hashlib.md5(stdout).hexdigest(), "artifacts_sha256": artifact_hash.hexdigest()}
+
+
 def run_in_container(ctx, built, work, config, binary, args, warmup=None, runs=None, label=None, input_kind=""):
     out = work / f"{label or config}-run"
     if out.exists():
@@ -441,18 +537,11 @@ def run_in_container(ctx, built, work, config, binary, args, warmup=None, runs=N
     else:
         argv = ["/program", *args]
         mounts = [f"{binary}:/program:ro"]
-    if input_kind:
-        mounts.append(f"{ctx.inputs[input_kind]}:/input:ro")
     cmd = [
-        "docker", "run", "--rm", "--init",
-        "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "--pids-limit", RUN_PIDS, "--memory", RUN_MEMORY,
-        *(["--cpuset-cpus", RUN_CORE] if config != "java-multicore" and
-          not (ctx.site_programs and config == "java") else []),
-        "--user", "65534:65534", "-e", "LC_ALL=C.UTF-8",
+        *sandbox(pinned=config != "java-multicore" and not (ctx.site_programs and config == "java")),
         "-v", f"{out}:/out", "-v", f"{ctx.helper}:/measure:ro",
         "-v", f"{ctx.jdk}:{ctx.jdk}:ro", "-v", f"{ctx.jdk_conf}:{ctx.jdk_conf}:ro",
-        *(arg for m in mounts for arg in ("-v", m)),
+        *(arg for m in mounts for arg in ("-v", m)), *input_mount(ctx, input_kind),
         "-w", "/out", "--entrypoint", "/measure", RUN_IMAGE,
         str(ctx.warmup if warmup is None else warmup), str(ctx.runs if runs is None else runs),
         "/out/stdout", "/out/runs.json", *argv,
@@ -469,14 +558,6 @@ def run_in_container(ctx, built, work, config, binary, args, warmup=None, runs=N
             return {"failed": f"missing or empty output {name} after the last launch"}
     walls = [s["wall"] * 1000 for s in samples]
     low, high = percentiles(walls)
-    artifacts = sorted(p for p in out.rglob("*") if p.is_file() and p.name not in {"stdout", "runs.json"})
-    artifact_hash = hashlib.sha256()
-    for path in artifacts:
-        artifact_hash.update(str(path.relative_to(out)).encode())
-        artifact_hash.update(path.read_bytes())
-    stdout = (out / "stdout").read_bytes()
-    if input_kind == "kanzi":
-        stdout = re.sub(rb" in [0-9]+ ms(?=\n)", b" in <elapsed> ms", stdout)
     return {
         "median_ms": statistics.median(walls),
         "min_ms": min(walls),
@@ -484,8 +565,7 @@ def run_in_container(ctx, built, work, config, binary, args, warmup=None, runs=N
         "p90_ms": high,
         "peak_mb": max(s["maxrss_kb"] for s in samples) / 1024,
         "peak_mb_median": statistics.median(s["maxrss_kb"] for s in samples) / 1024,
-        "stdout_md5": hashlib.md5(stdout).hexdigest(),
-        "artifacts_sha256": artifact_hash.hexdigest(),
+        **output_digests(out, input_kind),
     }
 
 
@@ -662,10 +742,7 @@ def annotate_source_lines(results, cache):
     sources = {name: (source, unit, entry) for name, source, unit, entry in growth_programs()}
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
-        helper = root / "measure"
-        subprocess.run(["cc", "-static", "-O2", "-o", str(helper), str(HERE / "measure.c")], check=True)
-        ctx = argparse.Namespace(cache=cache, helper=helper,
-                                 jars=corpus_lib.jars_by_name(corpus_lib.load_manifest()))
+        ctx = context(cache.resolve(), root, [], warmup=0, runs=1)
         for index, row in enumerate(results["growth"]):
             if not all("wall_s" in row["configs"].get(c, {}) for c in GROWTH_CONFIGS):
                 continue
@@ -805,7 +882,7 @@ def measure_growth(ctx, name, source, unit, entry):
     print(f"growth {name}", flush=True)
     built = build_growth_classes(ctx, source, unit, entry, work)
     row = {"name": name, "configs": {}, "lines": source_lines(built.sources)}
-    check = subprocess.run([str(ctx.brolgac), "--check", "--format=json", *brolgac_inputs(ctx, built)],
+    check = subprocess.run([str(ctx.brolgac), "--check", "--format=json", *brolgac_inputs(ctx.stdlib, built)],
                            capture_output=True)
     (work / "check.json").write_bytes(check.stdout)
     (work / "check.stderr").write_bytes(check.stderr)
@@ -1293,10 +1370,6 @@ def main():
     if "ni-capped" in args.configs and not {"ni", "brolgac"} <= set(args.configs):
         raise SystemExit("ni-capped runs the ni binary at a heap sized from brolgac's peak, so it needs both")
 
-    ctx = argparse.Namespace(cache=args.cache.resolve(), configs=args.configs,
-                             warmup=args.warmup, runs=args.runs, builds=args.builds,
-                             site_programs=args.site_programs,
-                             jars=corpus_lib.jars_by_name(corpus_lib.load_manifest()))
     commit = brolgac_commit(args.commit)
     wanted = set(args.only or [])
     if args.site_programs:
@@ -1313,47 +1386,21 @@ def main():
         raise SystemExit(f"unknown name(s) in {', '.join(args.part)}: {', '.join(sorted(unknown))}")
     if subprocess.run(["docker", "image", "inspect", GRAAL_IMAGE], capture_output=True).returncode != 0:
         raise SystemExit(f"the GraalVM image is not present; pull it once with: docker pull {GRAAL_IMAGE}")
-    ctx.out = args.out.resolve()
-    corpus_lib.replace_out(ctx.out)
-    ctx.inputs = {}
-    if any(p.input_kind == "grammatica" for p in programs):
-        grammar = ctx.cache / "sources/grammatica/src/grammar/grammar.grammar"
-        if not grammar.is_file():
-            raise SystemExit("grammatica grammar is missing; run scripts/corpus_fetch.py --only grammatica")
-        if hashlib.sha256(grammar.read_bytes()).hexdigest() != "7dc5d2b0bf5a4d63b1b335ca1b45f31e110fd0cd276d19844c80f38a3ec3075a":
-            raise SystemExit("grammatica grammar differs from the measured pinned input")
-        ctx.inputs["grammatica"] = grammar.parent
-    if any(p.input_kind == "kanzi" for p in programs):
-        folder = ctx.out / "kanzi-input"
-        folder.mkdir()
-        size = 6_000_000
-        with (folder / "text.txt").open("wb") as stream:
-            index = 0
-            while stream.tell() < size:
-                line = f"Record {index:08d}: the cranes gather beside the river at dawn; value {index % 997}.\n".encode()
-                stream.write(line[:size - stream.tell()])
-                index += 1
-        ctx.inputs["kanzi"] = folder
-
-    ctx.helper = ctx.out / "measure"
-    subprocess.run(["cc", "-static", "-O2", "-o", str(ctx.helper), str(HERE / "measure.c")], check=True)
-    java = pathlib.Path(shutil.which("java")).resolve()
-    ctx.jdk = java.parents[1]
-    ctx.jdk_conf = (ctx.jdk / "lib" / "jvm.cfg").resolve().parent
-    jdk_version = subprocess.run([str(java), corpus_lib.NO_PERF_DATA, "-version"], capture_output=True, text=True).stderr.splitlines()[0]
+    out = args.out.resolve()
+    corpus_lib.replace_out(out)
+    shared = context(args.cache.resolve(), out, programs, args.warmup, args.runs, args.site_programs)
+    java = str(shared.jdk / "bin" / "java")
+    jdk_version = subprocess.run([java, corpus_lib.NO_PERF_DATA, "-version"], capture_output=True, text=True).stderr.splitlines()[0]
     ni_version = subprocess.run(
         ["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt",
          "no-new-privileges", "--user", "65534:65534", "--tmpfs", "/tmp", "-e", "HOME=/tmp", GRAAL_IMAGE,
          "--version"], capture_output=True, text=True, check=True).stdout.splitlines()
 
     release = corpus_lib.build_release(["brolgac", "brolga-rt"])
-    ctx.brolgac, ctx.runtime = release / "brolgac", release / "libbrolga_rt.a"
-    stdlib = measure_host(ctx.helper, [str(ctx.brolgac), "--build-stdlib", str(ctx.out / "stdlib")], ctx.out,
-                          "stdlib-build")
-    ctx.stdlib = ctx.out / "stdlib"
-    ctx.annotations = ctx.out / "annotations"
-    javac(ctx.helper, ctx.out, "annotations",
-          ["-d", str(ctx.annotations), *map(str, corpus_lib.java_files_under(REPO / "tests" / "annotations"))])
+    brolgac = release / "brolgac"
+    stdlib = measure_host(shared.helper, [str(brolgac), "--build-stdlib", str(out / "stdlib")], out, "stdlib-build")
+    ctx = Comparison(**vars(shared), out=out, configs=args.configs, builds=args.builds, brolgac=brolgac,
+                     runtime=release / "libbrolga_rt.a", stdlib=out / "stdlib")
 
     # One build on each side before any is measured, so that the first one does not pay for reading the
     # compilers from disk.
@@ -1381,7 +1428,7 @@ def main():
             "run_container": RUN_CONTAINER,
             "run_placement": {"java": "all available CPUs" if args.site_programs else f"CPU {RUN_CORE}",
                               "brolgac": f"CPU {RUN_CORE}", "ni": f"CPU {RUN_CORE}"},
-            "run_locale": "C.UTF-8",
+            "run_locale": RUN_LOCALE,
             "container_start_s": container_overhead(ctx, ctx.out),
         },
         "stdlib_build": summarize_builds(stdlib),
