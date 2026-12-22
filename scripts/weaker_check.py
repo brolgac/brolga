@@ -73,10 +73,12 @@ PROTECTED = {
     "tests/jtreg/": "which OpenJDK tests run",
     "tests/public-surface.toml": "which public surface is approved",
     "tests/status/recalled-verdicts.toml": "which OpenJDK comparison verdicts are approved",
+    "tests/status/recalled-weights.json": "the independent Java run frequencies used by the OpenJDK comparison",
     "tests/corpus/manifest.toml": "which programs the corpus holds",
     "tests/corpus/drivers/": "how corpus programs are run",
     "tests/corpus/stubs/": "what corpus programs compile against",
     "scripts/": "what a check runs or compares",
+    "crates/brolgac/src/stdlib.rs": "which Java source folders are compiled",
     "scripts/github_wait.py": "what outside text reaches an agent",
     "scripts/outside_items.py": "what outside text reaches an agent",
     # These judge nothing.

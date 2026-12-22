@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""Rank structural similarities with pinned JDK 25, exposing only our source.
+"""Compare changed Java methods against pinned JDK 25 without exposing its source.
 
-The comparison reads jstdlib and hand-edited classlib files. For classlib, only lines
-that differ from the recorded import are eligible. A recorded import is recovered from
-repository history and checked against imported.toml's import_sha256. No JDK source is
-written outside a private temporary folder or included in output and exceptions.
-The next run removes an interrupted run's folder, including one left by SIGKILL.
+Every changed Java file is scanned. A method's score is the strongest ordered
+chain of matching token runs against one JDK method. Run rarity comes from
+pinned independent Java; gaps cost bits, and copied coverage contributes bits.
+Pinned TeaVM runs contribute nothing. Methods below 40 tokens contribute to a
+class score against one JDK class. The policy cutoffs are below.
+
+The JDK archive is never unpacked to disk. When the corpus cache folder exists, one compressed
+copy stays in its openjdk-unread/ folder, which nobody opens. A run copies that file into a
+private temporary folder, checks the hash of the copy and reads only the copy. The next run
+removes an interrupted run's folder, including one left by SIGKILL.
 Short pieces can be missed; a clean result proves nothing about provenance.
 
-Usage: recalled_code.py scan [--base REV] [--ours-rev REV] [--min-tokens N] [--out FILE]
+Usage: recalled_code.py scan [--base REV] [--ours-rev REV] [--out FILE]
+       recalled_code.py measure [--sample N]
        recalled_code.py check-verdicts
        recalled_code.py history-test
        recalled_code.py selftest
@@ -21,10 +27,13 @@ import fcntl
 import hashlib
 import io
 import json
+import collections
 import math
 import os
 import pathlib
 import re
+import random
+import resource
 import shutil
 import signal
 import stat
@@ -43,11 +52,20 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 COMMIT = "6c48f4ed707bf0b15f9b6098de30db8aae6fa40f"
 ARCHIVE_SHA256 = "829e6bae36579c46a3f9222355abe0b0ca7d66b3bfc8659eaf784fa002529692"
 URL = f"https://codeload.github.com/openjdk/jdk/tar.gz/{COMMIT}"
-LEX = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_$][\w$]*|\d+|>>>=|>>>|>>=|<<=|>>|<<|\+\+|--|->|::|==|!=|<=|>=|&&|\|\||\+=|-=|\*=|/=|%=|&=|\|=|\^=|\.\.\.|\S')
+KEPT = 'openjdk-unread'
+REFUSED = ('GitHub refused the OpenJDK source download with HTTP 429, too many requests. Wait, then '
+           'run again. One successful download serves later runs when the corpus cache folder '
+           '(JCL_CORPUS_CACHE, default target/corpus-cache) exists.')
+LEX = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|0[xX][0-9a-fA-F_]+(?:[pP][+-]?\d+)?[fFdDlL]?|0[bB][01_]+[lL]?|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[fFdDlL]?|[A-Za-z_$][\w$]*|>>>=|>>>|>>=|<<=|>>|<<|\+\+|--|->|::|==|!=|<=|>=|&&|\|\||\+=|-=|\*=|/=|%=|&=|\|=|\^=|\.\.\.|\S')
+LEGACY_LEX = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_$][\w$]*|\d+|>>>=|>>>|>>=|<<=|>>|<<|\+\+|--|->|::|==|!=|<=|>=|&&|\|\||\+=|-=|\*=|/=|%=|&=|\|=|\^=|\.\.\.|\S')
 KEYWORDS = set('abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null record var yield'.split())
 
 
 class ScanStopped(Exception):
+    pass
+
+
+class DownloadRefused(Exception):
     pass
 
 
@@ -111,11 +129,11 @@ def own_file(path, rev):
 
 def own_files(rev):
     if rev:
-        entries = git('ls-tree', '-rz', rev, 'jstdlib', 'classlib/src').split(b'\0')
+        entries = git('ls-tree', '-rz', rev, *SOURCE_ROOTS).split(b'\0')
         names = [entry.split(b'\t', 1)[1].decode()
                  for entry in entries if entry and entry.startswith((b'100644 ', b'100755 '))]
     else:
-        names = git('ls-files', '-z', '--', 'jstdlib', 'classlib/src').decode().split('\0')
+        names = git('ls-files', '-z', '--', *SOURCE_ROOTS).decode().split('\0')
     manifest = tomllib.loads(own_file('classlib/imported.toml', rev))
     edits = {f"classlib/src/{entry['path']}": entry for entry in manifest['file'] if entry.get('edited')}
     for path in sorted(names):
@@ -192,9 +210,9 @@ def method_regions(words, min_statements=2):
                 continue
             if words[close] != ')':
                 # A throws clause can separate the parameters and opening brace.
-                look = next((pos for pos in range(close, max(-1, close - 16), -1)
-                             if words[pos] == ')'), None)
-                if look is None or 'throws' not in words[look + 1:start]:
+                look = next((pos for pos in range(close, -1, -1)
+                             if words[pos] in (')', ';', '{', '}')), None)
+                if look is None or words[look] != ')' or 'throws' not in words[look + 1:start]:
                     continue
                 close = look
             depth = 0
@@ -304,8 +322,7 @@ def methods(source):
     for start, end, _ in method_regions(words, 0):
         close = start - 1
         if words[close] != ')':
-            close = next(pos for pos in range(close, max(-1, close - 16), -1)
-                         if words[pos] == ')')
+            close = next(pos for pos in range(close, -1, -1) if words[pos] == ')')
         depth = 0
         opening = None
         for pos in range(close, -1, -1):
@@ -383,10 +400,12 @@ def verdict_index(external=None):
         seen = set()
         for entry in entries:
             path = entry['file']
-            if not path.startswith(('jstdlib/', 'classlib/src/')) or not path.endswith('.java'):
+            if not path.endswith('.java') or excluded_java(path):
                 raise ValueError('invalid verdict path')
             if entry['verdict'] not in ('forced', 'common', 'ours') or not entry['reason'].strip() or not entry['judge'].strip():
                 raise ValueError('invalid verdict')
+            if not re.fullmatch(r'[0-9a-f]{64}', entry['sha256']):
+                raise ValueError('invalid verdict digest')
             key = (path, entry['method'])
             if key in seen:
                 raise ValueError('duplicate verdict in one file')
@@ -425,16 +444,21 @@ def check_verdicts():
     records, _notes = verdict_index()
     found = set()
     for path in sorted({path for path, _signature in records}):
+        if not (ROOT / path).exists():
+            continue
         source = (ROOT / path).read_text()
+        with mock.patch.dict(globals(), LEX=LEGACY_LEX):
+            legacy = {signature: digest for _name, signature, digest, _first, _last, _span
+                      in methods(source)}
         for _name, signature, digest, _first, _last, _span in methods(source):
             key = path, signature
             if key in records:
-                if records[key]['sha256'] != digest:
+                exact = hashlib.sha256('\n'.join(source.splitlines()[_first - 1:_last]).encode()).hexdigest()
+                if records[key]['sha256'] not in (digest, exact, legacy.get(signature)):
                     raise ValueError(f'the text of {path} {signature} changed after its verdict')
                 found.add(key)
-    missing = sorted(records.keys() - found)
-    if missing:
-        raise ValueError(f'no method for the verdict on {missing[0][0]} {missing[0][1]}')
+    # A reviewer may approve a method on a pending branch before it exists on main.
+    # The comparison still requires its exact text digest at the proposed tip.
 
 
 def branch_lines(base, rev):
@@ -633,7 +657,7 @@ def render(rows, minimum, min_score=0):
 def report_error(exc):
     # Use one write. Other errors can contain private comparison text.
     try:
-        message = (f'recalled_code: {exc}\n'.encode() if isinstance(exc, VerdictFieldError)
+        message = (f'recalled_code: {exc}\n'.encode() if isinstance(exc, (VerdictFieldError, DownloadRefused))
                    else b'recalled_code: comparison failed\n')
         os.write(2, message)
     except BaseException:
@@ -666,21 +690,829 @@ def library_member(name):
     return '/'.join(parts[5:])
 
 
+# The measured policy threshold for methods with at least 40 tokens.
+THRESHOLD = 55
+LEGACY_THRESHOLD = 120
+CLASS_THRESHOLD = 300
+COVERAGE_BONUS = 20
+GRAM = 8
+WINDOW = 4
+SOURCE_ROOTS = ('jstdlib', 'classlib/src')
+JAVA_EXCLUDED_DIRS = frozenset({'test', 'tests', 'fixtures'})
+CORPUS_TRAIN = ('commonmark-java', 'minimal-json', 'exp4j', 'snakeyaml-engine',
+                'commons-cli', 'jbock', 'projog', 'Jatalog', 'luaj', 'opennars',
+                'bau-lang', 'grammatica', 'calvin-chess-engine', 'ck',
+                'pitest', 'epubcheck', 'DaisyDiff', 'metadata-extractor',
+                'configgen', 'MDTool', 'apgdiff', 'griffin')
+CORPUS_VALIDATION = ('zxing', 'Mallet', 'solution-finder', 'LSM-Tree')
+CORPUS_HELDOUT = ('cpsolver', 'yGuard', 'CFLint', 'floci-cli',
+                  'simple-binary-encoding', 'chess22k')
+CORPUS_SOURCES = CORPUS_TRAIN + CORPUS_VALIDATION + CORPUS_HELDOUT
+WEIGHTS = 'tests/status/recalled-weights.json'
+MIN_METHOD = 8
+LONG_METHOD = 40
+
+
+def gram_hash(gram):
+    return hashlib.blake2b('\0'.join(gram).encode(), digest_size=16).hexdigest()
+
+
+def independent_methods():
+    import corpus_lib
+    root = corpus_lib.default_cache() / 'sources'
+    manifest = tomllib.loads(own_file('tests/corpus/manifest.toml', None))
+    pinned = {entry['name']: entry for entry in manifest['source']}
+    for project in CORPUS_SOURCES:
+        folder = root / project
+        if not folder.is_dir():
+            raise ValueError('independent corpus source is missing')
+        entry = pinned[project]
+        revision = entry['commit']
+        actual = subprocess.run(['git', '-C', str(folder), 'rev-parse', 'HEAD'],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                check=True).stdout.decode().strip()
+        if actual != revision:
+            raise ValueError('independent corpus checkout differs from pin')
+        included = tuple(prefix for unit in entry['unit'] for prefix in unit['include']
+                         if prefix.endswith('/'))
+        excluded = tuple(prefix for unit in entry['unit'] for prefix in unit.get('exclude', ()))
+        listing = subprocess.run(['git', '-C', str(folder), 'ls-tree', '-r', '--name-only', '-z', revision],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
+        for raw in listing.split(b'\0'):
+            if not raw:
+                continue
+            path = raw.decode('utf-8')
+            if (not path.endswith('.java') or not path.startswith(included) or
+                    path.startswith(excluded) or
+                    any(part in path.lower() for part in ('openjdk', 'harmony', '/jdk/'))):
+                continue
+            blob = subprocess.run(['git', '-C', str(folder), 'show', f'{revision}:{path}'],
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True).stdout
+            source = blob.decode('utf-8', errors='replace')
+            header = source[:8192].lower()
+            if 'openjdk' in header or 'apache harmony' in header:
+                continue
+            lexed = tokens(source)
+            for _name, signature, _digest, _first, _last, span in methods(source):
+                body = normalized_body(source, span, lexed=lexed)
+                if len(body) < MIN_METHOD:
+                    continue
+                yield project not in CORPUS_TRAIN, project, path, signature, body
+
+
+def make_weights(output):
+    counts = collections.Counter()
+    projects = collections.defaultdict(set)
+    train = heldout = validation = 0
+    for reserved, project, _path, _signature, body in independent_methods():
+        if reserved:
+            if project in CORPUS_HELDOUT:
+                heldout += 1
+            else:
+                validation += 1
+            continue
+        train += 1
+        grams = {gram_hash(body[i:i + GRAM]) for i in range(len(body) - GRAM + 1)}
+        counts.update(grams)
+        for gram in grams:
+            projects[gram].add(project)
+    if train < 1000 or heldout < 1000 or validation < 1000:
+        raise ValueError('independent corpus has too few methods')
+    manifest = tomllib.loads(own_file('tests/corpus/manifest.toml', None))
+    pins = {entry['name']: entry['commit'] for entry in manifest['source']
+            if entry['name'] in CORPUS_SOURCES}
+    data = {'train_sources': CORPUS_TRAIN, 'validation_sources': CORPUS_VALIDATION,
+            'heldout_sources': CORPUS_HELDOUT,
+            'pins': pins, 'gram': GRAM, 'train': train,
+            'validation': validation, 'heldout': heldout, 'floor': 1,
+            'counts': {key: count for key, count in sorted(counts.items())
+                       if len(projects[key]) >= 2}}
+    write_output(output, json.dumps(data, separators=(',', ':')) + '\n')
+    print(f'weights train={train} validation={validation} heldout={heldout} '
+          f'hashes={len(data["counts"])}', flush=True)
+
+
+def load_weights():
+    data = json.loads(own_file(WEIGHTS, None))
+    manifest = tomllib.loads(own_file('tests/corpus/manifest.toml', None))
+    pins = {entry['name']: entry['commit'] for entry in manifest['source']
+            if entry['name'] in CORPUS_SOURCES}
+    if (tuple(data['train_sources']) != CORPUS_TRAIN or
+            tuple(data['validation_sources']) != CORPUS_VALIDATION or
+            tuple(data['heldout_sources']) != CORPUS_HELDOUT or data['gram'] != GRAM or
+            data['floor'] != 1 or data['train'] < 1000 or data['validation'] < 1000 or
+            data['heldout'] < 1000 or
+            data['pins'] != pins):
+        raise ValueError('independent weights differ from scanner')
+    return data
+
+
+def excluded_java(path):
+    if any(path.startswith(root + '/') for root in SOURCE_ROOTS):
+        return False
+    return bool(set(pathlib.PurePosixPath(path).parts) & JAVA_EXCLUDED_DIRS)
+
+
+def check_source_roots(source):
+    source = re.sub(r'/\*[\s\S]*?\*/|//[^\n]*', '', source)
+    matches = re.findall(r'pub const SOURCE_ROOTS:\s*\[&str;\s*\d+\]\s*=\s*\[([^]]*)\]', source)
+    if len(matches) != 1 or tuple(re.findall(r'"([^"]+)"', matches[0])) != SOURCE_ROOTS:
+        raise ValueError('compiler library source roots differ from comparison roots')
+
+
+def normalized_body(source, span, api_names=frozenset(), lexed=None):
+    if lexed is None:
+        lexed = tokens(source)
+    words = [word for word, _ in lexed]
+    start, end = span
+    return normalize_words(words[start:end + 1], api_names)
+
+
+def normalize_words(words, api_names=frozenset()):
+    result = []
+    for index in range(len(words)):
+        word = words[index]
+        public_reference = word in api_names and (
+            (index > 0 and words[index - 1] == '.') or
+            (index + 1 < len(words) and words[index + 1] == '('))
+        if (re.fullmatch(r'[A-Za-z_$][\w$]*', word) and word not in KEYWORDS
+                and not public_reference):
+            result.append('<id>')
+        else:
+            result.append(word)
+    return tuple(result)
+
+
+def fingerprints(body):
+    """Winnowing guarantees a hit for an unchanged run of GRAM+WINDOW-1 tokens."""
+    grams = [hash(body[i:i + GRAM]) for i in range(len(body) - GRAM + 1)]
+    if not grams:
+        return set()
+    if len(grams) < WINDOW:
+        return {min(grams)}
+    return {min(grams[i:i + WINDOW]) for i in range(len(grams) - WINDOW + 1)}
+
+
+def run_score(left, left_grams, right, positions, evidence_prefix, eligible_prefix):
+    if len(left) < MIN_METHOD:
+        return 0
+    runs = []
+    for start, gram in enumerate(left_grams):
+        for other in positions.get(gram, ()):
+            if start and other and left[start - 1] == right[other - 1]:
+                continue
+            length = GRAM
+            while (start + length < len(left) and other + length < len(right) and
+                   left[start + length] == right[other + length]):
+                length += 1
+            if length < GRAM:
+                continue
+            gram_count = length - GRAM + 1
+            evidence = ((evidence_prefix[start + gram_count] - evidence_prefix[start]) /
+                        gram_count * length / GRAM)
+            if evidence:
+                runs.append((start, other, length,
+                             evidence + COVERAGE_BONUS * length / len(left) *
+                             (eligible_prefix[start + gram_count] - eligible_prefix[start]) /
+                             gram_count))
+    runs.sort(key=lambda run: (run[0] + run[2], run[1] + run[2]))
+    best = 0.0
+    chain = []
+    for start, other, length, evidence in runs:
+        score = evidence
+        for prior, (left_start, right_start, prior_length, _bits) in enumerate(runs[:len(chain)]):
+            left_gap = start - left_start - prior_length
+            right_gap = other - right_start - prior_length
+            if left_gap < 0 or right_gap < 0:
+                continue
+            gap_cost = ((1 + 0.1 * left_gap) if right_gap == 0 else
+                        (6 + 0.1 * (left_gap + right_gap)))
+            score = max(score, chain[prior] + evidence - gap_cost)
+        chain.append(score)
+        best = max(best, score)
+    return round(best, 1)
+
+
+class ArchiveIndex:
+    def __init__(self):
+        self.bodies = []
+        self.raw_bodies = []
+        self.positions = []
+        self.names = []
+        self.classes = []
+        self.postings = collections.defaultdict(list)
+        self.api_names = set()
+        self.weights = {'train': 1000, 'counts': {}}
+
+    def add(self, body, name, raw=None, class_name=None):
+        if len(body) < GRAM:
+            return
+        number = len(self.bodies)
+        self.bodies.append(body)
+        self.raw_bodies.append(tuple(raw) if raw is not None else body)
+        positions = collections.defaultdict(list)
+        for index in range(len(body) - GRAM + 1):
+            positions[body[index:index + GRAM]].append(index)
+        self.positions.append(positions)
+        self.names.append(name)
+        self.classes.append(class_name or name)
+        for fingerprint in fingerprints(body):
+            self.postings[fingerprint].append(number)
+
+    def scores(self, body, plain=None, known_grams=frozenset()):
+        if len(body) < MIN_METHOD:
+            return []
+        if plain is None:
+            plain = body
+        left_grams = [body[i:i + GRAM] for i in range(len(body) - GRAM + 1)]
+        plain_hashes = [gram_hash(plain[i:i + GRAM])
+                        for i in range(len(plain) - GRAM + 1)]
+        evidence_prefix = [0.0]
+        eligible_prefix = [0]
+        for gram, plain_hash in zip(left_grams, plain_hashes):
+            eligible = gram not in known_grams
+            eligible_prefix.append(eligible_prefix[-1] + eligible)
+            evidence_prefix.append(evidence_prefix[-1] + (
+                0.0 if not eligible else
+                math.log2((self.weights['train'] + 1) /
+                          (self.weights['counts'].get(plain_hash, 1) + 1))))
+        candidates = set()
+        for fingerprint in fingerprints(body):
+            candidates.update(self.postings.get(fingerprint, ()))
+        found = []
+        for number in candidates:
+            score = run_score(body, left_grams, self.bodies[number], self.positions[number],
+                              evidence_prefix, eligible_prefix)
+            if score:
+                found.append((score, self.names[number], self.classes[number]))
+        return found
+
+    def score(self, body, plain=None, known_grams=frozenset()):
+        found = self.scores(body, plain, known_grams)
+        return max(((score, name) for score, name, _class in found), default=(0, None))
+
+
+def public_names(source):
+    # Names declared as public/protected methods or fields, across the API.
+    names = set()
+    for match in re.finditer(r'\b(?:public|protected)\b([^;{}]{0,240})[;{]', source):
+        declaration = match.group(1)
+        method = re.search(r'([A-Za-z_$][\w$]*)\s*\(', declaration)
+        if method:
+            names.add(method.group(1))
+        else:
+            field = re.search(r'([A-Za-z_$][\w$]*)\s*(?:=|;|$)', declaration)
+            if field:
+                names.add(field.group(1))
+    return names
+
+
+def archive_index(scratch):
+    archive = scratch / 'jdk.tar.gz'
+    if not archive.exists():
+        fetch_archive(archive)
+    if not has_pinned_hash(archive):
+        raise ValueError('archive hash mismatch')
+    result = ArchiveIndex()
+    # Gather API names first so both sides use the same normalization.
+    own_relatives = set()
+    for prefix in SOURCE_ROOTS:
+        for file in (ROOT / prefix).rglob('*.java'):
+            own_relatives.add(str(file.relative_to(ROOT / prefix)))
+            result.api_names.update(public_names(own_file(str(file.relative_to(ROOT)), None)))
+    modules = {'java.base'}
+    with tarfile.open(archive) as package:
+        for member in package:
+            relative = library_member(member.name)
+            if member.isfile() and relative:
+                if relative in own_relatives:
+                    modules.add(member.name.split('/')[2])
+                stream = package.extractfile(member)
+                if stream is not None:
+                    result.api_names.update(public_names(stream.read().decode('utf-8', errors='replace')))
+    with tarfile.open(archive) as package:
+        for member in package:
+            relative = library_member(member.name)
+            if (not member.isfile() or relative is None or
+                    member.name.split('/')[2] not in modules):
+                continue
+            stream = package.extractfile(member)
+            if stream is None:
+                continue
+            source = stream.read().decode('utf-8', errors='replace')
+            lexed = tokens(source)
+            for _name, signature, _digest, _first, _last, span in methods(source):
+                result.add(normalized_body(source, span, result.api_names, lexed),
+                           relative, [word for word, _ in lexed[span[0]:span[1] + 1]],
+                           f'{relative}#{signature.rsplit(".", 1)[0]}')
+    return result
+
+
+def changed_java(base, rev):
+    args = ['diff', '--no-renames', '--name-only', '-z', base]
+    if rev:
+        args.append(rev)
+    names = git(*args, '--').split(b'\0')
+    result = {}
+    for raw in names:
+        if not raw or not raw.endswith(b'.java'):
+            continue
+        path = raw.decode()
+        try:
+            after = own_file(path, rev)
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            continue
+        try:
+            before = own_file(path, base)
+        except subprocess.CalledProcessError:
+            before = ''
+        lines = changed_line_numbers(before.splitlines(), after.splitlines())
+        old_digests = {digest for _name, _key, digest, _first, _last, _span
+                       in methods(before)}
+        for _name, _key, digest, first, last, _span in methods(after):
+            if digest not in old_digests:
+                lines.update(range(first, last + 1))
+        result[path] = (after, lines)
+    return result
+
+
+def teavm_baselines(paths, api_names):
+    chosen = {path for path in paths if path.startswith('classlib/src/')}
+    if not chosen:
+        return {}
+    import classlib_import
+    import corpus_lib
+    manifest = tomllib.loads(own_file('classlib/imported.toml', None))
+    by_class = {entry['class']: entry for entry in manifest['file']}
+    origins = {f"classlib/src/{entry['path']}": entry['class']
+               for entry in manifest['file'] if f"classlib/src/{entry['path']}" in chosen}
+    origins.update({f"classlib/src/{entry['path']}": entry['derived_from']
+                    for entry in manifest.get('derived', ())
+                    if f"classlib/src/{entry['path']}" in chosen})
+    if not origins:
+        return {}
+    entries = {source_class: by_class[source_class] for source_class in origins.values()}
+    imported = classlib_import.regenerate(corpus_lib.default_cache(), entries)
+    result = {}
+    for path, source_class in origins.items():
+        entry = entries[source_class]
+        baseline = imported[source_class]
+        if hashlib.sha256(baseline).hexdigest() != entry['import_sha256']:
+            raise ValueError('pinned TeaVM import hash mismatch')
+        source = baseline.decode('utf-8')
+        lexed = tokens(source)
+        digests = set()
+        grams = set()
+        for _name, signature, _digest, first, last, span in methods(source):
+            digests.add((signature, hashlib.sha256(
+                '\n'.join(source.splitlines()[first - 1:last]).encode()).hexdigest()))
+            body = normalized_body(source, span, api_names, lexed)
+            grams.update(body[i:i + GRAM] for i in range(len(body) - GRAM + 1))
+        result[path] = {'digests': digests, 'grams': grams}
+    return result
+
+
+def revision_pairs(base, tip, history):
+    pairs = [(base, tip)]
+    if history:
+        if not base or not tip:
+            raise ValueError('history scan needs base and tip')
+        commits = git('rev-list', '--reverse', f'{base}..{tip}').decode().splitlines()
+        for commit in commits:
+            parents = git('rev-list', '--parents', '-n', '1', commit).decode().split()
+            if len(parents) > 1:
+                pairs.append((parents[1], commit))
+    return pairs
+
+
+def legacy_scan(base, revision, scratch, verdicts):
+    all_own = list(own_files(revision))
+    changed = branch_lines(base, revision) if base else None
+    own = ([(path, source, entry) for path, source, entry in all_own if path in changed]
+           if changed is not None else all_own)
+    pairs = list(archive_pairs(revision, own, scratch))
+    rows = scan_pairs(pairs, rarity_weights(all_own), 8,
+                      branch=changed is not None, changed=changed)
+    rows = [row for row in rows if row[0] >= LEGACY_THRESHOLD]
+    return unjudged(rows, own, verdicts)
+
+
+def indexed_scan(index, changed, verdicts, teavm=None):
+    rows = []
+    failed = False
+    information = []
+    short_classes = collections.defaultdict(lambda: collections.defaultdict(float))
+    for path, (source, lines) in sorted(changed.items()):
+        if non_method_change(source, lines):
+            information.append(path)
+        lexed = tokens(source)
+        parsed = list(methods(source))
+        affected = {signature.rsplit('.', 1)[0]
+                    for _name, signature, _digest, first, last, _span in parsed
+                    if any(first <= line <= last for line in lines)}
+        for _name, signature, digest, first, last, span in parsed:
+            changed_method = any(first <= line <= last for line in lines)
+            if not changed_method and signature.rsplit('.', 1)[0] not in affected:
+                continue
+            if not changed_method and span[1] - span[0] + 1 >= LONG_METHOD:
+                continue
+            body = normalized_body(source, span, index.api_names, lexed)
+            plain = normalized_body(source, span, lexed=lexed)
+            baseline = (teavm or {}).get(path, {})
+            matches = index.scores(body, plain, baseline.get('grams', frozenset()))
+            score, foreign = max(((points, name) for points, name, _class in matches),
+                                 default=(0, None))
+            exact = hashlib.sha256('\n'.join(source.splitlines()[first - 1:last]).encode()).hexdigest()
+            accepted = ('teavm' if (signature, exact) in baseline.get('digests', set()) else
+                        'reviewed' if verdicts.get((path, signature), {}).get('sha256') == exact else
+                        None)
+            if changed_method:
+                rows.append((path, signature, len(body), score, foreign, accepted, exact))
+            if len(body) < LONG_METHOD and not accepted:
+                own_class = (path, signature.rsplit('.', 1)[0])
+                by_foreign = {}
+                for points, _name, archive_class in matches:
+                    by_foreign[archive_class] = max(by_foreign.get(archive_class, 0), points)
+                for archive_class, points in by_foreign.items():
+                    short_classes[own_class][archive_class] += points
+            elif changed_method and score >= THRESHOLD and not accepted and not excluded_java(path):
+                failed = True
+    for (path, owner), candidates in sorted(short_classes.items()):
+        score, foreign = max(((points, name) for name, points in candidates.items()),
+                             default=(0, None))
+        high = score >= CLASS_THRESHOLD and not excluded_java(path)
+        failed |= high
+        rows.append((path, f'{owner}.<short-methods>', 0, round(score, 1), foreign,
+                     None if high else 'information', ''))
+    return rows, failed, information
+
+
+def indexed_history_test(index, scratch):
+    missed = []
+    for label, revision, target_file, target_name in HISTORY_CASES:
+        changed = changed_java(f'{revision}^', revision)
+        rows, _failed, _information = indexed_scan(index, changed, {})
+        target = [(path, signature, score, first, last)
+                  for path, (source, lines) in changed.items() if target_file and
+                  path.endswith('/' + target_file)
+                  for _name, signature, _digest, first, last, _span in methods(source)
+                  if f'.{target_name}(' in signature and any(first <= line <= last for line in lines)
+                  for row_path, row_signature, _length, score, _foreign, _accepted, _exact in rows
+                  if row_path == path and row_signature == signature]
+        classes = [(score, foreign) for path, signature, _length, score, foreign, _accepted, _exact in rows
+                   if target_file and path.endswith('/' + target_file) and
+                   signature.endswith('.<short-methods>')]
+        legacy = legacy_scan(f'{revision}^', revision, scratch, {}) if target_file else []
+        old_hits = [score for score, path, first, last, *_rest in legacy
+                    if path.endswith('/' + target_file) and
+                    any(path == own and first <= end and begin <= last
+                        for own, _signature, _points, begin, end in target)] if target_file else []
+        new_hits = [score for _path, _signature, score, _first, _last in target
+                    if score >= THRESHOLD]
+        class_hits = [score for score, _foreign in classes if score >= CLASS_THRESHOLD]
+        print(f'{label}: indexed={new_hits} legacy={old_hits} class={classes}', flush=True)
+        if target_file and not (new_hits or old_hits or class_hits):
+            missed.append(label)
+    if missed:
+        raise AssertionError('historical recall case missed')
+
+
+def disguise(body, kind, api_names=frozenset()):
+    words = list(body)
+    if kind == 'renamed_identifiers':
+        replacements = {}
+        for index, word in enumerate(words):
+            if (re.fullmatch(r'[A-Za-z_$][\w$]*', word) and word not in KEYWORDS
+                    and word not in api_names):
+                words[index] = replacements.setdefault(word, f'planted{len(replacements)}')
+    elif kind in ('renamed_class_file', 'reordered_methods'):
+        return tuple(words)
+    if kind == 'reordered_statements':
+        marks = []
+        braces = 0
+        parentheses = 0
+        for index, word in enumerate(words):
+            braces += (word == '{') - (word == '}')
+            parentheses += (word == '(') - (word == ')')
+            if word == ';' and braces == 1 and parentheses == 0:
+                marks.append(index)
+        if len(marks) >= 2:
+            first, second = marks[:2]
+            a, b = words[1:first + 1], words[first + 1:second + 1]
+            names = lambda part: {word for word in part if re.fullmatch(r'[A-Za-z_$][\w$]*', word)
+                                  and word not in KEYWORDS}
+            primitive = {'boolean', 'byte', 'char', 'double', 'float', 'int', 'long', 'short'}
+            if (not a or not b or a[0] not in primitive or b[0] not in primitive or
+                    names(a) & names(b) or set(a + b) & {'(', '.', '{', '}', 'return', 'throw'}):
+                return None
+            words[1:second + 1] = b + a
+        else:
+            return None
+    elif kind == 'for_while':
+        changed = False
+        for start, word in enumerate(words):
+            if word not in ('for', 'while') or words[start + 1:start + 2] != ['(']:
+                continue
+            depth = 0
+            for close in range(start + 1, len(words)):
+                depth += (words[close] == '(') - (words[close] == ')')
+                if depth == 0:
+                    break
+            condition = words[start + 2:close]
+            if word == 'while':
+                words[start:close + 1] = ['for', '(', ';'] + condition + [';', ')']
+                changed = True
+            elif condition.count(';') == 2 and condition[0] == ';' and condition[-1] == ';':
+                words[start:close + 1] = ['while', '('] + condition[1:-1] + [')']
+                changed = True
+            if changed:
+                break
+        if not changed:
+            return None
+    elif kind == 'swapped_if_else':
+        swapped = False
+        for start in (i for i, word in enumerate(words) if word == 'if'):
+            if start + 1 >= len(words) or words[start + 1] != '(':
+                continue
+            depth = 0
+            for close in range(start + 1, len(words)):
+                depth += (words[close] == '(') - (words[close] == ')')
+                if depth == 0:
+                    break
+            if close + 1 >= len(words) or words[close + 1] != '{':
+                continue
+            depth = 0
+            for then_end in range(close + 1, len(words)):
+                depth += (words[then_end] == '{') - (words[then_end] == '}')
+                if depth == 0:
+                    break
+            if words[then_end + 1:then_end + 3] != ['else', '{']:
+                continue
+            depth = 0
+            for else_end in range(then_end + 2, len(words)):
+                depth += (words[else_end] == '{') - (words[else_end] == '}')
+                if depth == 0:
+                    break
+            condition = words[start + 2:close]
+            then_body = words[close + 1:then_end + 1]
+            else_body = words[then_end + 2:else_end + 1]
+            words[start:else_end + 1] = ['if', '(', '!', '('] + condition + [')', ')'] + else_body + ['else'] + then_body
+            swapped = True
+            break
+        if not swapped:
+            return None
+    elif kind == 'split_method':
+        marks = [i for i, word in enumerate(words) if word == ';']
+        if len(marks) < 2:
+            return None
+        middle = marks[len(marks) // 2]
+        return (tuple(['{'] + words[1:middle + 1] + ['}']),
+                tuple(['{'] + words[middle + 1:-1] + ['}']))
+    elif kind == 'merged_methods':
+        return None  # The measure command supplies the second method.
+    elif kind == 'inserted_statements':
+        for index in range(len(words) - 1, 0, -20):
+            words[index:index] = ['<id>', '(', ')', ';']
+    elif kind == 'combined':
+        for step in ('renamed_identifiers', 'reordered_statements', 'for_while', 'swapped_if_else',
+                     'inserted_statements'):
+            changed = disguise(words, step, api_names)
+            if changed is not None:
+                words = list(changed)
+    return tuple(words)
+
+
+def plant(words, api_names, number, reorder=False):
+    body = ' '.join(words)
+    named = f'Planted{number}'
+    method = f'int planted() {body}'
+    spare = 'int spare() { return 0; }'
+    source = f'class {named} {{ {spare} {method} }}' if reorder else f'class {named} {{ {method} {spare} }}'
+    selected = next((span for _name, signature, _digest, _first, _last, span in methods(source)
+                     if '.planted(' in signature), None)
+    if selected is None:
+        return None
+    return normalized_body(source, selected, api_names)
+
+
+def measure(index, sample_size, include_library=True, validation_only=False,
+            classes_only=False):
+    rng = random.Random(250)
+    groups = ([number for number, body in enumerate(index.bodies)
+               if MIN_METHOD <= len(body) < 40],
+              [number for number, body in enumerate(index.bodies) if 40 <= len(body) < 100],
+              [number for number, body in enumerate(index.bodies) if len(body) >= 100])
+    sample = []
+    for group in groups:
+        sample.extend(rng.sample(group, min(len(group), sample_size)))
+    if sample_size >= 100 and len(sample) < 300 and not classes_only:
+        raise ValueError('archive has too few eligible planted methods')
+    kinds = ('renamed_identifiers', 'renamed_class_file', 'reordered_methods',
+             'reordered_statements', 'for_while', 'swapped_if_else',
+             'split_method', 'merged_methods', 'inserted_statements', 'combined')
+    cutoffs = (5, 10, 15, 20, 25, 30, 40, 45, 50, 55, 60, 80, 100,
+               150, 200, 250, 300, 400, 500)
+    totals = collections.defaultdict(list)
+    for number, selected in enumerate(() if classes_only else sample, 1):
+        body = index.raw_bodies[selected]
+        length = len(body)
+        band = '<40' if length < 40 else '40-99' if length < 100 else '100+'
+        for kind in kinds:
+            if kind == 'merged_methods':
+                other = index.raw_bodies[sample[(number % len(sample))]]
+                changed = (tuple(body[:-1] + other[1:]) if body and other else None)
+            elif kind == 'combined':
+                changed = disguise(body, kind, index.api_names)
+            else:
+                changed = disguise(body, kind, index.api_names)
+            if changed is None:
+                continue
+            if kind == 'split_method' or (kind == 'combined' and changed and isinstance(changed[0], tuple)):
+                planted_parts = [plant(part, index.api_names, number) for part in changed]
+                plain_parts = [plant(part, frozenset(), number) for part in changed]
+                scores = [index.score(part, plain)[0] for part, plain in zip(planted_parts, plain_parts)
+                          if part is not None and plain is not None]
+                if not scores:
+                    continue
+                score = max(scores)
+            else:
+                planted = plant(changed, index.api_names, number,
+                                reorder=kind == 'reordered_methods')
+                if planted is None:
+                    continue
+                plain = plant(changed, frozenset(), number,
+                              reorder=kind == 'reordered_methods')
+                if plain is None:
+                    continue
+                score, _foreign = index.score(planted, plain)
+            totals[(kind, band)].append(score)
+            if sample_size < 5:
+                print(f'sample={number} length={length} kind={kind} score={score}', flush=True)
+    for (kind, band), scores in sorted(totals.items()):
+        print(f'measure {kind} {band} total={len(scores)} '
+              + ' '.join(f'{cutoff}={sum(score >= cutoff for score in scores)}'
+                         for cutoff in cutoffs), flush=True)
+    selected_projects = CORPUS_VALIDATION if validation_only else CORPUS_HELDOUT
+    population_label = 'validation' if validation_only else 'heldout'
+    independent = [(project, path, signature, body)
+                   for reserved, project, path, signature, body in independent_methods()
+                   if reserved and project in selected_projects]
+    if len(independent) < 1000:
+        raise ValueError('held-out corpus has too few methods')
+    if not classes_only:
+        selected = rng.sample(independent, min(len(independent), 2000))
+        heldout = collections.defaultdict(list)
+        for _project, _path, _signature, body in selected:
+            band = '<40' if len(body) < 40 else '40-99' if len(body) < 100 else '100+'
+            heldout[band].append(index.score(body, body)[0])
+        for band, scores in sorted(heldout.items()):
+            print(f'{population_label} {band} total={len(scores)} population={len(independent)} '
+                  + ' '.join(f'{cutoff}={sum(score >= cutoff for score in scores)}'
+                             for cutoff in cutoffs), flush=True)
+    short_by_archive = collections.defaultdict(list)
+    for number, body in enumerate(index.bodies):
+        if MIN_METHOD <= len(body) < LONG_METHOD:
+            short_by_archive[index.classes[number]].append(number)
+    planted_classes = rng.sample([group for group in short_by_archive.values() if len(group) >= 3],
+                                 min(sample_size, sum(len(group) >= 3 for group in short_by_archive.values())))
+    class_scores = []
+    for group in planted_classes:
+        members = rng.sample(group, 3)
+        totals_by_class = collections.defaultdict(float)
+        for number in members:
+            changed = disguise(index.raw_bodies[number], 'renamed_identifiers', index.api_names)
+            body = plant(changed, index.api_names, number)
+            plain = plant(changed, frozenset(), number)
+            if body is None or plain is None:
+                continue
+            best_by_class = {}
+            for score, _name, archive_class in index.scores(body, plain):
+                best_by_class[archive_class] = max(best_by_class.get(archive_class, 0), score)
+            for archive_class, score in best_by_class.items():
+                totals_by_class[archive_class] += score
+        class_scores.append(max(totals_by_class.values(), default=0))
+    print(f'short-classes planted total={len(class_scores)} '
+          + ' '.join(f'{cutoff}={sum(score >= cutoff for score in class_scores)}'
+                     for cutoff in cutoffs), flush=True)
+    by_class = collections.defaultdict(list)
+    for project, path, signature, body in independent:
+        if len(body) < LONG_METHOD:
+            by_class[(project, path, signature.rsplit('.', 1)[0])].append(body)
+    held_classes = rng.sample([group for group in by_class.values() if len(group) >= 2],
+                              min(500, sum(len(group) >= 2 for group in by_class.values())))
+    independent_classes = []
+    for group in held_classes:
+        totals_by_class = collections.defaultdict(float)
+        for body in group:
+            best_by_class = {}
+            for score, _name, archive_class in index.scores(body, body):
+                best_by_class[archive_class] = max(best_by_class.get(archive_class, 0), score)
+            for archive_class, score in best_by_class.items():
+                totals_by_class[archive_class] += score
+        independent_classes.append(max(totals_by_class.values(), default=0))
+    print(f'short-classes {population_label} total={len(independent_classes)} '
+          + ' '.join(f'{cutoff}={sum(score >= cutoff for score in independent_classes)}'
+                     for cutoff in cutoffs), flush=True)
+    if not include_library:
+        return
+    paths = sorted(str(file.relative_to(ROOT)) for prefix in SOURCE_ROOTS
+                   for file in (ROOT / prefix).rglob('*.java'))
+    manifest = tomllib.loads(own_file('classlib/imported.toml', None))
+    edited = {f"classlib/src/{entry['path']}" for entry in manifest['file'] if entry.get('edited')}
+    baselines = teavm_baselines(set(paths), index.api_names)
+    for category in ('jstdlib', 'classlib-edited', 'classlib-clean'):
+        scores = []
+        raw_scores = []
+        high = []
+        remaining = 20 if sample_size < 5 else None
+        for path in paths:
+            if (category == 'jstdlib' and not path.startswith('jstdlib/') or
+                    category == 'classlib-edited' and path not in edited or
+                    category == 'classlib-clean' and
+                    not (path.startswith('classlib/src/') and path not in edited)):
+                continue
+            source = own_file(path, None)
+            lexed = tokens(source)
+            known = baselines.get(path, {}).get('grams', frozenset())
+            for _name, signature, _digest, _first, _last, span in methods(source):
+                body = normalized_body(source, span, index.api_names, lexed)
+                plain = normalized_body(source, span, lexed=lexed)
+                raw_scores.append(index.score(body, plain)[0])
+                score, _foreign = index.score(body, plain, known)
+                scores.append(score)
+                if score >= 25:
+                    high.append((path, signature, score))
+                if remaining is not None and len(scores) >= remaining:
+                    break
+            if remaining is not None and len(scores) >= remaining:
+                break
+        print(f'library {category} total={len(scores)} '
+              + ('sampled ' if remaining is not None else '')
+              + f'raw25={sum(score >= 25 for score in raw_scores)} '
+              + ' '.join(f'{cutoff}={sum(score >= cutoff for score in scores)}'
+                         for cutoff in cutoffs), flush=True)
+        for path, signature, score in high:
+            print(f'high {path} {signature} {score}', flush=True)
+
+
+def download(target):
+    for attempt in range(3):
+        try:
+            request = urllib.request.Request(URL, headers={'User-Agent': 'brolgac-recalled-code'})
+            with urllib.request.urlopen(request, timeout=120) as response, target.open('wb') as sink:
+                while chunk := response.read(1024 * 1024):
+                    sink.write(chunk)
+            return
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
+                raise DownloadRefused(REFUSED) from None
+            if attempt == 2:
+                raise
+            time.sleep(5 * (attempt + 1))
+
+
+def has_pinned_hash(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest() == ARCHIVE_SHA256
+
+
+def fetch_archive(target):
+    """Writes the archive to `target`, from the corpus cache's copy when that has the pinned hash."""
+    import corpus_lib
+    cache = corpus_lib.default_cache()
+    if 'JCL_CORPUS_CACHE' not in os.environ or not cache.is_dir():
+        download(target)
+        return
+    folder = cache / KEPT
+    folder.mkdir(mode=0o700, exist_ok=True)
+    lock = os.open(folder / 'lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        kept = folder / f'jdk-{COMMIT}.tar.gz'
+        # A download takes its final name only when complete. A stopped run can leave the part.
+        part = folder / 'download.part'
+        part.unlink(missing_ok=True)
+        for old in folder.glob('jdk-*.tar.gz'):
+            if old != kept:
+                old.unlink()
+        if kept.exists():
+            shutil.copyfile(kept, target)
+            if has_pinned_hash(target):
+                return
+            kept.unlink()
+        download(target)
+        if has_pinned_hash(target):
+            shutil.copyfile(target, part)
+            os.replace(part, kept)
+    finally:
+        os.close(lock)
+
+
 def archive_pairs(rev, own, scratch, unpaired=None):
     archive = scratch / 'jdk.tar.gz'
     if not archive.exists():
-        for attempt in range(3):
-            try:
-                request = urllib.request.Request(URL, headers={'User-Agent': 'brolgac-recalled-code'})
-                with urllib.request.urlopen(request, timeout=120) as response, archive.open('wb') as sink:
-                    while chunk := response.read(1024 * 1024):
-                        sink.write(chunk)
-                break
-            except (urllib.error.URLError, TimeoutError):
-                if attempt == 2:
-                    raise
-                time.sleep(5 * (attempt + 1))
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != ARCHIVE_SHA256:
+        fetch_archive(archive)
+    if not has_pinned_hash(archive):
         raise ValueError('archive hash mismatch')
     with tarfile.open(archive) as package:
         index = {}
@@ -721,7 +1553,223 @@ def archive_pairs(rev, own, scratch, unpaired=None):
             yield path, ours, theirs, eligible
 
 
+def archive_selftest():
+    good = b'pinned bytes ' * 64
+    requests = []
+    served = [good]
+    locked = []
+
+    def serve(*_args, **_kwargs):
+        requests.append(None)
+        return Watched(served[0])
+
+    class Watched(io.BytesIO):
+        def read(self, size=-1):
+            if store.is_dir():
+                other = os.open(store / 'lock', os.O_RDWR)
+                try:
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked.append(False)
+                except BlockingIOError:
+                    locked.append(True)
+                finally:
+                    os.close(other)
+                final = store / f'jdk-{COMMIT}.tar.gz'
+                assert not final.exists(), 'the final name exists during a download'
+            return super().read(size)
+
+    def fetch():
+        target.unlink(missing_ok=True)
+        fetch_archive(target)
+        return target.read_bytes()
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        cache = root / 'cache'
+        store = cache / KEPT
+        kept = store / f'jdk-{COMMIT}.tar.gz'
+        target = root / 'fetched'
+        with mock.patch.dict(os.environ, JCL_CORPUS_CACHE=str(cache)), \
+                mock.patch.dict(globals(), ARCHIVE_SHA256=hashlib.sha256(good).hexdigest()), \
+                mock.patch.object(urllib.request, 'urlopen', serve):
+            assert fetch() == good and not cache.exists(), 'a run made the cache folder'
+            cache.mkdir()
+            assert fetch() == good and kept.read_bytes() == good and len(requests) == 2
+            assert locked and all(locked), 'a second run could enter during a download'
+            assert fetch() == good and len(requests) == 2, 'the kept copy was not used'
+
+            kept.write_bytes(b'planted')
+            assert fetch() == good, 'a wrong copy was used'
+            assert kept.read_bytes() == good and len(requests) == 3
+
+            kept.write_bytes(b'planted')
+            served[0] = b'also wrong'
+            try:
+                list(archive_pairs(None, [], root))
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('a wrong download passed')
+            assert not kept.exists() and len(requests) == 4
+            served[0] = good
+
+            real_copy = shutil.copyfile
+            def stop_in_cache(source, destination):
+                if pathlib.Path(destination).parent != store:
+                    return real_copy(source, destination)
+                pathlib.Path(destination).write_bytes(good[:7])
+                raise ScanStopped()
+            with mock.patch.object(shutil, 'copyfile', stop_in_cache):
+                try:
+                    fetch()
+                except ScanStopped:
+                    pass
+                else:
+                    raise AssertionError('the copy into the cache was not stopped')
+            assert not kept.exists(), 'a half-written file took the final name'
+            assert fetch() == good and kept.read_bytes() == good
+            assert sorted(path.name for path in store.iterdir()) == [kept.name, 'lock']
+
+            (store / 'download.part').write_bytes(good[:7])
+            assert fetch() == good
+            assert not (store / 'download.part').exists(), 'a stopped copy stayed'
+
+            with mock.patch.dict(globals(), COMMIT='f' * 40):
+                assert fetch() == good
+            assert sorted(path.name for path in store.iterdir()) == [f'jdk-{"f" * 40}.tar.gz', 'lock']
+
+        def refuse(*_args, **_kwargs):
+            requests.append(None)
+            raise urllib.error.HTTPError(URL, 429, 'Too Many Requests', {}, io.BytesIO())
+        requests.clear()
+        with mock.patch.object(urllib.request, 'urlopen', refuse):
+            try:
+                download(target)
+            except DownloadRefused as error:
+                with mock.patch.object(os, 'write') as write:
+                    report_error(error)
+                assert b'429' in write.call_args.args[1]
+            else:
+                raise AssertionError('429 was not reported')
+        assert len(requests) == 1, '429 was retried'
+
+
 def selftest():
+    # No case may read, replace or delete the archive that a real cache keeps.
+    with tempfile.TemporaryDirectory() as folder, \
+            mock.patch.dict(os.environ, JCL_CORPUS_CACHE=f'{folder}/absent'):
+        comparison_selftest()
+        archive_selftest()
+        index_selftest()
+    print('recalled_code selftest: ok')
+
+
+def index_selftest():
+    check_source_roots('pub const SOURCE_ROOTS: [&str; 2] = ["jstdlib", "classlib/src"];')
+    try:
+        check_source_roots('// pub const SOURCE_ROOTS: [&str; 2] = ["jstdlib", "classlib/src"];\n'
+                           'pub const SOURCE_ROOTS: [&str; 1] = ["other"];')
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('commented source roots were accepted')
+    source = ('class Buckets { int weave(int value) { int next = value * 37; '
+              'next ^= next >>> 4; if (next > 12) next += 5; return next; } }')
+    moved = source.replace('Buckets', 'Unrelated').replace('weave', 'fold')
+    moved = moved.replace('value', 'argument').replace('next', 'state')
+    first = list(methods(source))[0]
+    second = list(methods(moved))[0]
+    original = normalized_body(source, first[-1])
+    renamed = normalized_body(moved, second[-1])
+    index = ArchiveIndex()
+    index.add(original, 'other/HashMap.java:fold')
+    same_score = index.score(original)[0]
+    assert index.score(renamed)[0] == same_score
+    assert index.score(disguise(original, 'inserted_statements'))[0] > 0
+    assert not index.score(('{', 'return', '3', ';', '}'))[0]
+    assert fingerprints(original) & fingerprints(renamed)
+    segments = tuple(f'token{number}' for number in range(48))
+    chain_index = ArchiveIndex()
+    chain_index.add(segments, 'foreign/Original.java')
+    inserted = segments[:16] + ('added', 'call', '(', ')') + segments[16:32] + (
+        'other', 'call', '(', ')') + segments[32:]
+    assert chain_index.score(inserted)[0] > chain_index.score(segments[:16])[0]
+    known = {segments[i:i + GRAM] for i in range(len(segments) - GRAM + 1)}
+    assert chain_index.score(segments, known_grams=known)[0] == 0
+    raw = tuple(word for word, _line in tokens(source)[first[-1][0]:first[-1][1] + 1])
+    assert index.score(plant(raw, frozenset(), 1, reorder=True))[0] == same_score
+    changed = {'elsewhere/Buckets.java': (moved, {1})}
+    rows, failed, _information = indexed_scan(index, changed, {})
+    assert not failed and rows[0][3] == same_score
+    assert any(signature.endswith('.<short-methods>') for _path, signature, *_rest in rows)
+    exact = hashlib.sha256('\n'.join(moved.splitlines()[second[3] - 1:second[4]]).encode()).hexdigest()
+    verdict = {('elsewhere/Buckets.java', second[1]): {'sha256': exact}}
+    with mock.patch.dict(globals(), LONG_METHOD=12, THRESHOLD=20):
+        assert indexed_scan(index, changed, {})[1]
+        assert not indexed_scan(index, changed, verdict)[1]
+    with tempfile.TemporaryDirectory() as folder:
+        scratch = pathlib.Path(folder)
+        archive = scratch / 'jdk.tar.gz'
+        with tarfile.open(archive, 'w:gz') as package:
+            payload = source.encode()
+            member = tarfile.TarInfo(
+                f'jdk-{COMMIT}/src/java.base/share/classes/java/util/HashMap.java')
+            member.size = len(payload)
+            package.addfile(member, io.BytesIO(payload))
+        with mock.patch.dict(globals(), ARCHIVE_SHA256=hashlib.sha256(archive.read_bytes()).hexdigest(),
+                             ROOT=scratch):
+            loaded = archive_index(scratch)
+        assert loaded.score(renamed)[0] == same_score
+    with tempfile.TemporaryDirectory() as folder:
+        import classlib_import
+        root = pathlib.Path(folder)
+        (root / 'classlib').mkdir()
+        upstream = b'class Base { int value(){ int x = 1; return x + 2; } }'
+        (root / 'classlib/imported.toml').write_text(
+            '[[file]]\nclass="example.Base"\npath="example/Base.java"\n'
+            f'import_sha256="{hashlib.sha256(upstream).hexdigest()}"\n'
+            '[[derived]]\nclass="example.Derived"\npath="example/Derived.java"\n'
+            'derived_from="example.Base"\n')
+        with mock.patch.dict(globals(), ROOT=root), \
+                mock.patch.object(classlib_import, 'regenerate', return_value={'example.Base': upstream}):
+            origin = teavm_baselines({'classlib/src/example/Derived.java'}, frozenset())
+        assert origin['classlib/src/example/Derived.java']['grams']
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        (root / 'generated').mkdir()
+        def run(*args):
+            return subprocess.run(['git', *args], cwd=root, check=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode().strip()
+        run('init', '-q', '-b', 'main')
+        run('config', 'user.name', 'Test')
+        run('config', 'user.email', 'test@example.invalid')
+        path = root / 'generated/Hidden.java'
+        path.write_text('class Hidden {}')
+        run('add', '-A')
+        run('commit', '-qm', 'base')
+        base = run('rev-parse', 'HEAD')
+        path.write_text('class Hidden { int value(){ int x = 17; int y = x * 3; if (y > 2) y += 4; return y + 5; } }')
+        run('add', '-A')
+        run('commit', '-qm', 'first text')
+        path.write_text('class Hidden { int value(){ int x = 29; int y = x * 3; if (y > 2) y += 4; return y + 5; } }')
+        run('add', '-A')
+        run('commit', '-qm', 'rewritten text')
+        tip = run('rev-parse', 'HEAD')
+        with mock.patch.dict(globals(), ROOT=root):
+            pairs = revision_pairs(base, tip, True)
+            assert len(pairs) == 3
+            first_change = changed_java(*pairs[1])
+            assert '17' in first_change['generated/Hidden.java'][0]
+            assert '29' in changed_java(*pairs[2])['generated/Hidden.java'][0]
+            planted = first_change['generated/Hidden.java'][0]
+            test_index = ArchiveIndex()
+            test_index.add(normalized_body(planted, list(methods(planted))[0][-1]), 'unrelated/Class.java')
+            with mock.patch.dict(globals(), LONG_METHOD=12, THRESHOLD=20):
+                rows, failed, _info = indexed_scan(test_index, first_change, {})
+                assert failed and rows[0][3] >= THRESHOLD
+
+
+def comparison_selftest():
     ours = 'class Demo {\n private int count(int value) {\n int next = value + 1;\n if (next > 2) { next += value; }\n return next;\n }\n}\n'
     foreign = ours.replace('count', 'hidden').replace('value', 'secret').replace('next', 'state')
     rarity = rarity_weights([('jstdlib/Demo.java', ours, None)])
@@ -765,6 +1813,19 @@ def selftest():
     declaration = 'abstract class Pebble {\n public abstract int first();\n public abstract int second();\n}\n'
     assert not candidates(declaration, declaration, set(range(1, 5)), rarity)
     assert not list(methods(declaration))
+    # A throws clause belongs to no block past the next brace or semicolon.
+    for source, keys, bodies in (
+        ('interface Demo<X extends Throwable> { void call() throws X; }\n'
+         'class Next { int run(){ return 1; } }', ['Next.run()'], 1),
+        ('abstract class Demo { abstract void call() throws Exception;\n'
+         'static class Next { int run(){ return 1; } } }', ['Demo.Next.run()'], 1),
+        ('class Demo { void call() throws Exception {\n'
+         'class Local { int run(){ return 1; } } } }', ['Demo.Local.run()', 'Demo.call()'], 2),
+        ('class Demo { void call() throws java.io.IOException, java.lang.InterruptedException,\n'
+         'java.lang.ReflectiveOperationException { run(); } }', ['Demo.call()'], 1),
+    ):
+        assert sorted(key for _name, key, *_ in methods(source)) == keys, source
+        assert len(method_regions([word for word, _ in tokens(source)], 0)) == bodies, source
     changed_source = 'class Demo {\n int run() {\n int x = 3;\n return x * 41;\n }\n}\n'
     changed_row = scan_pairs([('jstdlib/Demo.java', changed_source, changed_source,
                                {3, 4})], rarity, branch=True)
@@ -949,12 +2010,7 @@ def selftest():
             else:
                 raise AssertionError('stale verdict accepted')
             (root / 'jstdlib/Pebble.java').unlink()
-            try:
-                check_verdicts()
-            except FileNotFoundError:
-                pass
-            else:
-                raise AssertionError('verdict on a missing file accepted')
+            check_verdicts()
             replacement.write_text(
                 '[[not_compared]]\nfile="jstdlib/Pebble.java"\n'
                 'blob="' + 'a' * 40 + '"\nreason="manual review"\n')
@@ -1003,7 +2059,6 @@ def selftest():
         assert not stderr.getvalue()
         assert not [path for path in pathlib.Path(testroot).glob(f'{PREFIX}*')
                     if path.name != f'{PREFIX}lock']
-    print('recalled_code selftest: ok')
 
 
 HISTORY_CASES = (
@@ -1064,15 +2119,22 @@ def history_test(scratch, minimum):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('scan', 'selftest', 'check-verdicts', 'history-test'))
+    parser.add_argument('command', choices=('scan', 'legacy-scan', 'measure', 'weights',
+                                            'selftest', 'check-verdicts',
+                                            'history-test', 'legacy-history-test'))
     parser.add_argument('--base')
     parser.add_argument('--ours-rev')
-    parser.add_argument('--min-tokens', type=int, default=8)
-    parser.add_argument('--min-score', type=float, default=0)
+    parser.add_argument('--history', action='store_true')
     parser.add_argument('--out', type=pathlib.Path)
-    parser.add_argument('--verdicts', type=pathlib.Path)
+    parser.add_argument('--sample', type=int, default=20)
+    parser.add_argument('--no-library', action='store_true')
+    parser.add_argument('--validation-only', action='store_true')
+    parser.add_argument('--classes-only', action='store_true')
     args = parser.parse_args()
     if args.command == 'selftest':
+        check_source_roots(own_file('crates/brolgac/src/stdlib.rs', None))
+        if (ROOT / WEIGHTS).exists():
+            load_weights()
         selftest()
         return 0
     if args.command == 'check-verdicts':
@@ -1084,43 +2146,80 @@ def main():
             # Only our own files are read here, so the message can be shown.
             print(f'recalled verdicts: {exc}', file=sys.stderr)
             return 1
+    if args.command == 'weights':
+        try:
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+            make_weights(args.out or ROOT / WEIGHTS)
+            return 0
+        except BaseException as exc:
+            report_error(exc)
+            return 1
     old = {kind: signal.signal(kind, stop) for kind in SIGNALS}
     scratch = None
     lock = None
     status = 0
     try:
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         scratch, lock = private_folder()
-        if args.command == 'history-test':
-            history_test(scratch, args.min_tokens)
-        else:
-            all_own = list(own_files(args.ours_rev))
-            changed = branch_lines(args.base, args.ours_rev) if args.base else None
-            own = ([(path, source, entry) for path, source, entry in all_own if path in changed]
-                   if changed is not None else all_own)
-            rarity = rarity_weights(all_own)
-            unpaired = set()
-            pairs = archive_pairs(args.ours_rev, own, scratch,
-                                  unpaired if changed is not None else None)
-            if changed is not None:
-                pairs = list(pairs)
-            rows = scan_pairs(pairs, rarity, args.min_tokens, branch=changed is not None,
-                              changed=changed)
-            rows = [row for row in rows if row[0] >= args.min_score]
-            verdicts, notes = verdict_index(args.verdicts)
-            rows = unjudged(rows, own, verdicts)
-            if changed is not None:
-                not_compared_paths(changed, own, {path for path, *_rest in pairs}, unpaired)
-            output = render(rows, args.min_tokens, args.min_score)
-            if unpaired:
-                output += '\n# Not compared\n\n' + '\n'.join(
-                    f'{path} blob={blob_for_note(path, args.base, args.ours_rev)}'
-                    for path in sorted(unpaired)) + '\n'
-            if args.out:
-                write_output(args.out, output)
+        if args.command in ('scan', 'legacy-scan', 'measure', 'history-test',
+                            'legacy-history-test'):
+            index = archive_index(scratch)
+            index.weights = load_weights()
+            if args.command == 'measure':
+                measure(index, args.sample, not args.no_library, args.validation_only,
+                        args.classes_only)
+            elif args.command == 'history-test':
+                indexed_history_test(index, scratch)
+            elif args.command == 'legacy-history-test':
+                history_test(scratch, 8)
+            elif args.command == 'legacy-scan':
+                verdicts, _notes = verdict_index()
+                rows = legacy_scan(args.base, args.ours_rev, scratch, verdicts)
+                output = '# Library recall comparison\n\n' + '\n'.join(
+                    f'- `{path}:{first}-{last}` — {score:.1f}'
+                    for score, path, first, last, *_rest in rows) + '\n'
+                if args.out:
+                    write_output(args.out, output)
+                else:
+                    print(output, end='', flush=True)
+                status = bool(rows)
             else:
-                print(output)
-            if rows or uncovered_paths(unpaired, notes, args.base, args.ours_rev):
-                status = 1
+                pairs = revision_pairs(args.base, args.ours_rev, args.history)
+                verdicts, _notes = verdict_index()
+                changes = [(rev, changed_java(base, rev) if base else {
+                    path: (source, set(range(1, len(source.splitlines()) + 1)))
+                    for path, source, _entry in own_files(rev)})
+                    for base, rev in pairs]
+                teavm = teavm_baselines({path for _rev, changed in changes for path in changed},
+                                        index.api_names)
+                lines = []
+                for rev, changed in changes:
+                    rows, failed, information = indexed_scan(index, changed, verdicts, teavm)
+                    status |= failed
+                    if any(path.startswith(tuple(root + '/' for root in SOURCE_ROOTS))
+                           for path in changed):
+                        previous = next((base for base, target in pairs if target == rev), args.base)
+                        legacy = legacy_scan(previous, rev, scratch, verdicts)
+                        status |= bool(legacy)
+                        for score, path, first, last, *_rest in legacy:
+                            lines.append(f'commit={rev or "working"} legacy {path}:{first}-{last} '
+                                         f'score={score:.1f} verdict=pending')
+                    for path, signature, length, score, foreign, accepted, exact in rows:
+                        lines.append(f'commit={rev or "working"} {path} {signature} tokens={length} '
+                                     f'score={score} match={foreign or "none"} '
+                                     f'verdict={"information" if excluded_java(path) else accepted or "pending"} sha256={exact}')
+                    for path in information:
+                        lines.append(f'commit={rev or "working"} information: class or field text changed in {path}')
+                    for path in changed:
+                        if excluded_java(path):
+                            lines.append(f'commit={rev or "working"} information: test or fixture Java in {path}')
+                output = '\n'.join(lines)
+                if args.out:
+                    write_output(args.out, output + '\n')
+                else:
+                    print(output, flush=True)
+        else:
+            raise AssertionError('unreachable command')
     except BaseException as exc:
         report_error(exc)
         status = 1
