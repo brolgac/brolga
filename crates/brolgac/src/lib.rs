@@ -814,6 +814,7 @@ fn prepare(
                 poll_effect_free: wrong_analysis.poll_effect_free,
                 unpolled_entries: wrong_analysis.unpolled_entries,
                 unpolled_adapters: wrong_analysis.unpolled_adapters,
+                exact_fields: wrong_analysis.exact_fields,
             },
         )
     })?;
@@ -1264,6 +1265,9 @@ pub struct WrongAnalysis<'a> {
     /// Static fields, by the symbol of their global and their name, that the optimizer treats as
     /// singleton fields holding an object of the given class, whether or not they are.
     pub singleton_fields: &'a [(&'a str, &'a str, &'a str)],
+    /// Fields, by owner, name and descriptor, that the optimizer treats as holding only objects
+    /// of the given class, whether or not they do.
+    pub exact_fields: &'a [(&'a str, &'a str, &'a str, &'a str)],
     /// Lazy classes whose initialization guards the compiler erases everywhere, as a wrong
     /// readiness fact would.
     pub ready_classes: &'a [&'a str],

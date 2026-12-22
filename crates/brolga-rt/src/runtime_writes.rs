@@ -1,11 +1,15 @@
 //! What the runtime writes into Java objects and static fields outside compiled code, and the
 //! classes whose objects it creates without running a constructor. The compiler reads these
-//! lists and holds no copy: its layout checks them, and the null-check pass proves no fact about a
-//! field or class they name. Debug builds assert that every such write and allocation in the
-//! runtime is listed, so a new one cannot make a proof wrong unnoticed. What is checked:
+//! lists and holds no copy: its layout checks them, and the optimizer proves no fact about a
+//! field or class they name that such a write would break. Debug builds assert that every such
+//! write and allocation in the runtime is listed, so a new one cannot make a proof wrong
+//! unnoticed. What is checked:
 //!
 //! - A field write goes through [`write_field`], which asserts that a listed field of the
 //!   object's class or a superclass sits at the offset and has the written type's size.
+//! - Tests read the runtime's sources, so that a pointer into an object leads to a payload or to
+//!   [`write_field`], and only the system streams hand over a static field's address to write.
+//!   They catch the forms the runtime uses, not every way to compute an address.
 //! - The class of an object the runtime allocates on its own is a `RuntimeClassMetas` slot, and
 //!   a test requires [`RUNTIME_CLASSES`] to name every slot. The one allocation whose class
 //!   arrives as an argument, an exception thrown by [`crate::throw_vm_error`], is asserted by
@@ -360,6 +364,118 @@ mod tests {
     fn allocating_an_unlisted_class_panics() {
         let unlisted = class("Unlisted", ptr::null());
         debug_assert_runtime_class(&unlisted);
+    }
+
+    /// Calls `line` with the file and text of each line of the runtime's sources above their
+    /// test modules, comments left out.
+    fn for_each_source_line(dir: &std::path::Path, line: &mut impl FnMut(&str, &str)) {
+        for entry in std::fs::read_dir(dir).expect("read the sources") {
+            let path = entry.expect("a source").path();
+            if path.is_dir() {
+                for_each_source_line(&path, line);
+                continue;
+            }
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let name = path.file_name().expect("a file name").to_string_lossy();
+            let text = std::fs::read_to_string(&path).expect("read a source");
+            let end = text.find("#[cfg(test)]\nmod ").unwrap_or(text.len());
+            for source in text[..end].lines().map(str::trim) {
+                if !source.starts_with("//") {
+                    line(&name, source);
+                }
+            }
+        }
+    }
+
+    fn sources() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+    }
+
+    /// The compiler proves facts about fields from the stores it sees, so every field the
+    /// runtime writes has to be listed, which [`write_field`] asserts. A raw write would slip
+    /// past it, so a pointer into an object may only lead to a payload.
+    #[test]
+    #[cfg_attr(miri, ignore = "reads the sources")]
+    fn a_pointer_into_an_object_leads_to_a_payload_or_to_write_field() {
+        const PAYLOADS: [&str; 4] = [
+            "ARRAY_PAYLOAD_OFFSET",
+            "STRING_PAYLOAD_OFFSET",
+            "GC_HEADER_SIZE",
+            "LARGE_PREFIX_SIZE",
+        ];
+        const OTHERS: [(&str, &str); 2] = [
+            // `write_field` itself.
+            (
+                "runtime_writes.rs",
+                "unsafe { (obj as *mut u8).add(offset).cast::<T>().write(value) };",
+            ),
+            // `Object.clone()` copies every field of an object of the same class.
+            ("lib.rs", "(copy as *mut u8).add(header),"),
+        ];
+        let mut unknown = Vec::new();
+        let mut seen = [false; OTHERS.len()];
+        for_each_source_line(&sources(), &mut |file, line| {
+            let offsets_a_cast = [".add(", ".offset(", ".byte_add("].iter().any(|step| {
+                line.match_indices(step).any(|(at, _)| {
+                    let before = &line[..at];
+                    before.contains("as *mut ") || before.contains("cast")
+                })
+            });
+            if !offsets_a_cast || PAYLOADS.iter().any(|p| line.contains(p)) {
+                return;
+            }
+            match OTHERS.iter().position(|&other| other == (file, line)) {
+                Some(i) => seen[i] = true,
+                None => unknown.push(format!("{file}: {line}")),
+            }
+        });
+        assert!(
+            unknown.is_empty(),
+            "write a Java field through `write_field`, or list here what else this reaches: \
+             {unknown:#?}"
+        );
+        assert_eq!(
+            seen,
+            [true; OTHERS.len()],
+            "an exception no source line matches"
+        );
+    }
+
+    /// The runtime can write a static field only through an address compiled code hands it.
+    #[test]
+    #[cfg_attr(miri, ignore = "reads the sources")]
+    fn only_the_system_streams_hand_the_runtime_a_static_field_to_write() {
+        const KNOWN: [(&str, &str); 7] = [
+            // `jrt_init_system_streams` takes the fields `SYSTEM_STREAM_FIELDS` names.
+            ("stdio.rs", "type StaticSlot = *mut *mut JrtObjectHeader;"),
+            ("stdio.rs", "input: StaticSlot,"),
+            ("stdio.rs", "output: StaticSlot,"),
+            ("stdio.rs", "error: StaticSlot,"),
+            // The collector reads roots and writes none.
+            ("gc.rs", "pub slots: *mut *mut JrtObjectHeader,"),
+            ("gc.rs", "slots_ptr: *mut *mut JrtObjectHeader,"),
+            (
+                "gc.rs",
+                "pub unsafe extern \"C\" fn jrt_gc_register_global_root(slot: *mut *mut \
+                 JrtObjectHeader) {",
+            ),
+        ];
+        let mut found = Vec::new();
+        for_each_source_line(&sources(), &mut |file, line| {
+            if line.contains("StaticSlot") || line.contains(": *mut *mut JrtObjectHeader") {
+                found.push((file.to_owned(), line.to_owned()));
+            }
+        });
+        for (file, line) in &found {
+            assert!(
+                KNOWN.contains(&(file.as_str(), line.as_str())),
+                "{file}: a new way to write a static field, which `SYSTEM_STREAM_FIELDS` or \
+                 another list has to name: {line}"
+            );
+        }
+        assert_eq!(found.len(), KNOWN.len(), "{found:#?}");
     }
 
     #[test]
