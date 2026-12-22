@@ -19,8 +19,8 @@ use super::common::{
     collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_options,
     compile_program_to_executable_with_opts, copy_dir, dies_with_test, fixture, fixtures_dir,
     java_classpath, javac_command, javac_sources_dir, javac_with_stdlib, join_rethrowing,
-    macos_waits_staticlib, run_tool, runtime_staticlib, spawn_in_test, stdlib_classes, test_build,
-    under_asan, under_gc_stress, workspace_root,
+    macos_waits_staticlib, run_fixture_natively, run_tool, runtime_staticlib, spawn_in_test,
+    stdlib_classes, test_build, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -2250,6 +2250,84 @@ fn a_runtime_report_that_cannot_be_written_keeps_the_status() {
     }
 }
 
+/// The lowest hard limit of open files under which the tests of the limit can tell a raised soft
+/// limit from a kept one.
+const OPEN_FILES_NEEDED: u64 = 512;
+
+/// The hard limit of open files that the test process, and so each program it starts, runs under.
+fn hard_open_file_limit() -> u64 {
+    let mut files = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `files` is a valid out-pointer.
+    let status = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut files) };
+    assert_eq!(status, 0, "the limit of open files is readable");
+    assert!(
+        files.rlim_max >= OPEN_FILES_NEEDED,
+        "this test needs a hard limit of open files of at least {OPEN_FILES_NEEDED}, not {}",
+        files.rlim_max
+    );
+    files.rlim_max
+}
+
+/// Runs `OpenFileLimit`, which opens up to `wanted` files and prints its limits, as the shell
+/// script `limits` starts it, on the JVM and compiled, and compares them. `premise` is how the
+/// JVM's output must begin, or the limits test nothing.
+fn assert_open_files_parity(fixture: &ModalFixture, limits: &str, wanted: u64, premise: &str) {
+    let start = ["sh", "-c", limits];
+    let wanted = wanted.to_string();
+    let jvm = oracle::Java::wrap(fixture.command(None, &wanted, &start))
+        .output()
+        .expect("the JVM runs");
+    assert!(
+        jvm.stdout.starts_with(premise.as_bytes()),
+        "{limits}: {jvm:?}"
+    );
+    for how in fixture.compiled(true) {
+        let what = format!("{} under {limits}", fixture.what(how, &wanted));
+        let native = fixture
+            .command(Some(how), &wanted, &start)
+            .test_output(&what);
+        assert_same_output(&what, &native, &jvm);
+    }
+}
+
+/// A program starts with its soft limit for open files raised to the hard limit, as a JVM does,
+/// so it opens more files than the soft limit it was given.
+#[test]
+fn a_low_soft_limit_on_open_files_is_raised_as_on_openjdk() {
+    // Room below the hard limit for the descriptors a JVM holds for itself.
+    let wanted = 2000.min(hard_open_file_limit() - 100);
+    let fixture = ModalFixture::new("OpenFileLimit");
+    assert_open_files_parity(
+        &fixture,
+        "ulimit -Sn 256 && exec \"$0\" \"$@\"",
+        wanted,
+        &format!("opened {wanted}\n"),
+    );
+}
+
+/// The hard limit holds: a program reaches it, past the soft limit, and fails there as on the JVM.
+/// With the soft limit already at the hard limit there is nothing to raise.
+#[test]
+fn a_low_hard_limit_on_open_files_is_reached_as_on_openjdk() {
+    hard_open_file_limit();
+    let fixture = ModalFixture::new("OpenFileLimit");
+    assert_open_files_parity(
+        &fixture,
+        "ulimit -Sn 256 && ulimit -Hn 512 && exec \"$0\" \"$@\"",
+        2000,
+        "over 400: true, then ",
+    );
+    assert_open_files_parity(
+        &fixture,
+        "ulimit -n 256 && exec \"$0\" \"$@\"",
+        2000,
+        "over 400: false, then ",
+    );
+}
+
 /// A timed wait on a condition releases the lock for its length, so the shutdown hook a signal
 /// starts finds the lock free.
 #[test]
@@ -2401,6 +2479,75 @@ fn a_futures_dependents_run_in_openjdks_order() {
 #[test]
 fn a_programs_own_completion_stage_inherits_the_default_methods() {
     assert_fixture_parity_all_modes("CompletionStageDefaults", &[]);
+}
+
+/// `completedStage`, `failedStage` and `minimalCompletionStage` return stages that offer only the
+/// methods of `CompletionStage`, as the JVM's do: every other method throws
+/// `UnsupportedOperationException`, dependents are stages of the same kind, and
+/// `toCompletableFuture` gives a future of its own.
+#[test]
+fn minimal_completion_stages_match_openjdk() {
+    assert_fixture_parity_all_modes("MinimalStages", &[]);
+}
+
+/// `anyOf` of one minimal stage returns an ordinary future, which the documentation allows: the
+/// JVM's is a minimal stage too, and its `join` throws.
+#[test]
+fn any_of_a_minimal_stage_returns_a_future_of_its_own() {
+    let expected = [
+        "a completed stage: first",
+        "a pending stage, done: false",
+        "a pending stage: second",
+        "a plain future: true",
+    ];
+    assert_eq!(
+        run_fixture_natively("MinimalStageDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// A program that uses futures but asks for none of the three methods links no minimal stage.
+#[test]
+fn only_a_program_that_asks_for_a_minimal_stage_links_one() {
+    let links_minimal_stage = |name: &str| {
+        let workdir = TempDir::new().expect("failed to create temp dir");
+        compile_java_stages(
+            &[vec![fixtures_dir().join(format!("{name}.java"))]],
+            workdir.path(),
+        );
+        let (unopt, opt) = assert_class_dir_parity_in(
+            workdir.path(),
+            name,
+            &[Invocation {
+                env: &[("CHAIN_LENGTH", chain_length())],
+                ..Default::default()
+            }],
+            Default::default(),
+            None,
+            IrText::Keep,
+        );
+        // Every program declares the class; only one that reaches it has a function of it. The
+        // helper both minimal paths share counts too: `copy` calling it made the optimized
+        // build of a plain futures program larger.
+        let links = |artifacts: &CompileArtifacts| {
+            let ir = artifacts.java_ir_before_opt();
+            ir.matches("java/util/concurrent/CompletableFuture$MinimalStage")
+                .count()
+                > 1
+                || ir.contains("followedBy")
+        };
+        assert_eq!(links(&unopt), links(&opt), "{name}");
+        links(&opt)
+    };
+    assert!(links_minimal_stage("MinimalStages"));
+    for name in [
+        "CompletableStages",
+        "CompletableAsync",
+        "CompletionOrder",
+        "CompletionStageDefaults",
+    ] {
+        assert!(!links_minimal_stage(name), "{name} links a minimal stage");
+    }
 }
 
 /// Threads contending for a `ReentrantLock` queue and park: queue reporting, a fair lock's order,
@@ -2689,6 +2836,17 @@ fn a_hook_halts_after_a_worker_exits() {
 #[test]
 fn thread_local_random_and_random_streams_match_openjdk() {
     assert_fixture_parity_all_modes("RandomStreams", &[]);
+}
+
+/// `SplittableRandom` has the documented members, exceptions and stream contents, and its
+/// samplers pass the same statistical checks as the JVM's, including after splits. The sequence
+/// for a seed is not fixed by the documentation, so no generated value is printed.
+#[test]
+fn splittable_random_samplers_pass_the_same_checks_as_openjdk() {
+    // A collection on every allocation makes each draw slow, so under GC stress the program
+    // draws an eighth of the samples; its statistical checks hold at that size.
+    let divisor = if under_gc_stress() { "8" } else { "1" };
+    assert_fixture_parity_all_modes("SplittableRandomSamplers", &[("SAMPLE_DIVISOR", divisor)]);
 }
 
 #[test]

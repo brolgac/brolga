@@ -18,6 +18,7 @@ pub mod launcher_options;
 pub mod limits;
 pub mod locale;
 pub mod math;
+mod platform;
 pub mod privilege;
 pub mod processors;
 pub mod proof_checks;
@@ -8403,8 +8404,6 @@ mod tests {
         assert!(!final_at("\u{10A0F}\u{3A3}"));
     }
 }
-
-mod platform;
 
 /// Every source file of the runtime, at any depth, for the tests that read them.
 #[cfg(test)]

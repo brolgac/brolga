@@ -53,3 +53,11 @@ A program that has a shutdown hook registered, with every thread waiting for goo
 - **Evidence.** Test `a_program_that_waits_for_good_with_a_hook_runs_the_hook_at_a_signal_as_on_openjdk` (fixture `WaitForSignal`, modes `park` and `pool`): the program must still run 500 ms after the report, then print `hook ran` and end with 143 at SIGTERM, as OpenJDK 25 does with the same program. Test `a_program_that_waits_for_good_with_no_hook_ends_with_the_deadlock_report` (mode `bare`).
 - **Given up.** A program with a hook that deadlocks by mistake no longer ends by itself. It prints the report and waits, as on the JVM, until a signal.
 - **Reopen.** A user who needs the deadlocked program with a hook to end without a signal.
+
+## Amendment, 2026-12-21 (issue 501)
+
+`completedStage`, `failedStage` and `minimalCompletionStage` exist, so "Not provided" no longer lists them. `CompletableFuture.anyOf` given exactly one source keeps returning an ordinary `CompletableFuture`. OpenJDK 25 returns a copy made by the source, so one minimal stage gives a minimal stage, and one future of a program's own subclass gives what its `newIncompleteFuture` makes.
+
+- **Evidence.** The documentation says that `anyOf` returns "a new CompletableFuture that is completed when any of the given CompletableFutures complete, with the same result", and names no class. Two ways to match the JVM were built and measured on optimized, stripped programs. Calling `copy()` on every single source and calling it only on one that is not a plain `CompletableFuture` both add about 5 KB of code to a program that calls `anyOf` and uses no minimal stage. The second makes the fixture `CompletionOrder` 8,192 bytes larger (`.text` +4,928).
+- **Given up.** A program that passes one minimal stage to `anyOf` can read the result here, where the JVM refuses. The status page lists the difference, and the test `any_of_a_minimal_stage_returns_a_future_of_its_own` pins it.
+- **Reopen.** A program that depends on the class of that result, or a compiler change that removes the copy where no minimal stage can reach it.

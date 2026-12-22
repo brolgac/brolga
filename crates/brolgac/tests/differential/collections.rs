@@ -183,6 +183,14 @@ fn atomics_match_openjdk() {
     assert_fixture_parity_all_modes("Atomics", &[]);
 }
 
+/// `DoubleAdder`, `LongAccumulator` and `DoubleAccumulator`: every method, the conversions at the
+/// ends of each type, functions that throw or change the accumulator while they run, and a
+/// function that waits while another thread accumulates.
+#[test]
+fn adders_and_accumulators_match_openjdk() {
+    assert_fixture_parity_all_modes("Adders", &[]);
+}
+
 /// Every method of `AtomicIntegerArray` and `AtomicLongArray`, their exceptions, and update
 /// functions that change the array themselves.
 #[test]
