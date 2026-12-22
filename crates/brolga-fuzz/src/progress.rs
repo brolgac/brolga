@@ -152,11 +152,35 @@ pub fn next_batch(start: u64, end: u64, batch: u64, done: &[(u64, u64)]) -> Opti
     Some((first, last))
 }
 
+/// The exclusive `flock` on a folder's lock file.
+///
+/// The lock belongs to the open file, which a forked child shares until it calls `exec`, so
+/// closing our descriptor alone could leave the folder locked. Dropping this unlocks it. A
+/// killed driver runs no drop, and its lock goes when the last descriptor closes.
+struct Lock(fs::File);
+
+impl Lock {
+    /// `None` when another driver holds the lock.
+    fn take(file: fs::File) -> Option<Lock> {
+        // SAFETY: `flock` reads only the descriptor, which `file` keeps open.
+        let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        (locked == 0).then(|| Lock(file))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // SAFETY: `flock` reads only the descriptor, which `self.0` keeps open.
+        let unlocked = unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        assert_eq!(unlocked, 0, "unlocking a held lock file succeeds");
+    }
+}
+
 /// An output folder held by this driver.
 pub struct Folder {
     out: PathBuf,
-    /// Held for the folder's lifetime; the lock goes when the file closes.
-    _lock: fs::File,
+    /// Held for the folder's lifetime.
+    _lock: Lock,
     findings: Mutex<fs::File>,
     generator: u32,
     size: &'static str,
@@ -168,14 +192,9 @@ impl Folder {
     /// batches, because the others run again. The work folder of a killed run is removed.
     pub fn open(out: &Path, identity: &str, generator: u32, size: &'static str) -> (Self, Summary) {
         fs::create_dir_all(out.join("batches")).expect("create the batches folder");
-        let lock = fs::File::create(out.join(".lock")).expect("create the lock file");
-        // SAFETY: `flock` reads only the descriptor, which `lock` keeps open.
-        let locked = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        assert!(
-            locked == 0,
-            "another brolga-fuzz is running in {}",
-            out.display()
-        );
+        let file = fs::File::create(out.join(".lock")).expect("create the lock file");
+        let lock = Lock::take(file)
+            .unwrap_or_else(|| panic!("another brolga-fuzz is running in {}", out.display()));
 
         let run = out.join("run.txt");
         match fs::read_to_string(&run) {
@@ -350,6 +369,16 @@ mod tests {
     fn a_folder_takes_one_driver() {
         let dir = tempfile::tempdir().unwrap();
         let _first = Folder::open(dir.path(), "generator 11\n", 11, "full");
+        drop(Folder::open(dir.path(), "generator 11\n", 11, "full"));
+    }
+
+    #[test]
+    fn a_dropped_folder_is_free_while_a_child_still_holds_its_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let (folder, _) = Folder::open(dir.path(), "generator 11\n", 11, "full");
+        // A forked child that has not reached `exec` holds a duplicate like this one.
+        let _inherited = folder._lock.0.try_clone().unwrap();
+        drop(folder);
         drop(Folder::open(dir.path(), "generator 11\n", 11, "full"));
     }
 
