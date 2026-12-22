@@ -1,6 +1,6 @@
 //! Operating-system calls whose contracts differ between Linux and macOS.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 
 #[cfg(target_os = "linux")]
 pub(crate) unsafe fn errno_location() -> *mut libc::c_int {
@@ -120,8 +120,9 @@ pub(crate) const TASK_MAP_FLAGS: libc::c_int = libc::MAP_NORESERVE;
 
 #[cfg(target_os = "linux")]
 pub(crate) const EMPTY_PATH: libc::c_int = libc::AT_EMPTY_PATH;
+/// macOS has no such flag. [`crate::fs`] reads this one itself, and no call gets it.
 #[cfg(target_os = "macos")]
-pub(crate) const EMPTY_PATH: libc::c_int = 0;
+pub(crate) const EMPTY_PATH: libc::c_int = 1 << 30;
 
 #[cfg(target_os = "linux")]
 pub(crate) const OPEN_PATH_FLAGS: libc::c_int = libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
@@ -134,6 +135,55 @@ pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int =
     libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC;
 #[cfg(target_os = "macos")]
 pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int = libc::O_SEARCH | libc::O_CLOEXEC;
+
+/// The free blocks a user may fill on the file system of `path`, and a block's size. None when the
+/// call fails, with `errno` set.
+#[cfg(target_os = "linux")]
+#[inline(always)]
+pub(crate) fn available_blocks(path: &CStr) -> Option<(u64, u64)> {
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is a C string and `stat` points to writable storage.
+    if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } < 0 {
+        return None;
+    }
+    // SAFETY: `statvfs` succeeded and initialized the structure.
+    let stat = unsafe { stat.assume_init() };
+    Some((stat.f_bavail, stat.f_frsize))
+}
+
+/// The macOS form. `statvfs` counts blocks in 32 bits there, too few for a large volume.
+#[cfg(target_os = "macos")]
+pub(crate) fn available_blocks(path: &CStr) -> Option<(u64, u64)> {
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: `path` is a C string and `stat` points to writable storage.
+    if unsafe { libc::statfs(path.as_ptr(), stat.as_mut_ptr()) } < 0 {
+        return None;
+    }
+    // SAFETY: `statfs` succeeded and initialized the structure.
+    let stat = unsafe { stat.assume_init() };
+    Some((stat.f_bavail, u64::from(stat.f_bsize)))
+}
+
+/// Reads the text of the symbolic link that `fd` holds open with [`OPEN_PATH_FLAGS`].
+///
+/// # Safety
+/// `buf` must have room for `len` bytes.
+#[cfg(target_os = "linux")]
+#[inline(always)]
+pub(crate) unsafe fn read_open_link(fd: libc::c_int, buf: *mut c_char, len: usize) -> isize {
+    // SAFETY: The empty path names the descriptor's own link. The caller supplies `len` bytes.
+    unsafe { libc::readlinkat(fd, c"".as_ptr(), buf, len) }
+}
+
+/// The macOS form, where an empty path names nothing.
+///
+/// # Safety
+/// `buf` must have room for `len` bytes.
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn read_open_link(fd: libc::c_int, buf: *mut c_char, len: usize) -> isize {
+    // SAFETY: The caller supplies `len` writable bytes.
+    unsafe { libc::freadlink(fd, buf, len) as isize }
+}
 
 /// The error numbers that `brolga.internal.NativeFiles` declares. They are Linux's.
 mod java {
