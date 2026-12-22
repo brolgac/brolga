@@ -21,8 +21,16 @@ package java.util;
 
 
 class UnmodifiableSequencedCollection<E> extends UnmodifiableCollection<E> implements SequencedCollection<E> {
+    private final boolean emptyReportsAbsence;
+
     UnmodifiableSequencedCollection(SequencedCollection<? extends E> underlyingCollection) {
+        this(underlyingCollection, false);
+    }
+
+    UnmodifiableSequencedCollection(SequencedCollection<? extends E> underlyingCollection,
+            boolean emptyReportsAbsence) {
         super(underlyingCollection);
+        this.emptyReportsAbsence = emptyReportsAbsence;
     }
 
     private SequencedCollection<? extends E> underlyingSequencedCollection() {
@@ -31,7 +39,7 @@ class UnmodifiableSequencedCollection<E> extends UnmodifiableCollection<E> imple
 
     @Override
     public SequencedCollection<E> reversed() {
-        return new UnmodifiableSequencedCollection<>(underlyingSequencedCollection().reversed());
+        return new UnmodifiableSequencedCollection<>(underlyingSequencedCollection().reversed(), emptyReportsAbsence);
     }
 
     @Override
@@ -56,11 +64,17 @@ class UnmodifiableSequencedCollection<E> extends UnmodifiableCollection<E> imple
 
     @Override
     public E removeFirst() {
+        if (emptyReportsAbsence) {
+            getFirst();
+        }
         throw new UnsupportedOperationException();
     }
 
     @Override
     public E removeLast() {
+        if (emptyReportsAbsence) {
+            getLast();
+        }
         throw new UnsupportedOperationException();
     }
 }
