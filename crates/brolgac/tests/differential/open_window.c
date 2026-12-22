@@ -5,6 +5,9 @@
      window    raises it after the program's last look and before the system call, then waits
                several timer periods and opens
      enoent    raises it at the same point, then fails with ENOENT without opening
+     failed    fails with ENOENT without opening, and raises it once errno is set
+     ticked    raises it and holds it back until its timer's tick is pending, then fails with
+               ENOENT without opening, so that the tick is handled once errno is set
      blocked   sends it once the thread waits inside the system call
      rescue    raises it at that point, then sends it again once the thread waits inside the call
      rearm     as rescue, but opens only after an arm was refused
@@ -18,6 +21,8 @@
    recorded as unexpected.
 
    The first system call that opens the path is recorded as enter, each later one as retry.
+   The macOS alarm's handler writes a byte to wake its helper, which is recorded as rang when it
+   comes of a signal this library raised, and leaves EIO in errno.
    Only the timers of SIGHUP, SIGINT and SIGTERM are followed.
 
    With OPEN_WINDOW_LOG set, the process prints the events on standard error as it exits, one a
@@ -53,13 +58,14 @@ enum kind {
     STAT,
     STAT_INTERRUPTED,
     AFTER_STAT,
-    MARKER
+    MARKER,
+    RANG
 };
 
 static const char *const names[] = {
     "",       "create-ok",  "create-refused", "arm-ok", "arm-refused", "stop-ok",
     "stop-refused", "periodic", "unexpected",  "signal", "enter",       "retry",
-    "stat",   "stat-interrupted", "after-stat", "marker"};
+    "stat",   "stat-interrupted", "after-stat", "marker", "rang"};
 
 #define EVENTS 512
 /* An event is its kind and signal in one word, so that a reader on another thread sees both or
@@ -227,10 +233,9 @@ int timer_settime(timer_t id, int flags, const struct itimerspec *value, struct 
     if (value->it_interval.tv_sec != 0 || value->it_interval.tv_nsec != 0) {
         record(PERIODIC, signo);
     }
+    int first = !stop && !__atomic_fetch_add(&armed_before, 1, __ATOMIC_SEQ_CST);
     int refused = stop ? wanted.refuse_stop
-                       : wanted.refuse_arm ||
-                             (__atomic_fetch_add(&armed_before, 1, __ATOMIC_SEQ_CST) &&
-                              wanted.refuse_rearm);
+                       : wanted.refuse_arm || (!first && wanted.refuse_rearm);
     if (refused) {
         record(stop ? STOP_REFUSED : ARM_REFUSED, signo);
         /* The tick a refused stop leaves fires here. Left to chance, it can interrupt the wait
@@ -243,6 +248,10 @@ int timer_settime(timer_t id, int flags, const struct itimerspec *value, struct 
     }
     /* A time the system rejects stands for a failure the test did not ask to be faked. */
     struct itimerspec broken = *value;
+    /* The first tick waits long enough for the signal to be blocked before it is due. */
+    if (first && mode_is("ticked")) {
+        broken.it_value.tv_nsec = 200 * 1000 * 1000;
+    }
     if (stop ? wanted.break_stop : wanted.break_arm) {
         broken.it_value.tv_nsec = -1;
     }
@@ -402,12 +411,51 @@ static void start_observer(void) {
     pthread_sigmask(SIG_SETMASK, &before, NULL);
 }
 
+/* Volatile, since a compiler may take `raise` never to call back into this file. */
+static __thread volatile int raising;
+
 static void raise_in_the_window(void) {
     record(SIGNAL, wanted.signo);
+    raising = 1;
     raise(wanted.signo);
+    raising = 0;
 }
 
-/* Returns nonzero when the call must fail with ENOENT. */
+ssize_t write(int fd, const void *bytes, size_t length) {
+    static ssize_t (*real)(int, const void *, size_t);
+    if (!real) {
+        real = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, "write");
+    }
+    ssize_t result = real(fd, bytes, length);
+    if (raising && length == 1 && *(const char *)bytes == 't') {
+        record(RANG, 0);
+        errno = EIO;
+    }
+    return result;
+}
+
+/* Raises the signal, holds it back until the timer it armed has sent it again, and sets errno
+   to ENOENT before letting that tick in. */
+static void set_errno_as_a_tick_arrives(void) {
+    sigset_t held, before, pending;
+    raise_in_the_window();
+    sigemptyset(&held);
+    sigaddset(&held, wanted.signo);
+    pthread_sigmask(SIG_BLOCK, &held, &before);
+    for (int waited = 0;; waited++) {
+        if (sigpending(&pending) == 0 && sigismember(&pending, wanted.signo) == 1) {
+            break;
+        }
+        if (waited > 1000) {
+            give_up("tick of the timer");
+        }
+        pause_for(5);
+    }
+    errno = ENOENT;
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
+}
+
+/* Returns nonzero when the call must fail, with errno set. */
 static int in_the_window(const char *path) {
     static int seen;
     const char *target = wanted.path;
@@ -427,6 +475,16 @@ static int in_the_window(const char *path) {
     }
     if (mode_is("enoent")) {
         raise_in_the_window();
+        errno = ENOENT;
+        return 1;
+    }
+    if (mode_is("failed")) {
+        errno = ENOENT;
+        raise_in_the_window();
+        return 1;
+    }
+    if (mode_is("ticked")) {
+        set_errno_as_a_tick_arrives();
         return 1;
     }
     if (mode_is("window") || mode_is("statfail") || mode_is("statslow") ||
@@ -463,7 +521,6 @@ static int in_the_window(const char *path) {
         }                                                              \
         prepare();                                                     \
         if (in_the_window(path)) {                                     \
-            errno = ENOENT;                                            \
             return -1;                                                 \
         }                                                              \
         return real_##name(path, flags, mode);                         \

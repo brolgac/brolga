@@ -18,9 +18,9 @@ use super::common::{
     assert_multi_source_differential_parity_with_env, assert_same_output, classes_with_stdlib,
     collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_options,
     compile_program_to_executable_with_opts, copy_dir, dies_with_test, fixture, fixtures_dir,
-    java_classpath, javac_command, javac_sources_dir, javac_with_stdlib, join_rethrowing, run_tool,
-    runtime_staticlib, spawn_in_test, stdlib_classes, test_build, under_asan, under_gc_stress,
-    workspace_root,
+    java_classpath, javac_command, javac_sources_dir, javac_with_stdlib, join_rethrowing,
+    macos_waits_staticlib, run_fixture_natively, run_tool, runtime_staticlib, spawn_in_test,
+    stdlib_classes, test_build, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -34,6 +34,8 @@ mod library_no_switch;
 mod may_switch;
 #[path = "runtime/tasks.rs"]
 mod tasks;
+#[path = "runtime/waits.rs"]
+mod waits;
 
 /// Identity hashes are positive, mostly distinct, fixed for an object's life and new for a new
 /// object, and their low bits are not an address's.
@@ -1511,9 +1513,19 @@ fn java_launcher() -> &'static Path {
     })
 }
 
+/// Which system's waits and writes a compiled fixture runs on.
+#[derive(Clone, Copy, PartialEq)]
+enum Waits {
+    Host,
+    /// macOS's, run on Linux by a runtime built for the tests. The JIT has a runtime of its own,
+    /// so it has no such build.
+    Macos,
+}
+
 /// A fixture compiled once and run many times, `MODE` picking what each run does.
 struct ModalFixture {
     class: &'static str,
+    waits: Waits,
     classes: TempDir,
     /// The program compiled ahead of time, with and without the Java optimizer.
     exes: [(&'static str, PathBuf); 2],
@@ -1523,6 +1535,14 @@ struct ModalFixture {
 
 impl ModalFixture {
     fn new(class: &'static str) -> Self {
+        Self::on(class, Waits::Host)
+    }
+
+    fn on(class: &'static str, waits: Waits) -> Self {
+        let runtime = match waits {
+            Waits::Host => runtime_staticlib(),
+            Waits::Macos => macos_waits_staticlib(),
+        };
         let classes = TempDir::new().expect("failed to create temp dir");
         compile_java_stages(
             &[vec![fixtures_dir().join(format!("{class}.java"))]],
@@ -1544,7 +1564,7 @@ impl ModalFixture {
             compile_program_to_executable_with_options(
                 &binaries,
                 class,
-                runtime_staticlib(),
+                runtime,
                 &exe,
                 opt,
                 Default::default(),
@@ -1563,20 +1583,21 @@ impl ModalFixture {
         jit_inputs.extend(app_classes);
         Self {
             class,
+            waits,
             classes,
             exes,
             jit_inputs,
         }
     }
 
-    /// The AOT builds, and the JIT when `jit` asks for it.
+    /// The AOT builds, and the JIT when `jit` asks for it and it runs on the same waits.
     fn compiled(&self, jit: bool) -> Vec<Compiled<'_>> {
         let mut all: Vec<_> = self
             .exes
             .iter()
             .map(|(label, exe)| Compiled::Binary(label, exe))
             .collect();
-        all.extend(jit.then_some(Compiled::Jit));
+        all.extend((jit && self.waits == Waits::Host).then_some(Compiled::Jit));
         all
     }
 
@@ -2408,6 +2429,84 @@ fn a_runtime_report_that_cannot_be_written_keeps_the_status() {
     }
 }
 
+/// The lowest hard limit of open files under which the tests of the limit can tell a raised soft
+/// limit from a kept one.
+const OPEN_FILES_NEEDED: u64 = 512;
+
+/// The hard limit of open files that the test process, and so each program it starts, runs under.
+fn hard_open_file_limit() -> u64 {
+    let mut files = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `files` is a valid out-pointer.
+    let status = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut files) };
+    assert_eq!(status, 0, "the limit of open files is readable");
+    assert!(
+        files.rlim_max >= OPEN_FILES_NEEDED,
+        "this test needs a hard limit of open files of at least {OPEN_FILES_NEEDED}, not {}",
+        files.rlim_max
+    );
+    files.rlim_max
+}
+
+/// Runs `OpenFileLimit`, which opens up to `wanted` files and prints its limits, as the shell
+/// script `limits` starts it, on the JVM and compiled, and compares them. `premise` is how the
+/// JVM's output must begin, or the limits test nothing.
+fn assert_open_files_parity(fixture: &ModalFixture, limits: &str, wanted: u64, premise: &str) {
+    let start = ["sh", "-c", limits];
+    let wanted = wanted.to_string();
+    let jvm = oracle::Java::wrap(fixture.command(None, &wanted, &start))
+        .output()
+        .expect("the JVM runs");
+    assert!(
+        jvm.stdout.starts_with(premise.as_bytes()),
+        "{limits}: {jvm:?}"
+    );
+    for how in fixture.compiled(true) {
+        let what = format!("{} under {limits}", fixture.what(how, &wanted));
+        let native = fixture
+            .command(Some(how), &wanted, &start)
+            .test_output(&what);
+        assert_same_output(&what, &native, &jvm);
+    }
+}
+
+/// A program starts with its soft limit for open files raised to the hard limit, as a JVM does,
+/// so it opens more files than the soft limit it was given.
+#[test]
+fn a_low_soft_limit_on_open_files_is_raised_as_on_openjdk() {
+    // Room below the hard limit for the descriptors a JVM holds for itself.
+    let wanted = 2000.min(hard_open_file_limit() - 100);
+    let fixture = ModalFixture::new("OpenFileLimit");
+    assert_open_files_parity(
+        &fixture,
+        "ulimit -Sn 256 && exec \"$0\" \"$@\"",
+        wanted,
+        &format!("opened {wanted}\n"),
+    );
+}
+
+/// The hard limit holds: a program reaches it, past the soft limit, and fails there as on the JVM.
+/// With the soft limit already at the hard limit there is nothing to raise.
+#[test]
+fn a_low_hard_limit_on_open_files_is_reached_as_on_openjdk() {
+    hard_open_file_limit();
+    let fixture = ModalFixture::new("OpenFileLimit");
+    assert_open_files_parity(
+        &fixture,
+        "ulimit -Sn 256 && ulimit -Hn 512 && exec \"$0\" \"$@\"",
+        2000,
+        "over 400: true, then ",
+    );
+    assert_open_files_parity(
+        &fixture,
+        "ulimit -n 256 && exec \"$0\" \"$@\"",
+        2000,
+        "over 400: false, then ",
+    );
+}
+
 /// A timed wait on a condition releases the lock for its length, so the shutdown hook a signal
 /// starts finds the lock free.
 #[test]
@@ -2559,6 +2658,75 @@ fn a_futures_dependents_run_in_openjdks_order() {
 #[test]
 fn a_programs_own_completion_stage_inherits_the_default_methods() {
     assert_fixture_parity_all_modes("CompletionStageDefaults", &[]);
+}
+
+/// `completedStage`, `failedStage` and `minimalCompletionStage` return stages that offer only the
+/// methods of `CompletionStage`, as the JVM's do: every other method throws
+/// `UnsupportedOperationException`, dependents are stages of the same kind, and
+/// `toCompletableFuture` gives a future of its own.
+#[test]
+fn minimal_completion_stages_match_openjdk() {
+    assert_fixture_parity_all_modes("MinimalStages", &[]);
+}
+
+/// `anyOf` of one minimal stage returns an ordinary future, which the documentation allows: the
+/// JVM's is a minimal stage too, and its `join` throws.
+#[test]
+fn any_of_a_minimal_stage_returns_a_future_of_its_own() {
+    let expected = [
+        "a completed stage: first",
+        "a pending stage, done: false",
+        "a pending stage: second",
+        "a plain future: true",
+    ];
+    assert_eq!(
+        run_fixture_natively("MinimalStageDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// A program that uses futures but asks for none of the three methods links no minimal stage.
+#[test]
+fn only_a_program_that_asks_for_a_minimal_stage_links_one() {
+    let links_minimal_stage = |name: &str| {
+        let workdir = TempDir::new().expect("failed to create temp dir");
+        compile_java_stages(
+            &[vec![fixtures_dir().join(format!("{name}.java"))]],
+            workdir.path(),
+        );
+        let (unopt, opt) = assert_class_dir_parity_in(
+            workdir.path(),
+            name,
+            &[Invocation {
+                env: &[("CHAIN_LENGTH", chain_length())],
+                ..Default::default()
+            }],
+            Default::default(),
+            None,
+            IrText::Keep,
+        );
+        // Every program declares the class; only one that reaches it has a function of it. The
+        // helper both minimal paths share counts too: `copy` calling it made the optimized
+        // build of a plain futures program larger.
+        let links = |artifacts: &CompileArtifacts| {
+            let ir = artifacts.java_ir_before_opt();
+            ir.matches("java/util/concurrent/CompletableFuture$MinimalStage")
+                .count()
+                > 1
+                || ir.contains("followedBy")
+        };
+        assert_eq!(links(&unopt), links(&opt), "{name}");
+        links(&opt)
+    };
+    assert!(links_minimal_stage("MinimalStages"));
+    for name in [
+        "CompletableStages",
+        "CompletableAsync",
+        "CompletionOrder",
+        "CompletionStageDefaults",
+    ] {
+        assert!(!links_minimal_stage(name), "{name} links a minimal stage");
+    }
 }
 
 /// Threads contending for a `ReentrantLock` queue and park: queue reporting, a fair lock's order,
@@ -2853,6 +3021,17 @@ fn thread_local_random_and_random_streams_match_openjdk() {
     assert_fixture_parity_all_modes("RandomStreams", &[]);
 }
 
+/// `SplittableRandom` has the documented members, exceptions and stream contents, and its
+/// samplers pass the same statistical checks as the JVM's, including after splits. The sequence
+/// for a seed is not fixed by the documentation, so no generated value is printed.
+#[test]
+fn splittable_random_samplers_pass_the_same_checks_as_openjdk() {
+    // A collection on every allocation makes each draw slow, so under GC stress the program
+    // draws an eighth of the samples; its statistical checks hold at that size.
+    let divisor = if under_gc_stress() { "8" } else { "1" };
+    assert_fixture_parity_all_modes("SplittableRandomSamplers", &[("SAMPLE_DIVISOR", divisor)]);
+}
+
 #[test]
 fn random_generator_defaults_match_openjdk() {
     assert_fixture_parity_all_modes("RandomGeneratorDefaults", &[]);
@@ -2865,6 +3044,10 @@ fn default_gaussian_and_exponential_samplers_pass_the_same_distribution_checks_a
 
 #[test]
 fn signals_stop_a_program_with_hooks_as_on_openjdk() {
+    signals_stop_hooked_programs(&ModalFixture::new("Signals"));
+}
+
+fn signals_stop_hooked_programs(fixture: &ModalFixture) {
     use libc::{SIGHUP, SIGINT, SIGTERM};
     let mut cases: Vec<SignalCase> = [
         "recursion",
@@ -2978,7 +3161,7 @@ fn signals_stop_a_program_with_hooks_as_on_openjdk() {
         !case.sets_signals_with_env()
             || on_linux("needs a macOS port: GNU `env` ignores or blocks a signal for the program")
     });
-    assert_signal_parity(&ModalFixture::new("Signals"), &cases);
+    assert_signal_parity(fixture, &cases);
 }
 
 #[test]
@@ -3094,7 +3277,10 @@ fn socket_pair(kind: libc::c_int) -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd
 /// blocked on it, full, as in the `writing` case on a pipe.
 #[test]
 fn a_signal_stops_a_program_writing_to_a_full_socket_as_on_openjdk() {
-    let fixture = ModalFixture::new("Signals");
+    signals_stop_a_writer_to_a_full_socket(&ModalFixture::new("Signals"));
+}
+
+fn signals_stop_a_writer_to_a_full_socket(fixture: &ModalFixture) {
     let steps = [
         Step::Await("ready"),
         Step::Settle,
@@ -3164,7 +3350,10 @@ impl Drop for Container {
 /// output can be a file from the start, already written to, or open for appending.
 #[test]
 fn a_program_with_a_hook_writes_to_an_inherited_file() {
-    let fixture = ModalFixture::new("Signals");
+    hooked_programs_write_to_an_inherited_file(&ModalFixture::new("Signals"));
+}
+
+fn hooked_programs_write_to_an_inherited_file(fixture: &ModalFixture) {
     let redirected = |how: Option<Compiled<'_>>| {
         let program = fixture.command(how, "output", &[]);
         let scratch = tempfile::tempdir().expect("scratch folder");
@@ -4388,6 +4577,10 @@ struct OpenWindow {
 
 impl OpenWindow {
     fn new() -> Self {
+        Self::on(Waits::Host)
+    }
+
+    fn on(waits: Waits) -> Self {
         let work = TempDir::new().expect("scratch dir");
         fs::write(
             work.path().join("open_window.c"),
@@ -4416,11 +4609,35 @@ impl OpenWindow {
         let made = unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
         assert_eq!(made, 0, "mkfifo: {}", std::io::Error::last_os_error());
         Self {
-            fixture: ModalFixture::new("OpenWindow"),
+            fixture: ModalFixture::on("OpenWindow", waits),
             work,
             shim,
             fifo,
         }
+    }
+
+    /// [`Self::run`] of a compiled program, with `signal_setup` changing the signals it starts
+    /// with.
+    fn run_from(
+        &self,
+        how: Compiled<'_>,
+        path: &Path,
+        signal_setup: &[&str],
+        env: &[(&str, &str)],
+        steps: &[Step],
+    ) -> std::process::Output {
+        let what = format!("{} {env:?}", self.fixture.what(how, ""));
+        let mut cmd = self.fixture.command(Some(how), "", signal_setup);
+        cmd.env("LD_PRELOAD", &self.shim)
+            .env("OPEN_WINDOW_PATH", path)
+            .envs(env.iter().copied());
+        allow_preload(&mut cmd);
+        let (stdout, mut output) =
+            test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
+                follow_steps(output, input, signal, stop, steps)
+            });
+        output.stdout = stdout;
+        output
     }
 
     /// Runs the program `how`, or on the JVM, with the shim and `env`.
@@ -4477,6 +4694,7 @@ enum Seen {
     StatInterrupted,
     AfterStat,
     Marker,
+    Rang,
 }
 
 /// A run's events, each with the signal it concerns or 0, and the run with the shim's lines
@@ -4513,6 +4731,7 @@ impl Log {
                 "stat-interrupted" => Seen::StatInterrupted,
                 "after-stat" => Seen::AfterStat,
                 "marker" => Seen::Marker,
+                "rang" => Seen::Rang,
                 // `unexpected`, a call the system itself refused, ends here too.
                 _ => panic!("the shim failed: {text}"),
             };
@@ -4972,6 +5191,10 @@ impl WriteRun {
 
 impl WriteWindow {
     fn new() -> Self {
+        Self::on(Waits::Host)
+    }
+
+    fn on(waits: Waits) -> Self {
         let work = TempDir::new().expect("scratch dir");
         fs::write(
             work.path().join("write_window.c"),
@@ -4994,7 +5217,7 @@ impl WriteWindow {
         );
         let shim = work.path().join("write_window.so");
         Self {
-            fixture: ModalFixture::new("WriteWindow"),
+            fixture: ModalFixture::on("WriteWindow", waits),
             _work: work,
             shim,
         }
@@ -5002,8 +5225,20 @@ impl WriteWindow {
 
     /// Runs the program compiled `how` with the shim and `env`.
     fn run(&self, how: Compiled<'_>, mode: &str, env: &[(&str, &str)], steps: &[Step]) -> WriteRun {
+        self.run_from(how, mode, &[], env, steps)
+    }
+
+    /// [`Self::run`] with `signal_setup` changing the signals the program starts with.
+    fn run_from(
+        &self,
+        how: Compiled<'_>,
+        mode: &str,
+        signal_setup: &[&str],
+        env: &[(&str, &str)],
+        steps: &[Step],
+    ) -> WriteRun {
         let what = format!("{} {env:?}", self.fixture.what(how, mode));
-        let mut cmd = self.fixture.command(Some(how), mode, &[]);
+        let mut cmd = self.fixture.command(Some(how), mode, signal_setup);
         cmd.env("LD_PRELOAD", &self.shim)
             .env("WRITE_WINDOW_LOG", "1")
             .env("WRITE_WINDOW_SIGNAL", libc::SIGTERM.to_string())

@@ -23,6 +23,13 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Use runner's Java 25
+        run: |
+          test -n "$JAVA_HOME_25_X64"
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
+      # A change to a file of classlib/src is compared with the TeaVM file it was imported from.
+      - name: Fetch the pinned TeaVM source
+        run: python3 scripts/corpus_fetch.py --only teavm-classlib
       - name: Compare pull request data
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}

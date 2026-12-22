@@ -898,12 +898,11 @@ mod tests {
             ("java/lang/Class", "isRecord", "ClassMetadata"),
             (
                 "java/util/concurrent/CompletableFuture",
-                "completedStage",
+                "delayedExecutor",
                 "CompletableFuture",
             ),
             ("java/lang/Class", "getResource", "ResourceURLs"),
             ("java/util/logging/Logger", "getResourceBundle", "Logging"),
-            ("java/util/Scanner", "skip", "Scanner"),
             ("java/lang/reflect/Array", "newInstance", "ClassMetadata"),
             ("javax/crypto/KEM", "getInstance", "KEM"),
             ("java/lang/Thread", "stop", "ThreadControl"),
@@ -1151,7 +1150,12 @@ mod tests {
     #[test]
     fn missing_library_answers_match_text_and_json() {
         let cases = [
-            ("java/util/Scanner", "findInLine", "planned", "Planned"),
+            (
+                "java/util/concurrent/CompletableFuture",
+                "delayedExecutor",
+                "planned",
+                "Planned",
+            ),
             ("java/nio/file/Path", "toUri", "planned", "Planned"),
             ("java/lang/Class", "forName", "undecided", "See #104"),
             (
@@ -1205,8 +1209,6 @@ mod tests {
     #[test]
     fn page_selectors_cover_missing_overloads_and_assign_their_own_issues() {
         for (owner, member, cause, issue) in [
-            ("java/util/Scanner", "<init>", "Scanner", "#497"),
-            ("java/util/Scanner", "nextInt", "Scanner", "#497"),
             ("java/lang/ScopedValue", "where", "ScopedValues", "#473"),
             (
                 "java/time/chrono/HijrahDate",
@@ -1227,12 +1229,6 @@ mod tests {
                 "newSingleThreadScheduledExecutor",
                 "ScheduledExecutors",
                 "#339",
-            ),
-            (
-                "java/util/concurrent/CompletableFuture",
-                "completedStage",
-                "CompletableFuture",
-                "#501",
             ),
             (
                 "java/util/concurrent/CompletableFuture",
@@ -1416,9 +1412,12 @@ mod tests {
 
     #[test]
     fn feature_pages_append_the_current_gap_line_once() {
-        let scanner = explain(Some("Scanner")).expect("Scanner page exists");
-        assert_eq!(scanner.matches("Planned: #497.").count(), 1, "{scanner}");
-        assert!(scanner.contains("java.util.Scanner: partly missing. Planned: #497."));
+        let logging = explain(Some("Logging")).expect("Logging page exists");
+        assert_eq!(logging.matches("Planned: ").count(), 1, "{logging}");
+        assert!(
+            logging.contains(": partly missing. Planned: #"),
+            "{logging}"
+        );
         let security = explain(Some("SecurityManager")).expect("SecurityManager page exists");
         assert!(
             security.contains("SecurityManager: left out on purpose. The JDK disabled it too.")

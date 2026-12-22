@@ -42,7 +42,7 @@ const PROMPTS: &Session = &[
 ];
 
 /// A new pseudo-terminal: the side the test holds, and the side the program gets.
-fn open_terminal() -> (OwnedFd, OwnedFd) {
+pub(crate) fn open_terminal() -> (OwnedFd, OwnedFd) {
     let (mut controller, mut terminal) = (0, 0);
     // SAFETY: Both descriptors are written to live ints, and null asks for no name and the
     // default settings.
@@ -80,14 +80,14 @@ fn echoes(terminal: &OwnedFd) -> bool {
 }
 
 /// What has appeared on the terminal so far.
-struct Screen<R> {
+pub(crate) struct Screen<R> {
     output: R,
     seen: Vec<u8>,
     matched: usize,
 }
 
 impl<R: Read + AsFd> Screen<R> {
-    fn new(output: R) -> Self {
+    pub(crate) fn new(output: R) -> Self {
         Self {
             output,
             seen: Vec::new(),
@@ -123,7 +123,12 @@ impl<R: Read + AsFd> Screen<R> {
         }
     }
 
-    fn wait_for(&mut self, text: &str) {
+    /// The side of the terminal the screen reads.
+    pub(crate) fn output(&self) -> &R {
+        &self.output
+    }
+
+    pub(crate) fn wait_for(&mut self, text: &str) {
         loop {
             let found = self.seen[self.matched..]
                 .windows(text.len())
