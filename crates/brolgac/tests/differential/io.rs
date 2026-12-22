@@ -214,6 +214,16 @@ fn scanner_stands_at_a_rejected_token_as_openjdk_does() {
 }
 
 #[test]
+fn scanner_input_in_pieces_matches_openjdk() {
+    assert_fixture_parity_all_modes("ScannerChunks", SCANNER_ENV);
+}
+
+#[test]
+fn scanner_returns_what_has_next_accepted_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ScannerRemembered", SCANNER_ENV);
+}
+
+#[test]
 fn scanner_reads_system_in() {
     let inputs: [&[u8]; 6] = [
         b"hello world\n 1 2 x 3.5 0 tail of line\n\n  -7 9999999999 1,000\n",

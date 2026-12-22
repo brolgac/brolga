@@ -41,7 +41,8 @@ import java.util.stream.StreamSupport;
  * it means.
  *
  * <p>{@link #match} differs from the JVM's in two ways. The result has no groups after a number
- * method, and positions always count from the start of the input.
+ * method, and positions count from the start of the input, also after the buffer has dropped
+ * input.
  */
 public final class Scanner implements Iterator<String>, Closeable {
     private static final String WHITESPACE = "\\p{javaWhitespace}+";
@@ -66,6 +67,9 @@ public final class Scanner implements Iterator<String>, Closeable {
      */
     private Pattern delimiter;
 
+    /** How far past {@link #start} the current token search has passed delimiters. */
+    private int passed;
+
     /** The token {@link #findToken} found: {@code buf[tokenStart..tokenEnd)}. */
     private int tokenStart;
     private int tokenEnd;
@@ -80,6 +84,38 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     /** Set by {@code useDelimiter((Pattern) null)}, after which no token can be read. */
     private boolean noDelimiter;
+
+    /*
+     * What the last successful hasNext with a pattern or a type found. A next that asks for the
+     * same thing returns it, whatever the delimiter is by then, and records no match of its own.
+     * A call that searches the input drops it, and hasNext() with no argument does not. The
+     * positions count from the start of the input.
+     */
+    private Pattern foundPattern;
+    private int foundKind;
+    private int foundRadix;
+    private String foundNumber;
+    private int foundStart;
+    private int foundEnd;
+    private boolean foundLine;
+
+    /*
+     * The radix of the latest number method, 10 for a decimal type. A remembered integer is
+     * returned only to a call that asks for this radix.
+     */
+    private int lastRadix = 10;
+
+    private static final int BYTE = 1;
+    private static final int SHORT = 2;
+    private static final int INT = 3;
+    private static final int LONG = 4;
+    private static final int BIG_INTEGER = 5;
+    private static final int FLOAT = 6;
+    private static final int DOUBLE = 7;
+    private static final int BIG_DECIMAL = 8;
+
+    /** The last pattern compiled for hasNext(String) or next(String), which then share it. */
+    private Pattern compiled;
 
     /** The number of characters dropped from the front of {@link #buf}. */
     private int dropped;
@@ -236,6 +272,7 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public Scanner reset() {
+        forget();
         modCount++;
         delimiter = null;
         noDelimiter = false;
@@ -250,8 +287,10 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public Scanner useLocale(Locale newLocale) {
-        modCount++;
-        locale = Objects.requireNonNull(newLocale);
+        if (!newLocale.equals(locale)) {
+            modCount++;
+        }
+        locale = newLocale;
         knowsSeparators = LocaleSupport.hasScannerSeparators(locale);
         return this;
     }
@@ -261,7 +300,11 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public Scanner useRadix(int newRadix) {
-        radix = checkRadix(newRadix);
+        checkRadix(newRadix);
+        if (newRadix != radix) {
+            modCount++;
+        }
+        radix = newRadix;
         return this;
     }
 
@@ -367,6 +410,9 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     private void markToken() {
+        if (tokenStart < 0) {
+            return;
+        }
         matchStart = tokenStart;
         matchEnd = tokenEnd;
         matchSeparator = -1;
@@ -503,12 +549,23 @@ public final class Scanner implements Iterator<String>, Closeable {
      * of input.
      */
     private boolean findToken() {
+        startToken();
+        return readToken();
+    }
+
+    /** What every call that looks for a token does first. */
+    private void startToken() {
         ensureOpen();
         if (noDelimiter) {
             throw new IllegalArgumentException("Pattern cannot be null");
         }
         modCount++;
         clearMatch();
+        passed = 0;
+    }
+
+    /** Reads until the buffer holds the whole next token. Returns false when there is none. */
+    private boolean readToken() {
         while (true) {
             boolean found = delimiter == null ? findWhitespaceToken() : findDelimitedToken();
             if (found) {
@@ -547,17 +604,15 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     /**
      * Finds a token ended by the delimiter pattern. A match that reaches the end of the buffer
-     * before input ends could change with more input, so it does not count yet.
+     * before input ends could change with more input, so it does not count yet. The delimiter in
+     * front of the token is passed once, and a later read does not match it again.
      */
     private boolean findDelimitedToken() {
-        Matcher m = delimiter.matcher(new Chars());
-        m.useTransparentBounds(true).useAnchoringBounds(false);
-        m.region(start, end);
-        boolean skipped = m.lookingAt();
-        if (m.hitEnd() && !endOfInput) {
+        Matcher m = delimiterMatcher();
+        if (passed == 0 && !passDelimiter(m)) {
             return false;
         }
-        int from = skipped ? m.end() : start;
+        int from = start + passed;
         // No token starts at the end of the buffer, even where the delimiter can match empty.
         if (from == end) {
             return false;
@@ -568,7 +623,7 @@ public final class Scanner implements Iterator<String>, Closeable {
         while (ends && m.start() == from && m.end() == from) {
             ends = m.find();
         }
-        if (ends) {
+        if (ends && (endOfInput || !m.requireEnd())) {
             tokenStart = from;
             tokenEnd = m.start();
             return true;
@@ -579,6 +634,40 @@ public final class Scanner implements Iterator<String>, Closeable {
         tokenStart = from;
         tokenEnd = end;
         return true;
+    }
+
+    private Matcher delimiterMatcher() {
+        return delimiter.matcher(new Chars()).useTransparentBounds(true).useAnchoringBounds(false);
+    }
+
+    /**
+     * Passes the delimiter that stands {@link #passed} characters into the buffer, if one does.
+     * Returns false when more input could change that match.
+     */
+    private boolean passDelimiter(Matcher m) {
+        m.region(start + passed, end);
+        if (m.lookingAt()) {
+            if (m.hitEnd() && !endOfInput) {
+                return false;
+            }
+            passed = m.end() - start;
+        }
+        return true;
+    }
+
+    /**
+     * Whether input is left behind the delimiters. With a delimiter pattern, each read passes at
+     * most one more match, so the answer depends on how the input arrives, as it does in the JDK.
+     */
+    private boolean tokenHasBegun() {
+        if (delimiter == null) {
+            int i = start;
+            while (i < end && Character.isWhitespace(buf[i])) {
+                i++;
+            }
+            return i < end;
+        }
+        return passDelimiter(delimiterMatcher()) && start + passed < end;
     }
 
     /** The scanner's unconsumed buffer as a char sequence, indexed like {@link #buf}. */
@@ -614,6 +703,7 @@ public final class Scanner implements Iterator<String>, Closeable {
      * and throws NoSuchElementException.
      */
     private String peekToken() {
+        forget();
         if (!findToken()) {
             start = end;
             throw new NoSuchElementException();
@@ -627,9 +717,17 @@ public final class Scanner implements Iterator<String>, Closeable {
         start = tokenEnd;
     }
 
+    /** Answers as soon as a token has begun, so it can return before the token has all arrived. */
     @Override
     public boolean hasNext() {
-        return findToken();
+        startToken();
+        while (!tokenHasBegun()) {
+            if (endOfInput) {
+                return false;
+            }
+            readMore();
+        }
+        return true;
     }
 
     @Override
@@ -639,33 +737,100 @@ public final class Scanner implements Iterator<String>, Closeable {
         return t;
     }
 
+    private void forget() {
+        foundPattern = null;
+        foundLine = false;
+        foundKind = 0;
+    }
+
+    /** Records where the token a hasNext accepted stands. */
+    private void found(Pattern pattern) {
+        foundPattern = pattern;
+        foundLine = false;
+        foundStart = dropped + tokenStart;
+        foundEnd = dropped + tokenEnd;
+    }
+
+    private boolean foundNumber(int kind, int radix, String form) {
+        found(null);
+        foundKind = kind;
+        foundRadix = radix;
+        foundNumber = form;
+        return true;
+    }
+
+    /**
+     * A token of the right form whose value does not fit. The JDK takes its position and keeps the
+     * value it remembered before.
+     */
+    private boolean outOfRange() {
+        found(null);
+        return false;
+    }
+
+    private boolean notFound() {
+        foundPattern = null;
+        foundLine = false;
+        return false;
+    }
+
+    /**
+     * Makes what a hasNext found the current token and returns its text. The token has no start,
+     * so that consuming it records no match.
+     */
+    private String takeFound() {
+        tokenStart = foundStart - dropped;
+        tokenEnd = foundEnd - dropped;
+        String text = token();
+        tokenStart = -1;
+        forget();
+        modCount++;
+        return text;
+    }
+
+    private Pattern compile(String pattern) {
+        if (compiled == null || !compiled.pattern().equals(pattern)) {
+            compiled = Pattern.compile(pattern);
+        }
+        return compiled;
+    }
+
     public boolean hasNext(String pattern) {
-        return hasNext(Pattern.compile(pattern));
+        return hasNext(compile(pattern));
     }
 
     public String next(String pattern) {
-        return next(Pattern.compile(pattern));
+        return next(compile(pattern));
     }
 
     public boolean hasNext(Pattern pattern) {
         ensureOpen();
         Objects.requireNonNull(pattern);
-        return findToken() && matchesToken(pattern);
+        if (!findToken() || !matchesToken(pattern)) {
+            return notFound();
+        }
+        found(pattern);
+        return true;
     }
 
     public String next(Pattern pattern) {
         ensureOpen();
         Objects.requireNonNull(pattern);
-        String t = peekToken();
-        if (!matchesToken(pattern)) {
-            throw new InputMismatchException();
+        String t;
+        if (pattern == foundPattern) {
+            t = takeFound();
+        } else {
+            t = peekToken();
+            if (!matchesToken(pattern)) {
+                throw new InputMismatchException();
+            }
         }
         consumeToken();
         return t;
     }
 
     private boolean matchesToken(Pattern pattern) {
-        Matcher m = pattern.matcher(new Chars()).region(tokenStart, tokenEnd);
+        Matcher m = matcher(pattern, tokenStart, tokenEnd);
         if (!m.matches()) {
             return false;
         }
@@ -687,6 +852,7 @@ public final class Scanner implements Iterator<String>, Closeable {
      */
     private int findLineEnd() {
         ensureOpen();
+        forget();
         modCount++;
         clearMatch();
         while (true) {
@@ -712,10 +878,12 @@ public final class Scanner implements Iterator<String>, Closeable {
             return false;
         }
         markLine(sep);
+        foundLine = true;
         return true;
     }
 
     public String nextLine() {
+        boolean recordsNoMatch = foundLine && matchStart < 0 && matched == null;
         int sep = findLineEnd();
         if (sep < 0 && start == end) {
             throw new NoSuchElementException("No line found");
@@ -723,6 +891,9 @@ public final class Scanner implements Iterator<String>, Closeable {
         markLine(sep);
         String line = new String(buf, start, matchSeparator - start);
         start = matchEnd;
+        if (recordsNoMatch) {
+            clearMatch();
+        }
         return line;
     }
 
@@ -779,6 +950,7 @@ public final class Scanner implements Iterator<String>, Closeable {
         if (horizon < 0) {
             throw new IllegalArgumentException("horizon < 0");
         }
+        forget();
         modCount++;
         clearMatch();
         while (true) {
@@ -802,6 +974,7 @@ public final class Scanner implements Iterator<String>, Closeable {
     public Scanner skip(Pattern pattern) {
         ensureOpen();
         Objects.requireNonNull(pattern);
+        forget();
         modCount++;
         clearMatch();
         while (true) {
@@ -896,6 +1069,7 @@ public final class Scanner implements Iterator<String>, Closeable {
          */
         @Override
         MatchResult take() {
+            forget();
             modCount++;
             clearMatch();
             while (true) {
@@ -922,9 +1096,10 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     public boolean hasNextBoolean() {
         if (!findToken() || !isBoolean(token())) {
-            return false;
+            return notFound();
         }
         markToken();
+        found(null);
         return true;
     }
 
@@ -946,7 +1121,7 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public boolean hasNextByte(int radix) {
-        return hasInteger(radix, Byte.MIN_VALUE, Byte.MAX_VALUE);
+        return hasInteger(BYTE, radix, Byte.MIN_VALUE, Byte.MAX_VALUE);
     }
 
     public boolean hasNextShort() {
@@ -954,7 +1129,7 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public boolean hasNextShort(int radix) {
-        return hasInteger(radix, Short.MIN_VALUE, Short.MAX_VALUE);
+        return hasInteger(SHORT, radix, Short.MIN_VALUE, Short.MAX_VALUE);
     }
 
     public boolean hasNextInt() {
@@ -962,7 +1137,7 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public boolean hasNextInt(int radix) {
-        return hasInteger(radix, Integer.MIN_VALUE, Integer.MAX_VALUE);
+        return hasInteger(INT, radix, Integer.MIN_VALUE, Integer.MAX_VALUE);
     }
 
     public boolean hasNextLong() {
@@ -970,12 +1145,13 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public boolean hasNextLong(int radix) {
-        return hasInteger(radix, Long.MIN_VALUE, Long.MAX_VALUE);
+        return hasInteger(LONG, radix, Long.MIN_VALUE, Long.MAX_VALUE);
     }
 
     /** The next token's {@link #integerForm}, matched and not consumed, or null. */
     private String peekInteger(int radix) {
         checkRadix(radix);
+        lastRadix = radix;
         if (!findToken()) {
             return null;
         }
@@ -986,16 +1162,16 @@ public final class Scanner implements Iterator<String>, Closeable {
         return digits;
     }
 
-    private boolean hasInteger(int radix, long min, long max) {
+    private boolean hasInteger(int kind, int radix, long min, long max) {
         String digits = peekInteger(radix);
         if (digits == null) {
-            return false;
+            return notFound();
         }
         try {
             long v = Long.parseLong(digits, radix);
-            return v >= min && v <= max;
+            return v >= min && v <= max ? foundNumber(kind, radix, digits) : outOfRange();
         } catch (NumberFormatException e) {
-            return false;
+            return outOfRange();
         }
     }
 
@@ -1004,10 +1180,10 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public byte nextByte(int radix) {
-        String digits = nextIntegerForm(radix);
+        String digits = nextIntegerForm(BYTE, radix);
         byte v;
         try {
-            v = Byte.parseByte(digits, radix);
+            v = Byte.parseByte(digits, foundRadix);
         } catch (NumberFormatException e) {
             throw new InputMismatchException(e.getMessage());
         }
@@ -1020,10 +1196,10 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public short nextShort(int radix) {
-        String digits = nextIntegerForm(radix);
+        String digits = nextIntegerForm(SHORT, radix);
         short v;
         try {
-            v = Short.parseShort(digits, radix);
+            v = Short.parseShort(digits, foundRadix);
         } catch (NumberFormatException e) {
             throw new InputMismatchException(e.getMessage());
         }
@@ -1036,10 +1212,10 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public int nextInt(int radix) {
-        String digits = nextIntegerForm(radix);
+        String digits = nextIntegerForm(INT, radix);
         int v;
         try {
-            v = Integer.parseInt(digits, radix);
+            v = Integer.parseInt(digits, foundRadix);
         } catch (NumberFormatException e) {
             throw new InputMismatchException(e.getMessage());
         }
@@ -1052,10 +1228,10 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public long nextLong(int radix) {
-        String digits = nextIntegerForm(radix);
+        String digits = nextIntegerForm(LONG, radix);
         long v;
         try {
-            v = Long.parseLong(digits, radix);
+            v = Long.parseLong(digits, foundRadix);
         } catch (NumberFormatException e) {
             throw new InputMismatchException(e.getMessage());
         }
@@ -1063,12 +1239,25 @@ public final class Scanner implements Iterator<String>, Closeable {
         return v;
     }
 
-    /** The next token's {@link #integerForm}, matched and not consumed. */
-    private String nextIntegerForm(int radix) {
+    /**
+     * The next token's {@link #integerForm}, matched and not consumed. {@link #foundRadix} is the
+     * radix to read it in.
+     */
+    private String nextIntegerForm(int kind, int radix) {
         checkRadix(radix);
-        String digits = integerForm(peekToken(), radix);
-        if (digits == null) {
-            throw new InputMismatchException();
+        boolean remembered = foundKind == kind && lastRadix == radix;
+        lastRadix = radix;
+        String digits;
+        if (remembered) {
+            ensureOpen();
+            takeFound();
+            digits = foundNumber;
+        } else {
+            foundRadix = radix;
+            digits = integerForm(peekToken(), radix);
+            if (digits == null) {
+                throw new InputMismatchException();
+            }
         }
         markToken();
         return digits;
@@ -1081,13 +1270,13 @@ public final class Scanner implements Iterator<String>, Closeable {
     public boolean hasNextBigInteger(int radix) {
         String digits = peekInteger(radix);
         if (digits == null) {
-            return false;
+            return notFound();
         }
         try {
             new BigInteger(digits, radix);
-            return true;
+            return foundNumber(BIG_INTEGER, radix, digits);
         } catch (NumberFormatException e) {
-            return false;
+            return outOfRange();
         }
     }
 
@@ -1096,10 +1285,10 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public BigInteger nextBigInteger(int radix) {
-        String digits = nextIntegerForm(radix);
+        String digits = nextIntegerForm(BIG_INTEGER, radix);
         BigInteger v;
         try {
-            v = new BigInteger(digits, radix);
+            v = new BigInteger(digits, foundRadix);
         } catch (NumberFormatException e) {
             throw new InputMismatchException(e.getMessage());
         }
@@ -1110,13 +1299,13 @@ public final class Scanner implements Iterator<String>, Closeable {
     // A radix does not apply to the forms with a fraction or an exponent, which are decimal.
 
     public boolean hasNextFloat() {
-        return hasNextDouble();
+        return hasDecimal(FLOAT);
     }
 
     public float nextFloat() {
         float v;
         try {
-            v = Float.parseFloat(nextDecimalForm());
+            v = Float.parseFloat(nextDecimalForm(FLOAT));
         } catch (NumberFormatException e) {
             throw new InputMismatchException(e.getMessage());
         }
@@ -1125,26 +1314,31 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public boolean hasNextDouble() {
+        return hasDecimal(DOUBLE);
+    }
+
+    private boolean hasDecimal(int kind) {
+        lastRadix = 10;
         if (!findToken()) {
-            return false;
+            return notFound();
         }
         String s = decimalForm(token());
         if (s == null) {
-            return false;
+            return notFound();
         }
         markToken();
         try {
             Double.parseDouble(s);
-            return true;
+            return foundNumber(kind, 0, s);
         } catch (NumberFormatException e) {
-            return false;
+            return outOfRange();
         }
     }
 
     public double nextDouble() {
         double v;
         try {
-            v = Double.parseDouble(nextDecimalForm());
+            v = Double.parseDouble(nextDecimalForm(DOUBLE));
         } catch (NumberFormatException e) {
             throw new InputMismatchException(e.getMessage());
         }
@@ -1153,36 +1347,51 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     /** The next token's {@link #decimalForm}, matched and not consumed. */
-    private String nextDecimalForm() {
-        String s = decimalForm(peekToken());
-        if (s == null) {
-            throw new InputMismatchException();
+    private String nextDecimalForm(int kind) {
+        ensureOpen();
+        String s;
+        if (foundKind == kind) {
+            takeFound();
+            s = foundNumber;
+        } else {
+            s = decimalForm(peekToken());
+            if (s == null) {
+                throw new InputMismatchException();
+            }
         }
         markToken();
         return s;
     }
 
     public boolean hasNextBigDecimal() {
+        lastRadix = 10;
         if (!findToken()) {
-            return false;
+            return notFound();
         }
         String s = finiteForm(token());
         if (s == null) {
-            return false;
+            return notFound();
         }
         markToken();
         try {
             new BigDecimal(s);
-            return true;
+            return foundNumber(BIG_DECIMAL, 0, s);
         } catch (NumberFormatException e) {
-            return false;
+            return outOfRange();
         }
     }
 
     public BigDecimal nextBigDecimal() {
-        String s = finiteForm(peekToken());
-        if (s == null) {
-            throw new InputMismatchException();
+        ensureOpen();
+        String s;
+        if (foundKind == BIG_DECIMAL) {
+            takeFound();
+            s = foundNumber;
+        } else {
+            s = finiteForm(peekToken());
+            if (s == null) {
+                throw new InputMismatchException();
+            }
         }
         markToken();
         BigDecimal v;

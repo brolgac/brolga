@@ -111,7 +111,7 @@ public class ScannerStreams {
         });
         for (String call : new String[] {"match", "delimiter", "useDelimiter", "locale", "useLocale", "radix",
                 "useRadix", "reset", "toString", "ioException", "hasNextLine", "findInLine", "skip", "hasNextInt",
-                "close"}) {
+                "useRadix16", "useLocaleRoot", "useLocaleEqual", "close"}) {
             for (String kind : new String[] {"tokens", "findAll"}) {
                 probe(call + " during " + kind, () -> {
                     Scanner s = new Scanner("a b c d");
@@ -133,6 +133,9 @@ public class ScannerStreams {
                             case "useLocale" -> s.useLocale(java.util.Locale.US);
                             case "radix" -> s.radix();
                             case "useRadix" -> s.useRadix(10);
+                            case "useRadix16" -> s.useRadix(16);
+                            case "useLocaleRoot" -> s.useLocale(java.util.Locale.ROOT);
+                            case "useLocaleEqual" -> s.useLocale(java.util.Locale.of("en", "US"));
                             case "reset" -> s.reset();
                             case "toString" -> s.toString();
                             case "ioException" -> s.ioException();
