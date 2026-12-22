@@ -15,6 +15,10 @@ Builds that name the same tree share one compiler. --brolgac-arg NAME=ARG adds A
 brolgac command, so one tree can be compared under different compiler options, for example
 --build slab=. --build region=. --brolgac-arg region=--collector --brolgac-arg region=mark-region.
 
+A program for which any build's output differs from java's gets no change column and no
+instruction counts, and the script exits with a failure after writing its results. LIMIT, below,
+says what the check covers.
+
 usage: compare_builds.py --out DIR --cache DIR --build NAME=TREE [--build NAME=TREE ...]
                          [--brolgac-arg NAME=ARG ...] [--only PROGRAM ...] [--runs N] [--warmup N]
                          [--callgrind PROGRAM ...] [--functions NAME ...] [--cache-sim]
@@ -50,6 +54,8 @@ PROGRAMS = nic.PROGRAMS + [
                 nic.build_simple(lambda ctx: [nic.REPO / "tests" / "benchmarks" / "BenchEarlyPeak.java"],
                                  "BenchEarlyPeak")),
 ]
+LIMIT = ("Only what a program's last timed launch printed and wrote is checked. The other launches and the "
+         "callgrind run are not.")
 VALGRIND_MOUNTS = ["/usr/bin/valgrind", "/usr/bin/valgrind.bin", "/usr/libexec/valgrind"]
 
 
@@ -163,7 +169,10 @@ def write_markdown(results, builds, path):
              "| --- | --- | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |"]
     for program, row in results.items():
         for name, r in row["builds"].items():
-            change = "" if name == base else f"{100 * (r['median_ms'] / row['builds'][base]['median_ms'] - 1):+.1f}%"
+            if not row["compared"]:
+                change = "not compared"
+            else:
+                change = "" if name == base else f"{100 * (r['median_ms'] / row['builds'][base]['median_ms'] - 1):+.1f}%"
             instructions = f"{r['callgrind']['instructions'] / 1e6:,.1f} M" if "callgrind" in r else ""
             cache = r.get("callgrind", {}).get("cache")
             misses = f"{cache['D1mr'] / 1e6:,.2f} M | {cache['D1mw'] / 1e6:,.2f} M" if cache else " | "
@@ -180,7 +189,7 @@ def write_markdown(results, builds, path):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0], epilog=LIMIT)
     parser.add_argument("--out", type=pathlib.Path, required=True)
     parser.add_argument("--cache", type=pathlib.Path, required=True)
     parser.add_argument("--build", action="append", required=True, metavar="NAME=TREE")
@@ -228,17 +237,22 @@ def main(argv=None):
         for b in builds:
             r = timed_runs(ctx, work, b["name"], binaries[b["name"]], program)
             r["matches_java"] = all(r[key] == reference[key] for key in ("stdout_md5", "artifacts_sha256"))
-            if program.name in args.callgrind:
-                r["callgrind"] = callgrind(ctx, work, b["name"], binaries[b["name"]], program, args.functions,
-                                           args.cache_sim)
             row["builds"][b["name"]] = r
             print(f"{program.name:13} {b['name']:10} {r['median_ms']:8.1f} ms [{r['p25_ms']:.1f}-{r['p75_ms']:.1f}]"
                   f"  peak {r['peak_mb']:5.1f} MB  sys {r['sys_ms']:4.1f}  match {r['matches_java']}", flush=True)
+        row["compared"] = all(r["matches_java"] for r in row["builds"].values())
+        if row["compared"] and program.name in args.callgrind:
+            for b in builds:
+                row["builds"][b["name"]]["callgrind"] = callgrind(ctx, work, b["name"], binaries[b["name"]], program,
+                                                                  args.functions, args.cache_sim)
         results[program.name] = row
     names = [b["name"] for b in builds]
     (out / "results.json").write_text(json.dumps(results, indent=1) + "\n")
     write_markdown(results, names, out / "results.md")
     print(f"wrote {out / 'results.md'}")
+    differing = [name for name, row in results.items() if not row["compared"]]
+    if differing:
+        raise SystemExit(f"output differs from java's, so nothing is compared for: {', '.join(differing)}")
 
 
 def context_reads():
@@ -277,28 +291,57 @@ def selftest():
         f"the walk through native_image_compare reaches too little: {sorted(reads)}"
     assert reads <= fields, f"read from the context and not a field of nic.Context: {sorted(reads - fields)}"
 
-    # A whole comparison in which every program that would be started is faked.
+    # Whole comparisons in which every program that would be started is faked.
     sample = json.dumps({"wall": 1, "user": 1, "sys": 0, "maxrss_kb": 1024, "status": 0}) + "\n"
-    containers = []
+    containers, fault = [], None
 
     def fake_run(cmd, **_):
         cmd = [str(word) for word in cmd]
+        status = 0
         if cmd[0] == "docker":
             containers.append(cmd)
             folder = pathlib.Path(next(w for w in cmd if w.endswith(":/out")).removesuffix(":/out"))
+            binary = next((w for w in cmd if w.endswith(":/program:ro")), None)
+            side = pathlib.Path(binary.removesuffix(":/program:ro")).stem if binary else "java"
             (folder / "stdout").write_text("out\n")
             (folder / "runs.json").write_text(sample)
             (folder / "cg.out").write_text("")
             if any(w.endswith(":/input:ro") for w in cmd):
                 (folder / nic.REQUIRED_OUTPUTS["kanzi"][0]).write_text("packed")
+            match fault:
+                case (bad, "stdout") if bad == side:
+                    (folder / "stdout").write_text("other\n")
+                case (bad, "file") if bad == side:
+                    (folder / "data").mkdir()
+                    (folder / "data" / "stdout").write_text("extra")
+                case (bad, "exit") if bad == side:
+                    status = 1
         elif cmd[0].endswith("/measure"):
             pathlib.Path(cmd[4]).write_text(sample)
         totals = "1,000 (100.0%)  PROGRAM TOTALS\n" if cmd[0] == "callgrind_annotate" else ""
-        return subprocess.CompletedProcess(cmd, 0, stdout=totals, stderr="")
+        return subprocess.CompletedProcess(cmd, status, stdout=totals, stderr="")
 
     hello = next(p for p in PROGRAMS if p.name == "hello")
     # A name with a folder in it, and an input to mount.
     with_input = dataclasses.replace(hello, name="selftest/input", input_kind="kanzi")
+
+    def compare(root, planted):
+        """One comparison of builds `a` and `b` with `planted` wrong: how it ended, and what it wrote."""
+        nonlocal fault
+        fault = planted
+        containers.clear()
+        out = pathlib.Path(tempfile.mkdtemp(dir=root)) / "out"
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                main(["--out", str(out), "--cache", str(root / "cache"), "--build", f"a={root}", "--build", f"b={root}",
+                      "--only", hello.name, with_input.name, "--callgrind", with_input.name])
+            ended = None
+        except SystemExit as e:
+            ended = str(e)
+        if not (out / "results.json").exists():
+            return ended, None, None
+        return ended, json.loads((out / "results.json").read_text()), (out / "results.md").read_text()
+
     saved = subprocess.run, shutil.which, build_tree
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp).resolve()
@@ -308,20 +351,35 @@ def selftest():
         build_tree = lambda name, tree, out: {"brolgac": root / "brolgac", "runtime": root / "rt.a",
                                               "stdlib": root / "stdlib"}
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                main(["--out", str(root / "out"), "--cache", str(root / "cache"), "--build", f"a={root}",
-                      "--build", f"b={root}", "--only", hello.name, with_input.name, "--callgrind", with_input.name])
+            ended, results, markdown = compare(root, None)
+            assert ended is None, ended
+            assert [b["matches_java"] for row in results.values() for b in row["builds"].values()] == [True] * 4, results
+            assert "+0.0%" in markdown and "callgrind" in results[with_input.name]["builds"]["b"], markdown
+            # java and two builds of each program, and callgrind for both builds of one.
+            assert len(containers) == 8, containers
+            for cmd in containers:
+                assert [cmd[i + 1] for i, word in enumerate(cmd) if word == "-e"] == [f"LC_ALL={nic.RUN_LOCALE}"], cmd
+                reads_input = any(with_input.name in word for word in cmd)
+                assert any(word.endswith(":/input:ro") for word in cmd) == reads_input, cmd
+
+            # Either build, the baseline `a` among them, prints or writes something else.
+            for planted in (("b", "stdout"), ("b", "file"), ("a", "stdout"), ("a", "file")):
+                ended, results, markdown = compare(root, planted)
+                assert ended and hello.name in ended and with_input.name in ended, (planted, ended)
+                for row in results.values():
+                    assert not row["compared"], (planted, row)
+                    assert {n: b["matches_java"] for n, b in row["builds"].items()} == {
+                        "a": planted[0] != "a", "b": planted[0] != "b"}, (planted, row)
+                    assert not any("callgrind" in b for b in row["builds"].values()), (planted, row)
+                assert "%" not in markdown and markdown.count("not compared") == 4, (planted, markdown)
+                assert not any("valgrind" in word for cmd in containers for word in cmd), planted
+
+            for side in ("java", "a", "b"):
+                ended, results, _ = compare(root, (side, "exit"))
+                assert ended and "failed" in ended and results is None, (side, ended)
         finally:
             subprocess.run, shutil.which, build_tree = saved
             PROGRAMS.remove(with_input)
-        results = json.loads((root / "out" / "results.json").read_text())
-    assert [b["matches_java"] for row in results.values() for b in row["builds"].values()] == [True] * 4, results
-    # java and two builds of each program, and callgrind for both builds of one.
-    assert len(containers) == 8, containers
-    for cmd in containers:
-        assert [cmd[i + 1] for i, word in enumerate(cmd) if word == "-e"] == [f"LC_ALL={nic.RUN_LOCALE}"], cmd
-        reads_input = any(with_input.name in word for word in cmd)
-        assert any(word.endswith(":/input:ro") for word in cmd) == reads_input, cmd
     print("compare_builds selftest: ok")
 
 
