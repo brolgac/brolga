@@ -1827,7 +1827,7 @@ pub unsafe extern "C" fn jrt_fs_open_hooked(path: *const JrtObjectHeader, flags:
     let open = || unsafe { libc::open(name.as_ptr(), os, 0o666 as libc::c_uint) };
     let fd = match shutdown::call_interruptibly(look, open) {
         Ok(fd) => above_standard(fd),
-        Err(error) => return -error,
+        Err(error) => return -crate::platform::translate_errno(error),
     };
     if fd < 0 {
         return fd;
@@ -2049,6 +2049,27 @@ mod tests {
         fs::remove_dir(&base).expect("the folder is empty");
         // 1024 sets of flags, less those that create or truncate and cannot write.
         assert_eq!(compared, (1024 - 224) * 5);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(miri, ignore = "Miri has no O_NOFOLLOW")]
+    fn a_hook_programs_failed_open_reports_javas_error_number() {
+        let _guard = crate::gc::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::reset_runtime();
+        let base = std::env::temp_dir().join(format!("brolga-open-errno-{}", std::process::id()));
+        fs::create_dir_all(&base).expect("a folder for the test");
+        let folder = base.join("case");
+        // As on macOS, the system's number for this failure is not the one Java knows.
+        crate::platform::test_errnos::PAIRS.set(&[(libc::ELOOP, 62)]);
+        let plain = outcome(jrt_fs_open, &folder, "link", OPEN_NOFOLLOW);
+        let hooked = outcome(jrt_fs_open_hooked, &folder, "link", OPEN_NOFOLLOW);
+        crate::platform::test_errnos::PAIRS.set(&[]);
+        fs::remove_dir(&base).expect("the folder is empty");
+        assert_eq!(plain.0, Err(62));
+        assert_eq!(hooked, plain);
     }
 
     #[test]

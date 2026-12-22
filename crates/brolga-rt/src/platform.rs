@@ -166,23 +166,41 @@ const _: () = assert!(
         && libc::EILSEQ == java::EILSEQ
 );
 
+/// macOS's numbers for the three errors that differ, each with Java's (`errno.h`).
+#[cfg(any(target_os = "macos", test))]
+const MACOS_ERRNOS: [(i32, i32); 3] =
+    [(66, java::ENOTEMPTY), (62, java::ELOOP), (92, java::EILSEQ)];
+#[cfg(target_os = "macos")]
+const _: () = assert!(
+    libc::ENOTEMPTY == MACOS_ERRNOS[0].0
+        && libc::ELOOP == MACOS_ERRNOS[1].0
+        && libc::EILSEQ == MACOS_ERRNOS[2].0
+);
+
 /// Turns the system's error number into the one Java code knows, and back again.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(test)))]
 #[inline]
 pub(crate) fn translate_errno(errno: i32) -> i32 {
     errno
 }
 
+/// The pairs that a test thread gives Linux, so that it has numbers to translate as macOS does.
+#[cfg(all(target_os = "linux", test))]
+pub(crate) mod test_errnos {
+    thread_local! {
+        pub(crate) static PAIRS: std::cell::Cell<&'static [(i32, i32)]> =
+            const { std::cell::Cell::new(&[]) };
+    }
+}
+
+#[cfg(all(target_os = "linux", test))]
+pub(crate) fn translate_errno(errno: i32) -> i32 {
+    swap_errno(errno, test_errnos::PAIRS.get())
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn translate_errno(errno: i32) -> i32 {
-    swap_errno(
-        errno,
-        &[
-            (libc::ENOTEMPTY, java::ENOTEMPTY),
-            (libc::ELOOP, java::ELOOP),
-            (libc::EILSEQ, java::EILSEQ),
-        ],
-    )
+    swap_errno(errno, &MACOS_ERRNOS)
 }
 
 /// Exchanges the two numbers of a pair. A number in no pair stays. Exchanging keeps every number
@@ -256,11 +274,11 @@ pub(crate) unsafe fn unlinkat(
     }
 }
 
-/// Unlinks `name` when it is not a folder, and otherwise fails with `EISDIR` as Linux does.
+/// Unlinks `name` when it is not a folder, and otherwise fails with `EISDIR` as Linux does, so
+/// that `File.delete` goes on to `rmdir`.
 ///
-/// macOS lets a super-user unlink a folder, which orphans what the folder holds (unlink(2)). The
-/// check and the unlink are two calls, so a super-user can still do that to a folder that another
-/// process puts at `name` between them. The system refuses every other user.
+/// unlink(2) permits a super-user to unlink a folder. XNU refuses that with `EPERM` for every
+/// user (`vn_authorize_unlink`), and this does not rely on the refusal.
 ///
 /// # Safety
 /// `name` must be a C string.
@@ -288,24 +306,25 @@ mod tests {
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
 
-    use super::{java, privileged_credentials, swap_errno, unlink_unless_folder};
-
-    /// The pairs `translate_errno` has on macOS, with that system's numbers (errno.h).
-    const MACOS: [(i32, i32); 3] = [(66, java::ENOTEMPTY), (62, java::ELOOP), (92, java::EILSEQ)];
+    use super::{MACOS_ERRNOS, java, privileged_credentials, swap_errno, unlink_unless_folder};
 
     #[test]
     fn a_macos_error_number_becomes_javas_and_back() {
-        for (host, java) in MACOS {
-            assert_eq!(swap_errno(host, &MACOS), java);
-            assert_eq!(swap_errno(java, &MACOS), host);
+        assert_eq!(
+            MACOS_ERRNOS.map(|(_, java)| java),
+            [java::ENOTEMPTY, java::ELOOP, java::EILSEQ]
+        );
+        for (host, java) in MACOS_ERRNOS {
+            assert_eq!(swap_errno(host, &MACOS_ERRNOS), java);
+            assert_eq!(swap_errno(java, &MACOS_ERRNOS), host);
         }
-        assert_eq!(swap_errno(java::ENOENT, &MACOS), java::ENOENT);
-        assert_eq!(swap_errno(0, &MACOS), 0);
+        assert_eq!(swap_errno(java::ENOENT, &MACOS_ERRNOS), java::ENOENT);
+        assert_eq!(swap_errno(0, &MACOS_ERRNOS), 0);
     }
 
     #[test]
     fn translating_keeps_every_error_number_distinct() {
-        let mut translated: Vec<i32> = (0..200).map(|n| swap_errno(n, &MACOS)).collect();
+        let mut translated: Vec<i32> = (0..200).map(|n| swap_errno(n, &MACOS_ERRNOS)).collect();
         translated.sort_unstable();
         assert_eq!(translated, (0..200).collect::<Vec<_>>());
     }
