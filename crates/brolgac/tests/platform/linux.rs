@@ -8,7 +8,7 @@ use std::{
         unix::{ffi::OsStrExt, process::CommandExt},
     },
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command, ExitStatus},
     time::Duration,
 };
 
@@ -42,6 +42,24 @@ pub fn end_with_starting_thread(cmd: &mut Command) {
         })
     };
 }
+
+/// Sends SIGKILL to the group that `leader`, an unreaped child, leads.
+pub fn kill_group(leader: &Child) -> io::Result<()> {
+    let group = libc::pid_t::try_from(leader.id()).expect("a pid fits in pid_t");
+    // SAFETY: killpg takes both arguments by value.
+    match unsafe { libc::killpg(group, libc::SIGKILL) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+/// The address-space limit the launcher gives a program bounded to `mib`.
+pub fn address_space_limit(mib: u64) -> Option<u64> {
+    Some(mib)
+}
+
+/// Nothing to add to a launch: the launcher sets the limit and the parent-death signal itself.
+pub fn supervise_launch(_cmd: &mut Command, _bound_mib: Option<u64>) {}
 
 /// A child process held by a pidfd, which names that process and no other that takes its pid.
 pub struct ProcessHandle(OwnedFd);
@@ -101,12 +119,17 @@ impl ProcessHandle {
         }
         result == 1
     }
+
+    /// Collects the status of `child`, the process this handle watches.
+    pub fn reap(&self, child: &mut Child) -> io::Result<ExitStatus> {
+        child.wait()
+    }
 }
 
 /// The peak resident memory and peak address space of `pid`, in KiB. None while the process has
 /// no memory map, as exec and exit can leave it. `wait4` would not do, because its resident size
 /// can include pages inherited from the test harness before exec.
-pub fn memory_peaks(pid: u32) -> Option<(u64, u64)> {
+pub fn memory_peaks(pid: u32) -> Option<(u64, Option<u64>)> {
     let status = fs::read_to_string(proc_file(pid, "status")).expect("read child status");
     let peak = |key: &str| {
         status
@@ -124,7 +147,7 @@ pub fn memory_peaks(pid: u32) -> Option<(u64, u64)> {
     peak("VmSize:").map(|_| {
         (
             peak("VmHWM:").expect("peak resident memory"),
-            peak("VmPeak:").expect("peak address space"),
+            Some(peak("VmPeak:").expect("peak address space")),
         )
     })
 }

@@ -556,13 +556,10 @@ fn build(tree: &[Make], here: &Path, there: &Path) {
                 assert_eq!(rc, 0, "mkfifo: {}", std::io::Error::last_os_error());
             }
             Tag(path) => {
-                if on_linux(
-                    "needs a macOS port: extended attributes are set and read with Linux's calls",
-                ) && let Err(error) = platform::set_attribute(&at(path), TAG, b"y")
-                {
+                if let Err(error) = platform::set_attribute(&at(path), TAG, b"y") {
                     assert_eq!(
                         error.raw_os_error(),
-                        Some(libc::EOPNOTSUPP),
+                        Some(libc::ENOTSUP),
                         "setxattr: {error}"
                     );
                 }
@@ -607,9 +604,7 @@ fn describe(path: &Path, name: &str, identity: Option<&[String]>, lines: &mut Ve
     if meta.mtime() < SET_BY_A_CASE {
         line += &format!(" modified {}.{:09}", meta.mtime(), meta.mtime_nsec());
     }
-    if on_linux("needs a macOS port: extended attributes are set and read with Linux's calls")
-        && platform::has_attribute(path, TAG)
-    {
+    if platform::has_attribute(path, TAG) {
         line += " tagged";
     }
     if meta.is_file() {

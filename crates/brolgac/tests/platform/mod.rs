@@ -13,9 +13,10 @@
 //!
 //! `tests/platform_gates.rs` checks the form and lists every one.
 //!
-//! The process helpers in `linux.rs` have a Linux form only. Their stubs in `unported.rs` panic,
-//! so a system without a form fails by name and never reads a made-up value. The two that no
-//! result depends on do nothing there.
+//! The process helpers have a Linux form in `linux.rs` and a macOS form in `macos.rs`, which says
+//! where its supervision is weaker. A helper without a form panics by name and never reads a
+//! made-up value. Elsewhere `unported.rs` stands in, where the two helpers that no result depends on
+//! do nothing. `tests/platform_helpers.rs` checks the forms of the system it runs on.
 
 #![allow(
     dead_code,
@@ -28,14 +29,18 @@ use std::{collections::BTreeSet, io::Write as _, sync::Mutex};
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod os;
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+mod os;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[path = "unported.rs"]
 mod os;
 
 pub use os::{
-    LISTS_PROCESSES, ProcessHandle, cpu_ticks, end_with_starting_thread, executable, has_attribute,
-    memory_peaks, pipe_capacity, process_name, process_state, processes, release_unused_heap,
-    seqpacket_pair, set_attribute, waiting_report,
+    LISTS_PROCESSES, ProcessHandle, address_space_limit, cpu_ticks, end_with_starting_thread,
+    executable, has_attribute, kill_group, memory_peaks, pipe_capacity, process_name,
+    process_state, processes, release_unused_heap, seqpacket_pair, set_attribute, supervise_launch,
+    waiting_report,
 };
 
 /// Whether a step that needs Linux runs here. Elsewhere it reports the skip once for each reason,
