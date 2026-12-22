@@ -267,8 +267,8 @@ impl Clock for Monotonic {
             tv_sec: 0,
             tv_nsec: 0,
         };
-        // SAFETY: `now` is a valid out-pointer, and the monotonic clock always exists.
-        let read = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
+        // The read fails for no argument that this one gives.
+        let read = crate::waits::clock(&mut now);
         assert_eq!(read, 0);
         let secs = u64::try_from(now.tv_sec).expect("the monotonic clock is not negative");
         let nanos = u64::try_from(now.tv_nsec).expect("nanoseconds are not negative");

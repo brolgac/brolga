@@ -7,6 +7,14 @@ use libc::c_int;
 use super::Source;
 use crate::shutdown::JRT_PENDING_SIGNAL;
 
+/// Reads the clock that sleeps and `System.nanoTime` count by into `now`, and returns what
+/// `clock_gettime` does.
+#[inline(always)]
+pub(crate) fn clock(now: &mut libc::timespec) -> c_int {
+    // SAFETY: `now` is a valid out-pointer.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, now) }
+}
+
 pub(crate) fn wait_masked(
     _sources: &mut [Source],
     _limit: Option<&libc::timespec>,

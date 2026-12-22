@@ -16,6 +16,14 @@ use crate::shutdown::{
     signals_are_deferred, wait, wait_for_room_hooked,
 };
 
+/// Reads the clock that sleeps and `System.nanoTime` count by into `now`, and returns what
+/// `clock_gettime` does.
+#[inline(always)]
+pub(crate) fn clock(now: &mut libc::timespec) -> c_int {
+    // SAFETY: `now` is a valid out-pointer.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, now) }
+}
+
 /// Waits until a source is ready or has an error, or `limit` passes, and returns what `ppoll`
 /// does. `mask` is the thread's signal mask for as long as the call waits (select(2)), and with
 /// none the mask stays as it is.
