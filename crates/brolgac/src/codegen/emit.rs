@@ -16,8 +16,8 @@ use brolga_rt::gc::{
 use brolga_rt::proof_checks::DISPATCH_VTABLE;
 use brolga_rt::tasks::{THIN_COUNT_SHIFT, THIN_MAX};
 use cranelift_codegen::ir::{
-    AbiParam, Block as ClifBlock, BlockArg, InstBuilder, MemFlagsData, Signature, StackSlotData,
-    StackSlotKind, Type as ClifType, Value as ClifValue, condcodes::IntCC, types,
+    AbiParam, Block as ClifBlock, BlockArg, GlobalValue, InstBuilder, MemFlagsData, Signature,
+    StackSlotData, StackSlotKind, Type as ClifType, Value as ClifValue, condcodes::IntCC, types,
 };
 use cranelift_frontend::{FunctionBuilder, Switch, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
@@ -42,10 +42,10 @@ use super::{
     ITABLE_ENTRY_SIZE, IndexError, OBJECT_CLASS_META_OFFSET, OBJECT_HEADER_SIZE,
     RUNTIME_CLASS_METAS_SYMBOL, SafepointTables, StringLiteralSlot, StringLiteralTable,
     cmp_pred_to_intcc, compute_array_elem_addr, declare_runtime_import, emit_binop,
-    emit_euler_interval_check, emit_has_pending_exception, emit_inline_bounds_check,
-    emit_inline_null_check, emit_int_div, emit_typed_load, emit_typed_store, emit_unary,
-    emit_zero_array, emit_zero_payload_tail, get_or_declare_local, get_or_define_string_data,
-    inline_array_max_len, is_jrt_ptr, pliron_to_clif_type, record_ssa_value,
+    emit_euler_interval_check, emit_inline_bounds_check, emit_inline_null_check, emit_int_div,
+    emit_typed_load, emit_typed_store, emit_unary, emit_zero_array, emit_zero_payload_tail,
+    get_or_declare_local, get_or_define_string_data, inline_array_max_len, is_jrt_ptr,
+    pliron_to_clif_type, record_ssa_value,
 };
 use crate::{
     CompilerError,
@@ -92,12 +92,19 @@ pub(super) trait ModuleEmitter {
         func: FuncId,
         ir_func: &mut cranelift_codegen::ir::Function,
     ) -> cranelift_codegen::ir::FuncRef;
-    fn declare_data_in_func(
+    /// What `ir_func` calls `data`, declared on the first use and kept in `refs`.
+    fn data_in_func(
         &mut self,
+        refs: &mut DataRefs,
         data: DataId,
         ir_func: &mut cranelift_codegen::ir::Function,
-    ) -> cranelift_codegen::ir::GlobalValue;
+    ) -> GlobalValue;
 }
+
+/// The data items one function refers to. Cranelift takes two global values for two addresses,
+/// even when both name one item, and keeps a copy of each outside a loop.
+#[derive(Default)]
+pub(super) struct DataRefs(FxHashMap<DataId, GlobalValue>);
 
 impl<M: Module> ModuleEmitter for M {
     fn pointer_type(&self) -> ClifType {
@@ -141,12 +148,20 @@ impl<M: Module> ModuleEmitter for M {
         Module::declare_func_in_func(self, func, ir_func)
     }
 
-    fn declare_data_in_func(
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "`refs` limits this to one declaration for each item in a function"
+    )]
+    fn data_in_func(
         &mut self,
+        refs: &mut DataRefs,
         data: DataId,
         ir_func: &mut cranelift_codegen::ir::Function,
-    ) -> cranelift_codegen::ir::GlobalValue {
-        Module::declare_data_in_func(self, data, ir_func)
+    ) -> GlobalValue {
+        *refs
+            .0
+            .entry(data)
+            .or_insert_with(|| Module::declare_data_in_func(self, data, ir_func))
     }
 }
 
@@ -250,6 +265,8 @@ pub(super) struct CodegenCx<'a, 'b> {
     pub is_c_main: bool,
     /// The function's symbol, which a trapped removed check prints.
     func_name: String,
+    /// Lives here so that no reference outlasts the function that declares it.
+    data_refs: DataRefs,
     pub block_map: FxHashMap<Ptr<BasicBlock>, ClifBlock>,
     pub value_map: FxHashMap<Value, ClifValue>,
     pub locals: FxHashMap<(u16, ClifType, bool), Variable>,
@@ -290,6 +307,7 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             state,
             is_c_main,
             func_name,
+            data_refs: DataRefs::default(),
             block_map,
             value_map,
             locals: FxHashMap::default(),
@@ -306,15 +324,31 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
         self.state.ptr_ty
     }
 
+    /// The address of `data`.
+    pub fn data_address(&mut self, data: DataId) -> ClifValue {
+        let value = self
+            .module
+            .data_in_func(&mut self.data_refs, data, self.builder.func);
+        self.builder.ins().symbol_value(self.state.ptr_ty, value)
+    }
+
+    /// A 1-bit flag for an exception being pending.
+    pub fn has_pending_exception(&mut self) -> ClifValue {
+        let address = self.data_address(self.state.pending_exc_data);
+        let exception =
+            self.builder
+                .ins()
+                .load(self.state.ptr_ty, MemFlagsData::trusted(), address, 0);
+        self.builder.ins().icmp_imm_s(IntCC::NotEqual, exception, 0)
+    }
+
     /// The address of `JRT_NO_SWITCH`.
     fn no_switch_address(&mut self) -> ClifValue {
         let data = self
             .state
             .no_switch_data
             .expect("a checked method is compiled with the marker imported");
-        let gv = self.module.declare_data_in_func(data, self.builder.func);
-        let ptr_ty = self.ptr_ty();
-        self.builder.ins().symbol_value(ptr_ty, gv)
+        self.data_address(data)
     }
 
     /// Records that the function being entered cannot switch tasks, so the scheduler aborts if
@@ -332,9 +366,8 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
                 data
             }
         };
-        let gv = self.module.declare_data_in_func(data, self.builder.func);
         let ptr_ty = self.ptr_ty();
-        let name = self.builder.ins().symbol_value(ptr_ty, gv);
+        let name = self.data_address(data);
         let address = self.no_switch_address();
         let caller = self
             .builder
@@ -375,12 +408,7 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
     /// Branches to the handler, or out of the function, when an exception is pending.
     pub fn test_pending(&mut self) {
         let target = self.throw_target();
-        let has_exc = emit_has_pending_exception(
-            &mut self.builder,
-            self.module,
-            self.state.pending_exc_data,
-            self.state.ptr_ty,
-        );
+        let has_exc = self.has_pending_exception();
         let cont_bb = self.builder.create_block();
         self.builder.ins().brif(has_exc, target, &[], cont_bb, &[]);
         self.builder.switch_to_block(cont_bb);
@@ -391,10 +419,7 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
     /// any call.
     pub fn emit_stack_check(&mut self) -> Result<(), CompilerError> {
         let ptr_ty = self.state.ptr_ty;
-        let gv = self
-            .module
-            .declare_data_in_func(self.state.stack_limit_data, self.builder.func);
-        let addr = self.builder.ins().symbol_value(ptr_ty, gv);
+        let addr = self.data_address(self.state.stack_limit_data);
         let limit = self
             .builder
             .ins()
@@ -419,13 +444,11 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
     /// is set. The task may switch inside the call and returns from it, so the references live
     /// across it are in its stack map.
     pub fn emit_signal_poll(&mut self) -> Result<(), CompilerError> {
-        let ptr_ty = self.state.ptr_ty;
         let data = self
             .state
             .poll_requested_data
             .expect("a program that polls declares the poll request");
-        let gv = self.module.declare_data_in_func(data, self.builder.func);
-        let addr = self.builder.ins().symbol_value(ptr_ty, gv);
+        let addr = self.data_address(data);
         let requested = self
             .builder
             .ins()
@@ -449,15 +472,8 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             .state
             .monitor_data
             .expect("only a program that can start a task lowers a monitor to calls");
-        let ptr_ty = self.state.ptr_ty;
-        let tag = self
-            .module
-            .declare_data_in_func(data.tag, self.builder.func);
-        let count = self
-            .module
-            .declare_data_in_func(data.thin_locks, self.builder.func);
-        let tag_addr = self.builder.ins().symbol_value(ptr_ty, tag);
-        let count_addr = self.builder.ins().symbol_value(ptr_ty, count);
+        let tag_addr = self.data_address(data.tag);
+        let count_addr = self.data_address(data.thin_locks);
         let flags = MemFlagsData::trusted();
         let word = self
             .builder
@@ -549,8 +565,7 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             .init_records
             .get(class)
             .unwrap_or_else(|| panic!("a guard for {class}, which has no init record"));
-        let gv = self.module.declare_data_in_func(data_id, self.builder.func);
-        self.builder.ins().symbol_value(self.state.ptr_ty, gv)
+        self.data_address(data_id)
     }
 
     pub fn throw_target(&mut self) -> ClifBlock {
@@ -589,8 +604,7 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             .meta_datas
             .get(sym)
             .ok_or_else(|| CompilerError::Codegen(format!("missing {kind_label}: {sym}")))?;
-        let gv = self.module.declare_data_in_func(data_id, self.builder.func);
-        Ok(self.builder.ins().symbol_value(self.state.ptr_ty, gv))
+        Ok(self.data_address(data_id))
     }
 
     pub fn global_addr(&mut self, sym: &str) -> Result<ClifValue, CompilerError> {
@@ -599,8 +613,7 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             .globals
             .get(sym)
             .ok_or_else(|| CompilerError::Codegen(format!("undeclared global: {sym}")))?;
-        let gv = self.module.declare_data_in_func(data_id, self.builder.func);
-        Ok(self.builder.ins().symbol_value(self.state.ptr_ty, gv))
+        Ok(self.data_address(data_id))
     }
 
     pub fn call_runtime_void(
@@ -739,8 +752,7 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
                 id
             }
         };
-        let gv = self.module.declare_data_in_func(data_id, self.builder.func);
-        let name_ptr = self.builder.ins().symbol_value(ptr_ty, gv);
+        let name_ptr = self.data_address(data_id);
         let len = i64::try_from(name.len()).expect("function name length fits");
         let len = self.builder.ins().iconst(ptr_ty, len);
         let kind = self
@@ -798,8 +810,7 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             let paths = self
                 .module
                 .declare_data(paths, Linkage::Import, false, false)?;
-            let paths = self.module.declare_data_in_func(paths, self.builder.func);
-            let paths = self.builder.ins().symbol_value(ptr_ty, paths);
+            let paths = self.data_address(paths);
             // The deadlock report reads each thread's name and id without running Java.
             let thread = layout
                 .laid_out_class("java/lang/Thread")
@@ -828,18 +839,12 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             )?;
         }
         let entries_ptr = match tables.entries_data {
-            Some(id) => {
-                let gv = self.module.declare_data_in_func(id, self.builder.func);
-                self.builder.ins().symbol_value(ptr_ty, gv)
-            }
+            Some(id) => self.data_address(id),
             None => self.builder.ins().iconst(ptr_ty, 0),
         };
         let entries_len = self.builder.ins().iconst(ptr_ty, tables.entries_len as i64);
         let offsets_ptr = match tables.offsets_data {
-            Some(id) => {
-                let gv = self.module.declare_data_in_func(id, self.builder.func);
-                self.builder.ins().symbol_value(ptr_ty, gv)
-            }
+            Some(id) => self.data_address(id),
             None => self.builder.ins().iconst(ptr_ty, 0),
         };
         let offsets_len = self.builder.ins().iconst(ptr_ty, tables.offsets_len as i64);
@@ -850,10 +855,7 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
         let frame_table = tables
             .frame_table
             .expect("the frame table is emitted before the C-ABI `main`");
-        let gv = self
-            .module
-            .declare_data_in_func(frame_table, self.builder.func);
-        let frame_table = self.builder.ins().symbol_value(ptr_ty, gv);
+        let frame_table = self.data_address(frame_table);
         self.call_runtime_void("jrt_init_frame_table", &[frame_table])?;
 
         // The runtime's class table comes first, because interning the literals below
@@ -876,17 +878,11 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             self.call_runtime_void("jrt_reserve_interned_strings", &[count])?;
         }
         for slot in ordered_strings {
-            let bytes_gv = self
-                .module
-                .declare_data_in_func(slot.bytes_id, self.builder.func);
-            let str_ptr = self.builder.ins().symbol_value(ptr_ty, bytes_gv);
+            let str_ptr = self.data_address(slot.bytes_id);
             let len_val = self.builder.ins().iconst(ptr_ty, slot.unit_len as i64);
             let obj =
                 self.call_runtime_helper("jrt_string_literal", &[str_ptr, len_val], ptr_ty)?;
-            let slot_gv = self
-                .module
-                .declare_data_in_func(slot.slot_id, self.builder.func);
-            let slot_addr = self.builder.ins().symbol_value(ptr_ty, slot_gv);
+            let slot_addr = self.data_address(slot.slot_id);
             self.builder
                 .ins()
                 .store(MemFlagsData::trusted(), obj, slot_addr, 0);
@@ -895,38 +891,26 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
         // Fields with a `String` `ConstantValue` hold their literal before any `<clinit>` runs.
         let string_globals = self.state.string_globals.clone();
         for (global_id, slot) in string_globals {
-            let slot_gv = self
-                .module
-                .declare_data_in_func(slot.slot_id, self.builder.func);
-            let slot_addr = self.builder.ins().symbol_value(ptr_ty, slot_gv);
+            let slot_addr = self.data_address(slot.slot_id);
             let obj = self
                 .builder
                 .ins()
                 .load(ptr_ty, MemFlagsData::trusted(), slot_addr, 0);
-            let global_gv = self
-                .module
-                .declare_data_in_func(global_id, self.builder.func);
-            let global_addr = self.builder.ins().symbol_value(ptr_ty, global_gv);
+            let global_addr = self.data_address(global_id);
             self.builder
                 .ins()
                 .store(MemFlagsData::trusted(), obj, global_addr, 0);
         }
 
         if let Some(table_id) = self.state.resource_table {
-            let gv = self
-                .module
-                .declare_data_in_func(table_id, self.builder.func);
-            let table = self.builder.ins().symbol_value(ptr_ty, gv);
+            let table = self.data_address(table_id);
             self.call_runtime_void("jrt_register_resources", &[table])?;
         }
 
         // Every record's `error` slot is a root before any initializer can fail.
         let records: Vec<DataId> = self.state.init_records.values().copied().collect();
         for &record_id in &records {
-            let gv = self
-                .module
-                .declare_data_in_func(record_id, self.builder.func);
-            let record = self.builder.ins().symbol_value(ptr_ty, gv);
+            let record = self.data_address(record_id);
             let error_at = std::mem::offset_of!(brolga_rt::class_init::ClassInitRecord, error);
             let slot = self.builder.ins().iadd_imm_s(record, error_at as i64);
             self.call_runtime_void("jrt_gc_register_global_root", &[slot])?;
@@ -961,15 +945,11 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             })
             .collect();
         for (meta_id, func_id, record_id) in enum_registrations {
-            let meta_gv = self.module.declare_data_in_func(meta_id, self.builder.func);
-            let meta_ptr = self.builder.ins().symbol_value(ptr_ty, meta_gv);
+            let meta_ptr = self.data_address(meta_id);
             let fref = self.module.declare_func_in_func(func_id, self.builder.func);
             let fn_ptr = self.builder.ins().func_addr(ptr_ty, fref);
             let record = match record_id {
-                Some(id) => {
-                    let gv = self.module.declare_data_in_func(id, self.builder.func);
-                    self.builder.ins().symbol_value(ptr_ty, gv)
-                }
+                Some(id) => self.data_address(id),
                 None => self.builder.ins().iconst(ptr_ty, 0),
             };
             self.call_runtime_void("jrt_register_enum_values", &[meta_ptr, fn_ptr, record])?;
@@ -1049,17 +1029,11 @@ impl EmitCranelift for JrtConstStringOp {
         let units = self.units(cx.ctx);
         let slot = get_or_define_string_data(cx.module, &mut cx.state.string_datas, units)?;
         let obj = if cx.is_c_main {
-            let bytes_gv = cx
-                .module
-                .declare_data_in_func(slot.bytes_id, cx.builder.func);
-            let str_ptr = cx.builder.ins().symbol_value(ptr_ty, bytes_gv);
+            let str_ptr = cx.data_address(slot.bytes_id);
             let len_val = cx.builder.ins().iconst(ptr_ty, slot.unit_len as i64);
             cx.call_runtime_helper("jrt_string_literal", &[str_ptr, len_val], ptr_ty)?
         } else {
-            let slot_gv = cx
-                .module
-                .declare_data_in_func(slot.slot_id, cx.builder.func);
-            let slot_addr = cx.builder.ins().symbol_value(ptr_ty, slot_gv);
+            let slot_addr = cx.data_address(slot.slot_id);
             cx.builder
                 .ins()
                 .load(ptr_ty, MemFlagsData::trusted(), slot_addr, 0)
@@ -1282,10 +1256,7 @@ fn emit_const_size_slab_alloc(
     emit_slow: impl FnOnce(&mut CodegenCx<'_, '_>) -> Result<ClifValue, CompilerError>,
 ) -> Result<ClifValue, CompilerError> {
     let ptr_ty = cx.ptr_ty();
-    let alloc_gv = cx
-        .module
-        .declare_data_in_func(cx.state.gc_alloc_data, cx.builder.func);
-    let alloc_base = cx.builder.ins().symbol_value(ptr_ty, alloc_gv);
+    let alloc_base = cx.data_address(cx.state.gc_alloc_data);
 
     let bytes_live = cx.builder.ins().load(
         ptr_ty,
@@ -1510,10 +1481,7 @@ impl EmitCranelift for JrtAllocArrayOp {
             .ins()
             .iadd_imm_s(aligned_payload, GC_HEADER_BYTES);
 
-        let alloc_gv = cx
-            .module
-            .declare_data_in_func(cx.state.gc_alloc_data, cx.builder.func);
-        let alloc_base = cx.builder.ins().symbol_value(ptr_ty, alloc_gv);
+        let alloc_base = cx.data_address(cx.state.gc_alloc_data);
         let bytes_live = cx.builder.ins().load(
             ptr_ty,
             MemFlagsData::trusted(),
@@ -1536,10 +1504,7 @@ impl EmitCranelift for JrtAllocArrayOp {
             .brif(over_threshold, slow_bb, &[], check_free_bb, &[]);
 
         cx.builder.switch_to_block(check_free_bb);
-        let table_gv = cx
-            .module
-            .declare_data_in_func(cx.state.size_class_table_data, cx.builder.func);
-        let table_base = cx.builder.ins().symbol_value(ptr_ty, table_gv);
+        let table_base = cx.data_address(cx.state.size_class_table_data);
         let table_idx = cx
             .builder
             .ins()
@@ -1617,12 +1582,7 @@ impl EmitCranelift for JrtAllocArrayOp {
         cx.builder.switch_to_block(slow_bb);
         let arr_slow = cx.call_runtime_helper("jrt_alloc_array", &[meta_ptr, len], ptr_ty)?;
         let throw_bb = cx.throw_target();
-        let has_exc = emit_has_pending_exception(
-            &mut cx.builder,
-            cx.module,
-            cx.state.pending_exc_data,
-            ptr_ty,
-        );
+        let has_exc = cx.has_pending_exception();
         cx.builder.ins().brif(
             has_exc,
             throw_bb,
@@ -1678,12 +1638,7 @@ impl EmitCranelift for JrtMultiNewArrayOp {
         let arr =
             cx.call_runtime_helper("jrt_multianewarray", &[meta, counts_ptr, dims], ptr_ty)?;
         let throw_bb = cx.throw_target();
-        let has_exc = emit_has_pending_exception(
-            &mut cx.builder,
-            cx.module,
-            cx.state.pending_exc_data,
-            ptr_ty,
-        );
+        let has_exc = cx.has_pending_exception();
         let cont_bb = cx.builder.create_block();
         cx.builder.ins().brif(has_exc, throw_bb, &[], cont_bb, &[]);
         cx.builder.switch_to_block(cont_bb);
@@ -2058,8 +2013,7 @@ impl EmitCranelift for JrtDispatchCheckOp {
         let data_sym = format!("jdispatch_{}", cx.state.dispatch_sites);
         cx.state.dispatch_sites += 1;
         let data_id = super::define_readonly_bytes(cx.module, &data_sym, site.as_bytes(), 1)?;
-        let gv = cx.module.declare_data_in_func(data_id, cx.builder.func);
-        let site_ptr = cx.builder.ins().symbol_value(ptr_ty, gv);
+        let site_ptr = cx.data_address(data_id);
         let site_len = i64::try_from(site.len()).expect("site length fits");
         let site_len = cx.builder.ins().iconst(ptr_ty, site_len);
         cx.call_runtime_void(
@@ -2599,12 +2553,7 @@ impl EmitCranelift for JrtCheckExceptionOp {
         let op = self.get_operation().deref(cx.ctx);
         let normal_bb = cx.block_map[&op.get_successor(0)];
         let unwind_bb = cx.block_map[&op.get_successor(1)];
-        let has_exc = emit_has_pending_exception(
-            &mut cx.builder,
-            cx.module,
-            cx.state.pending_exc_data,
-            cx.state.ptr_ty,
-        );
+        let has_exc = cx.has_pending_exception();
         cx.builder
             .ins()
             .brif(has_exc, unwind_bb, &[], normal_bb, &[]);
@@ -2823,12 +2772,7 @@ impl EmitCranelift for JrtNonnullResultCheckOp {
         // after the call takes that path. Only a null with nothing pending breaks the proof.
         let result = cx.operand(self, 0);
         let is_null = cx.builder.ins().icmp_imm_s(IntCC::Equal, result, 0);
-        let pending = emit_has_pending_exception(
-            &mut cx.builder,
-            cx.module,
-            cx.state.pending_exc_data,
-            cx.state.ptr_ty,
-        );
+        let pending = cx.has_pending_exception();
         let nothing_pending = cx.builder.ins().bxor_imm_u(pending, 1);
         let failed = cx.builder.ins().band(is_null, nothing_pending);
         cx.abort_naming(failed, RemovedCheck::NonnullReturn, &self.method(cx.ctx))
