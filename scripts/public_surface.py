@@ -114,11 +114,7 @@ class Source:
         """The strings each constant holds, by its name. A `static mut` holds none, because a
         write can change it."""
         found = {}
-        try:
-            declared = declarations(self.words, self.ends)
-        except Unparsed as e:
-            raise Unparsed(f"{self.path}: {e}") from e
-        for name, value in declared.values():
+        for name, value in declarations(self.words, self.ends).values():
             mutable = self.words[name - 1] == "mut"
             found[self.words[name]] = [] if mutable else strings(self.words[value])
         return found

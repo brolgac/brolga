@@ -209,9 +209,11 @@ def declarations(words, ends):
 
 def item_value(words, ends, openers, i, at):
     """The slice of the value of the item that the `const` or `static` at `i` declares, or None for
-    a generic parameter or a bounded pointer. `at` is where its type starts. An item's type runs to
-    `=` or `;` on its own level, and those of `<const N: usize>` and `*const T: Send` end another
-    way."""
+    a generic parameter or a pointer. `at` is where its type starts. An item's type runs to `=` or
+    `;` on its own level, and that of `<const N: usize>` ends another way. No item follows a `*`,
+    as in `*const T: Send`, outside a macro's repetition."""
+    if words[i - 1:i] == ["*"] and not ends_repetition(words, openers, i - 1):
+        return None
     angles, j = 0, at
     while angles or words[j] not in ("=", ";"):
         if words[j] == "<":
@@ -225,8 +227,6 @@ def item_value(words, ends, openers, i, at):
             return None
         j = ends[j] if words[j] in CLOSERS else j + 1
     if words[j] == ";":
-        if words[i - 1:i] == ["*"]:
-            raise Unparsed(f"`*const {words[i + 1]}: …;` may bound a pointer or declare a constant")
         return slice(j, j)
     # A generic parameter's default, `<const N: usize = 4>`, reaches `=` too.
     after = j + 2 if words[j + 1] == "-" else j + 1
@@ -237,6 +237,21 @@ def item_value(words, ends, openers, i, at):
     while words[end] not in (";", ")", "]", "}"):
         end = ends[end] if words[end] in CLOSERS else end + 1
     return slice(j + 1, end)
+
+
+def ends_repetition(words, openers, star):
+    """Whether the `*` at `star` ends a macro's repetition, `$(…)*` or `$(…) sep *`."""
+    def mark(word):
+        return re.fullmatch(r"[^\w()\[\]{}*+?]", word) is not None
+
+    end = star - 1
+    if mark(words[end]):
+        # A separator of several marks, such as `=>`, is one token of Rust.
+        while mark(words[end]):
+            end -= 1
+    elif words[end] not in (")", "]", "}", "*", "+", "?"):
+        end -= 1
+    return words[end] == ")" and words[openers[end + 1] - 1] == "$"
 
 
 def in_angles(words, openers, i):
@@ -849,7 +864,9 @@ def selftest():
                                           "declare!(limit, const MAX_ROWS: usize = 1;);\n"
                                           "const MAX_BRACED: count!{} = 1;\n"
                                           "const MAX_ROUND: count!() = 1;\n"
-                                          "const MAX_SQUARE: count![] = 1;\n"),
+                                          "const MAX_SQUARE: count![] = 1;\n"
+                                          "const LIMIT: usize = 1;\n"
+                                          "type Alias<LIMIT> where *const LIMIT: Copy = *const LIMIT;\n"),
         }
 
         def commit(changes):
@@ -898,7 +915,14 @@ def selftest():
              ("removed", "crates/c/tests/pointer.rs")),
             (edit("crates/c/tests/pointer.rs", "#[test]\nfn after_a_repetition() { assert!(2 < 3); }\n", ""),
              ("removed", "crates/c/tests/pointer.rs")),
-            (edit("crates/c/tests/pointer.rs", "usize = 1;", "usize = 2;"), ("raised", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "assert!(2 < 3); ", ""), ("edited", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "#[test]\nfn after_a_repetition", "#[test]\n#[ignore]\nfn after_a_repetition"),
+             ("ignored", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "2 < 3", "2 <= 3"), ("edited", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "MAX_ROWS: usize = 1;", "MAX_ROWS: usize = 2;"),
+             ("raised", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "const LIMIT: usize = 1;", "const LIMIT: usize = 2;"),
+             ("raised", "crates/c/tests/pointer.rs")),
             *((edit("crates/c/tests/pointer.rs", f"count!{group} = 1", f"count!{group} = 2"),
                ("raised", "crates/c/tests/pointer.rs")) for group in ("{}", "()", "[]")),
             # A test that checks less.
@@ -992,6 +1016,12 @@ def selftest():
             ("const X: bool = A > B;", ["X"]),
             ("const F: fn(u8) -> HashMap<u8, [u8; 2]> = f;", ["F"]),
             ('const A: text!{} = "a"; const B: text!() = "b"; const C: text![] = "c";', ["A", "B", "C"]),
+            # A `*` ends a repetition only after `$(…)` and at most a separator.
+            ("type Alias<T> where *const T: Copy = *const T;", []),
+            ("struct S<T>(T) where *const T: Copy;", []),
+            ("macro_rules! m { ($($a:ty)+) => { type A<T> where $( $a: Send, )+ *const T: Send = T; } }", []),
+            ("macro_rules! m { () => { $(x)* const A: u8; $(x) => * const B: u8; $(x) or * const C: u8; } }",
+             ["A", "B", "C"]),
         ]:
             rust = parse_rust(text + rest)
             tests = [f.name for f in rust.functions if f.test]
@@ -1000,14 +1030,6 @@ def selftest():
         # A value with no `;` of its own, as a macro may take it, hides nothing after it.
         rust = parse_rust("cases! { const N: u8 = 1, #[test] fn inside() {} }")
         assert [f.name for f in rust.functions] == ["inside"], rust.functions
-
-        # A bound on a pointer reads like a constant here, so it stops the script.
-        try:
-            parse_rust("struct S<T>(T) where *const T: Send;")
-        except Unparsed:
-            pass
-        else:
-            raise AssertionError("an ambiguous `*const T: Send;` was read")
 
         # A copy that differs from the base's hands over to the base's.
         git("checkout", "-q", "--detach", base, repo=repo)
