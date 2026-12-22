@@ -2528,6 +2528,31 @@ fn a_timed_condition_wait_releases_the_lock_to_a_hook_as_on_openjdk() {
     assert_signal_parity(&ModalFixture::new("LocksSignalled"), &cases);
 }
 
+/// A binding reads back, nests and is left as on the JVM, also when the body ends with an
+/// exception, an error or a stack overflow.
+#[test]
+fn scoped_value_bindings_match_openjdk() {
+    assert_fixture_parity_all_modes("ScopedValueBindings", &[]);
+}
+
+/// No other thread sees a binding, whether it was started inside one, runs the same carrier or
+/// takes the next task of a thread whose last one failed.
+#[test]
+fn scoped_value_bindings_stay_on_their_own_thread() {
+    assert_fixture_parity_all_modes("ScopedValueThreads", &[]);
+}
+
+/// A shutdown hook that a signal starts while `main` is inside a binding sees none of it, and
+/// its own leaves `main`'s as it was.
+#[test]
+fn a_hook_at_a_signal_shares_no_scoped_value_binding_with_main() {
+    let case = SignalCase {
+        jit: true,
+        ..when_ready("", libc::SIGTERM)
+    };
+    assert_signal_parity(&ModalFixture::new("ScopedValueSignal"), &[case]);
+}
+
 #[test]
 fn thread_sleep_and_interrupts_match_openjdk() {
     assert_fixture_parity_all_modes("ThreadSleep", &[]);

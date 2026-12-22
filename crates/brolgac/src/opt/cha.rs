@@ -29,24 +29,31 @@ use crate::opt::{
     OpProvenance,
     check_exception::{drop_covering_check, erase_unreachable_blocks},
     decisions::{DecisionLog, DevirtBlocker},
+    exact_fields::ExactFields,
     singleton_fields::SingletonFields,
     unwrap_upcast,
 };
 
 /// Rewrites monomorphic `java.invoke_virtual` and `java.invoke_interface` sites into direct
-/// `java.invoke_special` calls using closed-world CHA and exact allocation-site receiver types.
+/// `java.invoke_special` calls using closed-world CHA and receivers whose class is known: a new
+/// object, a singleton field's object, or a read of a field that holds one class.
 /// Only classes in `instantiated` can be receivers, so other subtypes do not count. A
 /// `java.dispatch_check` right before each direct call records the dispatch it replaces, so a
 /// test build can check the choice; a private method is selected as resolved and gets none.
 /// Also removes no-op `Object.<init>()V` and `Record.<init>()V` calls on non-null receivers so
 /// constructors become pure field stores eligible for inlining and scalar replacement.
 /// Each call left dispatched is recorded in `log` with the reason.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The module, the facts about receivers and the logs the pass writes."
+)]
 pub fn run_cha_devirt(
     ctx: &mut Context,
     module: ModuleOp,
     metadata: &ProgramMetadata,
     instantiated: &FxHashSet<String>,
     singletons: &SingletonFields,
+    exact_fields: &ExactFields<'_>,
     provenance: &mut OpProvenance<'_>,
     log: &mut DecisionLog,
 ) -> usize {
@@ -151,6 +158,12 @@ pub fn run_cha_devirt(
                 else {
                     continue;
                 };
+                // A field's class says which method runs, and nothing about null. A class that
+                // is no subtype of the call's owner leaves the call to its receiver check.
+                let field_cls = exact_fields
+                    .class_of(ctx, recv)
+                    .filter(|cls| exact_cls.is_none() && metadata.is_subtype(cls, &owner))
+                    .map(str::to_owned);
                 let (target_owner, proven_nonnull) =
                     if resolved.method.visibility == Visibility::Private {
                         if !defined_funcs.contains(&resolved.method.symbol) {
@@ -163,9 +176,12 @@ pub fn run_cha_devirt(
                             resolved.declarer.name.clone(),
                             was_nonnull || exact_cls.is_some(),
                         )
-                    } else if let Some(cls) = exact_cls {
+                    } else if let Some((cls, proven_nonnull)) = exact_cls
+                        .map(|cls| (cls, true))
+                        .or_else(|| field_cls.map(|cls| (cls, was_nonnull)))
+                    {
                         match selected_owner(metadata, &cls, kind, resolved, &defined_funcs) {
-                            Some(impl_owner) => (impl_owner, true),
+                            Some(impl_owner) => (impl_owner, proven_nonnull),
                             None => {
                                 log.devirt(op_ptr, || DevirtBlocker::TargetNotCompiled {
                                     receiver_class: cls,

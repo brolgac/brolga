@@ -257,7 +257,7 @@ pub unsafe extern "C" fn jrt_fs_remove_at(
         0
     };
     // SAFETY: The handle owns an open folder and `name` is NUL terminated.
-    if unsafe { libc::unlinkat(directory_fd(handle), name.as_ptr(), flags) } < 0 {
+    if unsafe { crate::platform::unlinkat(directory_fd(handle), name.as_ptr(), flags) } < 0 {
         -errno()
     } else {
         0
@@ -457,7 +457,7 @@ pub unsafe extern "C" fn jrt_fs_set_times_at(
     if rc < 0 { -errno() } else { 0 }
 }
 
-fn errno() -> i32 {
+fn host_errno() -> i32 {
     std::io::Error::last_os_error()
         .raw_os_error()
         .expect("a failed system call sets errno")
@@ -512,7 +512,7 @@ unsafe fn element(array: *const JrtObjectHeader, off: i32) -> *mut u8 {
 fn retry(mut call: impl FnMut() -> isize) -> isize {
     loop {
         let n = call();
-        if n >= 0 || errno() != libc::EINTR {
+        if n >= 0 || host_errno() != libc::EINTR {
             return n;
         }
         shutdown::begin_if_signalled();
@@ -570,7 +570,7 @@ pub unsafe extern "C" fn jrt_fs_open(path: *const JrtObjectHeader, flags: i32) -
     let fd = loop {
         // SAFETY: `name` is a C string; the mode applies only when the call creates the file.
         let fd = unsafe { libc::open(name.as_ptr(), os, 0o666 as libc::c_uint) };
-        if fd >= 0 || errno() != libc::EINTR {
+        if fd >= 0 || host_errno() != libc::EINTR {
             break fd;
         }
         shutdown::before_open(name, root);
@@ -813,7 +813,7 @@ pub unsafe extern "C" fn jrt_fs_remove(path: *const JrtObjectHeader, directory: 
         if directory != 0 {
             libc::rmdir(path.as_ptr())
         } else {
-            libc::unlink(path.as_ptr())
+            crate::platform::unlink(path.as_ptr())
         }
     };
     if rc < 0 { -errno() } else { 0 }
@@ -935,9 +935,9 @@ fn read_attributes(
         };
         return 0;
     }
-    let e = errno();
+    let e = host_errno();
     if !matches!(e, libc::ENOSYS | libc::EPERM) {
-        return -e;
+        return -crate::platform::translate_errno(e);
     }
     let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: `path` is a C string and `st` is writable.
@@ -1013,9 +1013,9 @@ fn rename_noreplace(dirfd: libc::c_int, from: &CStr, to: &CStr) -> i32 {
         return 0;
     }
     // `EINVAL` also reports a directory moved into itself, which the plain rename repeats.
-    let e = errno();
+    let e = host_errno();
     if !matches!(e, libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP) {
-        return -e;
+        return -crate::platform::translate_errno(e);
     }
     // SAFETY: Both are C strings.
     if unsafe { libc::renameat(dirfd, from.as_ptr(), dirfd, to.as_ptr()) } < 0 {
@@ -1136,7 +1136,7 @@ pub unsafe extern "C" fn jrt_fs_create_private(
                     libc::rmdir(name.as_ptr());
                 } else {
                     libc::close(fd);
-                    libc::unlink(name.as_ptr());
+                    crate::platform::unlink(name.as_ptr());
                 }
             }
             -error
@@ -1169,7 +1169,7 @@ fn restrict_directory(name: &CStr) -> Result<libc::mode_t, i32> {
         unsafe { libc::close(fd) };
         return restricted;
     }
-    if errno() != libc::EACCES {
+    if host_errno() != libc::EACCES {
         return Err(errno());
     }
     // SAFETY: A zeroed `stat` is a valid value for `lstat` to overwrite.
@@ -1411,7 +1411,7 @@ pub unsafe extern "C" fn jrt_fs_chmod(
         retry(|| unsafe { libc::open(path.as_ptr(), flags) } as isize) as i32
     };
     let mut fd = open(libc::O_RDONLY);
-    if fd < 0 && errno() == libc::EACCES {
+    if fd < 0 && host_errno() == libc::EACCES {
         fd = open(libc::O_WRONLY);
     }
     if fd < 0 {
@@ -1489,7 +1489,7 @@ pub unsafe extern "C" fn jrt_fs_set_times(
     }
     // SAFETY: `path` is a C string.
     let fd = retry(|| unsafe { libc::open(path.as_ptr(), open_flags) } as isize) as i32;
-    if fd < 0 && !(nofollow && errno() == libc::ELOOP) {
+    if fd < 0 && !(nofollow && host_errno() == libc::ELOOP) {
         return -errno();
     }
     let apply = |spec: &[libc::timespec; 2]| {
@@ -1509,7 +1509,7 @@ pub unsafe extern "C" fn jrt_fs_set_times(
         }
     };
     let mut rc = apply(&spec);
-    if rc < 0 && errno() == libc::EINVAL {
+    if rc < 0 && host_errno() == libc::EINVAL {
         let mut changed = false;
         for stamp in &mut spec {
             if stamp.tv_nsec < 0 {
@@ -1618,7 +1618,7 @@ pub unsafe extern "C" fn jrt_fs_principal_name(
 }
 
 fn errno_or_zero() -> i32 {
-    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+    crate::platform::translate_errno(std::io::Error::last_os_error().raw_os_error().unwrap_or(0))
 }
 
 /// The C library's message for `errno`, as the JVM prints it. Returns the message's length.
@@ -1629,7 +1629,7 @@ fn errno_or_zero() -> i32 {
 pub unsafe extern "C" fn jrt_fs_strerror(errno: i32, buf: *mut JrtObjectHeader) -> i32 {
     // SAFETY: `strerror` returns a NUL-terminated string that stays valid until the next call;
     // only one thread runs Java code, and the bytes are copied before returning.
-    let message = unsafe { CStr::from_ptr(libc::strerror(errno)) }.to_bytes();
+    let message = unsafe { CStr::from_ptr(java_strerror(errno)) }.to_bytes();
     // SAFETY: The caller guarantees `buf` is a live `byte[]`.
     unsafe { fill(buf, message) }
 }
@@ -1744,7 +1744,7 @@ pub unsafe extern "C" fn jrt_fs_remove_in(
     // SAFETY: The caller guarantees `folder`; `name` is a C string.
     unsafe {
         in_folder(folder, |dirfd| {
-            if libc::unlinkat(dirfd, name.as_ptr(), flags) < 0 {
+            if crate::platform::unlinkat(dirfd, name.as_ptr(), flags) < 0 {
                 -errno()
             } else {
                 0
@@ -1827,7 +1827,7 @@ pub unsafe extern "C" fn jrt_fs_open_hooked(path: *const JrtObjectHeader, flags:
     let open = || unsafe { libc::open(name.as_ptr(), os, 0o666 as libc::c_uint) };
     let fd = match shutdown::call_interruptibly(look, open) {
         Ok(fd) => above_standard(fd),
-        Err(error) => return -error,
+        Err(error) => return -crate::platform::translate_errno(error),
     };
     if fd < 0 {
         return fd;
@@ -1923,6 +1923,23 @@ const _: [usize; 12] = [
     ATTR_TYPE,
     ATTR_KIND,
 ];
+
+/// The last call's error number as Java code knows it. Compare [`host_errno`] with `libc`'s
+/// constants.
+#[inline]
+fn errno() -> i32 {
+    crate::platform::translate_errno(host_errno())
+}
+
+/// `strerror(3)` of a number as Java code knows it.
+///
+/// # Safety
+/// As `strerror(3)`: the message holds until the next call.
+#[inline]
+unsafe fn java_strerror(errno: i32) -> *mut libc::c_char {
+    // SAFETY: `strerror` takes any number.
+    unsafe { libc::strerror(crate::platform::translate_errno(errno)) }
+}
 
 #[cfg(test)]
 mod tests {
@@ -2032,6 +2049,27 @@ mod tests {
         fs::remove_dir(&base).expect("the folder is empty");
         // 1024 sets of flags, less those that create or truncate and cannot write.
         assert_eq!(compared, (1024 - 224) * 5);
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(miri, ignore = "Miri has no O_NOFOLLOW")]
+    fn a_hook_programs_failed_open_reports_javas_error_number() {
+        let _guard = crate::gc::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::reset_runtime();
+        let base = std::env::temp_dir().join(format!("brolga-open-errno-{}", std::process::id()));
+        fs::create_dir_all(&base).expect("a folder for the test");
+        let folder = base.join("case");
+        // As on macOS, the system's number for this failure is not the one Java knows.
+        crate::platform::test_errnos::PAIRS.set(&[(libc::ELOOP, 62)]);
+        let plain = outcome(jrt_fs_open, &folder, "link", OPEN_NOFOLLOW);
+        let hooked = outcome(jrt_fs_open_hooked, &folder, "link", OPEN_NOFOLLOW);
+        crate::platform::test_errnos::PAIRS.set(&[]);
+        fs::remove_dir(&base).expect("the folder is empty");
+        assert_eq!(plain.0, Err(62));
+        assert_eq!(hooked, plain);
     }
 
     #[test]

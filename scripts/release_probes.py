@@ -750,7 +750,6 @@ REFUSAL_ABSENCES = {
     "MlDsa": "method java/security/KeyPairGenerator.getInstance",
     "NativeMethod": "native NativeMethod.probe",
     "Reflection": "method java/lang/Class.getDeclaredMethods",
-    "Scoped": "method java/lang/ScopedValue.where",
     "Security": "method java/lang/System.getSecurityManager",
     "Serialization": "class java/io/ObjectOutputStream",
     "Socket": "class java/net/Socket",
@@ -977,6 +976,7 @@ def probes():
     add(Same("MessageTime", own("MessageTime")))
     add(Same("AsyncFuture", own("AsyncFuture"), jvm_shows=("1",)))
     add(Same("Executor", own("Executor")))
+    add(Same("Scoped", own("Scoped"), jvm_shows=("x\n",)))
     add(Same("MapDefaultCalls", fixture("MapDefaultCalls")))
     add(Same("TreeMapRangeCompare", fixture("TreeMapRangeCompare")))
     add(Same("LoggingTc", fixture("LoggingTc"), jvm_shows=("[Tue Nov 14 22:13:20 UTC 2023] hello",)))
@@ -1162,7 +1162,6 @@ def probes():
             ("MlDsa", "KeyPairGenerator.getInstance("),
             ("NativeMethod", ("error[NativeMethod]", "NativeMethod.probe()")),
             ("Reflection", "Class.getDeclaredMethods("),
-            ("Scoped", "ScopedValue.where("),
             ("Security", "System.getSecurityManager("),
             ("Serialization", "java.io.ObjectOutputStream"),
             ("Socket", "java.net.Socket"),

@@ -1,5 +1,6 @@
 //! High-level `java` dialect optimization pipeline:
 //! - SSA local promotion (`local_promote`)
+//! - Fields that only ever get one class (`exact_fields`)
 //! - Closed-world CHA devirtualization (`cha`)
 //! - `java`-level inlining (`inline`)
 //! - Intraprocedural Escape Analysis & Scalar Replacement (`escape`)
@@ -13,6 +14,7 @@ pub mod check_exception;
 pub mod decisions;
 pub mod domtree;
 pub mod escape;
+pub mod exact_fields;
 pub mod field_facts;
 pub mod inline;
 pub mod load_elim;
@@ -225,6 +227,8 @@ pub struct OptStats {
     pub loads_hoisted: usize,
     /// Static fields proven to hold one object of a known class (`singleton_fields`).
     pub singleton_fields: usize,
+    /// Fields proven to hold null or an object of one class (`exact_fields`).
+    pub exact_fields: usize,
     pub class_init: ClassInitStats,
 }
 
@@ -339,6 +343,9 @@ pub struct Planted<'a> {
     /// The placement of polls leaves the head of every adapter a program created without its
     /// poll.
     pub unpolled_adapters: bool,
+    /// Fields `exact_fields` gives a class without proof, each as owner, name, descriptor and
+    /// class.
+    pub exact_fields: &'a [(&'a str, &'a str, &'a str, &'a str)],
 }
 
 /// Runs the configured `java` dialect optimization pipeline in place on `module`, verifying the
@@ -381,6 +388,13 @@ pub fn optimize_java_module(
         verify_pass(ctx, module, config, Pass::LocalPromote)?;
     }
 
+    // Frozen here, before the first pass that uses a fact.
+    let mut exact_fields = exact_fields::ExactFields::of(ctx, module, metadata);
+    for &(owner, name, descriptor, class) in planted.exact_fields {
+        exact_fields.assume(owner, name, descriptor, class);
+    }
+    stats.exact_fields = exact_fields.len();
+
     if config.cha_devirt {
         stats.calls_devirtualized += cha::run_cha_devirt(
             ctx,
@@ -388,6 +402,7 @@ pub fn optimize_java_module(
             metadata,
             &reach.instantiated,
             singletons,
+            &exact_fields,
             provenance,
             log,
         );
@@ -445,6 +460,7 @@ pub fn optimize_java_module(
                     metadata,
                     &reach.instantiated,
                     singletons,
+                    &exact_fields,
                     provenance,
                     log,
                 );
@@ -479,7 +495,8 @@ pub fn optimize_java_module(
     }
 
     if config.type_check_elim {
-        let elim = type_check::run_type_check_elim(ctx, module, metadata, provenance, log);
+        let elim =
+            type_check::run_type_check_elim(ctx, module, metadata, &exact_fields, provenance, log);
         stats.type_checks_eliminated += elim.checks_eliminated;
         stats.store_checks_elided += elim.store_checks_elided;
         verify_pass(ctx, module, config, Pass::TypeCheck)?;
@@ -526,8 +543,9 @@ pub fn optimize_java_module(
         verify_pass(ctx, module, config, Pass::BoundsCheck)?;
     }
 
-    if config.verify_ir == VerifyIr::AtEnd {
-        verify_after(ctx, module, Pass::All)?;
+    match config.verify_ir {
+        VerifyIr::EachPass => exact_fields.verify(ctx, module)?,
+        VerifyIr::AtEnd => verify_after(ctx, module, Pass::All)?,
     }
     stats.class_init = ClassInitStats::of(&reach.class_init, ctx, module);
     Ok(stats)
@@ -1099,10 +1117,12 @@ mod tests {
             func_methods: &func_methods,
             frames: &mut frames,
         };
+        let exact_fields = exact_fields::ExactFields::of(ctx, module, &meta);
         let eliminated = type_check::run_type_check_elim(
             ctx,
             module,
             &meta,
+            &exact_fields,
             &mut provenance,
             &mut DecisionLog::off(),
         )
@@ -1388,12 +1408,14 @@ mod tests {
             func_methods: &func_methods,
             frames: &mut OpFrames::default(),
         };
+        let exact_fields = exact_fields::ExactFields::of(ctx, module, meta);
         let devirt = cha::run_cha_devirt(
             ctx,
             module,
             meta,
             &instantiated,
             &singleton_fields::SingletonFields::default(),
+            &exact_fields,
             &mut provenance,
             &mut DecisionLog::off(),
         );

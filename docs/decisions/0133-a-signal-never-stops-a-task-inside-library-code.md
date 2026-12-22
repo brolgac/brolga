@@ -69,3 +69,15 @@ The flag covers one attempt. The runtime saves any error, clears the flag and as
 If the system refuses to create, arm or rearm a timer, a signal just after the last check can leave the open waiting for completion or another signal. A refused stop or an already queued tick can interrupt an unrelated call. Later runs in the same process keep the handler that recognizes ticks whenever a timer exists, unless the signal is ignored. A real signal of the same number can merge with a queued tick and be lost. The handler also treats a host's own `SI_TIMER` as a tick. If the host replaces the handler, it owns that interval. With several native threads a signal can reach a different thread and an arm can race a stop. Revisit delivery and timer ownership before promising progress in such hosts.
 
 `OpenWindow` forces each signal once just before a FIFO open. The hook runs and the exit status matches OpenJDK in optimized and unoptimized builds and under `--run`. Other cases force timer refusals and interrupted file checks. A trace of the two-run test shows a late tick delivered during the next run without starting shutdown. In a Linux x86-64 comparison against 6ff291a, all 485 programs without a hook runner produced identical whole binaries in each optimization mode. All 40 with a runner gained the timer imports. Each pair used the same class files. Four of the 529 inputs failed to compile in isolation with `javac` and were excluded.
+
+## Amendment, 2026-12-22 (issue 543)
+
+`System.exit` and `Runtime.halt` act on a pending signal, as a poll and a wait do. `exit` begins the signal's shutdown and stops its caller, so the status is the signal's and it waits for the hooks.
+
+`halt` begins the shutdown and lets the ready hooks run for one second, the allowance an `open` already gives them (issue 327). It then halts with its own status. When every hook ends first, the status is the signal's, and when a hook calls `halt` it is that hook's. A hook can hold the only thread that runs Java in a call that does not return. A helper thread, which runs no Java, then ends the process with `halt`'s status 1.1 seconds after the call. When the system refuses that thread, `halt` runs no hook. After a suspend, or on a machine with too much to do, the helper can end the process before the hooks had their second. `halt` documents that no hook runs, so that end is correct too.
+
+On a JVM those hooks have been running since the signal came. A hook that sleeps, waits for input or runs past the second is cut, where a JVM that ran it during a long library call may have finished it.
+
+Two cases are outside this. A `halt` reached after the shutdown has begun ends at once. A hook that holds the thread before the program reaches `halt` keeps it from being reached (issue 163).
+
+`a_pending_signal_at_exit_or_halt_ends_the_program_as_on_openjdk` compares both calls with the JVM.

@@ -3,8 +3,8 @@ import java.util.Arrays;
 
 /**
  * Waits where {@code wait_window.c} raises a signal, with a shutdown hook to run. {@code MODE}
- * picks the wait. A wait that ends is one that the signal reached as it ended. The program then
- * halts with status 3, and no hook, if the wait did not begin the shutdown.
+ * picks the wait. A wait that ends is one that the signal reached as it ended. If the wait did not
+ * begin the shutdown, the program then says so and halts with status 3.
  */
 public class WaitWindow {
     public static void main(String[] args) throws Exception {
@@ -50,6 +50,8 @@ public class WaitWindow {
         // nor the thread's state looks for a signal, so a signal the wait missed stays unseen.
         Thread.yield();
         if (registered.getState() == Thread.State.NEW) {
+            // The halt acts on a signal that is still pending, so its status alone shows nothing.
+            System.err.println("missed");
             Runtime.getRuntime().halt(3);
         }
         System.exit(7);

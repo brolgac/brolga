@@ -1,2 +1,6 @@
 # Test functions may unwrap; test helpers outside them use expect with the invariant.
 allow-unwrap-in-tests = true
+# A function declares each data item once, or Cranelift keeps a copy of the address for each use.
+disallowed-methods = [
+    { path = "cranelift_module::Module::declare_data_in_func", reason = "use CodegenCx::data_address" },
+]

@@ -1,0 +1,33 @@
+name: Mac probes
+
+# Prints what macOS and its JDK do with files, paths and host settings (issue 526). Started by hand.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probes:
+    name: probes on ${{ matrix.os }}
+    if: ${{ github.event.repository.private == false }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Use JDK 25
+        run: |
+          set -euo pipefail
+          test -n "$JAVA_HOME_25_arm64"
+          echo "$JAVA_HOME_25_arm64/bin" >> "$GITHUB_PATH"
+
+      - name: Probe
+        run: sh tests/probes/mac-files.sh

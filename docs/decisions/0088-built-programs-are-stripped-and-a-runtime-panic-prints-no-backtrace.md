@@ -27,3 +27,7 @@ To keep that promise, a built executable installs a panic hook at the start of `
 ## What would reopen it
 
 A user who needs a backtrace from a runtime panic in a default build, or a stable way to replace the allocation-error handler.
+
+## Amended 2026-12-21: what stripping means on macOS (issue 523)
+
+A stripped macOS binary still has a symbol table, because the system's own loader needs some of it. The link leaves out debug information and the names of the program's methods. A build with `--no-strip` keeps the names and still leaves out debug information (`-S`), because it would hold paths of the build machine.

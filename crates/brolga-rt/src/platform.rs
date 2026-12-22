@@ -1,6 +1,6 @@
 //! Operating-system calls whose contracts differ between Linux and macOS.
 
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
 
 #[cfg(target_os = "linux")]
 pub(crate) unsafe fn errno_location() -> *mut libc::c_int {
@@ -135,6 +135,171 @@ pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int =
 #[cfg(target_os = "macos")]
 pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int = libc::O_SEARCH | libc::O_CLOEXEC;
 
+/// The error numbers that `brolga.internal.NativeFiles` declares. They are Linux's.
+mod java {
+    pub(super) const ENOENT: i32 = 2;
+    pub(super) const EACCES: i32 = 13;
+    pub(super) const EEXIST: i32 = 17;
+    pub(super) const EXDEV: i32 = 18;
+    pub(super) const ENOTDIR: i32 = 20;
+    pub(super) const EISDIR: i32 = 21;
+    pub(super) const EINVAL: i32 = 22;
+    pub(super) const ENOTEMPTY: i32 = 39;
+    pub(super) const ELOOP: i32 = 40;
+    pub(super) const EILSEQ: i32 = 84;
+}
+
+// These numbers are the same on every system, so they need no translation.
+const _: () = assert!(
+    libc::ENOENT == java::ENOENT
+        && libc::EACCES == java::EACCES
+        && libc::EEXIST == java::EEXIST
+        && libc::EXDEV == java::EXDEV
+        && libc::ENOTDIR == java::ENOTDIR
+        && libc::EISDIR == java::EISDIR
+        && libc::EINVAL == java::EINVAL
+);
+#[cfg(target_os = "linux")]
+const _: () = assert!(
+    libc::ENOTEMPTY == java::ENOTEMPTY
+        && libc::ELOOP == java::ELOOP
+        && libc::EILSEQ == java::EILSEQ
+);
+
+/// macOS's numbers for the three errors that differ, each with Java's (`errno.h`).
+#[cfg(any(target_os = "macos", test))]
+const MACOS_ERRNOS: [(i32, i32); 3] =
+    [(66, java::ENOTEMPTY), (62, java::ELOOP), (92, java::EILSEQ)];
+#[cfg(target_os = "macos")]
+const _: () = assert!(
+    libc::ENOTEMPTY == MACOS_ERRNOS[0].0
+        && libc::ELOOP == MACOS_ERRNOS[1].0
+        && libc::EILSEQ == MACOS_ERRNOS[2].0
+);
+
+/// Turns the system's error number into the one Java code knows, and back again.
+#[cfg(all(target_os = "linux", not(test)))]
+#[inline]
+pub(crate) fn translate_errno(errno: i32) -> i32 {
+    errno
+}
+
+/// The pairs that a test thread gives Linux, so that it has numbers to translate as macOS does.
+#[cfg(all(target_os = "linux", test))]
+pub(crate) mod test_errnos {
+    thread_local! {
+        pub(crate) static PAIRS: std::cell::Cell<&'static [(i32, i32)]> =
+            const { std::cell::Cell::new(&[]) };
+    }
+}
+
+#[cfg(all(target_os = "linux", test))]
+pub(crate) fn translate_errno(errno: i32) -> i32 {
+    swap_errno(errno, test_errnos::PAIRS.get())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn translate_errno(errno: i32) -> i32 {
+    swap_errno(errno, &MACOS_ERRNOS)
+}
+
+/// Exchanges the two numbers of a pair. A number in no pair stays. Exchanging keeps every number
+/// distinct, so a system error that uses one of Java's numbers still has its own message.
+#[cfg(any(target_os = "macos", test))]
+fn swap_errno(errno: i32, pairs: &[(i32, i32)]) -> i32 {
+    for &(host, java) in pairs {
+        if errno == host {
+            return java;
+        }
+        if errno == java {
+            return host;
+        }
+    }
+    errno
+}
+
+/// `unlink(2)`, which never removes a folder.
+///
+/// # Safety
+/// `path` must be a C string.
+#[cfg(target_os = "linux")]
+#[inline]
+pub(crate) unsafe fn unlink(path: *const c_char) -> libc::c_int {
+    // SAFETY: The caller supplies a C string.
+    unsafe { libc::unlink(path) }
+}
+
+/// `unlinkat(2)`, which removes a folder only with `AT_REMOVEDIR`.
+///
+/// # Safety
+/// `name` must be a C string.
+#[cfg(target_os = "linux")]
+#[inline]
+pub(crate) unsafe fn unlinkat(
+    dirfd: libc::c_int,
+    name: *const c_char,
+    flags: libc::c_int,
+) -> libc::c_int {
+    // SAFETY: The caller supplies a C string.
+    unsafe { libc::unlinkat(dirfd, name, flags) }
+}
+
+/// `unlink(2)`, which never removes a folder.
+///
+/// # Safety
+/// `path` must be a C string.
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn unlink(path: *const c_char) -> libc::c_int {
+    // SAFETY: The caller supplies a C string.
+    unsafe { unlink_unless_folder(libc::AT_FDCWD, path) }
+}
+
+/// `unlinkat(2)`, which removes a folder only with `AT_REMOVEDIR`.
+///
+/// # Safety
+/// `name` must be a C string.
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn unlinkat(
+    dirfd: libc::c_int,
+    name: *const c_char,
+    flags: libc::c_int,
+) -> libc::c_int {
+    // SAFETY: The caller supplies a C string.
+    unsafe {
+        if flags & libc::AT_REMOVEDIR != 0 {
+            libc::unlinkat(dirfd, name, flags)
+        } else {
+            unlink_unless_folder(dirfd, name)
+        }
+    }
+}
+
+/// Unlinks `name` when it is not a folder, and otherwise fails with `EISDIR` as Linux does, so
+/// that `File.delete` goes on to `rmdir`.
+///
+/// unlink(2) permits a super-user to unlink a folder. XNU refuses that with `EPERM` for every
+/// user (`vn_authorize_unlink`), and this does not rely on the refusal.
+///
+/// # Safety
+/// `name` must be a C string.
+#[cfg(any(target_os = "macos", test))]
+unsafe fn unlink_unless_folder(dirfd: libc::c_int, name: *const c_char) -> libc::c_int {
+    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+    let flags = libc::AT_SYMLINK_NOFOLLOW;
+    // SAFETY: The caller supplies a C string, and `st` is writable.
+    if unsafe { libc::fstatat(dirfd, name, st.as_mut_ptr(), flags) } != 0 {
+        return -1;
+    }
+    // SAFETY: `fstatat` filled `st`.
+    if unsafe { st.assume_init() }.st_mode & libc::S_IFMT == libc::S_IFDIR {
+        // SAFETY: The slot belongs to this thread.
+        unsafe { *errno_location() = libc::EISDIR };
+        return -1;
+    }
+    // SAFETY: The caller supplies a C string.
+    unsafe { libc::unlinkat(dirfd, name, 0) }
+}
+
 /// The highest soft limit for open files to ask for under a hard limit of `hard`.
 #[cfg(all(target_os = "linux", not(miri)))]
 pub(crate) fn open_file_ceiling(hard: libc::rlim_t) -> libc::rlim_t {
@@ -151,7 +316,86 @@ pub(crate) fn open_file_ceiling(hard: libc::rlim_t) -> libc::rlim_t {
 
 #[cfg(test)]
 mod tests {
-    use super::privileged_credentials;
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    use super::{MACOS_ERRNOS, java, privileged_credentials, swap_errno, unlink_unless_folder};
+
+    #[test]
+    fn a_macos_error_number_becomes_javas_and_back() {
+        assert_eq!(
+            MACOS_ERRNOS.map(|(_, java)| java),
+            [java::ENOTEMPTY, java::ELOOP, java::EILSEQ]
+        );
+        for (host, java) in MACOS_ERRNOS {
+            assert_eq!(swap_errno(host, &MACOS_ERRNOS), java);
+            assert_eq!(swap_errno(java, &MACOS_ERRNOS), host);
+        }
+        assert_eq!(swap_errno(java::ENOENT, &MACOS_ERRNOS), java::ENOENT);
+        assert_eq!(swap_errno(0, &MACOS_ERRNOS), 0);
+    }
+
+    #[test]
+    fn translating_keeps_every_error_number_distinct() {
+        let mut translated: Vec<i32> = (0..200).map(|n| swap_errno(n, &MACOS_ERRNOS)).collect();
+        translated.sort_unstable();
+        assert_eq!(translated, (0..200).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn native_files_declares_the_numbers_the_runtime_translates_to() {
+        let source = include_str!("../../../jstdlib/brolga/internal/NativeFiles.java");
+        for (name, number) in [
+            ("ENOENT", java::ENOENT),
+            ("EACCES", java::EACCES),
+            ("EEXIST", java::EEXIST),
+            ("EXDEV", java::EXDEV),
+            ("ENOTDIR", java::ENOTDIR),
+            ("EISDIR", java::EISDIR),
+            ("EINVAL", java::EINVAL),
+            ("ENOTEMPTY", java::ENOTEMPTY),
+            ("ELOOP", java::ELOOP),
+            ("EILSEQ", java::EILSEQ),
+        ] {
+            let declaration = format!("static final int {name} = {number};");
+            assert!(source.contains(&declaration), "{declaration}");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no fstatat")]
+    fn a_folder_is_never_unlinked() {
+        // What `unlink_unless_folder` does with `path`, with the error number it leaves.
+        let unlinked = |path: &Path| {
+            let path = CString::new(path.as_os_str().as_bytes()).expect("a test path has no NUL");
+            // SAFETY: `path` is a C string.
+            if unsafe { unlink_unless_folder(libc::AT_FDCWD, path.as_ptr()) } == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error()
+                    .raw_os_error()
+                    .expect("a failed call sets errno"))
+            }
+        };
+        let root = std::env::temp_dir().join(format!("brolga-unlink-{}", std::process::id()));
+        std::fs::create_dir(&root).expect("a new folder");
+        let folder = root.join("folder");
+        std::fs::create_dir(&folder).expect("a new folder");
+        std::fs::write(folder.join("inside"), "data").expect("a new file");
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&folder, &link).expect("a new link");
+
+        assert_eq!(unlinked(&folder), Err(libc::EISDIR));
+        // A trailing slash names what the link points to.
+        assert_eq!(unlinked(&link.join("")), Err(libc::EISDIR));
+        assert_eq!(unlinked(&root.join("missing")), Err(libc::ENOENT));
+        assert_eq!(unlinked(&link), Ok(()));
+        assert!(folder.join("inside").exists());
+        assert_eq!(unlinked(&folder.join("inside")), Ok(()));
+        std::fs::remove_dir(&folder).expect("the folder is empty");
+        std::fs::remove_dir(&root).expect("the folder is empty");
+    }
 
     #[test]
     fn flag_or_unequal_effective_ids_marks_a_process_privileged() {
