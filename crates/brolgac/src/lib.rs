@@ -30,6 +30,7 @@ pub mod stdlib;
 mod sync_methods;
 mod tasks;
 pub mod throws;
+mod uncalled;
 pub mod unthrown;
 pub mod why;
 
@@ -90,7 +91,7 @@ use crate::{
     codegen::{JitEmission, JitModule, emit_object_file, jit_execute_module},
     execution::JavaThreads,
     layout::{Layouts, ProgramLayout},
-    lowering::lower_java_to_jrt,
+    lowering::{Uncalled, lower_java_to_jrt},
     object_file::ObjectFile,
     opt::{OpProvenance, Planted, decisions::DecisionLog, optimize_java_module},
     output::Staging,
@@ -571,13 +572,14 @@ pub fn run_program_jit_with_resources<'c>(
 }
 
 /// A lifted program pruned to what can execute from its entry point, then optimized.
-struct Prepared {
+struct Prepared<'a> {
     layout: ProgramLayout,
     reach: Reachability,
     java_ir_before_opt: Option<String>,
     opt_stats: OptStats,
     resources: Vec<EmbeddedResource>,
     resource_plan: ResourcePlan,
+    uncalled: Uncalled<'a>,
 }
 
 /// Finds what can execute from the entry point, lifting each method body as the analysis
@@ -727,18 +729,29 @@ struct Contents<'a> {
 }
 
 /// Prunes the program to what can execute from the entry point and optimizes what is left.
-fn prepare(
+fn prepare<'a>(
     ctx: &mut Context,
     lifted: &mut LiftedProgram,
     opt_config: &OptConfig,
-    contents: Contents<'_>,
+    contents: Contents<'a>,
     times: &mut PhaseTimes,
-) -> Result<Prepared, CompilerError> {
+) -> Result<Prepared<'a>, CompilerError> {
     let Contents {
         wrong_analysis,
         resources,
         settings_record: _,
     } = contents;
+    let uncalled = if opt_config.opt_java && opt_config.drop_uncalled {
+        Uncalled::LeaveOut {
+            also: wrong_analysis.left_out,
+        }
+    } else {
+        assert!(
+            wrong_analysis.left_out.is_empty(),
+            "a test leaves functions out only of a build that leaves uncalled ones out"
+        );
+        Uncalled::Lower
+    };
     let (layout, reach) = times.time(Phase::Reach, || {
         prune_to_reachable(
             ctx,
@@ -830,6 +843,7 @@ fn prepare(
         opt_stats,
         resources: embedded,
         resource_plan,
+        uncalled,
     })
 }
 
@@ -1053,7 +1067,14 @@ pub(crate) fn run_lifted_jit_with(
     let mut times = PhaseTimes::default();
     let prepared = prepare(ctx, &mut lifted, opt_config, contents, &mut times)?;
     let java_ir = ir_text(ctx, lifted.module, opt_config.keep_ir_text, &mut times);
-    let lowered = lower_java_to_jrt(ctx, &lifted, prepared.layout, &prepared.reach, settings)?;
+    let lowered = lower_java_to_jrt(
+        ctx,
+        &lifted,
+        prepared.layout,
+        &prepared.reach,
+        settings,
+        prepared.uncalled,
+    )?;
     let jrt_ir = ir_text(ctx, lowered.module, opt_config.keep_ir_text, &mut times);
     let artifacts = CompileArtifacts {
         warnings: lifted.finalizer_warnings(&prepared.reach.instantiated),
@@ -1168,7 +1189,14 @@ fn compile_lifted_to_object<'c>(
     let mut prepared = prepare(ctx, &mut lifted, opt_config, contents, &mut times)?;
     let java_ir = ir_text(ctx, lifted.module, opt_config.keep_ir_text, &mut times);
     let lowered = times.time(Phase::Lower, || {
-        lower_java_to_jrt(ctx, &lifted, prepared.layout, &prepared.reach, settings)
+        lower_java_to_jrt(
+            ctx,
+            &lifted,
+            prepared.layout,
+            &prepared.reach,
+            settings,
+            prepared.uncalled,
+        )
     })?;
     let jrt_ir = ir_text(ctx, lowered.module, opt_config.keep_ir_text, &mut times);
 
@@ -1284,6 +1312,8 @@ pub struct WrongAnalysis<'a> {
     /// The synchronized-method wrapper keeps every exit handler, including ones nothing
     /// reaches, which leaves a block the entry cannot reach.
     pub keep_unreached_sync_handlers: bool,
+    /// Functions that are not compiled although something refers to them.
+    pub left_out: &'a [&'a str],
 }
 
 /// Marks the functions named `symbols` as proven non-null-returning, as a wrong null-check pass

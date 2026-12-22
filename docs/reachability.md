@@ -10,6 +10,7 @@ File names without a folder are in `crates/brolgac/src/`. Frontend files are wri
 - A method is lifted and scanned when it is first reached. An unreached method is never lifted. (`reach.rs`, `analyze`)
 - A scan reads every op in every block of a method. It does not ask whether a block can run. (`reach.rs`, `Analysis::scan`)
 - It runs once, before the optimizer. Constant folding and devirtualization cannot take anything out of its result. (`lib.rs`, `prepare` and `prune_to_reachable`)
+- After the optimizer, a function that nothing names any more is not compiled, so a method inlined at every call has no code of its own. A table keeps every method it names, whether or not a call still dispatches through it. (`uncalled.rs`, `find` and `verify`)
 - The link later drops a function that nothing references any more. (`codegen.rs`, `emit_object_file`; `lib.rs`, `link_executable`)
 
 ## Roots
@@ -119,7 +120,7 @@ A brief with a size property expects numbers, not an argument from the model abo
 - Measure the library's own callers too. A library method that calls the changed entry with a run-time argument takes the full path, and every program that reaches that method pays. Search `jstdlib/` and `classlib/src/` for callers of the entry, and add a program for each one a user reaches without asking for the feature. `java.util.logging.Formatter.formatMessage` calls `MessageFormat.format` with the record's message, so a change to `MessageFormat` is measured on a program that only logs (pull request 239, where such a program grew 61%). Decision 0086 is an example, and the review on #101 lists the rows it wanted.
 - To see why a class is compiled in, build with `--why=<class|package>`. To see which references bring in the most code, build with `--size-drivers`. ([why-in-binary.md](why-in-binary.md); `why.rs`)
 - To see which methods linked, build with `--no-strip` and read `nm`. A method's symbol is `jm_<class>__<name>__<descriptor>`, with `/` written as `_`. (`main.rs`, usage text; `frontend/lib.rs`, `mangle_method_symbol` and `push_symbol_part`)
-- A missing symbol does not prove the method was never reached, because the link drops unreferenced functions. (`codegen.rs`, `emit_object_file`)
+- A missing symbol does not prove the method was never reached. It may have been inlined at every call, or the link may have dropped it. (`uncalled.rs`; `codegen.rs`, `emit_object_file`)
 
 ### Library additions
 

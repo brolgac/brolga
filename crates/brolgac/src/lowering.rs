@@ -46,12 +46,13 @@ use crate::{
         JrtCallOp, JrtCallRuntimeOp, JrtCatchExceptionOp, JrtCheckExceptionOp,
         JrtClassInitRecordOp, JrtClearExceptionOp, JrtConstI32Op, JrtConstI64Op, JrtGlobalAddrOp,
         JrtGlobalOp, JrtInitClassOp, JrtMainArgsOp, JrtNonnullParamCheckOp, JrtPtrType,
-        JrtRegisterGlobalRootOp, JrtRemovedMethodOp, JrtReturnOp,
+        JrtRegisterGlobalRootOp, JrtRemovedMethodOp, JrtReturnOp, JrtUncalledMethodOp,
     },
     layout::{ClassLayout, Layouts, ProgramLayout},
     reach::Reachability,
     shutdown,
     stack_check::{self, StackChecks},
+    uncalled,
 };
 
 /// Result of lowering a `java` dialect program into the `jrt` dialect.
@@ -107,8 +108,18 @@ pub struct ProgramSettings {
     pub limits: Limits,
 }
 
+/// What lowering does with a function that nothing names ([`crate::uncalled`]).
+#[derive(Debug, Clone, Copy)]
+pub enum Uncalled<'a> {
+    /// Lowers it like any other.
+    Lower,
+    /// Leaves it out, and with it each of `also` although something names it. Only a test
+    /// fills `also`, to break the analysis.
+    LeaveOut { also: &'a [&'a str] },
+}
+
 enum LowerMode<'a> {
-    Compile(&'a Reachability, ProgramSettings),
+    Compile(&'a Reachability, ProgramSettings, Uncalled<'a>),
     /// Check mode over every lifted method, or only over what `Some` reachability keeps.
     Check(Option<&'a Reachability>),
 }
@@ -116,16 +127,17 @@ enum LowerMode<'a> {
 /// Lowers a verified `java` dialect program, already pruned to `reach`, into a verified `jrt`
 /// dialect module, synthesizing the C-ABI `main(argc, argv) -> i32` startup wrapper. Dispatch
 /// table entries and enum `values()` registrations that name removed methods get entries that
-/// report the method and abort.
+/// report the method and abort. `uncalled` says whether a function nothing names is lowered.
 pub fn lower_java_to_jrt(
     ctx: &mut Context,
     program: &LiftedProgram,
     layout: ProgramLayout,
     reach: &Reachability,
     settings: ProgramSettings,
+    uncalled: Uncalled<'_>,
 ) -> Result<LoweredProgram, CompilerError> {
-    let (lowered, findings) =
-        lower_java_to_jrt_impl(ctx, program, layout, LowerMode::Compile(reach, settings))?;
+    let mode = LowerMode::Compile(reach, settings, uncalled);
+    let (lowered, findings) = lower_java_to_jrt_impl(ctx, program, layout, mode)?;
     assert!(
         findings.is_empty(),
         "fail-fast lowering must return Err rather than accumulating findings"
@@ -149,12 +161,12 @@ pub fn lower_java_to_jrt_for_check(
 fn lower_java_to_jrt_impl(
     ctx: &mut Context,
     program: &LiftedProgram,
-    layout: ProgramLayout,
+    mut layout: ProgramLayout,
     mode: LowerMode<'_>,
 ) -> Result<(LoweredProgram, Vec<Finding>), CompilerError> {
     let fail_fast = matches!(mode, LowerMode::Compile(..));
     let scope = match mode {
-        LowerMode::Compile(reach, _) => Some(reach),
+        LowerMode::Compile(reach, ..) => Some(reach),
         LowerMode::Check(scope) => scope,
     };
     let java_threads = scope.map_or(JavaThreads::One, |reach| reach.java_threads);
@@ -199,10 +211,34 @@ fn lower_java_to_jrt_impl(
         Some(unreached) => unreached,
         None => &no_removed,
     };
-    if let LowerMode::Compile(..) = mode {
+    // Check mode reports what every reached method holds, so it leaves nothing out.
+    let mut left_out = BTreeSet::new();
+    if let LowerMode::Compile(reach, _, uncalled) = mode {
         for entry in removed_method_entries(ctx, metadata, &layout, &defined_funcs) {
             defined_funcs.insert(entry.symbol(ctx));
             jrt_module.append_operation(ctx, entry.get_operation(), 0);
+        }
+        if let Uncalled::LeaveOut { also } = uncalled {
+            left_out = uncalled::find(
+                ctx,
+                java_module,
+                metadata,
+                layout.view(metadata),
+                &defined_funcs,
+                &reach.class_init,
+            );
+            for &symbol in also {
+                assert!(
+                    defined_funcs.contains(symbol) && left_out.insert(symbol.to_owned()),
+                    "`{symbol}` is not a function that would be compiled, so leaving it out \
+                     tests nothing"
+                );
+            }
+            layout.leave_uncompiled(&left_out);
+            for symbol in &left_out {
+                let marker = JrtUncalledMethodOp::new(ctx, symbol.as_str());
+                jrt_module.append_operation(ctx, marker.get_operation(), 0);
+            }
         }
     }
 
@@ -229,7 +265,7 @@ fn lower_java_to_jrt_impl(
     let mut call_targets = CallTargets::default();
     // Check mode emits no code, so it needs no class to test inline.
     let implementers = match mode {
-        LowerMode::Compile(reach, _) => {
+        LowerMode::Compile(reach, ..) => {
             implementer_classes(layout.view(metadata), &reach.instantiated)
         }
         LowerMode::Check(_) => InterfaceClasses::default(),
@@ -248,6 +284,9 @@ fn lower_java_to_jrt_impl(
             jrt_module.append_operation(ctx, global.get_operation(), 0);
         } else if let Some(java_func) = Operation::get_op::<FuncOp>(op_ptr, ctx) {
             let sym_str = java_func.get_symbol_name(ctx).to_string();
+            if left_out.contains(&sym_str) {
+                continue;
+            }
             let current_method = program
                 .func_methods
                 .get(&sym_str)
@@ -312,7 +351,7 @@ fn lower_java_to_jrt_impl(
         }
     }
 
-    if let LowerMode::Compile(reach, settings) = mode {
+    if let LowerMode::Compile(reach, settings, _) = mode {
         // The entry wrapper needs String even when the Java program ignores its arguments.
         if metadata.get(CLS_STRING).is_none() {
             return Err(CompilerError::MissingStandardLibrary);
@@ -513,7 +552,7 @@ fn lower_java_to_jrt_impl(
     }
 
     let stack_checks = match mode {
-        LowerMode::Compile(reach, _) => stack_check::plan(
+        LowerMode::Compile(reach, ..) => stack_check::plan(
             &call_graph,
             metadata,
             layout.view(metadata),
@@ -521,6 +560,9 @@ fn lower_java_to_jrt_impl(
         ),
         LowerMode::Check(_) => StackChecks::default(),
     };
+    if fail_fast {
+        uncalled::verify(ctx, jrt_module, metadata, layout.view(metadata));
+    }
     // The Java functions' trees are not needed after lowering.
     crate::opt::domtree::clear_cache();
     verify_op(&jrt_module, ctx).map_err(|e| CompilerError::Verification(e.to_string()))?;

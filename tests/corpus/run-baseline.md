@@ -243,7 +243,7 @@ None.
 | Program | Outcome | Check findings | Detail |
 | --- | --- | --- | --- |
 | ParseOptions | pass | 0 |  |
-| TypedOptions | compile-gap | 6 | error[UnresolvedMethod:Reflection]: org.apache.commons.cli.Converter.lambda$static$2, line 69: Class.getConstructor(Class[]) is not available |
+| TypedOptions | compile-gap | 6 | error[UnresolvedClass:URIAndURL]: org.apache.commons.cli.TypeHandler.putDefaultMap, line 227: java.net.URL is not available |
 
 ## jbock
 

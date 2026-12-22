@@ -73,6 +73,7 @@ use crate::{
     jrt_dialect::{
         JrtCheckExceptionOp, JrtClassInitRecordOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtGlobalOp,
         JrtLocalLoadOp, JrtLocalStoreOp, JrtPollSignalOp, JrtPtrType, JrtRemovedMethodOp,
+        JrtUncalledMethodOp,
     },
     layout::{
         ArrayMetaLayout, ClassLayout, ProgramLayout, RUNTIME_CLASSES, STRING_CLASS, offset_i32,
@@ -635,6 +636,7 @@ fn emit_to_module<M: Module>(
         internal_funcs: FxHashMap::default(),
         removed_entries: FxHashMap::default(),
         runtime_funcs: FxHashMap::default(),
+        uncalled: FxHashSet::default(),
         continuations,
         frames,
         resource_table,
@@ -699,6 +701,8 @@ fn emit_to_module<M: Module>(
             records.push(record);
         } else if let Some(removed_method) = Operation::get_op::<JrtRemovedMethodOp>(op_ptr, ctx) {
             removed.push((removed_method.symbol(ctx), removed_method.method_name(ctx)));
+        } else if let Some(uncalled) = Operation::get_op::<JrtUncalledMethodOp>(op_ptr, ctx) {
+            state.uncalled.insert(uncalled.symbol(ctx));
         } else {
             let opid = Operation::get_opid(op_ptr, ctx).to_string();
             return Err(CompilerError::Codegen(format!(
@@ -766,7 +770,7 @@ fn emit_to_module<M: Module>(
             method,
             "(Ljava/lang/Class;)Ljava/lang/String;",
         );
-        state.internal_funcs.contains_key(&symbol)
+        state.runs(&symbol)
     });
     let slots = itable_slots::ItableSlots::assign(layout);
     state.itable_slots = layout
@@ -928,7 +932,9 @@ fn define_class_init_records<M: Module>(
         let meta = module.declare_data_in_data(state.meta_datas[meta_sym], &mut desc);
         desc.write_data_addr(offset(offset_of!(ClassInitRecord, meta)), meta, 0);
         if let Some(clinit) = record.clinit(ctx) {
-            let (func_id, _) = state.internal_funcs[&clinit];
+            let func_id = state
+                .java_func(&clinit)
+                .expect("a record's initializer is compiled");
             let func = module.declare_func_in_data(func_id, &mut desc);
             desc.write_function_addr(offset(offset_of!(ClassInitRecord, clinit)), func);
         }
@@ -3006,6 +3012,7 @@ mod tests {
             internal_funcs: FxHashMap::default(),
             removed_entries: FxHashMap::default(),
             runtime_funcs: FxHashMap::default(),
+            uncalled: FxHashSet::default(),
             continuations: FxHashSet::default(),
             frames: JrtFrames::default(),
             resource_table: None,

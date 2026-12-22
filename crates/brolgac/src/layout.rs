@@ -793,6 +793,18 @@ impl ProgramLayout {
         self.retarget = Some(retarget);
     }
 
+    /// Counts the methods `uncalled` as not compiled in each class laid out from now on, after
+    /// [`Self::retarget_uninstantiated`]. The classes laid out already keep their entries.
+    pub fn leave_uncompiled(&mut self, uncalled: &BTreeSet<String>) {
+        let retarget = self
+            .retarget
+            .as_mut()
+            .expect("table entries are retargeted before any method is left out");
+        for symbol in uncalled {
+            retarget.compiled.remove(symbol);
+        }
+    }
+
     /// Lays out the array types in `array_types`, with their component types. Called once, on a
     /// layout with no array types yet.
     pub fn add_array_types(&mut self, metadata: &ProgramMetadata, array_types: &BTreeSet<String>) {
