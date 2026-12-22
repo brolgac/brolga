@@ -22,10 +22,12 @@ Written 2026-12-21 on branch `engines-172` from `main` at `1121897`, for issue #
 
 ### 1.1 Releases
 
+Dates are those of the releases on GitHub.
+
 | Engine | Release | Date | Tag commit | Licence | Native route |
 | --- | --- | --- | --- | --- | --- |
 | libGDX | 1.14.2 | 2026-06-05 | `6b1646726` [gdx] | Apache-2.0 | LWJGL 3.3.3 (JNI), own JNI library |
-| jMonkeyEngine | 3.10.0-stable | 2026-12-01 | `e8330670a` [jme] | BSD-3-Clause | LWJGL 3.4.3 |
+| jMonkeyEngine | 3.10.0-stable | 2026-12-02 | `e8330670a` [jme] | BSD-3-Clause | LWJGL 3.4.3 |
 | LittleKt | 0.12.0 | 2026-11-21 | `84489174f` [littlekt] | Apache-2.0 | LWJGL 3.3.6 (JNI) for window and audio, wgpu4k 27.0.4 (foreign function API) for graphics |
 | LWJGL | 3.4.3 | 2026-08-23 | `30fac9b95` [lwjgl] | BSD-3-Clause | see section 3 |
 
@@ -228,7 +230,7 @@ Cells are classes/sites. `native` methods are left out.
 
 ### 3.1 Libraries
 
-| Library | `native` methods in the jar | How Java finds it |
+| Library | `native` methods in the jar, as JDK 25 sees it | How Java finds it |
 | --- | ---: | --- |
 | libGDX (`gdx` 1.14.2) | 59 in 4 classes (`BufferUtils`, `Gdx2DPixmap`, `ETC1`, `Matrix4`) | `gdx-jnigen-loader` copies it out of the jar and calls `System.load` |
 | LWJGL core 3.3.3, 3.3.6, 3.4.3 | 2027, 2118, 991 | LWJGL's loader reads it as a resource, copies it out and calls `System.load`. Other libraries are opened with its own `native` `dlopen` |
@@ -260,7 +262,7 @@ Cells are classes/sites. `native` methods are left out.
   - Since 3.4.2 the default is foreign function calls and callbacks, with memory read through `Unsafe` [notes].
   - `org.lwjgl.system.memoryBackend` selects the memory backend. The choice is made with `Class.forName` on a computed name.
   - `JNI`'s static initializer calls `FFM.ffmGenerate`, which builds a class with the Class-File API and defines it with `defineHiddenClassWithClassData`. Callbacks and structs have the same kind of generator.
-  - Module functions stay `native`. LWJGL's core, GLFW and OpenGL 3.4.3 jars together still hold 2,226 `native` methods.
+  - Module functions stay `native`. On JDK 25, LWJGL's core and OpenGL 3.4.3 jars still hold 3,269 `native` methods together. The GLFW jar holds none, because it calls through the core.
   - A search of LWJGL's issues found nothing on generating bindings ahead of time.
 - **libGDX** 1.14.2 uses LWJGL 3.3.3. Its main branch uses 3.4.3 since 2026-08-25 (libgdx/libgdx#7857), after the release.
   - No foreign function version of libGDX's own natives was found. A search of the libgdx and gdx-jnigen issues and the jnigen sources showed none.
