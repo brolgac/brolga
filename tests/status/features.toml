@@ -491,12 +491,14 @@ probes = [{ file = "ModuleQueries", finding = { type = "UnresolvedMethod", owner
 [[runtime]]
 covers = { packages = ["java/util/zip"] }
 explain_name = "Zip"
+gap_answer = "planned"
 name = "`java.util.zip`"
-status = "missing"
-size = "M"
+status = "partial"
+size = "L"
 library_issues = [398]
 decision = "0153"
-note = "`java.util.zip` does not exist (deferred past 0.1 by decision 0153)."
+note = "The checksums work: `Checksum`, `CRC32`, `CRC32C`, `Adler32`, `CheckedInputStream` and `CheckedOutputStream`, over arrays and heap buffers, with the JVM's values, exceptions and calls into a program's own `Checksum` or subclass. Missing are compression and archives: `Deflater`, `Inflater`, `DeflaterInputStream`, `DeflaterOutputStream`, `InflaterInputStream`, `InflaterOutputStream`, `GZIPInputStream`, `GZIPOutputStream`, `ZipEntry`, `ZipFile`, `ZipInputStream`, `ZipOutputStream`, `DataFormatException`, `ZipException` and `ZipError`."
+fixtures = ["ChecksumValues", "ChecksumBuffers", "CheckedStreams"]
 probes = [{ file = "ZipFiles", finding = { type = "UnresolvedClass", class = "java/util/zip/ZipFile" } }]
 
 [[runtime]]
