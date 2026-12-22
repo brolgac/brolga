@@ -15,15 +15,20 @@
 - Fixtures `ScannerNumbers`, `ScannerTokens`, `ScannerEndOfInput`, `ScannerStdin`, `ScannerPrompt` and `GuessingGame` match OpenJDK 25. The last two run on pipes, where each input line is sent only after its prompt appears, so a prompt held back by buffering fails the test.
 - A program that never sets a delimiter does not link the regex engine: the default delimiter is scanned with `Character.isWhitespace`. The release game binary has no regex symbols.
 - Full verify: 12 parts pass.
+- Searches and streams are settled by the fixtures `ScannerMatch`, `ScannerFind`, `ScannerRadix`, `ScannerStreams`, `ScannerSources` and `ScannerWaits`. The last runs on pipes.
+- Failed reads, kept answers, streams read in part and input in pieces are settled by `ScannerFailedRead`, `ScannerRemembered`, `ScannerStreamUse` and `ScannerChunks`. A program that ran this class and OpenJDK's side by side on random texts and calls found no difference in over a million texts for each of three seeds, apart from the group count below. Its texts are too short to fill a buffer.
+- Over 200,000 lines of ten integers, a token loop runs 17.7% fewer instructions than before, a number loop 26.8% fewer, and a line loop 10.4% fewer (one core, median of five).
 
 ## What is given up
 
-- `findInLine`, `findWithinHorizon`, `skip`, `findAll`, `tokens`, radixes other than ten, `useLocale`, `locale`, `nextBigInteger`, `nextBigDecimal`, the `File` and `Path` constructors and `toString` are missing members. A program that calls one gets a compile finding (status probe `ScannerUnsupported`).
-- Numbers use the US English forms whatever the environment, like the rest of the library. Under a German locale the JVM reads `1.000,5`; this reads `1,000.5`. No such locale was installed to probe.
+- Nothing in `java.util.Scanner`'s public members is missing. Under a locale the library has no number data for, reading a number written with separators throws. `match()` after a number method has a `groupCount()` of 0. Its positions count from the start of the input, so they differ from OpenJDK's once OpenJDK's buffer of 1,024 characters has dropped input.
+- A program that reads tokens, lines or numbers is larger than before the search methods, because each read records what `match()` and a later `next` need. `ScannerStdin` grows from 1,607,104 to 1,635,776 bytes, and `GuessingGame` from 1,537,520 to 1,549,808.
+- Once a `findAll` stream has had to read more input, the `next` that follows a `hasNext` may answer otherwise than on OpenJDK, because the two buffers make room at different points. The documentation promises neither answer. Matching it would mean copying how OpenJDK's buffer fills and grows, so it is not done.
+- Numbers are read in the US English forms, in any radix from 2 to 36. The scanner takes the machine's format locale, as OpenJDK does, and `useLocale(Locale.US)` reads the US forms on any machine.
 - A delimiter with lookahead can end a token on input that more input would have changed. Not probed.
-- No benchmark. A token loop over a regex delimiter rescans from the token start after each read.
+- A token loop over a regex delimiter rescans from the token start after each read.
 
 ## What would reopen it
 
 - TeaVM gaining a `Scanner`, which would be compared with this one before any change.
-- A corpus program that needs one of the missing members.
+- Number data for more locales, which would end the exception for numbers with separators.
