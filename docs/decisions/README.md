@@ -82,7 +82,7 @@ One file per decision that shapes the project, whether the answer was yes or no.
 | [0049](0049-release-layout.md) | A release is one relocatable folder built by `just dist` with a prebuilt library; `java.version` and `Runtime.version()` are the JDK that built it; `just verify` gains a `dist` part | Adopted |
 | [0050](0050-thread-local-holds-one-value.md) | `ThreadLocal` and `InheritableThreadLocal` hold one value while one thread runs Java code; a test fails as soon as a thread can start | Adopted |
 | [0051](0051-java-time-from-threeten.md) | `java.time` is imported from TeaVM's copy of ThreeTen-Backport under its BSD-3-Clause and Apache-2.0 terms; zone rules and locale data refuse by name until their slices | Adopted |
-| [0052](0052-scanner-written-here.md) | `java.util.Scanner` is written here from the API documentation and probes, because the pinned TeaVM has none; base ten and US English number forms only | Adopted |
+| [0052](0052-scanner-written-here.md) | `java.util.Scanner` is written here from the API documentation and probes, because the pinned TeaVM has none; US English number forms only | Adopted |
 | [0053](0053-synchronized-wrappers-written-here.md) | `Collections.synchronized*` return real locking wrappers written here, because TeaVM's return their argument; exclusion is untested until threads exist | Adopted |
 | [0054](0054-test-programs-run-under-limits.md) | Compiled test programs run under a supervisor with time, memory and output limits, so a runaway fails one test instead of filling the machine | Adopted |
 | [0055](0055-regalloc2-spill-fix-not-carried.md) | The open regalloc2 fix for in-loop spills (#272) is not carried: it gains 22% on `orbit` and costs 4.2% on `fannkuchredux`, and is unmerged | Declined |
