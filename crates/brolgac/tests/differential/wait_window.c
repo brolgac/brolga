@@ -16,6 +16,8 @@
    WAIT_WINDOW_LATE is a time in milliseconds to spend in each call that blocks the signals up
    to the first wait, to let a sleep's time run out before that wait.
 
+   WAIT_WINDOW_MARK raises the signal once, inside the first access call for the path MARK.
+
    WAIT_WINDOW_NONBLOCK makes the descriptor of the first wait non-blocking just before it waits,
    as another process that shares it can.
 
@@ -69,7 +71,7 @@ static ssize_t (*real_write)(int, const void *, size_t);
 static struct {
     const char *raise;
     uint64_t site;
-    int signo, input, stop, nonblock;
+    int signo, input, stop, mark, nonblock;
     long late;
 } wanted;
 
@@ -116,6 +118,7 @@ __attribute__((constructor)) static void prepare(void) {
     wanted.late = late ? atol(late) : 0;
     wanted.input = getenv("WAIT_WINDOW_INPUT") != NULL;
     wanted.stop = getenv("WAIT_WINDOW_STOP") != NULL;
+    wanted.mark = getenv("WAIT_WINDOW_MARK") != NULL;
     wanted.nonblock = getenv("WAIT_WINDOW_NONBLOCK") != NULL;
     /* The first backtrace loads the unwinder, which must not happen inside a wrapped call. */
     void *frame[1];
@@ -326,4 +329,18 @@ ssize_t write(int fd, const void *bytes, size_t length) {
     }
     errno = error;
     return result;
+}
+
+int access(const char *path, int mode) {
+    static int (*real_access)(const char *, int);
+    static int raised;
+    if (!real_access) {
+        real_access = (int (*)(const char *, int))dlsym(RTLD_NEXT, "access");
+    }
+    prepare();
+    if (wanted.mark && strcmp(path, "MARK") == 0 &&
+        !__atomic_exchange_n(&raised, 1, __ATOMIC_SEQ_CST)) {
+        raise_the_signal();
+    }
+    return real_access(path, mode);
 }

@@ -1,5 +1,5 @@
-//! A signal that lands between two steps of a wait or a write, and writes to
-//! descriptors that do not block. `wait_window.c` and `open_window.c` put a signal where a
+//! A signal that lands between two steps of a wait, a write or the end of the program, and writes
+//! to descriptors that do not block. `wait_window.c` and `open_window.c` put a signal where a
 //! test wants one, so no test depends on when a signal arrives.
 
 use std::{
@@ -26,7 +26,7 @@ use crate::{
     },
     oracle,
     terminal::{Screen, open_terminal},
-    test_program,
+    test_program::{self, TestProgram},
 };
 
 const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM];
@@ -791,4 +791,77 @@ fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
         assert_eq!(run.events, ["wait fd 1 out", "ready out"], "{what}");
         assert_same_output(&what, &run.output, &jvm);
     }
+}
+
+/// A signal that no poll or wait has seen when the program calls `System.exit` or `Runtime.halt`
+/// begins the shutdown there, with the outcome the JVM has: the signal's status once the hooks
+/// have ended, and the halt's own while one of them cannot end.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal inside `access`"
+)]
+fn a_pending_signal_at_exit_or_halt_ends_the_program_as_on_openjdk() {
+    let program = WaitWindow::of("EndWithSignal");
+    let term = libc::SIGTERM;
+    let interrupted = libc::SIGINT;
+    let cases = [
+        ("exit,quick", term, 128 + term),
+        ("exit,quick", interrupted, 128 + interrupted),
+        ("exit,compute", term, 128 + term),
+        ("exit,thread", term, 128 + term),
+        ("exit,delete", term, 128 + term),
+        ("exit,halts", term, 9),
+        ("halt,quick", term, 128 + term),
+        ("halt,compute", term, 128 + term),
+        ("halt,thread", term, 128 + term),
+        ("halt,delete", term, 128 + term),
+        ("halt,sleep", term, 7),
+        ("halt,forever", term, 7),
+        ("halt,exits", term, 7),
+        ("halt,halts", term, 9),
+    ];
+    std::thread::scope(|scope| {
+        let program = &program;
+        let runs = cases.map(|(mode, signal, status)| {
+            spawn_in_test(scope, move || {
+                let scratch = TempDir::new().expect("scratch dir");
+                let doomed = scratch.path().join("doomed");
+                let kept = || mode.ends_with(",delete") && doomed.exists();
+                let plant = || fs::write(&doomed, b"x").expect("a file to delete");
+
+                plant();
+                let mut jvm = program.fixture.command(None, mode, &[]);
+                jvm.env("PAUSE", "3000").env("DOOMED", &doomed);
+                let steps = [Step::Await("MARK"), Step::Signal(signal), Step::AwaitEnd];
+                let jvm = signalled_process(jvm, &steps, &format!("EndWithSignal {mode}"));
+                assert_eq!(jvm.status.code(), Some(status), "{mode}: {jvm:?}");
+                assert!(!kept(), "{mode} on the JVM");
+
+                let number = signal.to_string();
+                let env = [
+                    ("WAIT_WINDOW_SIGNAL", number.as_str()),
+                    ("WAIT_WINDOW_MARK", "1"),
+                ];
+                for how in program.fixture.compiled(signal == term) {
+                    plant();
+                    let what = format!("{} signal {signal}", program.fixture.what(how, mode));
+                    let mut cmd = program.command(how, mode, &[], &env);
+                    cmd.env("DOOMED", &doomed);
+                    let run = take_events(cmd.test_output(&what));
+                    assert_eq!(
+                        run.events,
+                        [format!("raise {signal}")],
+                        "{what}: {:?}",
+                        run.output
+                    );
+                    assert_same_output(&what, &run.output, &jvm);
+                    assert!(!kept(), "{what}");
+                }
+            })
+        });
+        for run in runs {
+            join_rethrowing(run);
+        }
+    });
 }

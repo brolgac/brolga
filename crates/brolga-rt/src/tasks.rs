@@ -1957,14 +1957,15 @@ mod high_water {
 // Only a program that can register a hook links the items below. They stand after every item
 // that other programs link, so those programs' panic locations keep their lines.
 
-/// The task paths of a program that can register a hook: [`JRT_TASK_PATHS`], a way to begin the
-/// shutdown for a signal, a way to wait that lets the hooks run, and the transfers under way. The compiler names this table in place of that one in such a
-/// program, so no other program links it.
+/// The task paths of a program that can register a hook: [`JRT_TASK_PATHS`] with an `exit` and a
+/// `halt` that act on a pending signal, a way to begin the shutdown for a signal, a way to wait
+/// that lets the hooks run, and the transfers under way. The compiler names this table in place
+/// of that one in such a program, so no other program links it.
 #[unsafe(no_mangle)]
 pub static JRT_HOOK_TASK_PATHS: Cooperative = Cooperative {
     roots: for_each_root,
-    exit,
-    halt,
+    exit: hooked_exit,
+    halt: hooked_halt,
     hook_wait: Some(hooked_wait),
     main_returned,
     identity_hash,
@@ -2009,6 +2010,29 @@ fn begin_for_signal(signal: i32) {
         stop(Begin::Signal(signal));
     }
     with_tasks(|t| t.begin(Begin::Unpolled(signal)));
+}
+
+/// `System.exit` in a program that can register a hook. A pending signal came first, so it begins
+/// the shutdown and the status is the signal's.
+fn hooked_exit(status: i32) -> ! {
+    if let Some(signal) = shutdown::pending_signal() {
+        begin_for_signal(signal);
+    }
+    exit(status)
+}
+
+/// `Runtime.halt` in a program that can register a hook. A pending signal begins the shutdown,
+/// and its ready hooks run first, as they would have on a JVM since the signal came. Hooks that
+/// all end by then end the process with the signal's status.
+fn hooked_halt(status: i32) -> ! {
+    if let Some(signal) = shutdown::pending_signal() {
+        begin_for_signal(signal);
+        // The caller never runs again, so the hooks run as they do under an `exit`.
+        gc::abandon_running_frames();
+        proof_checks::forget_no_switch();
+        hooks_go_first(ptr::null_mut());
+    }
+    halt(status)
 }
 
 /// Starts a new slice and runs the other ready tasks before the running one goes on: the ready
@@ -2079,10 +2103,26 @@ fn count_transfer(step: TransferStep) -> bool {
     }
 }
 
-/// How long an open that can wait for good lets ready hooks run first, in nanoseconds. A hook can
-/// itself be waiting, without sleeping, for what the opening task does next, so the time has an
-/// end. A hook still running then, or asleep, stops for as long as the open waits.
-const OPEN_GIVES_WAY: Nanos = 1_000_000_000;
+/// How long ready hooks run first before an open that can wait for good, or before a halt, in
+/// nanoseconds. A hook can itself be waiting, without sleeping, for what the running task does
+/// next, so the time has an end. A hook still running then, or asleep, stops for as long as the
+/// open waits, or for good at the halt.
+const HOOKS_GO_FIRST: Nanos = 1_000_000_000;
+
+/// Lets the ready hooks and the tasks queued behind them run before the running task goes on,
+/// until no hook is ready or [`HOOKS_GO_FIRST`] has passed. `root` is kept alive meanwhile.
+fn hooks_go_first(root: *mut gc::JrtObjectHeader) {
+    let end = Monotonic.now().saturating_add(HOOKS_GO_FIRST);
+    rooted(root, || {
+        loop {
+            let now = Monotonic.now();
+            if now >= end || !with_tasks(|t| t.sched.hooks_first()) {
+                return;
+            }
+            yield_slice(now);
+        }
+    });
+}
 
 /// Whether a transfer on `fd` fails where it would have to wait.
 fn does_not_block(fd: i32) -> bool {
@@ -2108,16 +2148,7 @@ fn hooked_wait(wait: Wait) {
             }
             // The open may block every task, so the hooks and their threads run first, for a while.
             if shutdown::begun() && shutdown::open_can_wait(path) {
-                let end = Monotonic.now().saturating_add(OPEN_GIVES_WAY);
-                rooted(root, || {
-                    loop {
-                        let now = Monotonic.now();
-                        if now >= end || !with_tasks(|t| t.sched.hooks_first()) {
-                            return;
-                        }
-                        yield_slice(now);
-                    }
-                });
+                hooks_go_first(root);
             }
             return;
         }
