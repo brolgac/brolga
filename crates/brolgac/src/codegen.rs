@@ -80,6 +80,7 @@ use crate::{
     },
     lowering::{JrtFrames, calls::dispatch_slot},
     opt::{ProofChecks, VerifyCodegen},
+    platform::{self, MacOs, Platform},
     resources::EmbeddedResource,
     stack_check::{MAX_UNCHECKED_FRAME, StackChecks},
 };
@@ -244,18 +245,56 @@ impl TargetCpu {
     }
 }
 
+/// The machine and system an object file is built for.
+pub(crate) struct ObjectTarget {
+    isa: Arc<dyn TargetIsa>,
+    platform: &'static dyn Platform,
+}
+
+impl ObjectTarget {
+    /// The machine and system the compiler runs on.
+    pub(crate) fn host(
+        target_cpu: TargetCpu,
+        verify_codegen: VerifyCodegen,
+    ) -> Result<Self, CompilerError> {
+        Ok(Self {
+            isa: build_object_isa(target_cpu, verify_codegen)?,
+            platform: platform::host(),
+        })
+    }
+
+    /// macOS on Apple silicon, at the architecture's baseline features whatever `_target_cpu`
+    /// says. Off an arm64 machine only the tests' build has the code generator for it.
+    pub(crate) fn apple_silicon(
+        _target_cpu: TargetCpu,
+        verify_codegen: VerifyCodegen,
+    ) -> Result<Self, CompilerError> {
+        Ok(Self {
+            isa: cranelift_codegen::isa::lookup_by_name("aarch64-apple-darwin")
+                .map_err(|e| CompilerError::Codegen(e.to_string()))?
+                .finish(object_flags(verify_codegen)?)
+                .map_err(|e| CompilerError::Codegen(e.to_string()))?,
+            platform: &MacOs,
+        })
+    }
+}
+
 fn build_object_isa(
     target_cpu: TargetCpu,
     verify_codegen: VerifyCodegen,
 ) -> Result<Arc<dyn TargetIsa>, CompilerError> {
+    target_cpu
+        .isa_builder()?
+        .finish(object_flags(verify_codegen)?)
+        .map_err(|e| CompilerError::Codegen(e.to_string()))
+}
+
+fn object_flags(verify_codegen: VerifyCodegen) -> Result<settings::Flags, CompilerError> {
     let mut flag_builder = build_base_flag_builder(verify_codegen)?;
     flag_builder
         .set("is_pic", "true")
         .map_err(|e| CompilerError::Codegen(e.to_string()))?;
-    target_cpu
-        .isa_builder()?
-        .finish(settings::Flags::new(flag_builder))
-        .map_err(|e| CompilerError::Codegen(e.to_string()))
+    Ok(settings::Flags::new(flag_builder))
 }
 
 fn build_jit_isa(verify_codegen: VerifyCodegen) -> Result<Arc<dyn TargetIsa>, CompilerError> {
@@ -343,7 +382,7 @@ fn verify_enum_labels(ctx: &Context, top_ops: &[Ptr<Operation>]) -> Result<(), C
     clippy::too_many_arguments,
     reason = "Each argument is a separate product of the compile that goes into the object file."
 )]
-pub fn emit_object_file(
+pub(crate) fn emit_object_file(
     ctx: &Context,
     jrt_module: ModuleOp,
     layout: &ProgramLayout,
@@ -353,13 +392,12 @@ pub fn emit_object_file(
     resources: &[EmbeddedResource],
     settings_record: &[u8],
     proof_checks: ProofChecks,
-    target_cpu: TargetCpu,
-    verify_codegen: VerifyCodegen,
+    target: ObjectTarget,
     metadata: &ProgramMetadata,
     output_path: &Path,
     code_sizes: Option<&mut BTreeMap<String, u64>>,
 ) -> Result<(), CompilerError> {
-    let isa = build_object_isa(target_cpu, verify_codegen)?;
+    let ObjectTarget { isa, platform } = target;
     let ptr_ty = isa.pointer_type();
     assert_eq!(
         ptr_ty,
@@ -372,9 +410,10 @@ pub fn emit_object_file(
         ObjectBuilder::new(isa, mod_name, cranelift_module::default_libcall_names())
             .map_err(|e| CompilerError::Codegen(e.to_string()))?;
 
-    // One section per function and data object, so the linker's `--gc-sections` drops what
-    // nothing references. Every table that points at code (safepoints, vtables, itables) does so
-    // through relocations, which keep their targets.
+    // One section per function and data object, so the linker drops what nothing references.
+    // Mach-O has one section of code, which the linker divides at each symbol instead. Every
+    // table that points at code (safepoints, vtables, itables) does so through relocations,
+    // which keep their targets.
     obj_builder
         .per_function_section(true)
         .per_data_object_section(true);
@@ -395,10 +434,11 @@ pub fn emit_object_file(
         code_sizes,
     )?;
     if !settings_record.is_empty() {
-        emit_settings_record(&mut module, settings_record)?;
+        emit_settings_record(&mut module, settings_record, platform)?;
     }
 
-    let product = module.finish();
+    let mut product = module.finish();
+    platform.finish_object(&mut product.object);
     let bytes = product
         .emit()
         .map_err(|e| CompilerError::Codegen(e.to_string()))?;
@@ -407,8 +447,12 @@ pub fn emit_object_file(
 }
 
 /// Places the project settings record in its own section, which `brolgac --settings` reads.
-/// Nothing references it, so `link_executable` keeps it by naming its symbol as undefined.
-fn emit_settings_record(module: &mut ObjectModule, record: &[u8]) -> Result<(), CompilerError> {
+/// Nothing references it, so the platform says how the link keeps it.
+fn emit_settings_record(
+    module: &mut ObjectModule,
+    record: &[u8],
+    platform: &dyn Platform,
+) -> Result<(), CompilerError> {
     let id = Module::declare_data(
         module,
         crate::project::RECORD_SYMBOL,
@@ -418,7 +462,7 @@ fn emit_settings_record(module: &mut ObjectModule, record: &[u8]) -> Result<(), 
     )
     .map_err(|e| CompilerError::Codegen(e.to_string()))?;
     let mut desc = DataDescription::new();
-    desc.set_custom_section(crate::project::SECTION);
+    platform.place_settings_record(&mut desc);
     desc.define(record.to_vec().into_boxed_slice());
     Module::define_data(module, id, &desc).map_err(|e| CompilerError::Codegen(e.to_string()))
 }
@@ -3273,9 +3317,7 @@ mod tests {
     fn generated_functions_are_aligned_in_object_and_jit() {
         use crate::jrt_dialect::{JrtBinOp, JrtCallOp, JrtConstI32Op, JrtReturnOp};
         use brolga_frontend::hierarchy::build_program_metadata;
-        use cranelift_object::object::{
-            Endianness, Object, ObjectSection, ObjectSymbol, read::elf::ElfFile64,
-        };
+        use cranelift_object::object::{self, Object, ObjectSection, ObjectSymbol};
         use pliron::{builtin::types::Signedness, identifier::Identifier, op::Op};
 
         let min_align = 1u64 << LOG2_MIN_FUNCTION_ALIGNMENT;
@@ -3341,8 +3383,8 @@ mod tests {
             jrt_mod.append_operation(ctx, entry.get_operation(), 0);
         }
 
-        // 1. Object path: every function has a section of its own, aligned to `min_align`, so
-        // the linker places each one on a `min_align` boundary.
+        // 1. Object path: every function starts on a `min_align` boundary of a section that
+        // is aligned as much, so the linker places each one on such a boundary.
         let dir = tempfile::TempDir::new().unwrap();
         let obj_path = dir.path().join("align.o");
         emit_object_file(
@@ -3355,21 +3397,23 @@ mod tests {
             &[],
             &[],
             ProofChecks::Trust,
-            TargetCpu::Baseline,
-            VerifyCodegen::On,
+            ObjectTarget::host(TargetCpu::Baseline, VerifyCodegen::On).unwrap(),
             &meta,
             &obj_path,
             None,
         )
         .unwrap();
         let bytes = fs::read(&obj_path).unwrap();
-        let elf = ElfFile64::<Endianness>::parse(bytes.as_slice()).unwrap();
+        let object = object::File::parse(bytes.as_slice()).unwrap();
         let mut sections = FxHashSet::default();
-        for sym in elf.symbols() {
+        let mut found = 0;
+        for sym in object.symbols() {
             let Ok(name) = sym.name() else { continue };
+            // Mach-O puts `_` before every name.
+            let name = name.trim_start_matches('_');
             if matches!(name, "aligned_f1" | "aligned_f2" | "aligned_f3" | "main") {
                 let index = sym.section_index().expect("function symbol has a section");
-                let section = elf.section_by_index(index).unwrap();
+                let section = object.section_by_index(index).unwrap();
                 assert!(
                     section.align() >= min_align,
                     "section of {name} has alignment {} < {min_align}",
@@ -3381,13 +3425,18 @@ mod tests {
                     "function {name} is not {min_align}-byte aligned in its section"
                 );
                 sections.insert(index);
+                found += 1;
             }
         }
-        assert_eq!(
-            sections.len(),
-            4,
-            "each of the four functions has its own section"
-        );
+        assert_eq!(found, 4);
+        // An ELF linker drops and places whole sections. Mach-O has one section of code.
+        if cfg!(target_os = "linux") {
+            assert_eq!(
+                sections.len(),
+                4,
+                "each of the four functions has its own section"
+            );
+        }
 
         // 2. JIT path: verify finalized function addresses satisfy the same alignment.
         let jit_isa = build_jit_isa(VerifyCodegen::On).unwrap();
