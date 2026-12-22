@@ -691,11 +691,13 @@ public final class Collections {
         }
     }
 
-    // brolgac: a wrapper from the same method is returned as it is, as on the JVM.
+    // brolgac: a wrapper from the same method is returned as it is, as on the JVM. A sorted map's view
+    // that reports absence when empty is wrapped, so that the result refuses removals outright.
     @SuppressWarnings("unchecked")
     public static <T> SequencedCollection<T> unmodifiableSequencedCollection(SequencedCollection<? extends T> c) {
         Objects.requireNonNull(c);
-        if (c.getClass() == UnmodifiableSequencedCollection.class) {
+        if (c.getClass() == UnmodifiableSequencedCollection.class
+                && !((UnmodifiableSequencedCollection<?>) c).emptyReportsAbsence) {
             return (SequencedCollection<T>) c;
         }
         return new UnmodifiableSequencedCollection<>(c);
@@ -704,7 +706,8 @@ public final class Collections {
     @SuppressWarnings("unchecked")
     public static <T> SequencedSet<T> unmodifiableSequencedSet(SequencedSet<? extends T> s) {
         Objects.requireNonNull(s);
-        if (s.getClass() == UnmodifiableSequencedSet.class) {
+        if (s.getClass() == UnmodifiableSequencedSet.class
+                && !((UnmodifiableSequencedSet<?>) s).emptyReportsAbsence) {
             return (SequencedSet<T>) s;
         }
         return new UnmodifiableSequencedSet<>(s);

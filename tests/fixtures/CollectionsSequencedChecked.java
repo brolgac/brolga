@@ -132,6 +132,24 @@ public class CollectionsSequencedChecked {
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
+    static void sortedMapViews() {
+        var map = Collections.unmodifiableSortedMap(new TreeMap<Integer, String>());
+        var keys = map.sequencedKeySet();
+        var entries = map.sequencedEntrySet();
+        var values = map.sequencedValues();
+        rewrapped("uss(sorted keys)", keys, Collections.unmodifiableSequencedSet(keys));
+        rewrapped("uss(sorted keys reversed)", keys.reversed(),
+                Collections.unmodifiableSequencedSet(keys.reversed()));
+        rewrapped("uss(sorted entries)", entries, Collections.unmodifiableSequencedSet(entries));
+        rewrapped("usc(sorted values)", values, Collections.unmodifiableSequencedCollection(values));
+    }
+    static void rewrapped(String n, SequencedCollection<?> view, SequencedCollection<?> wrapper) {
+        t(n + " same", () -> wrapper == view);
+        t(n + " removeFirst", () -> wrapper.removeFirst());
+        t(n + " removeLast", () -> wrapper.removeLast());
+        t(n + " reversed removeFirst", () -> wrapper.reversed().removeFirst());
+        t(n + " reversed removeLast", () -> wrapper.reversed().removeLast());
+    }
     static void identities() {
 
         var lhs = new LinkedHashSet<>(List.of(1,2));
@@ -421,6 +439,7 @@ public class CollectionsSequencedChecked {
     public static void main(String[] args) {
         wrappersOfSequenced();
         identities();
+        sortedMapViews();
         checkedMapPuts();
         checkedMapViews();
         checkedSets();
