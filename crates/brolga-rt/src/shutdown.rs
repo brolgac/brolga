@@ -15,9 +15,9 @@
 //!   functions begins, and where library code calls it. Library code never polls, so a task
 //!   switches inside a library operation only where it would block, holding the locks that
 //!   guard what it has changed, and a hook sees every library object whole;
-//! - a read or write that has to wait does so in `ppoll`, which unblocks the signals only for
-//!   the wait (select(2)). During the shutdown it lets the other tasks run while it waits;
-//! - `Thread.sleep` also waits in `ppoll`;
+//! - a read or write that has to wait does so with the signals unblocked by the wait itself
+//!   (select(2)). During the shutdown it lets the other tasks run while it waits;
+//! - `Thread.sleep` waits the same way;
 //! - an `open` that a signal interrupts looks before it retries ([`call_interruptibly`]);
 //! - `main` looks once more when it returns.
 //!
@@ -44,7 +44,7 @@ use std::{
 
 use libc::c_int;
 
-use crate::{console, gc, limits, throw_guard, waits};
+use crate::{console, gc, limits, throw_guard, waits, waits::Source};
 
 /// The signals that ask the program to stop.
 const SIGNALS: [c_int; 3] = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM];
@@ -500,13 +500,13 @@ pub(crate) unsafe fn write(fd: i32, data: *const u8, len: usize) -> isize {
 
 /// Whether `poll`'s descriptor is ready for its events now, or has an error that the transfer
 /// will report.
-pub(crate) fn ready_now(poll: &mut libc::pollfd) -> bool {
+pub(crate) fn ready_now(poll: &mut Source) -> bool {
     let now = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
-    // SAFETY: One `pollfd`, a live timeout, and a null mask, which changes nothing.
-    unsafe { waits::ppoll(poll, 1, &now, ptr::null()) > 0 }
+    // With no mask the wait leaves the thread's signals as they are.
+    waits::wait_masked(std::slice::from_mut(poll), Some(&now), None) > 0
 }
 
 /// Waits, with no task ready to run, until the monotonic clock passes `deadline` (nanoseconds,
@@ -520,13 +520,13 @@ pub(crate) fn idle_until(deadline: u64, now: impl Fn() -> u64) -> Option<i32> {
     .map(i32::from)
 }
 
-/// `ppoll` until a descriptor is ready or has an error, or the timeout passes. Returns the
+/// Waits until a descriptor is ready or has an error, or the timeout passes. Returns the
 /// pending signal instead, with the mask restored, if one is pending or arrives while it waits.
 pub(crate) fn wait_unless_signalled(
-    fds: &mut [libc::pollfd],
+    fds: &mut [Source],
     time_left: impl Fn() -> Option<libc::timespec>,
 ) -> Option<u8> {
-    // The signals stay blocked from the test of the flag until `ppoll` unblocks them, so one
+    // The signals stay blocked from the test of the flag until the wait unblocks them, so one
     // cannot arrive between the two and leave the wait asleep.
     let mut blocked = empty_set();
     let mut before = empty_set();
@@ -547,17 +547,17 @@ pub(crate) fn wait_unless_signalled(
             return Some(signal);
         }
         let left = time_left();
-        let left = left.as_ref().map_or(ptr::null(), ptr::from_ref);
-        // SAFETY: `fds.len()` entries, a timeout that is null or live, and the mask that held
-        // before the block.
-        let ready =
-            unsafe { waits::ppoll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, left, &before) };
+        // The wait takes the mask that held before the block, so the signals are unblocked for
+        // exactly as long as it waits. A handler that runs then ends it with `EINTR`, and the
+        // loop looks at the flag again. A signal before the wait is pending until the mask
+        // changes, and ends it at once.
+        let ready = waits::wait_masked(fds, left.as_ref(), Some(&before));
         if ready >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
             break;
         }
     }
     restore_mask(&before);
-    // The handler can run as `ppoll` returns ready, and the wait still ends with its signal.
+    // The handler can run as the wait returns ready, and the wait still ends with its signal.
     match JRT_PENDING_SIGNAL.load(Ordering::Relaxed) {
         0 => None,
         signal => Some(signal),
@@ -571,7 +571,7 @@ fn sleep_length(seconds: i64, nanos: i32) -> Duration {
     Duration::new(seconds, nanos)
 }
 
-/// What is left of a sleep of `length` once `elapsed` has passed, as the timeout `ppoll` takes.
+/// What is left of a sleep of `length` once `elapsed` has passed, as the timeout a wait takes.
 pub(crate) fn sleep_left(length: Duration, elapsed: Duration) -> libc::timespec {
     let left = length.saturating_sub(elapsed);
     libc::timespec {
@@ -744,7 +744,7 @@ fn write_now(fd: i32, bytes: &[u8]) -> Attempt {
     match file_type(fd) {
         // The plain write reports what is wrong with the descriptor.
         None => Attempt::Over(write_blocking(fd, bytes)),
-        // A file never waits for a reader, and `ppoll` always calls it ready.
+        // A file never waits for a reader, and a wait always calls it ready.
         Some(libc::S_IFREG | libc::S_IFBLK) => {
             FILES.fetch_or(file_bit(fd), Ordering::Relaxed);
             Attempt::Over(write_blocking(fd, bytes))
@@ -1613,7 +1613,7 @@ fn write_copy_hooked(fd: i32, copy: Vec<u8>, mut offer: Offer) -> isize {
 /// room, so that a turn at each slice's end cannot keep the write from ever being made.
 fn wait_for_room_hooked(fd: i32, turned: bool) {
     if turned {
-        let mut poll = libc::pollfd {
+        let mut poll = Source {
             fd,
             events: libc::POLLOUT,
             revents: 0,
@@ -1622,8 +1622,8 @@ fn wait_for_room_hooked(fd: i32, turned: bool) {
             tv_sec: 0,
             tv_nsec: 0,
         };
-        // SAFETY: One `pollfd`, a live timeout, and a null mask, which changes nothing.
-        if unsafe { waits::ppoll(&mut poll, 1, &now, ptr::null()) } > 0 {
+        // With no mask the wait leaves the thread's signals as they are.
+        if waits::wait_masked(std::slice::from_mut(&mut poll), Some(&now), None) > 0 {
             return;
         }
     }

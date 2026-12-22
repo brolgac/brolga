@@ -2113,7 +2113,7 @@ fn hooked_wait(wait: Wait) {
             return;
         }
         Wait::Ready { fd, events, root } => (
-            Some(libc::pollfd {
+            Some(crate::waits::Source {
                 fd,
                 events,
                 revents: 0,

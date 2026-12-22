@@ -1,5 +1,9 @@
 //! `ppoll`, `pwritev2` and a POSIX timer for each signal.
 
+use std::ptr;
+
+use super::Source;
+
 pub(crate) type TimerSpec = libc::itimerspec;
 
 pub(crate) type TimerId = libc::timer_t;
@@ -11,14 +15,20 @@ pub(crate) fn is_timer_code(code: libc::c_int) -> bool {
 #[inline(always)]
 pub(crate) fn require_timer_support() {}
 
-pub(crate) unsafe fn ppoll(
-    fds: *mut libc::pollfd,
-    count: libc::nfds_t,
-    time: *const libc::timespec,
-    mask: *const libc::sigset_t,
+/// Waits until a source is ready or has an error, or `limit` passes, and returns what `ppoll`
+/// does. `mask` is the thread's signal mask for as long as the call waits (select(2)), and with
+/// none the mask stays as it is.
+#[inline(always)]
+pub(crate) fn wait_masked(
+    sources: &mut [Source],
+    limit: Option<&libc::timespec>,
+    mask: Option<&libc::sigset_t>,
 ) -> libc::c_int {
-    // SAFETY: The caller supplies valid buffers and pointers.
-    unsafe { libc::ppoll(fds, count, time, mask) }
+    let count = sources.len() as libc::nfds_t;
+    let limit = limit.map_or(ptr::null(), ptr::from_ref);
+    let mask = mask.map_or(ptr::null(), ptr::from_ref);
+    // SAFETY: `count` entries, and a timeout and a mask that are each null or live.
+    unsafe { libc::ppoll(sources.as_mut_ptr(), count, limit, mask) }
 }
 
 pub(crate) unsafe fn pwritev2(

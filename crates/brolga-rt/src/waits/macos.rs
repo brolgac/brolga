@@ -1,5 +1,7 @@
 //! The same names on macOS. What Linux does through a call macOS lacks panics by name.
 
+use super::Source;
+
 #[repr(C)]
 pub(crate) struct TimerSpec {
     pub(crate) it_interval: libc::timespec,
@@ -17,11 +19,10 @@ pub(crate) fn require_timer_support() {
     panic!("macOS per-signal timer is not implemented")
 }
 
-pub(crate) unsafe fn ppoll(
-    _fds: *mut libc::pollfd,
-    _count: libc::nfds_t,
-    _time: *const libc::timespec,
-    _mask: *const libc::sigset_t,
+pub(crate) fn wait_masked(
+    _sources: &mut [Source],
+    _limit: Option<&libc::timespec>,
+    _mask: Option<&libc::sigset_t>,
 ) -> libc::c_int {
     panic!("macOS atomic signal wait is not implemented")
 }
