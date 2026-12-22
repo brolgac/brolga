@@ -968,6 +968,9 @@ def selftest():
             ("fn f() { g(&raw const a::B) }", []),
             ("fn f() { const { ::a::check() }; }", []),
             ("fn f() { g(r#static::B) }", []),
+            # A path that ends its statement, where the type of an item would end.
+            ("fn f() { let p = &raw const a::B; }", []),
+            ("fn f() { let p = r#static::B; }", []),
             ("struct S<const N: usize>(u8);", []),
             ("struct S<T, #[a] const M: usize>(T);", []),
             ("impl<const N: usize> Named for S<N> {}", []),
@@ -986,6 +989,10 @@ def selftest():
             rust = parse_rust(text + rest)
             tests = [f.name for f in rust.functions if f.test]
             assert (tests, list(rust.constants)) == (["seen"], [*constants, "LAST"]), (text, tests, rust.constants)
+
+        # A value with no `;` of its own, as a macro may take it, hides nothing after it.
+        rust = parse_rust("cases! { const N: u8 = 1, #[test] fn inside() {} }")
+        assert [f.name for f in rust.functions] == ["inside"], rust.functions
 
         # A bound on a pointer reads like a constant here, so it stops the script.
         try:

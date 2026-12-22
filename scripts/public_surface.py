@@ -812,6 +812,8 @@ def selftest():
         ('fn f() { g(&raw const a::B, "s"); }', {}),
         ('fn f() { const { ::a::check() }; g("s"); }', {}),
         ('fn f() { g(r#static::B, "s"); }', {}),
+        ("fn f() { let p = &raw const a::B; }", {}),
+        ("fn f() { let p = r#static::B; }", {}),
         # A generic parameter, which must not replace a constant of the same name.
         ('struct S<const N: usize>(u8); fn f() { g("s"); }', {}),
         ('const N: &str = "n"; fn f<T, #[a] const N: usize>() { let x = "s"; }', {"N": ["n"]}),
