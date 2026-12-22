@@ -133,6 +133,26 @@ public class ScopedValueBindings {
         show("after a checked exception");
     }
 
+    /** Leaves a {@code call} each way inside a binding, and shows what is bound right after. */
+    static void callsInsideBinding() {
+        ScopedValue.where(KEY, "outer").run(() -> {
+            var inner = ScopedValue.where(KEY, "inner").where(OTHER, "second");
+            attempt("call returning", () -> inner.call(() -> {
+                show("inside a call");
+                return null;
+            }));
+            show("after a returning call");
+            attempt("call throwing checked", () -> inner.call(() -> {
+                throw new IOException(KEY.get() + OTHER.get());
+            }));
+            show("after a checked exception from a call");
+            attempt("call throwing an error", () -> inner.call(() -> {
+                throw new AssertionError(KEY.get() + OTHER.get());
+            }));
+            show("after an error from a call");
+        });
+    }
+
     static void abrupt() {
         ScopedValue.where(KEY, "kept").run(() -> {
             RuntimeException thrown = new IllegalStateException("the same");
@@ -203,6 +223,7 @@ public class ScopedValueBindings {
         carriers();
         nulls();
         calls();
+        callsInsideBinding();
         abrupt();
         ScopedValue.where(KEY, "initializing").run(Lazy::touch);
         overflows();
