@@ -24,6 +24,7 @@ use super::common::{
 };
 use crate::{
     oracle,
+    platform::{self, on_linux},
     test_program::{self, TestProgram},
 };
 
@@ -107,6 +108,10 @@ ssize_t getrandom(void *buf, size_t len, unsigned int flags) {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a GNU `ld` script links a C `clock_gettime` and `getrandom` in"
+)]
 fn unseeded_random_values_differ_between_runs_at_one_clock_reading() {
     let (workdir, exe) = program_with_fixed_entropy("UnseededRandom");
     let jvm_file = workdir.path().join("jvm.txt");
@@ -147,6 +152,10 @@ fn unseeded_random_values_differ_between_runs_at_one_clock_reading() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a GNU `ld` script links a C `clock_gettime` and `getrandom` in"
+)]
 fn table_witnesses_need_no_random_seed() {
     let (workdir, exe) = program_with_fixed_entropy("UnseededRandom");
     let jvm = oracle::java()
@@ -421,19 +430,25 @@ fn runtime_memory_matches_openjdk() {
 /// machine's physical memory.
 #[test]
 fn runtime_max_memory_is_the_limit_in_force() {
-    let meminfo = fs::read_to_string("/proc/meminfo").expect("read meminfo");
-    let physical = meminfo
-        .lines()
-        .find_map(|line| line.strip_prefix("MemTotal:")?.strip_suffix("kB"))
-        .expect("MemTotal")
-        .trim()
-        .parse::<i64>()
-        .expect("a number")
-        * 1024;
+    let physical = on_linux("needs a macOS port: physical memory is read from `/proc/meminfo`")
+        .then(|| {
+            fs::read_to_string("/proc/meminfo")
+                .expect("read meminfo")
+                .lines()
+                .find_map(|line| line.strip_prefix("MemTotal:")?.strip_suffix("kB"))
+                .expect("MemTotal")
+                .trim()
+                .parse::<i64>()
+                .expect("a number")
+                * 1024
+        });
     let (workdir, binaries) = javac_with_stdlib(&[fixture("RuntimeMemory.java")]);
     for (compiled, runs) in [
-        (None, [(None, physical), (Some("48m"), 48 << 20)]),
-        (Some(64 << 20), [(None, 64 << 20), (Some("32m"), 32 << 20)]),
+        (None, [(None, physical), (Some("48m"), Some(48 << 20))]),
+        (
+            Some(64 << 20),
+            [(None, Some(64 << 20)), (Some("32m"), Some(32 << 20))],
+        ),
     ] {
         let exe = workdir.path().join("RuntimeMemory");
         let settings = ProgramSettings {
@@ -453,6 +468,7 @@ fn runtime_max_memory_is_the_limit_in_force() {
         )
         .expect("brolgac compilation failed");
         for (variable, expected) in runs {
+            let Some(expected) = expected else { continue };
             let mut command = Command::new(&exe);
             command.arg("exact").env_remove("BROLGA_MAX_HEAP");
             if let Some(value) = variable {
@@ -487,43 +503,45 @@ fn available_processors_follows_the_affinity_mask() {
     )
     .expect("brolgac compilation failed");
 
-    let status = fs::read_to_string("/proc/self/status").expect("read status");
-    let allowed: Vec<u32> = status
-        .lines()
-        .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
-        .expect("Cpus_allowed_list")
-        .trim()
-        .split(',')
-        .flat_map(|range| {
-            let (first, last) = range.split_once('-').unwrap_or((range, range));
-            let number = |text: &str| text.parse::<u32>().expect("a processor number");
-            number(first)..=number(last)
-        })
-        .collect();
-    for size in [1, 3, allowed.len()] {
-        let mask = allowed
-            .iter()
-            .take(size)
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        let jvm = oracle::Java::wrap(Command::new("taskset"))
-            .args(["-c", &mask, "java", oracle::NO_PERF_DATA, "-cp"])
-            .arg(workdir.path())
-            .args(["RuntimeProcessors", "count"])
-            .output()
-            .expect("run java under taskset");
-        assert!(jvm.status.success(), "{mask}: {jvm:?}");
-        let native = Command::new("taskset")
-            .args(["-c", &mask])
-            .arg(&exe)
-            .arg("count")
-            .test_output("RuntimeProcessors");
-        assert_eq!(
-            String::from_utf8_lossy(&native.stdout),
-            String::from_utf8_lossy(&jvm.stdout),
-            "processors {mask}"
-        );
+    if on_linux("Linux only: Apple Silicon has no processor affinity, and `taskset` sets it") {
+        let status = fs::read_to_string("/proc/self/status").expect("read status");
+        let allowed: Vec<u32> = status
+            .lines()
+            .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))
+            .expect("Cpus_allowed_list")
+            .trim()
+            .split(',')
+            .flat_map(|range| {
+                let (first, last) = range.split_once('-').unwrap_or((range, range));
+                let number = |text: &str| text.parse::<u32>().expect("a processor number");
+                number(first)..=number(last)
+            })
+            .collect();
+        for size in [1, 3, allowed.len()] {
+            let mask = allowed
+                .iter()
+                .take(size)
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            let jvm = oracle::Java::wrap(Command::new("taskset"))
+                .args(["-c", &mask, "java", oracle::NO_PERF_DATA, "-cp"])
+                .arg(workdir.path())
+                .args(["RuntimeProcessors", "count"])
+                .output()
+                .expect("run java under taskset");
+            assert!(jvm.status.success(), "{mask}: {jvm:?}");
+            let native = Command::new("taskset")
+                .args(["-c", &mask])
+                .arg(&exe)
+                .arg("count")
+                .test_output("RuntimeProcessors");
+            assert_eq!(
+                String::from_utf8_lossy(&native.stdout),
+                String::from_utf8_lossy(&jvm.stdout),
+                "processors {mask}"
+            );
+        }
     }
 
     let collects = Command::new(&exe)
@@ -749,17 +767,19 @@ fn limit_settings_follow_the_environment() {
     let roomy = [("BROLGA_MAX_HEAP", "64m"), ("BROLGA_STACK_SIZE", "8M")];
     // A limit past the address space (the first is 2^48 bytes), ones near half of it, and an
     // unlimited one all start the program with the stack size it asked for.
-    for kb in ["274877906944", "68719476736", "17179869184", "unlimited"] {
-        assert_eq!(
-            on_stack(kb, &[]),
-            (Some(0), fails.to_owned(), String::new()),
-            "{kb} KB stack limit"
-        );
-        assert_eq!(
-            on_stack(kb, &roomy),
-            (Some(0), fits.to_owned(), String::new()),
-            "{kb} KB stack limit, {roomy:?}"
-        );
+    if on_linux("needs a macOS expectation: macOS caps a stack limit at 64 MiB") {
+        for kb in ["274877906944", "68719476736", "17179869184", "unlimited"] {
+            assert_eq!(
+                on_stack(kb, &[]),
+                (Some(0), fails.to_owned(), String::new()),
+                "{kb} KB stack limit"
+            );
+            assert_eq!(
+                on_stack(kb, &roomy),
+                (Some(0), fits.to_owned(), String::new()),
+                "{kb} KB stack limit, {roomy:?}"
+            );
+        }
     }
     assert_eq!(run(&roomy), (Some(0), fits.to_owned(), String::new()));
     // Stack size 0 means the default, 1m, which holds the recursion.
@@ -825,15 +845,14 @@ fn programs_start_with_default_signal_dispositions() {
 
     const INNER: &str = "BROLGAC_TEST_INNER_SIGNAL_RUN";
     if std::env::var_os(INNER).is_some() {
-        let status = fs::read_to_string("/proc/self/status").expect("read own status");
-        let ignored = status
-            .lines()
-            .find_map(|line| line.strip_prefix("SigIgn:"))
-            .expect("a SigIgn line");
-        let ignored = u64::from_str_radix(ignored.trim(), 16).expect("hex signal set");
-        assert_ne!(
-            ignored & (1 << (libc::SIGINT - 1)),
-            0,
+        // SAFETY: An all-zero `sigaction` is a valid value.
+        let mut current: libc::sigaction = unsafe { std::mem::zeroed() };
+        // SAFETY: A null new action changes nothing, and `current` is a live local.
+        let read = unsafe { libc::sigaction(libc::SIGINT, std::ptr::null(), &mut current) };
+        assert_eq!(read, 0, "read the action of SIGINT");
+        assert_eq!(
+            current.sa_sigaction,
+            libc::SIG_IGN,
             "SIGINT is ignored here"
         );
         let ran = run_with_limits(
@@ -1102,6 +1121,10 @@ fn a_jvm_on_streams_the_test_reads_is_stopped_with_its_thread_dump() {
 /// reserves more address space than the limit allows, and a collection at every allocation would
 /// take hours to fill the heap, so neither applies here.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a refused allocation is forced with an address-space limit, which macOS rejects"
+)]
 fn system_allocator_refusal_throws_as_on_the_jvm() {
     assert_parity_under_address_limit("SystemMemoryLimit");
 }
@@ -1111,6 +1134,10 @@ fn system_allocator_refusal_throws_as_on_the_jvm() {
 /// buffer's, the program sees `OutOfMemoryError` and goes on, where Rust's allocation-failure
 /// message used to end the process.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a refused allocation is forced with an address-space limit, which macOS rejects"
+)]
 fn system_allocator_refusal_in_runtime_buffers_throws_as_on_the_jvm() {
     assert_parity_under_address_limit("SystemMemoryBuffers");
 }
@@ -1164,6 +1191,10 @@ fn assert_parity_under_address_limit(name: &str) {
 /// outside its heap, where `-Xmx` does not reach, so this checks the native program alone. ASan
 /// reserves more address space than the limit allows, so it is skipped there.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a refused allocation is forced with an address-space limit, which macOS rejects"
+)]
 fn a_waiting_write_with_no_memory_for_its_copy_throws() {
     if under_asan() {
         return;
@@ -1201,6 +1232,10 @@ fn a_waiting_write_with_no_memory_for_its_copy_throws() {
 /// their own stacks even when the heap fills what remains. ASan maps too much address space for
 /// this limit.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a full address space is forced with an address-space limit, which macOS rejects"
+)]
 fn a_deep_call_with_the_address_space_full_throws_and_runs_hooks() {
     if under_asan() {
         return;
@@ -1489,9 +1524,8 @@ impl ModalFixture {
 
     fn env_command(mode: &str, signal_setup: &[&str]) -> Command {
         let mut cmd = Command::new("env");
-        cmd.arg("--default-signal=HUP,INT,TERM")
-            .args(signal_setup)
-            .env("MODE", mode);
+        cmd.args(signal_setup).env("MODE", mode);
+        start_with_default_signals(&mut cmd);
         cmd
     }
 
@@ -1613,15 +1647,20 @@ fn follow_steps(
             Step::AwaitEnd => {
                 use std::os::fd::AsRawFd;
                 let output = output.as_ref().expect("the output is open");
+                // Linux reports a hang-up whether or not it is asked for, and macOS only when
+                // it is. macOS also returns while output waits unread, hence the loop.
                 let mut hangup = libc::pollfd {
                     fd: output.as_fd().as_raw_fd(),
-                    events: 0,
+                    events: libc::POLLHUP,
                     revents: 0,
                 };
                 // The pipe hangs up when the program ends, which its time limit ensures.
-                // SAFETY: One live `pollfd`.
-                let ready = unsafe { libc::poll(&mut hangup, 1, -1) };
-                assert_eq!(ready, 1, "wait for the program to end");
+                while hangup.revents & (libc::POLLHUP | libc::POLLERR) == 0 {
+                    // SAFETY: One live `pollfd`.
+                    let ready = unsafe { libc::poll(&mut hangup, 1, -1) };
+                    assert!(ready >= 0, "wait for the program to end");
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
             }
             Step::Kill => {
                 std::thread::sleep(std::time::Duration::from_millis(300));
@@ -1635,6 +1674,24 @@ fn follow_steps(
             .expect("read the program's output");
     }
     seen
+}
+
+/// Has `cmd` start with SIGHUP, SIGINT, SIGTERM and SIGXFSZ at their default actions, which a
+/// test run can inherit as ignored. The test launcher does the same for a compiled program.
+fn start_with_default_signals(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+
+    // SAFETY: The closure calls only `signal`, which is async-signal-safe.
+    unsafe {
+        cmd.pre_exec(|| {
+            for number in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM, libc::SIGXFSZ] {
+                if libc::signal(number, libc::SIG_DFL) == libc::SIG_ERR {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        })
+    };
 }
 
 /// Closes the reading end of a pipe or socket, and returns once a write to it has no reader.
@@ -1770,6 +1827,16 @@ struct SignalCase {
     setup: &'static [&'static str],
     steps: Vec<Step>,
     jit: bool,
+}
+
+impl SignalCase {
+    fn sets_signals_with_env(&self) -> bool {
+        self.setup.iter().any(|word| word.starts_with("--"))
+    }
+
+    fn hangs_up_a_pipe(&self) -> bool {
+        self.steps.iter().any(|step| matches!(step, Step::HangUp))
+    }
 }
 
 fn assert_signal_parity(fixture: &ModalFixture, cases: &[SignalCase]) {
@@ -1925,7 +1992,9 @@ fn the_shutdown_sequence_matches_openjdk_in_each_case() {
     }
     let program = ModalFixture::new("ShutdownSequence");
     assert_signal_parity(&program, &cases);
-    assert_removal_after_a_signal_is_refused(&program);
+    if on_linux("needs a macOS port: an `LD_PRELOAD` library raises the signal inside `stat`") {
+        assert_removal_after_a_signal_is_refused(&program);
+    }
 }
 
 /// A hook cannot be removed once a signal has arrived. The JVM, which starts its shutdown on
@@ -2064,11 +2133,23 @@ fn a_write_with_no_reader_matches_openjdk() {
             });
         }
     }
+    cases.retain(|case| {
+        !case.sets_signals_with_env()
+            || on_linux("needs a macOS port: GNU `env` ignores or blocks a signal for the program")
+    });
+    cases.retain(|case| {
+        !case.hangs_up_a_pipe()
+            || on_linux("needs a macOS port: a pipe is reopened through `/proc/self/fd` to hang up")
+    });
+    cases.retain(|case| {
+        case.mode != "disposition"
+            || on_linux("needs a macOS port: the dispositions are read from `/proc/self/status`")
+    });
     let fixture = ModalFixture::new("BrokenPipe");
     assert_signal_parity(&fixture, &cases);
 
     // A parent process can hand a program a socket for standard output.
-    for kind in [libc::SOCK_STREAM, libc::SOCK_SEQPACKET] {
+    for (_, kind) in socket_kinds() {
         let messages = |socket: std::fs::File| Messages {
             socket,
             unread: Default::default(),
@@ -2167,19 +2248,21 @@ fn a_write_past_the_file_size_limit_matches_openjdk() {
     fs::write(&source, [0; 200_000]).expect("write the file to copy");
     let mut cases = Vec::new();
     for (mode, disposition, command) in [
-        ("files", "--default-signal=XFSZ", &SIZE_LIMIT),
-        ("files", "--ignore-signal=XFSZ", &SIZE_LIMIT),
-        ("files", "--block-signal=XFSZ", &SIZE_LIMIT),
-        ("stdout", "--default-signal=XFSZ", &LIMITED_OUTPUT),
-        ("stdoutExit", "--default-signal=XFSZ", &LIMITED_OUTPUT),
-        ("uncaught", "--default-signal=XFSZ", &LIMITED_OUTPUT),
-        ("uncaughtBoth", "--default-signal=XFSZ", &LIMITED_STREAMS),
+        ("files", None, &SIZE_LIMIT),
+        ("files", Some("--ignore-signal=XFSZ"), &SIZE_LIMIT),
+        ("files", Some("--block-signal=XFSZ"), &SIZE_LIMIT),
+        ("stdout", None, &LIMITED_OUTPUT),
+        ("stdoutExit", None, &LIMITED_OUTPUT),
+        ("uncaught", None, &LIMITED_OUTPUT),
+        ("uncaughtBoth", None, &LIMITED_STREAMS),
     ] {
         for hook in [false, true] {
             let out = dir.path().join(format!("out{}", cases.len()));
             // The compiler stays in the process of a JIT run, where the limit would stop it
             // storing an entry in the test build's JIT cache.
-            let mut setup = vec![disposition, "--unset=BROLGAC_TEST_JIT_CACHE"];
+            let mut setup = Vec::new();
+            setup.extend(disposition);
+            setup.extend(["-u", "BROLGAC_TEST_JIT_CACHE"]);
             for (name, path) in [("DIR", dir.path()), ("SOURCE", &source), ("OUT", &out)] {
                 setup.push(String::leak(format!("{name}={}", path.display())));
             }
@@ -2193,6 +2276,10 @@ fn a_write_past_the_file_size_limit_matches_openjdk() {
             });
         }
     }
+    cases.retain(|case| {
+        !case.sets_signals_with_env()
+            || on_linux("needs a macOS port: GNU `env` ignores or blocks a signal for the program")
+    });
     assert_signal_parity(&ModalFixture::new("FileSizeLimit"), &cases);
 }
 
@@ -2210,16 +2297,17 @@ fn a_runtime_report_that_cannot_be_written_keeps_the_status() {
         OptConfig::all_enabled(),
     )
     .expect("brolgac compilation failed");
-    let full = fs::File::options()
-        .write(true)
-        .open("/dev/full")
-        .expect("open /dev/full");
     let (reader, closed) = std::io::pipe().expect("a pipe");
     drop(reader);
-    for (name, stderr) in [
-        ("a full device", Stdio::from(full)),
-        ("a closed pipe", closed.into()),
-    ] {
+    let mut reports = vec![("a closed pipe", Stdio::from(closed))];
+    if on_linux("Linux only: macOS has no `/dev/full`") {
+        let full = fs::File::options()
+            .write(true)
+            .open("/dev/full")
+            .expect("open /dev/full");
+        reports.insert(0, ("a full device", Stdio::from(full)));
+    }
+    for (name, stderr) in reports {
         let status = dies_with_test(&mut Command::new(&exe))
             .env("BROLGA_MAX_HEAP", "none")
             .stderr(stderr)
@@ -2502,6 +2590,10 @@ fn thread_local_random_matches_openjdk() {
 /// With the kernel's random bytes fixed, a thread that takes turns with another draws what it
 /// draws when it runs alone. The JVM's seeds cannot be fixed, so it gives no expected values.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a GNU `ld` script links a C `clock_gettime` and `getrandom` in"
+)]
 fn thread_local_random_draws_are_not_changed_by_another_thread() {
     let (_workdir, exe) = program_with_fixed_entropy("ThreadRandom");
     let run = |mode: &str| {
@@ -2791,6 +2883,10 @@ fn signals_stop_a_program_with_hooks_as_on_openjdk() {
             ..when_ready("loop", signal)
         });
     }
+    cases.retain(|case| {
+        !case.sets_signals_with_env()
+            || on_linux("needs a macOS port: GNU `env` ignores or blocks a signal for the program")
+    });
     assert_signal_parity(&ModalFixture::new("Signals"), &cases);
 }
 
@@ -2883,22 +2979,24 @@ impl<R: std::os::fd::AsFd> std::os::fd::AsFd for Messages<R> {
     }
 }
 
-/// A connected pair of Unix sockets of the given type.
+/// The socket types a parent process can hand a program here.
+fn socket_kinds() -> Vec<(&'static str, libc::c_int)> {
+    let mut kinds = vec![("stream", libc::SOCK_STREAM)];
+    if on_linux("Linux only: macOS has no `SOCK_SEQPACKET` socket in the Unix domain") {
+        kinds.push(("seqpacket", libc::SOCK_SEQPACKET));
+    }
+    kinds
+}
+
+/// A connected pair of Unix sockets of one of [`socket_kinds`].
 fn socket_pair(kind: libc::c_int) -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
-    use std::os::fd::{FromRawFd, OwnedFd};
-    let mut ends = [0; 2];
-    // SAFETY: `ends` has room for the two descriptors.
-    let made = unsafe {
-        libc::socketpair(
-            libc::AF_UNIX,
-            kind | libc::SOCK_CLOEXEC,
-            0,
-            ends.as_mut_ptr(),
-        )
-    };
-    assert_eq!(made, 0, "socketpair: {}", std::io::Error::last_os_error());
-    // SAFETY: Both are new descriptors with no other owner.
-    ends.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) }).into()
+    if kind == libc::SOCK_STREAM {
+        let (one, other) = std::os::unix::net::UnixStream::pair().expect("a socket pair");
+        (one.into(), other.into())
+    } else {
+        assert_eq!(kind, libc::SOCK_SEQPACKET);
+        platform::seqpacket_pair()
+    }
 }
 
 /// A parent process can hand a program a socket for standard output. The signal finds the program
@@ -2916,10 +3014,7 @@ fn a_signal_stops_a_program_writing_to_a_full_socket_as_on_openjdk() {
         socket,
         unread: Default::default(),
     };
-    for (name, kind) in [
-        ("stream", libc::SOCK_STREAM),
-        ("seqpacket", libc::SOCK_SEQPACKET),
-    ] {
+    for (name, kind) in socket_kinds() {
         let (output, child_output) = socket_pair(kind);
         let mut jvm = signalled_process_over(
             fixture.command(None, "writing", &[]),
@@ -3014,6 +3109,10 @@ fn a_program_with_a_hook_writes_to_an_inherited_file() {
 /// The kernel delivers a signal to the first process of a container only when that process has
 /// a handler for it (pid_namespaces(7)). `docker run` forwards the signals it gets.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: a container's first process is that of a Linux PID namespace"
+)]
 fn signals_stop_a_containers_first_process() {
     // The leak check cannot run in a container with no capabilities.
     if under_asan() {
@@ -4372,6 +4471,10 @@ impl Log {
 /// wait with no second signal, in every build and under `--run`, as on the JVM. An open that
 /// fails as the signal lands reports its own error, whatever stopping the timer leaves behind.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds an open and reads `/proc/self/task`"
+)]
 fn a_signal_just_before_an_open_ends_its_wait() {
     let program = OpenWindow::new();
     let steps = [Step::Await("ready")];
@@ -4452,6 +4555,10 @@ fn a_signal_just_before_an_open_ends_its_wait() {
 /// An open that no signal reaches makes no timer call, under `--run` too, where the runtime is
 /// reset around the program.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds an open and reads `/proc/self/task`"
+)]
 fn an_open_no_signal_reaches_makes_no_timer_call() {
     let program = OpenWindow::new();
     let regular = program.work.path().join("regular");
@@ -4492,6 +4599,10 @@ struct Refusal {
 /// A refused timer call ends nothing. Where it leaves the window open, a second signal ends the
 /// wait, and a signal that finds the open waiting ends it at once.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds an open and reads `/proc/self/task`"
+)]
 fn a_refused_timer_call_ends_nothing() {
     let program = OpenWindow::new();
     let steps = [Step::Await("ready")];
@@ -4576,6 +4687,10 @@ fn a_refused_timer_call_ends_nothing() {
 /// A signal that interrupts the look at the file, once the shutdown has begun, does not take
 /// the ready hook's turn away: the look is made again before the FIFO is opened.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds an open and reads `/proc/self/task`"
+)]
 fn an_interrupted_look_at_a_file_leaves_the_hooks_their_turn() {
     let program = OpenWindow::new();
     let steps = [Step::Await("ready")];
@@ -4623,6 +4738,10 @@ fn an_interrupted_look_at_a_file_leaves_the_hooks_their_turn() {
 /// A look that succeeds is made once, though it leaves `EINTR` in `errno`: the look at the
 /// FIFO, and the hook's look at a file that exists.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds an open and reads `/proc/self/task`"
+)]
 fn a_look_that_succeeds_is_made_once_whatever_errno_holds() {
     let program = OpenWindow::new();
     let mut after = program.fifo.clone().into_os_string();
@@ -4654,6 +4773,10 @@ fn a_look_that_succeeds_is_made_once_whatever_errno_holds() {
 
 /// A look at the file that takes several tick periods has no tick running beside it.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds an open and reads `/proc/self/task`"
+)]
 fn a_slow_look_at_a_file_has_no_tick_beside_it() {
     let program = OpenWindow::new();
     let steps = [Step::Await("ready")];
@@ -4836,6 +4959,10 @@ fn assert_same_lines(what: &str, native: &std::process::Output, jvm: &std::proce
 /// that write's look at the signal and the call, runs the hook with no second signal. No write is
 /// made while the signal is pending, which the held write would show by stalling.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds a write and watches Linux's timer calls"
+)]
 fn a_signal_just_before_a_blocking_write_runs_the_hook() {
     let program = WriteWindow::new();
     for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
@@ -4867,6 +4994,10 @@ fn a_signal_just_before_a_blocking_write_runs_the_hook() {
 /// During a signal's shutdown, a write by a thread that was not writing when the signal came
 /// does not keep a ready hook from running.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds a write and watches Linux's timer calls"
+)]
 fn a_ready_hook_interrupts_another_threads_blocked_write() {
     let program = WriteWindow::new();
     let term = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
@@ -4892,6 +5023,10 @@ fn a_ready_hook_interrupts_another_threads_blocked_write() {
 /// No write is interrupted when `System.exit` or the end of the last thread began the shutdown,
 /// or when a hook writes.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds a write and watches Linux's timer calls"
+)]
 fn a_write_outside_a_signal_shutdown_or_by_a_hook_sets_no_timer() {
     let program = WriteWindow::new();
     let term = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
@@ -4912,6 +5047,10 @@ fn a_write_outside_a_signal_shutdown_or_by_a_hook_sets_no_timer() {
 /// A write to a descriptor whose type the runtime cannot ask for goes in one call, as before,
 /// though the question would be answered the second time.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds a write and watches Linux's timer calls"
+)]
 fn a_write_to_a_descriptor_of_unknown_type_stays_whole() {
     let program = WriteWindow::new();
     let jvm = program.jvm("large", "out", &[]);
@@ -4954,6 +5093,10 @@ fn without_the_large_write(mut jvm: std::process::Output) -> std::process::Outpu
 /// leaves the write whole: a datagram socket that has room only once a hook has run gets one
 /// message.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds a write and watches Linux's timer calls"
+)]
 fn a_timer_tick_does_not_split_an_unknown_descriptors_write() {
     let program = WriteWindow::new();
     let term = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
@@ -4983,6 +5126,10 @@ fn a_timer_tick_does_not_split_an_unknown_descriptors_write() {
 /// A signal that comes while the runtime asks an unknown descriptor's type leaves the write of
 /// the whole range to be made after the hooks' turn, in one call.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds a write and watches Linux's timer calls"
+)]
 fn a_signal_before_an_unknown_descriptors_write_does_not_split_it() {
     let program = WriteWindow::new();
     for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
@@ -5035,6 +5182,10 @@ fn a_signal_before_an_unknown_descriptors_write_does_not_split_it() {
 
 /// A system that refuses to arm the timer leaves the write waiting, with its bytes intact.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds a write and watches Linux's timer calls"
+)]
 fn a_refused_timer_leaves_a_write_and_its_bytes_alone() {
     let program = WriteWindow::new();
     let term = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];

@@ -21,6 +21,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::platform;
+
 /// Keeps a JVM off `/tmp/hsperfdata_<user>`. A starting JVM locks the files there to find stale
 /// ones, so another that starts at the same moment can find its own new file locked, and then
 /// warns on stdout.
@@ -514,13 +516,15 @@ pub struct Stopped {
 /// SIGQUIT, which prints it there. Without it, the dump comes from `jcmd`, which does not use the
 /// JVM's streams.
 pub fn stop(root: u32, output: impl Fn() -> Option<Vec<u8>>) -> Stopped {
+    // Without a process list the next line panics, so the process the caller waits for ends first.
+    if !platform::LISTS_PROCESSES {
+        send(root, libc::SIGKILL);
+    }
     let tree = process_tree(root);
     let jvms: Vec<u32> = tree
         .iter()
         .copied()
-        .filter(|pid| {
-            fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| name.trim() == "java")
-        })
+        .filter(|&pid| platform::process_name(pid).is_some_and(|name| name == "java"))
         .collect();
     let report = if jvms.is_empty() {
         "no JVM process was running under it, so there is no thread dump".to_owned()
@@ -547,25 +551,42 @@ pub fn stop(root: u32, output: impl Fn() -> Option<Vec<u8>>) -> Stopped {
 
 /// The thread dump of the JVM `pid`, from the `jcmd` that sits beside its own `java`.
 fn jcmd_thread_dump(pid: u32) -> Result<String, String> {
-    let java =
-        fs::read_link(format!("/proc/{pid}/exe")).map_err(|e| format!("its program: {e}"))?;
+    let java = platform::executable(pid).map_err(|e| format!("its program: {e}"))?;
     let jcmd = java.with_file_name("jcmd");
-    let out = Command::new("timeout")
-        .arg(format!("{}", DUMP_WAIT.as_secs()))
-        .arg(&jcmd)
+    let run = |e: io::Error| format!("could not run {}: {e}", jcmd.display());
+    // Files, so that a dump longer than a pipe holds cannot stop `jcmd`.
+    let stdout = tempfile::tempfile().map_err(run)?;
+    let stderr = tempfile::tempfile().map_err(run)?;
+    let mut child = Command::new(&jcmd)
         .arg(pid.to_string())
         .arg("Thread.print")
         .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("could not run {}: {e}", jcmd.display()))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        .stdout(stdout.try_clone().map_err(run)?)
+        .stderr(stderr.try_clone().map_err(run)?)
+        .spawn()
+        .map_err(run)?;
+    let deadline = Instant::now() + DUMP_WAIT;
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(run)? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            child.kill().map_err(run)?;
+            child.wait().map_err(run)?;
+            return Err(format!(
+                "{} did not answer in {DUMP_WAIT:?}",
+                jcmd.display()
+            ));
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    if status.success() {
+        Ok(String::from_utf8_lossy(&read_written(&stdout)).into_owned())
     } else {
         Err(format!(
-            "{} {}: {}",
+            "{} {status}: {}",
             jcmd.display(),
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
+            String::from_utf8_lossy(&read_written(&stderr)).trim()
         ))
     }
 }
@@ -614,29 +635,9 @@ fn send(pid: u32, signal: libc::c_int) {
     unsafe { libc::kill(pid, signal) };
 }
 
-/// `root` and every process below it, from `/proc`.
+/// `root` and every process below it.
 fn process_tree(root: u32) -> Vec<u32> {
-    let mut parents = Vec::new();
-    for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else {
-            continue;
-        };
-        // The command name sits in parentheses and can hold anything, so read from the last one.
-        let parent = stat
-            .rfind(')')
-            .and_then(|end| stat[end + 1..].split_whitespace().nth(1))
-            .and_then(|field| field.parse::<u32>().ok());
-        if let Some(parent) = parent {
-            parents.push((pid, parent));
-        }
-    }
+    let parents = platform::processes();
     let mut tree = vec![root];
     let mut next = 0;
     while next < tree.len() {

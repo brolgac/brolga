@@ -6,7 +6,7 @@ use tempfile::TempDir;
 
 use super::common::{
     compile_and_run_classpath, compile_classpath, fixtures_dir, java_classpath, locale_environment,
-    run_tool, runtime_staticlib, stdlib_dir,
+    locales_take_effect, run_tool, runtime_staticlib, stdlib_dir,
 };
 use crate::{oracle, test_program::TestProgram};
 
@@ -48,6 +48,9 @@ fn resource_bundles_follow_scripts_and_the_default_locale() {
         "LANG=de_DE.UTF-8",
         "LANG=zh_TW.UTF-8",
     ] {
+        if !locales_take_effect(settings) {
+            continue;
+        }
         let env = locale_environment(settings);
         let jvm = oracle::java()
             .current_dir(work)
@@ -435,6 +438,10 @@ fn resource_bundles_match_java_cp() {
 /// size is not compared, because the settings' few bytes can move a later section to the next
 /// page.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: section sizes are read from an ELF executable"
+)]
 fn unreferenced_resources_do_not_grow_the_binary() {
     let tmp = TempDir::new().expect("temp dir");
     let work = tmp.path();
@@ -966,6 +973,10 @@ fn a_constant_value_of_the_wrong_kind_is_refused() {
 /// directory. Returning the decoded name could address another file: here `byte-\u{FFFD}`.
 /// The JVM keeps raw name bytes and lists both; `File.list` decodes lossily on both.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: APFS refuses a file name that is not UTF-8"
+)]
 fn a_name_that_does_not_round_trip_fails_the_listing() {
     use std::os::unix::ffi::OsStrExt;
     let tmp = TempDir::new().expect("temp dir");

@@ -312,6 +312,10 @@ fn mapping_symbols_are_told_from_names() {
 /// entry left out that can reach the switch would let compiled code keep what it read before the
 /// call.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: the relocations are read from an ELF archive"
+)]
 fn runtime_entries_that_can_switch_are_listed() {
     let bytes = fs::read(unoptimized_runtime()).expect("the runtime archive reads");
     let archive = Archive::read(&bytes);

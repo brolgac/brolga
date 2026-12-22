@@ -19,7 +19,9 @@ use tempfile::TempDir;
 
 use crate::{
     ScratchDir, assert_same_output, compile_program_to_executable_with_opts, fixtures_dir, oracle,
-    run_tool, runtime_staticlib, stdlib_classes, test_program::TestProgram,
+    platform::{self, on_linux},
+    run_tool, runtime_staticlib, stdlib_classes,
+    test_program::TestProgram,
 };
 
 /// One step in building a case's starting tree. A path starting `other/` is on another file system.
@@ -475,6 +477,16 @@ fn failures() -> Vec<Case> {
         EverythingAsItWas,
         &["copy fraction t REPLACE_EXISTING COPY_ATTRIBUTES"],
     ));
+    cases.retain(|case| {
+        !case.call.contains("other/")
+            || on_linux("needs a macOS port: a second file system is `/dev/shm`")
+    });
+    cases.retain(|case| {
+        !case.call.contains("/proc/")
+            || on_linux(
+                "needs a macOS port: `/proc/self/mem` makes a read fail after the file opens",
+            )
+    });
     cases
 }
 
@@ -544,27 +556,19 @@ fn build(tree: &[Make], here: &Path, there: &Path) {
                 assert_eq!(rc, 0, "mkfifo: {}", std::io::Error::last_os_error());
             }
             Tag(path) => {
-                let path = c_path(&at(path));
-                let name = CString::new(TAG).expect("name");
-                // SAFETY: Both strings are NUL-terminated and the value is one live byte.
-                let rc = unsafe {
-                    libc::setxattr(path.as_ptr(), name.as_ptr(), b"y".as_ptr().cast(), 1, 0)
-                };
-                let error = std::io::Error::last_os_error();
-                assert!(
-                    rc == 0 || error.raw_os_error() == Some(libc::EOPNOTSUPP),
-                    "setxattr: {error}"
-                );
+                if on_linux(
+                    "needs a macOS port: extended attributes are set and read with Linux's calls",
+                ) && let Err(error) = platform::set_attribute(&at(path), TAG, b"y")
+                {
+                    assert_eq!(
+                        error.raw_os_error(),
+                        Some(libc::EOPNOTSUPP),
+                        "setxattr: {error}"
+                    );
+                }
             }
         }
     }
-}
-
-fn has_tag(path: &Path) -> bool {
-    let path = c_path(path);
-    let name = CString::new(TAG).expect("name");
-    // SAFETY: Both strings are NUL-terminated, and a size of 0 writes nothing.
-    unsafe { libc::lgetxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) >= 0 }
 }
 
 /// Runs `look` with the owner permissions `needed` added to `path`, then puts its mode back.
@@ -603,7 +607,9 @@ fn describe(path: &Path, name: &str, identity: Option<&[String]>, lines: &mut Ve
     if meta.mtime() < SET_BY_A_CASE {
         line += &format!(" modified {}.{:09}", meta.mtime(), meta.mtime_nsec());
     }
-    if has_tag(path) {
+    if on_linux("needs a macOS port: extended attributes are set and read with Linux's calls")
+        && platform::has_attribute(path, TAG)
+    {
         line += " tagged";
     }
     if meta.is_file() {
@@ -652,6 +658,16 @@ fn on_another_file_system(dir: &Path) -> TempDir {
         .expect("scratch dir on the other file system")
 }
 
+/// The folder `other/` stands for, on a different file system from `dir` where the system has a
+/// known one.
+fn other_folder(dir: &Path) -> TempDir {
+    if on_linux("needs a macOS port: a second file system is `/dev/shm`") {
+        on_another_file_system(dir)
+    } else {
+        TempDir::new().expect("scratch dir")
+    }
+}
+
 /// What a run printed, and each case's tree before and after.
 struct Run {
     output: std::process::Output,
@@ -668,7 +684,7 @@ struct Snapshot {
 fn run(cases: &[Case], program: impl FnOnce(&Path) -> std::process::Output) -> Run {
     let dir = ScratchDir(TempDir::new().expect("scratch dir"));
     let here = dir.0.path();
-    let other = ScratchDir(on_another_file_system(here));
+    let other = ScratchDir(other_folder(here));
     let there = other.0.path();
     symlink(there, here.join("other")).expect("link to the other file system");
     let folders: Vec<(PathBuf, PathBuf)> = (0..cases.len())
@@ -1148,7 +1164,7 @@ fn fixture_matches_openjdk(name: &'static str, tree: &'static [Make], umasks: &[
     let run = |umask: libc::mode_t,
                launch: &dyn Fn(&Path, libc::mode_t) -> std::process::Output| {
         let dir = ScratchDir(TempDir::new().expect("scratch dir"));
-        let other = ScratchDir(on_another_file_system(dir.0.path()));
+        let other = ScratchDir(other_folder(dir.0.path()));
         symlink(other.0.path(), dir.0.path().join("other")).expect("link to the other file system");
         build(tree, dir.0.path(), other.0.path());
         let output = launch(dir.0.path(), umask);
@@ -1388,11 +1404,16 @@ fn a_signal_does_not_strand_the_target_under_a_temporary_name() {
     ];
     for (label, exe) in &program.executables {
         for (mode, hook) in [("swap", false), ("swap-hook", true), ("swap-across", false)] {
+            if mode == "swap-across"
+                && !on_linux("needs a macOS port: a second file system is `/dev/shm`")
+            {
+                continue;
+            }
             for (signal, trials) in signals {
                 for trial in 0..trials {
                     let what = format!("{label}, {mode}, signal {signal}, trial {trial}");
                     let dir = ScratchDir(TempDir::new().expect("scratch dir"));
-                    let other = ScratchDir(on_another_file_system(dir.0.path()));
+                    let other = ScratchDir(other_folder(dir.0.path()));
                     let mut args = vec![mode.as_ref(), dir.0.path().as_os_str()];
                     if mode == "swap-across" {
                         args.push(other.0.path().as_os_str());
@@ -1501,6 +1522,10 @@ enum Save {
 /// stays as it was, and the copy waits beside it under the name the failure gives. A file saved
 /// once the source is set aside is not the move's, so it stays and the move goes on.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library fails or holds Linux's `renameat2` and `statx`"
+)]
 fn a_move_across_file_systems_leaves_a_file_saved_over_its_source() {
     let program = Program::compile("FilesMoveRaces");
     let dir = ScratchDir(TempDir::new().expect("scratch dir"));
@@ -1721,6 +1746,10 @@ fn a_move_across_file_systems_leaves_a_file_saved_over_its_source() {
 /// A source whose path is a few bytes under the system's limit moves to another file system as
 /// it would without the rename that checks it, which needs no longer path than a name.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a second file system and a path near Linux's 4096-byte limit"
+)]
 fn a_move_of_a_source_near_the_path_limit_still_moves() {
     let program = Program::compile("FilesMoveRaces");
     let dir = ScratchDir(TempDir::new().expect("scratch dir"));
@@ -1859,6 +1888,10 @@ fn move_while(
 /// one, with the copy beside it. A move whose source name holds another file that it cannot set
 /// aside leaves that file and removes its copy.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library fails or holds Linux's `renameat2` and `statx`"
+)]
 fn a_move_whose_source_vanishes_keeps_its_copy() {
     let program = Program::compile("FilesMoveRaces");
     let dir = ScratchDir(TempDir::new().expect("scratch dir"));
@@ -1997,6 +2030,10 @@ fn between<'a>(reason: &'a str, marker: &str, until: &str) -> &'a str {
 /// the target when withdrawing it failed and under its own temporary name when restoring the old
 /// target failed.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library fails or holds Linux's `renameat2` and `statx`"
+)]
 fn a_move_names_no_source_when_it_vanished_and_an_undo_fails() {
     let program = Program::compile("FilesMoveRaces");
     let dir = ScratchDir(TempDir::new().expect("scratch dir"));
@@ -2075,6 +2112,10 @@ fn a_move_names_no_source_when_it_vanished_and_an_undo_fails() {
 /// When setting the old target aside fails before the copy has moved, the copy is named at the
 /// temporary name it still has, and the target is the old target.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library fails or holds Linux's `renameat2` and `statx`"
+)]
 fn a_move_names_the_copy_where_it_is_when_the_old_target_cannot_be_set_aside() {
     let program = Program::compile("FilesMoveRaces");
     let dir = ScratchDir(TempDir::new().expect("scratch dir"));
