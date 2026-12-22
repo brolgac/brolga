@@ -3853,20 +3853,30 @@ mod tests {
                 s.cushion.give_back(block);
                 block
             });
-            // SAFETY: Maps fresh memory exactly where the block was, refusing to replace anything.
+            // macOS has no flag for this. It takes the address as a wish, and maps elsewhere when
+            // something is there.
+            #[cfg(target_os = "linux")]
+            let only_there = libc::MAP_FIXED_NOREPLACE;
+            #[cfg(not(target_os = "linux"))]
+            let only_there = 0;
+            // SAFETY: Maps fresh memory where the block was, or elsewhere, and replaces nothing.
             let mapped = unsafe {
                 libc::mmap(
                     hole.cast(),
                     SLAB_SIZE,
                     libc::PROT_READ | libc::PROT_WRITE,
-                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_FIXED_NOREPLACE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | only_there,
                     -1,
                     0,
                 )
             };
-            if mapped != libc::MAP_FAILED {
-                assert_eq!(mapped, hole.cast(), "the mapping lands in the hole");
+            if mapped == hole.cast() {
                 break (hole, mapped);
+            }
+            if cfg!(not(target_os = "linux")) && mapped != libc::MAP_FAILED {
+                // SAFETY: Unmaps the mapping just made, which nothing refers to.
+                assert_eq!(unsafe { libc::munmap(mapped, SLAB_SIZE) }, 0);
+                continue;
             }
             assert_eq!(
                 std::io::Error::last_os_error().raw_os_error(),

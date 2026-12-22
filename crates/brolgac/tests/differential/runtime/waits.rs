@@ -24,7 +24,7 @@ use crate::{
     common::{
         Compiled, assert_same_output, dies_with_test, join_rethrowing, run_tool, spawn_in_test,
     },
-    oracle,
+    oracle, platform,
     terminal::{Screen, open_terminal},
     test_program::{self, TestProgram},
 };
@@ -554,9 +554,7 @@ impl Sink {
             }
         };
         if let Sink::PipeWithRoom(room) = self {
-            // SAFETY: `F_GETPIPE_SZ` only reads.
-            let size = unsafe { libc::fcntl(write.as_raw_fd(), libc::F_GETPIPE_SZ) };
-            let size = usize::try_from(size).expect("a pipe has a size");
+            let size = platform::pipe_capacity(write.as_fd());
             let mut filler = fs::File::from(write.try_clone().expect("share the pipe"));
             filler
                 .write_all(&vec![b'.'; size - room])
@@ -613,7 +611,7 @@ fn run_into(
     ignore = "needs a macOS port: macOS runs no program with a hook"
 )]
 fn a_write_that_cannot_block_fails_as_on_openjdk() {
-    let fixture = ModalFixture::new("NonBlockingWrite");
+    let fixture = ModalFixture::new("WriteWithoutRoom");
     let unread = vec![Step::AwaitEnd];
     let signalled = vec![
         Step::Await("ready"),
@@ -668,7 +666,7 @@ fn a_write_that_cannot_block_fails_as_on_openjdk() {
     ignore = "needs a macOS port: macOS runs no program with a hook"
 )]
 fn a_write_to_a_full_terminal_that_cannot_block_fails_as_on_openjdk() {
-    let fixture = ModalFixture::new("NonBlockingWrite");
+    let fixture = ModalFixture::new("WriteWithoutRoom");
     let jvm = {
         let (controller, terminal) = open_terminal();
         stop_blocking(&terminal);
@@ -717,11 +715,11 @@ fn a_write_to_a_full_terminal_that_cannot_block_fails_as_on_openjdk() {
 }
 
 /// Waits until the pipe that `read` reads is full.
-fn await_full(read: &impl AsRawFd) {
+fn await_full(read: &(impl AsRawFd + AsFd)) {
     let fd = read.as_raw_fd();
     let mut held: libc::c_int = 0;
-    // SAFETY: `F_GETPIPE_SZ` only reads.
-    let size = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
+    let size = platform::pipe_capacity(read.as_fd());
+    let size = libc::c_int::try_from(size).expect("a pipe's size fits in int");
     let deadline = Instant::now() + Duration::from_secs(60);
     while held < size {
         assert!(Instant::now() < deadline, "the pipe did not fill");
@@ -739,7 +737,7 @@ fn await_full(read: &impl AsRawFd) {
     ignore = "needs a macOS port: an `LD_PRELOAD` library switches the flag before `ppoll`"
 )]
 fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
-    let program = WaitWindow::of("NonBlockingWrite");
+    let program = WaitWindow::of("WriteWithoutRoom");
     let what = "the flag switched while a write waits";
     let take_one_page = |output: &mut dyn Read| {
         let mut page = [0; 4096];

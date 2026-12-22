@@ -321,7 +321,12 @@ mod tests {
     fn an_installed_executable_runs_while_other_threads_start_processes() {
         let folder = tempfile::tempdir().expect("temp dir");
         let linked = folder.path().join("linked");
-        fs::copy("/bin/true", &linked).expect("copy an executable");
+        // Linux has it in `/bin` everywhere, and macOS only in `/usr/bin`.
+        let program = ["/bin/true", "/usr/bin/true"]
+            .into_iter()
+            .find(|path| Path::new(path).exists())
+            .expect("the system has `true`");
+        fs::copy(program, &linked).expect("copy an executable");
         std::thread::scope(|scope| {
             for thread in 0..8 {
                 let (folder, linked) = (folder.path(), &linked);
