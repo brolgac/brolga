@@ -1404,9 +1404,11 @@ fn system_allocator_failed(in_reserve: bool, layout: Layout) -> *mut JrtObjectHe
 /// The fewest worklist entries a collection leaves allocated.
 const MARK_STACK_KEPT: usize = 1024;
 
-/// Maps the cushion's blocks, as many as the system gives, in one mapping. The limits call this
-/// when they are armed.
+/// Maps the cushion's blocks, as many as the system gives, in one mapping, and makes sure that
+/// memory running out can be reported. The limits call this when they are armed.
 pub fn arm_cushion() {
+    #[cfg(target_os = "macos")]
+    crate::make_locks();
     with_gc(|state| {
         assert!(state.cushion.region.is_null(), "the limits are armed once");
         for count in (1..=CUSHION_BLOCKS).rev() {
