@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "brolga-frontend"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "pliron",
  "ristretto_classfile",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "brolga-fuzz"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "sha2",
@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "brolga-rt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "libc",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "brolgac"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "brolga-frontend",
  "brolga-fuzz",

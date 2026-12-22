@@ -3838,7 +3838,7 @@ upstream_sha256 = "e85e38c23a6ae121dde1d150b372e44c9027574b659ad9aeebe027f28a4f8
 import_sha256 = "99780f9f6010a6c1d2e1a328cce67f8f017f84457238daf496d5ac4bc3d9884c"
 header_sha256 = "775b89f74ad8d79cccf9ca4beb6783f3d7b5a64ac66e9651109fa677a8acd435"
 licences = ["Apache-2.0"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.util.UnmodifiableSequencedEntrySet"
@@ -3848,7 +3848,7 @@ upstream_sha256 = "a2576f9775dd0911b667889bde61d88398fe618b0db5c4d7493d379f7a781
 import_sha256 = "0581141fd0721605f3180069a71ae27168e248510f57d9e2e85c0ea7f06d719b"
 header_sha256 = "775b89f74ad8d79cccf9ca4beb6783f3d7b5a64ac66e9651109fa677a8acd435"
 licences = ["Apache-2.0"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.util.UnmodifiableSequencedMap"
@@ -3858,7 +3858,7 @@ upstream_sha256 = "01a5c7858ff07eacfea6515afa54a83531e23f4b71d27bde8d63ba04ea990
 import_sha256 = "ba41e32d67c8d0c2e677481668ca66616846e143b2a58dce085497cf0dc3d334"
 header_sha256 = "775b89f74ad8d79cccf9ca4beb6783f3d7b5a64ac66e9651109fa677a8acd435"
 licences = ["Apache-2.0"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.util.UnmodifiableSequencedSet"
@@ -3868,7 +3868,7 @@ upstream_sha256 = "bf84a0f8d097c8f4dd799efde28230525fde25c3e8965fcf2a42c88173313
 import_sha256 = "c7da55d8abc406514acc0b169bf3ddeb09cac7a02167015eb7558aced1f14616"
 header_sha256 = "775b89f74ad8d79cccf9ca4beb6783f3d7b5a64ac66e9651109fa677a8acd435"
 licences = ["Apache-2.0"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.util.UnmodifiableSet"
@@ -3898,7 +3898,7 @@ upstream_sha256 = "6077513cb017637cfff3266952118541f9c8eafd2520e8cf7fb913a7061af
 import_sha256 = "0ac9e338c4ceb0c8c0090ff7185bb2e600ec3b9e6ce2006b2e03ded978cd055d"
 header_sha256 = "775b89f74ad8d79cccf9ca4beb6783f3d7b5a64ac66e9651109fa677a8acd435"
 licences = ["Apache-2.0"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.util.Vector"

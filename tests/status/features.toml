@@ -876,15 +876,15 @@ fixtures = ["ThreadPoolMethods", "ThreadPoolCallbacks", "ThreadPoolForgotten"]
 tests = ["crates/brolgac/tests/differential/collections.rs::thread_pools_differ_from_openjdk_only_where_listed", "crates/brolgac/tests/differential/runtime/tasks.rs::only_a_program_that_uses_a_thread_pool_links_one", "crates/brolgac/tests/differential/runtime/tasks.rs::only_a_program_that_reaches_the_runner_links_the_scheduler", "crates/brolgac/tests/differential/runtime/tasks.rs::a_future_or_pool_that_waits_for_good_is_reported_as_a_deadlock"]
 
 [[runtime]]
-covers = { members = ["java/util/concurrent/CompletableFuture.delayedExecutor", "java/util/concurrent/CompletableFuture.completedStage", "java/util/concurrent/CompletableFuture.failedStage", "java/util/concurrent/CompletableFuture.minimalCompletionStage"] }
-issue_by = { "java/util/concurrent/CompletableFuture.delayedExecutor" = 339, "java/util/concurrent/CompletableFuture.completedStage" = 501, "java/util/concurrent/CompletableFuture.failedStage" = 501, "java/util/concurrent/CompletableFuture.minimalCompletionStage" = 501 }
+covers = { members = ["java/util/concurrent/CompletableFuture.delayedExecutor"] }
+issue_by = { "java/util/concurrent/CompletableFuture.delayedExecutor" = 339 }
 explain_name = "CompletableFuture"
 gap_answer = "planned"
-library_issues = [339, 501]
+library_issues = [339]
 name = "`CompletableFuture`"
 status = "partial"
-note = "`CompletableFuture` and `CompletionStage`: `supplyAsync`, `runAsync`, every `then`, `either`, `handle`, `whenComplete` and `exceptionally` stage in its three forms, `allOf`, `anyOf`, `join`, `get`, `getNow`, completion, cancellation, `orTimeout`, `completeOnTimeout`, `copy`, and the wrapping of exceptions, with the JVM's messages (fixtures `CompletableStages`, `CompletableAsync`). Stages run in the order the JVM is seen to run them: a future's newest first, those of a future completed by another stage oldest first, and `complete` on a future that is already done runs what still waits (fixture `CompletionOrder`). A stage given no executor runs on daemon threads named as the JDK's common pool names them, one fewer than the processors at a time, and at least one. A worker waiting for a `CompletableFuture`, in `Condition.await` or `awaitUninterruptibly`, or in an untimed blocking-queue wait (`put`, `take`, and `LinkedBlockingDeque`'s `First` and `Last` forms) does not count, so another stage can run meanwhile, as on the JVM (fixture `CommonPoolWait`). Timed `Condition` and blocking-queue waits, locks, `Semaphore`, `CountDownLatch`, `Object.wait`, `synchronized`, `sleep`, `park` and `join` still count, matching the JVM. `FutureTask.get` and a pool future's `get` also release a common-pool worker slot, which lets more tasks run than on the JVM. A stage still pending when `main` returns is dropped. A program that completes its own futures and starts no thread links none of the scheduler, and there an untimed wait for an incomplete future gets the deadlock report. `delayedExecutor`, `completedStage`, `failedStage` and `minimalCompletionStage` are not provided."
-fixtures = ["CompletableStages", "CompletableAsync", "CompletionStageDefaults", "CompletionOrder"]
+note = "`CompletableFuture` and `CompletionStage`: `supplyAsync`, `runAsync`, every `then`, `either`, `handle`, `whenComplete` and `exceptionally` stage in its three forms, `allOf`, `anyOf`, `join`, `get`, `getNow`, completion, cancellation, `orTimeout`, `completeOnTimeout`, `copy`, `completedStage`, `failedStage`, `minimalCompletionStage`, and the wrapping of exceptions, with the JVM's messages (fixtures `CompletableStages`, `CompletableAsync`, `MinimalStages`). Stages run in the order the JVM is seen to run them: a future's newest first, those of a future completed by another stage oldest first, and `complete` on a future that is already done runs what still waits (fixture `CompletionOrder`). The stage `completedStage`, `failedStage` and `minimalCompletionStage` return offers only the methods of `CompletionStage`; the others throw `UnsupportedOperationException`, its dependents are such stages, and `toCompletableFuture` gives a future of its own that follows it (fixture `MinimalStages`). A stage given no executor runs on daemon threads named as the JDK's common pool names them, one fewer than the processors at a time, and at least one. A worker waiting for a `CompletableFuture`, in `Condition.await` or `awaitUninterruptibly`, or in an untimed blocking-queue wait (`put`, `take`, and `LinkedBlockingDeque`'s `First` and `Last` forms) does not count, so another stage can run meanwhile, as on the JVM (fixture `CommonPoolWait`). Timed `Condition` and blocking-queue waits, locks, `Semaphore`, `CountDownLatch`, `Object.wait`, `synchronized`, `sleep`, `park` and `join` still count, matching the JVM. `FutureTask.get` and a pool future's `get` also release a common-pool worker slot, which lets more tasks run than on the JVM. A stage still pending when `main` returns is dropped. A program that completes its own futures and starts no thread links none of the scheduler, and there an untimed wait for an incomplete future gets the deadlock report. `delayedExecutor` is not provided."
+fixtures = ["CompletableStages", "CompletableAsync", "CompletionStageDefaults", "CompletionOrder", "MinimalStages"]
 tests = ["crates/brolgac/tests/differential/runtime/tasks.rs::only_a_program_that_reaches_the_runner_links_the_scheduler", "crates/brolgac/tests/differential/runtime/tasks.rs::a_future_or_pool_that_waits_for_good_is_reported_as_a_deadlock", "crates/brolgac/tests/differential/runtime/tasks.rs::common_pool_waits_match_openjdk_and_keep_the_worker_count"]
 probes = [{ file = "DelayedExecutor", finding = { type = "UnresolvedMethod", owner = "java/util/concurrent/CompletableFuture", name = "delayedExecutor" } }]
 
@@ -1143,8 +1143,15 @@ fixtures = ["UtilHashOrder"]
 [[runtime]]
 name = "Unmodifiable collections"
 status = "supported"
-note = "`List`, `Set` and `Map`'s `of`, `ofEntries` and `copyOf`, and the unmodifiable collectors and `Stream.toList`: nulls rejected or held as on the JVM, every mutator throws, and `copyOf` returns a value-based argument itself, copies anything else, and gives the shared `of()` for an empty one. `Collections`' empty and singleton collections accept null arguments to searches, and their lists accept `sort`, as on the JVM. `unmodifiableNavigableSet` and `unmodifiableNavigableMap` wrap their views as well."
-fixtures = ["CopyOfIdentity", "UnmodifiableStreamResults", "CollectionsEmptyAndSingleton", "CollectionsSortedWrappers"]
+note = "`List`, `Set` and `Map`'s `of`, `ofEntries` and `copyOf`, and the unmodifiable collectors and `Stream.toList`: nulls rejected or held as on the JVM, every mutator throws, and `copyOf` returns a value-based argument itself, copies anything else, and gives the shared `of()` for an empty one. `Collections`' empty and singleton collections accept null arguments to searches, and their lists accept `sort`, as on the JVM. `unmodifiableNavigableSet` and `unmodifiableNavigableMap` wrap their views as well. The sequenced views of an unmodifiable sorted map, and of its ranges, throw `NoSuchElementException` from `removeFirst` and `removeLast` when empty and `UnsupportedOperationException` otherwise, where the navigable and sequenced wrappers always throw `UnsupportedOperationException`, as on the JVM (fixture `UnmodifiableMapViews`). `Collections.emptySortedSet`, `emptyNavigableSet`, `emptySortedMap` and `emptyNavigableMap` return one shared empty collection each, so a call allocates nothing after the first. Its navigation, sub-range views with bounds outside or in the wrong order, null and mismatched arguments, iterators, streams, `equals`, `hashCode` and `toString` match the JVM (fixture `CollectionsEmptySorted`); the class of the returned object is not the JVM's. A program that calls none of the four links none of them (test `only_a_program_that_uses_an_empty_sorted_collection_links_one`)."
+fixtures = ["CopyOfIdentity", "UnmodifiableStreamResults", "CollectionsEmptyAndSingleton", "CollectionsSortedWrappers", "CollectionsEmptySorted", "UnmodifiableMapViews"]
+tests = ["crates/brolgac/tests/differential/collections.rs::only_a_program_that_uses_an_empty_sorted_collection_links_one"]
+
+[[runtime]]
+name = "`Arrays.parallelPrefix`"
+status = "supported"
+note = "All eight overloads, for `int[]`, `long[]`, `double[]` and `T[]`, whole array and range. They run on the calling thread, from the first element to the last, so the function sees the running result as its first argument. The checks come in the JVM's order: a null function, then a null array, then `fromIndex > toIndex` (`IllegalArgumentException`), then a negative `fromIndex` or a `toIndex` past the end (`ArrayIndexOutOfBoundsException`); all of them before the first call, and an empty or one-element range calls nothing. An element the function stored before it threw stays stored, and the element it threw on and those after it are unchanged, as the JVM leaves a small array. The documentation promises nothing about the array after a throw, and the JVM's splitting of a large array leaves other elements changed. A function that is not associative, or that has side effects, which the documentation excludes, gets the left-to-right result, where the JVM's differs for a large array (fixture `ArraysParallelPrefix`)."
+fixtures = ["ArraysParallelPrefix"]
 
 [[runtime]]
 name = "`SortedMap.reversed()`"
@@ -1600,6 +1607,15 @@ decision = "0110"
 quote = "This integer need not remain consistent from one execution of an application to another execution of the same application."
 page = "java.base/java/lang/Object.html"
 run_probes = ["IdentityHashes"]
+
+[[difference]]
+row = "`CompletableFuture`"
+category = "allowed"
+text = "`CompletableFuture.anyOf` given one minimal stage, from `completedStage`, `failedStage` or `minimalCompletionStage`, returns an ordinary future that can be read. OpenJDK's is a minimal stage too, so `join` on it throws `UnsupportedOperationException`. Given one future of a program's own subclass it also returns an ordinary future, where OpenJDK returns the one that `newIncompleteFuture` makes."
+decision = "0159"
+quote = "Returns a new CompletableFuture that is completed when any of the given CompletableFutures complete, with the same result."
+page = "java.base/java/util/concurrent/CompletableFuture.html"
+tests = ["crates/brolgac/tests/differential/runtime.rs::any_of_a_minimal_stage_returns_a_future_of_its_own"]
 
 [[difference]]
 row = "Threads"
