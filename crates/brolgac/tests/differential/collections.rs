@@ -1,7 +1,8 @@
 //! Collections, streams, collectors, spliterators and concurrency utilities.
 
 use super::common::{
-    assert_differential_parity, assert_fixture_parity_all_modes, run_fixture_natively,
+    assert_differential_parity, assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
+    run_fixture_natively,
 };
 
 #[test]
@@ -47,6 +48,31 @@ fn enum_factories_preserve_initialization_order() {
 #[test]
 fn empty_foreign_enum_map_put_all_preserves_entries() {
     assert_fixture_parity_all_modes("EnumMapPutAll", &[]);
+}
+
+#[test]
+fn arrays_parallel_prefix_matches_openjdk() {
+    let (_, optimized) = assert_fixture_parity_keeping_ir("ArraysParallelPrefix");
+    assert!(
+        optimized
+            .jrt_ir()
+            .contains("java_util_Arrays__parallelPrefix"),
+        "{}",
+        optimized.jrt_ir()
+    );
+}
+
+/// A program that uses `Arrays` without `parallelPrefix` links none of its overloads.
+#[test]
+fn only_a_program_that_calls_parallel_prefix_links_it() {
+    let (unoptimized, optimized) = assert_fixture_parity_keeping_ir("ArraysWithoutParallelPrefix");
+    for artifacts in [&unoptimized, &optimized] {
+        assert!(
+            !artifacts.jrt_ir().contains("parallelPrefix"),
+            "{}",
+            artifacts.jrt_ir()
+        );
+    }
 }
 
 #[test]
@@ -565,6 +591,33 @@ fn unmodifiable_stream_results_match_openjdk() {
 #[test]
 fn stream_empty_matches_openjdk() {
     assert_fixture_parity_all_modes("StreamEmpty", &[]);
+}
+
+#[test]
+fn empty_sorted_collections_match_openjdk() {
+    let (_, optimized) = assert_fixture_parity_keeping_ir("CollectionsEmptySorted");
+    assert!(
+        optimized
+            .java_ir()
+            .contains("java/util/EmptySortedCollections"),
+        "{}",
+        optimized.java_ir()
+    );
+}
+
+/// A program that uses `Collections` and sorted sets without asking for an empty sorted
+/// collection links neither the two it would share nor the tree wrappers they are made from.
+#[test]
+fn only_a_program_that_uses_an_empty_sorted_collection_links_one() {
+    let (_, optimized) = assert_fixture_parity_keeping_ir("CollectionsWithoutSortedEmpties");
+    let ir = optimized.jrt_ir();
+    for class in [
+        "java_util_EmptySortedCollections",
+        "java_util_UnmodifiableNavigableSet",
+        "java_util_UnmodifiableNavigableMap",
+    ] {
+        assert!(!ir.contains(class), "links {class}\n{ir}");
+    }
 }
 
 #[test]
