@@ -80,13 +80,7 @@ impl WaitWindow {
 
     /// Runs it with its input held open, and nothing sent to it, until it ends. Returns what the
     /// shim recorded, and the run with those lines taken out of its standard error.
-    fn run(
-        &self,
-        how: Compiled<'_>,
-        mode: &str,
-        setup: &[&str],
-        env: &[(&str, &str)],
-    ) -> (Vec<String>, Output) {
+    fn run(&self, how: Compiled<'_>, mode: &str, setup: &[&str], env: &[(&str, &str)]) -> WaitRun {
         let what = format!("{} {env:?}", self.fixture.what(how, mode));
         let cmd = self.command(how, mode, setup, env);
         let steps = [Step::Await("ready"), Step::AwaitEnd];
@@ -115,25 +109,42 @@ impl WaitWindow {
         );
         // How much of a flood a pipe holds depends on when the signal came.
         if mode == "flood" {
+            assert!(output.stdout.starts_with(b"ready\n"), "{output:?}");
             output.stdout.clear();
         }
         output
     }
 }
 
-fn take_events(mut output: Output) -> (Vec<String>, Output) {
+/// A run with the shim: what the shim recorded, and the run with the shim's lines taken out of
+/// its standard error.
+struct WaitRun {
+    events: Vec<String>,
+    /// Where the signals were blocked for the first wait, in a run that raised before it.
+    site: Option<String>,
+    output: Output,
+}
+
+fn take_events(mut output: Output) -> WaitRun {
     let text = String::from_utf8_lossy(&output.stderr).into_owned();
-    let (events, rest): (Vec<&str>, Vec<&str>) =
-        text.lines().partition(|line| line.starts_with("shim: "));
-    output.stderr = rest
-        .iter()
-        .flat_map(|line| format!("{line}\n").into_bytes())
-        .collect();
-    let events = events
-        .iter()
-        .map(|line| line["shim: ".len()..].to_owned())
-        .collect();
-    (events, output)
+    let mut events = Vec::new();
+    let mut site = None;
+    let mut rest = String::new();
+    for line in text.split_inclusive('\n') {
+        if let Some(event) = line.strip_prefix("shim: ") {
+            events.push(event.trim_end().to_owned());
+        } else if let Some(at) = line.strip_prefix("shim-site: ") {
+            site = Some(at.trim_end().to_owned());
+        } else {
+            rest.push_str(line);
+        }
+    }
+    output.stderr = rest.into_bytes();
+    WaitRun {
+        events,
+        site,
+        output,
+    }
 }
 
 /// The builds a signal is tried on: the JIT for `SIGTERM` alone, since it takes far longer.
@@ -141,18 +152,27 @@ fn builds(fixture: &ModalFixture, signal: libc::c_int) -> Vec<Compiled<'_>> {
     fixture.compiled(signal == libc::SIGTERM)
 }
 
+/// The report a compiled program prints when every thread waits, up to its line number.
+const IDLE_REPORT: &str = "Deadlock: no runnable threads\n  \"main\" #1 waiting to join \"main\" \
+                           #1\n      at WaitWindow.main(WaitWindow.java:";
+
 /// Asserts that a run a signal ended during a wait matches the JVM's.
 fn assert_wait_parity(mode: &str, what: &str, mut native: Output, jvm: &Output) {
     match mode {
-        "flood" => native.stdout.clear(),
+        "flood" => {
+            assert!(native.stdout.starts_with(b"ready\n"), "{what}: {native:?}");
+            native.stdout.clear();
+        }
         // Only the compiled program reports that every thread waits.
         "idle" => {
-            let report = String::from_utf8_lossy(&native.stderr);
-            assert!(
-                report.starts_with("Deadlock: no runnable threads\n"),
-                "{what}: {report}"
-            );
-            native.stderr.clear();
+            let stderr = String::from_utf8_lossy(&native.stderr);
+            let Some((_, rest)) = stderr
+                .strip_prefix(IDLE_REPORT)
+                .and_then(|line| line.split_once(")\n"))
+            else {
+                panic!("{what}: {stderr}");
+            };
+            native.stderr = rest.as_bytes().to_vec();
         }
         _ => {}
     }
@@ -162,7 +182,8 @@ fn assert_wait_parity(mode: &str, what: &str, mut native: Output, jvm: &Output) 
 /// A signal that lands after the runtime's last look for one and before it waits ends the wait:
 /// in a read, in a sleep, with every thread waiting for good, and in a write's wait for room.
 /// The signals are blocked from the look until the wait itself unblocks them. A wait that sleeps
-/// through the signal is one the shim has to end.
+/// through the signal is one the shim has to end. A signal that lands just before they are
+/// blocked is seen by the look, and the program does not wait at all.
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
@@ -172,25 +193,46 @@ fn a_signal_just_before_a_wait_runs_the_hook() {
     let program = WaitWindow::new();
     std::thread::scope(|scope| {
         let program = &program;
-        let runs = ["read", "sleep", "idle", "flood"].map(|mode| {
+        let runs = [
+            ("read", "wait fd 0 in"),
+            ("sleep", "wait none timed"),
+            ("idle", "wait none unlimited"),
+            ("flood", "wait fd 1 out"),
+        ]
+        .map(|(mode, wait)| {
             spawn_in_test(scope, move || {
                 for signal in STOP_SIGNALS {
                     let jvm = program.jvm(mode, signal);
                     let number = signal.to_string();
-                    let env = [
-                        ("SLEEP", "600000"),
-                        ("WAIT_WINDOW_SIGNAL", number.as_str()),
-                        ("WAIT_WINDOW_RAISE", "before"),
-                    ];
+                    let raise = format!("raise {signal}");
                     for how in builds(&program.fixture, signal) {
                         let what = format!("{} signal {signal}", program.fixture.what(how, mode));
-                        let (events, output) = program.run(how, mode, &[], &env);
+                        let mut env = vec![
+                            ("SLEEP", "600000"),
+                            ("WAIT_WINDOW_SIGNAL", number.as_str()),
+                            ("WAIT_WINDOW_RAISE", "before"),
+                        ];
+                        let run = program.run(how, mode, &[], &env);
                         assert_eq!(
-                            events,
-                            [format!("raise {signal}"), "wait-interrupted".to_owned()],
-                            "{what}: {output:?}"
+                            run.events,
+                            [wait, &raise, "interrupted"],
+                            "{what}: {:?}",
+                            run.output
                         );
-                        assert_wait_parity(mode, &what, output, &jvm);
+                        assert_wait_parity(mode, &what, run.output, &jvm);
+
+                        let site = run.site.expect("the shim says where the wait blocked");
+                        env.pop();
+                        env.extend([("WAIT_WINDOW_RAISE", "block"), ("WAIT_WINDOW_SITE", &site)]);
+                        let what = format!("{what} before the block");
+                        let run = program.run(how, mode, &[], &env);
+                        assert_eq!(
+                            run.events,
+                            [&raise, "unblocked"],
+                            "{what}: {:?}",
+                            run.output
+                        );
+                        assert_wait_parity(mode, &what, run.output, &jvm);
                     }
                 }
             })
@@ -201,10 +243,10 @@ fn a_signal_just_before_a_wait_runs_the_hook() {
     });
 }
 
-/// A signal that lands as a wait ends by itself still begins the shutdown. A sleep that ran out
-/// has no later look for it, so the wait has to look once more. A read that became ready is
-/// looked at again by the task that waits. In both, a lost signal would let `main` reach its
-/// `exit` and give the status.
+/// A signal that lands as a wait ends by itself still begins the shutdown, in the wait. A sleep
+/// that ran out has no later look for it, so the wait has to look once more, also when the
+/// sleep's time was up before the wait began. A read that became ready is looked at again by the
+/// task that waits. The fixture halts, with no hook, when the shutdown has not begun by then.
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
@@ -212,28 +254,51 @@ fn a_signal_just_before_a_wait_runs_the_hook() {
 )]
 fn a_signal_as_a_wait_ends_is_not_lost() {
     let program = WaitWindow::new();
-    for signal in STOP_SIGNALS {
-        let number = signal.to_string();
-        for (mode, ended) in [("sleep", "wait-expired"), ("read", "wait-ready")] {
-            let jvm = program.jvm(mode, signal);
-            let mut env = vec![
-                ("SLEEP", "200"),
-                ("WAIT_WINDOW_SIGNAL", number.as_str()),
-                ("WAIT_WINDOW_RAISE", "after"),
-            ];
-            env.extend((mode == "read").then_some(("WAIT_WINDOW_INPUT", "1")));
-            for how in builds(&program.fixture, signal) {
-                let what = format!("{} signal {signal}", program.fixture.what(how, mode));
-                let (events, output) = program.run(how, mode, &[], &env);
-                assert_eq!(
-                    events,
-                    [ended.to_owned(), format!("raise {signal}")],
-                    "{what}: {output:?}"
-                );
-                assert_wait_parity(mode, &what, output, &jvm);
-            }
+    std::thread::scope(|scope| {
+        let program = &program;
+        let runs = [
+            ("sleep", None, ["wait none timed", "expired"]),
+            (
+                "sleep",
+                Some(("WAIT_WINDOW_LATE", "1200")),
+                ["wait none zero", "expired"],
+            ),
+            (
+                "read",
+                Some(("WAIT_WINDOW_INPUT", "1")),
+                ["wait fd 0 in", "ready in"],
+            ),
+        ]
+        .map(|(mode, extra, [wait, ended])| {
+            spawn_in_test(scope, move || {
+                for signal in STOP_SIGNALS {
+                    let jvm = program.jvm(mode, signal);
+                    let number = signal.to_string();
+                    let raise = format!("raise {signal}");
+                    let mut env = vec![
+                        ("SLEEP", "1000"),
+                        ("WAIT_WINDOW_SIGNAL", number.as_str()),
+                        ("WAIT_WINDOW_RAISE", "after"),
+                    ];
+                    env.extend(extra);
+                    for how in builds(&program.fixture, signal) {
+                        let what = format!("{} signal {signal}", program.fixture.what(how, mode));
+                        let run = program.run(how, mode, &[], &env);
+                        assert_eq!(
+                            run.events,
+                            [wait, ended, &raise],
+                            "{what}: {:?}",
+                            run.output
+                        );
+                        assert_wait_parity(mode, &what, run.output, &jvm);
+                    }
+                }
+            })
+        });
+        for run in runs {
+            join_rethrowing(run);
         }
-    }
+    });
 }
 
 /// A read of a descriptor that is closed returns from its wait and reports the error. The JVM
@@ -249,22 +314,24 @@ fn a_read_of_a_closed_descriptor_reports_its_error() {
     let closed = ["sh", "-c", "exec \"$0\" \"$@\" <&-"];
     for how in program.fixture.compiled(false) {
         let what = program.fixture.what(how, "closed");
-        let (events, output) = program.run(how, "closed", &closed, &[]);
-        assert!(events.is_empty(), "{what}: {events:?}");
+        let run = program.run(how, "closed", &closed, &[]);
+        assert_eq!(run.events, ["invalid fd 0"], "{what}: {:?}", run.output);
         assert_eq!(
             (
-                String::from_utf8_lossy(&output.stdout).as_ref(),
-                output.status.code()
+                String::from_utf8_lossy(&run.output.stdout).as_ref(),
+                String::from_utf8_lossy(&run.output.stderr).as_ref(),
+                run.output.status.code()
             ),
-            ("ready\nfailed: Read error\nhook\n", Some(0)),
-            "{what}: {output:?}"
+            ("ready\nfailed: Read error\nhook\n", "", Some(0)),
+            "{what}"
         );
     }
 }
 
 /// The handler puts `errno` back. A signal lands as an `open` has failed for a name that does not
-/// exist, and the system refuses the timer the handler asks for, which sets `errno`. The
-/// program's exception still names the open's own error.
+/// exist, and the system refuses a timer the handler asks for, which sets `errno`. Once the
+/// signal is the one that arrives, and once the tick of its timer. The program's exception still
+/// names the open's own error.
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
@@ -275,21 +342,27 @@ fn a_signal_handler_keeps_errno() {
     let missing = program.work.path().join("missing");
     let steps = [Step::Await("ready")];
     let jvm = program.run(None, &missing, &[], &steps);
+    assert!(jvm.status.success() && jvm.stderr.is_empty(), "{jvm:?}");
     let term = libc::SIGTERM;
     let number = term.to_string();
-    let env = [
-        ("OPEN_WINDOW_SIGNAL", number.as_str()),
-        ("OPEN_WINDOW_MODE", "failed"),
-        ("OPEN_WINDOW_REFUSE", "arm"),
-        ("OPEN_WINDOW_LOG", "1"),
-    ];
-    for how in program.fixture.compiled(true) {
-        let what = program.fixture.what(how, "failed");
-        let run = Log::read(program.run(Some(how), &missing, &env, &steps));
-        assert_eq!(sorted_lines(&run.output), sorted_lines(&jvm), "{what}");
-        assert_eq!(run.output.status.code(), Some(128 + term), "{what}");
-        assert_eq!(run.count(Seen::Signal), 1, "{what}");
-        assert_eq!(run.count(Seen::ArmRefused), 1, "{what}");
+    // A tick goes to any thread, and the JIT's process is not known to have only one.
+    for (mode, refused, armed, jit) in [("failed", "arm", 0, true), ("ticked", "rearm", 1, false)] {
+        let env = [
+            ("OPEN_WINDOW_SIGNAL", number.as_str()),
+            ("OPEN_WINDOW_MODE", mode),
+            ("OPEN_WINDOW_REFUSE", refused),
+            ("OPEN_WINDOW_LOG", "1"),
+        ];
+        for how in program.fixture.compiled(jit) {
+            let what = program.fixture.what(how, mode);
+            let run = Log::read(program.run(Some(how), &missing, &env, &steps));
+            assert_eq!(sorted_lines(&run.output), sorted_lines(&jvm), "{what}");
+            assert_eq!(String::from_utf8_lossy(&run.output.stderr), "", "{what}");
+            assert_eq!(run.output.status.code(), Some(128 + term), "{what}");
+            assert_eq!(run.count(Seen::Signal), 1, "{what}");
+            assert_eq!(run.count(Seen::ArmOk), armed, "{what}");
+            assert_eq!(run.count(Seen::ArmRefused), 1, "{what}");
+        }
     }
 }
 
@@ -354,7 +427,8 @@ fn jvm_on_unread_terminal(program: &WaitWindow, signal: libc::c_int) -> (Option<
 /// A signal stops a program that writes to a terminal nothing reads, and its hook runs. Once with
 /// a terminal that fills and a signal from the test, and once with the signal just before a
 /// `write` that waits, on a terminal whose output the shim has stopped. Such a write moves nothing
-/// and only the timer can end it.
+/// and only the timer can end it. Neither case bounds how long the hook takes to run, and neither
+/// sends a signal from outside into a `write` that is already waiting.
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
@@ -390,7 +464,7 @@ fn a_signal_stops_a_program_writing_to_a_full_terminal_as_on_openjdk() {
                     terminal,
                     |screen, send| drive_unread(screen, sent, send),
                 );
-                let (events, output) = take_events(output);
+                let WaitRun { events, output, .. } = take_events(output);
                 assert_eq!(events, expected, "{what}: {output:?}");
                 let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
                 assert_eq!((output.status.code(), stderr), jvm, "{what}");

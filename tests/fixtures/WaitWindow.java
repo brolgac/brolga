@@ -3,15 +3,16 @@ import java.util.Arrays;
 
 /**
  * Waits where {@code wait_window.c} raises a signal, with a shutdown hook to run. {@code MODE}
- * picks the wait. A wait that ends is followed by {@code exit(7)}, which gives the status of the
- * run when the signal before it was lost.
+ * picks the wait. A wait that ends is one that the signal reached as it ended. The program then
+ * halts with status 3, and no hook, if the wait did not begin the shutdown.
  */
 public class WaitWindow {
     public static void main(String[] args) throws Exception {
         String mode = System.getenv("MODE");
         // A flood leaves no room on standard output for the hook.
         var hook = "flood".equals(mode) ? System.err : System.out;
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> hook.println("hook")));
+        var registered = new Thread(() -> hook.println("hook"));
+        Runtime.getRuntime().addShutdownHook(registered);
         if (!"flood".equals(mode)) {
             System.out.println("ready");
             System.out.flush();
@@ -44,6 +45,12 @@ public class WaitWindow {
                 return;
             }
             default -> throw new IllegalArgumentException(mode);
+        }
+        // One turn for other threads starts the hook of a shutdown that has begun. Neither this
+        // nor the thread's state looks for a signal, so a signal the wait missed stays unseen.
+        Thread.yield();
+        if (registered.getState() == Thread.State.NEW) {
+            Runtime.getRuntime().halt(3);
         }
         System.exit(7);
     }
