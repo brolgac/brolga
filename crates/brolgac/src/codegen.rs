@@ -504,6 +504,9 @@ impl JitEmission<'_> {
 /// Compiles `emission` in memory with `cranelift-jit` and executes `main()`. `emit` puts the
 /// definitions into the JIT module; every production run passes [`JitEmission::emit_into`].
 /// `program_args` is what `main` receives as its `String[]`.
+///
+/// The program runs in this process, and its start raises the whole process's soft limit for open
+/// files, which stays raised.
 pub fn jit_execute_module(
     emission: JitEmission<'_>,
     program_args: &[OsString],

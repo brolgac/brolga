@@ -497,6 +497,9 @@ struct PendingRanking {
 }
 
 /// Compiles and executes a single Java `.class` binary in-process via `cranelift-jit`.
+///
+/// The program runs in this process, and its start raises the whole process's soft limit for open
+/// files, which stays raised.
 pub fn run_class_jit_with_opts(
     class_bytes: &[u8],
     opt_config: OptConfig,
@@ -520,6 +523,9 @@ pub fn run_class_jit_with_opts(
 }
 
 /// Compiles and executes a multi-class Java program in-process via `cranelift-jit`.
+///
+/// The program runs in this process, and its start raises the whole process's soft limit for open
+/// files, which stays raised.
 pub fn run_program_jit_with_opts(
     class_binaries: &[Vec<u8>],
     entry_class: &str,
@@ -534,6 +540,9 @@ pub fn run_program_jit_with_opts(
 }
 
 /// Compiles and executes a multi-class Java program in-process with explicit program settings.
+///
+/// The program runs in this process, and its start raises the whole process's soft limit for open
+/// files, which stays raised.
 pub fn run_program_jit_with_options(
     class_binaries: &[Vec<u8>],
     entry_class: &str,
@@ -553,6 +562,9 @@ pub fn run_program_jit_with_options(
 
 /// [`run_program_jit_with_options`] after the classes of an indexed `library`, with the class
 /// path resources that `resources` selects. `program_args` is what `main` receives.
+///
+/// The program runs in this process, and its start raises the whole process's soft limit for open
+/// files, which stays raised.
 pub fn run_program_jit_with_resources<'c>(
     library: Option<IndexedLibrary<'c>>,
     class_binaries: &'c [Vec<u8>],

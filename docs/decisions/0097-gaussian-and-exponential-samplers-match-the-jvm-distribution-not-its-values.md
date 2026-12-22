@@ -32,6 +32,22 @@ Issue 173 first merged a version that matched the JVM bit for bit (596a0fb). To 
 
 The algorithm is from a published paper (C. D. McFarland, "A modified ziggurat algorithm for generating exponentially- and normally-distributed pseudorandom numbers", 2014). The code and tables are derived here from the paper's definitions. No table value and no step comes from the JVM, so the question raised by the fitted version no longer applies to the tree. It is recorded in the licence log as resolved by removal.
 
+## `SplittableRandom` (added 2026-12-22, #353)
+
+`SplittableRandom` follows the same rule. Its documentation fixes no sequence for a seed, so the values differ from the JVM's. The generator is the published SplitMix (Steele, Lea and Flood, OOPSLA 2014) with the finalizer of Vigna's public-domain `splitmix64.c`. The fixture `SplittableRandomSamplers` runs the same statistical checks here and on the JVM, and both pass. What the documentation does fix holds exactly: equal seeds give equal sequences, the exceptions and their order match, and the sized streams have their sizes.
+
+**Cost, measured on optimized builds against `main` before the change:**
+
+| Program | File size |
+| --- | ---: |
+| Uses `EnumSet` and `EnumMap`, no random numbers | -8 bytes |
+| Only calls `RandomGenerator.of("Random")` | +28,672 bytes |
+| Also calls the stream methods on the result (`RandomGeneratorDefaults`) | +73,728 bytes |
+
+- The argument of `of` can be any string, so a program that calls it links every generator it can name (decision 0156).
+- The first version used an enum for the kind of generator, and every program with an `EnumSet` grew by about 4 KiB. A program that reaches the `values()` of enums links part of every library enum. The table holds class literals instead, and a link test covers it.
+- The first row was measured by the contributor. The other two were measured in review, on the version with the enum.
+
 ## What would reopen it
 
 A program that depends on the JVM's exact values from a custom generator's default methods, with no way to give that generator its own `nextGaussian`. The answer is then a compatibility option that is derived from a specification, if the JDK publishes one for these methods.
