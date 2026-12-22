@@ -1116,6 +1116,97 @@ fn a_jvm_on_streams_the_test_reads_is_stopped_with_its_thread_dump() {
     }
 }
 
+/// The list that `oracle::stop` walks can be out of date by the time it signals. A child may have
+/// been reaped, and its pid given to a stranger.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS expectation: no descendant is held or signalled there"
+)]
+fn a_listed_descendant_that_is_no_longer_one_gets_no_signal() {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        time::Duration,
+    };
+
+    // It starts a child, and kills and reaps it when told to.
+    let mut shell = Command::new("sh");
+    shell
+        .args([
+            "-c",
+            "sleep 60 & echo $!; read go; kill $!; wait $!; echo reaped; read end",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut root = dies_with_test(&mut shell).spawn().expect("start sh");
+    let mut lines = BufReader::new(root.stdout.take().expect("piped")).lines();
+    let mut line = || lines.next().expect("a line").expect("read from sh");
+    let child: u32 = line().parse().expect("the child's pid");
+    let mut stranger = dies_with_test(Command::new("sleep").arg("60"))
+        .spawn()
+        .expect("start sleep");
+    let watched = crate::platform::ProcessHandle::open(stranger.id()).expect("watch sleep");
+
+    let mut list = crate::platform::processes();
+    assert!(list.contains(&(child, root.id())), "the child is listed");
+    // The stranger stands for a listed pid that was given out again.
+    list.push((stranger.id(), root.id()));
+    let tree = oracle::Tree::hold(root.id(), &list);
+    assert!(tree.holds(child), "the child is held");
+    assert!(!tree.holds(stranger.id()), "the stranger is held");
+
+    writeln!(root.stdin.as_mut().expect("piped"), "go").expect("write to sh");
+    assert_eq!(line(), "reaped");
+    assert!(
+        !oracle::Tree::hold(root.id(), &list).holds(child),
+        "a reaped child is held"
+    );
+    tree.signal(libc::SIGKILL);
+    root.wait().expect("reap sh");
+    let signalled = watched.exited_within(Duration::from_millis(500));
+    watched.signal(libc::SIGKILL);
+    watched.reap(&mut stranger).expect("reap sleep");
+    assert!(!signalled, "the stranger was signalled");
+}
+
+/// A JVM under a shell must not outlive the run because the shell ended first.
+#[test]
+fn a_descendant_is_ended_though_the_root_ended_before_the_signals() {
+    use std::{
+        io::{BufRead, BufReader},
+        time::{Duration, Instant},
+    };
+
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", "sleep 60 & echo $!; wait"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut root = dies_with_test(&mut shell).spawn().expect("start sh");
+    let child: u32 = BufReader::new(root.stdout.take().expect("piped"))
+        .lines()
+        .next()
+        .expect("a line")
+        .expect("read from sh")
+        .parse()
+        .expect("the child's pid");
+    let tree = oracle::Tree::hold(root.id(), &crate::platform::processes());
+    root.kill().expect("kill sh");
+    oracle::wait_until_exited(root.id());
+    tree.kill();
+    root.wait().expect("reap sh");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while crate::platform::process_state(child).is_some_and(|state| state != 'Z') {
+        assert!(
+            Instant::now() < deadline,
+            "process {child} outlived its run"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// With no maximum heap and an address space limit, the system allocator refuses instead. A
 /// refused allocation collects before it fails, so the program recovers from its first error as
 /// on the JVM. With nothing left, the implicit exceptions are still thrown and caught, because
@@ -3310,7 +3401,9 @@ fn hooked_programs_write_to_an_inherited_file(fixture: &ModalFixture) {
             .current_dir(scratch.path());
         (shell, scratch)
     };
-    let (shell, _scratch) = redirected(None);
+    let (mut shell, _scratch) = redirected(None);
+    // The shell does not `exec` the JVM, so a JVM that hangs is ended with the shell's group.
+    dies_with_test(&mut shell);
     let jvm = oracle::Java::wrap(shell).output().expect("run the JVM");
     assert!(jvm.status.success(), "the JVM failed: {}", jvm.status);
     for how in fixture.compiled(false) {

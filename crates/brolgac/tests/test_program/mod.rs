@@ -363,9 +363,11 @@ fn run(
     };
 
     let cgroup = MemoryCgroup::new(limits.memory_mib);
-    let address_space = std::env::var_os("JRT_LINK_ASAN")
+    // AddressSanitizer reserves far more than any program's bound.
+    let bound = std::env::var_os("JRT_LINK_ASAN")
         .is_none()
         .then_some(limits.address_space_mib);
+    let address_space = bound.and_then(platform::address_space_limit);
     let mut launch = launch_command(
         cmd,
         limits.cpu_time,
@@ -373,6 +375,7 @@ fn run(
         cgroup.as_ref(),
         clear_env,
     );
+    platform::supervise_launch(&mut launch, bound);
     // A group of its own, so that ending the program also ends what it started.
     launch
         .process_group(0)
@@ -385,10 +388,11 @@ fn run(
         .spawn()
         .unwrap_or_else(|err| panic!("could not start {fixture}: {err}"));
     drop(launch);
-    let mut child = RunningChild(Some(child));
-    let pid = child.0.as_ref().expect("live child").id();
-    let handle =
-        ProcessHandle::open(pid).unwrap_or_else(|err| panic!("could not watch {fixture}: {err}"));
+    let mut child = RunningChild::new(child);
+    let pid = child.id();
+    let handle = child
+        .watch()
+        .unwrap_or_else(|err| panic!("could not watch {fixture}: {err}"));
     if let Some(sender) = started_sender {
         // A driver that sends no signal has already dropped the other end, or never reads it.
         let _ = sender.send(handle.try_clone().expect("share the program's handle"));
@@ -399,6 +403,10 @@ fn run(
     let mut last_cpu_use = started;
     let mut rss = 0;
     let mut virtual_kib = 0;
+    let memory_exceeded = || LimitExceeded::Memory {
+        fixture: fixture.to_owned(),
+        mib: limits.memory_mib,
+    };
     let mut launched = false;
     let exceeded = loop {
         launched = launched || output_len(&stderr) != 0;
@@ -409,13 +417,12 @@ fn run(
         };
         if let Some((sample_rss, sample_virtual)) = sample {
             rss = rss.max(sample_rss);
-            virtual_kib = virtual_kib.max(sample_virtual);
+            if let Some(sample_virtual) = sample_virtual {
+                virtual_kib = virtual_kib.max(sample_virtual);
+            }
         }
         let exceeded = if sample.is_some_and(|(sample_rss, _)| sample_rss > memory_kib) {
-            Some(LimitExceeded::Memory {
-                fixture: fixture.to_owned(),
-                mib: limits.memory_mib,
-            })
+            Some(memory_exceeded())
         } else if too_much_output() {
             Some(LimitExceeded::Output {
                 fixture: fixture.to_owned(),
@@ -428,7 +435,15 @@ fn run(
             break exceeded;
         }
         if handle.exited_within(SAMPLE_INTERVAL) {
-            break None;
+            // Some systems still give the peak of a program that has ended, which counts what it
+            // took after the last sample.
+            let last = (output_len(&stderr) != 0)
+                .then(|| platform::memory_peaks(pid))
+                .flatten();
+            if let Some((last_rss, _)) = last {
+                rss = rss.max(last_rss);
+            }
+            break (rss > memory_kib).then(memory_exceeded);
         }
         if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
             child.kill();
@@ -464,10 +479,7 @@ fn run(
     let elapsed = started.elapsed();
     let exceeded = exceeded.or_else(|| {
         if cgroup.as_ref().is_some_and(MemoryCgroup::limit_hit) {
-            Some(LimitExceeded::Memory {
-                fixture: fixture.to_owned(),
-                mib: limits.memory_mib,
-            })
+            Some(memory_exceeded())
         } else if status.signal() == Some(libc::SIGPROF) {
             Some(LimitExceeded::Time {
                 fixture: fixture.to_owned(),
@@ -561,6 +573,7 @@ const LAUNCHER_FLAGS: &[&str] = &["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Wer
 fn launcher_key(flags: &[&str]) -> u64 {
     let mut key = DefaultHasher::new();
     include_bytes!("launcher.c").hash(&mut key);
+    include_bytes!("../platform/launcher.h").hash(&mut key);
     std::env::consts::ARCH.hash(&mut key);
     flags.hash(&mut key);
     key.finish()
@@ -733,46 +746,67 @@ fn log_run(
 /// Owns the child until it has been reaped, including if supervision panics. The child leads a
 /// process group, which is only signalled while the child is unreaped: until then its pid, and so
 /// the group's id, cannot belong to anything else.
-struct RunningChild(Option<Child>);
+struct RunningChild {
+    child: Option<Child>,
+    /// Reaps the child once it watches it, so that no handle signals the pid after that.
+    handle: Option<ProcessHandle>,
+}
 
 impl RunningChild {
+    fn new(child: Child) -> Self {
+        Self {
+            child: Some(child),
+            handle: None,
+        }
+    }
+
+    fn id(&self) -> u32 {
+        self.child.as_ref().expect("live child").id()
+    }
+
+    /// A handle on the child, to wait for it and signal it.
+    fn watch(&mut self) -> io::Result<ProcessHandle> {
+        let handle = ProcessHandle::open(self.id())?;
+        self.handle = Some(handle.try_clone()?);
+        Ok(handle)
+    }
+
     fn kill(&mut self) {
-        kill_group(self.0.as_ref().expect("live child")).expect("kill test program");
+        let child = self.child.as_ref().expect("live child");
+        platform::kill_group(child).expect("kill test program");
+    }
+
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        let child = self.child.as_mut().expect("live child");
+        let status = match &self.handle {
+            Some(handle) => handle.reap(child),
+            None => child.wait(),
+        };
+        self.child = None;
+        status
     }
 
     /// Ends whatever the program left running, then collects its status.
     fn reap(&mut self) -> ExitStatus {
         self.kill();
-        let status = self
-            .0
-            .as_mut()
-            .expect("live child")
-            .wait()
-            .expect("reap test program");
-        self.0 = None;
-        status
+        self.wait().expect("reap test program")
     }
 }
 
 impl Drop for RunningChild {
     fn drop(&mut self) {
-        if let Some(child) = &mut self.0 {
-            let _ = kill_group(child);
-            let _ = child.wait();
+        if let Some(child) = &self.child {
+            let _ = platform::kill_group(child);
+            let _ = self.wait();
         }
     }
 }
 
-fn kill_group(child: &Child) -> io::Result<()> {
-    let group = libc::pid_t::try_from(child.id()).expect("a pid fits in pid_t");
-    // SAFETY: killpg takes both arguments by value.
-    match unsafe { libc::killpg(group, libc::SIGKILL) } {
-        0 => Ok(()),
-        _ => Err(io::Error::last_os_error()),
-    }
-}
-
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS expectation: no address-space limit is set there to run out of"
+)]
 fn merged_capture_reports_allocation_refusal() {
     if std::env::var_os("JRT_LINK_ASAN").is_some() {
         return;
@@ -827,6 +861,61 @@ fn a_background_child_ends_with_its_program() {
     // The orphan stays a zombie until its new parent collects it.
     let deadline = Instant::now() + Duration::from_secs(2);
     while platform::process_state(pid).is_some_and(|state| state != 'Z') {
+        assert!(Instant::now() < deadline, "process {pid} outlived the run");
+        std::thread::sleep(SAMPLE_INTERVAL);
+    }
+}
+
+/// The test runs this binary again for itself, lets that run start a program under supervision,
+/// and kills the run.
+#[test]
+fn a_supervised_program_ends_with_the_test_process() {
+    const PID_FILE: &str = "BROLGA_SUPERVISED_PID_FILE";
+    if let Some(file) = std::env::var_os(PID_FILE) {
+        Command::new("sh")
+            .args(["-c", "echo $$ >\"$0\"; exec sleep 60"])
+            .arg(file)
+            .test_output("orphaned program");
+        return;
+    }
+    // Built here, so that the inner run finds it closed.
+    launcher_path();
+    let dir = tempfile::tempdir().expect("a folder for the pid");
+    let file = dir.path().join("pid");
+    let (_, module) = module_path!().split_once("::").expect("a module of a test");
+    let mut inner = Command::new(std::env::current_exe().expect("the test binary"));
+    inner
+        .args(["--exact"])
+        .arg(format!(
+            "{module}::a_supervised_program_ends_with_the_test_process"
+        ))
+        .env(PID_FILE, &file)
+        // A killed run leaves its cgroup behind.
+        .env_remove("BROLGAC_TEST_CGROUP")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    platform::end_with_starting_thread(&mut inner);
+    let mut inner = inner.spawn().expect("run the test binary again");
+    let handle = ProcessHandle::open(inner.id()).expect("watch the inner run");
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let pid: u32 = loop {
+        let written = fs::read_to_string(&file).unwrap_or_default();
+        if let Some(pid) = written.strip_suffix('\n') {
+            break pid.parse().expect("the program's pid");
+        }
+        assert!(Instant::now() < deadline, "the program never started");
+        std::thread::sleep(SAMPLE_INTERVAL);
+    };
+    let running = || platform::process_state(pid).is_some_and(|state| state != 'Z');
+    assert!(
+        running(),
+        "the program {pid} ended before the run was killed"
+    );
+    handle.signal(libc::SIGKILL);
+    handle.reap(&mut inner).expect("reap the inner run");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while running() {
         assert!(Instant::now() < deadline, "process {pid} outlived the run");
         std::thread::sleep(SAMPLE_INTERVAL);
     }
