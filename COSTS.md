@@ -8,7 +8,7 @@ What this project has cost in rented hardware and model inference. The aim is to
 
 ## Totals to date
 
-Last updated 2026-12-22 02:10 UTC. No rented machine is running, and none has run since 2026-12-17.
+Last updated 2026-12-22 02:15 UTC. No rented machine is running, and none has run since 2026-12-17.
 
 | Category | Amount | Confidence |
 | --- | ---: | --- |
@@ -26,6 +26,8 @@ Tokens used under the subscriptions, in millions. The sections below split them 
 | ChatGPT, through Codex | 39,141 | 49.06 | none reported | 5,026.18 | 9.16 |
 | Gemini AI Pro, through Antigravity | 3,129 | 31.81 | none reported | 597.89 | 3.28 |
 | **Total** | **98,878** | **81.29** | **168.36** | **18,148.33** | **64.46** |
+
+At public API prices this use would have cost about $5,941. See "API-equivalent value" below.
 
 ## Rented machines
 
@@ -121,20 +123,35 @@ These pay for more than this project, so no share is charged to it.
 
 ### API-equivalent value, for interest
 
-What the same use would have cost at per-token prices, as each session's status line reports it. Each figure covers one session from its start, and sessions started on different days. These figures are not authoritative, and the table is kept only as a reading from one moment. A status line counts one session, starts again from zero when that session is cleared or restarted, and cannot be regenerated later. The token counts in the next sections are the record.
+What the same use would have cost at the providers' public API prices, which were read on 2026-12-21. Nobody paid this. It covers the same requests as the token counts below, and each request is priced on its own, because some prices depend on its size. Prices are dollars per million tokens.
 
-| Read at | Session | Model | API-equivalent |
-| --- | --- | --- | ---: |
-| 2026-12-07 01:18 | Orchestrator | Fable 5.2 | $361.82 |
-| 2026-12-07 01:18 | Implementer 1 | Opus 5.5 | $751.43 |
-| 2026-12-07 01:18 | Implementer 2 | Opus 5.5 | $304.87 |
-| 2026-12-07 01:18 | Implementer 3 | Opus 5.5 | $425.74 |
-| | **Sum** | | **$1,843.86** |
+| Model | Input, uncached | Cache reads | Output | API-equivalent |
+| --- | ---: | ---: | ---: | ---: |
+| Claude Opus 5.5 | $4 | $0.20 | $20 | $2,270 |
+| Claude Fable 5.2 | $8 | $0.20 | $40 | $1,165 |
+| Claude Sonnet 5.5 | $2 | $0.10 | $10 | $858 |
+| Claude Opus 5.6 | $4 | $0.20 | $20 | $25 |
+| Claude Sonnet 5.6 | $2 | $0.10 | $10 | $4 |
+| Claude Haiku 5.5 | $0.10 | $0.01 | $0.50 | under $1 |
+| **Claude** | | | | **$4,323** |
+| GPT-6 Sol | $2 | $0.20 | $10 | $914 |
+| GPT-6.3 Astra | $8 | $0.40 | $40 | $351 |
+| Daybreak Blue (GPT-5.6 Sol) | $5 | $0.50 | $30 | $112 |
+| GPT-6.2 Sol | $2 | $0.10 | $10 | $41 |
+| GPT-6.2 Astra | $8 | $0.40 | $40 | $12 |
+| **ChatGPT, through Codex** | | | | **$1,431** |
+| Gemini 4 Neon | $3 | $0.15 | $15 | $134 |
+| Gemini 4 Helium | $1.50 | $0.075 | $7.50 | $47 |
+| Claude Opus 5.5 and Sonnet 5.5 | as above | as above | as above | $7 |
+| **Gemini AI Pro, through Antigravity** | | | | **$188** |
+| **Total** | | | | **about $5,941** |
 
-- Earlier sessions on this project, since closed, are not included. Their figures were not recorded.
-- The figures span the usage reset of 2026-12-05, so they cover more than one allowance.
-- The Gemini session reports quota used, not dollars: 91% of a five-hour window and 48% of the week at the same time.
-- Subagents started by a session are included in that session's figure only if its status line counts them, which has not been checked.
+- Prices are from the pricing pages of [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing), [OpenAI](https://developers.openai.com/api/docs/pricing) and [Google](https://ai.google.dev/gemini-api/docs/pricing).
+- Claude's cache writes cost 1.25 times the input price when kept for five minutes and 2 times when kept for an hour. They come to $1,233 of Claude's figure.
+- Codex and Antigravity report no cache writes, so what they wrote to a cache is priced as plain input.
+- OpenAI doubles the input and cache prices and charges 1.5 times for output when a request has more than 272,000 input tokens. Claude Haiku 5.5 costs five times as much above 100,000. The table shows the lower prices, and the sums use the right one for each request.
+- `gpt-daybreak-blue-latest` is a retired name that OpenAI's documentation resolves to GPT-5.6 Sol, so it has that model's price. GPT-6 Sol with Daybreak switched on is counted as GPT-6 Sol, because OpenAI lists no separate price for it.
+- Codex's own approval check (1,630 requests) is left out, because no public price for it was found.
 
 ### Token counts under the Claude subscription
 
