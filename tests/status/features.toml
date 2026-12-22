@@ -1604,7 +1604,7 @@ run_probes = ["IdentityHashes"]
 [[difference]]
 row = "`CompletableFuture`"
 category = "allowed"
-text = "`CompletableFuture.anyOf` given one minimal stage, from `completedStage`, `failedStage` or `minimalCompletionStage`, returns an ordinary future that can be read. OpenJDK's is a minimal stage too, so `join` on it throws `UnsupportedOperationException`."
+text = "`CompletableFuture.anyOf` given one minimal stage, from `completedStage`, `failedStage` or `minimalCompletionStage`, returns an ordinary future that can be read. OpenJDK's is a minimal stage too, so `join` on it throws `UnsupportedOperationException`. Given one future of a program's own subclass it also returns an ordinary future, where OpenJDK returns the one that `newIncompleteFuture` makes."
 decision = "0159"
 quote = "Returns a new CompletableFuture that is completed when any of the given CompletableFutures complete, with the same result."
 page = "java.base/java/util/concurrent/CompletableFuture.html"
