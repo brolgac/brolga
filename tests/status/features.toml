@@ -321,8 +321,8 @@ name = "macOS"
 status = "missing"
 size = "L"
 decision = "0060"
-note = "Not ready for use, and no release carries it. On Apple silicon programs build and run, and most of the tests against OpenJDK pass. Copying or moving a file with its attributes ends the program, `Files.getFileStore` throws, and the default locale, the temporary folder and some system properties differ from the JVM's."
-code = [{ file = "crates/brolga-rt/src/fs.rs", contains = 'panic!("macOS extended attribute and ACL copying is not implemented")' }]
+note = "Not ready for use, and no release carries it. On Apple silicon programs build and run, and most of the tests against OpenJDK pass. `Files.getFileStore` and moving a folder to another volume throw, a copy with its attributes loses the flags that lock a file, and the default locale, the temporary folder and some system properties differ from the JVM's."
+code = [{ file = "jstdlib/java/nio/file/Files.java", contains = '"/proc/self/mountinfo"' }]
 
 [[runtime]]
 name = "Windows"
