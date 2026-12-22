@@ -620,7 +620,7 @@ mod tests {
         let baseline = if cfg!(target_arch = "x86_64") {
             "x86-64-v2"
         } else {
-            "native"
+            "armv8.0-a"
         };
         assert!(
             project

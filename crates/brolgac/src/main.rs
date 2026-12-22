@@ -188,9 +188,9 @@ Code generation:
   --target-cpu=baseline|native
                        the CPU features the binary may use. baseline (the default) is
                        x86-64-v2 on x86-64, so the binary runs on any x86-64 CPU since about
-                       2009; on aarch64 it is the build machine's features for now. native uses
-                       every feature of the build machine, and the binary may stop with an
-                       illegal instruction on another CPU. --settings shows the level. Never
+                       2009, and armv8.0-a on aarch64, so it runs on any aarch64 CPU. native
+                       uses every feature of the build machine, and the binary may stop with
+                       an illegal instruction on another CPU. --settings shows the level. Never
                        changes output. --run always uses the build machine's features.
   --trap-proofs        check what the optimizer proved instead of trusting it: the null,
                        bounds and array store checks it removed, the target of each call it

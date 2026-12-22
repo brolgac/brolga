@@ -1230,33 +1230,115 @@ fn symbol_table(exe: &Path) -> (bool, bool) {
     (has_table, names_methods)
 }
 
-/// The encodings of the instructions in the program's generated methods (`jm_` symbols) of the
-/// binary at `exe`, with how many use each.
-#[cfg(target_arch = "x86_64")]
-fn generated_encodings(exe: &Path) -> std::collections::BTreeMap<String, usize> {
-    use iced_x86::{Decoder, DecoderOptions};
+/// The code of each generated method (`jm_` symbols) of the binary at `exe`, with its address. A
+/// Mach-O symbol has no size, so there a method lasts until the next symbol.
+fn generated_code(exe: &Path) -> Vec<(u64, Vec<u8>)> {
     use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
 
     let bytes = fs::read(exe).expect("the binary is readable");
     let file = object::File::parse(&*bytes).expect("the binary is an object file");
-    let mut counts = std::collections::BTreeMap::new();
+    let macho = file.format() == object::BinaryFormat::MachO;
+    let starts: std::collections::BTreeSet<u64> = file
+        .symbols()
+        .filter(|symbol| symbol.kind() == SymbolKind::Text)
+        .map(|symbol| symbol.address())
+        .collect();
+    let mut methods = Vec::new();
     for symbol in file.symbols() {
         let name = symbol.name().expect("a symbol has a readable name");
-        if symbol.kind() != SymbolKind::Text || !name.starts_with("jm_") || symbol.size() == 0 {
+        // Mach-O puts an underscore before every name.
+        let name = if macho {
+            name.strip_prefix('_').unwrap_or(name)
+        } else {
+            name
+        };
+        if symbol.kind() != SymbolKind::Text || !name.starts_with("jm_") {
+            continue;
+        }
+        let size = if macho {
+            let next = starts.range(symbol.address() + 1..).next();
+            next.map_or(0, |next| next - symbol.address())
+        } else {
+            symbol.size()
+        };
+        if size == 0 {
             continue;
         }
         let section = file
             .section_by_index(symbol.section_index().expect("a text symbol has a section"))
             .expect("a symbol's section exists");
         let code = section
-            .data_range(symbol.address(), symbol.size())
+            .data_range(symbol.address(), size)
             .expect("a symbol's range lies in its section")
             .expect("a text section has file data");
-        for instr in Decoder::with_ip(64, code, symbol.address(), DecoderOptions::NONE) {
+        methods.push((symbol.address(), code.to_vec()));
+    }
+    methods
+}
+
+/// The encodings of the instructions in the program's generated methods of the binary at `exe`,
+/// with how many use each.
+#[cfg(target_arch = "x86_64")]
+fn generated_encodings(exe: &Path) -> std::collections::BTreeMap<String, usize> {
+    use iced_x86::{Decoder, DecoderOptions};
+
+    let mut counts = std::collections::BTreeMap::new();
+    for (address, code) in generated_code(exe) {
+        for instr in Decoder::with_ip(64, &code, address, DecoderOptions::NONE) {
             *counts.entry(format!("{:?}", instr.encoding())).or_insert(0) += 1;
         }
     }
     counts
+}
+
+/// The extension of ARMv8.0 that the instruction `word` belongs to, of those Cranelift can use:
+/// `lse`, `fp16`, `dotprod`, `i8mm` and `pauth`. The patterns are from the Arm Architecture
+/// Reference Manual's encoding index for A64.
+#[cfg(target_arch = "aarch64")]
+fn extension_above_armv8_0(word: u32) -> Option<&'static str> {
+    let is = |mask: u32, value: u32| word & mask == value;
+    // Atomic memory operations with their `swp`, then `cas`, then `casp`.
+    if is(0x3b20_0c00, 0x3820_0000) || is(0x3fa0_7c00, 0x08a0_7c00) || is(0xbfa0_7c00, 0x0820_7c00)
+    {
+        return Some("lse");
+    }
+    // Scalar floating point on half precision. ARMv8.0 has only the conversions, `fcvt`.
+    if is(0x5fe0_0000, 0x1ee0_0000) && !is(0xffff_7c00, 0x1ee2_4000) {
+        return Some("fp16");
+    }
+    // `fmadd` and its three relatives on half precision.
+    if is(0xffc0_0000, 0x1fc0_0000) {
+        return Some("fp16");
+    }
+    if is(0x9f20_fc00, 0x0e00_9400) {
+        return Some("dotprod");
+    }
+    // `usdot`, then the matrix products `smmla`, `ummla` and `usmmla`.
+    if is(0xbfe0_fc00, 0x0e80_9c00) || is(0xdfe0_f400, 0x4e80_a400) {
+        return Some("i8mm");
+    }
+    // Branches and returns that check a pointer. The forms in the hint space run everywhere.
+    if is(0xfe9f_f800, 0xd61f_0800) || is(0xfe9f_f800, 0xd71f_0800) {
+        return Some("pauth");
+    }
+    None
+}
+
+/// How many instructions the generated methods of the binary at `exe` hold, and how many of them
+/// belong to each extension of ARMv8.0.
+#[cfg(target_arch = "aarch64")]
+fn generated_extensions(exe: &Path) -> (usize, std::collections::BTreeMap<&'static str, usize>) {
+    let mut total = 0;
+    let mut counts = std::collections::BTreeMap::new();
+    for (_, code) in generated_code(exe) {
+        for word in code.as_chunks().0 {
+            total += 1;
+            if let Some(extension) = extension_above_armv8_0(u32::from_le_bytes(*word)) {
+                *counts.entry(extension).or_insert(0) += 1;
+            }
+        }
+    }
+    (total, counts)
 }
 
 /// Every test build verifies its CLIF, and the check changes no byte of what is built.
@@ -1458,18 +1540,14 @@ fn main_installs_the_panic_hook_before_anything_else() {
     );
 }
 
-/// A default build needs only x86-64-v2, whatever CPU built it: its generated methods hold no
-/// VEX or EVEX instruction. `--target-cpu=native` uses the build machine's AVX where it has
-/// one. Both print what the JVM prints, and the settings record names each level.
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn a_default_build_needs_only_x86_64_v2_and_records_its_level() {
-    let work = TempDir::new().expect("temp dir");
-    let classes = work.path().join("classes");
+/// Builds `tests/fixtures/<main>.java` at `flags`, checks that it prints what the JVM prints, and
+/// returns the binary and its settings record.
+fn build_at_cpu_level(work: &Path, main: &str, flags: &[&str], name: &str) -> (PathBuf, String) {
+    let classes = work.join("classes");
     let javac = javac_command()
         .arg("-d")
         .arg(&classes)
-        .arg(workspace_root().join("tests/fixtures/OrbitSteps.java"))
+        .arg(workspace_root().join(format!("tests/fixtures/{main}.java")))
         .cached_output()
         .expect("javac");
     assert!(
@@ -1480,48 +1558,55 @@ fn a_default_build_needs_only_x86_64_v2_and_records_its_level() {
     let java = oracle::java()
         .arg("-cp")
         .arg(&classes)
-        .arg("OrbitSteps")
+        .arg(main)
         .output()
         .expect("java")
         .stdout;
-    let build = |flags: &[&str], name: &str| {
-        let exe = work.path().join(name);
-        // `generated_encodings` finds the methods by symbol.
-        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
-            .args(flags)
-            .arg("--no-strip")
-            .arg("-cp")
-            .arg(&classes)
-            .arg("--main")
-            .arg("OrbitSteps")
-            .arg("--no-project")
-            .arg("-o")
-            .arg(&exe)
-            .arg("--stdlib")
-            .arg(stdlib_dir())
-            .arg("--runtime")
-            .arg(runtime_staticlib())
-            .output()
-            .expect("brolgac");
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(
-            Command::new(&exe).test_output("OrbitSteps").stdout,
-            java,
-            "{flags:?}"
-        );
-        let settings = Command::new(env!("CARGO_BIN_EXE_brolgac"))
-            .arg("--settings")
-            .arg(&exe)
-            .output()
-            .expect("brolgac --settings");
-        (exe, String::from_utf8(settings.stdout).unwrap())
-    };
+    let exe = work.join(name);
+    // `generated_code` finds the methods by symbol.
+    let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .args(flags)
+        .arg("--no-strip")
+        .arg("-cp")
+        .arg(&classes)
+        .arg("--main")
+        .arg(main)
+        .arg("--no-project")
+        .arg("-o")
+        .arg(&exe)
+        .arg("--stdlib")
+        .arg(stdlib_dir())
+        .arg("--runtime")
+        .arg(runtime_staticlib())
+        .output()
+        .expect("brolgac");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        Command::new(&exe).test_output(main).stdout,
+        java,
+        "{flags:?}"
+    );
+    let settings = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .arg("--settings")
+        .arg(&exe)
+        .output()
+        .expect("brolgac --settings");
+    let record = String::from_utf8(settings.stdout).expect("the settings record is UTF-8");
+    (exe, record)
+}
 
-    let (default, record) = build(&[], "default");
+/// A default build needs only x86-64-v2, whatever CPU built it: its generated methods hold no
+/// VEX or EVEX instruction. `--target-cpu=native` uses the build machine's AVX where it has
+/// one. Both print what the JVM prints, and the settings record names each level.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_default_build_needs_only_x86_64_v2_and_records_its_level() {
+    let work = TempDir::new().expect("temp dir");
+    let (default, record) = build_at_cpu_level(work.path(), "OrbitSteps", &[], "default");
     assert!(record.contains("target-cpu = \"x86-64-v2\""), "{record}");
     let encodings = generated_encodings(&default);
     assert!(
@@ -1530,13 +1615,41 @@ fn a_default_build_needs_only_x86_64_v2_and_records_its_level() {
     );
     assert_eq!(encodings.len(), 1, "only legacy encodings: {encodings:?}");
 
-    let (native, record) = build(&["--target-cpu=native"], "native");
+    let native = ["--target-cpu=native"];
+    let (native, record) = build_at_cpu_level(work.path(), "OrbitSteps", &native, "native");
     assert!(record.contains("target-cpu = \"native\""), "{record}");
     if std::arch::is_x86_feature_detected!("avx") {
         let encodings = generated_encodings(&native);
         assert!(
             encodings.contains_key("VEX"),
             "native uses AVX: {encodings:?}"
+        );
+    }
+}
+
+/// A default build needs only ARMv8.0, whatever CPU built it: its generated methods hold no
+/// instruction of a later extension. `--target-cpu=native` loads the smallest `double` through a
+/// half-precision register where the build machine has them, and an ARMv8.0 CPU stops there with
+/// an illegal instruction. Both print what the JVM prints, and the settings record names each
+/// level.
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn a_default_build_needs_only_armv8_0_and_records_its_level() {
+    let work = TempDir::new().expect("temp dir");
+    let (default, record) = build_at_cpu_level(work.path(), "SmallestDoubles", &[], "default");
+    let (total, extensions) = generated_extensions(&default);
+    assert!(total > 1000, "{total} instructions");
+    assert!(extensions.is_empty(), "only ARMv8.0: {extensions:?}");
+    assert!(record.contains("target-cpu = \"armv8.0-a\""), "{record}");
+
+    let native = ["--target-cpu=native"];
+    let (native, record) = build_at_cpu_level(work.path(), "SmallestDoubles", &native, "native");
+    assert!(record.contains("target-cpu = \"native\""), "{record}");
+    if std::arch::is_aarch64_feature_detected!("fp16") {
+        let (_, extensions) = generated_extensions(&native);
+        assert!(
+            extensions.contains_key("fp16"),
+            "native uses fp16: {extensions:?}"
         );
     }
 }
