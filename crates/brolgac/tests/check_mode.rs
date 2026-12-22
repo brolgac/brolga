@@ -4684,7 +4684,6 @@ fn explanation_selectors_cover_missing_calls_beyond_the_status_probes() {
             .expect("check mode");
     let causes = report_causes(&report);
     for cause in [
-        "Scanner",
         "HijrahCalendar",
         "URIAndURL",
         "StreamGatherers",

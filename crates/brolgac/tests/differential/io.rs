@@ -13,11 +13,11 @@ use tempfile::TempDir;
 use super::common::{
     ISO_8859_15_LOCALE, Invocation, IrText, apply_trace_rule, assert_class_dir_parity_all_modes,
     assert_class_dir_parity_in, assert_fixture_merged_streams_parity,
-    assert_fixture_parity_all_modes, assert_fixture_parity_with_args,
-    assert_fixture_parity_with_stdin, assert_same_output, collect_files_with_ext,
-    compile_java_stages, compile_program_to_executable_with_opts, fixtures_dir,
-    iso_8859_15_locale_is_installed, join_rethrowing, run_tool, runtime_staticlib, stdlib_classes,
-    under_asan, under_gc_stress,
+    assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
+    assert_fixture_parity_with_args, assert_fixture_parity_with_stdin, assert_same_output,
+    collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_opts,
+    fixtures_dir, iso_8859_15_locale_is_installed, join_rethrowing, optimizer_runs, run_tool,
+    runtime_staticlib, stdlib_classes, under_asan, under_gc_stress,
 };
 use crate::{
     oracle,
@@ -148,6 +148,64 @@ fn scanner_tokens_and_lines_match_openjdk() {
 #[test]
 fn scanner_token_loops_end_with_empty_matching_delimiters() {
     assert_fixture_parity_all_modes("ScannerEndOfInput", SCANNER_ENV);
+}
+
+#[test]
+fn scanner_match_results_match_openjdk() {
+    assert_fixture_parity_all_modes("ScannerMatch", SCANNER_ENV);
+}
+
+#[test]
+fn scanner_searches_match_openjdk() {
+    assert_fixture_parity_all_modes("ScannerFind", SCANNER_ENV);
+}
+
+#[test]
+fn scanner_radixes_and_big_numbers_match_openjdk() {
+    assert_fixture_parity_all_modes("ScannerRadix", SCANNER_ENV);
+}
+
+#[test]
+fn scanner_streams_and_failing_readers_match_openjdk() {
+    assert_fixture_parity_all_modes("ScannerStreams", SCANNER_ENV);
+}
+
+#[test]
+fn scanner_reads_files_paths_and_channels() {
+    assert_fixture_parity_all_modes("ScannerSources", SCANNER_ENV);
+}
+
+/// The inputs are typed one line per prompt, so a search that waits for more than the JVM does
+/// stops the script.
+#[test]
+fn scanner_searches_wait_only_for_what_they_need() {
+    let scripts: [&[&str]; 1] = [&[
+        "to Ada Lovelace",
+        "no match here",
+        "yyy",
+        "abcd 12",
+        "n 123 m",
+        "abc",
+        ">> go",
+        "k=v tail",
+        "hello world",
+        "word 2",
+        "12345678901234567890 t",
+        "-1.50 u",
+        "abc",
+    ]];
+    assert_fixture_interactive_parity(&["ScannerWaits"], "ScannerWaits", &[], &scripts);
+}
+
+#[test]
+fn scanner_big_numbers_link_no_regex_engine() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("ScannerBigNumbers");
+    if !optimizer_runs() {
+        return;
+    }
+    let ir = opt.jrt_ir();
+    assert!(ir.contains("jm_java_util_Scanner__nextBigInteger"), "{ir}");
+    assert!(!ir.contains("jm_java_util_regex_"), "{ir}");
 }
 
 #[test]

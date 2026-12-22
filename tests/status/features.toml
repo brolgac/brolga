@@ -991,17 +991,14 @@ note = "Every method, with the JVM's message for each rejected input."
 fixtures = ["HexFormats"]
 
 [[runtime]]
-covers = { members = ["java/util/Scanner.<init>", "java/util/Scanner.findInLine", "java/util/Scanner.findWithinHorizon", "java/util/Scanner.skip", "java/util/Scanner.findAll", "java/util/Scanner.tokens", "java/util/Scanner.useRadix", "java/util/Scanner.radix", "java/util/Scanner.locale", "java/util/Scanner.match", "java/util/Scanner.toString", "java/util/Scanner.nextBigInteger", "java/util/Scanner.hasNextBigInteger", "java/util/Scanner.nextBigDecimal", "java/util/Scanner.hasNextBigDecimal", "java/util/Scanner.nextByte", "java/util/Scanner.hasNextByte", "java/util/Scanner.nextShort", "java/util/Scanner.hasNextShort", "java/util/Scanner.nextInt", "java/util/Scanner.hasNextInt", "java/util/Scanner.nextLong", "java/util/Scanner.hasNextLong"] }
 explain_name = "Scanner"
-library_issues = [497]
-gap_answer = "planned"
 name = "`java.util.Scanner`"
 status = "partial"
 size = "M"
 decision = "0052"
-note = "Over `System.in`, other input streams, readers and strings: `next`, `nextLine`, `nextInt`, `nextLong`, `nextShort`, `nextByte`, `nextDouble`, `nextFloat`, `nextBoolean`, their `hasNext` forms, `next` and `hasNext` with a pattern, `useDelimiter` with a regex, `close` and `ioException`. A prompt printed with `print` shows before the program waits for input, and a read waits only for the line or token it returns, checked on pipes. Numbers use the US English forms (group commas, digits of any script) whatever the environment's locale, as the rest of the library does. Not provided: `findInLine`, `findWithinHorizon`, `skip`, `findAll`, `tokens`, radixes other than ten, `locale`, `nextBigInteger` and `nextBigDecimal`, and the `File` and `Path` constructors."
-fixtures = ["ScannerNumbers", "ScannerTokens", "ScannerStdin", "ScannerPrompt", "GuessingGame", "LocaleKeyServices"]
-probes = [{ file = "ScannerUnsupported", finding = { type = "UnresolvedMethod", owner = "java/util/Scanner", name = "findInLine" } }]
+note = "Every public member OpenJDK 25 has, over `System.in`, other input streams, readers, strings, files, paths and channels: tokens, lines, numbers in any radix with `BigInteger` and `BigDecimal`, `findInLine`, `findWithinHorizon`, `skip`, `findAll`, `tokens`, `match` and `useLocale`. A prompt printed with `print` shows before the program waits for input, and a read or a search waits only for the input it needs, checked on pipes. What is left is the number forms of locales whose data the library lacks: numbers use the US English forms, and under such a locale reading a number written with separators throws `UnsupportedOperationException`."
+fixtures = ["ScannerNumbers", "ScannerTokens", "ScannerEndOfInput", "ScannerMatch", "ScannerFind", "ScannerRadix", "ScannerStreams", "ScannerSources", "ScannerWaits", "ScannerStdin", "ScannerPrompt", "GuessingGame", "LocaleKeyServices"]
+run_probes = ["ScannerLocales", "ScannerMatchResult"]
 
 [[runtime]]
 name = "Process arguments"
@@ -1717,6 +1714,13 @@ decision = "0066"
 quote = "This integer need not remain consistent from one execution of an application to another execution of the same application."
 page = "java.base/java/lang/Object.html"
 run_probes = ["CalendarHash"]
+
+[[difference]]
+row = "`java.util.Scanner`"
+category = "unsupported"
+text = "After a number method, the result of `Scanner.match` has no groups, and its positions count from the start of the input. On OpenJDK it has the groups of a number pattern, and its positions count within the scanner's buffer."
+decision = "0052"
+run_probes = ["ScannerMatchResult"]
 
 [[difference]]
 row = "Threads"
