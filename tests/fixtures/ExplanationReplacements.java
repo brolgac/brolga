@@ -38,14 +38,6 @@ public class ExplanationReplacements {
         public void close() { System.out.println("closed"); }
     }
 
-    // BEGIN replacement: ScopedValues
-    static void exampleScopedValues() throws Exception {
-        ThreadLocal<String> local = new ThreadLocal<>();
-        local.set("scope");
-        try { System.out.println(local.get()); } finally { local.remove(); }
-    }
-    // END replacement: ScopedValues
-
     // BEGIN replacement: StreamGatherers
     static void exampleStreamGatherers() throws Exception {
         System.out.println(java.util.stream.Stream.of(1, 2, 3).map(n -> n + 1).filter(n -> n > 2).toList());
@@ -368,7 +360,6 @@ public class ExplanationReplacements {
     // END replacement: SecureRandom
 
     public static void main(String[] args) throws Exception {
-        exampleScopedValues();
         exampleStreamGatherers();
         exampleReferences();
         exampleClassMetadata();

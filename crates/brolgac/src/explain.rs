@@ -1207,7 +1207,6 @@ mod tests {
         for (owner, member, cause, issue) in [
             ("java/util/Scanner", "<init>", "Scanner", "#497"),
             ("java/util/Scanner", "nextInt", "Scanner", "#497"),
-            ("java/lang/ScopedValue", "where", "ScopedValues", "#473"),
             (
                 "java/time/chrono/HijrahDate",
                 "now",

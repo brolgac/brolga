@@ -27,7 +27,6 @@ A program that uses a missing class or member does not build, and the compiler n
 
 | Planned | Issue |
 | --- | --- |
-| Scoped values | [#473](https://github.com/brolgac/brolga/issues/473) |
 | Stream gatherers | [#470](https://github.com/brolgac/brolga/issues/470) |
 | Foreign function and memory API | [#379](https://github.com/brolgac/brolga/issues/379) |
 | Class-File API | [#469](https://github.com/brolgac/brolga/issues/469) |
