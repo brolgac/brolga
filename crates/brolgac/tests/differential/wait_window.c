@@ -1,5 +1,5 @@
-/* Raises a signal at a chosen point of a wait, or of a write to a terminal, and records how the
-   call then ended.
+/* Raises a signal at a chosen point of a wait or of a write, and records how the call then
+   ended.
 
    A wait is a ppoll that has a mask, or a time limit other than zero. WAIT_WINDOW_RAISE picks
    where the first one gets WAIT_WINDOW_SIGNAL:
@@ -15,6 +15,9 @@
 
    WAIT_WINDOW_LATE is a time in milliseconds to spend in each call that blocks the signals up
    to the first wait, to let a sleep's time run out before that wait.
+
+   WAIT_WINDOW_NONBLOCK makes the descriptor of the first wait non-blocking just before it waits,
+   as another process that shares it can.
 
    WAIT_WINDOW_STOP stops a terminal's output before the first write to it of bytes that start
    with MARK, and then raises the signal, so that the write waits with nothing written. After
@@ -66,7 +69,7 @@ static ssize_t (*real_write)(int, const void *, size_t);
 static struct {
     const char *raise;
     uint64_t site;
-    int signo, input, stop;
+    int signo, input, stop, nonblock;
     long late;
 } wanted;
 
@@ -113,6 +116,7 @@ __attribute__((constructor)) static void prepare(void) {
     wanted.late = late ? atol(late) : 0;
     wanted.input = getenv("WAIT_WINDOW_INPUT") != NULL;
     wanted.stop = getenv("WAIT_WINDOW_STOP") != NULL;
+    wanted.nonblock = getenv("WAIT_WINDOW_NONBLOCK") != NULL;
     /* The first backtrace loads the unwinder, which must not happen inside a wrapped call. */
     void *frame[1];
     backtrace(frame, 1);
@@ -219,6 +223,10 @@ static int chosen_wait(struct pollfd *fds, nfds_t count, const struct timespec *
         }
         put_input_on(fds[0].fd);
     }
+    if (wanted.nonblock &&
+        (count != 1 || fcntl(fds[0].fd, F_SETFL, fcntl(fds[0].fd, F_GETFL) | O_NONBLOCK) != 0)) {
+        _exit(97);
+    }
     int after = raise_is("after");
     struct timespec rescue = {10, 0};
     int capped = !after && (!limit || limit->tv_sec >= rescue.tv_sec);
@@ -245,7 +253,8 @@ int ppoll(struct pollfd *fds, nfds_t count, const struct timespec *limit, const 
     prepare();
     static int closed;
     int waits = mask || !limit || limit->tv_sec || limit->tv_nsec;
-    int chosen = waits && (raised_at_block || raise_is("before") || raise_is("after")) &&
+    int chosen = waits &&
+                 (raised_at_block || raise_is("before") || raise_is("after") || wanted.nonblock) &&
                  !__atomic_exchange_n(&waited, 1, __ATOMIC_SEQ_CST);
     if (chosen) {
         raised_at_block = 0;

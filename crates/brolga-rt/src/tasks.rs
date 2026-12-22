@@ -2084,8 +2084,17 @@ fn count_transfer(step: TransferStep) -> bool {
 /// end. A hook still running then, or asleep, stops for as long as the open waits.
 const OPEN_GIVES_WAY: Nanos = 1_000_000_000;
 
+/// Whether a transfer on `fd` fails where it would have to wait.
+fn does_not_block(fd: i32) -> bool {
+    // SAFETY: `F_GETFL` only reads.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    flags >= 0 && flags & libc::O_NONBLOCK != 0
+}
+
 /// How a task waits in a program that can register a hook ([`Wait`]). A pending signal begins
 /// the shutdown, and the task stays alive.
+///
+/// A wait for room also returns at once for a descriptor that does not block.
 ///
 /// Before the shutdown a wait holds the only thread that runs Java until its descriptor is ready,
 /// its time comes or a signal arrives. During it the waiting task lets the others run at each
@@ -2124,6 +2133,7 @@ fn hooked_wait(wait: Wait) {
         Wait::Until(until) => (None, until, ptr::null_mut()),
         Wait::Hooks(ask) => return about_the_hooks(ask),
     };
+    let mut ask_flags = matches!(&poll, Some(poll) if poll.events == libc::POLLOUT);
     let pending = gc::get_pending_exception();
     gc::set_pending_exception(ptr::null_mut());
     gc::with_gc_roots([root, pending], |_| {
@@ -2142,6 +2152,15 @@ fn hooked_wait(wait: Wait) {
                 None => until.is_some_and(|until| Instant::now() >= until),
             };
             if done {
+                return;
+            }
+            // A write that finds no room on a descriptor that does not block has nothing to wait
+            // for, because the caller's next attempt fails. The flags are asked once, so a switch
+            // during the wait counts from the next write that finds no room.
+            if let Some(poll) = &poll
+                && std::mem::take(&mut ask_flags)
+                && does_not_block(poll.fd)
+            {
                 return;
             }
             if under_way && with_tasks(|t| t.sched.others_ready()) {

@@ -684,7 +684,7 @@ pub(crate) enum Wait<'a> {
         path: &'a CStr,
         root: *mut gc::JrtObjectHeader,
     },
-    /// Return once `fd` is ready or has failed. `root`, null or the transfer's array, stays alive.
+    /// Return once `fd` is ready or failed, or a write's `fd` does not block. `root` stays alive.
     Ready {
         fd: i32,
         events: libc::c_short,
