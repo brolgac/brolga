@@ -4,7 +4,7 @@ use std::{
     io,
     os::fd::{BorrowedFd, OwnedFd},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Child, Command, ExitStatus},
     time::Duration,
 };
 
@@ -17,6 +17,18 @@ fn unported(helper: &str) -> ! {
 
 /// No result depends on this. It keeps an interrupted test run from leaving programs behind.
 pub fn end_with_starting_thread(_cmd: &mut Command) {}
+
+pub fn kill_group(_leader: &Child) -> io::Result<()> {
+    unported("kill_group")
+}
+
+pub fn address_space_limit(_mib: u64) -> Option<u64> {
+    unported("address_space_limit")
+}
+
+pub fn supervise_launch(_cmd: &mut Command, _bound_mib: Option<u64>) {
+    unported("supervise_launch")
+}
 
 /// A child process held so that its pid cannot name another.
 pub struct ProcessHandle(());
@@ -37,9 +49,13 @@ impl ProcessHandle {
     pub fn exited_within(&self, _timeout: Duration) -> bool {
         unported("ProcessHandle::exited_within")
     }
+
+    pub fn reap(&self, _child: &mut Child) -> io::Result<ExitStatus> {
+        unported("ProcessHandle::reap")
+    }
 }
 
-pub fn memory_peaks(_pid: u32) -> Option<(u64, u64)> {
+pub fn memory_peaks(_pid: u32) -> Option<(u64, Option<u64>)> {
     unported("memory_peaks")
 }
 
@@ -54,6 +70,16 @@ pub fn process_state(_pid: u32) -> Option<char> {
 pub fn waiting_report(_pid: u32) -> String {
     unported("waiting_report")
 }
+
+pub fn hold_child(_pid: u32, _parent: u32, _held: &ProcessHandle) -> Option<ProcessHandle> {
+    unported("hold_child")
+}
+
+pub fn unheld_group(_root: u32) -> Option<libc::pid_t> {
+    unported("unheld_group")
+}
+
+pub const SLEEPING_THREAD: &str = "";
 
 pub const LISTS_PROCESSES: bool = false;
 

@@ -4,10 +4,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/time.h>
 #include <unistd.h>
+
+#include "../platform/launcher.h"
 
 enum { LAUNCH_FAILED = 125 };
 
@@ -34,12 +35,10 @@ int main(int argc, char **argv) {
         return fail("missing program or limits");
     }
 
-    // `PR_SET_PDEATHSIG` is Linux's, so this file builds only there.
-    //
     // The program leads its own process group, so a signal to the test run's group misses it.
-    // The kernel ends it instead when the supervising thread goes.
-    if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) {
-        return fail("prctl");
+    // This has it end anyway when the test goes.
+    if (end_with_supervisor() != 0) {
+        return fail("end_with_supervisor");
     }
 
     // A program starts with the default action for the signals a test sends, whatever started
