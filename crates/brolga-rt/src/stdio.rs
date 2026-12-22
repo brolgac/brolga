@@ -294,7 +294,7 @@ pub extern "C" fn jrt_nano_time() -> i64 {
 }
 
 /// [`jrt_fd_write`] for a program with a shutdown runner, whose write can be interrupted so that
-/// a hook runs ([`shutdown::write_hooked`]). It opens with its base's guard, whose name a debug
+/// a hook runs ([`crate::waits::write_hooked`]). It opens with its base's guard, whose name a debug
 /// build looks up. The rest is a copy, because sharing it changes the bytes of programs that
 /// have no hook.
 ///
@@ -313,7 +313,7 @@ pub unsafe extern "C" fn jrt_fd_write_hooked(
     let mut left = len as usize;
     while left > 0 {
         // SAFETY: `data` points to `left` readable bytes.
-        let n = unsafe { shutdown::write_hooked(fd, data, left) };
+        let n = unsafe { crate::waits::write_hooked(fd, data, left) };
         if n < 0 {
             if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                 shutdown::begin_if_signalled();

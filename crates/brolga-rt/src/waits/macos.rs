@@ -27,17 +27,19 @@ pub(crate) fn wait_masked(
     panic!("macOS atomic signal wait is not implemented")
 }
 
-pub(crate) unsafe fn pwritev2(
-    _fd: libc::c_int,
-    _iov: *const libc::iovec,
-    _count: libc::c_int,
-    _offset: i64,
-    _flags: libc::c_int,
-) -> isize {
+/// # Safety
+/// `part` must describe readable bytes.
+pub(crate) unsafe fn write_nowait(_fd: i32, _part: &libc::iovec) -> isize {
     panic!("macOS non-blocking write is not implemented")
 }
 
-pub(crate) const NOWAIT: libc::c_int = 0;
+/// The writes of a program with a shutdown runner, of which macOS runs none.
+///
+/// # Safety
+/// As for [`crate::shutdown::write`].
+pub(crate) unsafe fn write_hooked(_fd: i32, _data: *const u8, _len: usize) -> isize {
+    panic!("macOS non-blocking write is not implemented")
+}
 
 pub(crate) unsafe fn timer_settime(
     _id: TimerId,
