@@ -158,8 +158,10 @@ pub fn hold_child(pid: u32, parent: u32, held: &ProcessHandle) -> Option<Process
     (listed && held.unreaped()).then_some(child)
 }
 
-/// Every descendant that can be signalled is held.
-pub fn end_unheld_descendants(_root: u32) {}
+/// Every descendant that can be signalled is held, so no group needs ending.
+pub fn unheld_group(_root: u32) -> Option<libc::pid_t> {
+    None
+}
 
 /// The peak resident memory and peak address space of `pid`, in KiB. None while the process has
 /// no memory map, as exec and exit can leave it. `wait4` would not do, because its resident size

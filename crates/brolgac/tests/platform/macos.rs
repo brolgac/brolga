@@ -446,17 +446,16 @@ pub fn hold_child(_pid: u32, _parent: u32, _held: &ProcessHandle) -> Option<Proc
     None
 }
 
-/// Ends the group of `root`, an unreaped child, when it leads one that is not this process's own.
-/// Until `root` is reaped its pid, and so the group's id, names nothing else.
-pub fn end_unheld_descendants(root: u32) {
-    let root = native(root);
-    // SAFETY: These calls take no memory.
-    let leads = unsafe { libc::getpgid(root) == root && libc::getpgrp() != root };
-    if leads {
-        // It fails on a group that holds only ended processes, which need no signal.
-        // SAFETY: killpg takes both arguments by value.
-        unsafe { libc::killpg(root, libc::SIGKILL) };
-    }
+/// The group to end for the descendants of `root` that nothing holds: the one `root` leads, unless
+/// it is this process's own. Until `root` is reaped its pid, and so the group's id, names nothing
+/// else.
+pub fn unheld_group(root: u32) -> Option<libc::pid_t> {
+    let group = native(root);
+    // SAFETY: `getpgrp` takes no memory.
+    let own = unsafe { libc::getpgrp() };
+    short_info(root)
+        .filter(|info| info.pbsi_pgid == root && group != own)
+        .map(|_| group)
 }
 
 /// How long an ended leader may take to show as a zombie.
@@ -508,6 +507,9 @@ pub fn supervise_launch(cmd: &mut Command, bound_mib: Option<u64>) {
 /// How long a launch waits for its watcher.
 const READY_DEADLINE: Duration = Duration::from_secs(30);
 
+/// One wait of the deadline, which is a count of these and so needs no clock after `fork`.
+const READY_SLICE_MS: libc::c_int = 100;
+
 const WATCHER_FLAGS: &[&str] = &["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror"];
 
 /// The watcher, built from `watcher.c` once for each source.
@@ -557,7 +559,11 @@ fn watch_with(cmd: &mut Command, watcher: &Path, bound: Option<u64>, deadline: D
         test: native(std::process::id()),
         test_text: c_string(std::process::id().to_string().as_bytes()),
         bound_text: c_string(bound.unwrap_or(0).to_string().as_bytes()),
-        deadline_ms: deadline.as_millis().try_into().expect("a deadline in int"),
+        slices: deadline
+            .as_millis()
+            .div_ceil(READY_SLICE_MS.unsigned_abs().into())
+            .try_into()
+            .expect("a deadline in slices"),
         // The program's own standard error is lost when its launch fails.
         log: io::stderr()
             .as_fd()
@@ -575,7 +581,8 @@ struct Start {
     test: libc::pid_t,
     test_text: CString,
     bound_text: CString,
-    deadline_ms: libc::c_int,
+    slices: u32,
+    /// A copy of the test run's standard error, for this launch and its watcher.
     log: OwnedFd,
 }
 
@@ -584,6 +591,10 @@ enum Ready {
     Yes,
     Closed,
     Late,
+    Failed {
+        call: &'static [u8],
+        error: libc::c_int,
+    },
 }
 
 impl Start {
@@ -603,13 +614,23 @@ impl Start {
             self.report(b"pipe failed");
             return Err(errno());
         }
+        // The watcher inherits this copy, which is not close-on-exec, and reports to it.
+        // SAFETY: `dup` takes a descriptor by value.
+        let report_to = unsafe { libc::dup(self.log.as_raw_fd()) };
+        if report_to == -1 {
+            self.report(b"dup failed");
+            return Err(errno());
+        }
         let mut ready_text = [0; 12];
         let ready_text = decimal(ready[1].unsigned_abs(), &mut ready_text);
-        let arguments: [*const libc::c_char; 5] = [
+        let mut report_text = [0; 12];
+        let report_text = decimal(report_to.unsigned_abs(), &mut report_text);
+        let arguments: [*const libc::c_char; 6] = [
             self.watcher.as_ptr(),
             self.test_text.as_ptr(),
             self.bound_text.as_ptr(),
             ready_text.as_ptr().cast(),
+            report_text.as_ptr().cast(),
             ptr::null(),
         ];
         let environment: [*const libc::c_char; 1] = [ptr::null()];
@@ -626,8 +647,11 @@ impl Start {
                 environment.as_ptr().cast(),
             )
         };
-        // SAFETY: The descriptor is this process's own.
-        unsafe { libc::close(ready[1]) };
+        // SAFETY: Both descriptors are this process's own.
+        unsafe {
+            libc::close(ready[1]);
+            libc::close(report_to);
+        }
         if spawned != 0 {
             self.report(b"posix_spawn of the watcher failed");
             return Err(io::Error::from_raw_os_error(spawned));
@@ -635,7 +659,8 @@ impl Start {
         let answer = self.await_ready(ready[0]);
         // SAFETY: The descriptor is this process's own.
         unsafe { libc::close(ready[0]) };
-        if matches!(answer, Ready::Late) {
+        // A watcher that may still hold the pipe is ended before it is waited for.
+        if matches!(answer, Ready::Late | Ready::Failed { .. }) {
             end_watcher(program);
         }
         let mut status = 0;
@@ -656,6 +681,16 @@ impl Start {
                 self.report(b"the watcher did not report ready in time");
                 return Err(io::Error::from_raw_os_error(libc::ETIMEDOUT));
             }
+            Ready::Failed { call, error } => {
+                let mut error_text = [0; 12];
+                let digits = decimal(error.unsigned_abs(), &mut error_text);
+                self.report_parts(&[
+                    call,
+                    b" of the watcher's ready pipe failed with error ",
+                    &digits[..digits.len() - 1],
+                ]);
+                return Err(io::Error::from_raw_os_error(error));
+            }
         }
         // A test that ended before the watcher registered may have left its pid to another
         // process.
@@ -667,32 +702,51 @@ impl Start {
         Ok(())
     }
 
+    /// Waits for the watcher's byte. Every turn uses up one slice, however it ends.
     fn await_ready(&self, pipe: libc::c_int) -> Ready {
         let mut wait = libc::pollfd {
             fd: pipe,
             events: libc::POLLIN,
             revents: 0,
         };
-        loop {
+        for _ in 0..self.slices {
             // SAFETY: One `pollfd` is passed.
-            match unsafe { libc::poll(&mut wait, 1, self.deadline_ms) } {
-                0 => return Ready::Late,
+            match unsafe { libc::poll(&mut wait, 1, READY_SLICE_MS) } {
+                0 => continue,
                 -1 if last_errno() == libc::EINTR => continue,
+                -1 => {
+                    return Ready::Failed {
+                        call: b"poll",
+                        error: last_errno(),
+                    };
+                }
                 _ => {}
             }
             let mut byte = 0_u8;
             // SAFETY: `byte` has room for one byte.
             match unsafe { libc::read(pipe, (&raw mut byte).cast(), 1) } {
                 1 => return Ready::Yes,
-                -1 if last_errno() == libc::EINTR => {}
-                _ => return Ready::Closed,
+                0 => return Ready::Closed,
+                _ if last_errno() == libc::EINTR => {}
+                _ => {
+                    return Ready::Failed {
+                        call: b"read",
+                        error: last_errno(),
+                    };
+                }
             }
         }
+        Ready::Late
     }
 
     /// Writes a line to the test run's standard error with `write` alone.
     fn report(&self, what: &[u8]) {
-        for part in [b"tests/platform watcher: ".as_slice(), what, b"\n"] {
+        self.report_parts(&[what]);
+    }
+
+    fn report_parts(&self, what: &[&[u8]]) {
+        let start: &[u8] = b"tests/platform watcher: ";
+        for part in [start].iter().chain(what).chain([&b"\n".as_slice()]) {
             // SAFETY: `part` is live for its length.
             unsafe { libc::write(self.log.as_raw_fd(), part.as_ptr().cast(), part.len()) };
         }

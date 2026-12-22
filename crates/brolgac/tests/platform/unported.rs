@@ -75,8 +75,8 @@ pub fn hold_child(_pid: u32, _parent: u32, _held: &ProcessHandle) -> Option<Proc
     unported("hold_child")
 }
 
-pub fn end_unheld_descendants(_root: u32) {
-    unported("end_unheld_descendants")
+pub fn unheld_group(_root: u32) -> Option<libc::pid_t> {
+    unported("unheld_group")
 }
 
 pub const SLEEPING_THREAD: &str = "";

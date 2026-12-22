@@ -2,7 +2,8 @@
 // passes its bound. `macos.rs` starts this with posix_spawn between fork and exec, so it is in the
 // program's process group. It forks once, so that the program has no child it did not start.
 //
-// Usage: watcher TEST_PID BOUND_BYTES READY_FD, where a bound of 0 is no bound.
+// Usage: watcher TEST_PID BOUND_BYTES READY_FD REPORT_FD, where a bound of 0 is no bound. REPORT_FD
+// is a copy of the test run's standard error.
 
 #include <errno.h>
 #include <libproc.h>
@@ -14,7 +15,6 @@
 #include <sys/event.h>
 #include <sys/proc_info.h>
 #include <sys/resource.h>
-#include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
@@ -22,8 +22,13 @@
 // How often the footprint is read.
 enum { PAUSE_NANOS = 20 * 1000 * 1000 };
 
+// Where failures are written. The program's own standard error is often a pipe that the test waits
+// to see closed, so the watcher writes to the test run's. Holding that one delays nobody, because
+// the watcher ends when the test process does.
+static int report_to = STDERR_FILENO;
+
 static void report(const char *what) {
-    fprintf(stderr, "tests/platform watcher: %s: %s\n", what, strerror(errno));
+    dprintf(report_to, "tests/platform watcher: %s: %s\n", what, strerror(errno));
 }
 
 // Ends every process in this one's group, itself included. The group is the program's, and its id
@@ -51,11 +56,9 @@ static uint64_t number(const char *text) {
     return value;
 }
 
-// Closes every descriptor this process was started with, so that it holds no pipe that a test
-// waits to see closed. Standard error stays when it is a file.
+// Closes every descriptor this process was started with but `queue`, `ready` and `report_to`, so
+// that it holds no pipe that a test waits to see closed.
 static void close_descriptors(int queue, int ready) {
-    struct stat standard_error;
-    int file = fstat(STDERR_FILENO, &standard_error) == 0 && S_ISREG(standard_error.st_mode);
     struct proc_fdinfo descriptors[256];
     int closed;
     do {
@@ -66,7 +69,7 @@ static void close_descriptors(int queue, int ready) {
         closed = 0;
         for (size_t i = 0; i < (size_t)size / sizeof descriptors[0]; i++) {
             int fd = descriptors[i].proc_fd;
-            if (fd != queue && fd != ready && !(file && fd == STDERR_FILENO)) {
+            if (fd != queue && fd != ready && fd != report_to) {
                 closed |= close(fd) == 0;
             }
         }
@@ -132,18 +135,19 @@ static _Noreturn void watch(pid_t test, pid_t program, uint64_t bound, int ready
                 give_up("proc_pid_rusage");
             }
         } else if (usage.ri_phys_footprint > bound) {
-            fputs("tests/platform watcher: the program passed its memory bound\n", stderr);
+            dprintf(report_to, "tests/platform watcher: the program passed its memory bound\n");
             end_group();
         }
     }
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4) {
+    if (argc != 5) {
         errno = EINVAL;
         report("arguments");
         return 1;
     }
+    report_to = (int)number(argv[4]);
     pid_t test = (pid_t)number(argv[1]);
     uint64_t bound = number(argv[2]);
     int ready = (int)number(argv[3]);

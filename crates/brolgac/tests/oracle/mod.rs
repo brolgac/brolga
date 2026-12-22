@@ -515,8 +515,10 @@ pub struct Stopped {
 pub struct Tree {
     /// The root and each descendant held, in the order a walk from the root meets them.
     held: Vec<(u32, platform::ProcessHandle)>,
-    /// Listed descendants that nothing holds, which get no signal.
+    /// Listed descendants that nothing holds, which get no signal of their own.
     unheld: Vec<u32>,
+    /// The group that ends them, decided while the root runs.
+    group: Option<libc::pid_t>,
 }
 
 impl Tree {
@@ -528,6 +530,7 @@ impl Tree {
         let mut tree = Self {
             held: vec![(root, handle)],
             unheld: Vec::new(),
+            group: platform::unheld_group(root),
         };
         let mut pids = vec![root];
         let mut next = 0;
@@ -564,6 +567,16 @@ impl Tree {
         self.held
             .iter()
             .for_each(|(_, handle)| handle.signal(signal));
+    }
+
+    /// Kills each process held, then the group of the rest. The root must still be unreaped.
+    pub fn kill(&self) {
+        self.signal(libc::SIGKILL);
+        if let Some(group) = self.group {
+            // It fails on a group that holds only ended processes, which need no signal.
+            // SAFETY: `killpg` takes both arguments by value.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
     }
 }
 
@@ -607,8 +620,7 @@ pub fn stop(root: u32, output: impl Fn() -> Option<Vec<u8>>) -> Stopped {
     report.extend(unheld.iter().map(|pid| {
         format!("no thread dump of pid {pid}: nothing holds it, so no signal goes to it")
     }));
-    tree.signal(libc::SIGKILL);
-    platform::end_unheld_descendants(root);
+    tree.kill();
     let jvms = held.len() + unheld.len();
     Stopped {
         jvms,

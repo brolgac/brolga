@@ -1168,6 +1168,43 @@ fn a_listed_descendant_that_is_no_longer_one_gets_no_signal() {
     assert!(!signalled, "the stranger was signalled");
 }
 
+/// A JVM under a shell must not outlive the run because the shell ended first.
+#[test]
+fn a_descendant_is_ended_though_the_root_ended_before_the_signals() {
+    use std::{
+        io::{BufRead, BufReader},
+        time::{Duration, Instant},
+    };
+
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", "sleep 60 & echo $!; wait"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut root = dies_with_test(&mut shell).spawn().expect("start sh");
+    let child: u32 = BufReader::new(root.stdout.take().expect("piped"))
+        .lines()
+        .next()
+        .expect("a line")
+        .expect("read from sh")
+        .parse()
+        .expect("the child's pid");
+    let tree = oracle::Tree::hold(root.id(), &crate::platform::processes());
+    root.kill().expect("kill sh");
+    oracle::wait_until_exited(root.id());
+    tree.kill();
+    root.wait().expect("reap sh");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while crate::platform::process_state(child).is_some_and(|state| state != 'Z') {
+        assert!(
+            Instant::now() < deadline,
+            "process {child} outlived its run"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// With no maximum heap and an address space limit, the system allocator refuses instead. A
 /// refused allocation collects before it fails, so the program recovers from its first error as
 /// on the JVM. With nothing left, the implicit exceptions are still thrown and caught, because
