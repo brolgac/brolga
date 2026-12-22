@@ -164,6 +164,11 @@ fn collections_sorted_wrappers_match_openjdk() {
 }
 
 #[test]
+fn unmodifiable_map_views_match_openjdk() {
+    assert_fixture_parity_all_modes("UnmodifiableMapViews", &[]);
+}
+
+#[test]
 fn uuids_match_openjdk() {
     assert_fixture_parity_all_modes("Uuids", &[]);
 }

@@ -314,6 +314,8 @@ public class CollectionsEmptySorted {
         t("descKeySetRemoveFirst", () -> x.descendingKeySet().removeFirst());
         t("subSortedPutLast", () -> x.subMap(1, 2).putLast(1, "a"));
         t("subSortedPollFirstEntry", () -> x.subMap(1, 2).pollFirstEntry());
+        t("subSortedSequencedKeysRemoveFirst", () -> x.subMap(1, 2).sequencedKeySet().removeFirst());
+        t("subSortedSequencedEntriesRemoveLast", () -> x.subMap(1, 2).sequencedEntrySet().removeLast());
         t("unmod", () -> Collections.unmodifiableNavigableMap(x).firstKey());
         t("sync", () -> Collections.synchronizedNavigableMap(x).firstKey());
         t("mapCopyOf", () -> Map.copyOf(x));

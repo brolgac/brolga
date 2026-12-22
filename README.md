@@ -147,8 +147,9 @@ This is a simplified list. For more details, see [docs/jdk-differences.md](./doc
 | Windows | [#486](https://github.com/brolgac/brolga/issues/486) | |
 | Garbage collection, exceptions and stack traces | ✅ | |
 | Strings, collections and streams | ✅ | |
-| `java.time` | ✅ | English text only |
-| Dates and text in other languages | [#474](https://github.com/brolgac/brolga/issues/474) | |
+| `java.time` and `Calendar` | ⚠️ | English text only. Calendars other than ISO and Gregorian are partial or missing |
+| Currencies | ⚠️ | US dollars only ([#503](https://github.com/brolgac/brolga/issues/503)) |
+| Dates and numbers in other languages | [#474](https://github.com/brolgac/brolga/issues/474) | |
 | Files and standard streams | ✅ | |
 | Threads, locks, executors and concurrent collections | ✅ | Threads take turns on one core |
 | Threads running in parallel | [0.6](https://github.com/brolgac/brolga/milestone/16) | |
