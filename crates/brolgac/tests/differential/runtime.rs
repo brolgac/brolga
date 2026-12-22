@@ -2419,7 +2419,10 @@ fn only_a_program_that_asks_for_a_minimal_stage_links_one() {
         let (unopt, opt) = assert_class_dir_parity_in(
             workdir.path(),
             name,
-            &[Invocation::default()],
+            &[Invocation {
+                env: &[("CHAIN_LENGTH", chain_length())],
+                ..Default::default()
+            }],
             Default::default(),
             None,
             IrText::Keep,
