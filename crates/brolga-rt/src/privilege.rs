@@ -311,11 +311,9 @@ mod tests {
             concat!("env::", "vars"),
             concat!("get", "env("),
         ];
-        let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        for entry in std::fs::read_dir(sources).expect("read the sources") {
-            let path = entry.expect("a source").path();
+        for path in crate::runtime_sources() {
             let name = path.file_name().expect("a file name").to_string_lossy();
-            if !path.is_file() || READS_THE_ENVIRONMENT.contains(&name.as_ref()) {
+            if READS_THE_ENVIRONMENT.contains(&name.as_ref()) {
                 continue;
             }
             let text = std::fs::read_to_string(&path).expect("read a source");

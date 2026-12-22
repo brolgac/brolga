@@ -7869,9 +7869,8 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore = "reads runtime source files from disk")]
     fn runtime_entry_guards_match_specs() {
-        use std::{collections::HashMap, fs, path::Path};
+        use std::{collections::HashMap, fs};
 
-        let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let specs = runtime_fn_specs();
         let spec_by_name: HashMap<&str, MayThrow> =
             specs.iter().map(|s| (s.name, s.may_throw)).collect();
@@ -7881,11 +7880,8 @@ mod tests {
         let mut fn_first_guard: HashMap<String, Option<String>> = HashMap::new();
         let mut all_guards: Vec<(String, Option<String>, String)> = Vec::new();
 
-        for entry in fs::read_dir(&src_dir).expect("read crates/brolga-rt/src") {
-            let path = entry.expect("dir entry").path();
-            if path.extension().and_then(|e| e.to_str()) != Some("rs")
-                || path.file_name().and_then(|n| n.to_str()) == Some("throw_guard.rs")
-            {
+        for path in crate::runtime_sources() {
+            if path.file_name().and_then(|n| n.to_str()) == Some("throw_guard.rs") {
                 continue;
             }
             let file_name = path
@@ -8409,3 +8405,22 @@ mod tests {
 }
 
 mod platform;
+
+/// Every source file of the runtime, at any depth, for the tests that read them.
+#[cfg(test)]
+fn runtime_sources() -> Vec<std::path::PathBuf> {
+    let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut sources = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("read the sources") {
+            let path = entry.expect("a source").path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                sources.push(path);
+            }
+        }
+    }
+    sources
+}
+mod waits;
