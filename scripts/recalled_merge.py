@@ -41,6 +41,13 @@ def changed(base, tip, *names):
     return git('diff', '--quiet', base, tip, '--', *names, check=False).returncode != 0
 
 
+def branch_owned_change(fork, main, tip, *names):
+    def blob(revision, name):
+        result = git('rev-parse', '--verify', f'{revision}:{name}', check=False)
+        return result.stdout if result.returncode == 0 else None
+    return any(blob(tip, name) not in (blob(fork, name), blob(main, name)) for name in names)
+
+
 def linked_entries(revision):
     entries = set()
     for item in git('ls-tree', '-rz', revision).stdout.split(b'\0'):
@@ -65,7 +72,8 @@ def check(branch, base, after_merge=False):
         raise ValueError('main scanner or verdicts have local edits')
     tip = git('rev-parse', '--verify', f'{branch}^{{commit}}').stdout.decode().strip()
     baseline = git('rev-parse', '--verify', f'{base}^{{commit}}').stdout.decode().strip()
-    commits = branch_commits(baseline, tip)
+    fork = baseline if after_merge else git('merge-base', baseline, tip).stdout.decode().strip()
+    commits = branch_commits(fork, tip)
     if after_merge:
         steps = git('rev-list', '--first-parent', f'{baseline}..{tip}').stdout.decode().splitlines()
         for step in steps:
@@ -74,25 +82,26 @@ def check(branch, base, after_merge=False):
                          message, re.I):
                 print('recalled merge: first-parent step skipped CI', file=sys.stderr)
                 return 1
-    old_links = linked_entries(baseline)
+    old_links = linked_entries(fork) | (set() if after_merge else linked_entries(baseline))
     for commit in [*commits, tip]:
         if linked_entries(commit) - old_links:
             print('recalled merge: branch introduces a link or gitlink', file=sys.stderr)
             return 1
-        source = git('show', f'{commit}:crates/brolgac/src/stdlib.rs').stdout.decode()
-        recalled_code.check_source_roots(source)
-    library = java_changed(baseline, tip)
+        if branch_owned_change(fork, baseline, commit, 'crates/brolgac/src/stdlib.rs'):
+            source = git('show', f'{commit}:crates/brolgac/src/stdlib.rs').stdout.decode()
+            recalled_code.check_source_roots(source)
+    library = java_changed(fork, tip)
     for commit in commits:
         parents = git('rev-list', '--parents', '-n', '1', commit).stdout.decode().split()
         if len(parents) > 1:
             library |= java_changed(parents[1], commit)
-    scanner_changed = changed(baseline, tip, *SCANNER)
-    workflow_changed = changed(baseline, tip, '.github/workflows/compare-openjdk.yml',
+    scanner_changed = branch_owned_change(fork, baseline, tip, *SCANNER)
+    workflow_changed = branch_owned_change(fork, baseline, tip, '.github/workflows/compare-openjdk.yml',
                                '.github/workflows/compare-openjdk-main.yml',
                                'scripts/github_checks.py')
-    verdicts_changed = changed(baseline, tip, VERDICTS)
-    weights_changed = changed(baseline, tip, WEIGHTS)
-    print(f'base={baseline} tip={tip} library_changed={str(library).lower()} '
+    verdicts_changed = branch_owned_change(fork, baseline, tip, VERDICTS)
+    weights_changed = branch_owned_change(fork, baseline, tip, WEIGHTS)
+    print(f'base={baseline} fork={fork} tip={tip} library_changed={str(library).lower()} '
           f'scanner_changed={str(scanner_changed).lower()} '
           f'workflow_changed={str(workflow_changed).lower()} '
           f'verdicts_changed={str(verdicts_changed).lower()} '
@@ -103,7 +112,8 @@ def check(branch, base, after_merge=False):
     if not library:
         return 0
     result = subprocess.run([sys.executable, str(ROOT / 'scripts/recalled_code.py'),
-                             'scan', '--base', baseline, '--ours-rev', tip, '--history'], cwd=ROOT, check=False)
+                             'scan', '--base', fork, '--ours-rev', tip, '--history',
+                             *([] if after_merge else ['--main-rev', baseline])], cwd=ROOT, check=False)
     return result.returncode
 
 
@@ -183,6 +193,29 @@ def selftest():
         setup('checkout', '-q', 'main')
         with mock.patch.dict(globals(), ROOT=root):
             assert check('transient', 'main') == 1
+        setup('checkout', '-qb', 'behind', base)
+        (root / 'jstdlib/Branch.java').write_text('class Branch { int changed(){ return 3; } }')
+        setup('add', '-A')
+        setup('commit', '-qm', 'branch Java')
+        setup('checkout', '-q', 'main')
+        (root / 'jstdlib/Main.java').write_text('class Main { int inherited(){ return 5; } }')
+        (root / VERDICTS).write_text('[[verdict]]\n')
+        setup('add', '-A')
+        setup('commit', '-qm', 'main Java and verdict')
+        main_tip = setup('rev-parse', 'HEAD')
+        with mock.patch.dict(globals(), ROOT=root), \
+                mock.patch.object(subprocess, 'run', side_effect=run):
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert check('behind', 'main') == 0
+            assert seen[-1][-2:] == ['--main-rev', main_tip]
+        setup('checkout', '-q', 'behind')
+        setup('merge', '-q', '--no-edit', 'main')
+        merged = setup('rev-parse', 'HEAD')
+        setup('checkout', '-q', 'main')
+        with mock.patch.dict(recalled_code.__dict__, ROOT=root):
+            inherited = recalled_code.changed_java(base, merged, main_tip)
+        assert inherited['jstdlib/Main.java'][1] == set()
+        assert inherited['jstdlib/Branch.java'][1]
         setup('checkout', '-qb', 'skipped', base)
         (root / 'docs.txt').write_text('changed')
         setup('add', '-A')
