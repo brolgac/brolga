@@ -19,8 +19,8 @@ use super::common::{
     collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_options,
     compile_program_to_executable_with_opts, copy_dir, dies_with_test, fixture, fixtures_dir,
     java_classpath, javac_command, javac_sources_dir, javac_with_stdlib, join_rethrowing,
-    run_fixture_natively, run_tool, runtime_staticlib, spawn_in_test, stdlib_classes, test_build,
-    under_asan, under_gc_stress, workspace_root,
+    macos_waits_staticlib, run_fixture_natively, run_tool, runtime_staticlib, spawn_in_test,
+    stdlib_classes, test_build, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -1422,9 +1422,19 @@ fn java_launcher() -> &'static Path {
     })
 }
 
+/// Which system's waits and writes a compiled fixture runs on.
+#[derive(Clone, Copy, PartialEq)]
+enum Waits {
+    Host,
+    /// macOS's, run on Linux by a runtime built for the tests. The JIT has a runtime of its own,
+    /// so it has no such build.
+    Macos,
+}
+
 /// A fixture compiled once and run many times, `MODE` picking what each run does.
 struct ModalFixture {
     class: &'static str,
+    waits: Waits,
     classes: TempDir,
     /// The program compiled ahead of time, with and without the Java optimizer.
     exes: [(&'static str, PathBuf); 2],
@@ -1434,6 +1444,14 @@ struct ModalFixture {
 
 impl ModalFixture {
     fn new(class: &'static str) -> Self {
+        Self::on(class, Waits::Host)
+    }
+
+    fn on(class: &'static str, waits: Waits) -> Self {
+        let runtime = match waits {
+            Waits::Host => runtime_staticlib(),
+            Waits::Macos => macos_waits_staticlib(),
+        };
         let classes = TempDir::new().expect("failed to create temp dir");
         compile_java_stages(
             &[vec![fixtures_dir().join(format!("{class}.java"))]],
@@ -1455,7 +1473,7 @@ impl ModalFixture {
             compile_program_to_executable_with_options(
                 &binaries,
                 class,
-                runtime_staticlib(),
+                runtime,
                 &exe,
                 opt,
                 Default::default(),
@@ -1474,20 +1492,21 @@ impl ModalFixture {
         jit_inputs.extend(app_classes);
         Self {
             class,
+            waits,
             classes,
             exes,
             jit_inputs,
         }
     }
 
-    /// The AOT builds, and the JIT when `jit` asks for it.
+    /// The AOT builds, and the JIT when `jit` asks for it and it runs on the same waits.
     fn compiled(&self, jit: bool) -> Vec<Compiled<'_>> {
         let mut all: Vec<_> = self
             .exes
             .iter()
             .map(|(label, exe)| Compiled::Binary(label, exe))
             .collect();
-        all.extend(jit.then_some(Compiled::Jit));
+        all.extend((jit && self.waits == Waits::Host).then_some(Compiled::Jit));
         all
     }
 
@@ -2959,6 +2978,10 @@ fn default_gaussian_and_exponential_samplers_pass_the_same_distribution_checks_a
 
 #[test]
 fn signals_stop_a_program_with_hooks_as_on_openjdk() {
+    signals_stop_hooked_programs(&ModalFixture::new("Signals"));
+}
+
+fn signals_stop_hooked_programs(fixture: &ModalFixture) {
     use libc::{SIGHUP, SIGINT, SIGTERM};
     let mut cases: Vec<SignalCase> = [
         "recursion",
@@ -3072,7 +3095,7 @@ fn signals_stop_a_program_with_hooks_as_on_openjdk() {
         !case.sets_signals_with_env()
             || on_linux("needs a macOS port: GNU `env` ignores or blocks a signal for the program")
     });
-    assert_signal_parity(&ModalFixture::new("Signals"), &cases);
+    assert_signal_parity(fixture, &cases);
 }
 
 #[test]
@@ -3188,7 +3211,10 @@ fn socket_pair(kind: libc::c_int) -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd
 /// blocked on it, full, as in the `writing` case on a pipe.
 #[test]
 fn a_signal_stops_a_program_writing_to_a_full_socket_as_on_openjdk() {
-    let fixture = ModalFixture::new("Signals");
+    signals_stop_a_writer_to_a_full_socket(&ModalFixture::new("Signals"));
+}
+
+fn signals_stop_a_writer_to_a_full_socket(fixture: &ModalFixture) {
     let steps = [
         Step::Await("ready"),
         Step::Settle,
@@ -3258,7 +3284,10 @@ impl Drop for Container {
 /// output can be a file from the start, already written to, or open for appending.
 #[test]
 fn a_program_with_a_hook_writes_to_an_inherited_file() {
-    let fixture = ModalFixture::new("Signals");
+    hooked_programs_write_to_an_inherited_file(&ModalFixture::new("Signals"));
+}
+
+fn hooked_programs_write_to_an_inherited_file(fixture: &ModalFixture) {
     let redirected = |how: Option<Compiled<'_>>| {
         let program = fixture.command(how, "output", &[]);
         let scratch = tempfile::tempdir().expect("scratch folder");
@@ -4480,6 +4509,10 @@ struct OpenWindow {
 
 impl OpenWindow {
     fn new() -> Self {
+        Self::on(Waits::Host)
+    }
+
+    fn on(waits: Waits) -> Self {
         let work = TempDir::new().expect("scratch dir");
         fs::write(
             work.path().join("open_window.c"),
@@ -4508,11 +4541,35 @@ impl OpenWindow {
         let made = unsafe { libc::mkfifo(path.as_ptr(), 0o600) };
         assert_eq!(made, 0, "mkfifo: {}", std::io::Error::last_os_error());
         Self {
-            fixture: ModalFixture::new("OpenWindow"),
+            fixture: ModalFixture::on("OpenWindow", waits),
             work,
             shim,
             fifo,
         }
+    }
+
+    /// [`Self::run`] of a compiled program, with `signal_setup` changing the signals it starts
+    /// with.
+    fn run_from(
+        &self,
+        how: Compiled<'_>,
+        path: &Path,
+        signal_setup: &[&str],
+        env: &[(&str, &str)],
+        steps: &[Step],
+    ) -> std::process::Output {
+        let what = format!("{} {env:?}", self.fixture.what(how, ""));
+        let mut cmd = self.fixture.command(Some(how), "", signal_setup);
+        cmd.env("LD_PRELOAD", &self.shim)
+            .env("OPEN_WINDOW_PATH", path)
+            .envs(env.iter().copied());
+        allow_preload(&mut cmd);
+        let (stdout, mut output) =
+            test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
+                follow_steps(output, input, signal, stop, steps)
+            });
+        output.stdout = stdout;
+        output
     }
 
     /// Runs the program `how`, or on the JVM, with the shim and `env`.
@@ -4569,6 +4626,7 @@ enum Seen {
     StatInterrupted,
     AfterStat,
     Marker,
+    Rang,
 }
 
 /// A run's events, each with the signal it concerns or 0, and the run with the shim's lines
@@ -4605,6 +4663,7 @@ impl Log {
                 "stat-interrupted" => Seen::StatInterrupted,
                 "after-stat" => Seen::AfterStat,
                 "marker" => Seen::Marker,
+                "rang" => Seen::Rang,
                 // `unexpected`, a call the system itself refused, ends here too.
                 _ => panic!("the shim failed: {text}"),
             };
@@ -5064,6 +5123,10 @@ impl WriteRun {
 
 impl WriteWindow {
     fn new() -> Self {
+        Self::on(Waits::Host)
+    }
+
+    fn on(waits: Waits) -> Self {
         let work = TempDir::new().expect("scratch dir");
         fs::write(
             work.path().join("write_window.c"),
@@ -5086,7 +5149,7 @@ impl WriteWindow {
         );
         let shim = work.path().join("write_window.so");
         Self {
-            fixture: ModalFixture::new("WriteWindow"),
+            fixture: ModalFixture::on("WriteWindow", waits),
             _work: work,
             shim,
         }
@@ -5094,8 +5157,20 @@ impl WriteWindow {
 
     /// Runs the program compiled `how` with the shim and `env`.
     fn run(&self, how: Compiled<'_>, mode: &str, env: &[(&str, &str)], steps: &[Step]) -> WriteRun {
+        self.run_from(how, mode, &[], env, steps)
+    }
+
+    /// [`Self::run`] with `signal_setup` changing the signals the program starts with.
+    fn run_from(
+        &self,
+        how: Compiled<'_>,
+        mode: &str,
+        signal_setup: &[&str],
+        env: &[(&str, &str)],
+        steps: &[Step],
+    ) -> WriteRun {
         let what = format!("{} {env:?}", self.fixture.what(how, mode));
-        let mut cmd = self.fixture.command(Some(how), mode, &[]);
+        let mut cmd = self.fixture.command(Some(how), mode, signal_setup);
         cmd.env("LD_PRELOAD", &self.shim)
             .env("WRITE_WINDOW_LOG", "1")
             .env("WRITE_WINDOW_SIGNAL", libc::SIGTERM.to_string())

@@ -69,6 +69,7 @@ idea *ARGS:
 check:
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets --features brolgac/test-jit-cache -- -D warnings
+    cargo clippy -p brolga-rt --all-targets --features test-macos-waits -- -D warnings
     python3 scripts/classlib_import.py lint
     python3 scripts/classlib_import.py selftest
     python3 scripts/corpus_run.py selftest
@@ -107,6 +108,7 @@ fmt:
 
 clippy:
     cargo clippy --workspace --all-targets --features brolgac/test-jit-cache -- -D warnings
+    cargo clippy -p brolga-rt --all-targets --features test-macos-waits -- -D warnings
 
 test:
     {{no_core}} cargo test --workspace

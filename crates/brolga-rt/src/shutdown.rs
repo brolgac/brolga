@@ -692,7 +692,7 @@ pub(crate) enum Wait<'a> {
     },
     /// Return at this time, or never.
     Until(Option<Instant>),
-    #[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+    /// Ask about the hooks, or give them a turn ([`Hooks`]).
     Hooks(Hooks<'a>),
 }
 
@@ -1157,7 +1157,7 @@ pub fn open_tick_state() -> (usize, bool) {
 
 /// The entry of `each` that is `signal`'s, where `each` has one for each of the [`SIGNALS`], in
 /// their order.
-#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for the timers"))]
+#[cfg_attr(macos_waits, expect(dead_code, reason = "for the timers"))]
 pub(crate) fn for_signal<T>(each: &'static [T; 3], signal: c_int) -> &'static T {
     &each[SIGNALS
         .iter()
@@ -1222,11 +1222,11 @@ pub(crate) fn call_interruptibly(
 // ([`waits::write_hooked`]) need on every system.
 
 /// What a write returned: the count, or `errno` as the call left it.
-#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+/// It is kept apart from `errno`, which later calls overwrite.
 pub(crate) type Wrote = Result<usize, c_int>;
 
 /// What a write asks of the task paths about the hooks ([`Wait::Hooks`]).
-#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+#[cfg_attr(macos_waits, expect(dead_code, reason = "for Linux's writes"))]
 pub(crate) enum Hooks<'a> {
     /// Set to the signal of a signal shutdown under way while a ready hook waits for the running
     /// task.
@@ -1237,7 +1237,7 @@ pub(crate) enum Hooks<'a> {
 
 /// The signal of a signal shutdown under way while a ready hook waits for the running task, or
 /// 0. It fires the scheduler's expired timers first.
-#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+#[cfg_attr(macos_waits, expect(dead_code, reason = "for Linux's writes"))]
 pub(crate) fn hook_awaits_turn() -> c_int {
     if !begun() {
         return 0;
@@ -1248,7 +1248,7 @@ pub(crate) fn hook_awaits_turn() -> c_int {
 }
 
 /// `wrote` as `write(2)` returns it, with `errno` set for a failure.
-#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+/// The hooked writes of both systems return through it.
 pub(crate) fn returned(wrote: Wrote) -> isize {
     match wrote {
         Ok(n) => isize::try_from(n).expect("a write's count fits"),
@@ -1262,7 +1262,7 @@ pub(crate) fn returned(wrote: Wrote) -> isize {
 
 /// [`gc::throw_out_of_memory`] for [`waits::write_hooked`]. A call of that function from there
 /// changes how it is inlined into the allocation entries that every program links.
-#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+/// It leaves `errno` to the caller.
 #[cold]
 #[inline(never)]
 pub(crate) fn refuse_hooked_copy() {
@@ -1275,14 +1275,14 @@ pub(crate) fn refuse_hooked_copy() {
 }
 
 /// `rest` without the `moved` bytes that a write's count says are gone.
-#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+/// A write goes on from that count and from nothing else.
 pub(crate) fn after(rest: &[u8], moved: usize) -> &[u8] {
     &rest[moved..]
 }
 
 /// Waits for room in `fd`. Just after the hooks' turn it looks first and goes on if there is
 /// room, so that a turn at each slice's end cannot keep the write from ever being made.
-#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+/// macOS looks for room itself and passes false.
 pub(crate) fn wait_for_room_hooked(fd: i32, turned: bool) {
     if turned {
         let mut poll = Source {
@@ -1583,6 +1583,7 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore = "Miri has no pwritev2")]
+    #[cfg_attr(macos_waits, ignore = "only Linux marks a file at its first write")]
     fn a_closed_descriptor_is_forgotten_before_its_number_is_used_again() {
         use std::{
             io::Read,
@@ -1624,6 +1625,7 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore = "Miri has no pwritev2")]
+    #[cfg_attr(macos_waits, ignore = "only Linux marks a file at its first write")]
     fn a_duplicate_of_a_remembered_file_is_judged_for_itself() {
         use std::os::fd::AsRawFd;
 

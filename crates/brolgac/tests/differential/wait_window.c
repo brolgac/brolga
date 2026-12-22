@@ -1,8 +1,8 @@
 /* Raises a signal at a chosen point of a wait, or of a write to a terminal, and records how the
    call then ended.
 
-   A wait is a ppoll that has a mask, or a time limit other than zero. WAIT_WINDOW_RAISE picks
-   where the first one gets WAIT_WINDOW_SIGNAL:
+   A wait is a ppoll, or the pselect of the macOS waits, that has a mask or a time limit other
+   than zero. WAIT_WINDOW_RAISE picks where the first one gets WAIT_WINDOW_SIGNAL:
      block   just before the call that blocks the signals for it. WAIT_WINDOW_SITE names that
              call, as a run with "before" printed it
      before  just before the wait, which comes after the runtime's last look for a signal
@@ -16,12 +16,14 @@
    WAIT_WINDOW_LATE is a time in milliseconds to spend in each call that blocks the signals up
    to the first wait, to let a sleep's time run out before that wait.
 
+   WAIT_WINDOW_REFUSE=pipe or thread makes every new pipe or thread fail.
+
    WAIT_WINDOW_STOP stops a terminal's output before the first write to it of bytes that start
    with MARK, and then raises the signal, so that the write waits with nothing written. After
    10 s the output is started again, which is recorded as stalled.
 
-   The first descriptor found closed is recorded. One found closed a hundred times ends the
-   process.
+   The first descriptor found closed is recorded, as ppoll reports it or as fcntl(F_GETFD) does
+   before a pselect. One found closed a hundred times ends the process.
 
    With WAIT_WINDOW_LOG set, the process prints the events on standard error as it exits, one a
    line after "shim: ". With "before" it also prints, after "shim-site: ", where the signals
@@ -39,6 +41,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/select.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -60,6 +63,9 @@ __attribute__((format(printf, 1, 2))) static void record(const char *format, ...
 }
 
 static int (*real_ppoll)(struct pollfd *, nfds_t, const struct timespec *, const sigset_t *);
+static int (*real_pselect)(int, fd_set *, fd_set *, fd_set *, const struct timespec *,
+                           const sigset_t *);
+static int (*real_fcntl)(int, int, ...);
 static int (*real_sigmask)(int, const sigset_t *, sigset_t *);
 static ssize_t (*real_write)(int, const void *, size_t);
 
@@ -103,6 +109,9 @@ __attribute__((constructor)) static void prepare(void) {
     }
     real_ppoll = (int (*)(struct pollfd *, nfds_t, const struct timespec *,
                           const sigset_t *))dlsym(RTLD_NEXT, "ppoll");
+    real_pselect = (int (*)(int, fd_set *, fd_set *, fd_set *, const struct timespec *,
+                            const sigset_t *))dlsym(RTLD_NEXT, "pselect");
+    real_fcntl = (int (*)(int, int, ...))dlsym(RTLD_NEXT, "fcntl");
     real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, "write");
     const char *signo = getenv("WAIT_WINDOW_SIGNAL");
     const char *site = getenv("WAIT_WINDOW_SITE");
@@ -187,15 +196,47 @@ static const char *named(short events) {
     return names;
 }
 
-static void record_wait(const struct pollfd *fds, nfds_t count, const struct timespec *limit) {
-    if (count == 0) {
+/* One wait, by either call. */
+struct waiting {
+    /* How many descriptors it waits for: 0 or 1. */
+    nfds_t count;
+    int fd;
+    short events;
+    /* What the call found, once it has returned more than 0. */
+    short found;
+    const sigset_t *mask;
+    struct pollfd *polled;
+    int bound;
+    fd_set *reads, *writes, *errors;
+    /* Makes the call itself, with `limit`. */
+    int (*make)(struct waiting *, const struct timespec *limit);
+};
+
+static int make_ppoll(struct waiting *wait, const struct timespec *limit) {
+    int result = real_ppoll(wait->polled, wait->count, limit, wait->mask);
+    if (result > 0 && wait->count) {
+        wait->found = wait->polled[0].revents;
+    }
+    return result;
+}
+
+static int make_pselect(struct waiting *wait, const struct timespec *limit) {
+    int result = real_pselect(wait->bound, wait->reads, wait->writes, wait->errors, limit,
+                              wait->mask);
+    if (result > 0) {
+        wait->found = (wait->reads && FD_ISSET(wait->fd, wait->reads) ? POLLIN : 0) |
+                      (wait->writes && FD_ISSET(wait->fd, wait->writes) ? POLLOUT : 0);
+    }
+    return result;
+}
+
+static void record_wait(const struct waiting *wait, const struct timespec *limit) {
+    if (wait->count == 0) {
         record("wait none %s", !limit ? "unlimited"
                                : limit->tv_sec || limit->tv_nsec ? "timed"
                                                                  : "zero");
-    } else if (count == 1) {
-        record("wait fd %d %s", fds[0].fd, named(fds[0].events));
     } else {
-        _exit(97);
+        record("wait fd %d %s", wait->fd, named(wait->events));
     }
 }
 
@@ -209,15 +250,14 @@ static void put_input_on(int fd) {
 }
 
 /* The wait that gets the raise, or the one that follows a raise before the block. */
-static int chosen_wait(struct pollfd *fds, nfds_t count, const struct timespec *limit,
-                       const sigset_t *mask) {
+static int chosen_wait(struct waiting *wait, const struct timespec *limit) {
     wait_site = last_site;
-    record_wait(fds, count, limit);
+    record_wait(wait, limit);
     if (wanted.input) {
-        if (count != 1) {
+        if (wait->count != 1) {
             _exit(97);
         }
-        put_input_on(fds[0].fd);
+        put_input_on(wait->fd);
     }
     int after = raise_is("after");
     struct timespec rescue = {10, 0};
@@ -225,14 +265,14 @@ static int chosen_wait(struct pollfd *fds, nfds_t count, const struct timespec *
     if (raise_is("before")) {
         raise_the_signal();
     }
-    int result = real_ppoll(fds, count, capped ? &rescue : limit, mask);
+    int result = wait->make(wait, capped ? &rescue : limit);
     int error = errno;
     if (result < 0) {
         record(error == EINTR ? "interrupted" : "failed");
     } else if (result == 0) {
         record(capped ? "stalled" : "expired");
     } else {
-        record("ready %s", count ? named(fds[0].revents) : "");
+        record("ready %s", wait->count ? named(wait->found) : "");
     }
     if (after && result >= 0) {
         raise_the_signal();
@@ -241,26 +281,86 @@ static int chosen_wait(struct pollfd *fds, nfds_t count, const struct timespec *
     return result;
 }
 
-int ppoll(struct pollfd *fds, nfds_t count, const struct timespec *limit, const sigset_t *mask) {
-    prepare();
-    static int closed;
-    int waits = mask || !limit || limit->tv_sec || limit->tv_nsec;
+static int intercept(struct waiting *wait, const struct timespec *limit) {
+    int waits = wait->mask || !limit || limit->tv_sec || limit->tv_nsec;
     int chosen = waits && (raised_at_block || raise_is("before") || raise_is("after")) &&
                  !__atomic_exchange_n(&waited, 1, __ATOMIC_SEQ_CST);
     if (chosen) {
         raised_at_block = 0;
     }
-    int result = chosen ? chosen_wait(fds, count, limit, mask)
-                        : real_ppoll(fds, count, limit, mask);
-    if (result > 0 && count == 1 && (fds[0].revents & POLLNVAL)) {
-        int times = __atomic_add_fetch(&closed, 1, __ATOMIC_SEQ_CST);
-        if (times == 1) {
-            record("invalid fd %d", fds[0].fd);
-        } else if (times == 100) {
-            static const char line[] = "shim: spinning on a closed descriptor\n";
-            print(line, (int)sizeof line - 1);
-            _exit(96);
+    return chosen ? chosen_wait(wait, limit) : wait->make(wait, limit);
+}
+
+/* Records the first descriptor found closed, and gives up on one that is asked again and again. */
+static void found_closed(int fd) {
+    static int closed;
+    int times = __atomic_add_fetch(&closed, 1, __ATOMIC_SEQ_CST);
+    if (times == 1) {
+        record("invalid fd %d", fd);
+    } else if (times == 100) {
+        static const char line[] = "shim: spinning on a closed descriptor\n";
+        print(line, (int)sizeof line - 1);
+        _exit(96);
+    }
+}
+
+int ppoll(struct pollfd *fds, nfds_t count, const struct timespec *limit, const sigset_t *mask) {
+    prepare();
+    if (count > 1) {
+        _exit(97);
+    }
+    struct waiting wait = {
+        .count = count,
+        .fd = count ? fds[0].fd : -1,
+        .events = count ? fds[0].events : 0,
+        .mask = mask,
+        .polled = fds,
+        .make = make_ppoll,
+    };
+    int result = intercept(&wait, limit);
+    if (result > 0 && count && (wait.found & POLLNVAL)) {
+        found_closed(wait.fd);
+    }
+    return result;
+}
+
+int pselect(int bound, fd_set *reads, fd_set *writes, fd_set *errors, const struct timespec *limit,
+            const sigset_t *mask) {
+    prepare();
+    struct waiting wait = {
+        .fd = -1,
+        .mask = mask,
+        .bound = bound,
+        .reads = reads,
+        .writes = writes,
+        .errors = errors,
+        .make = make_pselect,
+    };
+    for (int fd = 0; fd < bound; fd++) {
+        short events = (reads && FD_ISSET(fd, reads) ? POLLIN : 0) |
+                       (writes && FD_ISSET(fd, writes) ? POLLOUT : 0);
+        if (events) {
+            if (++wait.count > 1) {
+                _exit(97);
+            }
+            wait.fd = fd;
+            wait.events = events;
         }
+    }
+    return intercept(&wait, limit);
+}
+
+int fcntl(int fd, int command, ...) {
+    prepare();
+    va_list rest;
+    va_start(rest, command);
+    void *argument = va_arg(rest, void *);
+    va_end(rest);
+    int result = real_fcntl(fd, command, argument);
+    if (command == F_GETFD && result < 0) {
+        int error = errno;
+        found_closed(fd);
+        errno = error;
     }
     return result;
 }
@@ -282,6 +382,36 @@ static void *rescue(void *unused) {
         _exit(97);
     }
     return unused;
+}
+
+static int refused(const char *what) {
+    const char *asked = getenv("WAIT_WINDOW_REFUSE");
+    return asked && strcmp(asked, what) == 0;
+}
+
+int pipe(int ends[2]) {
+    static int (*real)(int[2]);
+    if (refused("pipe")) {
+        errno = EMFILE;
+        return -1;
+    }
+    if (!real) {
+        real = (int (*)(int[2]))dlsym(RTLD_NEXT, "pipe");
+    }
+    return real(ends);
+}
+
+int pthread_create(pthread_t *thread, const pthread_attr_t *attributes, void *(*run)(void *),
+                   void *argument) {
+    static int (*real)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+    if (refused("thread")) {
+        return EAGAIN;
+    }
+    if (!real) {
+        real = (int (*)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *))dlsym(
+            RTLD_NEXT, "pthread_create");
+    }
+    return real(thread, attributes, run, argument);
 }
 
 ssize_t write(int fd, const void *bytes, size_t length) {

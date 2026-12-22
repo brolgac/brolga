@@ -21,6 +21,8 @@
    recorded as unexpected.
 
    The first system call that opens the path is recorded as enter, each later one as retry.
+   The macOS alarm's handler writes a byte to wake its helper, which is recorded as rang when it
+   comes of a signal this library raised, and leaves EIO in errno.
    Only the timers of SIGHUP, SIGINT and SIGTERM are followed.
 
    With OPEN_WINDOW_LOG set, the process prints the events on standard error as it exits, one a
@@ -56,13 +58,14 @@ enum kind {
     STAT,
     STAT_INTERRUPTED,
     AFTER_STAT,
-    MARKER
+    MARKER,
+    RANG
 };
 
 static const char *const names[] = {
     "",       "create-ok",  "create-refused", "arm-ok", "arm-refused", "stop-ok",
     "stop-refused", "periodic", "unexpected",  "signal", "enter",       "retry",
-    "stat",   "stat-interrupted", "after-stat", "marker"};
+    "stat",   "stat-interrupted", "after-stat", "marker", "rang"};
 
 #define EVENTS 512
 /* An event is its kind and signal in one word, so that a reader on another thread sees both or
@@ -408,9 +411,27 @@ static void start_observer(void) {
     pthread_sigmask(SIG_SETMASK, &before, NULL);
 }
 
+/* Volatile, since a compiler may take `raise` never to call back into this file. */
+static __thread volatile int raising;
+
 static void raise_in_the_window(void) {
     record(SIGNAL, wanted.signo);
+    raising = 1;
     raise(wanted.signo);
+    raising = 0;
+}
+
+ssize_t write(int fd, const void *bytes, size_t length) {
+    static ssize_t (*real)(int, const void *, size_t);
+    if (!real) {
+        real = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, "write");
+    }
+    ssize_t result = real(fd, bytes, length);
+    if (raising && length == 1 && *(const char *)bytes == 't') {
+        record(RANG, 0);
+        errno = EIO;
+    }
+    return result;
 }
 
 /* Raises the signal, holds it back until the timer it armed has sent it again, and sets errno
