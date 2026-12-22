@@ -23,11 +23,13 @@
 use std::{
     cell::UnsafeCell,
     io::Write,
+    mem::MaybeUninit,
     ptr,
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering},
     },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -1250,6 +1252,7 @@ impl Tasks {
                 Next::Run(task) => return self.ctx_of(task),
                 Next::BeginShutdown => self.begin(Begin::Natural),
                 Next::Exit(status) => {
+                    claim_end();
                     if self.sched.shutdown_completed() {
                         shutdown::complete_deletions();
                     }
@@ -1649,6 +1652,7 @@ pub(crate) fn reset() {
         .clear();
     JRT_MONITOR_TAG.store(tag_of(0), Ordering::Relaxed);
     JRT_THIN_LOCKS.store(0, Ordering::Relaxed);
+    END_CLAIMED.store(false, Ordering::SeqCst);
     assert!(
         !BORROWED.load(Ordering::Relaxed),
         "no scheduler borrow is live"
@@ -1957,14 +1961,15 @@ mod high_water {
 // Only a program that can register a hook links the items below. They stand after every item
 // that other programs link, so those programs' panic locations keep their lines.
 
-/// The task paths of a program that can register a hook: [`JRT_TASK_PATHS`], a way to begin the
-/// shutdown for a signal, a way to wait that lets the hooks run, and the transfers under way. The compiler names this table in place of that one in such a
-/// program, so no other program links it.
+/// The task paths of a program that can register a hook: [`JRT_TASK_PATHS`] with an `exit` and a
+/// `halt` that act on a pending signal, a way to begin the shutdown for a signal, a way to wait
+/// that lets the hooks run, and the transfers under way. The compiler names this table in place
+/// of that one in such a program, so no other program links it.
 #[unsafe(no_mangle)]
 pub static JRT_HOOK_TASK_PATHS: Cooperative = Cooperative {
     roots: for_each_root,
-    exit,
-    halt,
+    exit: hooked_exit,
+    halt: hooked_halt,
     hook_wait: Some(hooked_wait),
     main_returned,
     identity_hash,
@@ -2009,6 +2014,99 @@ fn begin_for_signal(signal: i32) {
         stop(Begin::Signal(signal));
     }
     with_tasks(|t| t.begin(Begin::Unpolled(signal)));
+}
+
+/// `System.exit` in a program that can register a hook. A pending signal came first, so it begins
+/// the shutdown and the status is the signal's.
+fn hooked_exit(status: i32) -> ! {
+    if let Some(signal) = shutdown::pending_signal() {
+        begin_for_signal(signal);
+    }
+    exit(status)
+}
+
+/// `Runtime.halt` in a program that can register a hook. A pending signal begins the shutdown,
+/// and its ready hooks run first, as they would have on a JVM since the signal came. Hooks that
+/// all end by then end the process with the signal's status.
+fn hooked_halt(status: i32) -> ! {
+    if let Some(signal) = shutdown::pending_signal() {
+        begin_for_signal(signal);
+        // Without a deadline a hook could keep the halt from taking effect, so it is then at
+        // once.
+        if start_halt_deadline(status) {
+            // The caller never runs again, so the hooks run as they do under an `exit`.
+            gc::abandon_running_frames();
+            proof_checks::forget_no_switch();
+            hooks_go_first(ptr::null_mut());
+        }
+    }
+    halt(status)
+}
+
+/// Set by the first of the scheduler and a halt's deadline to end the process.
+static END_CLAIMED: AtomicBool = AtomicBool::new(false);
+
+/// How much longer than [`HOOKS_GO_FIRST`] a halt's deadline waits, so that a halting task that
+/// gets the thread back ends the process itself.
+const HALT_HELD_GRACE: Nanos = 100_000_000;
+
+/// The scheduler's claim on the end of the process. A halt's deadline that claimed it first is
+/// about to end the process with its own status, so this waits for that.
+fn claim_end() {
+    if END_CLAIMED.swap(true, Ordering::SeqCst) {
+        loop {
+            // SAFETY: `pause` has no preconditions.
+            unsafe { libc::pause() };
+        }
+    }
+}
+
+/// Starts a thread that ends the process with `status` if the scheduler has not ended it in time.
+/// A hook can hold the thread that runs Java in a call that never returns, such as an open of a
+/// FIFO. Returns false when the system refuses the thread.
+fn start_halt_deadline(status: i32) -> bool {
+    let status = usize::try_from(status.cast_unsigned()).expect("a u32 fits in usize");
+    let mut all = MaybeUninit::<libc::sigset_t>::uninit();
+    let mut before = MaybeUninit::<libc::sigset_t>::uninit();
+    let mut thread: libc::pthread_t = 0;
+    // SAFETY: Every pointer is to a live local. `sigfillset` initializes `all`, and
+    // `pthread_sigmask` initializes `before`. The thread takes its argument as a number.
+    let made = unsafe {
+        assert_eq!(libc::sigfillset(all.as_mut_ptr()), 0);
+        // The thread takes its maker's mask, so no handler ever runs on it.
+        assert_eq!(
+            libc::pthread_sigmask(libc::SIG_SETMASK, all.as_ptr(), before.as_mut_ptr()),
+            0
+        );
+        let made = libc::pthread_create(
+            &mut thread,
+            ptr::null(),
+            end_halt_when_due,
+            ptr::without_provenance_mut(status),
+        );
+        assert_eq!(
+            libc::pthread_sigmask(libc::SIG_SETMASK, before.as_ptr(), ptr::null_mut()),
+            0
+        );
+        made
+    };
+    if made != 0 {
+        return false;
+    }
+    // SAFETY: `thread` was just made, and nothing joins it.
+    assert_eq!(unsafe { libc::pthread_detach(thread) }, 0);
+    true
+}
+
+/// A halt deadline's whole life. It runs no Java and touches no heap.
+extern "C" fn end_halt_when_due(status: *mut libc::c_void) -> *mut libc::c_void {
+    thread::sleep(Duration::from_nanos(HOOKS_GO_FIRST + HALT_HELD_GRACE));
+    if !END_CLAIMED.swap(true, Ordering::SeqCst) {
+        let status = u32::try_from(status.addr()).expect("the argument is a status");
+        // SAFETY: `_exit` has no preconditions.
+        unsafe { libc::_exit(status.cast_signed()) };
+    }
+    ptr::null_mut()
 }
 
 /// Starts a new slice and runs the other ready tasks before the running one goes on: the ready
@@ -2079,13 +2177,38 @@ fn count_transfer(step: TransferStep) -> bool {
     }
 }
 
-/// How long an open that can wait for good lets ready hooks run first, in nanoseconds. A hook can
-/// itself be waiting, without sleeping, for what the opening task does next, so the time has an
-/// end. A hook still running then, or asleep, stops for as long as the open waits.
-const OPEN_GIVES_WAY: Nanos = 1_000_000_000;
+/// How long ready hooks run first before an open that can wait for good, or before a halt, in
+/// nanoseconds. A hook can itself be waiting, without sleeping, for what the running task does
+/// next, so the time has an end. A hook still running then, or asleep, stops for as long as the
+/// open waits, or for good at the halt.
+const HOOKS_GO_FIRST: Nanos = 1_000_000_000;
+
+/// Lets the ready hooks and the tasks queued behind them run before the running task goes on,
+/// until no hook is ready or [`HOOKS_GO_FIRST`] has passed. `root` is kept alive meanwhile.
+fn hooks_go_first(root: *mut gc::JrtObjectHeader) {
+    let end = Monotonic.now().saturating_add(HOOKS_GO_FIRST);
+    rooted(root, || {
+        loop {
+            let now = Monotonic.now();
+            if now >= end || !with_tasks(|t| t.sched.hooks_first()) {
+                return;
+            }
+            yield_slice(now);
+        }
+    });
+}
+
+/// Whether a transfer on `fd` fails where it would have to wait.
+fn does_not_block(fd: i32) -> bool {
+    // SAFETY: `F_GETFL` only reads.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    flags >= 0 && flags & libc::O_NONBLOCK != 0
+}
 
 /// How a task waits in a program that can register a hook ([`Wait`]). A pending signal begins
 /// the shutdown, and the task stays alive.
+///
+/// A wait on a descriptor also returns at once for one that does not block.
 ///
 /// Before the shutdown a wait holds the only thread that runs Java until its descriptor is ready,
 /// its time comes or a signal arrives. During it the waiting task lets the others run at each
@@ -2099,16 +2222,7 @@ fn hooked_wait(wait: Wait) {
             }
             // The open may block every task, so the hooks and their threads run first, for a while.
             if shutdown::begun() && shutdown::open_can_wait(path) {
-                let end = Monotonic.now().saturating_add(OPEN_GIVES_WAY);
-                rooted(root, || {
-                    loop {
-                        let now = Monotonic.now();
-                        if now >= end || !with_tasks(|t| t.sched.hooks_first()) {
-                            return;
-                        }
-                        yield_slice(now);
-                    }
-                });
+                hooks_go_first(root);
             }
             return;
         }
@@ -2124,6 +2238,7 @@ fn hooked_wait(wait: Wait) {
         Wait::Until(until) => (None, until, ptr::null_mut()),
         Wait::Hooks(ask) => return about_the_hooks(ask),
     };
+    let mut ask_flags = true;
     let pending = gc::get_pending_exception();
     gc::set_pending_exception(ptr::null_mut());
     gc::with_gc_roots([root, pending], |_| {
@@ -2142,6 +2257,15 @@ fn hooked_wait(wait: Wait) {
                 None => until.is_some_and(|until| Instant::now() >= until),
             };
             if done {
+                return;
+            }
+            // A descriptor that is not ready and does not block gives nothing to wait for, because
+            // the caller's one attempt fails. The flags are asked once, so a switch during the wait
+            // counts from the next call that finds it not ready.
+            if let Some(poll) = &poll
+                && std::mem::take(&mut ask_flags)
+                && does_not_block(poll.fd)
+            {
                 return;
             }
             if under_way && with_tasks(|t| t.sched.others_ready()) {

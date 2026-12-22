@@ -425,6 +425,8 @@ fn write_copy_hooked(fd: i32, copy: Vec<u8>, mut offer: Offer) -> isize {
         let (offered, wrote) = match offer {
             Offer::Done(wrote) => (rest.len(), Some(wrote)),
             Offer::Waited(wrote) => (rest.len(), wrote),
+            // The wait ended and there is still no room. The descriptor does not block, or it
+            // reported room and refuses the write. The write that may wait answers for both.
             Offer::Full if waited => (rest.len(), attempt_write(fd, rest)),
             Offer::Full => {
                 wait_for_room_hooked(fd, turned);
@@ -733,8 +735,8 @@ mod tests {
 
     /// With no signal and no hook to run, the hooked entry's write gives the bytes, the message
     /// boundaries, the result and the error of the plain one. That holds where the system answers,
-    /// where it refuses `pwritev2`, and where it cannot say what the descriptor is either. Only
-    /// there does a full nonblocking pipe give `EAGAIN`; elsewhere both writes wait for room.
+    /// where it refuses `pwritev2`, and where it cannot say what the descriptor is either. A full
+    /// nonblocking pipe gives `EAGAIN` each way.
     #[test]
     #[cfg_attr(miri, ignore = "Miri has no pwritev2 or seccomp")]
     fn the_hooked_write_does_what_the_plain_one_does() {
@@ -749,7 +751,14 @@ mod tests {
             });
             assert_eq!(hooked, plain, "{kind}, refused {refused:?}");
         };
-        for kind in ["pipe", "stream", "datagram", "file", "closed"] {
+        for kind in [
+            "pipe",
+            "stream",
+            "datagram",
+            "full nonblocking pipe",
+            "file",
+            "closed",
+        ] {
             assert_eq!(
                 write_to_a_fresh(kind, true),
                 write_to_a_fresh(kind, false),
@@ -758,7 +767,8 @@ mod tests {
             compare(kind, &[libc::SYS_pwritev2]);
             compare(kind, UNKNOWN);
         }
-        compare("full nonblocking pipe", UNKNOWN);
+        let full = write_to_a_fresh("full nonblocking pipe", true);
+        assert_eq!(full, (Err(libc::EAGAIN), Vec::new()));
     }
 
     #[test]

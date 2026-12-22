@@ -4,7 +4,8 @@
 //! that refers to another is an edge. A walk backwards from the stack switch finds everything
 //! that reaches it. The walk ends at:
 //!
-//! - a function that stops its task for good, which never returns to its caller;
+//! - a function that stops its task for good, at once or after others run, and so never returns
+//!   to its caller;
 //! - the table of runtime specs and `Class`'s vtable, which hold entries' addresses and call
 //!   none; the compiler follows dispatch through a vtable itself;
 //! - `enum_constants_table`, which initializes an enum and so may wait for another task. The
@@ -34,8 +35,9 @@ use object::{
 
 use crate::common::workspace_root;
 
-/// The functions of `tasks.rs` that switch away from a task for good.
-const NEVER_RETURN: [&str; 2] = ["stop", "end_task"];
+/// The functions of `tasks.rs` that never return to their caller. `hooked_halt` lets the hooks
+/// run before it stops its task.
+const NEVER_RETURN: [&str; 3] = ["stop", "end_task", "hooked_halt"];
 
 /// Whether `name` is a mapping symbol, such as `$x` or `$d`, with which aarch64 objects mark
 /// where code and data start. It names no function or static.
