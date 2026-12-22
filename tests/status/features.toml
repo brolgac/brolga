@@ -997,7 +997,7 @@ status = "partial"
 size = "M"
 decision = "0052"
 note = "Every public member OpenJDK 25 has, over `System.in`, other input streams, readers, strings, files, paths and channels: tokens, lines, numbers in any radix with `BigInteger` and `BigDecimal`, `findInLine`, `findWithinHorizon`, `skip`, `findAll`, `tokens`, `match` and `useLocale`. A prompt printed with `print` shows before the program waits for input, and a read or a search waits only for the input it needs, checked on pipes. What is left is the number forms of locales whose data the library lacks: numbers use the US English forms, and under such a locale reading a number written with separators throws `UnsupportedOperationException`."
-fixtures = ["ScannerNumbers", "ScannerTokens", "ScannerEndOfInput", "ScannerMatch", "ScannerFind", "ScannerRadix", "ScannerStreams", "ScannerSources", "ScannerWaits", "ScannerStdin", "ScannerPrompt", "GuessingGame", "LocaleKeyServices"]
+fixtures = ["ScannerNumbers", "ScannerTokens", "ScannerEndOfInput", "ScannerFailedRead", "ScannerMatch", "ScannerFind", "ScannerRadix", "ScannerStreams", "ScannerSources", "ScannerWaits", "ScannerStdin", "ScannerPrompt", "GuessingGame", "LocaleKeyServices"]
 run_probes = ["ScannerLocales", "ScannerMatchResult"]
 
 [[runtime]]

@@ -609,14 +609,16 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     /**
-     * The next token, not consumed. At end of input, consumes the delimiters left and throws
-     * NoSuchElementException.
+     * The next token, not consumed. The delimiters in front of it are consumed, so a caller that
+     * rejects the token leaves the scanner at it. At end of input, consumes the delimiters left
+     * and throws NoSuchElementException.
      */
     private String peekToken() {
         if (!findToken()) {
             start = end;
             throw new NoSuchElementException();
         }
+        start = tokenStart;
         return token();
     }
 

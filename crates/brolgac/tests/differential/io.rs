@@ -209,6 +209,11 @@ fn scanner_big_numbers_link_no_regex_engine() {
 }
 
 #[test]
+fn scanner_stands_at_a_rejected_token_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ScannerFailedRead", SCANNER_ENV);
+}
+
+#[test]
 fn scanner_reads_system_in() {
     let inputs: [&[u8]; 6] = [
         b"hello world\n 1 2 x 3.5 0 tail of line\n\n  -7 9999999999 1,000\n",
