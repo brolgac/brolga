@@ -707,6 +707,25 @@ def main():
 
 
 def selftest():
+    import third_party
+    assert corpus_lib.CORPUS_CHECK_ONLY_LICENCES.isdisjoint(corpus_lib.SHIPPED_LICENCES)
+    for licence in corpus_lib.CORPUS_CHECK_ONLY_LICENCES:
+        try:
+            third_party.parse(licence)
+        except third_party.Unclassified:
+            pass
+        else:
+            raise AssertionError(f"corpus-only licence {licence} passed shipped-code classification")
+        jar = {"name": "checked-jar", "licence": licence}
+        corpus_lib.check_jar_licences({"source": [{"tier": "apps", "unit": [{"jars": ["checked-jar"]}]}],
+                                       "jar": [jar]})
+        try:
+            corpus_lib.check_jar_licences({"source": [{"tier": "programs", "unit": [
+                {"jars": ["checked-jar"]}]}], "jar": [jar]})
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError(f"corpus-only licence {licence} passed outside apps")
     good = {"name": "a", "unit": [{"name": "app", "left_out": [
         {"classes": ["org/example/Opt", "org/example/pkg/"], "reason": "optional dependency"},
     ]}]}

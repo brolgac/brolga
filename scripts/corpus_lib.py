@@ -9,10 +9,15 @@ import subprocess
 import tempfile
 import tomllib
 
+from third_party import LICENCES as SHIPPED_LICENCES
+
 REPO = pathlib.Path(__file__).resolve().parent.parent
 MANIFEST = REPO / "tests" / "corpus" / "manifest.toml"
 SCHEMA_VERSION = 2
 MAVEN_CENTRAL = "https://repo1.maven.org/maven2"
+# These licences permit fetched jars used only by corpus checks. They do not permit code linked
+# into the compiler or distributed programs; third_party.LICENCES governs those.
+CORPUS_CHECK_ONLY_LICENCES = {"BSD-3-Clause", "EPL-2.0", "MPL-2.0", "Go License"}
 # The first two are for the JVM javac runs on: C1 alone halves javac's CPU and writes the same
 # class files, and a JVM that does not know the flag ignores it instead of refusing to start.
 JAVAC_FLAGS = ["-J-XX:+IgnoreUnrecognizedVMOptions", "-J-XX:TieredStopAtLevel=1",
@@ -31,9 +36,25 @@ def load_manifest():
     if len(set(names)) != len(names):
         raise SystemExit("manifest source names must be unique")
     check_candidates(manifest)
+    check_jar_licences(manifest)
     for source in manifest["source"]:
         check_runs(source)
     return manifest
+
+
+def check_jar_licences(manifest):
+    """Keep the corpus-only allowance on app jars, outside the shipped-code licence path."""
+    uses = {}
+    for source in manifest["source"]:
+        for unit in source["unit"]:
+            for name in unit.get("jars", []):
+                uses.setdefault(name, set()).add(source["tier"])
+    for jar in manifest.get("jar", []):
+        licence = jar.get("licence")
+        if licence and licence not in SHIPPED_LICENCES | CORPUS_CHECK_ONLY_LICENCES:
+            raise SystemExit(f"{jar['name']}: licence {licence} is not allowed for corpus checks")
+        if licence in CORPUS_CHECK_ONLY_LICENCES and uses.get(jar["name"], set()) != {"apps"}:
+            raise SystemExit(f"{jar['name']}: corpus-only licence requires an apps-only jar")
 
 
 def check_candidates(manifest):

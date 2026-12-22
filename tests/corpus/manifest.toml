@@ -1199,10 +1199,13 @@ notes = "Check-only candidate; main class source: src/main/java/com/github/mauri
 name = "app"
 main = "com.github.mauricioaniche.ck.Runner"
 include = ["src/main/java/"]
-jars = ["app-org-reflections-reflections-0-9-12", "app-org-eclipse-jdt-org-eclipse-jdt-core-3-44-0", "app-com-google-guava-guava-30-1-1-jre", "app-org-slf4j-slf4j-log4j12-1-7-30", "app-commons-io-commons-io-2-10-0", "app-org-apache-commons-commons-lang3-3-12-0", "app-org-apache-commons-commons-csv-1-8", "app-org-eclipse-platform-org-eclipse-core-runtime-3-33-100", "app-log4j-log4j-1-2-17", "app-org-osgi-org-osgi-core-6-0-0", "app-org-eclipse-platform-org-eclipse-equinox-common-3-20-100"]
+jars = ["app-org-reflections-reflections-0-9-12", "app-org-eclipse-jdt-org-eclipse-jdt-core-3-44-0", "app-org-eclipse-jdt-ecj-3-44-0", "app-com-google-guava-guava-30-1-1-jre", "app-org-slf4j-slf4j-log4j12-1-7-30", "app-commons-io-commons-io-2-10-0", "app-org-apache-commons-commons-lang3-3-12-0", "app-org-apache-commons-commons-csv-1-8", "app-org-eclipse-platform-org-eclipse-core-runtime-3-33-100", "app-log4j-log4j-1-2-17", "app-org-osgi-org-osgi-core-6-0-0", "app-org-eclipse-platform-org-eclipse-equinox-common-3-20-100"]
 left_out = [
-    { classes = ["org/eclipse/core/resources/"], reason = "org.eclipse.platform:org.eclipse.core.resources:3.23.100 licence (EPL-2.0) is not on scripts/third_party.py's list" },
-    { classes = ["org/eclipse/jdt/internal/compiler/"], reason = "org.eclipse.jdt:ecj:3.44.0 licence (EPL-2.0) is not on scripts/third_party.py's list" },
+    { classes = ["org/eclipse/core/resources/"], reason = "Eclipse workspace API jar is not among ck's pinned dependencies" },
+    { classes = ["javassist/bytecode/"], reason = "transitive Javassist bytecode API is not among ck's pinned jars" },
+    { classes = ["org/eclipse/core/runtime/IConfigurationElement", "org/eclipse/core/runtime/IExtension", "org/eclipse/core/runtime/IExtensionPoint", "org/eclipse/core/runtime/IExtensionRegistry", "org/eclipse/core/runtime/RegistryFactory"], reason = "Eclipse extension registry API is not among ck's pinned jars" },
+    { classes = ["org/eclipse/equinox/log/SynchronousLogListener", "org/eclipse/osgi/service/debug/DebugOptionsListener", "org/eclipse/osgi/util/NLS"], reason = "Eclipse platform APIs are not among ck's pinned jars" },
+    { classes = ["org/slf4j/Logger", "org/slf4j/LoggerFactory"], reason = "SLF4J API is not among ck's pinned jars" },
 ]
 
 [[source]]
@@ -1360,11 +1363,8 @@ notes = "Check-only candidate; main class source: src/configgen/gen/Main.java"
 name = "app"
 main = "configgen.gen.Main"
 include = ["src/"]
-jars = ["app-org-apache-poi-poi-5-1-0", "app-org-apache-poi-poi-ooxml-5-1-0", "app-org-apache-poi-poi-ooxml-lite-5-1-0", "app-org-apache-xmlbeans-xmlbeans-5-0-2", "app-commons-codec-commons-codec-1-15", "app-commons-io-commons-io-2-11-0", "app-org-apache-commons-commons-compress-1-21", "app-org-apache-commons-commons-collections4-4-4", "app-org-apache-commons-commons-math3-3-6-1", "app-com-zaxxer-sparsebitset-1-2", "app-org-apache-logging-log4j-log4j-api-2-14-1"]
+jars = ["app-org-apache-poi-poi-5-1-0", "app-org-apache-poi-poi-ooxml-5-1-0", "app-org-apache-poi-poi-ooxml-lite-5-1-0", "app-org-apache-xmlbeans-xmlbeans-5-0-2", "app-net-sf-saxon-saxon-he-10-6", "app-commons-codec-commons-codec-1-15", "app-commons-io-commons-io-2-11-0", "app-org-apache-commons-commons-compress-1-21", "app-org-apache-commons-commons-collections4-4-4", "app-org-apache-commons-commons-math3-3-6-1", "app-com-zaxxer-sparsebitset-1-2", "app-org-apache-logging-log4j-log4j-api-2-14-1"]
 exclude = ["src/configgen/util/CSVParserTest.java", "src/configgen/util/ListParserTest.java", "src/configgen/util/FileNameExtractTest.java", "src/configgen/util/NestListParserTest.java", "src/configgen/util/ExcelWriterTest.java"]
-left_out = [
-    { classes = ["net/sf/saxon/"], reason = "provided scope dependency net.sf.saxon:Saxon-HE:10.6 of org.apache.xmlbeans:xmlbeans:5.0.2 (absent from configgen lib/); licence (MPL-2.0) is also not on scripts/third_party.py's list" },
-]
 
 [[source]]
 name = "MDTool"
@@ -2560,9 +2560,8 @@ notes = "Check-only modern-Java candidate (release 21, 103 stars, from github-co
 name = "app"
 main = "com.jaco.Main"
 include = ["src/main/java/"]
-jars = ["app-org-apache-httpcomponents-client5-httpclient5-5-5-2", "app-org-apache-httpcomponents-core5-httpcore5-5-3-4", "app-org-apache-httpcomponents-core5-httpcore5-h2-5-3-4", "app-org-jsoup-jsoup-1-23-2", "app-org-jline-jline-3-29-0", "app-com-fasterxml-jackson-core-jackson-databind-2-18-2", "app-com-fasterxml-jackson-core-jackson-core-2-18-2", "app-com-fasterxml-jackson-core-jackson-annotations-2-18-2", "app-com-fasterxml-jackson-dataformat-jackson-dataformat-yaml-2-18-2", "app-org-yaml-snakeyaml-2-3", "app-org-slf4j-slf4j-api-2-0-16", "app-ch-qos-logback-logback-classic-1-5-16", "app-ch-qos-logback-logback-core-1-5-16"]
+jars = ["app-org-apache-httpcomponents-client5-httpclient5-5-5-2", "app-org-apache-httpcomponents-core5-httpcore5-5-3-4", "app-org-apache-httpcomponents-core5-httpcore5-h2-5-3-4", "app-org-jsoup-jsoup-1-23-2", "app-com-google-re2j-re2j-1-8", "app-org-jline-jline-3-29-0", "app-com-fasterxml-jackson-core-jackson-databind-2-18-2", "app-com-fasterxml-jackson-core-jackson-core-2-18-2", "app-com-fasterxml-jackson-core-jackson-annotations-2-18-2", "app-com-fasterxml-jackson-dataformat-jackson-dataformat-yaml-2-18-2", "app-org-yaml-snakeyaml-2-3", "app-org-slf4j-slf4j-api-2-0-16", "app-ch-qos-logback-logback-classic-1-5-16", "app-ch-qos-logback-logback-core-1-5-16"]
 left_out = [
-    { classes = ["com/google/re2j/"], reason = "optional dependency com.google.re2j:re2j:1.8 of org.jsoup:jsoup:1.23.2; Go License is not on scripts/third_party.py's list" },
     { classes = ["org/brotli/dec/"], reason = "optional dependency org.brotli:dec:0.1.2 of org.apache.httpcomponents.client5:httpclient5:5.5.2" },
 ]
 
@@ -3351,10 +3350,7 @@ notes = "Check-only modern-Java candidate (release 17, 95 stars, from github-cod
 name = "app"
 main = "com.atomgraph.etl.json.JSON2RDF"
 include = ["src/main/java/"]
-jars = ["app-org-slf4j-slf4j-api-2-0-17", "app-org-slf4j-slf4j-simple-2-0-17", "app-javax-json-javax-json-api-1-1-4", "app-org-glassfish-javax-json-1-1-4", "app-org-apache-jena-jena-arq-6-1-0", "app-org-apache-jena-jena-core-6-1-0", "app-org-apache-jena-jena-base-6-1-0", "app-org-apache-jena-jena-iri3986-6-1-0", "app-info-picocli-picocli-4-7-0", "app-com-github-andrewoma-dexx-collection-0-7", "app-com-github-ben-manes-caffeine-caffeine-3-2-3", "app-commons-codec-commons-codec-1-22-0", "app-org-apache-commons-commons-lang3-3-20-0", "app-org-apache-thrift-libthrift-0-22-0"]
-left_out = [
-    { classes = ["com/google/protobuf/"], reason = "com.google.protobuf:protobuf-java:4.34.1 licence (BSD-3-Clause) is not on scripts/third_party.py's list" },
-]
+jars = ["app-org-slf4j-slf4j-api-2-0-17", "app-org-slf4j-slf4j-simple-2-0-17", "app-javax-json-javax-json-api-1-1-4", "app-org-glassfish-javax-json-1-1-4", "app-org-apache-jena-jena-arq-6-1-0", "app-org-apache-jena-jena-core-6-1-0", "app-org-apache-jena-jena-base-6-1-0", "app-org-apache-jena-jena-iri3986-6-1-0", "app-com-google-protobuf-protobuf-java-4-34-1", "app-info-picocli-picocli-4-7-0", "app-com-github-andrewoma-dexx-collection-0-7", "app-com-github-ben-manes-caffeine-caffeine-3-2-3", "app-commons-codec-commons-codec-1-22-0", "app-org-apache-commons-commons-lang3-3-20-0", "app-org-apache-thrift-libthrift-0-22-0"]
 
 [[source]]
 name = "jpdfsigner"
@@ -3384,6 +3380,30 @@ left_out = [
 ]
 
 # Transitive jars pinned for corpus apps (#445).
+
+[[jar]]
+name = "app-org-eclipse-jdt-ecj-3-44-0"
+coordinates = "org.eclipse.jdt:ecj:3.44.0"
+sha256 = "14c46ddc2e511c46c998da728f6a80f13a689c920f3832402f7ad150f6a6188d"
+licence = "EPL-2.0"
+
+[[jar]]
+name = "app-net-sf-saxon-saxon-he-10-6"
+coordinates = "net.sf.saxon:Saxon-HE:10.6"
+sha256 = "6d08df82e4ed86b6abb1a02c7b74a268fcfc5e004e83bb4ff006ec3a509bd356"
+licence = "MPL-2.0"
+
+[[jar]]
+name = "app-com-google-re2j-re2j-1-8"
+coordinates = "com.google.re2j:re2j:1.8"
+sha256 = "7b52c72156dd7f98b3237a5b35c1d34fba381b21048c89208913ad80a45dfbd7"
+licence = "Go License"
+
+[[jar]]
+name = "app-com-google-protobuf-protobuf-java-4-34-1"
+coordinates = "com.google.protobuf:protobuf-java:4.34.1"
+sha256 = "ae0459030b54a6f3058ad349aa01fc2edcbb2d4a84b73699675bbd125df2e96d"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-com-github-andrewoma-dexx-collection-0-7"
