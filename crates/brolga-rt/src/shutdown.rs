@@ -452,7 +452,7 @@ pub(crate) fn before_open(path: &CStr, root: *mut gc::JrtObjectHeader) {
 
 /// Called before each `read` on `fd` into the array `root`. While signals are deferred, this
 /// begins the shutdown for a pending signal, so that a loop over endless input lets the hooks
-/// run, and then waits for something to read, beginning the shutdown if a signal arrives first.
+/// run, and then waits as [`Wait::Ready`] does, beginning the shutdown if a signal arrives first.
 pub(crate) fn before_read(fd: i32, root: *mut gc::JrtObjectHeader) {
     if signals_are_deferred() {
         wait(Wait::Ready {
@@ -684,7 +684,7 @@ pub(crate) enum Wait<'a> {
         path: &'a CStr,
         root: *mut gc::JrtObjectHeader,
     },
-    /// Return once `fd` is ready or failed, or a write's `fd` does not block. `root` stays alive.
+    /// Return once `fd` is ready or failed, or does not block. `root` stays alive.
     Ready {
         fd: i32,
         events: libc::c_short,

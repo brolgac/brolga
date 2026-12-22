@@ -2134,7 +2134,7 @@ fn does_not_block(fd: i32) -> bool {
 /// How a task waits in a program that can register a hook ([`Wait`]). A pending signal begins
 /// the shutdown, and the task stays alive.
 ///
-/// A wait for room also returns at once for a descriptor that does not block.
+/// A wait on a descriptor also returns at once for one that does not block.
 ///
 /// Before the shutdown a wait holds the only thread that runs Java until its descriptor is ready,
 /// its time comes or a signal arrives. During it the waiting task lets the others run at each
@@ -2164,7 +2164,7 @@ fn hooked_wait(wait: Wait) {
         Wait::Until(until) => (None, until, ptr::null_mut()),
         Wait::Hooks(ask) => return about_the_hooks(ask),
     };
-    let mut ask_flags = matches!(&poll, Some(poll) if poll.events == libc::POLLOUT);
+    let mut ask_flags = true;
     let pending = gc::get_pending_exception();
     gc::set_pending_exception(ptr::null_mut());
     gc::with_gc_roots([root, pending], |_| {
@@ -2185,9 +2185,9 @@ fn hooked_wait(wait: Wait) {
             if done {
                 return;
             }
-            // A write that finds no room on a descriptor that does not block has nothing to wait
-            // for, because the caller's next attempt fails. The flags are asked once, so a switch
-            // during the wait counts from the next write that finds no room.
+            // A descriptor that is not ready and does not block gives nothing to wait for, because
+            // the caller's one attempt fails. The flags are asked once, so a switch during the wait
+            // counts from the next call that finds it not ready.
             if let Some(poll) = &poll
                 && std::mem::take(&mut ask_flags)
                 && does_not_block(poll.fd)

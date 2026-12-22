@@ -1,10 +1,10 @@
-//! A signal that lands between two steps of a wait, a write or the end of the program, and writes
-//! to descriptors that do not block. `wait_window.c` and `open_window.c` put a signal where a
-//! test wants one, so no test depends on when a signal arrives.
+//! A signal that lands between two steps of a wait, a write or the end of the program, and reads
+//! and writes of descriptors that do not block. `wait_window.c` and `open_window.c` put a signal
+//! where a test wants one, so no test depends on when a signal arrives.
 
 use std::{
     fs,
-    io::{Read, Seek, Write},
+    io::{BufRead, BufReader, PipeWriter, Read, Seek, Write},
     os::{
         fd::{AsFd, AsRawFd, OwnedFd},
         unix::net::UnixStream,
@@ -770,14 +770,7 @@ fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
             (read, write),
             move |mut output, _, _, _| {
                 // The shim switches the flag as the write begins to wait.
-                let deadline = Instant::now() + Duration::from_secs(60);
-                // SAFETY: `F_GETFL` only reads.
-                while unsafe { libc::fcntl(shared.as_raw_fd(), libc::F_GETFL) } & libc::O_NONBLOCK
-                    == 0
-                {
-                    assert!(Instant::now() < deadline, "the write did not wait");
-                    std::thread::sleep(Duration::from_millis(5));
-                }
+                await_non_blocking(&shared);
                 // The output ends only once nothing holds the program's side.
                 drop(shared);
                 let first = take_one_page(&mut output);
@@ -790,6 +783,239 @@ fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
         run.output.stdout = stdout;
         assert_eq!(run.events, ["wait fd 1 out", "ready out"], "{what}");
         assert_same_output(&what, &run.output, &jvm);
+    }
+}
+
+/// Waits until the descriptor `fd`, or one that shares its open file, has been made non-blocking.
+fn await_non_blocking(fd: &impl AsRawFd) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    // SAFETY: `F_GETFL` only reads.
+    while unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) } & libc::O_NONBLOCK == 0 {
+        assert!(Instant::now() < deadline, "the program did not wait");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Standard input that does not block and holds `text`, and the end that keeps it open, which
+/// `closed` drops.
+fn non_blocking_input(text: &str, closed: bool) -> (OwnedFd, Option<PipeWriter>) {
+    let (read, mut write) = std::io::pipe().expect("a pipe");
+    write.write_all(text.as_bytes()).expect("fill the input");
+    let read = OwnedFd::from(read);
+    stop_blocking(&read);
+    (read, (!closed).then_some(write))
+}
+
+/// With a hook registered, a read that finds nothing on a descriptor that does not block fails as
+/// on the JVM, after the bytes that were there: from the program, from a hook, and with no hook
+/// registered at run time. The end of the input is still its end.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: macOS runs no program with a hook"
+)]
+fn a_read_that_cannot_block_fails_as_on_openjdk() {
+    let fixture = ModalFixture::new("NonBlockingRead");
+    let cases = [
+        ("file", "set", "", false),
+        ("file", "set", "ab\n", false),
+        ("file", "set", "ab", true),
+        ("file", "none", "", false),
+        ("stream", "set", "ab", false),
+        ("reader", "set", "ab\n", false),
+        ("reader", "set", "ab", false),
+        ("scanner", "set", "ab", false),
+        ("inHook", "set", "", false),
+    ];
+    std::thread::scope(|scope| {
+        let fixture = &fixture;
+        let runs = cases.map(|(mode, hook, text, closed)| {
+            spawn_in_test(scope, move || {
+                let case = format!("{mode} hook {hook} {text:?} closed {closed}");
+                let command = |how| {
+                    let mut cmd = fixture.command(how, mode, &[]);
+                    cmd.env("HOOK", hook);
+                    cmd
+                };
+                let (input, _writer) = non_blocking_input(text, closed);
+                let mut java = command(None);
+                dies_with_test(&mut java);
+                let mut java = oracle::Java::wrap(java);
+                java.stdin(input);
+                let mut jvm = java.output().expect("failed to run java");
+                let stderr = String::from_utf8_lossy(&jvm.stderr).into_owned();
+                assert_eq!(
+                    stderr.contains("Resource temporarily unavailable"),
+                    !closed,
+                    "{case} on the JVM: {stderr}"
+                );
+                // `System.in` reports every read that fails with one message of its own.
+                if matches!(mode, "stream" | "reader" | "scanner") {
+                    jvm.stderr = stderr
+                        .replace("Resource temporarily unavailable", "Read error")
+                        .into_bytes();
+                }
+                for how in fixture.compiled(mode == "file") {
+                    let what = format!("{} {case}", fixture.what(how, mode));
+                    let (input, _writer) = non_blocking_input(text, closed);
+                    let native = command(Some(how)).test_output_with_input(&what, input.into());
+                    assert_same_output(&what, &native, &jvm);
+                }
+            })
+        });
+        for run in runs {
+            join_rethrowing(run);
+        }
+    });
+}
+
+/// Waits for a `NonBlockingRead` to be done with its terminal, after sending it `signal` once it
+/// says `ready`, if one is given.
+fn follow_reader(controller: impl Read + AsFd, signal: Option<&dyn Fn()>) {
+    let mut screen = Screen::new(controller);
+    if let Some(signal) = signal {
+        screen.wait_for("ready\r\n");
+        signal();
+    }
+    await_hang_up(screen.output());
+}
+
+/// The same on a terminal: from the program, through the console, and from a hook in a signal's
+/// shutdown.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: macOS runs no program with a hook"
+)]
+fn a_read_of_a_terminal_that_cannot_block_fails_as_on_openjdk() {
+    let fixture = ModalFixture::new("NonBlockingRead");
+    for mode in ["file", "console", "signalled"] {
+        let signalled = mode == "signalled";
+        let jvm = {
+            let (controller, terminal) = open_terminal();
+            stop_blocking(&terminal);
+            let mut errors = tempfile::tempfile().expect("a file for standard error");
+            let mut command = fixture.command(None, mode, &[]);
+            command
+                .stdin(Stdio::from(
+                    terminal.try_clone().expect("share the terminal"),
+                ))
+                .stdout(Stdio::from(terminal))
+                .stderr(Stdio::from(errors.try_clone().expect("share the file")));
+            dies_with_test(&mut command);
+            let mut command = oracle::Java::wrap(command);
+            let child = command.spawn().expect("failed to run java");
+            drop(command);
+            let pid = libc::pid_t::try_from(child.id()).expect("a pid fits in pid_t");
+            // SAFETY: The child is not reaped until after the call, so the pid is its own.
+            let send = || assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+            follow_reader(
+                fs::File::from(controller),
+                signalled.then_some(&send as &dyn Fn()),
+            );
+            let status = match child.wait_or_hang().expect("java") {
+                Ok(status) => status,
+                Err(hang) => panic!("{hang}"),
+            };
+            errors.rewind().expect("read standard error again");
+            let mut text = String::new();
+            errors.read_to_string(&mut text).expect("standard error");
+            (status.code(), text)
+        };
+        assert!(
+            jvm.1.contains("Resource temporarily unavailable"),
+            "{mode} on the JVM: {}",
+            jvm.1
+        );
+        for how in fixture.compiled(mode == "file") {
+            let what = format!("{} on a terminal", fixture.what(how, mode));
+            let cmd = fixture.command(Some(how), mode, &[]);
+            let (controller, terminal) = open_terminal();
+            stop_blocking(&terminal);
+            let ((), output) = test_program::terminal_output(
+                &cmd,
+                &what,
+                controller,
+                terminal,
+                |controller, signal| {
+                    let send = || signal(libc::SIGTERM);
+                    follow_reader(controller, signalled.then_some(&send as &dyn Fn()));
+                },
+            );
+            let native = (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            );
+            assert_eq!(native, jvm, "{what}");
+        }
+    }
+}
+
+/// Another process can make a descriptor non-blocking while a read waits. The read returns what
+/// comes next, and the read after it fails, as on the JVM.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: an `LD_PRELOAD` library switches the flag before `ppoll`"
+)]
+fn a_descriptor_switched_while_a_read_waits_fails_at_the_next_read() {
+    let program = WaitWindow::of("NonBlockingRead");
+    let what = "the flag switched while a read waits";
+    let jvm = {
+        let (read, mut write) = std::io::pipe().expect("a pipe");
+        let shared = read.try_clone().expect("share the pipe");
+        let (errors, child_errors) = std::io::pipe().expect("a pipe for standard error");
+        let mut command = program.fixture.command(None, "file", &[]);
+        command
+            .stdin(Stdio::from(read))
+            .stdout(Stdio::null())
+            .stderr(Stdio::from(child_errors));
+        dies_with_test(&mut command);
+        let mut command = oracle::Java::wrap(command);
+        let child = command.spawn().expect("failed to run java");
+        drop(command);
+        let mut errors = BufReader::new(errors);
+        let mut stderr = String::new();
+        errors.read_line(&mut stderr).expect("standard error");
+        // The program needs a moment to sleep in its read.
+        std::thread::sleep(Duration::from_millis(300));
+        stop_blocking(&shared);
+        write.write_all(b"ab\n").expect("write the input");
+        errors.read_to_string(&mut stderr).expect("standard error");
+        let status = match child.wait_or_hang().expect("java") {
+            Ok(status) => status,
+            Err(hang) => panic!("{hang}"),
+        };
+        (status.code(), stderr)
+    };
+    assert_eq!(
+        jvm,
+        (
+            Some(0),
+            "reading\nread ab\\n\nfailed: Resource temporarily unavailable\nhook\n".to_owned()
+        )
+    );
+
+    for how in program.fixture.compiled(false) {
+        let what = format!("{}: {what}", program.fixture.what(how, "file"));
+        let mut cmd = program.command(how, "file", &[], &[("WAIT_WINDOW_NONBLOCK", "1")]);
+        let (read, mut write) = std::io::pipe().expect("a pipe");
+        let shared = read.try_clone().expect("share the pipe");
+        let output = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // The shim switches the flag as the read begins to wait.
+                await_non_blocking(&shared);
+                write.write_all(b"ab\n").expect("write the input");
+            });
+            cmd.test_output_with_input(&what, Stdio::from(read))
+        });
+        let run = take_events(output);
+        assert_eq!(run.events, ["wait fd 0 in", "ready in"], "{what}");
+        let native = (
+            run.output.status.code(),
+            String::from_utf8_lossy(&run.output.stderr).into_owned(),
+        );
+        assert_eq!(native, jvm, "{what}");
     }
 }
 
