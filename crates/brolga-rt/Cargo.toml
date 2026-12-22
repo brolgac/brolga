@@ -8,6 +8,10 @@ license.workspace = true
 [lib]
 crate-type = ["staticlib", "rlib"]
 
+[features]
+# Builds the macOS waits on Linux, for tests. A release never has it (`scripts/dist_check.py`).
+test-macos-waits = []
+
 [dependencies]
 libc = "0.2.191"
 libm = "0.2.16"

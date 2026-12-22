@@ -6,6 +6,7 @@ mod compile_cache;
 mod file_trees;
 mod javac_cache;
 mod oracle;
+mod platform;
 mod regex_battery;
 mod terminal;
 mod test_program;

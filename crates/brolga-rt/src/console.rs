@@ -75,8 +75,14 @@ pub extern "C" fn jrt_console_echo_restore() {
     }
 }
 
-fn errno() -> i32 {
+fn host_errno() -> i32 {
     std::io::Error::last_os_error()
         .raw_os_error()
         .expect("a failed system call sets errno")
+}
+
+/// The last call's error number as Java code knows it.
+#[inline]
+fn errno() -> i32 {
+    crate::platform::translate_errno(host_errno())
 }

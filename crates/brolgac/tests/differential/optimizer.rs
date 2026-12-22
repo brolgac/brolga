@@ -1457,6 +1457,126 @@ fn wrong_singleton_field_aborts_and_names_the_field() {
     );
 }
 
+/// A call on a field that only ever gets one class of object goes straight to that class's
+/// method, and a type test of it folds. A field that any store, or the runtime, gives another
+/// value keeps its dispatch.
+#[test]
+fn a_field_holding_one_class_devirtualizes_its_calls_and_folds_its_type_tests() {
+    let entry = "ExactFields";
+    let (unopt, opt) = assert_fixture_parity_keeping_ir(entry);
+    assert_eq!(unopt.opt_stats.exact_fields, 0);
+    if !optimizer_runs() {
+        return;
+    }
+    let ir = opt.java_ir();
+    let devirtualized = |kind: &str, owner: &str, method: &str, result: &str| {
+        ir.contains(&format!(
+            "java.dispatch_call \"{kind}\" \"{entry}${owner}\" \"{method}\" \"(){result}\""
+        ))
+    };
+    let string = "Ljava/lang/String;";
+    for method in ["kept", "late", "fixed"] {
+        assert!(
+            devirtualized("virtual", "Animal", method, string),
+            "{method}"
+        );
+    }
+    assert!(devirtualized("interface", "Sound", "say", string));
+    for method in [
+        "mixed", "passed", "copied", "replaced", "byLambda", "byInner",
+    ] {
+        assert!(
+            !devirtualized("virtual", "Animal", method, string),
+            "{method}"
+        );
+    }
+    // Both `println`s stay dispatched on the streams the runtime can replace.
+    assert!(
+        !ir.contains(
+            "\"java/io/PrintStream\" \"println\" \"(Ljava/lang/String;)V\" \"java/io/PrintStream\""
+        ),
+        "a stream field got a fact"
+    );
+
+    let body = |method: &str| {
+        extract_func_ir(
+            ir,
+            &brolga_frontend::mangle_method_symbol(entry, method, &format!("(){string}")),
+        )
+    };
+    let kept = body("keptChecks");
+    assert!(!kept.contains("= java.instanceof "), "{kept}");
+    assert!(!kept.contains("= java.checkcast "), "{kept}");
+    for method in ["lateChecks", "mixedChecks"] {
+        let body = body(method);
+        assert!(body.contains("= java.instanceof "), "{body}");
+    }
+    assert!(!body("soundCall").contains("java.check_receiver"));
+    // `keptPet`, `sound`, `latePet`, `fixedPet` and `source`, at least.
+    assert!(opt.opt_stats.exact_fields >= 5, "{:#?}", opt.opt_stats);
+}
+
+/// A field wrongly given one class aborts with proof checks trapping, at a devirtualized call,
+/// a folded `instanceof` and a removed cast. Trusting the same fact prints a wrong answer, so
+/// the fact reaches the program.
+#[test]
+fn a_wrong_field_class_aborts_at_the_call_the_test_and_the_cast() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let entry = "ExactFieldTrap";
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("ExactFieldTrap.java")]);
+    let exe = workdir.path().join(entry);
+    let compile = |proof_checks| {
+        brolgac::testing::compile_program_removing(
+            &binaries,
+            entry,
+            runtime_staticlib(),
+            &exe,
+            OptConfig {
+                proof_checks,
+                ..OptConfig::all_enabled()
+            },
+            brolgac::testing::WrongAnalysis {
+                exact_fields: &[(
+                    "ExactFieldTrap$Box",
+                    "shape",
+                    "LExactFieldTrap$Shape;",
+                    "ExactFieldTrap$Square",
+                )],
+                ..Default::default()
+            },
+        )
+        .expect("compilation with a wrong fact must succeed")
+    };
+    let run = |arg: &str| Command::new(&exe).arg(arg).test_output(entry);
+
+    compile(brolgac::ProofChecks::Trust);
+    for (arg, wrong) in [
+        ("call", "square\n"),
+        ("test", "false\n"),
+        ("cast", "false\n"),
+    ] {
+        let out = run(arg);
+        assert!(out.status.success(), "{arg}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), wrong, "{arg}");
+    }
+
+    compile(brolgac::ProofChecks::Trap);
+    for (arg, message) in [
+        ("call", "a call the optimizer devirtualized in"),
+        (
+            "test",
+            "an instanceof check the optimizer folded gave the wrong result",
+        ),
+        ("cast", "a cast check the optimizer removed failed"),
+    ] {
+        let out = run(arg);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.signal(), Some(libc::SIGABRT), "{arg}: {out:?}");
+        assert!(stderr.contains(message), "{arg}: {stderr}");
+    }
+}
+
 /// A class wrongly treated as ready, whose guard the compiler then erases, aborts at its first
 /// use when proof checks trap, naming the function and the class. Trusting the same fact reads
 /// the static before its initializer ran, so the fact reaches the program.

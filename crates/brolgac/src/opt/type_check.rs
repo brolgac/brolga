@@ -39,6 +39,7 @@ use crate::opt::{
     check_exception::{drop_covering_check, erase_unreachable_blocks},
     decisions::{CastBlocker, DecisionLog, StoreBlocker},
     domtree::DomTree,
+    exact_fields::ExactFields,
     unwrap_upcast,
 };
 
@@ -47,8 +48,9 @@ enum TypeFact {
     /// Exact dynamic concrete runtime class (always non-null).
     Exact(String),
     /// Static upper-bound type (may be null unless `nonnull` is true). `checked` is true when a
-    /// runtime check or an allocation made the bound hold, and false when only a declared type
-    /// gave it, which the verifier guarantees only for a type that is not an interface.
+    /// runtime check, an allocation or `exact_fields` made the bound hold, and false when only a
+    /// declared type gave it, which the verifier guarantees only for a type that is not an
+    /// interface.
     Subtype {
         class: String,
         nonnull: bool,
@@ -123,6 +125,7 @@ pub fn run_type_check_elim(
     ctx: &mut Context,
     module: ModuleOp,
     metadata: &ProgramMetadata,
+    exact_fields: &ExactFields<'_>,
     provenance: &mut OpProvenance<'_>,
     log: &mut DecisionLog,
 ) -> TypeCheckElim {
@@ -136,7 +139,15 @@ pub fn run_type_check_elim(
         if !func_has_type_check(ctx, func) {
             continue;
         }
-        run_in_func(ctx, func, metadata, provenance, &mut stats, log);
+        run_in_func(
+            ctx,
+            func,
+            metadata,
+            exact_fields,
+            provenance,
+            &mut stats,
+            log,
+        );
     }
 
     stats
@@ -176,6 +187,7 @@ fn run_in_func(
     ctx: &mut Context,
     func: FuncOp,
     metadata: &ProgramMetadata,
+    exact_fields: &ExactFields<'_>,
     provenance: &mut OpProvenance<'_>,
     stats: &mut TypeCheckElim,
     log: &mut DecisionLog,
@@ -236,7 +248,15 @@ fn run_in_func(
         };
 
         process_block(
-            ctx, bb, metadata, &mut facts, &mut slots, provenance, stats, log,
+            ctx,
+            bb,
+            metadata,
+            exact_fields,
+            &mut facts,
+            &mut slots,
+            provenance,
+            stats,
+            log,
         );
 
         out_facts.insert(bb, facts);
@@ -691,6 +711,7 @@ fn process_block(
     ctx: &mut Context,
     bb: Ptr<BasicBlock>,
     metadata: &ProgramMetadata,
+    exact_fields: &ExactFields<'_>,
     facts: &mut FxHashMap<Value, TypeFact>,
     slots: &mut Slots,
     provenance: &mut OpProvenance<'_>,
@@ -799,7 +820,18 @@ fn process_block(
         {
             if op_ptr.deref(ctx).get_num_results() > 0 {
                 let res = op_ptr.deref(ctx).get_result(0);
-                if let Some(ref_ty) = res.get_type(ctx).deref(ctx).downcast_ref::<JavaRefType>() {
+                if let Some(class) = exact_fields.class_of(ctx, res) {
+                    facts.insert(
+                        res,
+                        TypeFact::Subtype {
+                            class: class.to_owned(),
+                            nonnull: false,
+                            checked: true,
+                        },
+                    );
+                } else if let Some(ref_ty) =
+                    res.get_type(ctx).deref(ctx).downcast_ref::<JavaRefType>()
+                {
                     let cls = ref_ty.descriptor();
                     if cls != "java/lang/Object" {
                         facts.insert(
@@ -1070,7 +1102,15 @@ mod tests {
             func_methods: &func_methods,
             frames: &mut frames,
         };
-        run_type_check_elim(ctx, module, meta, &mut provenance, &mut DecisionLog::off())
+        let exact_fields = ExactFields::of(ctx, module, meta);
+        run_type_check_elim(
+            ctx,
+            module,
+            meta,
+            &exact_fields,
+            &mut provenance,
+            &mut DecisionLog::off(),
+        )
     }
 
     #[test]
@@ -1473,7 +1513,9 @@ mod tests {
             frames: &mut frames,
         };
         let mut log = DecisionLog::on();
-        let elim = run_type_check_elim(ctx, module, &meta, &mut provenance, &mut log);
+        let exact_fields = ExactFields::of(ctx, module, &meta);
+        let elim =
+            run_type_check_elim(ctx, module, &meta, &exact_fields, &mut provenance, &mut log);
         assert_eq!(elim.checks_eliminated, 0);
         assert_eq!(
             log.cast.get(&cast_elem.get_operation()),

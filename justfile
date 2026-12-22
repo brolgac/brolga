@@ -69,6 +69,7 @@ idea *ARGS:
 check:
     cargo fmt --all -- --check
     cargo clippy --workspace --all-targets --features brolgac/test-jit-cache -- -D warnings
+    cargo clippy -p brolga-rt --all-targets --features test-macos-waits -- -D warnings
     python3 scripts/classlib_import.py lint
     python3 scripts/classlib_import.py selftest
     python3 scripts/corpus_run.py selftest
@@ -107,6 +108,7 @@ fmt:
 
 clippy:
     cargo clippy --workspace --all-targets --features brolgac/test-jit-cache -- -D warnings
+    cargo clippy -p brolga-rt --all-targets --features test-macos-waits -- -D warnings
 
 test:
     {{no_core}} cargo test --workspace
@@ -139,3 +141,8 @@ build-configs:
 # Print verify's UNOPT_SAMPLE and NOTRAP_SAMPLE (scripts/verify_samples.py), derived from what the differential tests compile (scripts/build_config_sample.py).
 build-config-sample:
     nice -n 10 {{no_core}} python3 scripts/build_config_sample.py
+
+# Cross-check that every workspace crate compiles for Apple silicon without network access.
+macos-check:
+    @rustup target list --installed | grep -qx aarch64-apple-darwin || { echo 'missing aarch64-apple-darwin; run rustup target add aarch64-apple-darwin' >&2; exit 1; }
+    CARGO_NET_OFFLINE=true cargo clippy --workspace --target aarch64-apple-darwin -- -D warnings

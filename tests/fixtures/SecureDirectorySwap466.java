@@ -3,7 +3,13 @@ import java.nio.file.attribute.*;
 import java.util.*;
 
 public class SecureDirectorySwap466 {
+    // Set where there is no /proc/self/fd to list. Every count is then empty.
+    static final boolean UNLISTED = System.getenv("NO_DESCRIPTOR_LIST") != null;
+
     static long descriptors(Path root) throws Exception {
+        if (UNLISTED) {
+            return 0;
+        }
         String prefix = root.toString() + "/";
         long count = 0;
         try (var entries = Files.list(Path.of("/proc/self/fd"))) {
@@ -23,6 +29,9 @@ public class SecureDirectorySwap466 {
 
     static Map<String, String> rawDescriptors() throws Exception {
         Map<String, String> targets = new TreeMap<>();
+        if (UNLISTED) {
+            return targets;
+        }
         try (var entries = Files.list(Path.of("/proc/self/fd"))) {
             for (Path fd : entries.toList()) {
                 try {

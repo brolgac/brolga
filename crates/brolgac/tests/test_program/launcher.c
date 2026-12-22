@@ -34,6 +34,8 @@ int main(int argc, char **argv) {
         return fail("missing program or limits");
     }
 
+    // `PR_SET_PDEATHSIG` is Linux's, so this file builds only there.
+    //
     // The program leads its own process group, so a signal to the test run's group misses it.
     // The kernel ends it instead when the supervising thread goes.
     if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) {
@@ -43,7 +45,8 @@ int main(int argc, char **argv) {
     // A program starts with the default action for the signals a test sends, whatever started
     // the test run. A run started in the background by a shell without job control inherits
     // SIGINT and SIGQUIT as ignored, which a program would keep through the exec below.
-    const int stopping[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM };
+    // A test of the file size limit needs SIGXFSZ the same way.
+    const int stopping[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGXFSZ };
     for (size_t i = 0; i < sizeof stopping / sizeof stopping[0]; i++) {
         if (signal(stopping[i], SIG_DFL) == SIG_ERR) {
             return fail("signal");

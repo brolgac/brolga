@@ -16,6 +16,12 @@
    without one it is drained all the same, which is recorded as stalled.
    WRITE_WINDOW_REFUSE=arm makes every arming of a timer fail.
 
+   The macOS waits make no pwritev2. Without WRITE_WINDOW_NOWAIT, the descriptor of the first
+   marked write is followed instead, and every write to it is recorded. WRITE_WINDOW_EINTR raises
+   at "write" before it fails. WRITE_WINDOW_SHORT=N hands each followed write at most N bytes.
+   WRITE_WINDOW_DGRAM=open puts the datagram socket where an open of /dev/stdout was, since those
+   waits ask for the descriptor's type before their first write.
+
    A hook writes "SPIN" whenever it runs, and the first such write after a marked pwritev2 is
    recorded as "hook". The events are printed on standard error as the process exits, one a line
    after "shim: ". */
@@ -25,6 +31,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,8 +70,12 @@ static int (*real_timer_settime)(timer_t, int, const struct itimerspec *, struct
 
 static struct {
     const char *nowait, *raise;
-    int hold, signo, fail_fstat, refuse_arm, fake_eintr, datagram;
+    int hold, signo, fail_fstat, refuse_arm, fake_eintr, datagram, datagram_at_open;
+    size_t shortest;
 } wanted;
+
+/* The descriptor whose writes are all recorded, once a marked write was made to it. */
+static int followed = -1;
 
 /* The reading end of the datagram socket, once there is one. */
 static int reader = -1;
@@ -115,7 +126,11 @@ __attribute__((constructor)) static void prepare(void) {
     wanted.hold = getenv("WRITE_WINDOW_HOLD") != NULL;
     wanted.fail_fstat = getenv("WRITE_WINDOW_FSTAT") != NULL;
     wanted.fake_eintr = getenv("WRITE_WINDOW_EINTR") != NULL;
-    wanted.datagram = getenv("WRITE_WINDOW_DGRAM") != NULL;
+    const char *datagram = getenv("WRITE_WINDOW_DGRAM");
+    wanted.datagram_at_open = datagram && strcmp(datagram, "open") == 0;
+    wanted.datagram = datagram && !wanted.datagram_at_open;
+    const char *shortest = getenv("WRITE_WINDOW_SHORT");
+    wanted.shortest = shortest ? (size_t)atol(shortest) : 0;
     wanted.refuse_arm = refused && strcmp(refused, "arm") == 0;
     if (getenv("WRITE_WINDOW_LOG")) {
         atexit(report);
@@ -163,7 +178,8 @@ static int drained;
 
 static void notice_the_hook(const void *bytes, size_t length) {
     if (length != 4 || memcmp(bytes, "SPIN", 4) != 0 ||
-        !__atomic_load_n(&refused_nowait, __ATOMIC_SEQ_CST) ||
+        !(__atomic_load_n(&refused_nowait, __ATOMIC_SEQ_CST) ||
+          __atomic_load_n(&followed, __ATOMIC_SEQ_CST) >= 0) ||
         __atomic_exchange_n(&drained, 1, __ATOMIC_SEQ_CST)) {
         return;
     }
@@ -295,10 +311,20 @@ ssize_t write(int fd, const void *bytes, size_t length) {
     prepare();
     static int held, faked;
     notice_the_hook(bytes, length);
-    if (!marked(bytes, length)) {
+    int again = fd == __atomic_load_n(&followed, __ATOMIC_SEQ_CST);
+    if (!marked(bytes, length) && !again) {
         return real_write(fd, bytes, length);
     }
+    if (!wanted.nowait) {
+        __atomic_store_n(&followed, fd, __ATOMIC_SEQ_CST);
+    }
+    if (wanted.shortest && length > wanted.shortest) {
+        length = wanted.shortest;
+    }
     if (wanted.fake_eintr && !__atomic_exchange_n(&faked, 1, __ATOMIC_SEQ_CST)) {
+        if (!wanted.nowait && raises_at("write")) {
+            raise_the_signal();
+        }
         record("faked-eintr", NO_VALUE, 0);
         errno = EINTR;
         return -1;
@@ -306,6 +332,9 @@ ssize_t write(int fd, const void *bytes, size_t length) {
     if (reader >= 0) {
         if (!__atomic_exchange_n(&held, 1, __ATOMIC_SEQ_CST)) {
             pthread_detach(start_helper(rescue_datagram, NULL));
+            if (!wanted.nowait && raises_at("write")) {
+                raise_the_signal();
+            }
         }
         return write_and_record(fd, bytes, length);
     }
@@ -333,6 +362,31 @@ ssize_t write(int fd, const void *bytes, size_t length) {
     }
     return write_and_record(fd, bytes, length);
 }
+
+#define WRAP_OPEN(name)                                                          \
+    int name(const char *path, int flags, ...) {                                 \
+        static int (*real)(const char *, int, ...);                              \
+        mode_t mode = 0;                                                         \
+        if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) {             \
+            va_list rest;                                                        \
+            va_start(rest, flags);                                               \
+            mode = va_arg(rest, mode_t);                                         \
+            va_end(rest);                                                        \
+        }                                                                        \
+        prepare();                                                               \
+        if (!real) {                                                             \
+            real = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, #name);     \
+        }                                                                        \
+        int fd = real(path, flags, mode);                                        \
+        if (fd >= 0 && wanted.datagram_at_open && reader < 0 &&                  \
+            strcmp(path, "/dev/stdout") == 0) {                                  \
+            make_a_full_datagram(fd);                                            \
+        }                                                                        \
+        return fd;                                                               \
+    }
+
+WRAP_OPEN(open)
+WRAP_OPEN(open64)
 
 int timer_settime(timer_t id, int flags, const struct itimerspec *value, struct itimerspec *old) {
     prepare();
