@@ -5,6 +5,7 @@
      window    raises it after the program's last look and before the system call, then waits
                several timer periods and opens
      enoent    raises it at the same point, then fails with ENOENT without opening
+     failed    fails with ENOENT without opening, and raises it once errno is set
      blocked   sends it once the thread waits inside the system call
      rescue    raises it at that point, then sends it again once the thread waits inside the call
      rearm     as rescue, but opens only after an arm was refused
@@ -407,7 +408,7 @@ static void raise_in_the_window(void) {
     raise(wanted.signo);
 }
 
-/* Returns nonzero when the call must fail with ENOENT. */
+/* Returns nonzero when the call must fail, with errno set. */
 static int in_the_window(const char *path) {
     static int seen;
     const char *target = wanted.path;
@@ -426,6 +427,12 @@ static int in_the_window(const char *path) {
         return 0;
     }
     if (mode_is("enoent")) {
+        raise_in_the_window();
+        errno = ENOENT;
+        return 1;
+    }
+    if (mode_is("failed")) {
+        errno = ENOENT;
         raise_in_the_window();
         return 1;
     }
@@ -463,7 +470,6 @@ static int in_the_window(const char *path) {
         }                                                              \
         prepare();                                                     \
         if (in_the_window(path)) {                                     \
-            errno = ENOENT;                                            \
             return -1;                                                 \
         }                                                              \
         return real_##name(path, flags, mode);                         \
