@@ -1,5 +1,5 @@
 //! The maximum heap and the stack limit: their settings, arming at startup, and the error a
-//! call past the stack limit throws.
+//! call past the stack limit throws. Startup also raises the limit for open files.
 //!
 //! Each limit has a value compiled into the program and an environment variable that
 //! overrides it, `BROLGA_MAX_HEAP` and `BROLGA_STACK_SIZE`. `-Xmx` and `-Xss` in
@@ -137,14 +137,16 @@ fn invalid(var: &str, what: &str, raw: &OsString) -> ! {
     std::process::exit(1);
 }
 
-/// Arms both limits. `max_heap` and `stack_size` are the compiled-in sizes, 0 for none. The
-/// order is the environment variables, then the compiled-in size, then `JAVA_TOOL_OPTIONS`.
+/// Raises the open-file limit and arms both limits. `max_heap` and `stack_size` are the
+/// compiled-in sizes, 0 for none. The order is the environment variables, then the compiled-in
+/// size, then `JAVA_TOOL_OPTIONS`.
 /// The variables are this program's own settings for one run. The compiled-in size is what
 /// `java -Xmx` is for a JVM, and the JVM lets that win over the tool variable, which a host
 /// sets for every JVM on it. The synthesized `main` calls this after the pure initializers, and
 /// it is where `JAVA_TOOL_OPTIONS` is first read.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_arm_limits(max_heap: usize, stack_size: usize) {
+    raise_open_file_limit();
     let launcher = launcher_options::options();
     let heap = setting(
         MAX_HEAP_VAR,
@@ -177,6 +179,30 @@ pub extern "C" fn jrt_arm_limits(max_heap: usize, stack_size: usize) {
     #[cfg(all(debug_assertions, not(miri)))]
     high_water::arm(low, limit, reserve);
 }
+
+/// Raises the soft limit for open files as far as the hard limit allows, as the JVM does when it
+/// starts. It never lowers the limit. When the system refuses, the limit stays as it was and
+/// nothing is printed.
+#[cfg(not(miri))]
+fn raise_open_file_limit() {
+    let mut files = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `files` is a valid out-pointer.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut files) } != 0 {
+        return;
+    }
+    let wanted = crate::platform::open_file_ceiling(files.rlim_max);
+    if wanted > files.rlim_cur {
+        files.rlim_cur = wanted;
+        // SAFETY: `files` is a valid `rlimit`.
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &files) };
+    }
+}
+
+#[cfg(miri)]
+fn raise_open_file_limit() {}
 
 /// Maps the main thread's stack down to `lowest`. The kernel maps that stack as calls reach it, and
 /// ends the process with `SIGSEGV` when the address space is used up by then. Mapped now, a deep
