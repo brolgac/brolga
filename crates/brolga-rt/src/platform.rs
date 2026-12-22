@@ -135,6 +135,20 @@ pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int =
 #[cfg(target_os = "macos")]
 pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int = libc::O_SEARCH | libc::O_CLOEXEC;
 
+/// The highest soft limit for open files to ask for under a hard limit of `hard`.
+#[cfg(all(target_os = "linux", not(miri)))]
+pub(crate) fn open_file_ceiling(hard: libc::rlim_t) -> libc::rlim_t {
+    hard
+}
+
+/// Apple's setrlimit(2) asks for `min(OPEN_MAX, hard)` ("COMPATIBILITY"). `libc` does not bind
+/// `OPEN_MAX` of `sys/syslimits.h`.
+#[cfg(all(target_os = "macos", not(miri)))]
+pub(crate) fn open_file_ceiling(hard: libc::rlim_t) -> libc::rlim_t {
+    const OPEN_MAX: libc::rlim_t = 10240;
+    hard.min(OPEN_MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::privileged_credentials;
