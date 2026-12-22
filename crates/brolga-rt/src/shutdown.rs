@@ -246,7 +246,7 @@ pub(crate) fn complete_deletions() {
         }
         // SAFETY: Each stored path ends in NUL, as the Java caller gave it.
         unsafe {
-            if libc::unlink(path.as_ptr().cast()) < 0 {
+            if crate::platform::unlink(path.as_ptr().cast()) < 0 {
                 libc::rmdir(path.as_ptr().cast());
             }
         }
