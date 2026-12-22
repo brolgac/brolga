@@ -16,7 +16,12 @@ use super::common::{
     javac_with_stdlib, jspecify_annotations_cp, run_tool, runtime_staticlib, stdlib_classes,
     stdlib_dir, test_build, workspace_root,
 };
-use crate::{compile_cache, javac_cache, oracle, test_program::TestProgram, test_stdlib};
+use crate::{
+    compile_cache, javac_cache, oracle,
+    platform::{self, on_linux},
+    test_program::TestProgram,
+    test_stdlib,
+};
 
 #[test]
 fn reachable_nonempty_finalizer_warns_once_and_other_classes_do_not() {
@@ -2091,18 +2096,23 @@ fn an_output_that_is_not_a_plain_file_is_treated_as_cc_treats_it() {
             "{who} replaces the link"
         );
         assert_eq!(fs::read_to_string(&target).expect("read"), "linked to");
-        assert_eq!(
-            fs::read_link(out.join(&device)).expect("still a link"),
-            Path::new("/dev/null"),
-            "{who}"
-        );
-        assert!(
-            fs::metadata(out.join(&device))
-                .expect("device")
-                .file_type()
-                .is_char_device(),
-            "{who}"
-        );
+        // Apple's linker replaces a link to a device, and `brolgac` keeps it everywhere.
+        if who == "brolgac"
+            || on_linux("needs a macOS expectation: `cc` replaces a link to a device")
+        {
+            assert_eq!(
+                fs::read_link(out.join(&device)).expect("still a link"),
+                Path::new("/dev/null"),
+                "{who}"
+            );
+            assert!(
+                fs::metadata(out.join(&device))
+                    .expect("device")
+                    .file_type()
+                    .is_char_device(),
+                "{who}"
+            );
+        }
 
         for output in [directory.as_str(), "missing/app"] {
             assert!(!build(output).status.success(), "{who}: {output}");
@@ -3211,14 +3221,7 @@ fn an_unwritable_standard_stream_never_ends_the_run_with_a_panic() {
             .output()
             .unwrap()
     };
-    let full = || {
-        Stdio::from(
-            fs::OpenOptions::new()
-                .write(true)
-                .open("/dev/full")
-                .unwrap(),
-        )
-    };
+    let full = || Stdio::from(platform::full_stream());
     let closed = || {
         let (reader, writer) = std::io::pipe().unwrap();
         drop(reader);

@@ -1757,22 +1757,8 @@ fn follow_steps(
             Step::HangUp => hang_up(output.take().expect("the output is open")),
             Step::Settle => std::thread::sleep(std::time::Duration::from_millis(300)),
             Step::AwaitEnd => {
-                use std::os::fd::AsRawFd;
-                let output = output.as_ref().expect("the output is open");
-                // Linux reports a hang-up whether or not it is asked for, and macOS only when
-                // it is. macOS also returns while output waits unread, hence the loop.
-                let mut hangup = libc::pollfd {
-                    fd: output.as_fd().as_raw_fd(),
-                    events: libc::POLLHUP,
-                    revents: 0,
-                };
-                // The pipe hangs up when the program ends, which its time limit ensures.
-                while hangup.revents & (libc::POLLHUP | libc::POLLERR) == 0 {
-                    // SAFETY: One live `pollfd`.
-                    let ready = unsafe { libc::poll(&mut hangup, 1, -1) };
-                    assert!(ready >= 0, "wait for the program to end");
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
+                // Its time limit ensures that the program ends.
+                await_end_of_writers(output.as_ref().expect("the output is open"), None);
             }
             Step::Kill => {
                 std::thread::sleep(std::time::Duration::from_millis(300));
@@ -1786,6 +1772,35 @@ fn follow_steps(
             .expect("read the program's output");
     }
     seen
+}
+
+/// Waits until no process holds the writing side of `output` any more, leaving what was written
+/// unread. Returns whether that happened within `limit`.
+fn await_end_of_writers(
+    output: &impl std::os::fd::AsFd,
+    limit: Option<std::time::Duration>,
+) -> bool {
+    use std::os::fd::AsRawFd;
+
+    let start = std::time::Instant::now();
+    // Linux reports a hang-up whether or not it is asked for, and macOS only when it is.
+    let mut hangup = libc::pollfd {
+        fd: output.as_fd().as_raw_fd(),
+        events: libc::POLLHUP,
+        revents: 0,
+    };
+    while hangup.revents & (libc::POLLHUP | libc::POLLERR) == 0 {
+        if limit.is_some_and(|limit| start.elapsed() > limit) {
+            return false;
+        }
+        // macOS does not wake a call that waits when the last writer goes with output unread, so
+        // each call is short. It also returns early while output waits unread.
+        // SAFETY: One live `pollfd`.
+        let ready = unsafe { libc::poll(&mut hangup, 1, 100) };
+        assert!(ready >= 0, "wait for the program to end");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    true
 }
 
 /// Has `cmd` start with SIGHUP, SIGINT, SIGTERM and SIGXFSZ at their default actions, which a
@@ -2411,14 +2426,10 @@ fn a_runtime_report_that_cannot_be_written_keeps_the_status() {
     .expect("brolgac compilation failed");
     let (reader, closed) = std::io::pipe().expect("a pipe");
     drop(reader);
-    let mut reports = vec![("a closed pipe", Stdio::from(closed))];
-    if on_linux("Linux only: macOS has no `/dev/full`") {
-        let full = fs::File::options()
-            .write(true)
-            .open("/dev/full")
-            .expect("open /dev/full");
-        reports.insert(0, ("a full device", Stdio::from(full)));
-    }
+    let reports = [
+        ("a full device", Stdio::from(platform::full_stream())),
+        ("a closed pipe", Stdio::from(closed)),
+    ];
     for (name, stderr) in reports {
         let status = dies_with_test(&mut Command::new(&exe))
             .env("BROLGA_MAX_HEAP", "none")

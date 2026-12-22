@@ -18,7 +18,8 @@ use tempfile::TempDir;
 
 use super::{
     Log, ModalFixture, OpenWindow, Seen, Step, Waits, allow_preload, assert_same_lines,
-    follow_steps, make_fifo, signalled_process, signalled_process_over, sorted_lines,
+    await_end_of_writers, follow_steps, make_fifo, signalled_process, signalled_process_over,
+    sorted_lines,
 };
 use crate::{
     common::{
@@ -408,14 +409,8 @@ fn a_signal_handler_keeps_errno() {
 
 /// Returns once no process holds the program's side of the terminal, leaving its output unread.
 fn await_hang_up(controller: &impl AsFd) {
-    let mut hang_up = libc::pollfd {
-        fd: controller.as_fd().as_raw_fd(),
-        events: 0,
-        revents: 0,
-    };
-    // SAFETY: One live `pollfd`.
-    let ready = unsafe { libc::poll(&mut hang_up, 1, 60_000) };
-    assert_eq!(ready, 1, "the program did not end");
+    let ended = await_end_of_writers(controller, Some(Duration::from_secs(60)));
+    assert!(ended, "the program did not end");
 }
 
 /// Reads the terminal up to the line `ready`, sends `signal` if one is given once the program has
@@ -606,10 +601,6 @@ fn run_into(
 /// as on the JVM, with the same bytes out: from the program, from a hook in either shutdown, and
 /// with no hook registered at run time.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: macOS runs no program with a hook"
-)]
 fn a_write_that_cannot_block_fails_as_on_openjdk() {
     let fixture = ModalFixture::new("WriteWithoutRoom");
     let unread = vec![Step::AwaitEnd];
@@ -661,10 +652,6 @@ fn a_write_that_cannot_block_fails_as_on_openjdk() {
 /// The same on a terminal, which cannot be asked to write without blocking. How much a terminal
 /// takes varies from run to run, so the bytes are not compared.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: macOS runs no program with a hook"
-)]
 fn a_write_to_a_full_terminal_that_cannot_block_fails_as_on_openjdk() {
     let fixture = ModalFixture::new("WriteWithoutRoom");
     let jvm = {
@@ -840,10 +827,6 @@ fn non_blocking_input(text: &str, closed: bool) -> (OwnedFd, Option<PipeWriter>)
 /// on the JVM, after the bytes that were there: from the program, from a hook, and with no hook
 /// registered at run time. The end of the input is still its end.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: macOS runs no program with a hook"
-)]
 fn a_read_that_cannot_block_fails_as_on_openjdk() {
     let fixture = ModalFixture::new("NonBlockingRead");
     let cases = [
@@ -913,10 +896,6 @@ fn follow_reader(controller: impl Read + AsFd, signal: Option<&dyn Fn()>) {
 /// The same on a terminal: from the program, through the console, and from a hook in a signal's
 /// shutdown.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: macOS runs no program with a hook"
-)]
 fn a_read_of_a_terminal_that_cannot_block_fails_as_on_openjdk() {
     let fixture = ModalFixture::new("NonBlockingRead");
     for mode in ["file", "console", "signalled"] {

@@ -675,9 +675,9 @@ pub(crate) fn stop_ticks() {
     }
 }
 
-/// For the tests of `--run`, which arm a timer.
+/// Marks a call as under way that no one will leave, and returns whether the alarm for it exists.
 pub(crate) fn leave_an_open_armed() -> bool {
-    panic!("macOS has no per-signal timer")
+    arm().is_ok() && enter()
 }
 
 /// For the tests of `--run`, which arm a timer.

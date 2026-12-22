@@ -783,7 +783,33 @@ fn end_watcher(program: libc::pid_t) {
 
 /// macOS cannot be asked how much a pipe holds.
 pub fn pipe_capacity(_fd: BorrowedFd<'_>) -> usize {
-    panic!("tests/platform has no macos form of `pipe_capacity`")
+    65536
+}
+
+/// A stream that refuses every write. A pipe that is full and does not block does so here.
+pub fn full_stream() -> fs::File {
+    use std::io::{PipeReader, Write};
+
+    // The reader stays open, so that the pipe is full and not broken.
+    static FULL: OnceLock<(PipeReader, fs::File)> = OnceLock::new();
+    let (_, writer) = FULL.get_or_init(|| {
+        let (reader, writer) = io::pipe().expect("a pipe");
+        let mut writer = fs::File::from(OwnedFd::from(writer));
+        // SAFETY: `F_SETFL` changes only the flags of a pipe this process has just made.
+        let set = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+        assert_eq!(set, 0, "{}", io::Error::last_os_error());
+        // Single bytes at the end, since a longer write is refused while some room is left.
+        for size in [4096, 1] {
+            let refused = loop {
+                if let Err(refused) = writer.write_all(&vec![0; size]) {
+                    break refused;
+                }
+            };
+            assert_eq!(refused.kind(), io::ErrorKind::WouldBlock, "{refused}");
+        }
+        (reader, writer)
+    });
+    writer.try_clone().expect("share the pipe")
 }
 
 /// macOS has no `SOCK_SEQPACKET` in the Unix domain.
@@ -836,9 +862,9 @@ pub fn has_attribute(path: &Path, name: &str) -> bool {
         return true;
     }
     let err = io::Error::last_os_error();
-    assert_eq!(
-        err.raw_os_error(),
-        Some(libc::ENOATTR),
+    // A file this user cannot read does not show whether it has one, on Linux either.
+    assert!(
+        matches!(err.raw_os_error(), Some(libc::ENOATTR | libc::EACCES)),
         "getxattr of {}: {err}",
         path.display()
     );

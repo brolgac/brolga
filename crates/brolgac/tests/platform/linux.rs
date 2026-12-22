@@ -296,6 +296,14 @@ pub fn pipe_capacity(fd: BorrowedFd<'_>) -> usize {
     usize::try_from(capacity).expect("a positive capacity")
 }
 
+/// A stream that refuses every write.
+pub fn full_stream() -> fs::File {
+    fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("open /dev/full")
+}
+
 /// A connected pair of Unix `SOCK_SEQPACKET` sockets.
 pub fn seqpacket_pair() -> (OwnedFd, OwnedFd) {
     let mut ends = [0; 2];

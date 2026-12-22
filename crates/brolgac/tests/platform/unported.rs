@@ -99,6 +99,10 @@ pub fn pipe_capacity(_fd: BorrowedFd<'_>) -> usize {
     unported("pipe_capacity")
 }
 
+pub fn full_stream() -> fs::File {
+    unported("full_stream")
+}
+
 pub fn seqpacket_pair() -> (OwnedFd, OwnedFd) {
     unported("seqpacket_pair")
 }
