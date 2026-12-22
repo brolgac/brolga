@@ -21,10 +21,14 @@ use std::{
     mem::{size_of, zeroed},
     os::{
         fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
-        unix::{ffi::OsStrExt, fs::PermissionsExt, process::CommandExt},
+        unix::{
+            ffi::OsStrExt,
+            fs::PermissionsExt,
+            process::{CommandExt, ExitStatusExt},
+        },
     },
     path::{Path, PathBuf},
-    process::{Child, Command, ExitStatus},
+    process::{Child, Command, ExitStatus, Stdio},
     ptr,
     sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
@@ -844,53 +848,40 @@ pub fn has_attribute(path: &Path, name: &str) -> bool {
 /// Trimming the heap only saves memory, so there is nothing to port.
 pub fn release_unused_heap() {}
 
-#[cfg(test)]
-mod tests {
-    use std::{
-        fs,
-        os::unix::{fs::PermissionsExt, process::ExitStatusExt},
-        path::Path,
-        process::{Command, Stdio},
-        time::{Duration, Instant},
-    };
+#[test]
+fn a_program_over_its_bound_is_ended_without_the_supervisor() {
+    let mut command = Command::new("dd");
+    command
+        .args(["if=/dev/zero", "of=/dev/null", "bs=256m", "count=100000"])
+        .stderr(Stdio::null());
+    supervise_launch(&mut command, Some(64));
+    let mut child = command.spawn().expect("start dd under a watcher");
+    let handle = ProcessHandle::open(child.id()).expect("watch dd");
+    let ended = handle.exited_within(Duration::from_secs(10));
+    handle.signal(libc::SIGKILL);
+    let status = handle.reap(&mut child).expect("reap dd");
+    assert!(
+        ended,
+        "the watcher left a program of 256 MiB running past a bound of 64 MiB"
+    );
+    assert_eq!(status.signal(), Some(libc::SIGKILL), "{status}");
+}
 
-    use super::{ProcessHandle, supervise_launch, watch_with};
-
-    #[test]
-    fn a_program_over_its_bound_is_ended_without_the_supervisor() {
-        let mut command = Command::new("dd");
-        command
-            .args(["if=/dev/zero", "of=/dev/null", "bs=256m", "count=100000"])
-            .stderr(Stdio::null());
-        supervise_launch(&mut command, Some(64));
-        let mut child = command.spawn().expect("start dd under a watcher");
-        let handle = ProcessHandle::open(child.id()).expect("watch dd");
-        let ended = handle.exited_within(Duration::from_secs(10));
-        handle.signal(libc::SIGKILL);
-        let status = handle.reap(&mut child).expect("reap dd");
-        assert!(
-            ended,
-            "the watcher left a program of 256 MiB running past a bound of 64 MiB"
-        );
-        assert_eq!(status.signal(), Some(libc::SIGKILL), "{status}");
-    }
-
-    #[test]
-    fn a_watcher_that_is_not_ready_fails_the_launch() {
-        let dir = tempfile::tempdir().expect("a folder for a watcher");
-        let hung = dir.path().join("hung");
-        fs::write(&hung, "#!/bin/sh\nexec sleep 60\n").expect("write a watcher");
-        fs::set_permissions(&hung, fs::Permissions::from_mode(0o700)).expect("make it executable");
-        for (watcher, error) in [
-            (hung.as_path(), libc::ETIMEDOUT),
-            (Path::new("/usr/bin/false"), libc::ECHILD),
-        ] {
-            let mut command = Command::new("true");
-            watch_with(&mut command, watcher, None, Duration::from_secs(2));
-            let started = Instant::now();
-            let failed = command.spawn().expect_err("the launch fails");
-            assert_eq!(failed.raw_os_error(), Some(error), "{failed}");
-            assert!(started.elapsed() < Duration::from_secs(30), "{failed}");
-        }
+#[test]
+fn a_watcher_that_is_not_ready_fails_the_launch() {
+    let dir = tempfile::tempdir().expect("a folder for a watcher");
+    let hung = dir.path().join("hung");
+    fs::write(&hung, "#!/bin/sh\nexec sleep 60\n").expect("write a watcher");
+    fs::set_permissions(&hung, fs::Permissions::from_mode(0o700)).expect("make it executable");
+    for (watcher, error) in [
+        (hung.as_path(), libc::ETIMEDOUT),
+        (Path::new("/usr/bin/false"), libc::ECHILD),
+    ] {
+        let mut command = Command::new("true");
+        watch_with(&mut command, watcher, None, Duration::from_secs(2));
+        let started = Instant::now();
+        let failed = command.spawn().expect_err("the launch fails");
+        assert_eq!(failed.raw_os_error(), Some(error), "{failed}");
+        assert!(started.elapsed() < Duration::from_secs(30), "{failed}");
     }
 }

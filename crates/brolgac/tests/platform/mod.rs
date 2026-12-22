@@ -27,14 +27,18 @@
 use std::{collections::BTreeSet, io::Write as _, sync::Mutex};
 
 #[cfg(target_os = "linux")]
-#[path = "linux.rs"]
-mod os;
+mod linux;
 #[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-mod os;
+mod macos;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-#[path = "unported.rs"]
-mod os;
+mod unported;
+
+#[cfg(target_os = "linux")]
+use linux as os;
+#[cfg(target_os = "macos")]
+use macos as os;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use unported as os;
 
 pub use os::{
     LISTS_PROCESSES, ProcessHandle, SLEEPING_THREAD, address_space_limit, cpu_ticks,
