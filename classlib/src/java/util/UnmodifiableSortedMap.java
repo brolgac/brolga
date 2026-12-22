@@ -59,6 +59,23 @@ class UnmodifiableSortedMap<K, V> extends UnmodifiableSequencedMap<K, V> impleme
         return underlyingSortedMap().lastKey();
     }
 
+    /** A sorted map with no entries has none to take, as {@code SequencedMap.pollFirstEntry} says. */
+    @Override
+    public Map.Entry<K, V> pollFirstEntry() {
+        if (isEmpty()) {
+            return null;
+        }
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Map.Entry<K, V> pollLastEntry() {
+        if (isEmpty()) {
+            return null;
+        }
+        throw new UnsupportedOperationException();
+    }
+
     // brolgac: SortedMap's view over this wrapper, so writes through it are refused.
     @Override
     public SortedMap<K, V> reversed() {

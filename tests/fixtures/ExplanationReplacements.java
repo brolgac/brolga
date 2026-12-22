@@ -214,25 +214,14 @@ public class ExplanationReplacements {
 
     // BEGIN replacement: Scanner
     static void exampleScanner() throws Exception {
-        try (Scanner s = new Scanner("one two")) {
-            while (s.hasNext()) System.out.println(s.next());
+        try (Scanner s = new Scanner("1,000.5 7").useLocale(Locale.US)) {
+            System.out.println(s.nextDouble());
+            System.out.println(s.nextInt());
         }
-        try (Scanner s = new Scanner("123 4.5 ff")) {
-            System.out.println(new BigInteger(s.next()));
-            System.out.println(new BigDecimal(s.next()));
-            System.out.println(Integer.parseInt(s.next(), 16));
+        try (Scanner s = new Scanner("1.000,5")) {
+            String german = s.next();
+            System.out.println(Double.parseDouble(german.replace(".", "").replace(',', '.')));
         }
-        try (Scanner s = new Scanner("ab12cd")) {
-            Matcher matcher = Pattern.compile("[0-9]+").matcher(s.nextLine());
-            System.out.println(matcher.find() ? matcher.group() : "none");
-        }
-        Path path = Files.createTempFile("explain", ".txt");
-        try {
-            Files.writeString(path, "from file");
-            try (Scanner s = new Scanner(Files.newBufferedReader(path))) {
-                System.out.println(s.next());
-            }
-        } finally { Files.deleteIfExists(path); }
     }
     // END replacement: Scanner
 
