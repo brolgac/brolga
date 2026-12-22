@@ -136,6 +136,46 @@ pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int =
 #[cfg(target_os = "macos")]
 pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int = libc::O_SEARCH | libc::O_CLOEXEC;
 
+/// The version of macOS, such as `27.2`. `uname` has the kernel's.
+#[cfg(target_os = "macos")]
+pub(crate) fn product_version() -> Option<Vec<u8>> {
+    let mut version = vec![0_u8; 64];
+    let mut len = version.len();
+    // SAFETY: The name is a C string, and `version` has room for the `len` bytes.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"kern.osproductversion".as_ptr(),
+            version.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let end = version.iter().position(|&b| b == 0)?;
+    version.truncate(end);
+    (rc == 0 && end > 0).then_some(version)
+}
+
+/// The user's own folder for temporary files, with a slash at its end. `TMPDIR` does not count.
+#[cfg(target_os = "macos")]
+pub(crate) fn temporary_folder() -> Option<Vec<u8>> {
+    let mut folder = vec![0_u8; libc::PATH_MAX as usize];
+    // SAFETY: `folder` has room for that many bytes.
+    let len = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            folder.as_mut_ptr().cast(),
+            folder.len(),
+        )
+    };
+    // The length counts the NUL.
+    if len < 2 || len > folder.len() {
+        return None;
+    }
+    folder.truncate(len - 1);
+    Some(folder)
+}
+
 /// The free blocks a user may fill on the file system of `path`, and a block's size. None when the
 /// call fails, with `errno` set.
 #[cfg(target_os = "linux")]

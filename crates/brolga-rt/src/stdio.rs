@@ -188,10 +188,22 @@ pub extern "C" fn jrt_locale_encoding() -> i32 {
     stream_encoding(&locale_codeset()) as i32
 }
 
+/// The encoding of file names on macOS, which is UTF-8 in every locale. Linux programs ask
+/// [`jrt_locale_encoding`] instead.
+#[cfg(target_os = "macos")]
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_name_encoding() -> i32 {
+    StreamEncoding::Utf8 as i32
+}
+
 /// The codeset name of the locale the environment selects, such as `UTF-8` or
 /// `ANSI_X3.4-1968`. The C locale's codeset stands in when the machine lacks any locale the
 /// environment names, as `Locale.getDefault` does.
 pub(crate) fn locale_codeset() -> Vec<u8> {
+    #[cfg(target_os = "macos")]
+    if !crate::locale::selects_a_codeset() {
+        return b"UTF-8".to_vec();
+    }
     let name = if crate::locale::environment_locale_is_installed() {
         c""
     } else {
@@ -206,7 +218,15 @@ pub(crate) fn locale_codeset() -> Vec<u8> {
             !name.is_null(),
             "nl_langinfo returns a string for every valid item"
         );
-        CStr::from_ptr(name).to_bytes().to_vec()
+        let codeset = CStr::from_ptr(name).to_bytes();
+        // macOS has no codeset for a locale named without one, such as `en_US`.
+        #[cfg(target_os = "macos")]
+        let codeset = if codeset.is_empty() {
+            b"ISO8859-1"
+        } else {
+            codeset
+        };
+        codeset.to_vec()
     }
 }
 
@@ -227,6 +247,9 @@ pub(crate) fn decode_locale_bytes(bytes: &[u8]) -> String {
     if bytes.is_ascii() {
         return String::from_utf8(bytes.to_vec()).expect("ASCII is UTF-8");
     }
+    // Arguments are UTF-8 in every locale on macOS, as file names are.
+    #[cfg(target_os = "macos")]
+    let locale_codeset = || b"UTF-8".to_vec();
     match stream_encoding(&locale_codeset()) {
         StreamEncoding::Ascii => bytes
             .iter()

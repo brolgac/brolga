@@ -321,7 +321,7 @@ name = "macOS"
 status = "missing"
 size = "L"
 decision = "0060"
-note = "Not ready for use, and no release carries it. On Apple silicon programs build and run, and most of the tests against OpenJDK pass. `Files.getFileStore` and moving a folder to another volume throw, a copy with its attributes loses the flags that lock a file and fails when the resource fork does not fit, and the default locale, the temporary folder and some system properties differ from the JVM's."
+note = "Not ready for use, and no release carries it. On Apple silicon programs build and run, and most of the tests against OpenJDK pass. `Files.getFileStore` and moving a folder to another volume throw, a copy with its attributes loses the flags that lock a file and fails when the resource fork does not fit, and the default locale differs from the JVM's."
 code = [{ file = "jstdlib/java/nio/file/Files.java", contains = '"/proc/self/mountinfo"' }]
 
 [[runtime]]
@@ -1164,8 +1164,8 @@ fixtures = ["SortedMapReversed", "SortedMapReversedRange"]
 [[runtime]]
 name = "System properties and environment"
 status = "supported"
-note = "Properties are read from the host on first use. Machine facts such as `os.*`, `user.name`, `user.home`, `user.dir` and the encodings equal the JVM's; `user.language`, `user.script`, `user.country`, `user.variant` and their `.format` forms name the locales the environment selects (see Locales); `java.vm.*` and `java.vendor` name brolgac. `java.home` and `java.library.path` are absent, since there is no JDK installation or native library path."
-fixtures = ["SystemProperties", "DefaultLocale"]
+note = "Properties are read from the host on first use. Machine facts such as `os.*`, `user.name`, `user.home`, `user.dir` and the encodings equal the JVM's; `user.language`, `user.script`, `user.country`, `user.variant` and their `.format` forms name the locales the environment selects (see Locales); `java.vm.*` and `java.vendor` name brolgac. `java.home` and `java.library.path` are absent, since there is no JDK installation or native library path. On macOS, in a locale whose codeset isn't UTF-8, a value of `System.getenv` outside ASCII reads wrong, where the JVM takes UTF-8."
+fixtures = ["SystemProperties", "DefaultLocale", "HostFacts547"]
 
 [[runtime]]
 covers = { members = ["java/util/logging/Logger.getLogger", "java/util/logging/Logger.getResourceBundle", "java/util/logging/Logger.setResourceBundle", "java/util/logging/Logger.logrb"] }

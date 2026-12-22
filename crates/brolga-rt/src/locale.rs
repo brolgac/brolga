@@ -179,6 +179,15 @@ pub(crate) fn environment_locale_is_installed() -> bool {
     *INSTALLED.get_or_init(probe_environment_locale)
 }
 
+/// Whether a variable that decides the codeset is set. The JVM takes UTF-8 when none is, though
+/// the C library then answers as for `C`.
+#[cfg(target_os = "macos")]
+pub(crate) fn selects_a_codeset() -> bool {
+    ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
 fn probe_environment_locale() -> bool {
     // SAFETY: A null name only queries. Only one thread runs Java code, so no other thread uses
     // the process locale while it changes, and the result is copied before the next call.

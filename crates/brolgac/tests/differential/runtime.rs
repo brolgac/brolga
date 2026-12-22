@@ -308,6 +308,54 @@ fn system_properties_and_environment_match_openjdk() {
     assert_fixture_parity_all_modes("DefaultLocale", &[("LC_ALL", "C")]);
 }
 
+/// The system's name and version, the encodings, the temporary folder and the zone, by what the
+/// environment sets. An empty locale variable counts as unset.
+#[test]
+fn host_facts_match_openjdk() {
+    let unset = [("LC_ALL", ""), ("LC_CTYPE", ""), ("LANG", "")];
+    let mut cases = vec![unset.to_vec()];
+    for change in [
+        ("LANG", "C"),
+        ("LANG", "en_US"),
+        ("LC_CTYPE", "UTF-8"),
+        ("LC_ALL", "C"),
+        ("LC_ALL", "xx_YY.UTF-8"),
+        ("LC_ALL", "fr_CA.ISO8859-1"),
+        ("TMPDIR", "/nowhere"),
+        ("TZ", ""),
+        ("TZ", ":Europe/Paris"),
+        ("TZ", "Nowhere/City"),
+        ("TZ", "UTC0"),
+        ("TZ", "GMT+3"),
+        ("TZ", "/usr/share/zoneinfo/Asia/Tokyo"),
+    ] {
+        let mut env = unset.to_vec();
+        env.retain(|(name, _)| *name != change.0);
+        env.push(change);
+        cases.push(env);
+    }
+    let invocations: Vec<Invocation<'_>> = cases
+        .iter()
+        .map(|env| Invocation {
+            env,
+            ..Default::default()
+        })
+        .collect();
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("HostFacts547.java")]],
+        workdir.path(),
+    );
+    assert_class_dir_parity_in(
+        workdir.path(),
+        "HostFacts547",
+        &invocations,
+        Default::default(),
+        None,
+        IrText::Drop,
+    );
+}
+
 /// Program classes in `javax`, `sun`, `jdk` and `com.sun`, and a default-package class named
 /// `jdk`: their frames print without a module and are compared exactly.
 #[test]
