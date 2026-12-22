@@ -1,14 +1,15 @@
 //! Whether the process runs with privileges its user did not start it with, and the one way the
 //! runtime reads its own environment variables.
 //!
-//! A set-user-ID, set-group-ID or file-capability program has `AT_SECURE` set in its auxiliary
-//! vector. The runtime's own variables (`BROLGA_*`, `JRT_*` and `JAVA_TOOL_OPTIONS`) change
-//! limits and collector behaviour, so a privileged process does not read them. Every such read
-//! goes through [`own_variable`].
+//! Linux reports privilege through `AT_SECURE` in its auxiliary vector. macOS reports set-ID
+//! history through `issetugid`, and unequal real and effective IDs also mark a privileged process.
+//! The runtime's own variables (`BROLGA_*`, `JRT_*` and `JAVA_TOOL_OPTIONS`) change limits and
+//! collector behaviour, so a privileged process does not read them. Every such read goes through
+//! [`own_variable`].
 
 use std::ffi::OsString;
 
-/// Whether `AT_SECURE` is set for this process.
+/// Whether the platform reports elevated or changed process privileges.
 pub fn is_privileged() -> bool {
     #[cfg(test)]
     if let Some(faked) = faked::get() {
@@ -19,11 +20,11 @@ pub fn is_privileged() -> bool {
 
 #[cfg(not(miri))]
 fn secure_exec() -> bool {
-    // SAFETY: `getauxval` only reads the auxiliary vector the kernel gave this process.
-    unsafe { libc::getauxval(libc::AT_SECURE) != 0 }
+    // The platform answers whether the process has acquired elevated privileges.
+    crate::platform::is_privileged()
 }
 
-/// Miri cannot read the auxiliary vector, and a process it runs is never set-user-ID.
+/// Miri cannot inspect OS privilege state, and a process it runs is never set-user-ID.
 #[cfg(miri)]
 fn secure_exec() -> bool {
     false

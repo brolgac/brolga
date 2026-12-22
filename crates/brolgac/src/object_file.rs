@@ -7,12 +7,12 @@
 use std::{
     fs::{self, File},
     io,
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::fs::MetadataExt,
-    },
+    os::{fd::OwnedFd, unix::fs::MetadataExt},
     path::{Path, PathBuf},
 };
+
+#[cfg(any(target_os = "linux", test))]
+use std::os::fd::{AsRawFd, FromRawFd};
 
 use crate::CompilerError;
 
@@ -64,6 +64,7 @@ impl ObjectFile {
 }
 
 /// Where `/proc` shows `file` to this process and its children.
+#[cfg(target_os = "linux")]
 pub(crate) fn proc_path(file: &File) -> io::Result<PathBuf> {
     // This process's number as the mounted `/proc` counts it, which differs from `getpid`
     // inside a PID namespace that kept an outer `/proc`.
@@ -93,6 +94,7 @@ fn require_path_to(file: &File, path: &Path) -> Result<(), CompilerError> {
 
 /// An empty file in memory, closed on `exec` and sealed against being made executable, since
 /// nothing runs it. A kernel before 6.3 refuses the seal's flag, so it gets a call without it.
+#[cfg(target_os = "linux")]
 fn memory_file() -> io::Result<OwnedFd> {
     let create = |flags| {
         // SAFETY: the name is a NUL-terminated string.
@@ -107,6 +109,16 @@ fn memory_file() -> io::Result<OwnedFd> {
         Err(e) if e.raw_os_error() == Some(libc::EINVAL) => create(libc::MFD_CLOEXEC),
         result => result,
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn proc_path(_file: &File) -> io::Result<PathBuf> {
+    panic!("macOS object file staging without /proc is not implemented")
+}
+
+#[cfg(target_os = "macos")]
+fn memory_file() -> io::Result<OwnedFd> {
+    panic!("macOS object file staging without memfd_create is not implemented")
 }
 
 #[cfg(test)]

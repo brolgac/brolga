@@ -86,7 +86,7 @@ impl Destination {
     fn of(output: &Path) -> Self {
         let found = OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_PATH)
+            .custom_flags(destination_open_flags())
             .open(output);
         match found {
             Ok(found) if found.metadata().is_ok_and(|m| !m.is_file() && !m.is_dir()) => {
@@ -200,6 +200,16 @@ fn held_path(file: &File) -> io::Result<PathBuf> {
 
 fn identity(metadata: &Metadata) -> (u64, u64) {
     (metadata.dev(), metadata.ino())
+}
+
+#[cfg(target_os = "linux")]
+fn destination_open_flags() -> libc::c_int {
+    libc::O_PATH
+}
+
+#[cfg(target_os = "macos")]
+fn destination_open_flags() -> libc::c_int {
+    panic!("macOS destination inspection without O_PATH is not implemented")
 }
 
 #[cfg(test)]

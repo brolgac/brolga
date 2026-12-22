@@ -139,3 +139,8 @@ build-configs:
 # Print verify's UNOPT_SAMPLE and NOTRAP_SAMPLE (scripts/verify_samples.py), derived from what the differential tests compile (scripts/build_config_sample.py).
 build-config-sample:
     nice -n 10 {{no_core}} python3 scripts/build_config_sample.py
+
+# Cross-check that every workspace crate compiles for Apple silicon without network access.
+macos-check:
+    @rustup target list --installed | grep -qx aarch64-apple-darwin || { echo 'missing aarch64-apple-darwin; run rustup target add aarch64-apple-darwin' >&2; exit 1; }
+    CARGO_NET_OFFLINE=true cargo clippy --workspace --target aarch64-apple-darwin -- -D warnings

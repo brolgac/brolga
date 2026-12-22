@@ -8407,3 +8407,5 @@ mod tests {
         assert!(!final_at("\u{10A0F}\u{3A3}"));
     }
 }
+
+mod platform;
