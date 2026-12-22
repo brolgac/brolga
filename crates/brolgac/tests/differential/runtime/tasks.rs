@@ -1970,7 +1970,8 @@ fn only_a_program_that_uses_a_concurrent_linked_collection_links_one() {
 
 /// A program that uses neither the double adder and the accumulators nor `SplittableRandom` links
 /// none of them, also when it uses `Random` and `LongAdder`. A program that uses one group links
-/// that group and not the other.
+/// that group and not the other. A program with an `EnumSet` and an `EnumMap` and no random
+/// numbers links nothing of the generator names either.
 #[test]
 fn only_a_program_that_uses_an_adder_or_splittable_random_links_it() {
     let kept = OptConfig {
@@ -2017,6 +2018,15 @@ fn only_a_program_that_uses_an_adder_or_splittable_random_links_it() {
         "SplittableRandomWithoutTasks does not link SplittableRandom"
     );
     assert!(linked("SplittableRandomWithoutTasks", &adders).is_empty());
+
+    let enums = TaskProgram::build_with("EnumCollectionsWithoutRandom", kept.clone());
+    enums.assert_parity_and_success(&[]);
+    let names: Vec<String> = enums
+        .defined_symbols()
+        .into_iter()
+        .filter(|s| s.contains("random_RandomAlgorithms"))
+        .collect();
+    assert!(names.is_empty(), "{} links {names:?}", enums.name);
 }
 
 /// A wait on a blocking queue that nothing can end gets the deadlock report, with threads and
