@@ -321,8 +321,8 @@ name = "macOS"
 status = "missing"
 size = "L"
 decision = "0060"
-note = "Not usable. The runtime and compiler compile for Apple silicon, and nothing has been linked or run on a Mac. Signal timers, waits that a signal can interrupt, non-blocking writes and copying file attributes are not written there."
-code = [{ file = "crates/brolga-rt/src/shutdown.rs", contains = 'panic!("macOS atomic signal wait is not implemented")' }]
+note = "Not usable. The runtime and compiler compile for Apple silicon, and nothing has been linked or run on a Mac. Some parts of the runtime, such as copying a file's attributes, are not written there."
+code = [{ file = "crates/brolga-rt/src/fs.rs", contains = 'panic!("macOS file attributes need a birth-time availability check")' }]
 
 [[runtime]]
 name = "Windows"
