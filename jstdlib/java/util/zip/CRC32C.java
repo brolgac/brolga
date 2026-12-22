@@ -1,0 +1,46 @@
+package java.util.zip;
+
+import java.nio.ByteBuffer;
+
+/** CRC-32C, the CRC of iSCSI (RFC 3720 section 12.1), over the Castagnoli polynomial. */
+public final class CRC32C implements Checksum {
+    private static final int[] TABLES = ReflectedCrc.tables(0x82f63b78);
+
+    private int crc;
+
+    public CRC32C() {}
+
+    @Override
+    public void update(int b) {
+        crc = ReflectedCrc.update(TABLES, crc, b);
+    }
+
+    @Override
+    public void update(byte[] b, int off, int len) {
+        ByteRange.check(b, off, len);
+        crc = ReflectedCrc.update(TABLES, crc, b, off, len);
+    }
+
+    @Override
+    public void update(ByteBuffer buffer) {
+        if (!buffer.hasArray()) {
+            Checksum.super.update(buffer);
+            return;
+        }
+        int position = buffer.position();
+        int limit = buffer.limit();
+        int start = buffer.arrayOffset() + position;
+        crc = ReflectedCrc.update(TABLES, crc, buffer.array(), start, limit - position);
+        buffer.position(limit);
+    }
+
+    @Override
+    public void reset() {
+        crc = 0;
+    }
+
+    @Override
+    public long getValue() {
+        return crc & 0xffffffffL;
+    }
+}

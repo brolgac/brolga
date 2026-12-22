@@ -898,7 +898,7 @@ mod tests {
             ("java/lang/Class", "isRecord", "ClassMetadata"),
             (
                 "java/util/concurrent/CompletableFuture",
-                "completedStage",
+                "delayedExecutor",
                 "CompletableFuture",
             ),
             ("java/lang/Class", "getResource", "ResourceURLs"),
@@ -1229,12 +1229,6 @@ mod tests {
                 "newSingleThreadScheduledExecutor",
                 "ScheduledExecutors",
                 "#339",
-            ),
-            (
-                "java/util/concurrent/CompletableFuture",
-                "completedStage",
-                "CompletableFuture",
-                "#501",
             ),
             (
                 "java/util/concurrent/CompletableFuture",

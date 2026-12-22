@@ -22,10 +22,14 @@ package java.util;
 import java.io.Serializable;
 import java.util.Objects;
 import java.util.RandomAccess;
+import java.util.function.BinaryOperator;
+import java.util.function.DoubleBinaryOperator;
+import java.util.function.IntBinaryOperator;
 import java.util.function.IntFunction;
 import java.util.function.IntToDoubleFunction;
 import java.util.function.IntToLongFunction;
 import java.util.function.IntUnaryOperator;
+import java.util.function.LongBinaryOperator;
 import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
@@ -2514,6 +2518,71 @@ public final class Arrays {
     public static void setAll(double[] array, IntToDoubleFunction generator) {
         for (int i = 0; i < array.length; ++i) {
             array[i] = generator.applyAsDouble(i);
+        }
+    }
+
+    /*
+     * The prefix methods run on the calling thread, which the API allows: the function is
+     * documented as associative and free of side effects, so any order of application gives the
+     * documented result.
+     */
+    public static <T> void parallelPrefix(T[] array, BinaryOperator<T> op) {
+        Objects.requireNonNull(op);
+        for (int i = 1; i < array.length; ++i) {
+            array[i] = op.apply(array[i - 1], array[i]);
+        }
+    }
+
+    public static <T> void parallelPrefix(T[] array, int fromIndex, int toIndex, BinaryOperator<T> op) {
+        Objects.requireNonNull(op);
+        checkArrayRange(array.length, fromIndex, toIndex);
+        for (int i = fromIndex + 1; i < toIndex; ++i) {
+            array[i] = op.apply(array[i - 1], array[i]);
+        }
+    }
+
+    public static void parallelPrefix(long[] array, LongBinaryOperator op) {
+        Objects.requireNonNull(op);
+        for (int i = 1; i < array.length; ++i) {
+            array[i] = op.applyAsLong(array[i - 1], array[i]);
+        }
+    }
+
+    public static void parallelPrefix(long[] array, int fromIndex, int toIndex, LongBinaryOperator op) {
+        Objects.requireNonNull(op);
+        checkArrayRange(array.length, fromIndex, toIndex);
+        for (int i = fromIndex + 1; i < toIndex; ++i) {
+            array[i] = op.applyAsLong(array[i - 1], array[i]);
+        }
+    }
+
+    public static void parallelPrefix(double[] array, DoubleBinaryOperator op) {
+        Objects.requireNonNull(op);
+        for (int i = 1; i < array.length; ++i) {
+            array[i] = op.applyAsDouble(array[i - 1], array[i]);
+        }
+    }
+
+    public static void parallelPrefix(double[] array, int fromIndex, int toIndex, DoubleBinaryOperator op) {
+        Objects.requireNonNull(op);
+        checkArrayRange(array.length, fromIndex, toIndex);
+        for (int i = fromIndex + 1; i < toIndex; ++i) {
+            array[i] = op.applyAsDouble(array[i - 1], array[i]);
+        }
+    }
+
+    public static void parallelPrefix(int[] array, IntBinaryOperator op) {
+        Objects.requireNonNull(op);
+        for (int i = 1; i < array.length; ++i) {
+            array[i] = op.applyAsInt(array[i - 1], array[i]);
+        }
+    }
+
+    public static void parallelPrefix(int[] array, int fromIndex, int toIndex, IntBinaryOperator op) {
+        Objects.requireNonNull(op);
+        checkArrayRange(array.length, fromIndex, toIndex);
+        for (int i = fromIndex + 1; i < toIndex; ++i) {
+            array[i] = op.applyAsInt(array[i - 1], array[i]);
         }
     }
 
