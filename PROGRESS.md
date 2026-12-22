@@ -186,6 +186,7 @@ This file is reference material: what has merged, the ABI and runtime invariants
 - **`JRT_POLL_REQUESTED`** is set by the signal handler of a hook program and never cleared until the process ends. `JRT_PENDING_SIGNAL` keeps its meaning for the runtime's own readers. The poll saves the process-wide pending exception on the polling task's own roots across the switch and puts it back.
 - **A program that can reach `Runtime.addShutdownHook` is `JavaThreads::Cooperative`.**
 - **A runtime change that programs without a feature never call leaves those programs byte-identical**: add no runtime entry whose name they would carry, add lines to a runtime source only after every item they link, and give an existing helper no second caller.
+- A branch in generated code that leaves its symbol has a relocation, and no symbol starts in the middle of a function. Apple's linker splits the code of an object at every symbol, then drops and moves the pieces. A new interior symbol or a plain distance to another function would break there and still work on Linux.
 
 ## Toolchain & Crate Constraints
 
