@@ -1,24 +1,20 @@
-//! `ppoll`, `pwritev2` and a POSIX timer for each signal.
+//! `ppoll`, `pwritev2` and a POSIX timer for each stop signal.
 
-use std::{mem, ptr, sync::atomic::Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
+use std::{
+    mem, ptr,
+    sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering, fence},
+};
+
+use libc::c_int;
 
 use super::Source;
 use crate::shutdown::{
-    FILES, Hooks, IN_CALL, JRT_PENDING_SIGNAL, WANT, Wait, Wrote, after, begin_if_signalled,
-    end_call, errno, file_bit, hook_awaits_turn, pending_signal, refuse_hooked_copy, returned,
-    signals_are_deferred, timer_of, wait, wait_for_room_hooked,
+    BEGUN, FILES, Hooks, JRT_PENDING_SIGNAL, Wait, Wrote, after, begin_if_signalled, errno,
+    file_bit, for_signal, hook_awaits_turn, pending_signal, refuse_hooked_copy, returned,
+    signals_are_deferred, wait, wait_for_room_hooked,
 };
-
-pub(crate) type TimerSpec = libc::itimerspec;
-
-pub(crate) type TimerId = libc::timer_t;
-
-pub(crate) fn is_timer_code(code: libc::c_int) -> bool {
-    code == libc::SI_TIMER
-}
-
-#[inline(always)]
-pub(crate) fn require_timer_support() {}
 
 /// Waits until a source is ready or has an error, or `limit` passes, and returns what `ppoll`
 /// does. `mask` is the thread's signal mask for as long as the call waits (select(2)), and with
@@ -50,28 +46,233 @@ pub(crate) unsafe fn write_nowait(fd: i32, part: &libc::iovec) -> isize {
     unsafe { libc::pwritev2(fd, part, 1, -1, libc::RWF_NOWAIT) }
 }
 
-pub(crate) unsafe fn timer_settime(
-    id: TimerId,
-    flags: libc::c_int,
-    spec: *const TimerSpec,
-    old: *mut TimerSpec,
-) -> libc::c_int {
-    // SAFETY: The caller supplies valid timer state and pointers.
-    unsafe { libc::timer_settime(id, flags, spec, old) }
+/// How long after a timer is armed, and after each tick, the next tick comes.
+const TICK_NANOS: libc::c_long = 20_000_000;
+
+/// Set while a call that [`enter`] or [`attempt_write`] guards is under way, in a program that
+/// can register a hook.
+static IN_CALL: AtomicBool = AtomicBool::new(false);
+
+/// How many ticks the handler has taken, which shows a test that one was delivered.
+#[cfg(test)]
+static TICKS_SEEN: AtomicUsize = AtomicUsize::new(0);
+
+/// What ends a call in flight for one of the `SIGNALS`: a timer, which sends that signal once
+/// each time it is armed. A signal ignored at startup gets no handler, and an ignored signal
+/// interrupts nothing, so each signal has its own. Once created a timer is never deleted.
+///
+/// A tick arms the next one, so a timer that the system will not let the program set or stop
+/// sends at most the tick already on its way. A resource limit or a sandbox can refuse the
+/// timer or a setting of it, and then an open that misses the signal waits until another one
+/// arrives.
+pub(crate) struct Timer {
+    /// Whether `id` names a timer. 0 is a valid id.
+    created: AtomicBool,
+    id: AtomicPtr<libc::c_void>,
+    /// Whether one stop is still to be tried for a setting. A tick may be on its way either
+    /// way.
+    armed: AtomicBool,
 }
 
-pub(crate) unsafe fn timer_gettime(id: TimerId, left: *mut TimerSpec) -> libc::c_int {
-    // SAFETY: The caller supplies a valid timer and output pointer.
-    unsafe { libc::timer_gettime(id, left) }
+static TIMERS: [Timer; 3] = [const {
+    Timer {
+        created: AtomicBool::new(false),
+        id: AtomicPtr::new(ptr::null_mut()),
+        armed: AtomicBool::new(false),
+    }
+}; 3];
+
+/// Nonzero while an [`attempt_write`] that a ready hook waits for is under way: the signal
+/// whose timer interrupts it.
+static WANT: AtomicI32 = AtomicI32::new(0);
+
+/// Whether a tick of `signal` still has a call to interrupt: one that a signal came before, or a
+/// write that keeps a hook waiting.
+fn ticks_wanted(signal: c_int) -> bool {
+    IN_CALL.load(Ordering::SeqCst)
+        && (WANT.load(Ordering::SeqCst) == signal
+            || !BEGUN.load(Ordering::SeqCst) && JRT_PENDING_SIGNAL.load(Ordering::SeqCst) != 0)
 }
 
-pub(crate) unsafe fn timer_create(
-    clock: libc::clockid_t,
-    event: *mut libc::sigevent,
-    id: *mut TimerId,
-) -> libc::c_int {
-    // SAFETY: The caller supplies initialized event and output storage.
-    unsafe { libc::timer_create(clock, event, id) }
+/// Each stop signal's timer, in the order of `SIGNALS`.
+pub(crate) fn interrupts() -> &'static [Timer; 3] {
+    &TIMERS
+}
+
+/// The timer of `signal`, which is one of the `SIGNALS`.
+pub(crate) fn interrupt_of(signal: c_int) -> &'static Timer {
+    for_signal(&TIMERS, signal)
+}
+
+impl Timer {
+    /// Creates the timer of `signal`, once per process.
+    pub(crate) fn prepare(&self, signal: c_int) {
+        if self.created.load(Ordering::SeqCst) {
+            return;
+        }
+        // SAFETY: A zeroed `sigevent` is valid, and `timer_create` writes only `id`.
+        unsafe {
+            let mut event: libc::sigevent = mem::zeroed();
+            event.sigev_notify = libc::SIGEV_SIGNAL;
+            event.sigev_signo = signal;
+            let mut id: libc::timer_t = ptr::null_mut();
+            if libc::timer_create(libc::CLOCK_MONOTONIC, &mut event, &mut id) == 0 {
+                self.id.store(id, Ordering::SeqCst);
+                self.created.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    /// Asks for one tick `nanos` from now, or for none when `nanos` is 0, and returns whether
+    /// the system agreed. Async-signal-safe (signal-safety(7)).
+    fn set(&self, nanos: libc::c_long) -> bool {
+        let time = |tv_nsec| libc::timespec { tv_sec: 0, tv_nsec };
+        let spec = libc::itimerspec {
+            it_interval: time(0),
+            it_value: time(nanos),
+        };
+        // SAFETY: A created timer is never deleted, and `spec` outlives the call.
+        let set = unsafe {
+            libc::timer_settime(self.id.load(Ordering::SeqCst), 0, &spec, ptr::null_mut())
+        };
+
+        set == 0
+    }
+
+    /// Takes back the tick of a setting, once. When the system refuses, that tick still comes,
+    /// and can interrupt an unrelated call as a signal does.
+    fn stop(&self) {
+        if self.armed.load(Ordering::SeqCst) {
+            self.armed.store(false, Ordering::SeqCst);
+            self.set(0);
+        }
+    }
+
+    /// Whether a tick of this signal can be on its way, as one can once its timer exists.
+    pub(crate) fn may_tick(&self) -> bool {
+        self.created.load(Ordering::SeqCst)
+    }
+
+    /// Takes a signal that is one of this timer's ticks, which arms the next one while a call
+    /// still needs it, and returns whether it was one.
+    ///
+    /// # Safety
+    /// `info` must be null or the live `siginfo_t` of a delivery of `signal`.
+    pub(crate) unsafe fn take_tick(&self, signal: c_int, info: *mut libc::siginfo_t) -> bool {
+        // SAFETY: The caller's `info`, which is not null.
+        if info.is_null() || unsafe { (*info).si_code } != libc::SI_TIMER {
+            return false;
+        }
+        // This tick is spent.
+        self.armed.store(false, Ordering::SeqCst);
+        self.ask(signal);
+        #[cfg(test)]
+        TICKS_SEEN.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+
+    /// Arms the timer, which is `signal`'s, if a call is in the system that a tick should
+    /// interrupt.
+    pub(crate) fn ask(&self, signal: c_int) {
+        if !self.created.load(Ordering::SeqCst) || !ticks_wanted(signal) {
+            return;
+        }
+        // Stored before the setting, so that a cleanup that runs meanwhile stops the tick.
+        let before = self.armed.swap(true, Ordering::SeqCst);
+        if !self.set(TICK_NANOS) {
+            // A refused setting can leave an earlier one scheduled.
+            self.armed.store(before, Ordering::SeqCst);
+        } else if !ticks_wanted(signal) {
+            // On another thread the call has returned or the shutdown begun, and its cleanup
+            // may have run before this setting, so this stops the tick whatever `armed` says.
+            self.armed.store(false, Ordering::SeqCst);
+            self.set(0);
+        }
+    }
+}
+
+/// What has to happen before a stop signal gets the handler that ends calls in flight. The timers
+/// need nothing.
+#[inline(always)]
+pub(crate) fn install() {}
+
+/// Marks a call that can wait for good as under way, so that a signal from here on ends it.
+/// Returns false, with the call not entered, if a signal is already pending.
+#[inline(always)]
+pub(crate) fn enter() -> bool {
+    IN_CALL.store(true, Ordering::SeqCst);
+    // Pairs with the fence in the stop handler, whose signal is stored with `Relaxed`.
+    fence(Ordering::SeqCst);
+    if JRT_PENDING_SIGNAL.load(Ordering::SeqCst) != 0 {
+        leave();
+        return false;
+    }
+    true
+}
+
+/// Ends the span in which a handler arms a timer. A call that armed none makes no system call
+/// here.
+pub(crate) fn leave() {
+    IN_CALL.store(false, Ordering::SeqCst);
+    WANT.store(0, Ordering::SeqCst);
+    TIMERS.iter().for_each(Timer::stop);
+}
+
+/// Takes back what an open of an earlier run may have left: the flag, then each tick that may be
+/// on its way.
+pub(crate) fn stop_ticks() {
+    leave();
+}
+
+/// Sets the flag and arms `SIGTERM`'s timer an hour ahead, and returns whether it was set.
+pub(crate) fn leave_an_open_armed() -> bool {
+    let timer = &TIMERS[2];
+    timer.prepare(libc::SIGTERM);
+    IN_CALL.store(true, Ordering::SeqCst);
+    timer.armed.store(true, Ordering::SeqCst);
+    set_after(timer, 3600, 0)
+}
+
+/// Sets `SIGTERM`'s timer to fire once, `millis` from now, with no record of it. Returns whether
+/// there was a timer and it was set.
+pub(crate) fn leave_a_stale_tick(millis: u32) -> bool {
+    let timer = &TIMERS[2];
+    timer.created.load(Ordering::SeqCst)
+        && set_after(timer, 0, libc::c_long::from(millis) * 1_000_000)
+}
+
+fn set_after(timer: &Timer, tv_sec: libc::time_t, tv_nsec: libc::c_long) -> bool {
+    let spec = libc::itimerspec {
+        it_interval: libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        },
+        it_value: libc::timespec { tv_sec, tv_nsec },
+    };
+    // SAFETY: A created timer is never deleted, and `spec` outlives the call.
+    let set =
+        unsafe { libc::timer_settime(timer.id.load(Ordering::SeqCst), 0, &spec, ptr::null_mut()) };
+    set == 0
+}
+
+/// How many of the timers exist, and whether the flag is set or one of them is running. `None`
+/// if the system will not say.
+pub(crate) fn open_tick_state() -> Option<(usize, bool)> {
+    let exists = |timer: &&Timer| timer.created.load(Ordering::SeqCst);
+    let mut outstanding = IN_CALL.load(Ordering::SeqCst);
+    for timer in TIMERS.iter().filter(exists) {
+        // SAFETY: A zeroed `itimerspec` is valid, the timer exists, and `timer_gettime` writes
+        // only into `left`.
+        let left = unsafe {
+            let mut left: libc::itimerspec = mem::zeroed();
+            if libc::timer_gettime(timer.id.load(Ordering::SeqCst), &mut left) != 0 {
+                return None;
+            }
+            left
+        };
+        outstanding |= left.it_value.tv_sec != 0 || left.it_value.tv_nsec != 0;
+    }
+    Some((TIMERS.iter().filter(exists).count(), outstanding))
 }
 
 /// What came of a write that asked not to block, keeping apart the one write that was made to
@@ -97,18 +298,18 @@ fn attempt_write(fd: i32, bytes: &[u8]) -> Option<Wrote> {
     let want = hook_awaits_turn();
     WANT.store(want, Ordering::SeqCst);
     IN_CALL.store(true, Ordering::SeqCst);
-    std::sync::atomic::fence(Ordering::SeqCst);
+    fence(Ordering::SeqCst);
     if JRT_PENDING_SIGNAL.load(Ordering::SeqCst) != 0 {
-        end_call();
+        leave();
         return None;
     }
     if want != 0 {
-        timer_of(want).arm(want);
+        interrupt_of(want).ask(want);
     }
     // SAFETY: The call reads only `bytes`.
     let n = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
     let wrote = usize::try_from(n).map_err(|_| errno());
-    end_call();
+    leave();
     Some(wrote)
 }
 
@@ -258,12 +459,18 @@ fn write_copy_hooked(fd: i32, copy: Vec<u8>, mut offer: Offer) -> isize {
 
 #[cfg(test)]
 mod tests {
-    use libc::c_int;
+    use std::time::Duration;
 
     use super::*;
     use crate::{
         gc,
-        shutdown::{close, hook_program, memory_file, reset, write},
+        shutdown::{
+            HELD, HOLD, JRT_POLL_REQUESTED, SIGNALS, close, empty_set, handler_ticking,
+            hook_program, jrt_install_signal_handlers, jrt_set_shutdown_hook_count,
+            jrt_set_shutdown_runner_ticking, jrt_signals_hold, jrt_signals_release_hooked,
+            leave_an_open_armed, memory_file, on_signal_ticking, open_tick_state,
+            reinstall_signal_handlers, reset, status_of, stop_ticks, write,
+        },
     };
 
     /// Runs `f` on a new thread whose `pwritev2` fails with `errno` without reaching the kernel's
@@ -595,5 +802,189 @@ mod tests {
         let length = reader.recv(&mut received).expect("receive");
         assert!(received[..length] == sent, "one datagram");
         reset();
+    }
+
+    /// A call after one that a tick was wanted for is not ticked for it.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no timers or signals")]
+    fn a_call_after_a_wanted_one_is_not_ticked() {
+        let _guard = gc::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset();
+        IN_CALL.store(true, Ordering::SeqCst);
+        WANT.store(libc::SIGTERM, Ordering::SeqCst);
+        assert!(ticks_wanted(libc::SIGTERM));
+        leave();
+        IN_CALL.store(true, Ordering::SeqCst);
+        assert!(!ticks_wanted(libc::SIGTERM));
+        IN_CALL.store(false, Ordering::SeqCst);
+    }
+
+    const TIMER_CHILD: &str = "BROLGA_TIMER_TEST_CHILD";
+
+    /// How many of the three timers are running.
+    fn running_timers() -> usize {
+        TIMERS
+            .iter()
+            .filter(|timer| {
+                assert!(timer.created.load(Ordering::SeqCst), "the timers exist");
+                // SAFETY: A zeroed `itimerspec` is valid, the timer exists, and `timer_gettime`
+                // writes only into `left`.
+                let left = unsafe {
+                    let mut left: libc::itimerspec = mem::zeroed();
+                    assert_eq!(
+                        libc::timer_gettime(timer.id.load(Ordering::SeqCst), &mut left),
+                        0
+                    );
+                    left
+                };
+                left.it_value.tv_sec != 0 || left.it_value.tv_nsec != 0
+            })
+            .count()
+    }
+
+    fn installed(signal: c_int) -> libc::sighandler_t {
+        // SAFETY: A zeroed `sigaction` is valid, and the call only writes it.
+        unsafe {
+            let mut action: libc::sigaction = mem::zeroed();
+            assert_eq!(libc::sigaction(signal, ptr::null(), &mut action), 0);
+            action.sa_sigaction
+        }
+    }
+
+    fn raise(signal: c_int) {
+        // SAFETY: `raise` has no preconditions; the handler runs before it returns.
+        assert_eq!(unsafe { libc::raise(signal) }, 0);
+    }
+
+    fn kernel_call_handler(signal: c_int) {
+        on_signal_ticking(signal, ptr::null_mut(), ptr::null_mut());
+    }
+
+    /// Runs in a process of its own, which it ends with `SIGTERM`.
+    fn timer_child() {
+        reset();
+        // SAFETY: `alarm` has no preconditions. It ends a child that hangs.
+        unsafe { libc::alarm(20) };
+        // Whatever the test process inherited, the child needs all three signals handled.
+        for signal in SIGNALS {
+            // SAFETY: `SIG_DFL` is a valid disposition.
+            unsafe { libc::signal(signal, libc::SIG_DFL) };
+        }
+        jrt_install_signal_handlers();
+        // SAFETY: The test starts no task and returns from no `main`, so the runner is never
+        // called.
+        unsafe { jrt_set_shutdown_runner_ticking(ptr::dangling()) };
+        jrt_set_shutdown_hook_count(1);
+        let forget_signal = || JRT_PENDING_SIGNAL.store(0, Ordering::SeqCst);
+
+        // A signal outside an open, as during a long library call, arms nothing.
+        raise(libc::SIGHUP);
+        assert_eq!(running_timers(), 0);
+        forget_signal();
+
+        // Nor does a release outside an open. One inside an open arms the timer.
+        for (opening, running) in [(false, 0), (true, 1)] {
+            jrt_signals_hold();
+            kernel_call_handler(libc::SIGTERM);
+            assert_eq!(running_timers(), 0, "a held signal arms nothing");
+            IN_CALL.store(opening, Ordering::SeqCst);
+            jrt_signals_release_hooked();
+            assert_eq!(running_timers(), running);
+            leave();
+            assert_eq!(running_timers(), 0);
+            forget_signal();
+        }
+
+        // A tick that comes during a hold changes nothing that is held.
+        let polls = JRT_POLL_REQUESTED.load(Ordering::SeqCst);
+        jrt_signals_hold();
+        // SAFETY: A zeroed `siginfo_t` is valid.
+        let mut tick: libc::siginfo_t = unsafe { mem::zeroed() };
+        tick.si_code = libc::SI_TIMER;
+        on_signal_ticking(libc::SIGTERM, &mut tick, ptr::null_mut());
+        assert_eq!(HOLD.load(Ordering::SeqCst), HELD);
+        assert_eq!(JRT_PENDING_SIGNAL.load(Ordering::SeqCst), 0);
+        assert_eq!(JRT_POLL_REQUESTED.load(Ordering::SeqCst), polls);
+        jrt_signals_release_hooked();
+        assert_eq!(running_timers(), 0);
+
+        // `--run` takes back the flag and the tick around a program.
+        leave_an_open_armed();
+        assert_eq!(open_tick_state(), (3, true));
+        stop_ticks();
+        assert_eq!(open_tick_state(), (3, false));
+
+        // A tick that finds the shutdown begun stops its timer.
+        IN_CALL.store(true, Ordering::SeqCst);
+        raise(libc::SIGINT);
+        assert_eq!(running_timers(), 1);
+        BEGUN.store(true, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(running_timers(), 0);
+
+        // A host takes a signal that has a timer, and blocks it. The next install gives it the
+        // handler that knows ticks again, and unblocks it.
+        reset();
+        let mut term = empty_set();
+        let mut mask = empty_set();
+        // SAFETY: `SIG_DFL` is a valid disposition, and both sets are initialized and live.
+        unsafe {
+            libc::signal(libc::SIGTERM, libc::SIG_DFL);
+            libc::sigaddset(&mut term, libc::SIGTERM);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &term, ptr::null_mut());
+            reinstall_signal_handlers();
+            libc::pthread_sigmask(libc::SIG_BLOCK, ptr::null(), &mut mask);
+            assert_eq!(libc::sigismember(&mask, libc::SIGTERM), 0);
+        }
+
+        // A tick that comes late, to a run with no hook, ends nothing.
+        let seen = TICKS_SEEN.load(Ordering::SeqCst);
+        assert!(TIMERS[2].set(TICK_NANOS));
+        while TICKS_SEEN.load(Ordering::SeqCst) == seen {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(TICKS_SEEN.load(Ordering::SeqCst), seen + 1);
+        assert!(!TIMERS[2].armed.load(Ordering::SeqCst));
+        assert_eq!(JRT_POLL_REQUESTED.load(Ordering::SeqCst), 0);
+        assert_eq!(JRT_PENDING_SIGNAL.load(Ordering::SeqCst), 0);
+        assert_eq!(installed(libc::SIGTERM), handler_ticking());
+        println!("survived the leftover tick");
+
+        // A signal the host ignores stays ignored.
+        // SAFETY: `SIG_IGN` is a valid disposition.
+        unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+        reinstall_signal_handlers();
+        assert_eq!(installed(libc::SIGHUP), libc::SIG_IGN);
+
+        // With no hook a real signal still ends the process.
+        raise(libc::SIGTERM);
+        unreachable!("the signal ended the process");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no timers or processes")]
+    fn a_timer_ticks_only_for_an_open_and_a_leftover_tick_ends_nothing() {
+        if std::env::var_os(TIMER_CHILD).is_some() {
+            timer_child();
+        }
+        let child = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "--exact",
+                "waits::linux::tests::a_timer_ticks_only_for_an_open_and_a_leftover_tick_ends_nothing",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(TIMER_CHILD, "1")
+            .output()
+            .expect("the child runs");
+        let out = String::from_utf8_lossy(&child.stdout);
+        let err = String::from_utf8_lossy(&child.stderr);
+        assert_eq!(
+            child.status.code(),
+            Some(status_of(libc::SIGTERM as u8)),
+            "{out}{err}"
+        );
+        assert!(out.contains("survived the leftover tick"), "{out}{err}");
     }
 }
