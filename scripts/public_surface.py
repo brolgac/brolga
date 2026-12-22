@@ -21,6 +21,7 @@ usage: public_surface.py compiler [--release]   every sort but the library, from
 
 import argparse
 import collections
+import dataclasses
 import fnmatch
 import pathlib
 import re
@@ -123,14 +124,32 @@ class Source:
         return found
 
 
+@dataclasses.dataclass(frozen=True)
+class Escaped:
+    """An ordinary string literal with an escape. What it holds is not read."""
+    word: str
+
+
 def string(word):
     """What a string literal holds, however it is spelled, or None for another token."""
     match = re.fullmatch(r'c?(?:"(.*)"|r(#*)"(.*)"\2)', word, re.S)
-    return None if match is None else match[1] if match[1] is not None else match[3]
+    if match is None:
+        return None
+    if match[1] is None:
+        return match[3]
+    return Escaped(word) if "\\" in match[1] else match[1]
 
 
 def strings(words):
     return [held for held in map(string, words) if held is not None]
+
+
+def public(held, where):
+    """The strings, which are to be public names."""
+    for name in held:
+        if isinstance(name, Escaped):
+            raise CannotTell(f"{where}: {name.word} has an escape, so the name is not read")
+    return held
 
 
 def sources(repo):
@@ -187,10 +206,10 @@ def options(files, constants):
                 spelled += constant(constants, word, source, 0)
         if not spelled:
             raise CannotTell(f"{CLI}: no name for {variant}")
-        choices = strings(values[variant])
+        choices = public(strings(values[variant]), f"{CLI}: {variant}")
         if ("OneOf" in values[variant]) != bool(choices):
             raise CannotTell(f"{CLI}: the values of {variant} are not written in its arm")
-        for name in spelled:
+        for name in public(spelled, f"{CLI}: {variant}"):
             yield name
             yield from (f"{name}={choice}" for choice in choices)
 
@@ -200,7 +219,7 @@ def project_keys(files):
     keys = arms(source, "ProjectSetting", "key")
     if set(keys) != set(variants(source, "ProjectSetting")):
         raise CannotTell(f"{PROJECT}: key does not name each setting once")
-    return [f"program.{strings(words)[0]}" for words in keys.values()]
+    return [f"program.{public(strings(words), PROJECT)[0]}" for words in keys.values()]
 
 
 # ---- environment variables --------------------------------------------------------------------
@@ -227,12 +246,12 @@ def read(files, source, at, constants, seen):
         at += 1
         word = source.words[at]
     if (name := string(word)) is not None:
-        return {name}
+        return set(public([name], source.at(at)))
     while source.words[at + 1:at + 3] == [":", ":"]:
         at += 3
         word = source.words[at]
     if re.fullmatch(r"[A-Z][A-Z_0-9]+", word):
-        return set(constant(constants, word, source, at))
+        return set(public(constant(constants, word, source, at), source.at(at)))
     if (source.path, word, at) in seen:
         return set()
     seen = seen | {(source.path, word, at)}
@@ -382,6 +401,8 @@ def serde(attributes, where):
             if key not in SERDE_KNOWN:
                 raise CannotTell(f"{where}: serde({key})")
             found[key] = string(words[i + 2]) if words[i + 1] == "=" else True
+            if key in ("rename", "tag"):
+                public([found[key]], where)
             i += 4 if words[i + 1] == "=" else 2
     return found
 
@@ -469,6 +490,7 @@ def by_hand(source, at):
     definitions = source.find("struct", name)
     if not written or others or len(definitions) != 1 or None in written:
         raise CannotTell(f"{source.at(at)}: {name} is in a report and the fields it writes are not literals")
+    public(written, source.at(at))
     found = JsonType(source, definitions[0], [])
     found.items = written
     return found
@@ -741,12 +763,24 @@ def selftest():
         files = [macro, Source("b.rs", 'const KEY: &str = "OLD";')]
         assert environment(files, all_constants(files)) == {"NEW"}
 
+        # A raw string holds what it shows. An ordinary one with an escape is no public name.
+        files = [Source("a.rs", 'fn f() { std::env::var(r"A\\x42"); }')]
+        assert environment(files, all_constants(files)) == {"A\\x42"}
+
         # What the script cannot read is an error and not silence.
         for path, text in [("crates/brolga-rt/src/lib.rs", runtime + "fn odd() { let name = pick(); own_variable(name); }"),
                            ("crates/brolgac/src/report.rs", report.replace('"message", &text', "name, &text")),
                            ("crates/brolgac/src/report.rs", report + "fn other(x: &X) { serde_json::to_string(x); }"),
                            ("crates/brolgac/src/report.rs", report.replace("#[serde(flatten)]", "#[serde(untagged)]")),
-                           (CLI, cli.replace("pub enum CliOption { Main,", "pub enum CliOption { Main, Added,"))]:
+                           (CLI, cli.replace("pub enum CliOption { Main,", "pub enum CliOption { Main, Added,")),
+                           (CLI, cli.replace('"--main"', '"--\\x6dain"')),
+                           (CLI, cli.replace('("json",', '("\\x6ason",')),
+                           (PROJECT, project.replace('"max-heap"', '"max\\x2dheap"')),
+                           ("crates/brolga-rt/src/lib.rs", runtime.replace('var("DIRECT")', 'var("DIR\\x45CT")')),
+                           ("crates/brolga-rt/src/lib.rs", runtime.replace('"B_HEAP"', '"B_\\x48EAP"')),
+                           ("crates/brolgac/src/report.rs", report.replace('rename = "use"', 'rename = "\\x75se"')),
+                           ("crates/brolgac/src/report.rs", report.replace('tag = "kind"', 'tag = "k\\x69nd"')),
+                           ("crates/brolgac/src/report.rs", report.replace('"message"', '"mess\\x61ge"'))]:
             write(whole | {path: text})
             try:
                 compiler(repo)
