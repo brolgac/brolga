@@ -1481,6 +1481,16 @@ licences = ["Apache-2.0"]
 edited = false
 
 [[file]]
+class = "java.nio.channels.Channel"
+path = "java/nio/channels/Channel.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/nio/channels/TChannel.java"
+upstream_sha256 = "74795aee7da0cdce0237be1a074686c5164132cd4f3e6eb01b3fcaf74a8dd01d"
+import_sha256 = "87aceee9439a9068ce6c68a8baaadd9c887001d56a9a11404d60b917c3890f05"
+header_sha256 = "0052bf028f989a0dbfaf2ea51fee4256390a9ddc857f029384a6f37786725fbd"
+licences = ["Apache-2.0"]
+edited = false
+
+[[file]]
 class = "java.nio.channels.ClosedChannelException"
 path = "java/nio/channels/ClosedChannelException.java"
 upstream = "classlib/src/main/java/org/teavm/classlib/java/nio/channels/TClosedChannelException.java"
@@ -1489,6 +1499,16 @@ import_sha256 = "16128d828694083a7d06202d03ab1f6784c6faa40e993efa82790cdfea0a6a7
 header_sha256 = "0052bf028f989a0dbfaf2ea51fee4256390a9ddc857f029384a6f37786725fbd"
 licences = ["Apache-2.0"]
 edited = true
+
+[[file]]
+class = "java.nio.channels.ReadableByteChannel"
+path = "java/nio/channels/ReadableByteChannel.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/nio/channels/TReadableByteChannel.java"
+upstream_sha256 = "bf50e4bed12eef46e0b5075ca47b5d2383734efd2db1e3acda35f7db39620bcb"
+import_sha256 = "e9294b7ce1ef1f10671738182aae4f97ff86d722270b693a5c23b38a825a4fbc"
+header_sha256 = "0052bf028f989a0dbfaf2ea51fee4256390a9ddc857f029384a6f37786725fbd"
+licences = ["Apache-2.0"]
+edited = false
 
 [[file]]
 class = "java.nio.charset.CharacterCodingException"
