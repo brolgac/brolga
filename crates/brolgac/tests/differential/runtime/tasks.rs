@@ -26,7 +26,11 @@ use super::super::common::{
     under_asan,
 };
 use super::has_exited;
-use crate::{oracle, test_program::TestProgram};
+use crate::{
+    oracle,
+    platform::{self, on_linux},
+    test_program::TestProgram,
+};
 
 const LAUNCHER: &str = "TasksLaunch";
 
@@ -239,6 +243,10 @@ fn class_initialization_nested_deep_on_a_task_overflows_cleanly() {
 /// own to refuse, so this checks the native program alone. ASan reserves more address space
 /// than the limit allows, so it is skipped there.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a refused allocation is forced with an address-space limit, which macOS rejects"
+)]
 fn a_refused_task_stack_throws_and_publishes_nothing() {
     if under_asan() {
         return;
@@ -851,20 +859,13 @@ fn signalled_after_ready(mut cmd: Command, args: &[&str], on_output: bool) -> Ou
 /// reads, and never wait.
 fn wait_until_the_print_waits(stdout: &std::process::ChildStdout, pid: u32, args: &[&str]) {
     use std::{
-        os::fd::AsRawFd,
+        os::fd::{AsFd, AsRawFd},
         time::{Duration, Instant},
     };
 
     let fd = stdout.as_raw_fd();
-    // SAFETY: `fd` is an open pipe end, and `F_GETPIPE_SZ` takes no argument.
-    let capacity = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
-    assert!(capacity > 0);
-    let sleeping = || {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("read the stat");
-        // The state follows the parenthesized command name.
-        stat.rsplit_once(") ")
-            .is_some_and(|(_, rest)| rest.starts_with('S'))
-    };
+    let capacity = platform::pipe_capacity(stdout.as_fd());
+    let sleeping = || platform::process_state(pid).expect("the program runs") == 'S';
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let mut queued: libc::c_int = 0;
@@ -872,7 +873,7 @@ fn wait_until_the_print_waits(stdout: &std::process::ChildStdout, pid: u32, args
         // writes one `int`.
         let asked = unsafe { libc::ioctl(fd, libc::FIONREAD, &raw mut queued) };
         assert_eq!(asked, 0);
-        if queued >= capacity && sleeping() {
+        if usize::try_from(queued).expect("a byte count") >= capacity && sleeping() {
             return;
         }
         assert!(
@@ -890,6 +891,10 @@ fn wait_until_the_print_waits(stdout: &std::process::ChildStdout, pid: u32, args
 /// past it after the hook started. The hook's line follows the whole of the long one, and the
 /// process ends with 128 + 15, as on OpenJDK 25.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a full pipe is measured with `F_GETPIPE_SZ`"
+)]
 fn a_signal_while_a_print_waits_for_room_finishes_the_print_before_the_hook_prints_as_on_openjdk() {
     let program = TaskProgram::build("SignalInPrint");
     let args = ["write"];
@@ -905,11 +910,19 @@ fn a_signal_while_a_print_waits_for_room_finishes_the_print_before_the_hook_prin
 /// A yielding hook cannot consume the waiting writer's slice after the pipe is drained.
 /// The polling control exercises the same long sort without a voluntary yield.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a full pipe is measured with `F_GETPIPE_SZ`"
+)]
 fn a_yielding_hook_leaves_a_waiting_writer_a_slice_as_on_openjdk() {
     yielding_hook_leaves_writer_a_slice(OptConfig::all_enabled());
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a full pipe is measured with `F_GETPIPE_SZ`"
+)]
 fn a_yielding_hook_leaves_a_waiting_writer_a_slice_without_java_optimization() {
     yielding_hook_leaves_writer_a_slice(OptConfig::disabled());
 }
@@ -944,6 +957,10 @@ fn yielding_hook_leaves_writer_a_slice(opt: OptConfig) {
 /// thread keeps waiting inside the print, and a hook that prints only to standard error runs,
 /// after which the process ends with 128 + 15. The JVM does the same.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a full pipe is measured with `F_GETPIPE_SZ`"
+)]
 fn a_signal_while_a_print_waits_for_a_reader_who_never_comes_runs_the_hooks() {
     use std::{
         io::{BufRead, Read},
@@ -1084,7 +1101,10 @@ fn only_a_program_that_reaches_the_runner_links_the_scheduler() {
     };
     let runner = |symbol: &str| symbol.contains("lang_Thread___5f_5fjrtRun");
     let tables = ["JRT_TASK_PATHS", "JRT_HOOK_TASK_PATHS"];
-    let scheduler = |symbol: &str| tables.contains(&symbol) || runner(symbol);
+    // The runner is found by a part of its name. A table is its whole name.
+    let tables_named =
+        on_linux("needs a macOS port: the task tables are matched by their ELF names");
+    let scheduler = |symbol: &str| tables_named && tables.contains(&symbol) || runner(symbol);
     for name in [
         "LocksWithoutTasks",
         "LibraryLocksWithoutTasks",
@@ -1096,6 +1116,8 @@ fn only_a_program_that_reaches_the_runner_links_the_scheduler() {
         "BlockingQueuesWithoutTasks",
         "PoolWithoutTasks",
         "SkipListWithoutTasks",
+        "AddersWithoutTasks",
+        "SplittableRandomWithoutTasks",
     ] {
         let one = TaskProgram::build_with(name, kept.clone());
         one.assert_parity_and_success(&[]);
@@ -1120,7 +1142,7 @@ fn only_a_program_that_reaches_the_runner_links_the_scheduler() {
             .filter(|table| symbols.iter().any(|s| s == table))
             .collect();
         assert!(
-            linked == [table] || under_asan() && linked.contains(&table),
+            !tables_named || linked == [table] || under_asan() && linked.contains(&table),
             "{name} links the task paths {linked:?}"
         );
         assert!(
@@ -1466,6 +1488,10 @@ fn running_after_signal(mut cmd: Command, ready: Ready, marker: &str) -> (bool, 
 /// every allocation, which the hook's allocations do while `main` waits with the buffer it reads
 /// into.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a pipe's writing end does not count its unread bytes there"
+)]
 fn a_signal_at_a_prompt_lets_main_finish_its_line_before_the_hook_reads_the_next_as_on_openjdk() {
     use std::io::{BufRead, Read, Write};
 
@@ -1591,12 +1617,7 @@ fn wait_until_sleeping(pid: u32) {
 
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
-        let stat = fs::read_to_string(format!("/proc/{pid}/stat")).expect("read the stat");
-        // The state follows the parenthesized command name.
-        if stat
-            .rsplit_once(") ")
-            .is_some_and(|(_, rest)| rest.starts_with('S'))
-        {
+        if platform::process_state(pid).expect("the program runs") == 'S' {
             return;
         }
         assert!(Instant::now() < deadline, "the program never waits");
@@ -1966,6 +1987,67 @@ fn only_a_program_that_uses_a_concurrent_linked_collection_links_one() {
     }
 }
 
+/// A program that uses neither the double adder and the accumulators nor `SplittableRandom` links
+/// none of them, also when it uses `Random` and `LongAdder`. A program that uses one group links
+/// that group and not the other. A program with an `EnumSet` and an `EnumMap` and no random
+/// numbers links nothing of the generator names either.
+#[test]
+fn only_a_program_that_uses_an_adder_or_splittable_random_links_it() {
+    let kept = OptConfig {
+        symbols: Symbols::Kept,
+        ..test_build(OptConfig::all_enabled())
+    };
+    let adders = |symbol: &str| {
+        symbol.contains("atomic_DoubleAdder")
+            || symbol.contains("atomic_LongAccumulator")
+            || symbol.contains("atomic_DoubleAccumulator")
+    };
+    let splittable = |symbol: &str| symbol.contains("util_SplittableRandom");
+    let linked = |name: &'static str, named: &dyn Fn(&str) -> bool| -> Vec<String> {
+        TaskProgram::build_with(name, kept.clone())
+            .defined_symbols()
+            .into_iter()
+            .filter(|s| named(s))
+            .collect()
+    };
+    let without = TaskProgram::build_with("RandomWithoutSplittable", kept.clone());
+    without.assert_parity_and_success(&[]);
+    for name in [
+        "RandomWithoutSplittable",
+        "LatchesWithoutTasks",
+        "FuturesWithoutTasks",
+        "ConcurrentLinkedWithoutTasks",
+    ] {
+        let a = linked(name, &adders);
+        let s = linked(name, &splittable);
+        assert!(a.is_empty() && s.is_empty(), "{name} links {a:?} {s:?}");
+    }
+    let from_adders = linked("AddersWithoutTasks", &adders);
+    for class in ["DoubleAdder", "LongAccumulator", "DoubleAccumulator"] {
+        assert!(
+            from_adders.iter().any(|s| s.contains(class)),
+            "AddersWithoutTasks does not link {class}"
+        );
+    }
+    assert!(linked("AddersWithoutTasks", &splittable).is_empty());
+    assert!(
+        linked("SplittableRandomWithoutTasks", &splittable)
+            .iter()
+            .any(|s| s.contains("SplittableRandom")),
+        "SplittableRandomWithoutTasks does not link SplittableRandom"
+    );
+    assert!(linked("SplittableRandomWithoutTasks", &adders).is_empty());
+
+    let enums = TaskProgram::build_with("EnumCollectionsWithoutRandom", kept.clone());
+    enums.assert_parity_and_success(&[]);
+    let names: Vec<String> = enums
+        .defined_symbols()
+        .into_iter()
+        .filter(|s| s.contains("random_RandomAlgorithms"))
+        .collect();
+    assert!(names.is_empty(), "{} links {names:?}", enums.name);
+}
+
 /// A wait on a blocking queue that nothing can end gets the deadlock report, with threads and
 /// without: a take with no element to come, an add with no room to come, at either end of a
 /// deque, and both sides of a synchronous queue. The JVM waits for good, so only the native side
@@ -2332,6 +2414,10 @@ fn common_pool_waits_match_openjdk_and_keep_the_worker_count() {
 /// the running-worker count is restored so at most `parallelism` workers start tasks afterwards.
 /// ASan reserves more address space than the limit allows, so it is skipped there.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a refused allocation is forced with an address-space limit, which macOS rejects"
+)]
 fn a_refused_common_pool_worker_keeps_the_worker_count() {
     if under_asan() {
         return;

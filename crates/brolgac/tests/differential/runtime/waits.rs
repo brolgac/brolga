@@ -17,8 +17,8 @@ use std::{
 use tempfile::TempDir;
 
 use super::{
-    Log, ModalFixture, OpenWindow, Seen, Step, allow_preload, assert_same_lines, follow_steps,
-    make_fifo, signalled_process, signalled_process_over, sorted_lines,
+    Log, ModalFixture, OpenWindow, Seen, Step, Waits, allow_preload, assert_same_lines,
+    follow_steps, make_fifo, signalled_process, signalled_process_over, sorted_lines,
 };
 use crate::{
     common::{
@@ -28,6 +28,11 @@ use crate::{
     terminal::{Screen, open_terminal},
     test_program::{self, TestProgram},
 };
+
+// The same, and the writes, with the waits of macOS.
+#[cfg(target_os = "linux")]
+#[path = "macos_waits.rs"]
+mod macos;
 
 const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM];
 
@@ -45,6 +50,14 @@ impl WaitWindow {
 
     /// The shim with the fixture `class`.
     fn of(class: &'static str) -> Self {
+        Self::with(class, Waits::Host)
+    }
+
+    fn on(waits: Waits) -> Self {
+        Self::with("WaitWindow", waits)
+    }
+
+    fn with(class: &'static str, waits: Waits) -> Self {
         let work = TempDir::new().expect("scratch dir");
         fs::write(
             work.path().join("wait_window.c"),
@@ -67,7 +80,7 @@ impl WaitWindow {
         );
         let shim = work.path().join("wait_window.so");
         Self {
-            fixture: ModalFixture::new(class),
+            fixture: ModalFixture::on(class, waits),
             _work: work,
             shim,
         }
@@ -201,53 +214,65 @@ fn assert_wait_parity(mode: &str, what: &str, mut native: Output, jvm: &Output) 
     ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal before `ppoll`"
 )]
 fn a_signal_just_before_a_wait_runs_the_hook() {
-    let program = WaitWindow::new();
-    std::thread::scope(|scope| {
-        let program = &program;
-        let runs = [
+    signal_just_before_waits(
+        &WaitWindow::new(),
+        &[
             ("read", "wait fd 0 in"),
             ("sleep", "wait none timed"),
             ("idle", "wait none unlimited"),
             ("flood", "wait fd 1 out"),
-        ]
-        .map(|(mode, wait)| {
-            spawn_in_test(scope, move || {
-                for signal in STOP_SIGNALS {
-                    let jvm = program.jvm(mode, signal);
-                    let number = signal.to_string();
-                    let raise = format!("raise {signal}");
-                    for how in builds(&program.fixture, signal) {
-                        let what = format!("{} signal {signal}", program.fixture.what(how, mode));
-                        let mut env = vec![
-                            ("SLEEP", "600000"),
-                            ("WAIT_WINDOW_SIGNAL", number.as_str()),
-                            ("WAIT_WINDOW_RAISE", "before"),
-                        ];
-                        let run = program.run(how, mode, &[], &env);
-                        assert_eq!(
-                            run.events,
-                            [wait, &raise, "interrupted"],
-                            "{what}: {:?}",
-                            run.output
-                        );
-                        assert_wait_parity(mode, &what, run.output, &jvm);
+        ],
+    );
+}
 
-                        let site = run.site.expect("the shim says where the wait blocked");
-                        env.pop();
-                        env.extend([("WAIT_WINDOW_RAISE", "block"), ("WAIT_WINDOW_SITE", &site)]);
-                        let what = format!("{what} before the block");
-                        let run = program.run(how, mode, &[], &env);
-                        assert_eq!(
-                            run.events,
-                            [&raise, "unblocked"],
-                            "{what}: {:?}",
-                            run.output
-                        );
-                        assert_wait_parity(mode, &what, run.output, &jvm);
+/// Each of `waits` is a mode of the program and the wait it blocks in.
+fn signal_just_before_waits(program: &WaitWindow, waits: &[(&str, &str)]) {
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = waits
+            .iter()
+            .map(|&(mode, wait)| {
+                spawn_in_test(scope, move || {
+                    for signal in STOP_SIGNALS {
+                        let jvm = program.jvm(mode, signal);
+                        let number = signal.to_string();
+                        let raise = format!("raise {signal}");
+                        for how in builds(&program.fixture, signal) {
+                            let what =
+                                format!("{} signal {signal}", program.fixture.what(how, mode));
+                            let mut env = vec![
+                                ("SLEEP", "600000"),
+                                ("WAIT_WINDOW_SIGNAL", number.as_str()),
+                                ("WAIT_WINDOW_RAISE", "before"),
+                            ];
+                            let run = program.run(how, mode, &[], &env);
+                            assert_eq!(
+                                run.events,
+                                [wait, &raise, "interrupted"],
+                                "{what}: {:?}",
+                                run.output
+                            );
+                            assert_wait_parity(mode, &what, run.output, &jvm);
+
+                            let site = run.site.expect("the shim says where the wait blocked");
+                            env.pop();
+                            env.extend([
+                                ("WAIT_WINDOW_RAISE", "block"),
+                                ("WAIT_WINDOW_SITE", &site),
+                            ]);
+                            let what = format!("{what} before the block");
+                            let run = program.run(how, mode, &[], &env);
+                            assert_eq!(
+                                run.events,
+                                [&raise, "unblocked"],
+                                "{what}: {:?}",
+                                run.output
+                            );
+                            assert_wait_parity(mode, &what, run.output, &jvm);
+                        }
                     }
-                }
+                })
             })
-        });
+            .collect();
         for run in runs {
             join_rethrowing(run);
         }
@@ -264,9 +289,11 @@ fn a_signal_just_before_a_wait_runs_the_hook() {
     ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal after `ppoll`"
 )]
 fn a_signal_as_a_wait_ends_is_not_lost() {
-    let program = WaitWindow::new();
+    signal_as_waits_end(&WaitWindow::new());
+}
+
+fn signal_as_waits_end(program: &WaitWindow) {
     std::thread::scope(|scope| {
-        let program = &program;
         let runs = [
             ("sleep", None, ["wait none timed", "expired"]),
             (
@@ -321,7 +348,10 @@ fn a_signal_as_a_wait_ends_is_not_lost() {
     ignore = "needs a macOS port: an `LD_PRELOAD` library ends a wait that spins"
 )]
 fn a_read_of_a_closed_descriptor_reports_its_error() {
-    let program = WaitWindow::new();
+    read_of_a_closed_descriptor(&WaitWindow::new());
+}
+
+fn read_of_a_closed_descriptor(program: &WaitWindow) {
     let closed = ["sh", "-c", "exec \"$0\" \"$@\" <&-"];
     for how in program.fixture.compiled(false) {
         let what = program.fixture.what(how, "closed");
@@ -446,9 +476,12 @@ fn jvm_on_unread_terminal(program: &WaitWindow, signal: libc::c_int) -> (Option<
     ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal before `write`"
 )]
 fn a_signal_stops_a_program_writing_to_a_full_terminal_as_on_openjdk() {
-    let program = WaitWindow::new();
+    signals_stop_a_writer_to_a_full_terminal(&WaitWindow::new());
+}
+
+fn signals_stop_a_writer_to_a_full_terminal(program: &WaitWindow) {
     for signal in STOP_SIGNALS {
-        let jvm = jvm_on_unread_terminal(&program, signal);
+        let jvm = jvm_on_unread_terminal(program, signal);
         assert_eq!(jvm, (Some(128 + signal), "hook\n".to_owned()));
         let number = signal.to_string();
         let stopped = [

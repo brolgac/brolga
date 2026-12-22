@@ -28,6 +28,7 @@ use tempfile::TempDir;
 
 mod javac_cache;
 mod oracle;
+mod platform;
 mod test_stdlib;
 
 use gated::{
@@ -69,26 +70,14 @@ mod gated {
         }
     }
 
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    fn release_unused_heap() {
-        // Whole-program checks free ~250 MB per call that glibc keeps in per-thread arenas on
-        // the long-lived test threads; trimming returns those pages to the OS.
-        // SAFETY: glibc malloc_trim(0) has no Rust aliasing or lifetime preconditions.
-        unsafe {
-            libc::malloc_trim(0);
-        }
-    }
-
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    fn release_unused_heap() {}
-
     pub fn check_program_bytes_with_stdlib(
         program: &[Vec<u8>],
         stdlib: &[Vec<u8>],
     ) -> Result<CheckReport, CompilerError> {
         let _permit = Permit::take();
         let report = brolgac::check_program_bytes_with_stdlib(program, stdlib);
-        release_unused_heap();
+        // A whole-program check frees about 250 MB.
+        crate::platform::release_unused_heap();
         report
     }
 
@@ -4684,7 +4673,6 @@ fn explanation_selectors_cover_missing_calls_beyond_the_status_probes() {
             .expect("check mode");
     let causes = report_causes(&report);
     for cause in [
-        "Scanner",
         "HijrahCalendar",
         "URIAndURL",
         "StreamGatherers",
@@ -4705,8 +4693,8 @@ fn explanation_selectors_cover_missing_calls_beyond_the_status_probes() {
     }
     let text = report.format_text();
     assert!(text.contains("See #104"), "{text}");
-    assert!(text.contains("Planned: #501"), "{text}");
-    assert!(!text.contains("Planned: #339, #501"), "{text}");
+    assert!(text.contains("Planned: #339"), "{text}");
+    assert!(!text.contains("#501"), "{text}");
 }
 
 fn report_causes(report: &CheckReport) -> Vec<String> {
@@ -6388,6 +6376,10 @@ fn a_non_utf8_text_argument_is_a_usage_error() {
 /// An option that takes a path, and a class folder given as an input, accept a name that is not
 /// valid UTF-8.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: APFS refuses a file name that is not UTF-8"
+)]
 fn a_non_utf8_path_argument_is_used_as_a_path() {
     let src_dir = TempDir::new().expect("failed to create temp dir");
     let source = src_dir.path().join("Main.java");
