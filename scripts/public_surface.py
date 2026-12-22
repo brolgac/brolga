@@ -31,7 +31,7 @@ import tomllib
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import stdlib_api  # noqa: E402
-from weaker_check import Unparsed, group_ends, tokens  # noqa: E402
+from weaker_check import Unparsed, declarations, group_ends, tokens  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 LIST = "tests/public-surface.toml"
@@ -113,39 +113,16 @@ class Source:
         """The strings each constant holds, by its name. A `static mut` holds none, because a
         write can change it."""
         found = {}
-        openers = {end: start for start, end in self.ends.items()}
-        for i, word in enumerate(self.words):
-            if word not in ("const", "static") or (word == "const" and self.opens_no_item(i, openers)):
-                continue
-            mutable = self.words[i:i + 2] == ["static", "mut"]
-            at = i + 2 if mutable else i + 1
-            # A declaration is a name and one `:`, which the `::` of a global type may follow.
-            # `const libc::c_char` and `const { ::a::b() }` are not one.
-            name, *after = self.words[at:at + 4]
-            if not (re.fullmatch(r"\w+", name) and after[:1] == [":"]
-                    and (after[1:2] != [":"] or after[2:3] == [":"])):
-                continue
-            j = at + 2
+        for name in declarations(self.words, self.ends).values():
+            j = name + 2
             while self.words[j] not in ("=", ";"):
                 j = self.ends[j] if self.words[j] in ("(", "[") else j + 1
             end = j
             while self.words[end] != ";":
                 end = self.ends[end] if self.words[end] in ("(", "[", "{") else end + 1
-            found[name] = [] if mutable else strings(self.words[j:end])
+            mutable = self.words[name - 1] == "mut"
+            found[self.words[name]] = [] if mutable else strings(self.words[j:end])
         return found
-
-    def opens_no_item(self, i, openers):
-        """Whether the `const` at `i` belongs to a pointer, `*const T`, or to a generic parameter,
-        `<const N`."""
-        before = i - 1
-        if before >= 0 and self.words[before] == "*":
-            # In a macro, `$(…)*` and `$(…),*` repeat, and an item may follow.
-            return not any(self.words[j] == ")" and self.words[openers[j + 1] - 1] == "$"
-                           for j in (before - 1, before - 2))
-        # Past the attributes of a generic parameter.
-        while before >= 0 and self.words[before] == "]" and self.words[openers[before + 1] - 1] == "#":
-            before = openers[before + 1] - 2
-        return before >= 0 and self.words[before] in ("<", ",")
 
 
 def string(word):

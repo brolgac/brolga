@@ -189,6 +189,36 @@ def group_ends(toks):
     return ends
 
 
+def declarations(words, ends):
+    """{index of a `const` or `static`: index of the name it declares}. Those in
+    `*const libc::c_char`, `<const N` and `const {` declare none. public_surface.py reads by this
+    rule too."""
+    openers = {end: start for start, end in ends.items()}
+    found = {}
+    for i, word in enumerate(words):
+        if word not in ("const", "static") or (word == "const" and opens_no_item(words, openers, i)):
+            continue
+        at = i + 2 if words[i:i + 2] == ["static", "mut"] else i + 1
+        # A declaration is a name and one `:`, which the `::` of a global type may follow.
+        name, *after = words[at:at + 4]
+        if re.fullmatch(r"\w+", name) and after[:1] == [":"] and (after[1:2] != [":"] or after[2:3] == [":"]):
+            found[i] = at
+    return found
+
+
+def opens_no_item(words, openers, i):
+    """Whether the `const` at `i` belongs to a pointer, `*const T`, or to a generic parameter,
+    `<const N`."""
+    before = i - 1
+    if before >= 0 and words[before] == "*":
+        # In a macro, `$(…)*` and `$(…),*` repeat, and an item may follow.
+        return not any(words[j] == ")" and words[openers[j + 1] - 1] == "$" for j in (before - 1, before - 2))
+    # Past the attributes of a generic parameter.
+    while before >= 0 and words[before] == "]" and words[openers[before + 1] - 1] == "#":
+        before = openers[before + 1] - 2
+    return before >= 0 and words[before] in ("<", ",")
+
+
 CFG_TEST = ("cfg", "(", "test", ")")
 
 
@@ -279,6 +309,7 @@ def parse_rust(text):
     toks = tokens(text)
     words = [t for t, _ in toks]
     ends = group_ends(toks)
+    declared = declarations(words, ends)
     functions, modules, constants, uses, aliases, allowed = [], [], {}, {}, set(), []
     checks = collections.Counter()
     file = Around(len(toks), "", [])
@@ -340,14 +371,15 @@ def parse_rust(text):
                     tuple(words[i + 2:ends[j]])))
             # A nested function is found too, because the scan goes on inside the body.
             attributes, i = [], j + 1
-        elif word in ("const", "static") and words[i + 2:i + 3] == [":"]:
-            j = i + 3
+        elif i in declared:
+            name = declared[i]
+            j = name + 2
             while words[j] not in ("=", ";"):
                 j = ends[j] if words[j] in CLOSERS else j + 1
             end = j
             while words[end] != ";":
                 end = ends[end] if words[end] in CLOSERS else end + 1
-            constants[after] = (line, tuple(words[j + 1:end]))
+            constants[words[name]] = (line, tuple(words[j + 1:end]))
             attributes, i = [], end + 1
         else:
             if after == "(" and IR_CHECK.fullmatch(word) and words[i - 1:i] != ["fn"]:
@@ -780,6 +812,8 @@ def selftest():
             "crates/c/Cargo.toml": '[package]\nname = "c"\nversion = "1"\n[dependencies]\nlibc = "0.2"\n',
             BUDGET: "[machine]\nhello = 100\n",
             APPS: '{"apps": {"a": {"gaps": [{"k": 1}]}}}\n',
+            "crates/c/tests/pointer.rs": ("struct S { p: *const libc::c_char }\n"
+                                          "#[test]\nfn after_a_pointer() {}\nstatic LAST: u8 = 1;\n"),
         }
 
         def commit(changes):
@@ -824,6 +858,8 @@ def selftest():
             ({tests: None, "crates/c/tests/old/t.rs": files[tests]}, ("ignored", "crates/c/tests/old/t.rs")),
             (edit(lib, "mod inner;\n", ""), ("ignored", "crates/c/src/inner.rs")),
             (edit(lib, "#[test] fn unit() { assert!(true); }", ""), ("removed", lib)),
+            (edit("crates/c/tests/pointer.rs", "#[test]\nfn after_a_pointer() {}\n", ""),
+             ("removed", "crates/c/tests/pointer.rs")),
             # A test that checks less.
             (edit(tests, "assert_eq!(x, 1);", "let _ = x;"), ("edited", tests)),
             (edit(tests, "s.starts_with('a')", "true"), ("edited", tests)),
@@ -887,6 +923,26 @@ def selftest():
             except Unparsed:
                 continue
             raise AssertionError(f"a file that does not parse passed: {broken}")
+
+        # What follows each of these is seen, and only a declaration gives a constant.
+        rest = "\n#[test]\nfn seen() {}\nconst LAST: u8 = 1;\n"
+        for text, constants in [
+            ("struct S { p: *const libc::c_char }", []),
+            ("type P = *const ::libc::c_char;", []),
+            ("impl<T> Named for T where *const T: Send {}", []),
+            ("fn f() { g(&raw const a::B) }", []),
+            ("fn f() { const { ::a::check() }; }", []),
+            ("fn f() { g(r#static::B) }", []),
+            ("struct S<const N: usize>(u8);", []),
+            ("struct S<T, #[a] const M: usize>(T);", []),
+            ("impl<const N: usize> Named for S<N> {}", []),
+            ("static mut COUNT: usize = 0;", ["COUNT"]),
+            ("const D: ::a::Name = 0;", ["D"]),
+            ("macro_rules! m { ($(#[$m:meta])* const E: u8 = 0;) => { $(x),* const F: u8 = 0; } }", ["E", "F"]),
+        ]:
+            rust = parse_rust(text + rest)
+            tests = [f.name for f in rust.functions if f.test]
+            assert (tests, list(rust.constants)) == (["seen"], [*constants, "LAST"]), (text, tests, rust.constants)
 
         # A copy that differs from the base's hands over to the base's.
         git("checkout", "-q", "--detach", base, repo=repo)
