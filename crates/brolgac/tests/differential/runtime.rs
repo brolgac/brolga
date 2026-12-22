@@ -33,6 +33,8 @@ mod library_no_switch;
 mod may_switch;
 #[path = "runtime/tasks.rs"]
 mod tasks;
+#[path = "runtime/waits.rs"]
+mod waits;
 
 /// Identity hashes are positive, mostly distinct, fixed for an object's life and new for a new
 /// object, and their low bits are not an address's.
