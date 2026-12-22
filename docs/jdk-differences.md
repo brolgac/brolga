@@ -34,7 +34,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | Key derivation function API | [#471](https://github.com/brolgac/brolga/issues/471) |
 | KEM and quantum-resistant algorithms | [#471](https://github.com/brolgac/brolga/issues/471) |
 | Module path | [#472](https://github.com/brolgac/brolga/issues/472) |
-| `java.util.zip` | [#398](https://github.com/brolgac/brolga/issues/398) |
+| `java.util.zip` compression and archives | [#398](https://github.com/brolgac/brolga/issues/398) |
 | `java.util.jar` | [#423](https://github.com/brolgac/brolga/issues/423) |
 | References and `Cleaner` | [#127](https://github.com/brolgac/brolga/issues/127) |
 | `Class` metadata, `Package` and `ClassValue` | [#448](https://github.com/brolgac/brolga/issues/448), [#451](https://github.com/brolgac/brolga/issues/451) |
@@ -44,7 +44,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | `java.sql` | [#112](https://github.com/brolgac/brolga/issues/112) |
 | Scheduled executors | [#339](https://github.com/brolgac/brolga/issues/339) |
 | Fork/join | [#342](https://github.com/brolgac/brolga/issues/342) |
-| `CyclicBarrier`, `Phaser`, `StampedLock`, `SplittableRandom` and similar classes | [#350](https://github.com/brolgac/brolga/issues/350), [#351](https://github.com/brolgac/brolga/issues/351), [#352](https://github.com/brolgac/brolga/issues/352), [#353](https://github.com/brolgac/brolga/issues/353), [#431](https://github.com/brolgac/brolga/issues/431) |
+| `CyclicBarrier`, `Phaser`, `StampedLock` and similar classes | [#350](https://github.com/brolgac/brolga/issues/350), [#351](https://github.com/brolgac/brolga/issues/351), [#352](https://github.com/brolgac/brolga/issues/352), [#431](https://github.com/brolgac/brolga/issues/431) |
 | `ExecutorCompletionService` | [#431](https://github.com/brolgac/brolga/issues/431) |
 | Stamped and markable atomic references | [#431](https://github.com/brolgac/brolga/issues/431) |
 | Logging configuration and file handlers | [#180](https://github.com/brolgac/brolga/issues/180) |
