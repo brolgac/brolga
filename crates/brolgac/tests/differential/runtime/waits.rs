@@ -30,7 +30,6 @@ use crate::{
 };
 
 // The same, and the writes, with the waits of macOS.
-#[cfg(target_os = "linux")]
 #[path = "macos_waits.rs"]
 mod macos;
 
