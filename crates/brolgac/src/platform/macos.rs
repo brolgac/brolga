@@ -19,7 +19,7 @@ use crate::{CompilerError, Symbols};
 
 pub(crate) struct MacOs;
 
-/// The oldest macOS a built program runs on.
+/// The macOS version a build targets.
 const MINIMUM_MAJOR: u16 = 15;
 
 /// Holds the settings record. A Mach-O section name has at most 16 bytes.
@@ -104,7 +104,7 @@ impl Platform for MacOs {
         "install Apple's Command Line Tools with `xcode-select --install`"
     }
 
-    /// `cc` is there without the Command Line Tools, and then only says that they are missing.
+    /// `cc` is there without usable Command Line Tools, and then only says that it found none.
     fn explain_link_failure(&self, printed: &str) -> String {
         let no_tools = [
             "no developer tools were found",
@@ -114,7 +114,7 @@ impl Platform for MacOs {
         .any(|said| printed.contains(said));
         if no_tools {
             format!(
-                "Apple's Command Line Tools are missing; install them with \
+                "Apple's Command Line Tools are not available; install them with \
                  `xcode-select --install`\n{printed}"
             )
         } else {
@@ -123,13 +123,22 @@ impl Platform for MacOs {
     }
 }
 
-/// The functions that a `-map` file lists under `# Dead Stripped Symbols:`. Each function must
-/// be listed there or under `# Symbols:`, so that a map this does not understand is an error
-/// rather than a wrong answer.
+/// The functions that a `-map` file lists under `# Dead Stripped Symbols:`.
+///
+/// Only rows of the program's object count. It is the one `.o` file the map lists by itself,
+/// since the runtime's objects are listed as members of its archive. Each function must have a
+/// row there or under `# Symbols:` and not both, and the row must fit its heading. Anything else
+/// is an error rather than a wrong answer.
 fn dropped_in_map(
     map: &str,
     functions: &BTreeMap<String, u64>,
 ) -> Result<Vec<String>, CompilerError> {
+    let unclear = |why: String| {
+        CompilerError::Linker(format!(
+            "cannot tell which functions the link dropped: {why}"
+        ))
+    };
+    let mut program = None;
     let mut kept = FxHashSet::default();
     let mut dead = FxHashSet::default();
     let mut heading = "";
@@ -138,34 +147,63 @@ fn dropped_in_map(
             heading = line;
             continue;
         }
-        // `address size [file] name`, where a dropped symbol has `<<dead>>` for its address.
-        let Some((_, name)) = line.split_once("] ") else {
+        // A file is `[number] path` and a symbol `address size [number] name`.
+        let Some((before, name)) = line.split_once("] ") else {
             continue;
         };
+        let Some((address, number)) = before.rsplit_once('[') else {
+            continue;
+        };
+        let number = number.trim();
+        if heading == "# Object files:" {
+            if name.ends_with(".o") && program.replace(number).is_some() {
+                return Err(unclear(
+                    "the linker's map lists more than one object file".to_owned(),
+                ));
+            }
+            continue;
+        }
         // Mach-O puts `_` before every symbol.
         let Some(symbol) = name.strip_prefix('_') else {
             continue;
         };
-        match heading {
-            "# Symbols:" => kept.insert(symbol),
-            "# Dead Stripped Symbols:" => dead.insert(symbol),
-            _ => false,
+        if program != Some(number) {
+            continue;
+        }
+        // A dropped symbol has `<<dead>>` for its address.
+        let (list, fits) = match heading {
+            "# Symbols:" => (&mut kept, address.starts_with("0x")),
+            "# Dead Stripped Symbols:" => (&mut dead, address.starts_with("<<dead>>")),
+            _ => continue,
         };
+        if !fits {
+            return Err(unclear(format!(
+                "the linker's map has a row for `_{symbol}` that does not fit its heading"
+            )));
+        }
+        list.insert(symbol);
     }
-    if let Some(missing) = functions
-        .keys()
-        .find(|f| !kept.contains(f.as_str()) && !dead.contains(f.as_str()))
-    {
-        return Err(CompilerError::Linker(format!(
-            "cannot tell which functions the link dropped: the linker's map does not list \
-             `_{missing}`"
-        )));
+    let mut dropped = Vec::new();
+    for function in functions.keys() {
+        match (
+            kept.contains(function.as_str()),
+            dead.contains(function.as_str()),
+        ) {
+            (true, false) => {}
+            (false, true) => dropped.push(function.clone()),
+            (true, true) => {
+                return Err(unclear(format!(
+                    "the linker's map lists `_{function}` as both kept and dropped"
+                )));
+            }
+            (false, false) => {
+                return Err(unclear(format!(
+                    "the linker's map does not list `_{function}`"
+                )));
+            }
+        }
     }
-    Ok(functions
-        .keys()
-        .filter(|f| dead.contains(f.as_str()))
-        .cloned()
-        .collect())
+    Ok(dropped)
 }
 
 #[cfg(test)]
@@ -230,6 +268,7 @@ mod tests {
                        # Object files:\n\
                        [  0] linker synthesized\n\
                        [  1] /tmp/object.o\n\
+                       [  2] /lib/libbrolga_rt.a(brolga_rt.o)\n\
                        # Sections:\n\
                        # Address\tSize    \tSegment\tSection\n\
                        0x100000340\t0x00000010\t__TEXT\t__text\n\
@@ -263,11 +302,68 @@ mod tests {
         }
     }
 
+    /// [`MAP`] with `row` added after the line `after`.
+    fn map_with(after: &str, row: &str) -> String {
+        assert!(MAP.contains(after), "{after:?} is in the map");
+        MAP.replacen(after, &format!("{after}{row}\n"), 1)
+    }
+
+    fn error(map: &str, function: &str) -> String {
+        dropped_in_map(map, &functions(&[function]))
+            .expect_err("the map is unclear")
+            .to_string()
+    }
+
+    const SYMBOLS: &str = "# Address\tSize    \tFile  Name\n";
+    const DEAD: &str = "#        \tSize    \tFile  Name\n";
+
+    #[test]
+    fn a_function_listed_as_kept_and_dropped_is_an_error() {
+        let dead_row = "<<dead>> \t0x00000008\t[  1] _jm_kept";
+        let live_row = "0x100000350\t0x00000008\t[  1] _jm_dropped";
+        for (map, function) in [
+            (map_with(DEAD, dead_row), "jm_kept"),
+            (map_with(SYMBOLS, live_row), "jm_dropped"),
+        ] {
+            let error = error(&map, function);
+            assert!(error.contains("as both kept and dropped"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_row_of_another_file_does_not_count() {
+        let same_name = map_with(DEAD, "<<dead>> \t0x00000008\t[  2] _jm_kept");
+        let dropped = dropped_in_map(&same_name, &functions(&["jm_kept"])).expect("a map");
+        assert!(dropped.is_empty(), "{dropped:?}");
+
+        let only_there = map_with(DEAD, "<<dead>> \t0x00000008\t[  2] _jm_elsewhere");
+        let error = error(&only_there, "jm_elsewhere");
+        assert!(error.contains("does not list `_jm_elsewhere`"), "{error}");
+    }
+
+    #[test]
+    fn a_row_under_the_wrong_heading_is_an_error() {
+        for (after, row) in [
+            (SYMBOLS, "<<dead>> \t0x00000008\t[  1] _jm_odd"),
+            (DEAD, "0x100000350\t0x00000008\t[  1] _jm_odd"),
+        ] {
+            let error = error(&map_with(after, row), "jm_odd");
+            assert!(error.contains("does not fit its heading"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_map_with_two_object_files_is_an_error() {
+        let map = map_with("[  1] /tmp/object.o\n", "[  3] /tmp/other.o");
+        let error = error(&map, "jm_kept");
+        assert!(error.contains("more than one object file"), "{error}");
+    }
+
     #[test]
     fn a_link_without_the_tools_says_how_to_install_them() {
         let shim = "xcode-select: note: no developer tools were found, requesting install.\n";
         let explained = MacOs.explain_link_failure(shim);
-        assert!(explained.starts_with("Apple's Command Line Tools are missing"));
+        assert!(explained.starts_with("Apple's Command Line Tools are not available"));
         assert!(explained.ends_with(shim));
         let other = "Undefined symbols for architecture arm64\n";
         assert_eq!(MacOs.explain_link_failure(other), other);

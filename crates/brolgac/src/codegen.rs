@@ -3407,10 +3407,16 @@ mod tests {
         let object = object::File::parse(bytes.as_slice()).unwrap();
         let mut sections = FxHashSet::default();
         let mut found = 0;
+        // Mach-O puts `_` before every name.
+        let prefix = match object.format() {
+            object::BinaryFormat::MachO => "_",
+            _ => "",
+        };
         for sym in object.symbols() {
             let Ok(name) = sym.name() else { continue };
-            // Mach-O puts `_` before every name.
-            let name = name.trim_start_matches('_');
+            let Some(name) = name.strip_prefix(prefix) else {
+                continue;
+            };
             if matches!(name, "aligned_f1" | "aligned_f2" | "aligned_f3" | "main") {
                 let index = sym.section_index().expect("function symbol has a section");
                 let section = object.section_by_index(index).unwrap();
