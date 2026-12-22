@@ -85,8 +85,9 @@ def check_comparison(source):
     job = section(jobs, 'compare', 2)
     if len(re.findall(r'^    if:', job, re.M)) != 1:
         raise ValueError('comparison has another job condition')
-    if re.findall(r'^      - name: (.+)$', job, re.M) != [
-            'Check out protected base', 'Compare pull request data']:
+    if re.findall(r'^      - (.+)$', job, re.M) != ['name: ' + name for name in (
+            'Check out protected base', "Use runner's Java 25", 'Fetch the pinned TeaVM source',
+            'Compare pull request data')]:
         raise ValueError('comparison has extra steps')
     if re.findall(r'^        uses: (\S+)', job, re.M) != [
             'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683']:
@@ -105,7 +106,17 @@ def check_comparison(source):
     )
     if any(job.count(line) != 1 for line in required):
         raise ValueError('comparison source or immutable revisions differ')
-    run = job.split('        run: |\n')
+    setup = job[job.index("      - name: Use runner's Java 25"):job.index('      - name: Compare pull request data')]
+    if setup.splitlines() != [
+            "      - name: Use runner's Java 25",
+            '        run: |',
+            '          test -n "$JAVA_HOME_25_X64"',
+            '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
+            '      # A change to a file of classlib/src is compared with the TeaVM file it was imported from.',
+            '      - name: Fetch the pinned TeaVM source',
+            '        run: python3 scripts/corpus_fetch.py --only teavm-classlib']:
+        raise ValueError('comparison setup differs')
+    compare = job.split('        run: |\n')[-1]
     expected_run = [
         '          set -euo pipefail',
         "          fail() { echo 'recalled comparison: setup failed'; exit 1; }",
@@ -119,7 +130,7 @@ def check_comparison(source):
         '          : > "$RUNNER_TEMP/empty-verdicts.toml"',
         '          python3 scripts/recalled_merge.py check "$PR_HEAD" --base "$BASE_SHA" --verdicts "$RUNNER_TEMP/empty-verdicts.toml"',
     ]
-    if len(run) != 2 or run[1].splitlines() != expected_run:
+    if compare.splitlines() != expected_run:
         raise ValueError('comparison command differs')
 
 
@@ -183,6 +194,12 @@ def selftest(pr, owners, comparison):
         comparison.replace('          git fetch --quiet', '          git checkout "$PR_HEAD"\n          git fetch --quiet', 1),
         comparison.replace('          git fetch --quiet', '          git fetch --quiet\n          echo --min-score 999', 1),
         comparison.replace('          git fetch --quiet', '          cache: untrusted\n          git fetch --quiet', 1),
+        comparison.replace('--only teavm-classlib', '--only teavm-classlib\n        env:\n          JCL_CORPUS_CACHE: untrusted', 1),
+        comparison.replace('--only teavm-classlib', '--only teavm-classlib && git checkout "$PR_HEAD"', 1),
+        comparison.replace('corpus_fetch.py --only teavm-classlib', 'corpus_fetch.py', 1),
+        comparison.replace('          test -n "$JAVA_HOME_25_X64"', '          test -n "$JAVA_HOME_25_X64"\n          true', 1),
+        comparison.replace('      - name: Compare pull request data', '      - name: Another step\n        run: true\n      - name: Compare pull request data', 1),
+        comparison.replace('      - name: Compare pull request data', '      - run: true\n      - name: Compare pull request data', 1),
     ]
     for n, case in enumerate(comparison_cases, 1):
         try:
