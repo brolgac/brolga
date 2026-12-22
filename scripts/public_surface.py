@@ -110,22 +110,52 @@ class Source:
         return i + 1, self.ends[i] - 1
 
     def constants(self):
-        """The strings each constant holds, by its name."""
+        """The strings each constant holds, by its name. A `static mut` holds none, because a
+        write can change it."""
         found = {}
+        openers = {end: start for start, end in self.ends.items()}
         for i, word in enumerate(self.words):
-            if word in ("const", "static") and self.words[i + 2:i + 3] == [":"]:
-                j = i + 3
-                while self.words[j] not in ("=", ";"):
-                    j = self.ends[j] if self.words[j] in ("(", "[") else j + 1
-                end = j
-                while self.words[end] != ";":
-                    end = self.ends[end] if self.words[end] in ("(", "[", "{") else end + 1
-                found[self.words[i + 1]] = [string(w) for w in self.words[j:end] if w.startswith('"')]
+            if word not in ("const", "static") or (word == "const" and self.opens_no_item(i, openers)):
+                continue
+            mutable = self.words[i:i + 2] == ["static", "mut"]
+            at = i + 2 if mutable else i + 1
+            # A declaration is a name and one `:`, which the `::` of a global type may follow.
+            # `const libc::c_char` and `const { ::a::b() }` are not one.
+            name, *after = self.words[at:at + 4]
+            if not (re.fullmatch(r"\w+", name) and after[:1] == [":"]
+                    and (after[1:2] != [":"] or after[2:3] == [":"])):
+                continue
+            j = at + 2
+            while self.words[j] not in ("=", ";"):
+                j = self.ends[j] if self.words[j] in ("(", "[") else j + 1
+            end = j
+            while self.words[end] != ";":
+                end = self.ends[end] if self.words[end] in ("(", "[", "{") else end + 1
+            found[name] = [] if mutable else strings(self.words[j:end])
         return found
+
+    def opens_no_item(self, i, openers):
+        """Whether the `const` at `i` belongs to a pointer, `*const T`, or to a generic parameter,
+        `<const N`."""
+        before = i - 1
+        if before >= 0 and self.words[before] == "*":
+            # In a macro, `$(…)*` and `$(…),*` repeat, and an item may follow.
+            return not any(self.words[j] == ")" and self.words[openers[j + 1] - 1] == "$"
+                           for j in (before - 1, before - 2))
+        # Past the attributes of a generic parameter.
+        while before >= 0 and self.words[before] == "]" and self.words[openers[before + 1] - 1] == "#":
+            before = openers[before + 1] - 2
+        return before >= 0 and self.words[before] in ("<", ",")
 
 
 def string(word):
-    return word[1:-1]
+    """What a string literal holds, however it is spelled, or None for another token."""
+    match = re.fullmatch(r'c?(?:"(.*)"|r(#*)"(.*)"\2)', word, re.S)
+    return None if match is None else match[1] if match[1] is not None else match[3]
+
+
+def strings(words):
+    return [held for held in map(string, words) if held is not None]
 
 
 def sources(repo):
@@ -176,13 +206,13 @@ def options(files, constants):
     if set(names) != expected or set(values) != expected:
         raise CannotTell(f"{CLI}: spellings and value_kind do not name each option once")
     for variant, words in names.items():
-        spelled = [string(w) for w in words if w.startswith('"')]
+        spelled = strings(words)
         for word in words:
             if re.fullmatch(r"[A-Z][A-Z_]+", word):
                 spelled += constant(constants, word, source, 0)
         if not spelled:
             raise CannotTell(f"{CLI}: no name for {variant}")
-        choices = [string(w) for w in values[variant] if w.startswith('"')]
+        choices = strings(values[variant])
         if ("OneOf" in values[variant]) != bool(choices):
             raise CannotTell(f"{CLI}: the values of {variant} are not written in its arm")
         for name in spelled:
@@ -195,7 +225,7 @@ def project_keys(files):
     keys = arms(source, "ProjectSetting", "key")
     if set(keys) != set(variants(source, "ProjectSetting")):
         raise CannotTell(f"{PROJECT}: key does not name each setting once")
-    return [f"program.{string(next(w for w in words if w.startswith('"')))}" for words in keys.values()]
+    return [f"program.{strings(words)[0]}" for words in keys.values()]
 
 
 # ---- environment variables --------------------------------------------------------------------
@@ -221,8 +251,8 @@ def read(files, source, at, constants, seen):
     while word in ("&", "*"):
         at += 1
         word = source.words[at]
-    if word.startswith(("c\"", '"')):
-        return {word[word.index('"') + 1:-1]}
+    if (name := string(word)) is not None:
+        return {name}
     while source.words[at + 1:at + 3] == [":", ":"]:
         at += 3
         word = source.words[at]
@@ -459,13 +489,13 @@ def by_hand(source, at):
     """The type whose `impl Serialize` starts at `at` and writes each field under a literal name."""
     name, end = source.words[at + 2], block_end(source, at)
     calls = source.find("serialize_field", "(", start=at, end=end)
-    written = [source.words[i + 2] for i in calls]
+    written = [string(source.words[i + 2]) for i in calls]
     others = [w for w in source.words[at:end] if re.match(r"serialize_(?!struct$|field$)", w)]
     definitions = source.find("struct", name)
-    if not written or others or len(definitions) != 1 or not all(w.startswith('"') for w in written):
+    if not written or others or len(definitions) != 1 or None in written:
         raise CannotTell(f"{source.at(at)}: {name} is in a report and the fields it writes are not literals")
     found = JsonType(source, definitions[0], [])
-    found.items = [string(w) for w in written]
+    found.items = written
     return found
 
 
@@ -742,6 +772,9 @@ def selftest():
             except CannotTell:
                 continue
             raise AssertionError(f"read without complaint: {text[-200:]}")
+        # Every literal spelled raw holds what it held.
+        write({path: re.sub(r'"([^"\n]*)"', r'r#"\1"#', text) for path, text in whole.items()})
+        assert compiler(repo) == found, compiler(repo)
         write(whole)
 
         stale = {**expected, "option": [*expected["option"], "--gone"]}
@@ -753,6 +786,28 @@ def selftest():
                     toml({"option": ["--main", "--main"]}), toml({"option": ["--*"]}), toml({"other": ["x"]})):
             write({LIST: bad})
             assert load(repo)[1], bad
+
+    for text, constants in [
+        # `const` in a pointer's type.
+        ("fn f(a: *const libc::c_char) {}", {}),
+        ('fn f(a: *const libc::c_char) { g("s"); }', {}),
+        ('fn f(a: *const ::libc::c_char) { g("s"); }', {}),
+        ('fn f<T>() where *const T: Send { g("s"); }', {}),
+        # `const` that opens no item.
+        ('fn f() { g(&raw const a::B, "s"); }', {}),
+        ('fn f() { const { ::a::check() }; g("s"); }', {}),
+        ('fn f() { g(r#static::B, "s"); }', {}),
+        # A generic parameter, which must not replace a constant of the same name.
+        ('struct S<const N: usize>(u8); fn f() { g("s"); }', {}),
+        ('const N: &str = "n"; fn f<T, #[a] const N: usize>() { let x = "s"; }', {"N": ["n"]}),
+        ("fn f<T, const M: usize>() {}", {}),
+        # Declarations.
+        ('const A: &str = r#"a"#; const B: [&str; 2] = [r"b", cr"c"];', {"A": ["a"], "B": ["b", "c"]}),
+        ('static mut C: &str = "c";', {"C": []}),
+        ('const D: ::a::Name = "d";', {"D": ["d"]}),
+        ('($(#[$m:meta])* const E: &str = "e";) => { $(x),* const F: &str = "f"; }', {"E": ["e"], "F": ["f"]}),
+    ]:
+        assert Source("x.rs", text).own == constants, (text, Source("x.rs", text).own)
 
     public = "public class "
     jdk = {"java.lang.Object": (public + "java.lang.Object", {("equals", "(Ljava/lang/Object;)Z"): "public"}),
