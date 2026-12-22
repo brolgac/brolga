@@ -13,10 +13,10 @@ use super::common::{
     Invocation, IrText, assert_class_dir_parity_in, assert_fixture_parity_all_modes,
     assert_same_output, collect_files_with_ext, compile_and_run_classpath, compile_java_stages,
     compile_program_to_executable_with_opts, fixtures_dir, java_classpath, locale_environment,
-    run_fixture_natively, run_tool, runtime_staticlib, stdlib_classes, stdlib_dir, under_asan,
-    under_gc_stress,
+    locales_take_effect, run_fixture_natively, run_tool, runtime_staticlib, stdlib_classes,
+    stdlib_dir, under_asan, under_gc_stress,
 };
-use crate::{oracle, test_program::TestProgram};
+use crate::{oracle, platform::on_linux, test_program::TestProgram};
 
 /// A `Clock` subclass the program moves by hand drives a sliding-window limiter and expiring
 /// entries, and `java.time` reads the same clock.
@@ -235,6 +235,9 @@ fn logging_formats_without_zone_data_keep_every_record() {
                 .to_owned(),
         ),
     ] {
+        if route == "environment-locale" && !locales_take_effect("LC_ALL=en_GB.UTF-8") {
+            continue;
+        }
         let stdout = run(route, env);
         assert_eq!(stdout.matches(&notice).count(), 1, "{route}: {stdout}");
         assert_eq!(
@@ -379,6 +382,9 @@ struct ZoneCase {
 /// Why bwrap cannot sandbox a program on this machine, or `None` when it can.
 /// `scripts/verify.py` runs the same probe.
 fn bwrap_unavailable() -> Option<String> {
+    if !on_linux("needs a macOS port: `bwrap` gives a run its own `/etc` and zone files") {
+        return Some("this system has no bwrap".to_owned());
+    }
     let probe = sandbox(&[]).arg("true").output();
     match probe {
         Err(e) => Some(format!("bwrap does not start: {e}")),
