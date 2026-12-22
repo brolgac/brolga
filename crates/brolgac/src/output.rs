@@ -18,8 +18,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use tempfile::TempDir;
-
 use crate::{
     CompilerError,
     host::{Current, Host},
@@ -28,7 +26,7 @@ use crate::{
 /// A folder only this user can enter, where the linker writes the executable. Dropping it removes
 /// the folder and whatever the linker left in it.
 pub(crate) struct Staging {
-    folder: TempDir,
+    folder: PathBuf,
 }
 
 impl Staging {
@@ -37,34 +35,46 @@ impl Staging {
         let under = Some(std::env::temp_dir())
             .filter(|set| !set.as_os_str().is_empty())
             .unwrap_or_else(|| PathBuf::from("/tmp"));
-        let owner_only = Permissions::from_mode(0o700);
-        tempfile::Builder::new()
+        Self::under(&under).map_err(|source| CompilerError::LinkFolder { under, source })
+    }
+
+    /// A new folder in the folder `under`.
+    pub(crate) fn under(under: &Path) -> io::Result<Self> {
+        let (_, name) = tempfile::Builder::new()
             .prefix("brolgac-link-")
             // Nobody without write access to the temporary folder can swap the executable
             // before it is installed.
-            .permissions(owner_only.clone())
-            .tempdir_in(&under)
-            .and_then(|folder| {
-                // The umask applies to a new folder, and may take the owner's access too.
-                fs::set_permissions(folder.path(), owner_only)?;
-                Ok(Self { folder })
-            })
-            .map_err(|source| CompilerError::LinkFolder { under, source })
+            .make_in(under, Current::create_private_folder)?
+            .into_parts();
+        // `Drop` removes the folder. A `TempPath` would remove a file.
+        let staging = Self {
+            folder: name.keep().map_err(|failed| failed.error)?,
+        };
+        // The umask applies to a new folder, and may take the owner's access too.
+        fs::set_permissions(&staging.folder, Permissions::from_mode(0o700))?;
+        Ok(staging)
     }
 
     /// Where the linker writes.
     pub(crate) fn executable(&self) -> PathBuf {
-        self.folder.path().join("executable")
+        self.folder.join("executable")
     }
 
     /// Where a copy of the object file goes when the link needs it changed.
     pub(crate) fn object(&self) -> PathBuf {
-        self.folder.path().join("object.o")
+        self.folder.join("object.o")
     }
 
     /// Where a linker that writes a list of what it dropped writes it.
     pub(crate) fn listing(&self) -> PathBuf {
-        self.folder.path().join("listing")
+        self.folder.join("listing")
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        // The build has its result by now, and a folder that stays behind does not change it.
+        let _ = fs::remove_dir_all(&self.folder);
     }
 }
 
