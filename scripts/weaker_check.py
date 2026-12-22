@@ -220,7 +220,8 @@ def item_value(words, ends, openers, i, at):
             if not angles:
                 return None
             angles -= 1
-        elif not angles and words[j] in (",", "{", ")", "]", "}"):
+        elif not angles and words[j] in (",", "{", ")", "]", "}") and words[j - 1:j + 1] != ["!", "{"]:
+            # A `{` after `!` holds a macro's arguments and is part of the type.
             return None
         j = ends[j] if words[j] in CLOSERS else j + 1
     if words[j] == ";":
@@ -845,7 +846,10 @@ def selftest():
                                           "macro_rules! m { ($($a:ty),*) => { impl<T> M for W<T> "
                                           "where $( $a: Send, )* *const T: Send {} } }\n"
                                           "#[test]\nfn after_a_repetition() { assert!(2 < 3); }\n"
-                                          "declare!(limit, const MAX_ROWS: usize = 1;);\n"),
+                                          "declare!(limit, const MAX_ROWS: usize = 1;);\n"
+                                          "const MAX_BRACED: count!{} = 1;\n"
+                                          "const MAX_ROUND: count!() = 1;\n"
+                                          "const MAX_SQUARE: count![] = 1;\n"),
         }
 
         def commit(changes):
@@ -895,6 +899,8 @@ def selftest():
             (edit("crates/c/tests/pointer.rs", "#[test]\nfn after_a_repetition() { assert!(2 < 3); }\n", ""),
              ("removed", "crates/c/tests/pointer.rs")),
             (edit("crates/c/tests/pointer.rs", "usize = 1;", "usize = 2;"), ("raised", "crates/c/tests/pointer.rs")),
+            *((edit("crates/c/tests/pointer.rs", f"count!{group} = 1", f"count!{group} = 2"),
+               ("raised", "crates/c/tests/pointer.rs")) for group in ("{}", "()", "[]")),
             # A test that checks less.
             (edit(tests, "assert_eq!(x, 1);", "let _ = x;"), ("edited", tests)),
             (edit(tests, "s.starts_with('a')", "true"), ("edited", tests)),
@@ -985,6 +991,7 @@ def selftest():
             ("trait T<const A: i8 = -1, const B: usize = { 2 }> {}", []),
             ("const X: bool = A > B;", ["X"]),
             ("const F: fn(u8) -> HashMap<u8, [u8; 2]> = f;", ["F"]),
+            ('const A: text!{} = "a"; const B: text!() = "b"; const C: text![] = "c";', ["A", "B", "C"]),
         ]:
             rust = parse_rust(text + rest)
             tests = [f.name for f in rust.functions if f.test]

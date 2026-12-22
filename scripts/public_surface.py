@@ -763,6 +763,12 @@ def selftest():
         files = [macro, Source("b.rs", 'const KEY: &str = "OLD";')]
         assert environment(files, all_constants(files)) == {"NEW"}
 
+        # A macro may spell the type, with any of its delimiters.
+        for group in ("{}", "()", "[]"):
+            files = [Source("a.rs", f'const KEY: text!{group} = "NEW"; fn f() {{ std::env::var(KEY); }}'),
+                     Source("b.rs", 'const KEY: &str = "OLD";')]
+            assert environment(files, all_constants(files)) == {"NEW"}, group
+
         # A raw string holds what it shows. An ordinary one with an escape is no public name.
         files = [Source("a.rs", 'fn f() { std::env::var(r"A\\x42"); }')]
         assert environment(files, all_constants(files)) == {"A\\x42"}
