@@ -501,10 +501,9 @@ fn a_tick_left_by_one_run_ends_nothing_in_the_next() {
             ("one", "no timer", 0),
         ] {
             // The case needs all three timers, and no timer is made for an ignored signal.
-            let mut command = Command::new("env");
+            // The test launcher starts it with the signals that stop it at their default actions.
+            let mut command = Command::new(std::env::current_exe().expect("this test binary"));
             command
-                .arg("--default-signal=HUP,INT,TERM")
-                .arg(std::env::current_exe().expect("this test binary"))
                 .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
                 .env(CHILD, case);
             // The child's `javac` inherits the limit, and cannot start under the default.
