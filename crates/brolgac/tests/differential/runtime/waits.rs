@@ -18,7 +18,7 @@ use tempfile::TempDir;
 
 use super::{
     Log, ModalFixture, OpenWindow, Seen, Step, allow_preload, assert_same_lines, follow_steps,
-    signalled_process, signalled_process_over, sorted_lines,
+    make_fifo, signalled_process, signalled_process_over, sorted_lines,
 };
 use crate::{
     common::{
@@ -1046,6 +1046,7 @@ fn a_pending_signal_at_exit_or_halt_ends_the_program_as_on_openjdk() {
         ("halt,forever", term, 7),
         ("halt,exits", term, 7),
         ("halt,halts", term, 9),
+        ("halt,blocks", term, 7),
     ];
     std::thread::scope(|scope| {
         let program = &program;
@@ -1053,12 +1054,16 @@ fn a_pending_signal_at_exit_or_halt_ends_the_program_as_on_openjdk() {
             spawn_in_test(scope, move || {
                 let scratch = TempDir::new().expect("scratch dir");
                 let doomed = scratch.path().join("doomed");
+                // The setting that names a new FIFO, of which the path is used here.
+                let fifo = make_fifo(&scratch, "fifo").trim_start_matches("FIFO=");
                 let kept = || mode.ends_with(",delete") && doomed.exists();
                 let plant = || fs::write(&doomed, b"x").expect("a file to delete");
 
                 plant();
                 let mut jvm = program.fixture.command(None, mode, &[]);
-                jvm.env("PAUSE", "3000").env("DOOMED", &doomed);
+                jvm.env("PAUSE", "3000")
+                    .env("DOOMED", &doomed)
+                    .env("FIFO", fifo);
                 let steps = [Step::Await("MARK"), Step::Signal(signal), Step::AwaitEnd];
                 let jvm = signalled_process(jvm, &steps, &format!("EndWithSignal {mode}"));
                 assert_eq!(jvm.status.code(), Some(status), "{mode}: {jvm:?}");
@@ -1073,14 +1078,17 @@ fn a_pending_signal_at_exit_or_halt_ends_the_program_as_on_openjdk() {
                     plant();
                     let what = format!("{} signal {signal}", program.fixture.what(how, mode));
                     let mut cmd = program.command(how, mode, &[], &env);
-                    cmd.env("DOOMED", &doomed);
+                    cmd.env("DOOMED", &doomed).env("FIFO", fifo);
                     let run = take_events(cmd.test_output(&what));
-                    assert_eq!(
-                        run.events,
-                        [format!("raise {signal}")],
-                        "{what}: {:?}",
-                        run.output
-                    );
+                    // The shim prints its events as the process exits, so a run that the
+                    // deadline of a `halt` ends has none. A hook held in a call always leaves
+                    // the halt to it, and one that never returns can on a slow machine.
+                    let raised = [format!("raise {signal}")];
+                    match mode {
+                        "halt,blocks" => assert!(run.events.is_empty(), "{what}: {:?}", run.events),
+                        "halt,forever" if run.events.is_empty() => {}
+                        _ => assert_eq!(run.events, raised, "{what}: {:?}", run.output),
+                    }
                     assert_same_output(&what, &run.output, &jvm);
                     assert!(!kept(), "{what}");
                 }

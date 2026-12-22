@@ -1,4 +1,6 @@
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
 
 /**
  * Asks whether the file MARK can be read just before it ends. {@code wait_window.c} raises a
@@ -61,6 +63,14 @@ public class EndWithSignal {
             case "forever" -> {
                 for (;;) {
                     turns++;
+                }
+            }
+            // An open that does not return until the FIFO at FIFO has a writer, which none is.
+            case "blocks" -> {
+                try (var in = new FileInputStream(System.getenv("FIFO"))) {
+                    System.out.println("opened " + in.read());
+                } catch (IOException e) {
+                    throw new AssertionError(e);
                 }
             }
             case "exits" -> System.exit(9);

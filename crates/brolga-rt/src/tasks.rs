@@ -23,11 +23,13 @@
 use std::{
     cell::UnsafeCell,
     io::Write,
+    mem::MaybeUninit,
     ptr,
     sync::{
         Mutex,
         atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering},
     },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -1250,6 +1252,7 @@ impl Tasks {
                 Next::Run(task) => return self.ctx_of(task),
                 Next::BeginShutdown => self.begin(Begin::Natural),
                 Next::Exit(status) => {
+                    claim_end();
                     if self.sched.shutdown_completed() {
                         shutdown::complete_deletions();
                     }
@@ -1649,6 +1652,7 @@ pub(crate) fn reset() {
         .clear();
     JRT_MONITOR_TAG.store(tag_of(0), Ordering::Relaxed);
     JRT_THIN_LOCKS.store(0, Ordering::Relaxed);
+    END_CLAIMED.store(false, Ordering::SeqCst);
     assert!(
         !BORROWED.load(Ordering::Relaxed),
         "no scheduler borrow is live"
@@ -2027,12 +2031,82 @@ fn hooked_exit(status: i32) -> ! {
 fn hooked_halt(status: i32) -> ! {
     if let Some(signal) = shutdown::pending_signal() {
         begin_for_signal(signal);
-        // The caller never runs again, so the hooks run as they do under an `exit`.
-        gc::abandon_running_frames();
-        proof_checks::forget_no_switch();
-        hooks_go_first(ptr::null_mut());
+        // Without a deadline a hook could keep the halt from taking effect, so it is then at
+        // once.
+        if start_halt_deadline(status) {
+            // The caller never runs again, so the hooks run as they do under an `exit`.
+            gc::abandon_running_frames();
+            proof_checks::forget_no_switch();
+            hooks_go_first(ptr::null_mut());
+        }
     }
     halt(status)
+}
+
+/// Set by the first of the scheduler and a halt's deadline to end the process.
+static END_CLAIMED: AtomicBool = AtomicBool::new(false);
+
+/// How much longer than [`HOOKS_GO_FIRST`] a halt's deadline waits, so that a halting task that
+/// gets the thread back ends the process itself.
+const HALT_HELD_GRACE: Nanos = 100_000_000;
+
+/// The scheduler's claim on the end of the process. A halt's deadline that claimed it first is
+/// about to end the process with its own status, so this waits for that.
+fn claim_end() {
+    if END_CLAIMED.swap(true, Ordering::SeqCst) {
+        loop {
+            // SAFETY: `pause` has no preconditions.
+            unsafe { libc::pause() };
+        }
+    }
+}
+
+/// Starts a thread that ends the process with `status` if the scheduler has not ended it in time.
+/// A hook can hold the thread that runs Java in a call that never returns, such as an open of a
+/// FIFO. Returns false when the system refuses the thread.
+fn start_halt_deadline(status: i32) -> bool {
+    let status = usize::try_from(status.cast_unsigned()).expect("a u32 fits in usize");
+    let mut all = MaybeUninit::<libc::sigset_t>::uninit();
+    let mut before = MaybeUninit::<libc::sigset_t>::uninit();
+    let mut thread: libc::pthread_t = 0;
+    // SAFETY: Every pointer is to a live local. `sigfillset` initializes `all`, and
+    // `pthread_sigmask` initializes `before`. The thread takes its argument as a number.
+    let made = unsafe {
+        assert_eq!(libc::sigfillset(all.as_mut_ptr()), 0);
+        // The thread takes its maker's mask, so no handler ever runs on it.
+        assert_eq!(
+            libc::pthread_sigmask(libc::SIG_SETMASK, all.as_ptr(), before.as_mut_ptr()),
+            0
+        );
+        let made = libc::pthread_create(
+            &mut thread,
+            ptr::null(),
+            end_halt_when_due,
+            ptr::without_provenance_mut(status),
+        );
+        assert_eq!(
+            libc::pthread_sigmask(libc::SIG_SETMASK, before.as_ptr(), ptr::null_mut()),
+            0
+        );
+        made
+    };
+    if made != 0 {
+        return false;
+    }
+    // SAFETY: `thread` was just made, and nothing joins it.
+    assert_eq!(unsafe { libc::pthread_detach(thread) }, 0);
+    true
+}
+
+/// A halt deadline's whole life. It runs no Java and touches no heap.
+extern "C" fn end_halt_when_due(status: *mut libc::c_void) -> *mut libc::c_void {
+    thread::sleep(Duration::from_nanos(HOOKS_GO_FIRST + HALT_HELD_GRACE));
+    if !END_CLAIMED.swap(true, Ordering::SeqCst) {
+        let status = u32::try_from(status.addr()).expect("the argument is a status");
+        // SAFETY: `_exit` has no preconditions.
+        unsafe { libc::_exit(status.cast_signed()) };
+    }
+    ptr::null_mut()
 }
 
 /// Starts a new slice and runs the other ready tasks before the running one goes on: the ready
