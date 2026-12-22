@@ -231,6 +231,26 @@ public final class Collections {
         return (Map<K, V>) EMPTY_MAP;
     }
 
+    @SuppressWarnings("unchecked")
+    public static <E> SortedSet<E> emptySortedSet() {
+        return (SortedSet<E>) EmptySortedCollections.SET;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static <E> NavigableSet<E> emptyNavigableSet() {
+        return (NavigableSet<E>) EmptySortedCollections.SET;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static final <K, V> SortedMap<K, V> emptySortedMap() {
+        return (SortedMap<K, V>) EmptySortedCollections.MAP;
+    }
+
+    @SuppressWarnings("unchecked")
+    public static final <K, V> NavigableMap<K, V> emptyNavigableMap() {
+        return (NavigableMap<K, V>) EmptySortedCollections.MAP;
+    }
+
     public static <T> List<T> singletonList(T o) {
         return new TemplateCollections.SingleElementList<>(o);
     }

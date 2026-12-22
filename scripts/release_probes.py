@@ -855,7 +855,7 @@ def install_host(ctx, folder, problems):
     if libc != "glibc" or numbers < (2, 39):
         problems.append(f"host libc is {libc} {version}, below glibc 2.39")
     shown = run([ctx.brolgac, "--version"], folder, ctx.env({}))
-    if shown.status != 0 or "brolgac 0.1.0" not in shown.text():
+    if shown.status != 0 or "brolgac 0.2.0" not in shown.text():
         problems.append(f"the unpacked compiler did not start: {excerpt(shown)}")
 
 
