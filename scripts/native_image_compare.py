@@ -111,6 +111,8 @@ REQUIRED_OUTPUTS = {
     "grammatica": ("GrammarAnalyzer.java", "GrammarParser.java", "GrammarTokenizer.java", "GrammarConstants.java"),
     "kanzi": ("text.knz",),
 }
+# The one line of Kanzi's output that differs from run to run.
+KANZI_TIMING = re.compile(rb"^(Compressed /input/text\.txt: .*) in [0-9]+ ms$", re.M)
 CONFIGS = ["java", "java-multicore", "brolgac", "ni", "ni-capped", "ni-native", "ni-quick"]
 # The initial upper bound comes from brolgac's peak; the search also tests below it.
 CAPPED_START_FACTOR = 2
@@ -514,15 +516,14 @@ def input_mount(ctx, input_kind):
 
 def output_digests(out, input_kind):
     """The checksums of what the last launch in `out` printed and of the files it wrote."""
-    artifacts = sorted(p for p in out.rglob("*") if p.is_file() and p.name not in {"stdout", "runs.json"})
-    artifact_hash = hashlib.sha256()
-    for path in artifacts:
-        artifact_hash.update(str(path.relative_to(out)).encode())
-        artifact_hash.update(path.read_bytes())
+    measured = (out / "stdout", out / "runs.json")
+    files = {p.relative_to(out).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+             for p in out.rglob("*") if p.is_file() and p not in measured}
     stdout = (out / "stdout").read_bytes()
     if input_kind == "kanzi":
-        stdout = re.sub(rb" in [0-9]+ ms(?=\n)", b" in <elapsed> ms", stdout)
-    return {"stdout_md5": hashlib.md5(stdout).hexdigest(), "artifacts_sha256": artifact_hash.hexdigest()}
+        stdout = KANZI_TIMING.sub(rb"\1 in <elapsed> ms", stdout)
+    return {"stdout_md5": hashlib.md5(stdout).hexdigest(),
+            "artifacts_sha256": hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()}
 
 
 def run_in_container(ctx, built, work, config, binary, args, warmup=None, runs=None, label=None, input_kind=""):
@@ -1188,6 +1189,22 @@ def selftest():
     line = fit([(0, 1.0), (10, 3.0), (20, 5.0)])
     assert abs(line["slope"] - 0.2) < 1e-12 and abs(line["intercept"] - 1) < 1e-12 and abs(line["r_squared"] - 1) < 1e-12
     assert fit([(0, 0.0), (1, 1.0), (2, 0.0)])["r_squared"] < 0.01, "a line through a peak explains nothing"
+    with tempfile.TemporaryDirectory() as folder:
+        def digests(files, input_kind=""):
+            out = pathlib.Path(tempfile.mkdtemp(dir=folder))
+            for name, content in {"stdout": b"", **files}.items():
+                (out / name).parent.mkdir(exist_ok=True)
+                (out / name).write_bytes(content)
+            return output_digests(out, input_kind)
+
+        assert digests({"runs.json": b"1"}) == digests({"runs.json": b"2"}), "the measurements are no output"
+        for name in ("data/stdout", "data/runs.json"):
+            assert digests({}) != digests({name: b""}), name
+        assert digests({"ab": b"c"}) != digests({"a": b"bc"})
+        line = b"Compressed /input/text.txt: 9 => 3 (33.33%%) in %d ms\n"
+        assert digests({"stdout": line % 2}, "kanzi") == digests({"stdout": line % 3}, "kanzi")
+        other = b"policy: retry in %d ms\n"
+        assert digests({"stdout": other % 2}, "kanzi") != digests({"stdout": other % 3}, "kanzi")
     actual_run = run_in_container
     expected = {"stdout_md5": "stdout", "artifacts_sha256": "files"}
     try:
