@@ -59,6 +59,27 @@ class UnmodifiableSortedSet<E> extends UnmodifiableSequencedSet<E> implements So
         return underlyingSortedSet().last();
     }
 
+    /**
+     * An empty set has no first element, so it throws {@code NoSuchElementException} as
+     * {@code SequencedCollection.removeFirst} documents; any other set refuses the removal.
+     */
+    @Override
+    public E removeFirst() {
+        if (isEmpty()) {
+            throw new NoSuchElementException();
+        }
+        throw new UnsupportedOperationException();
+    }
+
+    /** As {@link #removeFirst}, from the other end. */
+    @Override
+    public E removeLast() {
+        if (isEmpty()) {
+            throw new NoSuchElementException();
+        }
+        throw new UnsupportedOperationException();
+    }
+
     @Override
     public SortedSet<E> reversed() {
         return new UnmodifiableSortedSet<>(underlyingSortedSet().reversed());

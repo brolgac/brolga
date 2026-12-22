@@ -3898,7 +3898,7 @@ upstream_sha256 = "6077513cb017637cfff3266952118541f9c8eafd2520e8cf7fb913a7061af
 import_sha256 = "0ac9e338c4ceb0c8c0090ff7185bb2e600ec3b9e6ce2006b2e03ded978cd055d"
 header_sha256 = "775b89f74ad8d79cccf9ca4beb6783f3d7b5a64ac66e9651109fa677a8acd435"
 licences = ["Apache-2.0"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.util.Vector"
@@ -4269,6 +4269,36 @@ import_sha256 = "e56ef4a7c6696767be756f5db9ae9139b9061e66489d62ed2b4b8523c92f43c
 header_sha256 = "985cb63b2703758439486862b9f27e00dbfe437a49df0fe3f4eadc1670c75d75"
 licences = ["Apache-2.0"]
 edited = true
+
+[[file]]
+class = "java.util.zip.CheckedInputStream"
+path = "java/util/zip/CheckedInputStream.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/util/zip/TCheckedInputStream.java"
+upstream_sha256 = "2f6c47c0c96dc4c3c068faf9297a21d634b57dc5e4393a2750f1a2a1b9e5e0a1"
+import_sha256 = "1515a157842fdb07d1180215790f016fd93acb31a686cdf07eeb081edbd185e1"
+header_sha256 = "985cb63b2703758439486862b9f27e00dbfe437a49df0fe3f4eadc1670c75d75"
+licences = ["Apache-2.0"]
+edited = true
+
+[[file]]
+class = "java.util.zip.CheckedOutputStream"
+path = "java/util/zip/CheckedOutputStream.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/util/zip/TCheckedOutputStream.java"
+upstream_sha256 = "78ecd64a90737a3abf8314a54a97c3554fb5676ae6a88e3d7be7308d7dae2aaa"
+import_sha256 = "422118d61f81f52c8e1761f1294d10404fb62dd6e2e9f267c3cdae1bf96ef874"
+header_sha256 = "985cb63b2703758439486862b9f27e00dbfe437a49df0fe3f4eadc1670c75d75"
+licences = ["Apache-2.0"]
+edited = false
+
+[[file]]
+class = "java.util.zip.Checksum"
+path = "java/util/zip/Checksum.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/util/zip/TChecksum.java"
+upstream_sha256 = "4f3e41991a2873fbca889930faf26a5970b4e22075377ba7955303f096c7bcae"
+import_sha256 = "87d9cd9780181c78ae95ddb10fe35e859f566a90f2ed11ba7d7b935e1d44274e"
+header_sha256 = "985cb63b2703758439486862b9f27e00dbfe437a49df0fe3f4eadc1670c75d75"
+licences = ["Apache-2.0"]
+edited = false
 
 [[derived]]
 class = "java.time.chrono.Chronologies"

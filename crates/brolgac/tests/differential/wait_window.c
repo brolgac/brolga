@@ -1,0 +1,320 @@
+/* Raises a signal at a chosen point of a wait, or of a write to a terminal, and records how the
+   call then ended.
+
+   A wait is a ppoll that has a mask, or a time limit other than zero. WAIT_WINDOW_RAISE picks
+   where the first one gets WAIT_WINDOW_SIGNAL:
+     block   just before the call that blocks the signals for it. WAIT_WINDOW_SITE names that
+             call, as a run with "before" printed it
+     before  just before the wait, which comes after the runtime's last look for a signal
+     after   as the wait returns ready or at the end of its time
+   A wait that follows a raise is given at most 10 s, and one that takes that long is recorded as
+   stalled. With "block", restoring the mask before any wait is recorded as unblocked.
+
+   WAIT_WINDOW_INPUT puts a pipe that holds "g", and keeps its writer, on the descriptor of that
+   wait first, so that the wait finds it ready and nothing else.
+
+   WAIT_WINDOW_LATE is a time in milliseconds to spend in each call that blocks the signals up
+   to the first wait, to let a sleep's time run out before that wait.
+
+   WAIT_WINDOW_STOP stops a terminal's output before the first write to it of bytes that start
+   with MARK, and then raises the signal, so that the write waits with nothing written. After
+   10 s the output is started again, which is recorded as stalled.
+
+   The first descriptor found closed is recorded. One found closed a hundred times ends the
+   process.
+
+   With WAIT_WINDOW_LOG set, the process prints the events on standard error as it exits, one a
+   line after "shim: ". With "before" it also prints, after "shim-site: ", where the signals
+   were blocked for the wait. */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <execinfo.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+#define EVENTS 64
+#define LINE 64
+static char events[EVENTS][LINE];
+static int recorded;
+
+__attribute__((format(printf, 1, 2))) static void record(const char *format, ...) {
+    int slot = __atomic_fetch_add(&recorded, 1, __ATOMIC_SEQ_CST);
+    if (slot >= EVENTS) {
+        _exit(95);
+    }
+    va_list args;
+    va_start(args, format);
+    vsnprintf(events[slot], LINE, format, args);
+    va_end(args);
+}
+
+static int (*real_ppoll)(struct pollfd *, nfds_t, const struct timespec *, const sigset_t *);
+static int (*real_sigmask)(int, const sigset_t *, sigset_t *);
+static ssize_t (*real_write)(int, const void *, size_t);
+
+static struct {
+    const char *raise;
+    uint64_t site;
+    int signo, input, stop;
+    long late;
+} wanted;
+
+/* Where the signals were last blocked, and where they were for the first wait. */
+static uint64_t last_site, wait_site;
+/* Set from a raise before the block until the mask is restored or a wait begins. */
+static int raised_at_block;
+/* Set once the first wait has been chosen. */
+static int waited;
+
+static int raise_is(const char *when) { return wanted.raise && strcmp(wanted.raise, when) == 0; }
+
+static void print(const char *line, int length) {
+    if (real_write(2, line, (size_t)length) != length) {
+        _exit(99);
+    }
+}
+
+static void report(void) {
+    char line[LINE + 16];
+    for (int slot = 0; slot < recorded && slot < EVENTS; slot++) {
+        print(line, snprintf(line, sizeof line, "shim: %s\n", events[slot]));
+    }
+    if (raise_is("before")) {
+        print(line, snprintf(line, sizeof line, "shim-site: %llx\n",
+                             (unsigned long long)wait_site));
+    }
+}
+
+__attribute__((constructor)) static void prepare(void) {
+    static int prepared;
+    if (__atomic_exchange_n(&prepared, 1, __ATOMIC_SEQ_CST)) {
+        return;
+    }
+    real_ppoll = (int (*)(struct pollfd *, nfds_t, const struct timespec *,
+                          const sigset_t *))dlsym(RTLD_NEXT, "ppoll");
+    real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, "write");
+    const char *signo = getenv("WAIT_WINDOW_SIGNAL");
+    const char *site = getenv("WAIT_WINDOW_SITE");
+    const char *late = getenv("WAIT_WINDOW_LATE");
+    wanted.raise = getenv("WAIT_WINDOW_RAISE");
+    wanted.signo = signo ? atoi(signo) : 0;
+    wanted.site = site ? strtoull(site, NULL, 16) : 0;
+    wanted.late = late ? atol(late) : 0;
+    wanted.input = getenv("WAIT_WINDOW_INPUT") != NULL;
+    wanted.stop = getenv("WAIT_WINDOW_STOP") != NULL;
+    /* The first backtrace loads the unwinder, which must not happen inside a wrapped call. */
+    void *frame[1];
+    backtrace(frame, 1);
+    if (getenv("WAIT_WINDOW_LOG")) {
+        atexit(report);
+    }
+}
+
+static void raise_the_signal(void) {
+    record("raise %d", wanted.signo);
+    raise(wanted.signo);
+}
+
+/* Names the call that reached the caller of this by the code offsets of the frames above it. A
+   sanitizer's interceptor adds a frame, so several are taken. */
+__attribute__((noinline)) static uint64_t call_site(void) {
+    void *frames[5];
+    int depth = backtrace(frames, 5);
+    uint64_t site = 0;
+    for (int frame = 2; frame < depth; frame++) {
+        Dl_info object;
+        if (dladdr(frames[frame], &object)) {
+            site = site * 1000003 ^ (uint64_t)((char *)frames[frame] - (char *)object.dli_fbase);
+        }
+    }
+    return site;
+}
+
+int pthread_sigmask(int how, const sigset_t *set, sigset_t *old) {
+    if (!real_sigmask) {
+        real_sigmask =
+            (int (*)(int, const sigset_t *, sigset_t *))dlsym(RTLD_NEXT, "pthread_sigmask");
+    }
+    if (how == SIG_BLOCK && set && sigismember(set, SIGHUP) == 1 &&
+        sigismember(set, SIGINT) == 1 && sigismember(set, SIGTERM) == 1) {
+        if (wanted.late && !__atomic_load_n(&waited, __ATOMIC_SEQ_CST)) {
+            struct timespec left = {wanted.late / 1000, wanted.late % 1000 * 1000 * 1000};
+            while (nanosleep(&left, &left) != 0 && errno == EINTR) {
+            }
+        }
+        if (wanted.raise) {
+            static int raised;
+            last_site = call_site();
+            if (raise_is("block") && last_site == wanted.site &&
+                !__atomic_exchange_n(&raised, 1, __ATOMIC_SEQ_CST)) {
+                raised_at_block = 1;
+                raise_the_signal();
+            }
+        }
+    }
+    if (how == SIG_SETMASK && raised_at_block) {
+        raised_at_block = 0;
+        record("unblocked");
+    }
+    return real_sigmask(how, set, old);
+}
+
+static const char *named(short events) {
+    static const struct {
+        short bit;
+        const char *name;
+    } bits[] = {{POLLIN, "in"},   {POLLOUT, "out"},       {POLLERR, "err"},
+                {POLLHUP, "hup"}, {POLLNVAL, "invalid"}};
+    static char names[40];
+    names[0] = 0;
+    for (size_t each = 0; each < sizeof bits / sizeof *bits; each++) {
+        if (events & bits[each].bit) {
+            strcat(names, names[0] ? "+" : "");
+            strcat(names, bits[each].name);
+        }
+    }
+    return names;
+}
+
+static void record_wait(const struct pollfd *fds, nfds_t count, const struct timespec *limit) {
+    if (count == 0) {
+        record("wait none %s", !limit ? "unlimited"
+                               : limit->tv_sec || limit->tv_nsec ? "timed"
+                                                                 : "zero");
+    } else if (count == 1) {
+        record("wait fd %d %s", fds[0].fd, named(fds[0].events));
+    } else {
+        _exit(97);
+    }
+}
+
+static void put_input_on(int fd) {
+    int ends[2];
+    if (pipe2(ends, O_CLOEXEC) != 0 || real_write(ends[1], "g", 1) != 1 ||
+        dup2(ends[0], fd) != fd) {
+        _exit(97);
+    }
+    close(ends[0]);
+}
+
+/* The wait that gets the raise, or the one that follows a raise before the block. */
+static int chosen_wait(struct pollfd *fds, nfds_t count, const struct timespec *limit,
+                       const sigset_t *mask) {
+    wait_site = last_site;
+    record_wait(fds, count, limit);
+    if (wanted.input) {
+        if (count != 1) {
+            _exit(97);
+        }
+        put_input_on(fds[0].fd);
+    }
+    int after = raise_is("after");
+    struct timespec rescue = {10, 0};
+    int capped = !after && (!limit || limit->tv_sec >= rescue.tv_sec);
+    if (raise_is("before")) {
+        raise_the_signal();
+    }
+    int result = real_ppoll(fds, count, capped ? &rescue : limit, mask);
+    int error = errno;
+    if (result < 0) {
+        record(error == EINTR ? "interrupted" : "failed");
+    } else if (result == 0) {
+        record(capped ? "stalled" : "expired");
+    } else {
+        record("ready %s", count ? named(fds[0].revents) : "");
+    }
+    if (after && result >= 0) {
+        raise_the_signal();
+    }
+    errno = error;
+    return result;
+}
+
+int ppoll(struct pollfd *fds, nfds_t count, const struct timespec *limit, const sigset_t *mask) {
+    prepare();
+    static int closed;
+    int waits = mask || !limit || limit->tv_sec || limit->tv_nsec;
+    int chosen = waits && (raised_at_block || raise_is("before") || raise_is("after")) &&
+                 !__atomic_exchange_n(&waited, 1, __ATOMIC_SEQ_CST);
+    if (chosen) {
+        raised_at_block = 0;
+    }
+    int result = chosen ? chosen_wait(fds, count, limit, mask)
+                        : real_ppoll(fds, count, limit, mask);
+    if (result > 0 && count == 1 && (fds[0].revents & POLLNVAL)) {
+        int times = __atomic_add_fetch(&closed, 1, __ATOMIC_SEQ_CST);
+        if (times == 1) {
+            record("invalid fd %d", fds[0].fd);
+        } else if (times == 100) {
+            static const char line[] = "shim: spinning on a closed descriptor\n";
+            print(line, (int)sizeof line - 1);
+            _exit(96);
+        }
+    }
+    return result;
+}
+
+static int returned;
+static int stopped_terminal;
+
+/* Starts the terminal's output again if the write has not returned. */
+static void *rescue(void *unused) {
+    struct timespec step = {0, 5 * 1000 * 1000};
+    for (int waited = 0; waited < 2000; waited++) {
+        nanosleep(&step, NULL);
+        if (__atomic_load_n(&returned, __ATOMIC_SEQ_CST)) {
+            return unused;
+        }
+    }
+    record("write-stalled");
+    if (tcflow(stopped_terminal, TCOON) != 0) {
+        _exit(97);
+    }
+    return unused;
+}
+
+ssize_t write(int fd, const void *bytes, size_t length) {
+    prepare();
+    static int stopped;
+    if (!wanted.stop || length < 4 || memcmp(bytes, "MARK", 4) != 0 || !isatty(fd) ||
+        __atomic_exchange_n(&stopped, 1, __ATOMIC_SEQ_CST)) {
+        return real_write(fd, bytes, length);
+    }
+    stopped_terminal = fd;
+    if (tcflow(fd, TCOOFF) != 0) {
+        _exit(97);
+    }
+    record("stopped");
+    /* The helper takes no signal meant for the program. */
+    sigset_t all, before;
+    pthread_t helper;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &before);
+    if (pthread_create(&helper, NULL, rescue, NULL) != 0) {
+        _exit(97);
+    }
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
+    raise_the_signal();
+    ssize_t result = real_write(fd, bytes, length);
+    int error = errno;
+    __atomic_store_n(&returned, 1, __ATOMIC_SEQ_CST);
+    pthread_join(helper, NULL);
+    if (result < 0) {
+        record(error == EINTR ? "write-interrupted" : "write-failed");
+    } else {
+        record("wrote %zd", result);
+    }
+    errno = error;
+    return result;
+}

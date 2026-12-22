@@ -34,7 +34,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | Key derivation function API | [#471](https://github.com/brolgac/brolga/issues/471) |
 | KEM and quantum-resistant algorithms | [#471](https://github.com/brolgac/brolga/issues/471) |
 | Module path | [#472](https://github.com/brolgac/brolga/issues/472) |
-| `java.util.zip` | [#398](https://github.com/brolgac/brolga/issues/398) |
+| `java.util.zip` compression and archives | [#398](https://github.com/brolgac/brolga/issues/398) |
 | `java.util.jar` | [#423](https://github.com/brolgac/brolga/issues/423) |
 | References and `Cleaner` | [#127](https://github.com/brolgac/brolga/issues/127) |
 | `Class` metadata, `Package` and `ClassValue` | [#448](https://github.com/brolgac/brolga/issues/448), [#451](https://github.com/brolgac/brolga/issues/451) |
@@ -44,7 +44,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | `java.sql` | [#112](https://github.com/brolgac/brolga/issues/112) |
 | Scheduled executors | [#339](https://github.com/brolgac/brolga/issues/339) |
 | Fork/join | [#342](https://github.com/brolgac/brolga/issues/342) |
-| `CyclicBarrier`, `Phaser`, `StampedLock`, `SplittableRandom` and similar classes | [#350](https://github.com/brolgac/brolga/issues/350), [#351](https://github.com/brolgac/brolga/issues/351), [#352](https://github.com/brolgac/brolga/issues/352), [#353](https://github.com/brolgac/brolga/issues/353), [#431](https://github.com/brolgac/brolga/issues/431) |
+| `CyclicBarrier`, `Phaser`, `StampedLock` and similar classes | [#350](https://github.com/brolgac/brolga/issues/350), [#351](https://github.com/brolgac/brolga/issues/351), [#352](https://github.com/brolgac/brolga/issues/352), [#431](https://github.com/brolgac/brolga/issues/431) |
 | `ExecutorCompletionService` | [#431](https://github.com/brolgac/brolga/issues/431) |
 | Stamped and markable atomic references | [#431](https://github.com/brolgac/brolga/issues/431) |
 | Logging configuration and file handlers | [#180](https://github.com/brolgac/brolga/issues/180) |
@@ -78,6 +78,7 @@ Where a program can print or do something other than on OpenJDK. Each decision r
 | Library classes shared between threads | `Properties` hands out its keys in the order of the `Hashtable` it extends, in `toString`, `list`, `keySet` and `storeToXML`. OpenJDK's order is another one. `store` sorts the keys on both, as documented. | [0068](decisions/0068-properties-order-not-matched.md) | [java.util.Set](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html) |
 | `ResourceBundle` | The keys of a bundle can come in another order than OpenJDK's, from `getKeys` and `keySet`. | [0068](decisions/0068-properties-order-not-matched.md) | [java.util.Set](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html) |
 | Classes and objects | The hash code of an object whose class does not override `hashCode` counts up from 1, in the order the program first asks for one, and so does the number after the `@` in its `toString`. OpenJDK's look random. | [0110](decisions/0110-identity-hash-in-the-object-header.md) | [java.lang.Object](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html) |
+| `CompletableFuture` | `CompletableFuture.anyOf` given one minimal stage, from `completedStage`, `failedStage` or `minimalCompletionStage`, returns an ordinary future that can be read. OpenJDK's is a minimal stage too, so `join` on it throws `UnsupportedOperationException`. Given one future of a program's own subclass it also returns an ordinary future, where OpenJDK returns the one that `newIncompleteFuture` makes. | [0159](decisions/0159-an-allowed-difference-names-the-sentence-that-allows-it.md) | [java.util.concurrent.CompletableFuture](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html) |
 | Threads | Thread ids count from 1 for `main`, in the order the program makes its threads. OpenJDK's include the JVM's own threads, so an id and a `Thread`'s `toString` differ. | [0159](decisions/0159-an-allowed-difference-names-the-sentence-that-allows-it.md) | [java.lang.Thread](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Thread.html) |
 | Locks | `LockSupport.getBlocker` on a thread that waits for a lock or a `Condition` returns the lock or the `Condition`. OpenJDK returns an object of a private class. | [0124](decisions/0124-locks-park-in-a-queue.md) | [java.util.concurrent.locks.LockSupport](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/LockSupport.html) |
 | Latches and semaphores | `LockSupport.getBlocker` on a thread that waits for a latch or a semaphore returns the latch or the semaphore. OpenJDK returns an object of a private class. | [0159](decisions/0159-an-allowed-difference-names-the-sentence-that-allows-it.md) | [java.util.concurrent.locks.LockSupport](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/locks/LockSupport.html) |

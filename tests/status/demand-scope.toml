@@ -319,15 +319,13 @@ classes = [
 
 [[rule]]
 bucket = "deferred"
-reason = "concurrent classes with an issue (#350 to #353)"
+reason = "concurrent classes with an issue (#350 to #352)"
 record = "decision 0153"
 classes = [
     "java.util.concurrent.Phaser", "java.util.concurrent.CyclicBarrier",
     "java.util.concurrent.Exchanger", "java.util.concurrent.DelayQueue",
     "java.util.concurrent.LinkedTransferQueue", "java.util.concurrent.PriorityBlockingQueue",
-    "java.util.concurrent.locks.StampedLock", "java.util.concurrent.atomic.DoubleAdder",
-    "java.util.concurrent.atomic.DoubleAccumulator", "java.util.concurrent.atomic.LongAccumulator",
-    "java.util.SplittableRandom",
+    "java.util.concurrent.locks.StampedLock",
 ]
 
 [[rule]]

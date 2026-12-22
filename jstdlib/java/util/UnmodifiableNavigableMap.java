@@ -4,7 +4,7 @@ package java.util;
  * The wrapper of {@code Collections.unmodifiableNavigableMap}. Its navigation methods hand out
  * read-only copies. Fixture CollectionsSortedWrappers holds the JVM's answers.
  */
-final class UnmodifiableNavigableMap<K, V> extends UnmodifiableSortedMap<K, V> implements NavigableMap<K, V> {
+class UnmodifiableNavigableMap<K, V> extends UnmodifiableSortedMap<K, V> implements NavigableMap<K, V> {
     private final NavigableMap<K, V> map;
 
     @SuppressWarnings("unchecked")
@@ -15,6 +15,16 @@ final class UnmodifiableNavigableMap<K, V> extends UnmodifiableSortedMap<K, V> i
 
     private static <K, V> Entry<K, V> readOnly(Entry<K, V> entry) {
         return entry == null ? null : UnmodifiableEntrySet.wrap(entry);
+    }
+
+    @Override
+    public Entry<K, V> pollFirstEntry() {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public Entry<K, V> pollLastEntry() {
+        throw new UnsupportedOperationException();
     }
 
     @Override

@@ -18,9 +18,9 @@ use super::common::{
     assert_multi_source_differential_parity_with_env, assert_same_output, classes_with_stdlib,
     collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_options,
     compile_program_to_executable_with_opts, copy_dir, dies_with_test, fixture, fixtures_dir,
-    java_classpath, javac_command, javac_sources_dir, javac_with_stdlib, join_rethrowing, run_tool,
-    runtime_staticlib, spawn_in_test, stdlib_classes, test_build, under_asan, under_gc_stress,
-    workspace_root,
+    java_classpath, javac_command, javac_sources_dir, javac_with_stdlib, join_rethrowing,
+    run_fixture_natively, run_tool, runtime_staticlib, spawn_in_test, stdlib_classes, test_build,
+    under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -33,6 +33,8 @@ mod library_no_switch;
 mod may_switch;
 #[path = "runtime/tasks.rs"]
 mod tasks;
+#[path = "runtime/waits.rs"]
+mod waits;
 
 /// Identity hashes are positive, mostly distinct, fixed for an object's life and new for a new
 /// object, and their low bits are not an address's.
@@ -2382,6 +2384,75 @@ fn a_programs_own_completion_stage_inherits_the_default_methods() {
     assert_fixture_parity_all_modes("CompletionStageDefaults", &[]);
 }
 
+/// `completedStage`, `failedStage` and `minimalCompletionStage` return stages that offer only the
+/// methods of `CompletionStage`, as the JVM's do: every other method throws
+/// `UnsupportedOperationException`, dependents are stages of the same kind, and
+/// `toCompletableFuture` gives a future of its own.
+#[test]
+fn minimal_completion_stages_match_openjdk() {
+    assert_fixture_parity_all_modes("MinimalStages", &[]);
+}
+
+/// `anyOf` of one minimal stage returns an ordinary future, which the documentation allows: the
+/// JVM's is a minimal stage too, and its `join` throws.
+#[test]
+fn any_of_a_minimal_stage_returns_a_future_of_its_own() {
+    let expected = [
+        "a completed stage: first",
+        "a pending stage, done: false",
+        "a pending stage: second",
+        "a plain future: true",
+    ];
+    assert_eq!(
+        run_fixture_natively("MinimalStageDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// A program that uses futures but asks for none of the three methods links no minimal stage.
+#[test]
+fn only_a_program_that_asks_for_a_minimal_stage_links_one() {
+    let links_minimal_stage = |name: &str| {
+        let workdir = TempDir::new().expect("failed to create temp dir");
+        compile_java_stages(
+            &[vec![fixtures_dir().join(format!("{name}.java"))]],
+            workdir.path(),
+        );
+        let (unopt, opt) = assert_class_dir_parity_in(
+            workdir.path(),
+            name,
+            &[Invocation {
+                env: &[("CHAIN_LENGTH", chain_length())],
+                ..Default::default()
+            }],
+            Default::default(),
+            None,
+            IrText::Keep,
+        );
+        // Every program declares the class; only one that reaches it has a function of it. The
+        // helper both minimal paths share counts too: `copy` calling it made the optimized
+        // build of a plain futures program larger.
+        let links = |artifacts: &CompileArtifacts| {
+            let ir = artifacts.java_ir_before_opt();
+            ir.matches("java/util/concurrent/CompletableFuture$MinimalStage")
+                .count()
+                > 1
+                || ir.contains("followedBy")
+        };
+        assert_eq!(links(&unopt), links(&opt), "{name}");
+        links(&opt)
+    };
+    assert!(links_minimal_stage("MinimalStages"));
+    for name in [
+        "CompletableStages",
+        "CompletableAsync",
+        "CompletionOrder",
+        "CompletionStageDefaults",
+    ] {
+        assert!(!links_minimal_stage(name), "{name} links a minimal stage");
+    }
+}
+
 /// Threads contending for a `ReentrantLock` queue and park: queue reporting, a fair lock's order,
 /// a timed `tryLock` behind a waiter, interrupts and timeouts, as the API documentation specifies.
 #[test]
@@ -2668,6 +2739,17 @@ fn a_hook_halts_after_a_worker_exits() {
 #[test]
 fn thread_local_random_and_random_streams_match_openjdk() {
     assert_fixture_parity_all_modes("RandomStreams", &[]);
+}
+
+/// `SplittableRandom` has the documented members, exceptions and stream contents, and its
+/// samplers pass the same statistical checks as the JVM's, including after splits. The sequence
+/// for a seed is not fixed by the documentation, so no generated value is printed.
+#[test]
+fn splittable_random_samplers_pass_the_same_checks_as_openjdk() {
+    // A collection on every allocation makes each draw slow, so under GC stress the program
+    // draws an eighth of the samples; its statistical checks hold at that size.
+    let divisor = if under_gc_stress() { "8" } else { "1" };
+    assert_fixture_parity_all_modes("SplittableRandomSamplers", &[("SAMPLE_DIVISOR", divisor)]);
 }
 
 #[test]
