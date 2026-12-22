@@ -184,7 +184,7 @@ pub extern "C" fn jrt_arm_limits(max_heap: usize, stack_size: usize) {
 ///
 /// With no address-space limit, it leaves the stack to grow on demand. With a limit, a process
 /// that cannot map the stack ends here with a message.
-#[cfg(not(miri))]
+#[cfg(all(not(miri), target_os = "linux"))]
 fn grow_stack(lowest: usize) {
     let mut space = libc::rlimit {
         rlim_cur: 0,
@@ -253,7 +253,7 @@ fn grow_stack(_lowest: usize) {}
 
 /// Whether `bytes` of virtual address space fit under the current limit now, tested by a
 /// temporary mapping. This does not establish that the stack's particular address can grow.
-#[cfg(not(miri))]
+#[cfg(all(not(miri), target_os = "linux"))]
 fn has_address_space(bytes: usize) -> bool {
     // SAFETY: A new anonymous mapping overlaps nothing, and only it is unmapped.
     unsafe {
@@ -271,8 +271,8 @@ fn has_address_space(bytes: usize) -> bool {
 
 #[cfg(not(miri))]
 fn is_main_thread() -> bool {
-    // SAFETY: Neither call has preconditions.
-    unsafe { libc::gettid() == libc::getpid() }
+    // The platform identifies the main thread for its stack bounds.
+    crate::platform::is_main_thread()
 }
 
 #[cfg(miri)]
@@ -317,7 +317,7 @@ fn stack_limits(low: usize, reserve: usize, size: usize) -> (usize, usize) {
 /// read from the thread's mappings through `pthread_getattr_np`, which costs more than the
 /// rest of startup. The kernel copies the program's file name (`AT_EXECFN`) into the stack's
 /// top page, so the page after that string ends the stack.
-#[cfg(not(miri))]
+#[cfg(all(not(miri), target_os = "linux"))]
 fn thread_stack_low(main_thread: bool) -> usize {
     if main_thread {
         let mut limit = libc::rlimit {
@@ -463,6 +463,16 @@ mod high_water {
         std::fs::write(path, format!("{} {reserve}", limit - lowest))
             .expect("high-water file is writable");
     }
+}
+
+#[cfg(all(not(miri), target_os = "macos"))]
+fn thread_stack_low(main_thread: bool) -> usize {
+    crate::platform::thread_stack_low(main_thread)
+}
+
+#[cfg(all(not(miri), target_os = "macos"))]
+fn grow_stack(_lowest: usize) {
+    // macOS thread stacks have a fixed mapping reported by pthread_get_stacksize_np.
 }
 
 #[cfg(test)]

@@ -159,7 +159,7 @@ pub unsafe extern "C" fn jrt_random_bytes(buf: *mut JrtObjectHeader) {
     while done < length {
         // SAFETY: `payload + done` has `length - done` writable bytes, and nothing runs that could
         // move the array.
-        let n = unsafe { libc::getrandom(payload.add(done).cast(), length - done, 0) };
+        let n = unsafe { crate::platform::random_bytes(payload.add(done).cast(), length - done) };
         if n < 0 {
             let error = std::io::Error::last_os_error();
             if error.raw_os_error() == Some(libc::EINTR) {

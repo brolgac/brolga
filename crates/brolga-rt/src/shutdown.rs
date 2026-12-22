@@ -84,7 +84,7 @@ static HAS_DELETE: AtomicBool = AtomicBool::new(false);
 fn status_of(signal: u8) -> i32 {
     128 + i32::from(signal)
 }
-
+// The ordinary signal handler uses only calls shared by Linux and macOS.
 extern "C" fn on_signal(signal: c_int) {
     if BEGUN.load(Ordering::Relaxed) {
         return;
@@ -506,7 +506,7 @@ pub(crate) fn ready_now(poll: &mut libc::pollfd) -> bool {
         tv_nsec: 0,
     };
     // SAFETY: One `pollfd`, a live timeout, and a null mask, which changes nothing.
-    unsafe { libc::ppoll(poll, 1, &now, ptr::null()) > 0 }
+    unsafe { os::ppoll(poll, 1, &now, ptr::null()) > 0 }
 }
 
 /// Waits, with no task ready to run, until the monotonic clock passes `deadline` (nanoseconds,
@@ -551,7 +551,7 @@ pub(crate) fn wait_unless_signalled(
         // SAFETY: `fds.len()` entries, a timeout that is null or live, and the mask that held
         // before the block.
         let ready =
-            unsafe { libc::ppoll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, left, &before) };
+            unsafe { os::ppoll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, left, &before) };
         if ready >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
             break;
         }
@@ -726,7 +726,7 @@ fn write_now(fd: i32, bytes: &[u8]) -> Attempt {
     };
     // SAFETY: One `iovec` over `bytes`, which the call only reads. The offset -1 writes at the
     // current position.
-    let n = unsafe { libc::pwritev2(fd, &part, 1, -1, libc::RWF_NOWAIT) };
+    let n = unsafe { os::pwritev2(fd, &part, 1, -1, os::NOWAIT) };
     if n >= 0 {
         return Attempt::Over(n);
     }
@@ -758,7 +758,7 @@ fn write_now(fd: i32, bytes: &[u8]) -> Attempt {
 fn refuse_copy() -> isize {
     gc::throw_out_of_memory();
     // SAFETY: The address of this thread's `errno`.
-    unsafe { *libc::__errno_location() = libc::ENOMEM };
+    unsafe { *crate::platform::errno_location() = libc::ENOMEM };
     -1
 }
 
@@ -998,9 +998,8 @@ pub extern "C" fn jrt_signals_release() {
     restore_mask(&before);
 }
 
-// The items below serve a program that can register a hook, and `--run`. The compiler names
-// them in place of the entries they stand beside ([`crate::hook_entries`]). They stand after
-// every item that other programs link, so those programs' bytes do not change.
+// These items serve programs with hooks and `--run`; the compiler names them in place of the
+// adjacent entries, after all items linked into other programs, preserving their bytes.
 
 /// [`jrt_set_shutdown_runner`] for a program whose opens a timer can interrupt. It publishes the
 /// runner, and gives each signal [`on_signal_ticking`] and a [`Timer`]. A signal before the swap
@@ -1010,6 +1009,7 @@ pub extern "C" fn jrt_signals_release() {
 /// As for [`jrt_set_shutdown_runner`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_set_shutdown_runner_ticking(runner: *const ()) {
+    os::require_timer_support();
     RUNNER.store(runner.cast_mut(), Ordering::Relaxed);
     let plain = on_signal as extern "C" fn(c_int) as libc::sighandler_t;
     let ticking = handler_ticking();
@@ -1048,7 +1048,7 @@ extern "C" fn on_signal_ticking(
     let saved = errno();
     let timer = timer_of(signal);
     // SAFETY: The kernel gives an `SA_SIGINFO` handler a live `siginfo_t`.
-    if !info.is_null() && unsafe { (*info).si_code } == libc::SI_TIMER {
+    if !info.is_null() && os::is_timer_code(unsafe { (*info).si_code }) {
         // This tick is spent.
         timer.armed.store(false, Ordering::SeqCst);
         timer.arm(signal);
@@ -1065,7 +1065,7 @@ extern "C" fn on_signal_ticking(
         }
     }
     // SAFETY: `__errno_location` points at this thread's `errno`.
-    unsafe { *libc::__errno_location() = saved };
+    unsafe { *crate::platform::errno_location() = saved };
 }
 
 /// The address of [`on_signal_ticking`].
@@ -1159,7 +1159,7 @@ pub fn leave_a_stale_tick(millis: u32) {
 }
 
 fn set_after(timer: &Timer, tv_sec: libc::time_t, tv_nsec: libc::c_long) {
-    let spec = libc::itimerspec {
+    let spec = os::TimerSpec {
         it_interval: libc::timespec {
             tv_sec: 0,
             tv_nsec: 0,
@@ -1168,7 +1168,7 @@ fn set_after(timer: &Timer, tv_sec: libc::time_t, tv_nsec: libc::c_long) {
     };
     // SAFETY: A created timer is never deleted, and `spec` outlives the call.
     let set =
-        unsafe { libc::timer_settime(timer.id.load(Ordering::SeqCst), 0, &spec, ptr::null_mut()) };
+        unsafe { os::timer_settime(timer.id.load(Ordering::SeqCst), 0, &spec, ptr::null_mut()) };
     assert_eq!(set, 0, "the test's timer is set");
 }
 
@@ -1183,9 +1183,9 @@ pub fn open_tick_state() -> (usize, bool) {
         // SAFETY: A zeroed `itimerspec` is valid, the timer exists, and `timer_gettime` writes
         // only into `left`.
         let left = unsafe {
-            let mut left: libc::itimerspec = mem::zeroed();
+            let mut left: os::TimerSpec = mem::zeroed();
             assert_eq!(
-                libc::timer_gettime(timer.id.load(Ordering::SeqCst), &mut left),
+                os::timer_gettime(timer.id.load(Ordering::SeqCst), &mut left),
                 0
             );
             left
@@ -1274,8 +1274,8 @@ impl Timer {
             let mut event: libc::sigevent = mem::zeroed();
             event.sigev_notify = libc::SIGEV_SIGNAL;
             event.sigev_signo = signal;
-            let mut id: libc::timer_t = ptr::null_mut();
-            if libc::timer_create(libc::CLOCK_MONOTONIC, &mut event, &mut id) == 0 {
+            let mut id: os::TimerId = ptr::null_mut();
+            if os::timer_create(libc::CLOCK_MONOTONIC, &mut event, &mut id) == 0 {
                 self.id.store(id, Ordering::SeqCst);
                 self.created.store(true, Ordering::SeqCst);
             }
@@ -1286,14 +1286,14 @@ impl Timer {
     /// the system agreed. Async-signal-safe (signal-safety(7)).
     fn set(&self, nanos: libc::c_long) -> bool {
         let time = |tv_nsec| libc::timespec { tv_sec: 0, tv_nsec };
-        let spec = libc::itimerspec {
+        let spec = os::TimerSpec {
             it_interval: time(0),
             it_value: time(nanos),
         };
         // SAFETY: A created timer is never deleted, and `spec` outlives the call.
-        let set = unsafe {
-            libc::timer_settime(self.id.load(Ordering::SeqCst), 0, &spec, ptr::null_mut())
-        };
+        let set =
+            unsafe { os::timer_settime(self.id.load(Ordering::SeqCst), 0, &spec, ptr::null_mut()) };
+
         set == 0
     }
 
@@ -1336,7 +1336,7 @@ fn end_call() {
 
 fn errno() -> c_int {
     // SAFETY: `__errno_location` points at this thread's `errno`.
-    unsafe { *libc::__errno_location() }
+    unsafe { *crate::platform::errno_location() }
 }
 
 /// Makes `call`, a system call that can wait for good and that a signal interrupts, until it
@@ -1452,7 +1452,7 @@ fn returned(wrote: Wrote) -> isize {
         Ok(n) => isize::try_from(n).expect("a write's count fits"),
         Err(error) => {
             // SAFETY: The address of this thread's `errno`.
-            unsafe { *libc::__errno_location() = error };
+            unsafe { *crate::platform::errno_location() = error };
             -1
         }
     }
@@ -1465,7 +1465,7 @@ fn write_now_hooked(fd: i32, bytes: &[u8]) -> Offer {
         iov_len: bytes.len(),
     };
     // SAFETY: As in `write_now`.
-    let n = unsafe { libc::pwritev2(fd, &part, 1, -1, libc::RWF_NOWAIT) };
+    let n = unsafe { os::pwritev2(fd, &part, 1, -1, os::NOWAIT) };
     if let Ok(n) = usize::try_from(n) {
         return Offer::Done(Ok(n));
     }
@@ -1622,7 +1622,7 @@ fn wait_for_room_hooked(fd: i32, turned: bool) {
             tv_nsec: 0,
         };
         // SAFETY: One `pollfd`, a live timeout, and a null mask, which changes nothing.
-        if unsafe { libc::ppoll(&mut poll, 1, &now, ptr::null()) } > 0 {
+        if unsafe { os::ppoll(&mut poll, 1, &now, ptr::null()) } > 0 {
             return;
         }
     }
@@ -1631,6 +1631,131 @@ fn wait_for_room_hooked(fd: i32, turned: bool) {
         events: libc::POLLOUT,
         root: ptr::null_mut(),
     });
+}
+
+mod os {
+    #[cfg(target_os = "linux")]
+    pub(super) type TimerSpec = libc::itimerspec;
+    #[cfg(target_os = "macos")]
+    #[repr(C)]
+    pub(super) struct TimerSpec {
+        pub(super) it_interval: libc::timespec,
+        pub(super) it_value: libc::timespec,
+    }
+    #[cfg(target_os = "linux")]
+    pub(super) type TimerId = libc::timer_t;
+    #[cfg(target_os = "macos")]
+    pub(super) type TimerId = *mut libc::c_void;
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn is_timer_code(code: libc::c_int) -> bool {
+        code == libc::SI_TIMER
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) fn is_timer_code(_code: libc::c_int) -> bool {
+        // The ticking handler is not installed on macOS: require_timer_support panics first.
+        panic!("macOS signal timer handling is not implemented")
+    }
+
+    #[cfg(target_os = "linux")]
+    #[inline(always)]
+    pub(super) fn require_timer_support() {}
+    #[cfg(target_os = "macos")]
+    pub(super) fn require_timer_support() {
+        panic!("macOS per-signal timer is not implemented")
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) unsafe fn ppoll(
+        fds: *mut libc::pollfd,
+        count: libc::nfds_t,
+        time: *const libc::timespec,
+        mask: *const libc::sigset_t,
+    ) -> libc::c_int {
+        // SAFETY: The caller supplies valid buffers and pointers.
+        unsafe { libc::ppoll(fds, count, time, mask) }
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) unsafe fn ppoll(
+        _fds: *mut libc::pollfd,
+        _count: libc::nfds_t,
+        _time: *const libc::timespec,
+        _mask: *const libc::sigset_t,
+    ) -> libc::c_int {
+        panic!("macOS atomic signal wait is not implemented")
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) unsafe fn pwritev2(
+        fd: libc::c_int,
+        iov: *const libc::iovec,
+        count: libc::c_int,
+        offset: i64,
+        flags: libc::c_int,
+    ) -> isize {
+        // SAFETY: The caller supplies a readable iovec array.
+        unsafe { libc::pwritev2(fd, iov, count, offset, flags) }
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) unsafe fn pwritev2(
+        _fd: libc::c_int,
+        _iov: *const libc::iovec,
+        _count: libc::c_int,
+        _offset: i64,
+        _flags: libc::c_int,
+    ) -> isize {
+        panic!("macOS non-blocking write is not implemented")
+    }
+    #[cfg(target_os = "linux")]
+    pub(super) const NOWAIT: libc::c_int = libc::RWF_NOWAIT;
+    #[cfg(target_os = "macos")]
+    pub(super) const NOWAIT: libc::c_int = 0;
+
+    #[cfg(target_os = "linux")]
+    pub(super) unsafe fn timer_settime(
+        id: TimerId,
+        flags: libc::c_int,
+        spec: *const TimerSpec,
+        old: *mut TimerSpec,
+    ) -> libc::c_int {
+        // SAFETY: The caller supplies valid timer state and pointers.
+        unsafe { libc::timer_settime(id, flags, spec, old) }
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) unsafe fn timer_settime(
+        _id: TimerId,
+        _flags: libc::c_int,
+        _spec: *const TimerSpec,
+        _old: *mut TimerSpec,
+    ) -> libc::c_int {
+        panic!("macOS per-signal timer is not implemented")
+    }
+    #[cfg(target_os = "linux")]
+    pub(super) unsafe fn timer_gettime(id: TimerId, left: *mut TimerSpec) -> libc::c_int {
+        // SAFETY: The caller supplies a valid timer and output pointer.
+        unsafe { libc::timer_gettime(id, left) }
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) unsafe fn timer_gettime(_id: TimerId, _left: *mut TimerSpec) -> libc::c_int {
+        panic!("macOS per-signal timer is not implemented")
+    }
+    #[cfg(target_os = "linux")]
+    pub(super) unsafe fn timer_create(
+        clock: libc::clockid_t,
+        event: *mut libc::sigevent,
+        id: *mut TimerId,
+    ) -> libc::c_int {
+        // SAFETY: The caller supplies initialized event and output storage.
+        unsafe { libc::timer_create(clock, event, id) }
+    }
+    #[cfg(target_os = "macos")]
+    pub(super) unsafe fn timer_create(
+        _clock: libc::clockid_t,
+        _event: *mut libc::sigevent,
+        _id: *mut TimerId,
+    ) -> libc::c_int {
+        panic!("macOS per-signal timer is not implemented")
+    }
 }
 
 #[cfg(test)]
@@ -2472,9 +2597,9 @@ mod tests {
                 // SAFETY: A zeroed `itimerspec` is valid, the timer exists, and `timer_gettime`
                 // writes only into `left`.
                 let left = unsafe {
-                    let mut left: libc::itimerspec = mem::zeroed();
+                    let mut left: os::TimerSpec = mem::zeroed();
                     assert_eq!(
-                        libc::timer_gettime(timer.id.load(Ordering::SeqCst), &mut left),
+                        os::timer_gettime(timer.id.load(Ordering::SeqCst), &mut left),
                         0
                     );
                     left
