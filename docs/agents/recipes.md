@@ -13,6 +13,7 @@ Steps for two changes that have several parts. The other Rust conventions are in
 
 - A read of the environment outside `privilege.rs`, `host.rs` and `locale.rs` goes through `privilege::own_variable`. A test scans the sources for any other read.
 - A write into a Java object's field from the runtime goes through `runtime_writes::write_field`, and the field is listed in `RUNTIME_WRITTEN_FIELDS`. A class whose objects the runtime creates without running a constructor is listed in `RUNTIME_CLASSES`. Debug builds assert both, because the compiler proves nothing about what these lists name.
+- A pointer into an object leads to a payload, and only the system streams hand the runtime a static field's address to write. Tests in `runtime_writes.rs` scan for both, because the optimizer takes the class a field holds from the stores it sees (`opt/exact_fields.rs`).
 - No call to `libc::dup2` or `dup3`. A test in `shutdown.rs` scans for them.
 - The link name in `gc_alloc_symbol!` (`gc.rs`) changes whenever `GcHeader` or `GcFastAllocState` changes, so a program built for one layout does not link against a runtime of another.
 - No path from a failed check to a pending exception, and no collection, depends on the Rust allocator granting memory (decision 0033).

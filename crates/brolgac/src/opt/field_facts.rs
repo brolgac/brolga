@@ -142,6 +142,15 @@ impl<'m> FieldKey<'m> {
         matches!(self.field.descriptor.as_bytes().first(), Some(b'L' | b'['))
     }
 
+    /// The declaring class, name and descriptor.
+    pub(crate) fn parts(&self) -> (&'m str, &'m str, &'m str) {
+        (
+            &self.declarer.name,
+            &self.field.name,
+            &self.field.descriptor,
+        )
+    }
+
     /// The field's name for a failed proof check.
     pub(crate) fn display_name(&self) -> String {
         format!("{}.{}", self.declarer.name, self.field.name)

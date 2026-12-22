@@ -405,10 +405,13 @@ mod tests {
                     frames: &mut frames,
                 };
                 crate::opt::bounds_check::run_bounds_check_elim(ctx, module, log);
+                let exact_fields =
+                    crate::opt::exact_fields::ExactFields::of(ctx, module, &metadata);
                 crate::opt::type_check::run_type_check_elim(
                     ctx,
                     module,
                     &metadata,
+                    &exact_fields,
                     &mut provenance,
                     log,
                 );
