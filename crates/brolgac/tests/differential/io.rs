@@ -241,6 +241,11 @@ fn scanner_returns_what_has_next_accepted_as_openjdk_does() {
 }
 
 #[test]
+fn scanner_streams_read_in_part_match_openjdk() {
+    assert_fixture_parity_all_modes("ScannerStreamUse", SCANNER_ENV);
+}
+
+#[test]
 fn scanner_reads_system_in() {
     let inputs: [&[u8]; 6] = [
         b"hello world\n 1 2 x 3.5 0 tail of line\n\n  -7 9999999999 1,000\n",

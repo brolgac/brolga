@@ -86,10 +86,11 @@ public final class Scanner implements Iterator<String>, Closeable {
     private boolean noDelimiter;
 
     /*
-     * What the last successful hasNext with a pattern or a type found. A next that asks for the
-     * same thing returns it, whatever the delimiter is by then, and records no match of its own.
-     * A call that searches the input drops it, and hasNext() with no argument does not. The
-     * positions count from the start of the input.
+     * What the last successful hasNext with a pattern or a type found, or hasNextLine. A next
+     * that asks for the same thing returns it and moves the position to its end, even backwards,
+     * and leaves match() as it was. A call that searches the input drops it, and so does a
+     * tokens() stream that takes a token. hasNext() with no argument and a findAll() stream keep
+     * it, until the buffer has to make room. The positions count from the start of the input.
      */
     private Pattern foundPattern;
     private int foundKind;
@@ -98,6 +99,9 @@ public final class Scanner implements Iterator<String>, Closeable {
     private int foundStart;
     private int foundEnd;
     private boolean foundLine;
+
+    /** Where the input goes on after a kept line and its separator. */
+    private int foundResume;
 
     /*
      * The radix of the latest number method, 10 for a decimal type. A remembered integer is
@@ -116,6 +120,9 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     /** The last pattern compiled for hasNext(String) or next(String), which then share it. */
     private Pattern compiled;
+
+    /** What the findAll streams search for. */
+    private Pattern streamPattern;
 
     /** The number of characters dropped from the front of {@link #buf}. */
     private int dropped;
@@ -360,6 +367,17 @@ public final class Scanner implements Iterator<String>, Closeable {
         }
     }
 
+    /**
+     * The check of a next method for a type. On a closed scanner it drops what hasNextLine kept
+     * before it throws, as the JDK's does. next() and hasNext() leave that.
+     */
+    private void ensureOpenForType() {
+        if (closed) {
+            forget();
+        }
+        ensureOpen();
+    }
+
     // --- Input ---
 
     /**
@@ -389,6 +407,7 @@ public final class Scanner implements Iterator<String>, Closeable {
      * One consumed character always stays, so {@code ^} does not match where the input goes on.
      */
     private void makeRoom() {
+        forget();
         if (start <= buf.length / 4) {
             buf = Arrays.copyOf(buf, buf.length * 2);
             return;
@@ -703,6 +722,7 @@ public final class Scanner implements Iterator<String>, Closeable {
      * and throws NoSuchElementException.
      */
     private String peekToken() {
+        ensureOpen();
         forget();
         if (!findToken()) {
             start = end;
@@ -776,7 +796,8 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     /**
      * Makes what a hasNext found the current token and returns its text. The token has no start,
-     * so that consuming it records no match.
+     * so that consuming it records no match. Only a pattern or a line counts as a use of the
+     * scanner that a stream detects.
      */
     private String takeFound() {
         tokenStart = foundStart - dropped;
@@ -784,7 +805,6 @@ public final class Scanner implements Iterator<String>, Closeable {
         String text = token();
         tokenStart = -1;
         forget();
-        modCount++;
         return text;
     }
 
@@ -819,6 +839,7 @@ public final class Scanner implements Iterator<String>, Closeable {
         String t;
         if (pattern == foundPattern) {
             t = takeFound();
+            modCount++;
         } else {
             t = peekToken();
             if (!matchesToken(pattern)) {
@@ -851,9 +872,9 @@ public final class Scanner implements Iterator<String>, Closeable {
      * feed may follow it.
      */
     private int findLineEnd() {
+        modCount++;
         ensureOpen();
         forget();
-        modCount++;
         clearMatch();
         while (true) {
             for (int i = start; i < end; i++) {
@@ -879,11 +900,21 @@ public final class Scanner implements Iterator<String>, Closeable {
         }
         markLine(sep);
         foundLine = true;
+        foundStart = dropped + start;
+        foundEnd = dropped + matchSeparator;
+        foundResume = dropped + matchEnd;
         return true;
     }
 
     public String nextLine() {
-        boolean recordsNoMatch = foundLine && matchStart < 0 && matched == null;
+        // The line hasNextLine found, which a closed scanner still returns, as the JDK's does.
+        if (foundLine) {
+            String line = new String(buf, foundStart - dropped, foundEnd - foundStart);
+            start = foundResume - dropped;
+            forget();
+            modCount++;
+            return line;
+        }
         int sep = findLineEnd();
         if (sep < 0 && start == end) {
             throw new NoSuchElementException("No line found");
@@ -891,9 +922,6 @@ public final class Scanner implements Iterator<String>, Closeable {
         markLine(sep);
         String line = new String(buf, start, matchSeparator - start);
         start = matchEnd;
-        if (recordsNoMatch) {
-            clearMatch();
-        }
         return line;
     }
 
@@ -1013,7 +1041,7 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     /**
      * The elements of a stream over this scanner, which throws if the scanner is used between two
-     * of them.
+     * of them. What a findAll stream takes does not count as such a use.
      */
     private abstract class Elements<T> extends Spliterators.AbstractSpliterator<T> {
         /** {@link #modCount} after the last element, or -1 before the first. */
@@ -1026,10 +1054,13 @@ public final class Scanner implements Iterator<String>, Closeable {
         /** The next element, taken from the scanner, or null at the end. */
         abstract T take();
 
+        /** What a stream checks before it looks for another use of the scanner. */
+        void checkFirst() {}
+
         @Override
         public boolean tryAdvance(Consumer<? super T> action) {
             Objects.requireNonNull(action);
-            ensureOpen();
+            checkFirst();
             if (expected >= 0 && modCount != expected) {
                 throw new ConcurrentModificationException();
             }
@@ -1043,39 +1074,48 @@ public final class Scanner implements Iterator<String>, Closeable {
         }
     }
 
+    /** The loop of {@link Scanner#hasNext()} and {@link Scanner#next()}. */
     private final class Tokens extends Elements<String> {
         @Override
         String take() {
-            if (!findToken()) {
-                return null;
-            }
-            String t = token();
-            consumeToken();
-            return t;
+            return hasNext() ? next() : null;
         }
     }
 
     private final class Matches extends Elements<MatchResult> {
         private final Pattern pattern;
+        private boolean started;
         private boolean afterEmpty;
 
         Matches(Pattern pattern) {
             this.pattern = pattern;
         }
 
+        @Override
+        void checkFirst() {
+            ensureOpen();
+        }
+
         /**
-         * The next match, which leaves {@link Scanner#match} with none. After an empty match the
-         * search starts one character on, as {@link Matcher#find} does.
+         * The next match, which leaves {@link Scanner#match} with none. Every findAll stream
+         * searches for the pattern of the one that started last, as in the JDK. After an empty
+         * match the position moves one character on, as {@link Matcher#find} does, even when the
+         * search then finds nothing.
          */
         @Override
         MatchResult take() {
-            forget();
-            modCount++;
             clearMatch();
+            if (!started) {
+                streamPattern = pattern;
+                started = true;
+            }
             while (true) {
-                int from = afterEmpty ? start + 1 : start;
-                if (from <= end) {
-                    Matcher m = matcher(pattern, from, end);
+                if (afterEmpty && start < end) {
+                    start++;
+                    afterEmpty = false;
+                }
+                if (!afterEmpty) {
+                    Matcher m = matcher(streamPattern, start, end);
                     if (m.find() && (endOfInput || !m.requireEnd() && !m.hitEnd())) {
                         Scanner.this.take(m);
                         afterEmpty = m.start() == m.end();
@@ -1104,6 +1144,7 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public boolean nextBoolean() {
+        ensureOpenForType();
         String t = peekToken();
         if (!isBoolean(t)) {
             throw new InputMismatchException();
@@ -1247,9 +1288,9 @@ public final class Scanner implements Iterator<String>, Closeable {
         checkRadix(radix);
         boolean remembered = foundKind == kind && lastRadix == radix;
         lastRadix = radix;
+        ensureOpenForType();
         String digits;
         if (remembered) {
-            ensureOpen();
             takeFound();
             digits = foundNumber;
         } else {
@@ -1348,7 +1389,7 @@ public final class Scanner implements Iterator<String>, Closeable {
 
     /** The next token's {@link #decimalForm}, matched and not consumed. */
     private String nextDecimalForm(int kind) {
-        ensureOpen();
+        ensureOpenForType();
         String s;
         if (foundKind == kind) {
             takeFound();
@@ -1382,7 +1423,7 @@ public final class Scanner implements Iterator<String>, Closeable {
     }
 
     public BigDecimal nextBigDecimal() {
-        ensureOpen();
+        ensureOpenForType();
         String s;
         if (foundKind == BIG_DECIMAL) {
             takeFound();

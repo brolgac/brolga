@@ -1003,7 +1003,7 @@ status = "partial"
 size = "M"
 decision = "0052"
 note = "Every public member OpenJDK 25 has, over `System.in`, other input streams, readers, strings, files, paths and channels: tokens, lines, numbers in any radix with `BigInteger` and `BigDecimal`, `findInLine`, `findWithinHorizon`, `skip`, `findAll`, `tokens`, `match` and `useLocale`. A prompt printed with `print` shows before the program waits for input, and a read or a search waits only for the input it needs, checked on pipes. What is left is the number forms of locales whose data the library lacks: numbers use the US English forms, and under such a locale reading a number written with separators throws `UnsupportedOperationException`."
-fixtures = ["ScannerNumbers", "ScannerTokens", "ScannerEndOfInput", "ScannerFailedRead", "ScannerMatch", "ScannerFind", "ScannerRadix", "ScannerStreams", "ScannerSources", "ScannerWaits", "ScannerChunks", "ScannerRemembered", "ScannerStdin", "ScannerPrompt", "GuessingGame", "LocaleKeyServices"]
+fixtures = ["ScannerNumbers", "ScannerTokens", "ScannerEndOfInput", "ScannerFailedRead", "ScannerMatch", "ScannerFind", "ScannerRadix", "ScannerStreams", "ScannerSources", "ScannerWaits", "ScannerChunks", "ScannerRemembered", "ScannerStreamUse", "ScannerStdin", "ScannerPrompt", "GuessingGame", "LocaleKeyServices"]
 run_probes = ["ScannerLocales", "ScannerMatchResult"]
 
 [[runtime]]
@@ -1743,6 +1743,13 @@ category = "unsupported"
 text = "After a number method, `Scanner.match` has a `groupCount()` of 0, where OpenJDK has the groups of a number pattern. The `start()` and `end()` of every match count from the start of the input. OpenJDK counts within a buffer of 1,024 characters, so its positions agree until it first drops input it has read from that buffer."
 decision = "0052"
 run_probes = ["ScannerMatchResult"]
+
+[[difference]]
+row = "`java.util.Scanner`"
+category = "unsupported"
+text = "Once a `findAll` stream has had to read more input, the `next` that follows a `hasNext` may answer otherwise than on OpenJDK. Each forgets what `hasNext` accepted when its buffer of input has to make room, and the two buffers do so at different points. For a `String` source ours never does."
+decision = "0052"
+run_probes = ["ScannerKeptAnswer"]
 
 [[difference]]
 row = "Threads"

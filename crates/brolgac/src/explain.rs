@@ -1152,7 +1152,7 @@ mod tests {
         let cases = [
             (
                 "java/util/concurrent/CompletableFuture",
-                "completedStage",
+                "delayedExecutor",
                 "planned",
                 "Planned",
             ),
