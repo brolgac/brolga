@@ -4684,7 +4684,6 @@ fn explanation_selectors_cover_missing_calls_beyond_the_status_probes() {
             .expect("check mode");
     let causes = report_causes(&report);
     for cause in [
-        "Scanner",
         "HijrahCalendar",
         "URIAndURL",
         "StreamGatherers",
@@ -4705,8 +4704,8 @@ fn explanation_selectors_cover_missing_calls_beyond_the_status_probes() {
     }
     let text = report.format_text();
     assert!(text.contains("See #104"), "{text}");
-    assert!(text.contains("Planned: #501"), "{text}");
-    assert!(!text.contains("Planned: #339, #501"), "{text}");
+    assert!(text.contains("Planned: #339"), "{text}");
+    assert!(!text.contains("#501"), "{text}");
 }
 
 fn report_causes(report: &CheckReport) -> Vec<String> {

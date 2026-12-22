@@ -22,6 +22,7 @@ package java.util.random;
 import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
+import java.util.stream.Stream;
 
 public interface RandomGenerator {
     /** The generator for an algorithm name; see {@link RandomAlgorithms} for the names it has. */
@@ -215,6 +216,52 @@ public interface RandomGenerator {
         checkSize(streamSize);
         checkRange(origin, bound);
         return DoubleStream.generate(() -> nextDouble(origin, bound)).limit(streamSize);
+    }
+
+    // brolgac: the sub-interfaces for generators that can make others. Only SplittableRandom
+    // implements them here; the names `of` accepts are in RandomAlgorithms.
+
+    interface StreamableGenerator extends RandomGenerator {
+        static StreamableGenerator of(String name) {
+            return RandomAlgorithms.streamable(name);
+        }
+
+        Stream<RandomGenerator> rngs();
+
+        default Stream<RandomGenerator> rngs(long streamSize) {
+            checkSize(streamSize);
+            return rngs().limit(streamSize);
+        }
+    }
+
+    interface SplittableGenerator extends StreamableGenerator {
+        static SplittableGenerator of(String name) {
+            return RandomAlgorithms.splittable(name);
+        }
+
+        SplittableGenerator split();
+
+        SplittableGenerator split(SplittableGenerator source);
+
+        default Stream<SplittableGenerator> splits() {
+            return splits(this);
+        }
+
+        Stream<SplittableGenerator> splits(long streamSize);
+
+        Stream<SplittableGenerator> splits(SplittableGenerator source);
+
+        Stream<SplittableGenerator> splits(long streamSize, SplittableGenerator source);
+
+        @Override
+        default Stream<RandomGenerator> rngs() {
+            return splits().map(generator -> generator);
+        }
+
+        @Override
+        default Stream<RandomGenerator> rngs(long streamSize) {
+            return splits(streamSize).map(generator -> generator);
+        }
     }
 
     private static void checkSize(long streamSize) {

@@ -22,8 +22,16 @@ package java.util;
 
 class UnmodifiableSequencedEntrySet<K, V> extends UnmodifiableEntrySet<K, V>
         implements SequencedSet<Map.Entry<K, V>> {
+    private final boolean emptyReportsAbsence;
+
     UnmodifiableSequencedEntrySet(SequencedSet<? extends Map.Entry<? extends K, ? extends V>> underlyingSet) {
+        this(underlyingSet, false);
+    }
+
+    UnmodifiableSequencedEntrySet(SequencedSet<? extends Map.Entry<? extends K, ? extends V>> underlyingSet,
+            boolean emptyReportsAbsence) {
         super(underlyingSet);
+        this.emptyReportsAbsence = emptyReportsAbsence;
     }
 
     private SequencedSet<? extends Map.Entry<K, V>> underlyingSequencedSet() {
@@ -32,7 +40,7 @@ class UnmodifiableSequencedEntrySet<K, V> extends UnmodifiableEntrySet<K, V>
 
     @Override
     public SequencedSet<Map.Entry<K, V>> reversed() {
-        return new UnmodifiableSequencedEntrySet<>(underlyingSequencedSet().reversed());
+        return new UnmodifiableSequencedEntrySet<>(underlyingSequencedSet().reversed(), emptyReportsAbsence);
     }
 
     @Override
@@ -57,11 +65,17 @@ class UnmodifiableSequencedEntrySet<K, V> extends UnmodifiableEntrySet<K, V>
 
     @Override
     public Map.Entry<K, V> removeFirst() {
+        if (emptyReportsAbsence) {
+            getFirst();
+        }
         throw new UnsupportedOperationException();
     }
 
     @Override
     public Map.Entry<K, V> removeLast() {
+        if (emptyReportsAbsence) {
+            getLast();
+        }
         throw new UnsupportedOperationException();
     }
 }
