@@ -192,9 +192,9 @@ def method_regions(words, min_statements=2):
                 continue
             if words[close] != ')':
                 # A throws clause can separate the parameters and opening brace.
-                look = next((pos for pos in range(close, max(-1, close - 16), -1)
-                             if words[pos] == ')'), None)
-                if look is None or 'throws' not in words[look + 1:start]:
+                look = next((pos for pos in range(close, -1, -1)
+                             if words[pos] in (')', ';', '{', '}')), None)
+                if look is None or words[look] != ')' or 'throws' not in words[look + 1:start]:
                     continue
                 close = look
             depth = 0
@@ -304,8 +304,7 @@ def methods(source):
     for start, end, _ in method_regions(words, 0):
         close = start - 1
         if words[close] != ')':
-            close = next(pos for pos in range(close, max(-1, close - 16), -1)
-                         if words[pos] == ')')
+            close = next(pos for pos in range(close, -1, -1) if words[pos] == ')')
         depth = 0
         opening = None
         for pos in range(close, -1, -1):
@@ -765,6 +764,19 @@ def selftest():
     declaration = 'abstract class Pebble {\n public abstract int first();\n public abstract int second();\n}\n'
     assert not candidates(declaration, declaration, set(range(1, 5)), rarity)
     assert not list(methods(declaration))
+    # A throws clause belongs to no block past the next brace or semicolon.
+    for source, keys, bodies in (
+        ('interface Demo<X extends Throwable> { void call() throws X; }\n'
+         'class Next { int run(){ return 1; } }', ['Next.run()'], 1),
+        ('abstract class Demo { abstract void call() throws Exception;\n'
+         'static class Next { int run(){ return 1; } } }', ['Demo.Next.run()'], 1),
+        ('class Demo { void call() throws Exception {\n'
+         'class Local { int run(){ return 1; } } } }', ['Demo.Local.run()', 'Demo.call()'], 2),
+        ('class Demo { void call() throws java.io.IOException, java.lang.InterruptedException,\n'
+         'java.lang.ReflectiveOperationException { run(); } }', ['Demo.call()'], 1),
+    ):
+        assert sorted(key for _name, key, *_ in methods(source)) == keys, source
+        assert len(method_regions([word for word, _ in tokens(source)], 0)) == bodies, source
     changed_source = 'class Demo {\n int run() {\n int x = 3;\n return x * 41;\n }\n}\n'
     changed_row = scan_pairs([('jstdlib/Demo.java', changed_source, changed_source,
                                {3, 4})], rarity, branch=True)
