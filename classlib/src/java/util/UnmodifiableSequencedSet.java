@@ -21,8 +21,15 @@ package java.util;
 
 
 class UnmodifiableSequencedSet<E> extends UnmodifiableSet<E> implements SequencedSet<E> {
+    private final boolean emptyReportsAbsence;
+
     UnmodifiableSequencedSet(SequencedSet<? extends E> underlyingSet) {
+        this(underlyingSet, false);
+    }
+
+    UnmodifiableSequencedSet(SequencedSet<? extends E> underlyingSet, boolean emptyReportsAbsence) {
         super(underlyingSet);
+        this.emptyReportsAbsence = emptyReportsAbsence;
     }
 
     private SequencedSet<? extends E> underlyingSequencedSet() {
@@ -31,7 +38,7 @@ class UnmodifiableSequencedSet<E> extends UnmodifiableSet<E> implements Sequence
 
     @Override
     public SequencedSet<E> reversed() {
-        return new UnmodifiableSequencedSet<>(underlyingSequencedSet().reversed());
+        return new UnmodifiableSequencedSet<>(underlyingSequencedSet().reversed(), emptyReportsAbsence);
     }
 
     @Override
@@ -56,11 +63,17 @@ class UnmodifiableSequencedSet<E> extends UnmodifiableSet<E> implements Sequence
 
     @Override
     public E removeFirst() {
+        if (emptyReportsAbsence) {
+            getFirst();
+        }
         throw new UnsupportedOperationException();
     }
 
     @Override
     public E removeLast() {
+        if (emptyReportsAbsence) {
+            getLast();
+        }
         throw new UnsupportedOperationException();
     }
 }
