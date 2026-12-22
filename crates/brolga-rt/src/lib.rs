@@ -18,6 +18,7 @@ pub mod launcher_options;
 pub mod limits;
 pub mod locale;
 pub mod math;
+mod platform;
 pub mod privilege;
 pub mod processors;
 pub mod proof_checks;
