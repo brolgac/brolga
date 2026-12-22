@@ -20,19 +20,155 @@ use super::{
 use crate::shutdown::{JRT_PENDING_SIGNAL, empty_set, errno};
 
 /// Reads the clock that sleeps and `System.nanoTime` count by into `now`, and returns what
-/// `clock_gettime` does.
+/// `clock_gettime` does. It is the clock of Rust's `Instant`, and stops while the Mac sleeps.
 #[inline(always)]
 pub(crate) fn clock(now: &mut libc::timespec) -> c_int {
     // SAFETY: `now` is a valid out-pointer.
-    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, now) }
+    unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, now) }
 }
 
+unsafe extern "C" {
+    /// `pselect` with no limit of 1024 descriptors, where a set is as long as `count` needs
+    /// (select(2)).
+    #[link_name = "pselect$DARWIN_EXTSN"]
+    fn pselect_unlimited(
+        count: c_int,
+        read: *mut u32,
+        write: *mut u32,
+        error: *mut u32,
+        limit: *const libc::timespec,
+        mask: *const libc::sigset_t,
+    ) -> c_int;
+}
+
+/// The words of a set of descriptors below `FD_SETSIZE`, which needs no allocation.
+const SHORT: usize = libc::FD_SETSIZE / 32;
+
+/// The longest limit given to one wait, in seconds, since `pselect` refuses a long one. A caller
+/// whose time is not up waits again.
+const LONGEST_WAIT: libc::time_t = 86_400;
+
+/// How long to wait before a kernel that is short of memory is asked again, in nanoseconds.
+const RETRY_NANOS: libc::c_long = 1_000_000;
+
+/// Waits until a source is ready or has an error, or `limit` passes, and returns what `ppoll`
+/// does on Linux. `mask` is the thread's signal mask for as long as the call waits, and with
+/// none the mask stays as it is.
 pub(crate) fn wait_masked(
-    _sources: &mut [Source],
-    _limit: Option<&libc::timespec>,
-    _mask: Option<&libc::sigset_t>,
-) -> libc::c_int {
-    panic!("macOS atomic signal wait is not implemented")
+    sources: &mut [Source],
+    limit: Option<&libc::timespec>,
+    mask: Option<&libc::sigset_t>,
+) -> c_int {
+    let mut closed = 0;
+    let mut count = 0;
+    for source in sources.iter_mut() {
+        source.revents = 0;
+        if source.fd < 0 {
+            continue;
+        }
+        // A closed descriptor has to count as ready, so that the transfer reports it. `pselect`
+        // would refuse its number, or ignore it past the end of the process's table.
+        // SAFETY: `F_GETFD` only reads.
+        if unsafe { libc::fcntl(source.fd, libc::F_GETFD) } < 0 {
+            source.revents = libc::POLLNVAL;
+            closed += 1;
+        } else {
+            count = count.max(source.fd + 1);
+        }
+    }
+    if closed > 0 {
+        return closed;
+    }
+
+    let words = usize::try_from(count)
+        .expect("a count of descriptors is not negative")
+        .div_ceil(32);
+    let mut short = [0u32; 2 * SHORT];
+    let mut long = Vec::new();
+    let sets = if words <= SHORT {
+        &mut short[..]
+    } else {
+        // Rounded up for a kernel that reads and writes a set in units of 8 bytes, as Linux does.
+        let words = words.next_multiple_of(2);
+        if long.try_reserve_exact(2 * words).is_err() {
+            return ask_again();
+        }
+        long.resize(2 * words, 0);
+        &mut long[..]
+    };
+    let (read, write) = sets.split_at_mut(sets.len() / 2);
+    for source in sources.iter() {
+        let Ok(fd) = usize::try_from(source.fd) else {
+            continue;
+        };
+        let bit = 1 << (fd % 32);
+        if source.events & libc::POLLIN != 0 {
+            read[fd / 32] |= bit;
+        }
+        if source.events & libc::POLLOUT != 0 {
+            write[fd / 32] |= bit;
+        }
+    }
+
+    let limit = limit.map(|limit| {
+        if limit.tv_sec < LONGEST_WAIT {
+            *limit
+        } else {
+            libc::timespec {
+                tv_sec: LONGEST_WAIT,
+                tv_nsec: 0,
+            }
+        }
+    });
+    // SAFETY: Each set holds `count` bits, and the limit and the mask are each null or live.
+    let ready = unsafe {
+        pselect_unlimited(
+            count,
+            read.as_mut_ptr(),
+            write.as_mut_ptr(),
+            ptr::null_mut(),
+            limit.as_ref().map_or(ptr::null(), ptr::from_ref),
+            mask.map_or(ptr::null(), ptr::from_ref),
+        )
+    };
+    if ready < 0 {
+        return if errno() == libc::EAGAIN {
+            ask_again()
+        } else {
+            ready
+        };
+    }
+
+    let mut found = 0;
+    for source in sources.iter_mut() {
+        let Ok(fd) = usize::try_from(source.fd) else {
+            continue;
+        };
+        let bit = 1 << (fd % 32);
+        if source.events & libc::POLLIN != 0 && read[fd / 32] & bit != 0 {
+            source.revents |= libc::POLLIN;
+        }
+        if source.events & libc::POLLOUT != 0 && write[fd / 32] & bit != 0 {
+            source.revents |= libc::POLLOUT;
+        }
+        found += c_int::from(source.revents != 0);
+    }
+    found
+}
+
+/// Answers a wait that could not be made as an interrupted one, a little later, so that the
+/// caller looks at the signal and the time and asks again.
+fn ask_again() -> c_int {
+    let time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: RETRY_NANOS,
+    };
+    // SAFETY: A live `timespec`, no remainder, and this thread's own `errno`.
+    unsafe {
+        libc::nanosleep(&time, ptr::null_mut());
+        *crate::platform::errno_location() = libc::EINTR;
+    }
+    -1
 }
 
 /// # Safety

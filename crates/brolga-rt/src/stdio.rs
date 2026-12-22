@@ -289,7 +289,7 @@ pub extern "C" fn jrt_nano_time() -> i64 {
     };
     // The read fails for no argument that this one gives.
     let rc = crate::waits::clock(&mut ts);
-    assert_eq!(rc, 0, "CLOCK_MONOTONIC is always available on Linux");
+    assert_eq!(rc, 0, "the monotonic clock is always available");
     ts.tv_sec * 1_000_000_000 + ts.tv_nsec
 }
 
