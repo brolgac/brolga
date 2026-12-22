@@ -1,11 +1,23 @@
 //! The same names on macOS. What Linux does through a call macOS lacks panics by name.
 
-use std::sync::atomic::Ordering;
+use std::{
+    ffi::c_void,
+    mem,
+    os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd},
+    ptr,
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicI32, AtomicUsize, Ordering::SeqCst},
+    },
+};
 
 use libc::c_int;
 
-use super::Source;
-use crate::shutdown::JRT_PENDING_SIGNAL;
+use super::{
+    Source,
+    alarm::{Alarm, Bell},
+};
+use crate::shutdown::{JRT_PENDING_SIGNAL, empty_set, errno};
 
 /// Reads the clock that sleeps and `System.nanoTime` count by into `now`, and returns what
 /// `clock_gettime` does.
@@ -37,7 +49,245 @@ pub(crate) unsafe fn write_hooked(_fd: i32, _data: *const u8, _len: usize) -> is
     panic!("macOS non-blocking write is not implemented")
 }
 
-/// What ends a call in flight for one stop signal. macOS has none, so no tick is on its way.
+/// The one alarm. Its tick is `SIGURG`, which only its helper thread sends.
+static ALARM: Alarm = Alarm::new();
+
+/// The time between ticks, in nanoseconds.
+const TICK_NANOS: libc::c_long = 20_000_000;
+
+/// The ends of the wake pipe, or -1 before the helper is made. Both last as long as the process.
+static WAKE_READ: AtomicI32 = AtomicI32::new(-1);
+static WAKE_WRITE: AtomicI32 = AtomicI32::new(-1);
+/// The thread the ticks go to, which is the one that called [`install`] last.
+static TARGET: AtomicUsize = AtomicUsize::new(0);
+
+/// What [`install`] replaced and [`stop_ticks`] brings back.
+static REPLACED: Mutex<Option<Replaced>> = Mutex::new(None);
+
+struct Replaced {
+    action: libc::sigaction,
+    blocked: bool,
+}
+
+fn replaced() -> MutexGuard<'static, Option<Replaced>> {
+    REPLACED.lock().expect("no holder of the lock panics")
+}
+
+/// The calls the alarm makes.
+struct Calls;
+
+impl Bell for Calls {
+    fn ring(&self) {
+        // A full pipe already holds what wakes the helper, and the write end does not block.
+        loop {
+            // SAFETY: One byte from a live buffer.
+            let written = unsafe { libc::write(WAKE_WRITE.load(SeqCst), b"t".as_ptr().cast(), 1) };
+            if written >= 0 || errno() != libc::EINTR {
+                return;
+            }
+        }
+    }
+
+    fn listen(&self) {
+        let mut bytes = [0u8; 64];
+        loop {
+            let fd = WAKE_READ.load(SeqCst);
+            // SAFETY: The read writes only into `bytes`.
+            let read = unsafe { libc::read(fd, bytes.as_mut_ptr().cast(), bytes.len()) };
+            if read > 0 {
+                return;
+            }
+            assert!(
+                read < 0 && errno() == libc::EINTR,
+                "the wake pipe stays open"
+            );
+        }
+    }
+
+    fn rest(&self) {
+        let time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: TICK_NANOS,
+        };
+        // SAFETY: A live `timespec`, and no remainder is asked for.
+        unsafe { libc::nanosleep(&time, ptr::null_mut()) };
+    }
+
+    fn tick(&self) {
+        // SAFETY: The thread that runs Java lives while a call of its own has to end.
+        let sent = unsafe { libc::pthread_kill(TARGET.load(SeqCst), libc::SIGURG) };
+        assert_eq!(sent, 0, "the thread that runs Java can be signalled");
+    }
+
+    fn give_way(&self) {
+        // SAFETY: `sched_yield` has no preconditions.
+        unsafe { libc::sched_yield() };
+    }
+
+    fn take_tick(&self) {
+        mask_tick(libc::SIG_UNBLOCK);
+    }
+}
+
+fn mask_tick(how: c_int) {
+    let mut tick = empty_set();
+    // SAFETY: `tick` is an initialized set, and no old mask is asked for.
+    let masked = unsafe {
+        libc::sigaddset(&mut tick, libc::SIGURG);
+        libc::pthread_sigmask(how, &tick, ptr::null_mut())
+    };
+    assert_eq!(masked, 0);
+}
+
+/// The tick has nothing to do but end the call, which it does by having a handler.
+extern "C" fn on_tick(_: c_int) {}
+
+/// Makes the alarm ready for the calling thread, which runs Java. It comes before any stop
+/// signal gets the handler that asks the alarm.
+pub(crate) fn install() {
+    if let Err((call, error)) = arm() {
+        // Gives `SIGURG` back what it had.
+        stop_ticks();
+        refuse(call, error);
+    }
+}
+
+/// A program without its alarm can miss the signal that should stop it, so it does not start.
+fn refuse(call: &str, error: c_int) -> ! {
+    crate::report(format_args!(
+        "Error: cannot start the thread that ends blocked calls at a signal: {call}: {}",
+        std::io::Error::from_raw_os_error(error)
+    ));
+    std::process::exit(1);
+}
+
+fn arm() -> Result<(), (&'static str, c_int)> {
+    let mut replaced = replaced();
+    if replaced.is_none() {
+        let mut mask = empty_set();
+        // SAFETY: A zeroed `sigaction` has an empty mask and no flags, so no `SA_RESTART`. Every
+        // pointer is to a live local, and the handler does nothing.
+        let old = unsafe {
+            let mut action: libc::sigaction = mem::zeroed();
+            action.sa_sigaction = on_tick as extern "C" fn(c_int) as libc::sighandler_t;
+            let mut old: libc::sigaction = mem::zeroed();
+            assert_eq!(libc::sigaction(libc::SIGURG, &action, &mut old), 0);
+            assert_eq!(
+                libc::pthread_sigmask(libc::SIG_BLOCK, ptr::null(), &mut mask),
+                0
+            );
+            old
+        };
+        *replaced = Some(Replaced {
+            action: old,
+            // SAFETY: `mask` is a set `pthread_sigmask` filled.
+            blocked: unsafe { libc::sigismember(&mask, libc::SIGURG) } == 1,
+        });
+    }
+    if WAKE_WRITE.load(SeqCst) < 0 {
+        start_helper()?;
+    }
+    // SAFETY: `pthread_self` has no preconditions.
+    let this = unsafe { libc::pthread_self() };
+    TARGET.store(this, SeqCst);
+    // A parent can leave the tick blocked, and `execve` keeps it so.
+    mask_tick(libc::SIG_UNBLOCK);
+    // SAFETY: Signal 0 is not sent, and only asks whether the thread can be signalled.
+    assert_eq!(unsafe { libc::pthread_kill(this, 0) }, 0);
+    Ok(())
+}
+
+/// Makes the wake pipe and the helper thread. An error names the call that was refused, and
+/// leaves no descriptor open.
+fn start_helper() -> Result<(), (&'static str, c_int)> {
+    let (read, write) = wake_pipe()?;
+    WAKE_READ.store(read.as_raw_fd(), SeqCst);
+    WAKE_WRITE.store(write.as_raw_fd(), SeqCst);
+
+    // The helper takes the mask of the thread that makes it, so with every signal blocked here no
+    // handler ever runs on it.
+    let mut all = empty_set();
+    let mut before = empty_set();
+    let mut thread: libc::pthread_t = 0;
+    // SAFETY: Every pointer is to a live local, and `helper` takes no argument.
+    let made = unsafe {
+        libc::sigfillset(&mut all);
+        assert_eq!(
+            libc::pthread_sigmask(libc::SIG_SETMASK, &all, &mut before),
+            0
+        );
+        let made = libc::pthread_create(&mut thread, ptr::null(), helper, ptr::null_mut());
+        assert_eq!(
+            libc::pthread_sigmask(libc::SIG_SETMASK, &before, ptr::null_mut()),
+            0
+        );
+        made
+    };
+    if made != 0 {
+        WAKE_READ.store(-1, SeqCst);
+        WAKE_WRITE.store(-1, SeqCst);
+        return Err(("pthread_create", made));
+    }
+    // Both ends last as long as the process.
+    let _ = (read.into_raw_fd(), write.into_raw_fd());
+    // SAFETY: `thread` was just made, and nothing joins it.
+    assert_eq!(unsafe { libc::pthread_detach(thread) }, 0);
+    Ok(())
+}
+
+/// The read and write ends of a new pipe, whose write end does not block.
+fn wake_pipe() -> Result<(OwnedFd, OwnedFd), (&'static str, c_int)> {
+    let mut ends = [0; 2];
+    // SAFETY: `pipe` writes two descriptors into `ends`.
+    if unsafe { libc::pipe(ends.as_mut_ptr()) } != 0 {
+        return Err(("pipe", errno()));
+    }
+    // SAFETY: Both are new, and nothing else owns them.
+    let [read, write] = ends.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
+    let read = above_standard(&read)?;
+    let write = above_standard(&write)?;
+    // SAFETY: `F_SETFL` changes only the flags of the pipe's write end.
+    if unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } != 0 {
+        return Err(("fcntl", errno()));
+    }
+    Ok((read, write))
+}
+
+/// A copy of a descriptor of the runtime's own above the standard three, which a program can
+/// start without. `exec` closes the copy.
+fn above_standard(fd: &OwnedFd) -> Result<OwnedFd, (&'static str, c_int)> {
+    // SAFETY: `fd` is open.
+    let copy = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3) };
+    if copy < 0 {
+        return Err(("fcntl", errno()));
+    }
+    // SAFETY: The copy is new, and nothing else owns it.
+    Ok(unsafe { OwnedFd::from_raw_fd(copy) })
+}
+
+/// The helper thread. [`Alarm::help`] says what it must never do.
+extern "C" fn helper(_: *mut c_void) -> *mut c_void {
+    ALARM.help(&Calls)
+}
+
+/// Marks a call that can wait for good as under way, so that a signal from here on ends it.
+/// Returns false, with the call not entered, if a signal is already pending.
+pub(crate) fn enter() -> bool {
+    ALARM.enter(&Calls, &JRT_PENDING_SIGNAL)
+}
+
+/// [`enter`] for a call that has to end whatever comes, which the ticks see to.
+#[expect(dead_code, reason = "for the write path")]
+pub(crate) fn enter_ticked() {
+    ALARM.enter_ticked(&Calls);
+}
+
+/// Ends the span of [`enter`] or [`enter_ticked`], after which no tick arrives.
+pub(crate) fn leave() {
+    ALARM.leave(&Calls);
+}
+
+/// What the stop handler asks for one signal. The one alarm serves them all.
 pub(crate) struct Interrupt;
 
 static INTERRUPTS: [Interrupt; 3] = [Interrupt, Interrupt, Interrupt];
@@ -51,56 +301,53 @@ pub(crate) fn interrupt_of(_signal: c_int) -> &'static Interrupt {
 }
 
 impl Interrupt {
-    pub(crate) fn prepare(&self, _signal: c_int) {
-        panic!("macOS per-signal timer is not implemented")
-    }
+    /// Nothing is made for one signal, since [`install`] has made the alarm.
+    pub(crate) fn prepare(&self, _signal: c_int) {}
 
+    /// A stop signal is never a tick here.
     pub(crate) fn may_tick(&self) -> bool {
         false
     }
 
     /// # Safety
     /// `info` must be null or the live `siginfo_t` of a delivery of `signal`.
-    pub(crate) unsafe fn take_tick(&self, _signal: c_int, info: *mut libc::siginfo_t) -> bool {
-        // The handler that asks is not installed on macOS: `install` panics first.
-        assert!(
-            info.is_null(),
-            "macOS signal timer handling is not implemented"
-        );
+    pub(crate) unsafe fn take_tick(&self, _signal: c_int, _info: *mut libc::siginfo_t) -> bool {
         false
     }
 
+    /// Async-signal-safe: it uses atomics and `write`.
     pub(crate) fn ask(&self, _signal: c_int) {
-        panic!("macOS per-signal timer is not implemented")
+        ALARM.ask(&Calls);
     }
 }
 
-pub(crate) fn install() {
-    panic!("macOS per-signal timer is not implemented")
+/// Takes the alarm back, so that no tick follows, and gives `SIGURG` what it had. `--run` calls
+/// this on both sides of a program.
+pub(crate) fn stop_ticks() {
+    let Some(old) = replaced().take() else {
+        ALARM.leave(&Calls);
+        return;
+    };
+    ALARM.stop(&Calls);
+    // SAFETY: `old.action` is what `sigaction` gave when the alarm was installed.
+    let restored = unsafe { libc::sigaction(libc::SIGURG, &old.action, ptr::null_mut()) };
+    assert_eq!(restored, 0);
+    if old.blocked {
+        mask_tick(libc::SIG_BLOCK);
+    }
 }
-
-/// A deletion-only program enters calls too. No tick ends one here, so only the pending signal
-/// is looked at.
-pub(crate) fn enter() -> bool {
-    JRT_PENDING_SIGNAL.load(Ordering::SeqCst) == 0
-}
-
-pub(crate) fn leave() {}
-
-/// No run leaves a tick behind.
-pub(crate) fn stop_ticks() {}
 
 /// For the tests of `--run`, which arm a timer.
 pub(crate) fn leave_an_open_armed() -> bool {
-    panic!("macOS per-signal timer is not implemented")
+    panic!("macOS has no per-signal timer")
 }
 
 /// For the tests of `--run`, which arm a timer.
 pub(crate) fn leave_a_stale_tick(_millis: u32) -> bool {
-    panic!("macOS per-signal timer is not implemented")
+    panic!("macOS has no per-signal timer")
 }
 
-/// No timer exists and no call is marked as under way.
+/// No per-signal timer exists here. The second value says whether a call is marked as under way.
 pub(crate) fn open_tick_state() -> Option<(usize, bool)> {
-    Some((0, false))
+    Some((0, ALARM.busy()))
 }
