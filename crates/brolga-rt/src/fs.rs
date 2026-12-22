@@ -166,7 +166,7 @@ pub unsafe extern "C" fn jrt_fs_next_directory(handle: i64, buf: *mut JrtObjectH
             if directory.pending.is_empty() {
                 loop {
                     // SAFETY: Clearing errno distinguishes end from a failed `readdir`.
-                    unsafe { *libc::__errno_location() = 0 };
+                    unsafe { *crate::platform::errno_location() = 0 };
                     // SAFETY: The slot owns an open `DIR`.
                     let entry = unsafe { libc::readdir(directory.dir) };
                     if entry.is_null() {
@@ -314,7 +314,7 @@ pub unsafe extern "C" fn jrt_fs_attributes_at(
         unsafe { c_path(name) }
     };
     let flags = if name.is_null() {
-        libc::AT_EMPTY_PATH
+        crate::platform::EMPTY_PATH
     } else if follow == 0 {
         libc::AT_SYMLINK_NOFOLLOW
     } else {
@@ -886,7 +886,7 @@ pub unsafe extern "C" fn jrt_fs_attributes(
     let out = unsafe { attribute_slots(out) };
     read_attributes(libc::AT_FDCWD, path, flags, out)
 }
-
+#[cfg(target_os = "linux")]
 /// Fills `out` with what `statx` reports about `path`, relative to `dirfd` as `flags` say. A kernel
 /// or a sandbox without `statx` answers the older call, which has no creation time.
 fn read_attributes(
@@ -995,7 +995,7 @@ pub unsafe extern "C" fn jrt_fs_rename(
         0
     }
 }
-
+#[cfg(target_os = "linux")]
 /// Renames `from` to `to` inside the folder `dirfd`, failing with `EEXIST` when `to` exists. A
 /// file system that cannot refuse to replace gets a plain rename.
 fn rename_noreplace(dirfd: libc::c_int, from: &CStr, to: &CStr) -> i32 {
@@ -1062,7 +1062,7 @@ pub unsafe extern "C" fn jrt_fs_symlink(
         0
     }
 }
-
+#[cfg(target_os = "linux")]
 /// Copies the extended attributes of `from`, POSIX ACLs among them, as far as the target file
 /// system and the caller's privileges allow.
 fn copy_extended_attributes(from: i32, to: i32) {
@@ -1363,7 +1363,7 @@ pub unsafe extern "C" fn jrt_fs_list(
     let mut block = Vec::new();
     let failure = loop {
         // SAFETY: Clearing errno tells end of directory from a failure, as readdir requires.
-        unsafe { *libc::__errno_location() = 0 };
+        unsafe { *crate::platform::errno_location() = 0 };
         // SAFETY: `dir` is an open directory stream.
         let entry = unsafe { libc::readdir(dir) };
         if entry.is_null() {
@@ -1643,7 +1643,7 @@ pub unsafe extern "C" fn jrt_fs_strerror(errno: i32, buf: *mut JrtObjectHeader) 
 pub unsafe extern "C" fn jrt_fs_descriptor_attributes(fd: i32, out: *mut JrtObjectHeader) -> i32 {
     // SAFETY: The caller guarantees `out`.
     let out = unsafe { attribute_slots(out) };
-    read_attributes(fd, c"", libc::AT_EMPTY_PATH, out)
+    read_attributes(fd, c"", crate::platform::EMPTY_PATH, out)
 }
 
 /// Opens the file or folder at `path` itself, a symbolic link too, without reading it
@@ -1655,7 +1655,7 @@ pub unsafe extern "C" fn jrt_fs_descriptor_attributes(fd: i32, out: *mut JrtObje
 pub unsafe extern "C" fn jrt_fs_open_path(path: *const JrtObjectHeader) -> i32 {
     // SAFETY: The caller guarantees a live NUL-terminated array.
     let path = unsafe { c_path(path) };
-    let flags = libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let flags = crate::platform::OPEN_PATH_FLAGS;
     // SAFETY: `path` is a C string.
     let fd = retry(|| unsafe { libc::open(path.as_ptr(), flags) } as isize);
     if fd < 0 {
@@ -1673,7 +1673,7 @@ pub unsafe extern "C" fn jrt_fs_open_path(path: *const JrtObjectHeader) -> i32 {
 unsafe fn in_folder(folder: *const JrtObjectHeader, call: impl FnOnce(libc::c_int) -> i32) -> i32 {
     // SAFETY: The caller guarantees a live NUL-terminated array.
     let folder = unsafe { c_path(folder) };
-    let flags = libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC;
+    let flags = crate::platform::OPEN_FOLDER_FLAGS;
     // SAFETY: `folder` is a C string.
     let dirfd = retry(|| unsafe { libc::open(folder.as_ptr(), flags) } as isize);
     if dirfd < 0 {
@@ -1883,6 +1883,46 @@ pub unsafe extern "C" fn jrt_fs_write_hooked(
     }
     0
 }
+
+#[cfg(target_os = "macos")]
+fn read_attributes(
+    _dirfd: libc::c_int,
+    _path: &CStr,
+    _flags: libc::c_int,
+    _out: &mut [i64; ATTR_SLOTS],
+) -> i32 {
+    panic!("macOS file attributes need a birth-time availability check")
+}
+
+#[cfg(target_os = "macos")]
+fn rename_noreplace(dirfd: libc::c_int, from: &CStr, to: &CStr) -> i32 {
+    // SAFETY: Both paths are NUL-terminated strings and dirfd names the directory.
+    let rc =
+        unsafe { libc::renameatx_np(dirfd, from.as_ptr(), dirfd, to.as_ptr(), libc::RENAME_EXCL) };
+    if rc == 0 { 0 } else { -errno() }
+}
+
+#[cfg(target_os = "macos")]
+fn copy_extended_attributes(_from: i32, _to: i32) {
+    panic!("macOS extended attribute and ACL copying is not implemented");
+}
+
+// Keep the shared attribute layout declared while macOS attributes stop at the #526 boundary.
+#[cfg(target_os = "macos")]
+const _: [usize; 12] = [
+    ATTR_SIZE,
+    ATTR_DEVICE,
+    ATTR_INODE,
+    ATTR_CHANGED_SECONDS,
+    ATTR_CHANGED_NANOS,
+    ATTR_LINKS,
+    ATTR_RDEV,
+    ATTR_BIRTH_SECONDS,
+    ATTR_BIRTH_NANOS,
+    ATTR_HAS_BIRTH,
+    ATTR_TYPE,
+    ATTR_KIND,
+];
 
 #[cfg(test)]
 mod tests {
