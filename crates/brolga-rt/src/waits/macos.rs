@@ -1,4 +1,6 @@
 //! The same names on macOS. What Linux does through a call macOS lacks panics by name.
+//!
+//! Its tests run it on Linux, where `pselect` and the clock go by other names.
 
 use std::{
     ffi::c_void,
@@ -19,18 +21,31 @@ use super::{
 };
 use crate::shutdown::{JRT_PENDING_SIGNAL, empty_set, errno};
 
+/// Marks a runtime that runs this file on Linux, for the tests. `scripts/dist_check.py` refuses a
+/// release that holds it.
+#[cfg(all(target_os = "linux", feature = "test-macos-waits"))]
+#[unsafe(no_mangle)]
+pub static JRT_TEST_MACOS_WAITS: u8 = 1;
+
+/// The clock of Rust's `Instant`. It stops while the machine sleeps.
+#[cfg(target_os = "macos")]
+const CLOCK: libc::clockid_t = libc::CLOCK_UPTIME_RAW;
+#[cfg(target_os = "linux")]
+const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
+
 /// Reads the clock that sleeps and `System.nanoTime` count by into `now`, and returns what
-/// `clock_gettime` does. It is the clock of Rust's `Instant`, and stops while the Mac sleeps.
+/// `clock_gettime` does.
 #[inline(always)]
 pub(crate) fn clock(now: &mut libc::timespec) -> c_int {
     // SAFETY: `now` is a valid out-pointer.
-    unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, now) }
+    unsafe { libc::clock_gettime(CLOCK, now) }
 }
 
 unsafe extern "C" {
     /// `pselect` with no limit of 1024 descriptors, where a set is as long as `count` needs
     /// (select(2)).
-    #[link_name = "pselect$DARWIN_EXTSN"]
+    #[cfg_attr(target_os = "macos", link_name = "pselect$DARWIN_EXTSN")]
+    #[cfg_attr(target_os = "linux", link_name = "pselect")]
     fn pselect_unlimited(
         count: c_int,
         read: *mut u32,
@@ -251,7 +266,8 @@ impl Bell for Calls {
 
     fn tick(&self) {
         // SAFETY: The thread that runs Java lives while a call of its own has to end.
-        let sent = unsafe { libc::pthread_kill(TARGET.load(SeqCst), libc::SIGURG) };
+        let sent =
+            unsafe { libc::pthread_kill(TARGET.load(SeqCst) as libc::pthread_t, libc::SIGURG) };
         assert_eq!(sent, 0, "the thread that runs Java can be signalled");
     }
 
@@ -325,7 +341,7 @@ fn arm() -> Result<(), (&'static str, c_int)> {
     }
     // SAFETY: `pthread_self` has no preconditions.
     let this = unsafe { libc::pthread_self() };
-    TARGET.store(this, SeqCst);
+    TARGET.store(this as usize, SeqCst);
     // A parent can leave the tick blocked, and `execve` keeps it so.
     mask_tick(libc::SIG_UNBLOCK);
     // SAFETY: Signal 0 is not sent, and only asks whether the thread can be signalled.
@@ -413,7 +429,7 @@ pub(crate) fn enter() -> bool {
 }
 
 /// [`enter`] for a call that has to end whatever comes, which the ticks see to.
-#[expect(dead_code, reason = "for the write path")]
+#[cfg_attr(not(test), expect(dead_code, reason = "for the write path"))]
 pub(crate) fn enter_ticked() {
     ALARM.enter_ticked(&Calls);
 }
@@ -486,4 +502,279 @@ pub(crate) fn leave_a_stale_tick(_millis: u32) -> bool {
 /// No per-signal timer exists here. The second value says whether a call is marked as under way.
 pub(crate) fn open_tick_state() -> Option<(usize, bool)> {
     Some((0, ALARM.busy()))
+}
+
+#[cfg(test)]
+#[cfg(target_os = "linux")]
+mod tests {
+    use std::{
+        sync::{Arc, atomic::AtomicBool, atomic::Ordering, atomic::fence},
+        time::{Duration, Instant},
+    };
+
+    use super::*;
+
+    const CHILD: &str = "BROLGA_MACOS_WAITS_TEST_CHILD";
+
+    /// Runs `body` in a process of its own, since it takes signals and changes their actions.
+    fn in_a_child(name: &str, body: fn()) {
+        if std::env::var_os(CHILD).is_some() {
+            body();
+            return;
+        }
+        let (_crate, module) = module_path!()
+            .split_once("::")
+            .expect("a module of the crate");
+        let child = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args(["--exact", &format!("{module}::{name}"), "--test-threads=1"])
+            .env(CHILD, "1")
+            .output()
+            .expect("the child runs");
+        let out = String::from_utf8_lossy(&child.stdout);
+        let err = String::from_utf8_lossy(&child.stderr);
+        assert!(child.status.success(), "{out}{err}");
+        assert!(out.contains("1 passed"), "{out}{err}");
+    }
+
+    /// What the runtime's stop handler does, for a signal no other test uses.
+    extern "C" fn ask_the_alarm(_: c_int) {
+        let saved = errno();
+        JRT_PENDING_SIGNAL.store(15, Ordering::Relaxed);
+        fence(SeqCst);
+        ALARM.ask(&Calls);
+        // SAFETY: The address of this thread's `errno`.
+        unsafe { *crate::platform::errno_location() = saved };
+    }
+
+    extern "C" fn host_action(_: c_int) {}
+    extern "C" fn other_host_action(_: c_int) {}
+
+    fn handler(action: extern "C" fn(c_int)) -> libc::sighandler_t {
+        action as libc::sighandler_t
+    }
+
+    fn set_action(signal: c_int, action: extern "C" fn(c_int)) {
+        // SAFETY: A zeroed `sigaction` has no flags and an empty mask, and each handler here
+        // makes only calls a handler may.
+        unsafe {
+            let mut new: libc::sigaction = mem::zeroed();
+            new.sa_sigaction = handler(action);
+            assert_eq!(libc::sigaction(signal, &new, ptr::null_mut()), 0);
+        }
+    }
+
+    fn action_of(signal: c_int) -> libc::sighandler_t {
+        // SAFETY: A zeroed `sigaction` is valid, and the call only writes it.
+        unsafe {
+            let mut old: libc::sigaction = mem::zeroed();
+            assert_eq!(libc::sigaction(signal, ptr::null(), &mut old), 0);
+            old.sa_sigaction
+        }
+    }
+
+    fn tick_is_blocked() -> bool {
+        let mut mask = empty_set();
+        // SAFETY: With no new set the call only writes the old mask.
+        unsafe {
+            assert_eq!(
+                libc::pthread_sigmask(libc::SIG_BLOCK, ptr::null(), &mut mask),
+                0
+            );
+            libc::sigismember(&mask, libc::SIGURG) == 1
+        }
+    }
+
+    fn pipe() -> [c_int; 2] {
+        let mut ends = [0; 2];
+        // SAFETY: `pipe` writes two descriptors into `ends`.
+        assert_eq!(unsafe { libc::pipe(ends.as_mut_ptr()) }, 0);
+        ends
+    }
+
+    /// Reads an empty pipe, and returns the result and `errno`. A call that no signal ends gets
+    /// a byte after 5 s.
+    fn blocked_read() -> (isize, c_int) {
+        let [read, write] = pipe();
+        let done = Arc::new(AtomicBool::new(false));
+        let seen = done.clone();
+        let watchdog = std::thread::spawn(move || {
+            for _ in 0..500 {
+                std::thread::sleep(Duration::from_millis(10));
+                if seen.load(SeqCst) {
+                    return;
+                }
+            }
+            // SAFETY: One byte from a live buffer.
+            unsafe { libc::write(write, b"w".as_ptr().cast(), 1) };
+        });
+        let mut byte = 0u8;
+        // SAFETY: The read writes one byte at most.
+        let n = unsafe { libc::read(read, (&raw mut byte).cast(), 1) };
+        let error = if n < 0 { errno() } else { 0 };
+        done.store(true, SeqCst);
+        watchdog.join().expect("the watchdog returns");
+        (n, error)
+    }
+
+    /// Whether a sleep longer than several ticks is left alone.
+    fn no_tick_arrives() -> bool {
+        let time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 6 * TICK_NANOS,
+        };
+        // SAFETY: A live `timespec`, and no remainder is asked for.
+        unsafe { libc::nanosleep(&time, ptr::null_mut()) == 0 }
+    }
+
+    fn source(fd: c_int, events: libc::c_short) -> Source {
+        Source {
+            fd,
+            events,
+            revents: 0,
+        }
+    }
+
+    fn wait_answers_as_ppoll_does() {
+        let limit = |tv_sec, tv_nsec| libc::timespec { tv_sec, tv_nsec };
+        let [read, write] = pipe();
+        let mut closed = [source(987, libc::POLLIN)];
+        assert_eq!(wait_masked(&mut closed, None, None), 1);
+        assert_eq!(closed[0].revents, libc::POLLNVAL);
+
+        let mut empty = [source(read, libc::POLLIN)];
+        let start = Instant::now();
+        assert_eq!(
+            wait_masked(&mut empty, Some(&limit(0, 30_000_000)), None),
+            0
+        );
+        assert!(start.elapsed() >= Duration::from_millis(30));
+        assert_eq!(empty[0].revents, 0);
+
+        let mut room = [source(write, libc::POLLOUT)];
+        assert_eq!(wait_masked(&mut room, None, None), 1);
+        assert_eq!(room[0].revents, libc::POLLOUT);
+
+        // SAFETY: One byte from a live buffer.
+        assert_eq!(unsafe { libc::write(write, b"x".as_ptr().cast(), 1) }, 1);
+        let long = limit(libc::time_t::MAX, 0);
+        assert_eq!(wait_masked(&mut empty, Some(&long), None), 1);
+        assert_eq!(empty[0].revents, libc::POLLIN);
+
+        // SAFETY: A zeroed `rlimit` is valid, and both calls use a live one.
+        unsafe {
+            let mut files: libc::rlimit = mem::zeroed();
+            assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut files), 0);
+            files.rlim_cur = files.rlim_max;
+            assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &files), 0);
+        }
+        for high in [1023, 1024, 1087, 5000] {
+            // SAFETY: The test owns the number it gets.
+            assert_eq!(unsafe { libc::fcntl(read, libc::F_DUPFD, high) }, high);
+            let mut sources = [source(high, libc::POLLIN)];
+            assert_eq!(
+                wait_masked(&mut sources, Some(&limit(0, 0)), None),
+                1,
+                "{high}"
+            );
+            assert_eq!(sources[0].revents, libc::POLLIN, "{high}");
+            // SAFETY: As above.
+            unsafe { libc::close(high) };
+        }
+
+        // A signal that waits behind the block ends the wait that unblocks it.
+        set_action(libc::SIGUSR1, host_action);
+        let [nothing, _writer] = pipe();
+        let mut sources = [source(nothing, libc::POLLIN)];
+        let mut blocked = empty_set();
+        let mut before = empty_set();
+        // SAFETY: Both sets are live and initialized.
+        unsafe {
+            libc::sigaddset(&mut blocked, libc::SIGUSR1);
+            libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, &mut before);
+            libc::raise(libc::SIGUSR1);
+        }
+        let answer = wait_masked(&mut sources, Some(&limit(5, 0)), Some(&before));
+        assert_eq!((answer, errno()), (-1, libc::EINTR));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no pselect or processes")]
+    fn the_macos_wait_answers_as_ppoll_does() {
+        in_a_child(
+            "the_macos_wait_answers_as_ppoll_does",
+            wait_answers_as_ppoll_does,
+        );
+    }
+
+    fn signal_between_look_and_call() {
+        set_action(libc::SIGUSR1, ask_the_alarm);
+        // As a parent can leave it.
+        mask_tick(libc::SIG_BLOCK);
+        install();
+        assert!(!tick_is_blocked(), "the install unblocks the tick");
+        assert!(enter());
+        // SAFETY: The handler runs before `raise` returns.
+        unsafe { libc::raise(libc::SIGUSR1) };
+        // The first ticks come before the call, so only a later one can end it.
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(70) {
+            std::hint::spin_loop();
+        }
+        let ended = blocked_read();
+        leave();
+        assert_eq!(ended, (-1, libc::EINTR));
+        assert!(no_tick_arrives(), "no tick comes after the call is left");
+        stop_ticks();
+        assert!(tick_is_blocked(), "the block comes back");
+        assert_eq!(action_of(libc::SIGURG), libc::SIG_DFL);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no threads that take signals")]
+    fn a_signal_between_the_look_and_the_call_ends_it() {
+        in_a_child(
+            "a_signal_between_the_look_and_the_call_ends_it",
+            signal_between_look_and_call,
+        );
+    }
+
+    /// Two runs on two threads, with a host's own action and block around each.
+    fn two_runs_on_two_threads() {
+        for (action, blocked) in [
+            (host_action as extern "C" fn(c_int), true),
+            (other_host_action, false),
+        ] {
+            set_action(libc::SIGURG, action);
+            std::thread::spawn(move || {
+                if blocked {
+                    mask_tick(libc::SIG_BLOCK);
+                }
+                install();
+                assert!(!tick_is_blocked());
+                assert_eq!(action_of(libc::SIGURG), handler(on_tick));
+                // The ticks go to this thread.
+                enter_ticked();
+                let ended = blocked_read();
+                leave();
+                assert_eq!(ended, (-1, libc::EINTR));
+                stop_ticks();
+                assert_eq!(tick_is_blocked(), blocked);
+                assert_eq!(action_of(libc::SIGURG), handler(action));
+                // A second stop changes nothing.
+                stop_ticks();
+                assert_eq!(action_of(libc::SIGURG), handler(action));
+            })
+            .join()
+            .expect("the run's asserts hold");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no threads that take signals")]
+    fn each_run_gets_the_ticks_and_gives_back_the_hosts_action_and_block() {
+        in_a_child(
+            "each_run_gets_the_ticks_and_gives_back_the_hosts_action_and_block",
+            two_runs_on_two_threads,
+        );
+    }
 }
