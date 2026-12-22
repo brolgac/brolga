@@ -321,8 +321,8 @@ name = "macOS"
 status = "missing"
 size = "L"
 decision = "0060"
-note = "Not started. The runtime calls `pthread_getattr_np`, which the `libc` crate does not provide for Apple targets, so it does not build there. The link step also passes GNU ld options (`--gc-sections`, `--undefined=`) that Apple's linker names differently."
-code = [{ file = "crates/brolga-rt/src/limits.rs", contains = "libc::pthread_getattr_np(libc::pthread_self(), &mut attr)" }, { file = "crates/brolgac/src/lib.rs", contains = '.arg("-Wl,--gc-sections")' }]
+note = "Not usable. The runtime and compiler compile for Apple silicon, and nothing has been linked or run on a Mac. Some parts of the runtime, such as copying a file's attributes, are not written there."
+code = [{ file = "crates/brolga-rt/src/fs.rs", contains = 'panic!("macOS file attributes need a birth-time availability check")' }]
 
 [[runtime]]
 name = "Windows"

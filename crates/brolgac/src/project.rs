@@ -11,15 +11,13 @@ use serde::{Deserialize, Serialize};
 use crate::{
     codegen::TargetCpu,
     lowering::{Assertions, Limits, ProgramSettings},
+    platform,
     resources::ResourceSelection,
 };
 
 pub const FILE_NAME: &str = "brolga.toml";
 
-/// The section of a compiled binary that holds its settings record.
-pub const SECTION: &str = ".brolga.settings";
-
-/// The data object in `SECTION`.
+/// The data object that holds a binary's settings record, in a section the platform names.
 pub const RECORD_SYMBOL: &str = "brolga_project_settings";
 
 /// The project settings, each as written in the file or on the command line.
@@ -186,8 +184,11 @@ pub enum ProjectError {
     Size { key: &'static str, value: String },
     #[error("max-heap needs a size above 0")]
     ZeroHeap,
-    #[error("{} has no settings record (section {SECTION})", path.display())]
-    NoRecord { path: PathBuf },
+    #[error("{} has no settings record (section {section})", path.display())]
+    NoRecord {
+        path: PathBuf,
+        section: &'static str,
+    },
     #[error("cannot search {} for {FILE_NAME}: {source}", folder.display())]
     Search {
         folder: PathBuf,
@@ -411,10 +412,14 @@ pub fn read_record(path: &Path) -> Result<String, ProjectError> {
         message,
     };
     let file = object::File::parse(&*bytes).map_err(|e| invalid(e.to_string()))?;
+    let name = platform::of_binary(file.format())
+        .ok_or_else(|| invalid("not a Linux or macOS binary".to_owned()))?
+        .settings_section();
     let section = file
-        .section_by_name(SECTION)
+        .section_by_name(name)
         .ok_or_else(|| ProjectError::NoRecord {
             path: path.to_owned(),
+            section: name,
         })?;
     let data = section.data().map_err(|e| invalid(e.to_string()))?;
     String::from_utf8(data.to_vec()).map_err(|e| invalid(e.to_string()))

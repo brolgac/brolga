@@ -1,6 +1,7 @@
 //! Build options, project files, the library folder and index, caches, and the linker's output.
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -263,13 +264,13 @@ fn compile_cache_misses_on_a_changed_option_or_class_byte() {
         ..opt.clone()
     };
     let exe = workdir.path().join("probe");
-    assert!(!has_symbol_table(&exe));
+    assert_eq!(symbol_table(&exe), (false, false));
     let (_, source, out) = run(
         compiler,
         program(&classes, "CompileCacheProbe", &kept, default),
     );
     assert_eq!((source, out.as_str()), (Source::Cached, "cache probe\n"));
-    assert!(has_symbol_table(&exe));
+    assert_eq!(symbol_table(&exe), (true, true));
     let (hit, source, out) = run(
         compiler,
         program(&classes, "CompileCacheProbe", &opt, default),
@@ -1208,13 +1209,25 @@ fn a_stale_library_is_not_replaced_while_a_reader_holds_it() {
     assert_ne!(fs::read_to_string(&stamp).expect("stamp"), "1 2 3 4\n");
 }
 
-/// Whether the binary at `exe` has a static symbol table.
-fn has_symbol_table(exe: &Path) -> bool {
-    use object::Object;
+/// Whether the binary at `exe` has a static symbol table, and whether it names the program's
+/// methods. A stripped Mach-O binary still has a table, so there the names answer both.
+fn symbol_table(exe: &Path) -> (bool, bool) {
+    use object::{Object, ObjectSymbol};
 
     let bytes = fs::read(exe).expect("the binary is readable");
     let file = object::File::parse(&*bytes).expect("the binary is an object file");
-    file.section_by_name(".symtab").is_some()
+    let mach_o = file.format() == object::BinaryFormat::MachO;
+    // Mach-O puts `_` before every name.
+    let method = if mach_o { "_jm_" } else { "jm_" };
+    let names_methods = file
+        .symbols()
+        .any(|symbol| symbol.name().is_ok_and(|name| name.starts_with(method)));
+    let has_table = if mach_o {
+        names_methods
+    } else {
+        file.section_by_name(".symtab").is_some()
+    };
+    (has_table, names_methods)
 }
 
 /// The encodings of the instructions in the program's generated methods (`jm_` symbols) of the
@@ -1314,8 +1327,8 @@ fn a_program_prints_the_same_stripped_and_with_symbols() {
     };
     let stripped = build(&[], "stripped");
     let kept = build(&["--no-strip"], "kept");
-    assert!(!has_symbol_table(&stripped));
-    assert!(has_symbol_table(&kept));
+    assert_eq!(symbol_table(&stripped), (false, false));
+    assert_eq!(symbol_table(&kept), (true, true));
     let size = |exe: &Path| fs::metadata(exe).unwrap().len();
     assert!(size(&stripped) < size(&kept));
 
@@ -1890,6 +1903,10 @@ fn a_build_writes_only_its_output() {
 
 /// A failed link leaves no file behind, and its message says what the object file's path is.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS expectation: GNU ld's messages and the object's path under /proc"
+)]
 fn a_failed_link_leaves_nothing_behind() {
     let folder = OutputFolder::new();
     fs::write(folder.path("out/app.o"), "mine").expect("write");
@@ -1921,18 +1938,15 @@ fn a_failed_link_leaves_nothing_behind() {
     assert_eq!(fs::read_dir(&temp).expect("read tmp").count(), 0);
 }
 
-/// A build whose link fails leaves the output path as it was, whether the linker wrote nothing
-/// or stopped part way. So does one whose copy of the linked executable stops part way.
-#[test]
-fn a_failed_link_keeps_the_previous_output() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+/// Builds over a binary and over a symlink with each failing build of `failures`, and checks that
+/// each names its error and leaves the output path as it was. `failures` gets the output's name
+/// and returns each build with what its message says.
+fn assert_failed_builds_keep_the_output(
+    folder: &OutputFolder,
+    failures: impl Fn(&str) -> Vec<(Command, &'static str)>,
+) {
+    use std::os::unix::fs::{MetadataExt, symlink};
 
-    const FAIL_PART_WAY: &str = r#"
-while [ "$1" != "-o" ]; do shift; done
-echo partial > "$2"
-exit 1
-"#;
-    let folder = OutputFolder::new();
     let out = folder.path("out");
     assert_built(&mut folder.build("First", "app", runtime_staticlib()));
     fs::write(folder.path("target"), "linked to").expect("write");
@@ -1945,35 +1959,11 @@ exit 1
     };
     let before = identity();
     let bytes = fs::read(out.join("app")).expect("read app");
-    let empty = folder.path("empty.a");
-    fs::write(&empty, "!<arch>\n").expect("write archive");
     let temp = folder.path("tmp");
     fs::create_dir(&temp).expect("mkdir");
-    // A `cp` that fills part of its destination, then fails.
-    let tools = folder.path("failing-cp");
-    fs::create_dir(&tools).expect("mkdir");
-    fs::write(
-        tools.join("cp"),
-        "#!/bin/sh\necho partial > \"$3\"\necho disk full >&2\nexit 1\n",
-    )
-    .expect("write script");
-    fs::set_permissions(tools.join("cp"), fs::Permissions::from_mode(0o755)).expect("chmod");
-    let path = std::env::var_os("PATH").expect("PATH");
-    let with_failing_cp =
-        std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(&path)))
-            .expect("PATH");
 
     for output in ["app", "link"] {
-        let undefined_symbols = folder.build("Second", output, &empty);
-        let mut part_way = folder.build("Second", output, runtime_staticlib());
-        folder.replace_cc(&mut part_way, FAIL_PART_WAY);
-        let mut no_copy = folder.build("Second", output, runtime_staticlib());
-        no_copy.env("PATH", &with_failing_cp);
-        for (mut cmd, expected) in [
-            (undefined_symbols, "linker failed"),
-            (part_way, "linker failed"),
-            (no_copy, "disk full"),
-        ] {
+        for (mut cmd, expected) in failures(output) {
             let failed = cmd.env("TMPDIR", &temp).output().expect("run brolgac");
             let stderr = String::from_utf8_lossy(&failed.stderr);
             assert_eq!(failed.status.code(), Some(1), "{stderr}");
@@ -1993,6 +1983,59 @@ exit 1
     );
     assert_eq!(folder.written(), ["app", "link"]);
     assert_eq!(fs::read_dir(&temp).expect("read tmp").count(), 0);
+}
+
+/// A build whose link fails leaves the output path as it was, whether the linker wrote nothing
+/// or stopped part way.
+#[test]
+fn a_failed_link_keeps_the_previous_output() {
+    const FAIL_PART_WAY: &str = r#"
+while [ "$1" != "-o" ]; do shift; done
+echo partial > "$2"
+exit 1
+"#;
+    let folder = OutputFolder::new();
+    let empty = folder.path("empty.a");
+    fs::write(&empty, "!<arch>\n").expect("write archive");
+    assert_failed_builds_keep_the_output(&folder, |output| {
+        let undefined_symbols = folder.build("Second", output, &empty);
+        let mut part_way = folder.build("Second", output, runtime_staticlib());
+        folder.replace_cc(&mut part_way, FAIL_PART_WAY);
+        vec![
+            (undefined_symbols, "linker failed"),
+            (part_way, "linker failed"),
+        ]
+    });
+}
+
+/// A build whose copy of the linked executable stops part way leaves the output path as it was.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: only Linux copies the executable with cp"
+)]
+fn a_failed_copy_keeps_the_previous_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let folder = OutputFolder::new();
+    // A `cp` that fills part of its destination, then fails.
+    let tools = folder.path("failing-cp");
+    fs::create_dir(&tools).expect("mkdir");
+    fs::write(
+        tools.join("cp"),
+        "#!/bin/sh\necho partial > \"$3\"\necho disk full >&2\nexit 1\n",
+    )
+    .expect("write script");
+    fs::set_permissions(tools.join("cp"), fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = std::env::var_os("PATH").expect("PATH");
+    let with_failing_cp =
+        std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(&path)))
+            .expect("PATH");
+    assert_failed_builds_keep_the_output(&folder, |output| {
+        let mut no_copy = folder.build("Second", output, runtime_staticlib());
+        no_copy.env("PATH", &with_failing_cp);
+        vec![(no_copy, "disk full")]
+    });
 }
 
 /// A build treats an output that is not a plain file as `cc -o` does: a symlink to a file with
@@ -2277,6 +2320,10 @@ fn the_link_does_not_depend_on_the_umask_or_an_empty_tmpdir() {
 /// nothing beside it. The linker's unfinished output stays in its folder under `TMPDIR`. The
 /// linker opens the object file by its path and inherits no descriptor for it.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: its cc reads /proc, and the object file has a folder there"
+)]
 fn a_signal_during_the_link_keeps_the_previous_output() {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
 
@@ -3307,4 +3354,388 @@ fn an_unwritable_standard_stream_never_ends_the_run_with_a_panic() {
         assert_eq!(out.status.code(), written, "{args:?} both closed");
     }
     assert!(work.path().join("hello").is_file(), "the binary stays");
+}
+
+/// This links nothing. It reads the object back against what Apple's linker needs, and against
+/// the ELF object of the same program.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS expectation: it compares with the host's object, which is ELF on Linux"
+)]
+fn the_object_for_apple_silicon_reads_back_as_mach_o() {
+    use object::{
+        Architecture, Object, ObjectKind, ObjectSection, ObjectSymbol, macho,
+        read::macho::MachOFile64,
+    };
+
+    let (_classes, binaries) = javac_with_stdlib(&[fixture("StripParity.java")]);
+    let dir = TempDir::new().unwrap();
+    let [apple, elf] = ["apple.o", "elf.o"].map(|name| dir.path().join(name));
+    let record = b"the settings record";
+    brolgac::testing::compile_program_to_apple_object(
+        &binaries,
+        "StripParity",
+        &apple,
+        OptConfig::default(),
+        record,
+    )
+    .expect("the Apple object");
+    brolgac::testing::compile_program_to_object(
+        &binaries,
+        "StripParity",
+        &elf,
+        OptConfig::default(),
+        ProgramSettings::default(),
+    )
+    .expect("the ELF object");
+
+    let bytes = fs::read(&apple).unwrap();
+    let file = MachOFile64::<object::Endianness>::parse(&*bytes).expect("a Mach-O object");
+    assert_eq!(file.architecture(), Architecture::Aarch64);
+    assert_eq!(file.kind(), ObjectKind::Relocatable);
+    let endian = file.endian();
+
+    let (version, _) = file
+        .build_version()
+        .expect("readable load commands")
+        .expect("LC_BUILD_VERSION");
+    assert_eq!(version.platform.get(endian), macho::PLATFORM_MACOS);
+    assert_eq!(
+        version.minos.get(endian),
+        macho::Version::new(15, 0, 0),
+        "the minimum system"
+    );
+
+    let object::FileFlags::MachO { flags } = file.flags() else {
+        panic!("Mach-O flags");
+    };
+    assert_ne!(
+        flags.0 & macho::MH_SUBSECTIONS_VIA_SYMBOLS.0,
+        0,
+        "without this flag the linker keeps or drops a whole section"
+    );
+
+    // A name longer than 16 bytes would not read back as written.
+    let sections: BTreeSet<(String, String)> = file
+        .sections()
+        .map(|s| {
+            let segment = s.segment_name().expect("a name").expect("a segment");
+            (segment.to_owned(), s.name().expect("a name").to_owned())
+        })
+        .collect();
+    let expected = [
+        ("__TEXT", "__text"),
+        ("__TEXT", "__const"),
+        ("__TEXT", "__brolgasettings"),
+        ("__DATA", "__const"),
+        ("__DATA", "__data"),
+        ("__DATA", "__bss"),
+    ]
+    .map(|(segment, name)| (segment.to_owned(), name.to_owned()));
+    assert!(
+        sections.is_subset(&BTreeSet::from(expected.clone())),
+        "{sections:?}"
+    );
+    for needed in &expected[..3] {
+        assert!(sections.contains(needed), "{needed:?} in {sections:?}");
+    }
+    assert_eq!(
+        brolgac::project::read_record(&apple).expect("a record"),
+        "the settings record"
+    );
+
+    // The same program has the same symbols in both formats. Mach-O puts `_` before each.
+    let symbols = |path: &Path, prefix: &str| {
+        let bytes = fs::read(path).unwrap();
+        let file = object::File::parse(&*bytes).expect("an object");
+        let (mut defined, mut undefined) = (BTreeSet::new(), BTreeSet::new());
+        for symbol in file.symbols() {
+            let name = symbol.name().expect("a name");
+            if name.is_empty() || symbol.kind() == object::SymbolKind::Section {
+                continue;
+            }
+            if symbol.kind() == object::SymbolKind::File {
+                continue;
+            }
+            let name = name
+                .strip_prefix(prefix)
+                .unwrap_or_else(|| panic!("{name} lacks {prefix:?}"))
+                .to_owned();
+            if symbol.is_undefined() {
+                undefined.insert(name);
+            } else {
+                defined.insert(name);
+            }
+        }
+        (defined, undefined)
+    };
+    let (mut defined, undefined) = symbols(&apple, "_");
+    let (elf_defined, elf_undefined) = symbols(&elf, "");
+    // Only the Apple object was given a settings record.
+    assert!(defined.remove("brolga_project_settings"));
+    assert_eq!(defined, elf_defined);
+    assert_eq!(undefined, elf_undefined);
+    assert!(defined.contains("main") && !undefined.is_empty());
+
+    let kept: Vec<&str> = file
+        .symbols()
+        .filter(|symbol| {
+            let object::SymbolFlags::MachO { n_desc, .. } = symbol.flags() else {
+                panic!("Mach-O symbol flags");
+            };
+            n_desc.0 & macho::N_NO_DEAD_STRIP.0 != 0
+        })
+        .map(|symbol| symbol.name().expect("a name"))
+        .collect();
+    assert_eq!(kept, ["_brolga_project_settings"]);
+    let main = file.symbol_by_name("_main").expect("main");
+    assert!(main.is_global(), "the C startup code calls main");
+
+    // Functions keep their 64-byte boundary. The entries of removed methods are packed.
+    let text = file.section_by_name("__text").expect("code");
+    assert!(text.align() >= 64, "{}", text.align());
+    let mut starts = BTreeSet::new();
+    for symbol in file.symbols() {
+        if symbol.section_index() != Some(text.index()) {
+            continue;
+        }
+        let name = symbol.name().expect("a name");
+        let boundary = if name.starts_with("_jremoved_") {
+            4
+        } else {
+            64
+        };
+        assert_eq!(symbol.address() % boundary, 0, "{name}");
+        starts.insert(symbol.address() - text.address());
+    }
+
+    // The linker moves and drops code symbol by symbol, so a branch with no relocation stays
+    // inside its own function.
+    let code = text.data().expect("code bytes");
+    let relocated: BTreeSet<usize> = text
+        .macho_relocations()
+        .expect("relocations")
+        .iter()
+        .map(|r| r.info(endian).r_address as usize)
+        .collect();
+    let code_end = u64::try_from(code.len()).expect("a code size");
+    let (mut jumps, mut conditional) = (0, 0);
+    for (index, bytes) in code.as_chunks::<4>().0.iter().enumerate() {
+        let at = index * 4;
+        if relocated.contains(&at) {
+            continue;
+        }
+        let Some((offset, is_conditional)) = local_branch(u32::from_le_bytes(*bytes)) else {
+            continue;
+        };
+        let at = u64::try_from(at).expect("a code offset");
+        let start = *starts.range(..=at).next_back().expect("a function");
+        let end = starts.range(at + 1..).next().copied().unwrap_or(code_end);
+        let target = at.checked_add_signed(offset).expect("inside the section");
+        assert!(
+            (start..end).contains(&target),
+            "the branch at {at:#x} to {target:#x} leaves {start:#x}..{end:#x}"
+        );
+        if is_conditional {
+            conditional += 1;
+        } else {
+            jumps += 1;
+        }
+    }
+    assert!(jumps > 0 && conditional > 0);
+
+    // Each relocation is of a kind that fits the bytes it changes.
+    let mut seen = BTreeSet::new();
+    for section in file.sections() {
+        let name = section.name().expect("a name");
+        let data = section.data().expect("section bytes");
+        let in_data = section.segment_name() == Ok(Some("__DATA"));
+        for relocation in section.macho_relocations().expect("relocations") {
+            let info = relocation.info(endian);
+            let at = info.r_address as usize;
+            let kind = info.r_type;
+            let shape = (info.r_pcrel, info.r_length, info.r_extern);
+            if kind == macho::ARM64_RELOC_UNSIGNED {
+                assert!(in_data, "a pointer in {name} would change read-only code");
+                assert_eq!((shape.0, shape.1), (false, 3), "{name}+{at}");
+                // Apple's linker rejects or warns about a pointer that is not aligned.
+                assert!(section.align() >= 8, "{name}");
+                assert_eq!((section.address() + at as u64) % 8, 0, "{name}+{at}");
+            } else {
+                assert_eq!(name, "__text", "{kind:?} at {name}+{at}");
+                let word = u32::from_le_bytes(data[at..at + 4].try_into().unwrap());
+                let (fits, pc_relative) = if kind == macho::ARM64_RELOC_BRANCH26 {
+                    // `b` or `bl`.
+                    (word & 0x7c00_0000 == 0x1400_0000, true)
+                } else if kind == macho::ARM64_RELOC_PAGE21
+                    || kind == macho::ARM64_RELOC_GOT_LOAD_PAGE21
+                {
+                    // `adrp`.
+                    (word & 0x9f00_0000 == 0x9000_0000, true)
+                } else if kind == macho::ARM64_RELOC_PAGEOFF12 {
+                    // A 64-bit `add` immediate, or a load or store at an unsigned offset.
+                    (
+                        word & 0xffc0_0000 == 0x9100_0000 || word & 0x3b00_0000 == 0x3900_0000,
+                        false,
+                    )
+                } else if kind == macho::ARM64_RELOC_GOT_LOAD_PAGEOFF12 {
+                    // A 64-bit `ldr` at an unsigned offset.
+                    (word & 0xffc0_0000 == 0xf940_0000, false)
+                } else {
+                    panic!("unexpected {kind:?} at {name}+{at}");
+                };
+                assert!(fits, "{kind:?} at {name}+{at} changes {word:#010x}");
+                assert_eq!(shape, (pc_relative, 2, true), "{kind:?} at {name}+{at}");
+            }
+            seen.insert(kind.0);
+        }
+    }
+    for kind in [
+        macho::ARM64_RELOC_UNSIGNED,
+        macho::ARM64_RELOC_BRANCH26,
+        macho::ARM64_RELOC_GOT_LOAD_PAGE21,
+        macho::ARM64_RELOC_GOT_LOAD_PAGEOFF12,
+    ] {
+        assert!(seen.contains(&kind.0), "no {kind:?} in {seen:?}");
+    }
+
+    // Data is laid out alike for both processors, so its references match one for one. Code
+    // differs, so each function is held to the same set of targets.
+    let empty: BTreeSet<String> = object::File::parse(&*fs::read(&elf).unwrap())
+        .expect("an object")
+        .symbols()
+        .filter(|symbol| symbol.is_definition() && symbol.size() == 0)
+        .map(|symbol| symbol.name().expect("a name").to_owned())
+        .collect();
+    let mut ours = referrers(&apple, "_", &empty);
+    let theirs = referrers(&elf, "", &empty);
+    let settings = ours.remove("brolga_project_settings").expect("the record");
+    assert!(settings.references.is_empty());
+    assert!(ours.keys().eq(theirs.keys()), "the same symbols");
+
+    let targets = |referrer: &Referrer| -> BTreeSet<String> {
+        referrer
+            .references
+            .iter()
+            .map(|(_, target, _)| target.clone())
+            .collect()
+    };
+    let (mut in_data, mut in_code) = (0, 0);
+    let mut differences = Vec::new();
+    for (name, one) in &ours {
+        let other = &theirs[name];
+        assert_eq!(one.is_code, other.is_code, "{name}");
+        if one.is_code {
+            let (one, other) = (targets(one), targets(other));
+            in_code += one.len();
+            if one != other {
+                differences.push(format!(
+                    "{name}: Apple only {:?}, ELF only {:?}",
+                    one.difference(&other).collect::<Vec<_>>(),
+                    other.difference(&one).collect::<Vec<_>>()
+                ));
+            }
+        } else {
+            in_data += one.references.len();
+            if one.references != other.references {
+                differences.push(format!(
+                    "{name}: Apple {:?}, ELF {:?}",
+                    one.references, other.references
+                ));
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+    assert!(in_data > 0 && in_code > 0);
+}
+
+/// Where the unrelocated AArch64 branch `word` goes, as an offset from itself, and whether it
+/// is conditional. `bl` counts, since a call that leaves its function needs a relocation too.
+fn local_branch(word: u32) -> Option<(i64, bool)> {
+    // A signed count of words in the `bits` bits above `shift`.
+    let words = |shift: u32, bits: u32| {
+        let field = (word << (32 - shift - bits)).cast_signed() >> (32 - bits);
+        i64::from(field) * 4
+    };
+    if word & 0x7c00_0000 == 0x1400_0000 {
+        // `b` and `bl`.
+        Some((words(0, 26), false))
+    } else if word & 0xff00_0010 == 0x5400_0000 || word & 0x7e00_0000 == 0x3400_0000 {
+        // `b.cond`, `cbz` and `cbnz`.
+        Some((words(5, 19), true))
+    } else if word & 0x7e00_0000 == 0x3600_0000 {
+        // `tbz` and `tbnz`.
+        Some((words(5, 14), true))
+    } else {
+        None
+    }
+}
+
+/// A defined symbol of an object file, with what it refers to.
+struct Referrer {
+    is_code: bool,
+    /// The offset in the symbol, the target and the addend of each reference, in offset order.
+    references: Vec<(u64, String, i64)>,
+}
+
+/// The defined symbols of the object at `path`. `prefix` is what its format puts before a name.
+/// `empty` names the data objects with no bytes, which share an address with the next one.
+fn referrers(path: &Path, prefix: &str, empty: &BTreeSet<String>) -> BTreeMap<String, Referrer> {
+    use object::{Object, ObjectSection, ObjectSymbol, RelocationTarget, SectionKind, SymbolKind};
+
+    let bytes = fs::read(path).expect("read the object");
+    let file = object::File::parse(&*bytes).expect("an object");
+    let spelled = |symbol: &object::Symbol| {
+        let name = symbol.name().expect("a name");
+        name.strip_prefix(prefix)
+            .expect("a prefixed name")
+            .to_owned()
+    };
+    let mut found = BTreeMap::new();
+    for section in file.sections() {
+        let mut starts = BTreeMap::new();
+        for symbol in file.symbols() {
+            let named = !symbol.name().expect("a name").is_empty()
+                && !matches!(symbol.kind(), SymbolKind::Section | SymbolKind::File);
+            if !named || symbol.section_index() != Some(section.index()) {
+                continue;
+            }
+            let name = spelled(&symbol);
+            let is_code = section.kind() == SectionKind::Text;
+            let referrer = Referrer {
+                is_code,
+                references: Vec::new(),
+            };
+            found.insert(name.clone(), referrer);
+            if !empty.contains(&name) {
+                let at = symbol.address() - section.address();
+                let other = starts.insert(at, name);
+                assert!(other.is_none(), "two symbols with bytes at {at:#x}");
+            }
+        }
+        for (offset, relocation) in section.relocations() {
+            let RelocationTarget::Symbol(index) = relocation.target() else {
+                panic!("a reference without a symbol at {offset:#x}");
+            };
+            let target = spelled(&file.symbol_by_index(index).expect("the target"));
+            let mut addend = relocation.addend();
+            // A Mach-O pointer keeps its addend in the bytes it changes.
+            if relocation.has_implicit_addend() && section.kind() != SectionKind::Text {
+                let at = usize::try_from(offset).expect("an offset");
+                let data = section.data().expect("section bytes");
+                addend += i64::from_le_bytes(data[at..at + 8].try_into().expect("a pointer"));
+            }
+            let (start, name) = starts
+                .range(..=offset)
+                .next_back()
+                .expect("a symbol holds the reference");
+            let referrer: &mut Referrer = found.get_mut(name).expect("a defined symbol");
+            referrer.references.push((offset - start, target, addend));
+        }
+    }
+    for referrer in found.values_mut() {
+        referrer.references.sort();
+    }
+    found
 }

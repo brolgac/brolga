@@ -8,6 +8,7 @@ pub mod classpath;
 pub mod codegen;
 pub mod execution;
 pub mod explain;
+mod host;
 pub mod install;
 #[cfg(feature = "test-jit-cache")]
 pub mod jit_cache;
@@ -15,10 +16,10 @@ pub mod jrt_dialect;
 pub mod layout;
 pub mod lowering;
 mod no_switch;
-mod object_file;
 pub mod opt;
 mod output;
 pub mod perf;
+mod platform;
 pub mod program_facts;
 pub mod project;
 pub mod reach;
@@ -34,6 +35,7 @@ pub mod unthrown;
 pub mod why;
 
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     path::{Path, PathBuf},
     process::Command,
@@ -87,11 +89,11 @@ pub use crate::{
     },
 };
 use crate::{
-    codegen::{JitEmission, JitModule, emit_object_file, jit_execute_module},
+    codegen::{JitEmission, JitModule, ObjectTarget, emit_object_file, jit_execute_module},
     execution::JavaThreads,
+    host::{Current, Host, ObjectFile},
     layout::{Layouts, ProgramLayout},
     lowering::lower_java_to_jrt,
-    object_file::ObjectFile,
     opt::{OpProvenance, Planted, decisions::DecisionLog, optimize_java_module},
     output::Staging,
     reach::Reachability,
@@ -1112,11 +1114,14 @@ fn compile_lifted_to_executable<'c>(
     contents: Contents<'_>,
     times: PhaseTimes,
 ) -> Result<(CompileArtifacts, Leftovers<'c>), CompilerError> {
-    let object = ObjectFile::new()?;
+    let object = Current::object_file()?;
     let (mut artifacts, mut leftovers) = compile_lifted_to_object(
         ctx,
         lifted,
-        object.path(),
+        ObjectOutput {
+            path: object.path(),
+            target: ObjectTarget::host,
+        },
         opt_config,
         settings,
         contents,
@@ -1129,7 +1134,7 @@ fn compile_lifted_to_executable<'c>(
             paths.runtime_lib,
             paths.output_exe,
             opt_config.symbols,
-            ranking.is_some(),
+            ranking.as_ref().map(|r| &r.sizes),
         )
         .map_err(|e| object.explain(e))
     })?;
@@ -1154,24 +1159,31 @@ fn compile_lifted_to_executable<'c>(
     Ok((artifacts, leftovers))
 }
 
-/// The size of the `.text` section of the executable at `path`. Every executable the link
-/// writes has one.
+/// The size of the code section of the executable at `path`. Every executable the link writes
+/// has one.
 fn text_bytes(path: &Path) -> Result<u64, CompilerError> {
-    use object::{Endianness, Object, ObjectSection, read::elf::ElfFile64};
+    use object::{Object, ObjectSection};
     let bytes = std::fs::read(path)?;
-    let elf = ElfFile64::<Endianness>::parse(bytes.as_slice())
+    let binary = object::File::parse(bytes.as_slice())
         .map_err(|e| CompilerError::Codegen(format!("reading {}: {e}", path.display())))?;
-    Ok(elf
-        .section_by_name(".text")
-        .unwrap_or_else(|| panic!("{} has no .text section", path.display()))
+    let section = platform::host().code_section();
+    Ok(binary
+        .section_by_name(section)
+        .unwrap_or_else(|| panic!("{} has no {section} section", path.display()))
         .size())
 }
 
-/// Compiles a lifted program to the object file `obj_path`, which `link_executable` links.
+/// Where an object file goes, and which machine and system it is for.
+struct ObjectOutput<'a> {
+    path: &'a Path,
+    target: fn(TargetCpu, VerifyCodegen) -> Result<ObjectTarget, CompilerError>,
+}
+
+/// Compiles a lifted program to the object file `object`, which `link_executable` links.
 fn compile_lifted_to_object<'c>(
     ctx: &mut Context,
     mut lifted: LiftedProgram<'c>,
-    obj_path: &Path,
+    object: ObjectOutput<'_>,
     opt_config: &OptConfig,
     settings: ProgramSettings,
     contents: Contents<'_>,
@@ -1201,10 +1213,9 @@ fn compile_lifted_to_object<'c>(
             &prepared.resources,
             settings_record,
             opt_config.proof_checks,
-            opt_config.target_cpu,
-            opt_config.verify_codegen,
+            (object.target)(opt_config.target_cpu, opt_config.verify_codegen)?,
             &lifted.metadata,
-            obj_path,
+            object.path,
             code_sizes.as_mut(),
         )
     })?;
@@ -1465,9 +1476,43 @@ pub mod testing {
 
     pub use crate::WrongAnalysis;
     use crate::{
-        CompileArtifacts, CompilerError, Contents, DecisionLog, OptConfig, Phase, PhaseTimes,
-        ProgramSettings, compile_lifted_to_object, layout::ProgramLayout, reach::Reachability,
+        CompileArtifacts, CompilerError, Contents, DecisionLog, ObjectOutput, OptConfig, Phase,
+        PhaseTimes, ProgramSettings, codegen::ObjectTarget, compile_lifted_to_object,
+        layout::ProgramLayout, reach::Reachability,
     };
+
+    /// [`compile_program_to_object`] for macOS on Apple silicon, with the settings record
+    /// `settings_record`. Nothing here can link the object. Off an arm64 machine this works only
+    /// in the tests' build, which alone has the code generator.
+    pub fn compile_program_to_apple_object(
+        class_binaries: &[Vec<u8>],
+        entry_class: &str,
+        obj_path: &Path,
+        opt_config: OptConfig,
+        settings_record: &[u8],
+    ) -> Result<CompileArtifacts, CompilerError> {
+        let ctx = &mut Context::new();
+        let mut times = PhaseTimes::default();
+        let lifted = times.time(Phase::Lift, || {
+            lift_program_bytes(ctx, class_binaries, entry_class)
+        })?;
+        compile_lifted_to_object(
+            ctx,
+            lifted,
+            ObjectOutput {
+                path: obj_path,
+                target: ObjectTarget::apple_silicon,
+            },
+            &opt_config,
+            ProgramSettings::default(),
+            Contents {
+                settings_record,
+                ..Contents::default()
+            },
+            times,
+        )
+        .map(|(artifacts, _)| artifacts)
+    }
 
     /// Compiles a multi-class Java program to the object file `obj_path`, which
     /// [`crate::link_executable`] links. A test harness uses it to link one compile against
@@ -1487,7 +1532,10 @@ pub mod testing {
         compile_lifted_to_object(
             ctx,
             lifted,
-            obj_path,
+            ObjectOutput {
+                path: obj_path,
+                target: ObjectTarget::host,
+            },
             &opt_config,
             settings,
             Contents::default(),
@@ -1889,9 +1937,8 @@ pub mod testing {
 }
 
 /// Links a Cranelift-emitted object file with `libbrolga_rt.a` using the system C linker driver.
-/// `--gc-sections` drops runtime and program code that nothing reachable references. Naming the
-/// settings record as undefined keeps it; a binary without one links the same. Stripping drops
-/// the static symbol table and debug sections, and keeps the settings record's section.
+/// The link drops runtime and program code that nothing reachable references, and keeps the
+/// settings record.
 ///
 /// `output_exe` changes only when the link succeeds.
 pub fn link_executable(
@@ -1900,183 +1947,56 @@ pub fn link_executable(
     output_exe: &Path,
     symbols: Symbols,
 ) -> Result<(), CompilerError> {
-    link(object_path, runtime_lib, output_exe, symbols, false).map(|_| ())
+    link(object_path, runtime_lib, output_exe, symbols, None).map(|_| ())
 }
 
-/// [`link_executable`], which with `list_dropped` also returns the functions `--gc-sections`
-/// dropped, by symbol. Listing them changes only what the linker prints, not what it writes.
+/// [`link_executable`], which given the program's `functions`, keyed by symbol, also returns
+/// those the link dropped.
 fn link(
     object_path: &Path,
     runtime_lib: &Path,
     output_exe: &Path,
     symbols: Symbols,
-    list_dropped: bool,
+    functions: Option<&BTreeMap<String, u64>>,
 ) -> Result<Vec<String>, CompilerError> {
+    let platform = platform::host();
     let staging = Staging::new()?;
     let linked = staging.executable();
-    // Every function's section is `.text.subsection`, so the linker's list of what it drops
-    // names none. A copy whose sections are named for their functions links to the same bytes.
-    let object_path = if list_dropped {
-        let named = staging.object();
-        std::fs::write(&named, name_function_sections(std::fs::read(object_path)?))?;
-        named
-    } else {
-        object_path.to_owned()
+    let object_path = match functions {
+        Some(_) => platform.listable_object(object_path, &staging.object())?,
+        None => object_path.to_owned(),
     };
-    let mut cmd = Command::new("cc");
-    cmd.arg(&object_path)
-        .arg(runtime_lib)
-        .arg("-o")
-        .arg(&linked)
-        .arg("-Wl,--gc-sections")
-        .arg(format!("-Wl,--undefined={}", project::RECORD_SYMBOL));
-    match symbols {
-        Symbols::Stripped => {
-            cmd.arg("-Wl,--strip-all");
-        }
-        Symbols::Kept => {}
-    }
-    if list_dropped {
-        cmd.arg("-Wl,--print-gc-sections");
-    }
-    if std::env::var("JRT_LINK_ASAN").ok().as_deref() == Some("1") {
-        cmd.arg("-fsanitize=address");
-    }
-    let output = cmd
-        .args(["-lm", "-ldl", "-lpthread"])
+    let listing = staging.listing();
+    let output = Command::new("cc")
+        .args(platform.link_arguments(&platform::Link {
+            object: &object_path,
+            runtime: runtime_lib,
+            output: &linked,
+            symbols,
+            listing: functions.map(|_| listing.as_path()),
+            address_sanitizer: std::env::var("JRT_LINK_ASAN").ok().as_deref() == Some("1"),
+        }))
         .output()
         .map_err(|e| {
             CompilerError::Linker(format!(
-                "cannot run the C compiler `cc`: {e}. brolgac links with it; on Debian or \
-                 Ubuntu, install the packages gcc and libc6-dev"
+                "cannot run the C compiler `cc`: {e}. brolgac links with it; {}",
+                platform.missing_linker()
             ))
         })?;
 
+    let printed = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(CompilerError::Linker(explain_link_failure(&stderr)));
+        return Err(CompilerError::Linker(
+            platform.explain_link_failure(&printed),
+        ));
     }
+    let dropped = match functions {
+        Some(functions) => platform.dropped_functions(functions, &printed, &listing)?,
+        None => Vec::new(),
+    };
     output::install(&linked, output_exe).map_err(|source| CompilerError::Output {
         path: output_exe.to_owned(),
         source,
     })?;
-    Ok(if list_dropped {
-        dropped_functions(&String::from_utf8_lossy(&output.stderr))
-    } else {
-        Vec::new()
-    })
-}
-
-/// The ELF object `bytes` with each section that holds a function named `.text.<symbol>`. The
-/// new names go in a section name table appended to the file, which the section headers then
-/// point at; nothing else moves. An input section's name is not in the executable, and the
-/// link places `.text.*` sections by input order whatever their names, so the executable is the
-/// same.
-fn name_function_sections(mut bytes: Vec<u8>) -> Vec<u8> {
-    use object::{Object, ObjectSection, ObjectSymbol, SymbolKind, read::elf::ElfFile64};
-    let (names, shstrtab) = {
-        let elf = ElfFile64::<object::Endianness>::parse(bytes.as_slice())
-            .expect("codegen writes a 64-bit ELF object");
-        assert!(elf.is_little_endian(), "the targets are little-endian");
-        let mut names: std::collections::BTreeMap<usize, String> =
-            std::collections::BTreeMap::new();
-        for symbol in elf.symbols() {
-            if symbol.kind() == SymbolKind::Text
-                && let Some(index) = symbol.section_index()
-                && let Ok(name) = symbol.name()
-                && elf
-                    .section_by_index(index)
-                    .is_ok_and(|s| s.name() == Ok(".text.subsection"))
-            {
-                names.entry(index.0).or_insert_with(|| name.to_owned());
-            }
-        }
-        let shstrndx = usize::from(u16::from_le_bytes([bytes[0x3e], bytes[0x3f]]));
-        let shstrtab = elf
-            .section_by_index(object::SectionIndex(shstrndx))
-            .expect("an object has a section name table")
-            .data()
-            .expect("the section name table is in the file")
-            .to_vec();
-        (names, (shstrndx, shstrtab))
-    };
-    let (shstrndx, mut table) = shstrtab;
-    let header = |bytes: &[u8], index: usize| {
-        let shoff = u64::from_le_bytes(bytes[0x28..0x30].try_into().expect("8 bytes"));
-        let entsize = usize::from(u16::from_le_bytes([bytes[0x3a], bytes[0x3b]]));
-        usize::try_from(shoff).expect("an offset in the file") + index * entsize
-    };
-    for (index, name) in names {
-        let offset = u32::try_from(table.len()).expect("a name table under 4 GiB");
-        table.extend_from_slice(b".text.");
-        table.extend_from_slice(name.as_bytes());
-        table.push(0);
-        let at = header(&bytes, index);
-        bytes[at..at + 4].copy_from_slice(&offset.to_le_bytes());
-    }
-    let table_offset = bytes.len() as u64;
-    let at = header(&bytes, shstrndx);
-    bytes[at + 0x18..at + 0x20].copy_from_slice(&table_offset.to_le_bytes());
-    bytes[at + 0x20..at + 0x28].copy_from_slice(&(table.len() as u64).to_le_bytes());
-    bytes.extend_from_slice(&table);
-    bytes
-}
-
-/// The functions named in the linker's `--print-gc-sections` lines, from each removed
-/// `.text.<symbol>` section. GNU ld writes `removing unused section '.text.f' in file 'o.o'`,
-/// gold `removing unused section from '.text.f' in file 'o.o'`, and lld
-/// `removing unused section o.o:(.text.f)`.
-fn dropped_functions(stderr: &str) -> Vec<String> {
-    stderr
-        .lines()
-        .filter(|line| line.contains("removing unused section"))
-        .filter_map(|line| {
-            let start = line.find(".text.")? + ".text.".len();
-            let rest = &line[start..];
-            let end = rest.find(['\'', ')']).unwrap_or(rest.len());
-            Some(rest[..end].to_owned())
-        })
-        .collect()
-}
-
-/// The linker's output, led by what to install when it lacks the C library's startup files.
-fn explain_link_failure(stderr: &str) -> String {
-    let no_c_library = ["Scrt1.o", "crt1.o", "crti.o"]
-        .iter()
-        .any(|file| stderr.contains(&format!("cannot find {file}")));
-    if no_c_library {
-        format!(
-            "the C library's development files are missing; on Debian or Ubuntu, install the \
-             package libc6-dev\n{stderr}"
-        )
-    } else {
-        stderr.to_owned()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Each linker's `--print-gc-sections` line names the function of the section it drops.
-    #[test]
-    fn dropped_functions_are_read_from_each_linkers_lines() {
-        let printed = "/usr/bin/ld: removing unused section '.text.jm_a' in file '/t/p.o'\n\
-                       /usr/bin/ld.gold: removing unused section from '.text.jm_b' in file 'p.o'\n\
-                       ld.lld: removing unused section /t/p.o:(.text.jm_c)\n\
-                       /usr/bin/ld: removing unused section '.data.x' in file '/t/p.o'\n\
-                       some other line .text.jm_d\n";
-        assert_eq!(dropped_functions(printed), ["jm_a", "jm_b", "jm_c"]);
-    }
-
-    /// What GNU ld prints with gcc installed and the C library's headers not.
-    #[test]
-    fn a_link_without_the_c_library_says_what_to_install() {
-        let ld = "/usr/bin/ld.bfd: cannot find Scrt1.o: No such file or directory\n";
-        let explained = explain_link_failure(ld);
-        assert!(explained.starts_with("the C library's development files are missing"));
-        assert!(explained.ends_with(ld));
-        let other = "undefined reference to `jrt_missing'\n";
-        assert_eq!(explain_link_failure(other), other);
-    }
+    Ok(dropped)
 }
