@@ -10821,39 +10821,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/Adler32",
-            "name": "<init>",
-            "owner": "java/util/zip/Adler32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "<init>",
-            "owner": "java/util/zip/CRC32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32C",
-            "name": "<init>",
-            "owner": "java/util/zip/CRC32C",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/lang/String;)V",
             "missing_class": "java/net/URI",
             "name": "<init>",
@@ -11749,27 +11716,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/net/URL",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/Adler32",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CRC32",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CRC32C",
             "type": "UnresolvedClass"
           }
         },
@@ -15556,28 +15502,6 @@
           "kind": {
             "call_kind": "special",
             "descriptor": "()V",
-            "missing_class": "java/util/zip/Adler32",
-            "name": "<init>",
-            "owner": "java/util/zip/Adler32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "<init>",
-            "owner": "java/util/zip/CRC32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
             "missing_class": "javax/swing/event/EventListenerList",
             "name": "<init>",
             "owner": "javax/swing/event/EventListenerList",
@@ -15949,27 +15873,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "java/util/zip/Adler32",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CRC32",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/Checksum",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "javax/swing/event/EventListenerList",
             "type": "UnresolvedClass"
           }
@@ -16104,17 +16007,6 @@
             "missing_class": "org/w3c/dom/NodeList",
             "name": "getLength",
             "owner": "org/w3c/dom/NodeList",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
-            "descriptor": "()J",
-            "missing_class": "java/util/zip/Checksum",
-            "name": "getValue",
-            "owner": "java/util/zip/Checksum",
             "type": "UnresolvedMethod"
           }
         },
@@ -16914,17 +16806,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
-            "descriptor": "([BII)V",
-            "missing_class": "java/util/zip/Checksum",
-            "name": "update",
-            "owner": "java/util/zip/Checksum",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
             "descriptor": "([D)I",
             "missing_class": "java/awt/geom/PathIterator",
             "name": "currentSegment",
@@ -16951,17 +16832,6 @@
             "missing_class": "java/util/WeakHashMap",
             "name": "<init>",
             "owner": "java/util/WeakHashMap",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "<init>",
-            "owner": "java/util/zip/CRC32",
             "type": "UnresolvedMethod"
           }
         },
@@ -17105,17 +16975,6 @@
             "missing_class": "javax/xml/transform/stream/StreamResult",
             "name": "<init>",
             "owner": "javax/xml/transform/stream/StreamResult",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/io/OutputStream;Ljava/util/zip/Checksum;)V",
-            "missing_class": "java/util/zip/CheckedOutputStream",
-            "name": "<init>",
-            "owner": "java/util/zip/CheckedOutputStream",
             "type": "UnresolvedMethod"
           }
         },
@@ -19237,20 +19096,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/util/WeakHashMap",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CRC32",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CheckedOutputStream",
             "type": "UnresolvedClass"
           }
         },
@@ -24668,39 +24513,6 @@
           "kind": {
             "call_kind": "special",
             "descriptor": "()V",
-            "missing_class": "java/util/zip/Adler32",
-            "name": "<init>",
-            "owner": "java/util/zip/Adler32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "<init>",
-            "owner": "java/util/zip/CRC32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32C",
-            "name": "<init>",
-            "owner": "java/util/zip/CRC32C",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
             "missing_class": "org/xml/sax/helpers/LocatorImpl",
             "name": "<init>",
             "owner": "org/xml/sax/helpers/LocatorImpl",
@@ -26518,27 +26330,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "java/util/zip/Adler32",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CRC32",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CRC32C",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "javax/xml/parsers/ParserConfigurationException",
             "type": "UnresolvedClass"
           }
@@ -27156,17 +26947,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
-            "descriptor": "()J",
-            "missing_class": "java/util/zip/Checksum",
-            "name": "getValue",
-            "owner": "java/util/zip/Checksum",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
             "descriptor": "()Ljava/lang/Class;",
             "missing_class": "java/lang/annotation/Annotation",
             "name": "annotationType",
@@ -27485,55 +27265,11 @@
         {
           "category": "Unsupported",
           "kind": {
-            "call_kind": "interface",
-            "descriptor": "([BII)V",
-            "missing_class": "java/util/zip/Checksum",
-            "name": "update",
-            "owner": "java/util/zip/Checksum",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "call_kind": "special",
             "descriptor": "()V",
             "missing_class": "java/lang/ref/ReferenceQueue",
             "name": "<init>",
             "owner": "java/lang/ref/ReferenceQueue",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/Adler32",
-            "name": "<init>",
-            "owner": "java/util/zip/Adler32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "<init>",
-            "owner": "java/util/zip/CRC32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32C",
-            "name": "<init>",
-            "owner": "java/util/zip/CRC32C",
             "type": "UnresolvedMethod"
           }
         },
@@ -29200,34 +28936,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/sql/Timestamp",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/Adler32",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CRC32",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CRC32C",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/Checksum",
             "type": "UnresolvedClass"
           }
         },
@@ -31181,17 +30889,6 @@
             "owner": "java/lang/reflect/Array",
             "type": "UnresolvedMethod"
           }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "([DLjava/util/function/DoubleBinaryOperator;)V",
-            "missing_class": null,
-            "name": "parallelPrefix",
-            "owner": "java/util/Arrays",
-            "type": "UnresolvedMethod"
-          }
         }
       ],
       "would_refuse_build": true
@@ -31312,17 +31009,6 @@
             "missing_class": "java/lang/ref/ReferenceQueue",
             "name": "<init>",
             "owner": "java/lang/ref/ReferenceQueue",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "<init>",
-            "owner": "java/util/zip/CRC32",
             "type": "UnresolvedMethod"
           }
         },
@@ -31554,17 +31240,6 @@
             "missing_class": "java/nio/channels/FileChannel",
             "name": "size",
             "owner": "java/nio/channels/FileChannel",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()J",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "getValue",
-            "owner": "java/util/zip/CRC32",
             "type": "UnresolvedMethod"
           }
         },
@@ -31829,17 +31504,6 @@
             "missing_class": "java/nio/channels/FileChannel",
             "name": "close",
             "owner": "java/nio/channels/FileChannel",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "reset",
-            "owner": "java/util/zip/CRC32",
             "type": "UnresolvedMethod"
           }
         },
@@ -32210,28 +31874,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "([B)V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "update",
-            "owner": "java/util/zip/CRC32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "([BII)V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "update",
-            "owner": "java/util/zip/CRC32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;",
             "missing_class": null,
             "name": "getConstructor",
@@ -32405,13 +32047,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/sql/Timestamp",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CRC32",
             "type": "UnresolvedClass"
           }
         },
@@ -32908,28 +32543,6 @@
             "missing_class": "java/lang/module/ModuleFinder",
             "name": "ofSystem",
             "owner": "java/lang/module/ModuleFinder",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "()Ljava/util/NavigableMap;",
-            "missing_class": null,
-            "name": "emptyNavigableMap",
-            "owner": "java/util/Collections",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "()Ljava/util/NavigableSet;",
-            "missing_class": null,
-            "name": "emptyNavigableSet",
-            "owner": "java/util/Collections",
             "type": "UnresolvedMethod"
           }
         },
@@ -34403,17 +34016,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
-            "descriptor": "()J",
-            "missing_class": "java/util/zip/Checksum",
-            "name": "getValue",
-            "owner": "java/util/zip/Checksum",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
             "descriptor": "()Ljava/lang/String;",
             "missing_class": "java/security/PrivateKey",
             "name": "getAlgorithm",
@@ -34722,28 +34324,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/Checksum",
-            "name": "reset",
-            "owner": "software/amazon/awssdk/core/checksums/SdkChecksum",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/Checksum",
-            "name": "reset",
-            "owner": "software/amazon/awssdk/http/auth/aws/internal/signer/checksums/SdkChecksum",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
             "descriptor": "()Z",
             "missing_class": "java/util/concurrent/ScheduledFuture",
             "name": "isDone",
@@ -34847,17 +34427,6 @@
             "missing_class": "org/w3c/dom/NodeList",
             "name": "item",
             "owner": "org/w3c/dom/NodeList",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
-            "descriptor": "(I)V",
-            "missing_class": "java/util/zip/Checksum",
-            "name": "update",
-            "owner": "software/amazon/awssdk/core/checksums/SdkChecksum",
             "type": "UnresolvedMethod"
           }
         },
@@ -35040,28 +34609,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "call_kind": "interface",
-            "descriptor": "([BII)V",
-            "missing_class": "java/util/zip/Checksum",
-            "name": "update",
-            "owner": "java/util/zip/Checksum",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
-            "descriptor": "([BII)V",
-            "missing_class": "java/util/zip/Checksum",
-            "name": "update",
-            "owner": "software/amazon/awssdk/core/checksums/SdkChecksum",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "call_kind": "special",
             "descriptor": "()V",
             "missing_class": "java/awt/geom/AffineTransform",
@@ -35100,17 +34647,6 @@
             "missing_class": "java/util/WeakHashMap",
             "name": "<init>",
             "owner": "java/util/WeakHashMap",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "<init>",
-            "owner": "java/util/zip/CRC32",
             "type": "UnresolvedMethod"
           }
         },
@@ -35298,17 +34834,6 @@
             "missing_class": "java/util/zip/GZIPOutputStream",
             "name": "<init>",
             "owner": "java/util/zip/GZIPOutputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/io/OutputStream;Ljava/util/zip/Checksum;)V",
-            "missing_class": "java/util/zip/CheckedOutputStream",
-            "name": "<init>",
-            "owner": "java/util/zip/CheckedOutputStream",
             "type": "UnresolvedMethod"
           }
         },
@@ -36570,17 +36095,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()J",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "getValue",
-            "owner": "java/util/zip/CRC32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/io/InputStream;",
             "missing_class": "java/lang/Process",
             "name": "getErrorStream",
@@ -36695,6 +36209,28 @@
             "missing_class": "java/nio/channels/SelectionKey",
             "name": "attachment",
             "owner": "java/nio/channels/SelectionKey",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/Object;",
+            "missing_class": "software/amazon/awssdk/crt/checksums/CRC32",
+            "name": "clone",
+            "owner": "software/amazon/awssdk/crt/checksums/CRC32",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/Object;",
+            "missing_class": "software/amazon/awssdk/crt/checksums/CRC32C",
+            "name": "clone",
+            "owner": "software/amazon/awssdk/crt/checksums/CRC32C",
             "type": "UnresolvedMethod"
           }
         },
@@ -37373,17 +36909,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/util/zip/Checksum;",
-            "missing_class": "java/util/zip/CheckedOutputStream",
-            "name": "getChecksum",
-            "owner": "java/util/zip/CheckedOutputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljavax/crypto/SecretKey;",
             "missing_class": "javax/crypto/KeyGenerator",
             "name": "generateKey",
@@ -37564,17 +37089,6 @@
             "missing_class": "java/nio/channels/spi/AbstractSelector",
             "name": "close",
             "owner": "java/nio/channels/spi/AbstractSelector",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "reset",
-            "owner": "java/util/zip/CRC32",
             "type": "UnresolvedMethod"
           }
         },
@@ -37916,17 +37430,6 @@
             "missing_class": "java/net/HttpURLConnection",
             "name": "setReadTimeout",
             "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "update",
-            "owner": "java/util/zip/CRC32",
             "type": "UnresolvedMethod"
           }
         },
@@ -39133,17 +38636,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "([BII)V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "update",
-            "owner": "java/util/zip/CRC32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "([BII)[B",
             "missing_class": "javax/crypto/Cipher",
             "name": "update",
@@ -39603,27 +39095,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/util/jar/JarInputStream",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CRC32",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CheckedOutputStream",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/Checksum",
             "type": "UnresolvedClass"
           }
         },
@@ -42377,17 +41848,6 @@
           "kind": {
             "call_kind": "special",
             "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "<init>",
-            "owner": "java/util/zip/CRC32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "()V",
             "missing_class": "java/util/zip/Deflater",
             "name": "<init>",
             "owner": "java/util/zip/Deflater",
@@ -42457,17 +41917,6 @@
             "missing_class": "java/util/zip/DeflaterOutputStream",
             "name": "<init>",
             "owner": "java/util/zip/DeflaterOutputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/io/OutputStream;Ljava/util/zip/Checksum;)V",
-            "missing_class": "java/util/zip/CheckedOutputStream",
-            "name": "<init>",
-            "owner": "java/util/zip/CheckedOutputStream",
             "type": "UnresolvedMethod"
           }
         },
@@ -42963,17 +42412,6 @@
             "missing_class": "java/util/concurrent/locks/StampedLock",
             "name": "writeLock",
             "owner": "java/util/concurrent/locks/StampedLock",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()J",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "getValue",
-            "owner": "java/util/zip/CRC32",
             "type": "UnresolvedMethod"
           }
         },
@@ -43700,17 +43138,6 @@
             "missing_class": "java/nio/channels/SocketChannel",
             "name": "close",
             "owner": "java/nio/channels/SocketChannel",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "reset",
-            "owner": "java/util/zip/CRC32",
             "type": "UnresolvedMethod"
           }
         },
@@ -44753,17 +44180,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "([BII)V",
-            "missing_class": "java/util/zip/CRC32",
-            "name": "update",
-            "owner": "java/util/zip/CRC32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "([BII)V",
             "missing_class": "java/util/zip/DeflaterOutputStream",
             "name": "write",
             "owner": "java/util/zip/DeflaterOutputStream",
@@ -45013,20 +44429,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/util/concurrent/locks/StampedLock",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CRC32",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/CheckedOutputStream",
             "type": "UnresolvedClass"
           }
         },
@@ -55483,17 +54885,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()J",
-            "missing_class": "java/util/concurrent/atomic/LongAccumulator",
-            "name": "longValue",
-            "owner": "java/util/concurrent/atomic/LongAccumulator",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/io/InputStream;",
             "missing_class": "java/net/Socket",
             "name": "getInputStream",
@@ -57507,13 +56898,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "java/util/concurrent/atomic/LongAccumulator",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "java/util/zip/GZIPInputStream",
             "type": "UnresolvedClass"
           }
@@ -58685,17 +58069,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/Adler32",
-            "name": "<init>",
-            "owner": "java/util/zip/Adler32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(ILjava/util/concurrent/ThreadFactory;)V",
             "missing_class": "java/util/concurrent/ScheduledThreadPoolExecutor",
             "name": "<init>",
@@ -59283,17 +58656,6 @@
             "missing_class": "java/sql/Date",
             "name": "getTime",
             "owner": "java/sql/Date",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()J",
-            "missing_class": "java/util/zip/Adler32",
-            "name": "getValue",
-            "owner": "java/util/zip/Adler32",
             "type": "UnresolvedMethod"
           }
         },
@@ -60104,17 +59466,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/util/zip/Adler32",
-            "name": "update",
-            "owner": "java/util/zip/Adler32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/io/File;)Ljava/lang/ProcessBuilder;",
             "missing_class": "java/lang/ProcessBuilder",
             "name": "directory",
@@ -60467,17 +59818,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "([B)V",
-            "missing_class": "java/util/zip/Adler32",
-            "name": "update",
-            "owner": "java/util/zip/Adler32",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "([BI)I",
             "missing_class": "java/lang/invoke/VarHandle",
             "name": "get",
@@ -60810,13 +60150,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/util/concurrent/ScheduledThreadPoolExecutor",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/Adler32",
             "type": "UnresolvedClass"
           }
         },
