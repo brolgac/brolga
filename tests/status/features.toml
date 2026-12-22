@@ -489,14 +489,20 @@ note = "There is no `--module-path`. A modular jar builds from `-cp`, where `mod
 probes = [{ file = "ModuleQueries", finding = { type = "UnresolvedMethod", owner = "java/lang/Class", name = "getModule" } }]
 
 [[runtime]]
+name = "`java.util.zip` checksums"
+status = "supported"
+note = "`Checksum`, `CRC32`, `CRC32C`, `Adler32`, `CheckedInputStream` and `CheckedOutputStream`, over arrays and heap buffers, with the JVM's values, exceptions and calls into a program's own `Checksum` or subclass."
+fixtures = ["ChecksumValues", "ChecksumBuffers", "CheckedStreams"]
+
+[[runtime]]
 covers = { packages = ["java/util/zip"] }
 explain_name = "Zip"
-name = "`java.util.zip`"
+name = "`java.util.zip` compression and archives"
 status = "missing"
-size = "M"
+size = "L"
 library_issues = [398]
 decision = "0153"
-note = "`java.util.zip` does not exist (deferred past 0.1 by decision 0153)."
+note = "No gzip, zlib or zip file can be read or written. `Deflater`, `Inflater`, `DeflaterInputStream`, `DeflaterOutputStream`, `InflaterInputStream`, `InflaterOutputStream`, `GZIPInputStream`, `GZIPOutputStream`, `ZipEntry`, `ZipFile`, `ZipInputStream`, `ZipOutputStream`, `DataFormatException`, `ZipException` and `ZipError` do not exist (deferred past 0.1 by decision 0153)."
 probes = [{ file = "ZipFiles", finding = { type = "UnresolvedClass", class = "java/util/zip/ZipFile" } }]
 
 [[runtime]]

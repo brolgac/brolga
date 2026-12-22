@@ -59,6 +59,23 @@ fn rewritten_library_callbacks_match_openjdk() {
 }
 
 #[test]
+fn checksum_values_match_openjdk() {
+    assert_fixture_parity_all_modes("ChecksumValues", &[]);
+}
+
+/// Heap buffers of each kind, the calls that reach a program's `Checksum` or subclass, and what
+/// wrong arguments throw.
+#[test]
+fn checksums_over_buffers_match_openjdk() {
+    assert_fixture_parity_all_modes("ChecksumBuffers", &[]);
+}
+
+#[test]
+fn checked_streams_match_openjdk() {
+    assert_fixture_parity_all_modes("CheckedStreams", &[]);
+}
+
+#[test]
 fn stream_tokenizer_matches_openjdk() {
     assert_fixture_parity_all_modes("StreamTokenizerCases", &[]);
 }
