@@ -1209,7 +1209,6 @@ mod tests {
     #[test]
     fn page_selectors_cover_missing_overloads_and_assign_their_own_issues() {
         for (owner, member, cause, issue) in [
-            ("java/lang/ScopedValue", "where", "ScopedValues", "#473"),
             (
                 "java/time/chrono/HijrahDate",
                 "now",

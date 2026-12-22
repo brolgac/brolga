@@ -399,14 +399,11 @@ run_probes = ["ThreadOtherStack"]
 code = [{ file = "docs/decisions/0014-jtreg-unread-tests.md", contains = "Fifth run" }]
 
 [[runtime]]
-covers = { members = [], classes = ["java/lang/ScopedValue"] }
-explain_name = "ScopedValues"
 name = "Scoped values"
-status = "missing"
-size = "S"
-library_issues = [473]
-note = "`java.lang.ScopedValue` does not exist."
-probes = [{ file = "ScopedValues", finding = { type = "UnresolvedMethod", owner = "java/lang/ScopedValue", name = "newInstance" } }]
+status = "supported"
+note = "`ScopedValue` with `newInstance`, `where`, `get`, `isBound`, `orElse` and `orElseThrow`, its `Carrier` with `where`, `get`, `run` and `call`, and `CallableOp` behave as on the JVM, with its exceptions: a `null` key, operation, supplier or `orElse` argument is refused with `NullPointerException` and a bound value may be `null` (fixture `ScopedValueBindings`). A binding ends with its `run` or `call`, also when the operation throws an exception or an error or overflows the stack. A thread sees its own bindings only: a platform or virtual thread, an executor's thread, a common pool thread and a shutdown hook start with none, whatever the thread that made them has bound (fixtures `ScopedValueThreads`, `ScopedValueSignal`). The JDK hands bindings to other threads only through `StructuredTaskScope`, a preview API that this library does not have. A parallel stream runs on the calling thread here (row \"Streams\"), so every element sees the caller's bindings, where on the JVM the elements that other threads take see none. A read looks through the `run` and `call` scopes around it, innermost first, so reading a key costs more the more of them are nested between its binding and the read. A program that never names `ScopedValue` links none of it."
+fixtures = ["ScopedValueBindings", "ScopedValueThreads", "ScopedValueSignal"]
+tests = ["crates/brolgac/tests/differential/runtime.rs::scoped_value_bindings_match_openjdk", "crates/brolgac/tests/differential/runtime.rs::scoped_value_bindings_stay_on_their_own_thread", "crates/brolgac/tests/differential/runtime.rs::a_hook_at_a_signal_shares_no_scoped_value_binding_with_main"]
 
 [[runtime]]
 covers = { members = ["java/util/stream/Stream.gather"], classes = ["java/util/stream/Gatherer", "java/util/stream/Gatherers", "java/util/stream/Gatherer$Downstream", "java/util/stream/Gatherer$Integrator", "java/util/stream/Gatherer$Integrator$Greedy"] }
