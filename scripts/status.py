@@ -1680,9 +1680,9 @@ def selftest():
         changed = {**page_text, name: page_text[name].replace(old, new)}
         found = replacement_example_problems(replacement_rows, changed, fixture)
         assert any(f"{name}: page code differs" in problem for problem in found), found
-    changed_fixture = fixture.replace("        exampleStreamGatherers();\n", "", 1)
+    changed_fixture = fixture.replace("        exampleFinalization();\n", "", 1)
     found = replacement_example_problems(replacement_rows, page_text, changed_fixture)
-    assert any("StreamGatherers: main does not call" in problem for problem in found), found
+    assert any("Finalization: main does not call" in problem for problem in found), found
     print("status selftest: ok")
 
 
