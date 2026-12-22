@@ -256,21 +256,53 @@ pub(crate) fn runtime_staticlib() -> &'static Path {
             );
             return lib;
         }
-        let root = workspace_root();
-        let status = Command::new("cargo")
-            .args(["build", "--profile", "test-runtime", "-p", "brolga-rt"])
-            .current_dir(&root)
-            .status()
-            .expect("failed to invoke cargo build -p brolga-rt");
-        assert!(status.success(), "building brolga-rt staticlib failed");
+        build_runtime(None)
+    })
+}
 
-        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("target"));
-        let lib = target_dir.join("test-runtime").join("libbrolga_rt.a");
-        assert!(lib.is_file(), "expected staticlib at {}", lib.display());
+/// The runtime under its `test-macos-waits` feature, which runs the waits and writes of macOS on
+/// Linux. `JRT_MACOS_WAITS_LIB` names one already built, as a sanitizer build is.
+pub(crate) fn macos_waits_staticlib() -> &'static Path {
+    static LIB_PATH: OnceLock<PathBuf> = OnceLock::new();
+    LIB_PATH.get_or_init(|| {
+        let lib = std::env::var_os("JRT_MACOS_WAITS_LIB")
+            .map_or_else(|| build_runtime(Some("test-macos-waits")), PathBuf::from);
+        let marker = b"JRT_TEST_MACOS_WAITS";
+        let bytes = fs::read(&lib).expect("failed to read the runtime with the macOS waits");
+        assert!(
+            bytes.windows(marker.len()).any(|window| window == marker),
+            "{} is not built with the macOS waits",
+            lib.display()
+        );
         lib
     })
+}
+
+/// Builds the runtime the differential tests link. A build with a feature has a target folder of
+/// its own, named for the feature, so that neither build replaces the other's library.
+fn build_runtime(feature: Option<&str>) -> PathBuf {
+    let root = workspace_root();
+    let mut target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    let mut cargo = Command::new("cargo");
+    cargo
+        .args(["build", "--profile", "test-runtime", "-p", "brolga-rt"])
+        .current_dir(&root);
+    if let Some(feature) = feature {
+        target_dir.push(feature.trim_start_matches("test-"));
+        cargo
+            .args(["--features", feature, "--target-dir"])
+            .arg(&target_dir);
+    }
+    let status = cargo
+        .status()
+        .expect("failed to invoke cargo build -p brolga-rt");
+    assert!(status.success(), "building brolga-rt staticlib failed");
+
+    let lib = target_dir.join("test-runtime").join("libbrolga_rt.a");
+    assert!(lib.is_file(), "expected staticlib at {}", lib.display());
+    lib
 }
 
 pub(crate) fn collect_files_with_ext(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {

@@ -16,6 +16,8 @@
    WAIT_WINDOW_LATE is a time in milliseconds to spend in each call that blocks the signals up
    to the first wait, to let a sleep's time run out before that wait.
 
+   WAIT_WINDOW_REFUSE=pipe or thread makes every new pipe or thread fail.
+
    WAIT_WINDOW_STOP stops a terminal's output before the first write to it of bytes that start
    with MARK, and then raises the signal, so that the write waits with nothing written. After
    10 s the output is started again, which is recorded as stalled.
@@ -380,6 +382,36 @@ static void *rescue(void *unused) {
         _exit(97);
     }
     return unused;
+}
+
+static int refused(const char *what) {
+    const char *asked = getenv("WAIT_WINDOW_REFUSE");
+    return asked && strcmp(asked, what) == 0;
+}
+
+int pipe(int ends[2]) {
+    static int (*real)(int[2]);
+    if (refused("pipe")) {
+        errno = EMFILE;
+        return -1;
+    }
+    if (!real) {
+        real = (int (*)(int[2]))dlsym(RTLD_NEXT, "pipe");
+    }
+    return real(ends);
+}
+
+int pthread_create(pthread_t *thread, const pthread_attr_t *attributes, void *(*run)(void *),
+                   void *argument) {
+    static int (*real)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+    if (refused("thread")) {
+        return EAGAIN;
+    }
+    if (!real) {
+        real = (int (*)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *))dlsym(
+            RTLD_NEXT, "pthread_create");
+    }
+    return real(thread, attributes, run, argument);
 }
 
 ssize_t write(int fd, const void *bytes, size_t length) {

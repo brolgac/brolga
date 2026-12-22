@@ -1,4 +1,4 @@
-//! The same names on macOS. What Linux does through a call macOS lacks panics by name.
+//! `pselect`, the alarm and ticked writes, under the names Linux gives its own.
 //!
 //! Its tests run it on Linux, where `pselect` and the clock go by other names.
 
@@ -9,7 +9,7 @@ use std::{
     ptr,
     sync::{
         Mutex, MutexGuard,
-        atomic::{AtomicI32, AtomicUsize, Ordering::SeqCst},
+        atomic::{AtomicI32, AtomicUsize, Ordering::Relaxed, Ordering::SeqCst},
     },
 };
 
@@ -19,7 +19,11 @@ use super::{
     Source,
     alarm::{Alarm, Bell},
 };
-use crate::shutdown::{JRT_PENDING_SIGNAL, empty_set, errno};
+use crate::shutdown::{
+    FILES, Hooks, JRT_PENDING_SIGNAL, Wait, Wrote, after, begin_if_signalled, begun, empty_set,
+    errno, file_bit, ready_now, refuse_hooked_copy, returned, signals_are_deferred, wait,
+    wait_for_room_hooked,
+};
 
 /// Marks a runtime that runs this file on Linux, for the tests. `scripts/dist_check.py` refuses a
 /// release that holds it.
@@ -186,18 +190,201 @@ fn ask_again() -> c_int {
     -1
 }
 
+/// Writes `part` as `write(2)` does, since macOS cannot ask one write not to wait.
+/// [`crate::shutdown::write`] comes here only while signals are deferred, and a program that can
+/// defer them writes through [`write_hooked`], so only that write's own tests do.
+///
 /// # Safety
 /// `part` must describe readable bytes.
-pub(crate) unsafe fn write_nowait(_fd: i32, _part: &libc::iovec) -> isize {
-    panic!("macOS non-blocking write is not implemented")
+pub(crate) unsafe fn write_nowait(fd: i32, part: &libc::iovec) -> isize {
+    // SAFETY: The caller's range.
+    unsafe { libc::write(fd, part.iov_base, part.iov_len) }
 }
 
-/// The writes of a program with a shutdown runner, of which macOS runs none.
+/// [`crate::shutdown::write`] for a program with a shutdown runner, whose two write entries
+/// ([`crate::hook_entries`]) call this in its place.
+///
+/// With no signal pending and no shutdown under way it is one `write`, which a signal ends. After
+/// that, and when such a write moved nothing before its signal, [`write_in_rounds`] takes over.
+///
+/// `OutOfMemoryError` can be pending, as for that write.
 ///
 /// # Safety
 /// As for [`crate::shutdown::write`].
-pub(crate) unsafe fn write_hooked(_fd: i32, _data: *const u8, _len: usize) -> isize {
-    panic!("macOS non-blocking write is not implemented")
+pub(crate) unsafe fn write_hooked(fd: i32, data: *const u8, len: usize) -> isize {
+    if !signals_are_deferred() || FILES.load(Relaxed) & file_bit(fd) != 0 {
+        // SAFETY: The caller's range.
+        return unsafe { libc::write(fd, data.cast(), len) };
+    }
+    // SAFETY: The caller's range, which no one changes before the copy is made.
+    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+    if !begun() && enter() {
+        let wrote = write_once(fd, bytes);
+        leave();
+        if wrote != Err(libc::EINTR) {
+            return returned(wrote);
+        }
+    }
+    write_in_rounds(fd, bytes)
+}
+
+/// The most that one round asks of a descriptor that takes bytes in pieces. It is `PIPE_BUF` on
+/// macOS, and `pselect` calls a pipe writable when that much fits.
+const ROOM: usize = 512;
+
+/// What a descriptor is, as far as a write that has to end needs to know.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// A regular file or a block device, which never waits for a reader.
+    File,
+    /// A pipe, FIFO, stream socket or terminal, which takes the bytes in pieces.
+    Stream,
+    /// The same, opened not to block.
+    Nonblocking,
+    /// A message socket or anything else, or a descriptor that cannot be asked. Its write is never
+    /// cut into pieces.
+    Message,
+}
+
+fn kind_of(fd: i32) -> Kind {
+    // SAFETY: A zeroed `stat` is valid, and `fstat` writes only into it.
+    let mut stat: libc::stat = unsafe { mem::zeroed() };
+    // SAFETY: As above.
+    if unsafe { libc::fstat(fd, &mut stat) } != 0 {
+        return Kind::Message;
+    }
+    let in_pieces = match stat.st_mode & libc::S_IFMT {
+        libc::S_IFREG | libc::S_IFBLK => return Kind::File,
+        libc::S_IFIFO => true,
+        libc::S_IFSOCK => socket_type(fd) == Some(libc::SOCK_STREAM),
+        // SAFETY: `isatty` only asks about the descriptor.
+        libc::S_IFCHR => unsafe { libc::isatty(fd) == 1 },
+        _ => false,
+    };
+    if !in_pieces {
+        return Kind::Message;
+    }
+    // SAFETY: `F_GETFL` only reads.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags >= 0 && flags & libc::O_NONBLOCK != 0 {
+        Kind::Nonblocking
+    } else {
+        Kind::Stream
+    }
+}
+
+fn socket_type(fd: i32) -> Option<c_int> {
+    let mut kind: c_int = 0;
+    let mut length = size_of::<c_int>() as libc::socklen_t;
+    // SAFETY: The call writes at most `length` bytes into `kind`.
+    let asked = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_TYPE,
+            (&raw mut kind).cast(),
+            &mut length,
+        )
+    };
+    (asked == 0).then_some(kind)
+}
+
+fn write_once(fd: i32, bytes: &[u8]) -> Wrote {
+    // SAFETY: The call reads only `bytes`.
+    let n = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+    usize::try_from(n).map_err(|_| errno())
+}
+
+/// [`write_once`] that a tick ends if it waits.
+fn write_ticked(fd: i32, bytes: &[u8]) -> Wrote {
+    enter_ticked();
+    let wrote = write_once(fd, bytes);
+    leave();
+    wrote
+}
+
+/// Writes all of `bytes` while a signal is pending or a shutdown is under way, so that no write
+/// keeps the hooks from running.
+///
+/// A descriptor that takes bytes in pieces and can block is first waited for, which lets the other
+/// tasks run, and then gets at most [`ROOM`]. Any other gets the whole rest at once. Each write
+/// that waits is ticked. A round that a tick or anything else cuts short begins the shutdown of a
+/// pending signal and then gives the ready tasks a turn. A pending signal alone cuts nothing while
+/// there is room.
+fn write_in_rounds(fd: i32, bytes: &[u8]) -> isize {
+    let kind = kind_of(fd);
+    if let Kind::File = kind {
+        FILES.fetch_or(file_bit(fd), Relaxed);
+        return returned(write_once(fd, bytes));
+    }
+    // Empty until another task may run, which can change the caller's array. The JVM sends what
+    // the array held when the call began.
+    let mut copy = Vec::new();
+    let mut done = 0;
+    loop {
+        let stream = matches!(kind, Kind::Stream);
+        if stream && !has_room(fd) {
+            if !keep(&mut copy, bytes) {
+                return without_a_copy(done);
+            }
+            wait_for_room_hooked(fd, false);
+            continue;
+        }
+        let rest = after(if copy.is_empty() { bytes } else { &copy }, done);
+        let offered = if stream {
+            &rest[..rest.len().min(ROOM)]
+        } else {
+            rest
+        };
+        let wrote = write_ticked(fd, offered);
+        let cut = wrote != Ok(offered.len());
+        match wrote {
+            Ok(n) => done += n,
+            Err(libc::EINTR) => {}
+            Err(error) => return returned(Err(error)),
+        }
+        if cut {
+            begin_if_signalled();
+        }
+        if done == bytes.len() {
+            return returned(Ok(done));
+        }
+        if cut && begun() {
+            if !keep(&mut copy, bytes) {
+                return without_a_copy(done);
+            }
+            wait(Wait::Hooks(Hooks::Turn));
+        }
+    }
+}
+
+fn has_room(fd: i32) -> bool {
+    ready_now(&mut Source {
+        fd,
+        events: libc::POLLOUT,
+        revents: 0,
+    })
+}
+
+/// Fills an empty `copy` with `bytes`, and returns false if there is no memory for it.
+fn keep(copy: &mut Vec<u8>, bytes: &[u8]) -> bool {
+    if copy.is_empty() {
+        if copy.try_reserve_exact(bytes.len()).is_err() {
+            return false;
+        }
+        copy.extend_from_slice(bytes);
+    }
+    true
+}
+
+/// Ends a write that cannot go on without a copy: with the count already written, or with
+/// `OutOfMemoryError` if there is none.
+fn without_a_copy(done: usize) -> isize {
+    if done > 0 {
+        return returned(Ok(done));
+    }
+    refuse_hooked_copy();
+    returned(Err(libc::ENOMEM))
 }
 
 /// The one alarm. Its tick is `SIGURG`, which only its helper thread sends.
@@ -429,8 +616,7 @@ pub(crate) fn enter() -> bool {
 }
 
 /// [`enter`] for a call that has to end whatever comes, which the ticks see to.
-#[cfg_attr(not(test), expect(dead_code, reason = "for the write path"))]
-pub(crate) fn enter_ticked() {
+fn enter_ticked() {
     ALARM.enter_ticked(&Calls);
 }
 
@@ -736,6 +922,43 @@ mod tests {
             "a_signal_between_the_look_and_the_call_ends_it",
             signal_between_look_and_call,
         );
+    }
+
+    fn socket(kind: c_int) -> c_int {
+        let mut ends = [0; 2];
+        // SAFETY: `socketpair` writes two descriptors into `ends`.
+        let made = unsafe { libc::socketpair(libc::AF_UNIX, kind, 0, ends.as_mut_ptr()) };
+        assert_eq!(made, 0);
+        ends[0]
+    }
+
+    /// The descriptors are left open, so that no number names two of them.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no sockets or terminals")]
+    fn each_kind_of_descriptor_is_written_in_its_own_way() {
+        let [read, write] = pipe();
+        assert!(matches!(kind_of(read), Kind::Stream));
+        // SAFETY: `F_SETFL` changes only the flags.
+        let set = unsafe { libc::fcntl(write, libc::F_SETFL, libc::O_NONBLOCK) };
+        assert_eq!(set, 0);
+        assert!(matches!(kind_of(write), Kind::Nonblocking));
+        assert!(matches!(kind_of(socket(libc::SOCK_STREAM)), Kind::Stream));
+        for message in [libc::SOCK_DGRAM, libc::SOCK_SEQPACKET] {
+            assert!(matches!(kind_of(socket(message)), Kind::Message));
+        }
+        // SAFETY: The calls take no memory but the path.
+        let (terminal, device, file) = unsafe {
+            (
+                libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY),
+                libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY),
+                libc::open(c"/proc/self/exe".as_ptr(), libc::O_RDONLY),
+            )
+        };
+        assert!(matches!(kind_of(terminal), Kind::Stream));
+        // A character device that is no terminal, and a number that names nothing.
+        assert!(matches!(kind_of(device), Kind::Message));
+        assert!(matches!(kind_of(-1), Kind::Message));
+        assert!(matches!(kind_of(file), Kind::File));
     }
 
     /// Two runs on two threads, with a host's own action and block around each.
