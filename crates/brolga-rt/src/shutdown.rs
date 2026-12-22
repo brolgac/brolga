@@ -15,9 +15,9 @@
 //!   functions begins, and where library code calls it. Library code never polls, so a task
 //!   switches inside a library operation only where it would block, holding the locks that
 //!   guard what it has changed, and a hook sees every library object whole;
-//! - a read or write that has to wait does so in `ppoll`, which unblocks the signals only for
-//!   the wait (select(2)). During the shutdown it lets the other tasks run while it waits;
-//! - `Thread.sleep` also waits in `ppoll`;
+//! - a read or write that has to wait does so with the signals unblocked by the wait itself
+//!   (select(2)). During the shutdown it lets the other tasks run while it waits;
+//! - `Thread.sleep` waits the same way;
 //! - an `open` that a signal interrupts looks before it retries ([`call_interruptibly`]);
 //! - `main` looks once more when it returns.
 //!
@@ -44,10 +44,10 @@ use std::{
 
 use libc::c_int;
 
-use crate::{console, gc, limits, throw_guard};
+use crate::{console, gc, limits, throw_guard, waits, waits::Source};
 
 /// The signals that ask the program to stop.
-const SIGNALS: [c_int; 3] = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM];
+pub(crate) const SIGNALS: [c_int; 3] = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM];
 
 /// The signals a system call raises as it fails: a write that has no reader, and a write or an
 /// `ftruncate` past the file size limit (setrlimit(2)).
@@ -65,7 +65,7 @@ static HOOKS: AtomicUsize = AtomicUsize::new(0);
 static APP_HOOKS: AtomicUsize = AtomicUsize::new(0);
 
 /// Whether the shutdown has begun. From then on signals change nothing.
-static BEGUN: AtomicBool = AtomicBool::new(false);
+pub(crate) static BEGUN: AtomicBool = AtomicBool::new(false);
 
 /// Whether `main` returned in a program without tasks, so its `Thread` has ended.
 static MAIN_RETURNED: AtomicBool = AtomicBool::new(false);
@@ -81,7 +81,7 @@ static DELETIONS: Mutex<Vec<(libc::pid_t, Vec<u8>)>> = Mutex::new(Vec::new());
 static HAS_DELETE: AtomicBool = AtomicBool::new(false);
 
 /// The exit status of a program that `signal` stopped.
-fn status_of(signal: u8) -> i32 {
+pub(crate) fn status_of(signal: u8) -> i32 {
     128 + i32::from(signal)
 }
 // The ordinary signal handler uses only calls shared by Linux and macOS.
@@ -200,7 +200,7 @@ pub(crate) fn with_signals_held<T>(change: impl FnOnce() -> T) -> T {
     result
 }
 
-fn empty_set() -> libc::sigset_t {
+pub(crate) fn empty_set() -> libc::sigset_t {
     // SAFETY: `sigemptyset` initializes the whole set.
     unsafe {
         let mut set: libc::sigset_t = mem::zeroed();
@@ -425,9 +425,9 @@ pub(crate) fn call_runner() {
 ///
 /// A number keeps its bit until it is closed. Nothing in the runtime makes an open number name
 /// something else, which `dup2` would.
-static FILES: AtomicU64 = AtomicU64::new(0);
+pub(crate) static FILES: AtomicU64 = AtomicU64::new(0);
 
-fn file_bit(fd: i32) -> u64 {
+pub(crate) fn file_bit(fd: i32) -> u64 {
     u32::try_from(fd)
         .ok()
         .and_then(|fd| 1u64.checked_shl(fd))
@@ -437,7 +437,7 @@ fn file_bit(fd: i32) -> u64 {
 /// Whether waits go through the task paths while a hook or deletion is registered: before the
 /// shutdown a signal leaves the program running until the runtime or compiled code looks, and
 /// during it the hooks must run while a task waits.
-fn signals_are_deferred() -> bool {
+pub(crate) fn signals_are_deferred() -> bool {
     HOOKS.load(Ordering::Relaxed) != 0
 }
 
@@ -500,13 +500,13 @@ pub(crate) unsafe fn write(fd: i32, data: *const u8, len: usize) -> isize {
 
 /// Whether `poll`'s descriptor is ready for its events now, or has an error that the transfer
 /// will report.
-pub(crate) fn ready_now(poll: &mut libc::pollfd) -> bool {
+pub(crate) fn ready_now(poll: &mut Source) -> bool {
     let now = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
-    // SAFETY: One `pollfd`, a live timeout, and a null mask, which changes nothing.
-    unsafe { os::ppoll(poll, 1, &now, ptr::null()) > 0 }
+    // With no mask the wait leaves the thread's signals as they are.
+    waits::wait_masked(std::slice::from_mut(poll), Some(&now), None) > 0
 }
 
 /// Waits, with no task ready to run, until the monotonic clock passes `deadline` (nanoseconds,
@@ -520,13 +520,13 @@ pub(crate) fn idle_until(deadline: u64, now: impl Fn() -> u64) -> Option<i32> {
     .map(i32::from)
 }
 
-/// `ppoll` until a descriptor is ready or has an error, or the timeout passes. Returns the
+/// Waits until a descriptor is ready or has an error, or the timeout passes. Returns the
 /// pending signal instead, with the mask restored, if one is pending or arrives while it waits.
 pub(crate) fn wait_unless_signalled(
-    fds: &mut [libc::pollfd],
+    fds: &mut [Source],
     time_left: impl Fn() -> Option<libc::timespec>,
 ) -> Option<u8> {
-    // The signals stay blocked from the test of the flag until `ppoll` unblocks them, so one
+    // The signals stay blocked from the test of the flag until the wait unblocks them, so one
     // cannot arrive between the two and leave the wait asleep.
     let mut blocked = empty_set();
     let mut before = empty_set();
@@ -547,17 +547,17 @@ pub(crate) fn wait_unless_signalled(
             return Some(signal);
         }
         let left = time_left();
-        let left = left.as_ref().map_or(ptr::null(), ptr::from_ref);
-        // SAFETY: `fds.len()` entries, a timeout that is null or live, and the mask that held
-        // before the block.
-        let ready =
-            unsafe { os::ppoll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, left, &before) };
+        // The wait takes the mask that held before the block, so the signals are unblocked for
+        // exactly as long as it waits. A handler that runs then ends it with `EINTR`, and the
+        // loop looks at the flag again. A signal before the wait is pending until the mask
+        // changes, and ends it at once.
+        let ready = waits::wait_masked(fds, left.as_ref(), Some(&before));
         if ready >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
             break;
         }
     }
     restore_mask(&before);
-    // The handler can run as `ppoll` returns ready, and the wait still ends with its signal.
+    // The handler can run as the wait returns ready, and the wait still ends with its signal.
     match JRT_PENDING_SIGNAL.load(Ordering::Relaxed) {
         0 => None,
         signal => Some(signal),
@@ -571,7 +571,7 @@ fn sleep_length(seconds: i64, nanos: i32) -> Duration {
     Duration::new(seconds, nanos)
 }
 
-/// What is left of a sleep of `length` once `elapsed` has passed, as the timeout `ppoll` takes.
+/// What is left of a sleep of `length` once `elapsed` has passed, as the timeout a wait takes.
 pub(crate) fn sleep_left(length: Duration, elapsed: Duration) -> libc::timespec {
     let left = length.saturating_sub(elapsed);
     libc::timespec {
@@ -684,8 +684,7 @@ pub(crate) enum Wait<'a> {
         path: &'a CStr,
         root: *mut gc::JrtObjectHeader,
     },
-    /// Return when `fd` is ready for `events`, or has an error the transfer will report. `root`
-    /// is the array the transfer fills, or null, which stays alive while other tasks run.
+    /// Return once `fd` is ready or has failed. `root`, null or the transfer's array, stays alive.
     Ready {
         fd: i32,
         events: libc::c_short,
@@ -693,11 +692,12 @@ pub(crate) enum Wait<'a> {
     },
     /// Return at this time, or never.
     Until(Option<Instant>),
+    #[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
     Hooks(Hooks<'a>),
 }
 
 /// Waits through the task paths. A program with hooks or deletions has tasks.
-fn wait(wait: Wait) {
+pub(crate) fn wait(wait: Wait) {
     let tasks = crate::tasks::cooperative().expect("a program with hooks has tasks");
     tasks.hook_wait.expect("and waits through them")(wait);
 }
@@ -717,8 +717,8 @@ enum Attempt {
 
 /// Writes from `bytes` if that need not wait for a reader.
 ///
-/// preadv2(2) documents `RWF_NOWAIT` for reads alone. Linux 7.0 honours it for writes to pipes
-/// and sockets, and refuses it for files and terminals with `EOPNOTSUPP`.
+/// Which descriptors can be asked not to wait is for the system to say
+/// ([`waits::write_nowait`]). One that can't be asked is judged by its type.
 fn write_now(fd: i32, bytes: &[u8]) -> Attempt {
     let part = libc::iovec {
         iov_base: bytes.as_ptr().cast_mut().cast(),
@@ -726,7 +726,7 @@ fn write_now(fd: i32, bytes: &[u8]) -> Attempt {
     };
     // SAFETY: One `iovec` over `bytes`, which the call only reads. The offset -1 writes at the
     // current position.
-    let n = unsafe { os::pwritev2(fd, &part, 1, -1, os::NOWAIT) };
+    let n = unsafe { waits::write_nowait(fd, &part) };
     if n >= 0 {
         return Attempt::Over(n);
     }
@@ -744,7 +744,7 @@ fn write_now(fd: i32, bytes: &[u8]) -> Attempt {
     match file_type(fd) {
         // The plain write reports what is wrong with the descriptor.
         None => Attempt::Over(write_blocking(fd, bytes)),
-        // A file never waits for a reader, and `ppoll` always calls it ready.
+        // A file never waits for a reader, and a wait always calls it ready.
         Some(libc::S_IFREG | libc::S_IFBLK) => {
             FILES.fetch_or(file_bit(fd), Ordering::Relaxed);
             Attempt::Over(write_blocking(fd, bytes))
@@ -895,10 +895,10 @@ fn ask_polls_on_signal() {
 /// A hold and the decision to exit are one atomic step on this word, so they exclude each other.
 /// Either the hold began first and every signal waits for the release, or a handler claimed the
 /// exit first and no hold can begin.
-static HOLD: AtomicU32 = AtomicU32::new(0);
+pub(crate) static HOLD: AtomicU32 = AtomicU32::new(0);
 
 /// A hold is in progress.
-const HELD: u32 = 1 << 8;
+pub(crate) const HELD: u32 = 1 << 8;
 
 /// A handler has decided to end the process with `_exit`.
 const EXITING: u32 = 1 << 9;
@@ -1002,14 +1002,14 @@ pub extern "C" fn jrt_signals_release() {
 // adjacent entries, after all items linked into other programs, preserving their bytes.
 
 /// [`jrt_set_shutdown_runner`] for a program whose opens a timer can interrupt. It publishes the
-/// runner, and gives each signal [`on_signal_ticking`] and a [`Timer`]. A signal before the swap
-/// comes before any hook is registered, so it ends the process either way.
+/// runner, and gives each signal [`on_signal_ticking`] and what ends a call in flight for it. A
+/// signal before the swap comes before any hook is registered, so it ends the process either way.
 ///
 /// # Safety
 /// As for [`jrt_set_shutdown_runner`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_set_shutdown_runner_ticking(runner: *const ()) {
-    os::require_timer_support();
+    waits::install();
     RUNNER.store(runner.cast_mut(), Ordering::Relaxed);
     let plain = on_signal as extern "C" fn(c_int) as libc::sighandler_t;
     let ticking = handler_ticking();
@@ -1019,7 +1019,7 @@ pub unsafe extern "C" fn jrt_set_shutdown_runner_ticking(runner: *const ()) {
         let mut action: libc::sigaction = mem::zeroed();
         action.sa_sigaction = ticking;
         action.sa_flags = libc::SA_SIGINFO;
-        for (signal, timer) in SIGNALS.into_iter().zip(&TIMERS) {
+        for (signal, interrupt) in SIGNALS.into_iter().zip(waits::interrupts()) {
             let mut installed: libc::sigaction = mem::zeroed();
             assert_eq!(libc::sigaction(signal, ptr::null(), &mut installed), 0);
             if installed.sa_sigaction == plain {
@@ -1027,41 +1027,34 @@ pub unsafe extern "C" fn jrt_set_shutdown_runner_ticking(runner: *const ()) {
             } else if installed.sa_sigaction != ticking {
                 continue;
             }
-            timer.create(signal);
+            interrupt.prepare(signal);
         }
     }
 }
 
 /// The handler of a program that can register a hook: [`on_signal`], and a request that the
 /// compiled polls call the runtime. A signal that comes while an `open` or a write is in the
-/// system also arms its [`Timer`].
+/// system also asks for that call to end.
 ///
-/// A timer's tick is the same signal with `si_code` `SI_TIMER`. It only interrupts the call, and
-/// arms the next tick while the call still needs one. `info` is null when
-/// [`jrt_signals_release_hooked`] calls.
-extern "C" fn on_signal_ticking(
+/// A tick is the same signal, sent to end such a call, and changes nothing else. `info` is null
+/// when [`jrt_signals_release_hooked`] calls.
+pub(crate) extern "C" fn on_signal_ticking(
     signal: c_int,
     info: *mut libc::siginfo_t,
     _context: *mut libc::c_void,
 ) {
     // The handler can interrupt code between a system call and its look at `errno`.
     let saved = errno();
-    let timer = timer_of(signal);
-    // SAFETY: The kernel gives an `SA_SIGINFO` handler a live `siginfo_t`.
-    if !info.is_null() && os::is_timer_code(unsafe { (*info).si_code }) {
-        // This tick is spent.
-        timer.armed.store(false, Ordering::SeqCst);
-        timer.arm(signal);
-        #[cfg(test)]
-        TICKS_SEEN.fetch_add(1, Ordering::SeqCst);
-    } else {
+    let interrupt = waits::interrupt_of(signal);
+    // SAFETY: The kernel gives an `SA_SIGINFO` handler a live `siginfo_t`, or `info` is null.
+    if !unsafe { interrupt.take_tick(signal, info) } {
         on_signal(signal);
-        // Pairs with the fences in `call_interruptibly` and `attempt_write`, so that either this
-        // sees `IN_CALL` or the open or write sees the signal.
+        // Pairs with the fences in `waits::enter` and the writes that may wait, so that either
+        // the call is known here to be in flight or it sees the signal.
         std::sync::atomic::fence(Ordering::SeqCst);
         if JRT_PENDING_SIGNAL.load(Ordering::Relaxed) != 0 {
             JRT_POLL_REQUESTED.store(1, Ordering::Relaxed);
-            timer.arm(signal);
+            interrupt.ask(signal);
         }
     }
     // SAFETY: `__errno_location` points at this thread's `errno`.
@@ -1069,7 +1062,7 @@ extern "C" fn on_signal_ticking(
 }
 
 /// The address of [`on_signal_ticking`].
-fn handler_ticking() -> libc::sighandler_t {
+pub(crate) fn handler_ticking() -> libc::sighandler_t {
     on_signal_ticking as extern "C" fn(c_int, *mut libc::siginfo_t, *mut libc::c_void)
         as libc::sighandler_t
 }
@@ -1093,7 +1086,7 @@ pub extern "C" fn jrt_signals_release_hooked() {
 }
 
 /// The installer under `--run`, which can run one program after another in one process. A tick
-/// can be on its way from an earlier run, so a signal that has a timer only ever gets
+/// can be on its way from an earlier run, so a signal that may have one only ever gets
 /// [`on_signal_ticking`], whatever a host has set in between. Everything else is as in
 /// [`jrt_install_signal_handlers`].
 pub extern "C" fn reinstall_signal_handlers() {
@@ -1106,13 +1099,13 @@ pub extern "C" fn reinstall_signal_handlers() {
         ticking.sa_sigaction = handler_ticking();
         ticking.sa_flags = libc::SA_SIGINFO;
         let mut handled = empty_set();
-        for (signal, timer) in SIGNALS.into_iter().zip(&TIMERS) {
+        for (signal, interrupt) in SIGNALS.into_iter().zip(waits::interrupts()) {
             let mut old: libc::sigaction = mem::zeroed();
             assert_eq!(libc::sigaction(signal, ptr::null(), &mut old), 0);
             if old.sa_sigaction == libc::SIG_IGN {
                 continue;
             }
-            let chosen = if timer.created.load(Ordering::SeqCst) {
+            let chosen = if interrupt.may_tick() {
                 &ticking
             } else {
                 &action
@@ -1135,64 +1128,41 @@ pub extern "C" fn reinstall_signal_handlers() {
 /// Takes back what an open of an earlier run may have left: the flag, then each tick that may be
 /// on its way. `--run` calls this on both sides of a program, before the reset.
 pub fn stop_ticks() {
-    end_call();
+    waits::stop_ticks();
 }
 
 /// Leaves what an open that never returned would: the flag set, and `SIGTERM`'s timer armed an
 /// hour ahead. For the test of what `--run` takes back around a program.
 #[doc(hidden)]
 pub fn leave_an_open_armed() {
-    let timer = &TIMERS[2];
-    timer.create(libc::SIGTERM);
-    IN_CALL.store(true, Ordering::SeqCst);
-    timer.armed.store(true, Ordering::SeqCst);
-    set_after(timer, 3600, 0);
+    assert!(waits::leave_an_open_armed(), "the test's timer is set");
 }
 
 /// Sets `SIGTERM`'s timer to fire once, `millis` from now, with no record of it, as a refused
 /// stop can leave it. For the test of two runs in one process.
 #[doc(hidden)]
 pub fn leave_a_stale_tick(millis: u32) {
-    let timer = &TIMERS[2];
-    assert!(timer.created.load(Ordering::SeqCst), "a run made the timer");
-    set_after(timer, 0, libc::c_long::from(millis) * 1_000_000);
-}
-
-fn set_after(timer: &Timer, tv_sec: libc::time_t, tv_nsec: libc::c_long) {
-    let spec = os::TimerSpec {
-        it_interval: libc::timespec {
-            tv_sec: 0,
-            tv_nsec: 0,
-        },
-        it_value: libc::timespec { tv_sec, tv_nsec },
-    };
-    // SAFETY: A created timer is never deleted, and `spec` outlives the call.
-    let set =
-        unsafe { os::timer_settime(timer.id.load(Ordering::SeqCst), 0, &spec, ptr::null_mut()) };
-    assert_eq!(set, 0, "the test's timer is set");
+    assert!(
+        waits::leave_a_stale_tick(millis),
+        "a run made the timer, and it is set"
+    );
 }
 
 /// How many of the timers exist, and whether an open's flag is set or one of them is running.
 /// For the tests of `--run`.
 #[doc(hidden)]
 pub fn open_tick_state() -> (usize, bool) {
-    let mut created = 0;
-    let mut outstanding = IN_CALL.load(Ordering::SeqCst);
-    for timer in TIMERS.iter().filter(|t| t.created.load(Ordering::SeqCst)) {
-        created += 1;
-        // SAFETY: A zeroed `itimerspec` is valid, the timer exists, and `timer_gettime` writes
-        // only into `left`.
-        let left = unsafe {
-            let mut left: os::TimerSpec = mem::zeroed();
-            assert_eq!(
-                os::timer_gettime(timer.id.load(Ordering::SeqCst), &mut left),
-                0
-            );
-            left
-        };
-        outstanding |= left.it_value.tv_sec != 0 || left.it_value.tv_nsec != 0;
-    }
-    (created, outstanding)
+    waits::open_tick_state().expect("a timer that exists can be read")
+}
+
+/// The entry of `each` that is `signal`'s, where `each` has one for each of the [`SIGNALS`], in
+/// their order.
+#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for the timers"))]
+pub(crate) fn for_signal<T>(each: &'static [T; 3], signal: c_int) -> &'static T {
+    &each[SIGNALS
+        .iter()
+        .position(|&handled| handled == signal)
+        .expect("the handler is installed for these signals only")]
 }
 
 /// `stat` of `path`, made again while a signal interrupts it. It asks here, where the call's own
@@ -1207,134 +1177,7 @@ fn stat_uninterrupted(path: &CStr, stat: &mut libc::stat) -> c_int {
     }
 }
 
-/// How long after a timer is armed, and after each tick, the next tick comes.
-const TICK_NANOS: libc::c_long = 20_000_000;
-
-/// Set while the system call of [`call_interruptibly`] or [`attempt_write`] is under way, in a
-/// program that can register a hook.
-static IN_CALL: AtomicBool = AtomicBool::new(false);
-
-/// How many ticks the handler has taken, which shows a test that one was delivered.
-#[cfg(test)]
-static TICKS_SEEN: AtomicUsize = AtomicUsize::new(0);
-
-/// The timer of one of the [`SIGNALS`], which sends that signal once each time it is armed. A
-/// signal ignored at startup gets no handler, and an ignored signal interrupts nothing, so each
-/// signal has its own. Once created a timer is never deleted.
-///
-/// A tick arms the next one, so a timer that the system will not let the program set or stop
-/// sends at most the tick already on its way. A resource limit or a sandbox can refuse the
-/// timer or a setting of it, and then an open that misses the signal waits until another one
-/// arrives.
-struct Timer {
-    /// Whether `id` names a timer. 0 is a valid id.
-    created: AtomicBool,
-    id: AtomicPtr<libc::c_void>,
-    /// Whether one stop is still to be tried for a setting. A tick may be on its way either
-    /// way.
-    armed: AtomicBool,
-}
-
-static TIMERS: [Timer; 3] = [const {
-    Timer {
-        created: AtomicBool::new(false),
-        id: AtomicPtr::new(ptr::null_mut()),
-        armed: AtomicBool::new(false),
-    }
-}; 3];
-
-/// Nonzero while an [`attempt_write`] that a ready hook waits for is under way: the signal
-/// whose timer interrupts it.
-static WANT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
-
-/// Whether a tick of `signal` still has a call to interrupt: one that a signal came before, or a
-/// write that keeps a hook waiting.
-fn ticks_wanted(signal: c_int) -> bool {
-    IN_CALL.load(Ordering::SeqCst)
-        && (WANT.load(Ordering::SeqCst) == signal
-            || !BEGUN.load(Ordering::SeqCst) && JRT_PENDING_SIGNAL.load(Ordering::SeqCst) != 0)
-}
-
-/// The timer of `signal`, which is one of the [`SIGNALS`].
-fn timer_of(signal: c_int) -> &'static Timer {
-    &TIMERS[SIGNALS
-        .iter()
-        .position(|&handled| handled == signal)
-        .expect("the handler is installed for these signals only")]
-}
-
-impl Timer {
-    /// Creates the timer of `signal`, once per process.
-    fn create(&self, signal: c_int) {
-        if self.created.load(Ordering::SeqCst) {
-            return;
-        }
-        // SAFETY: A zeroed `sigevent` is valid, and `timer_create` writes only `id`.
-        unsafe {
-            let mut event: libc::sigevent = mem::zeroed();
-            event.sigev_notify = libc::SIGEV_SIGNAL;
-            event.sigev_signo = signal;
-            let mut id: os::TimerId = ptr::null_mut();
-            if os::timer_create(libc::CLOCK_MONOTONIC, &mut event, &mut id) == 0 {
-                self.id.store(id, Ordering::SeqCst);
-                self.created.store(true, Ordering::SeqCst);
-            }
-        }
-    }
-
-    /// Asks for one tick `nanos` from now, or for none when `nanos` is 0, and returns whether
-    /// the system agreed. Async-signal-safe (signal-safety(7)).
-    fn set(&self, nanos: libc::c_long) -> bool {
-        let time = |tv_nsec| libc::timespec { tv_sec: 0, tv_nsec };
-        let spec = os::TimerSpec {
-            it_interval: time(0),
-            it_value: time(nanos),
-        };
-        // SAFETY: A created timer is never deleted, and `spec` outlives the call.
-        let set =
-            unsafe { os::timer_settime(self.id.load(Ordering::SeqCst), 0, &spec, ptr::null_mut()) };
-
-        set == 0
-    }
-
-    /// Takes back the tick of a setting, once. When the system refuses, that tick still comes,
-    /// and can interrupt an unrelated call as a signal does.
-    fn stop(&self) {
-        if self.armed.load(Ordering::SeqCst) {
-            self.armed.store(false, Ordering::SeqCst);
-            self.set(0);
-        }
-    }
-
-    /// Arms the timer, which is `signal`'s, if a call is in the system that a tick should
-    /// interrupt.
-    fn arm(&self, signal: c_int) {
-        if !self.created.load(Ordering::SeqCst) || !ticks_wanted(signal) {
-            return;
-        }
-        // Stored before the setting, so that a cleanup that runs meanwhile stops the tick.
-        let before = self.armed.swap(true, Ordering::SeqCst);
-        if !self.set(TICK_NANOS) {
-            // A refused setting can leave an earlier one scheduled.
-            self.armed.store(before, Ordering::SeqCst);
-        } else if !ticks_wanted(signal) {
-            // On another thread the call has returned or the shutdown begun, and its cleanup
-            // may have run before this setting, so this stops the tick whatever `armed` says.
-            self.armed.store(false, Ordering::SeqCst);
-            self.set(0);
-        }
-    }
-}
-
-/// Ends the span in which a handler arms a timer. A call that armed none makes no system call
-/// here.
-fn end_call() {
-    IN_CALL.store(false, Ordering::SeqCst);
-    WANT.store(0, Ordering::SeqCst);
-    TIMERS.iter().for_each(Timer::stop);
-}
-
-fn errno() -> c_int {
+pub(crate) fn errno() -> c_int {
     // SAFETY: `__errno_location` points at this thread's `errno`.
     unsafe { *crate::platform::errno_location() }
 }
@@ -1344,11 +1187,10 @@ fn errno() -> c_int {
 /// each attempt and acts on a pending signal.
 ///
 /// A signal that lands at any instruction after the look ends the wait, unless the system
-/// refuses its timer or shutdown has begun. One that comes before `IN_CALL` is set is found by
-/// the second look. A later one arms a timer that ticks until the call ends. The handler stores
-/// the signal and then reads `IN_CALL`, while this stores `IN_CALL` and then reads the signal.
-/// A `SeqCst` fence on each side orders the two. With no hook registered a signal ends the
-/// process in the handler, and there is nothing to do.
+/// refuses what would end it or shutdown has begun. One that comes before the call is entered
+/// ([`waits::enter`]) is found by the second look there. A later one has the handler end the
+/// call. With no hook registered a signal ends the process in the handler, and there is nothing
+/// to do.
 ///
 /// A signal goes to the main thread when it can, so an open on another thread of a host process
 /// is not sure to be interrupted.
@@ -1359,19 +1201,13 @@ pub(crate) fn call_interruptibly(
     loop {
         look();
         let deferred = signals_are_deferred();
-        if deferred {
-            IN_CALL.store(true, Ordering::SeqCst);
-            // Pairs with the fence in `on_signal_ticking`, whose signal is stored with `Relaxed`.
-            std::sync::atomic::fence(Ordering::SeqCst);
-            if JRT_PENDING_SIGNAL.load(Ordering::SeqCst) != 0 {
-                end_call();
-                continue;
-            }
+        if deferred && !waits::enter() {
+            continue;
         }
         let result = call();
         let error = if result < 0 { errno() } else { 0 };
         if deferred {
-            end_call();
+            waits::leave();
         }
         if result >= 0 {
             return Ok(result);
@@ -1382,26 +1218,15 @@ pub(crate) fn call_interruptibly(
     }
 }
 
-// The items below are the writes of a program with a shutdown runner, whose two write entries
-// ([`crate::hook_entries`]) call [`write_hooked`] in place of [`write`]. They copy what they
-// share with it, because a second caller changes the bytes of programs that have no hook.
+// The items below are what the writes of a program with a shutdown runner
+// ([`waits::write_hooked`]) need on every system.
 
 /// What a write returned: the count, or `errno` as the call left it.
-type Wrote = Result<usize, c_int>;
-
-/// [`Attempt`], keeping apart the one write of an [`Offer`] that was made to wait.
-enum Offer {
-    /// A call that did not wait, or one on a file, which never waits for a reader.
-    Done(Wrote),
-    /// The descriptor's type is unknown, so the whole range is written at once, however long
-    /// that takes. It stays one offer until a call moves a byte or fails with something other
-    /// than `EINTR`. `None` means a pending signal kept the call from being made.
-    Waited(Option<Wrote>),
-    Full,
-    Refused,
-}
+#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+pub(crate) type Wrote = Result<usize, c_int>;
 
 /// What a write asks of the task paths about the hooks ([`Wait::Hooks`]).
+#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
 pub(crate) enum Hooks<'a> {
     /// Set to the signal of a signal shutdown under way while a ready hook waits for the running
     /// task.
@@ -1412,7 +1237,8 @@ pub(crate) enum Hooks<'a> {
 
 /// The signal of a signal shutdown under way while a ready hook waits for the running task, or
 /// 0. It fires the scheduler's expired timers first.
-fn hook_awaits_turn() -> c_int {
+#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+pub(crate) fn hook_awaits_turn() -> c_int {
     if !begun() {
         return 0;
     }
@@ -1421,33 +1247,9 @@ fn hook_awaits_turn() -> c_int {
     signal.unwrap_or(0)
 }
 
-/// One `write(2)` that may wait, which a signal cannot slip past. A pending signal keeps it from
-/// being made, which gives `None`. A signal that arrives later arms a [`Timer`], and so does a
-/// hook that waits for this task during a signal shutdown. The timer ticks until the call ends.
-///
-/// Nothing here switches tasks or calls Java. As in [`call_interruptibly`], a fence orders the
-/// flag's store and the signal's load against the handler's.
-fn attempt_write(fd: i32, bytes: &[u8]) -> Option<Wrote> {
-    let want = hook_awaits_turn();
-    WANT.store(want, Ordering::SeqCst);
-    IN_CALL.store(true, Ordering::SeqCst);
-    std::sync::atomic::fence(Ordering::SeqCst);
-    if JRT_PENDING_SIGNAL.load(Ordering::SeqCst) != 0 {
-        end_call();
-        return None;
-    }
-    if want != 0 {
-        timer_of(want).arm(want);
-    }
-    // SAFETY: The call reads only `bytes`.
-    let n = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
-    let wrote = usize::try_from(n).map_err(|_| errno());
-    end_call();
-    Some(wrote)
-}
-
 /// `wrote` as `write(2)` returns it, with `errno` set for a failure.
-fn returned(wrote: Wrote) -> isize {
+#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+pub(crate) fn returned(wrote: Wrote) -> isize {
     match wrote {
         Ok(n) => isize::try_from(n).expect("a write's count fits"),
         Err(error) => {
@@ -1458,93 +1260,9 @@ fn returned(wrote: Wrote) -> isize {
     }
 }
 
-/// [`write_now`], whose write of a descriptor of unknown type is an [`attempt_write`].
-fn write_now_hooked(fd: i32, bytes: &[u8]) -> Offer {
-    let part = libc::iovec {
-        iov_base: bytes.as_ptr().cast_mut().cast(),
-        iov_len: bytes.len(),
-    };
-    // SAFETY: As in `write_now`.
-    let n = unsafe { os::pwritev2(fd, &part, 1, -1, os::NOWAIT) };
-    if let Ok(n) = usize::try_from(n) {
-        return Offer::Done(Ok(n));
-    }
-    let error = errno();
-    let full = error == libc::EAGAIN;
-    let refused = matches!(
-        error,
-        libc::EOPNOTSUPP | libc::EINVAL | libc::ENOSYS | libc::EPERM
-    );
-    if !full && !refused {
-        return Offer::Done(Err(error));
-    }
-    // SAFETY: A zeroed `stat` is valid, and `fstat` writes only into it.
-    let kind = unsafe {
-        let mut stat: libc::stat = mem::zeroed();
-        (libc::fstat(fd, &mut stat) == 0).then_some(stat.st_mode & libc::S_IFMT)
-    };
-    match kind {
-        None => Offer::Waited(attempt_write(fd, bytes)),
-        Some(libc::S_IFREG | libc::S_IFBLK) => {
-            FILES.fetch_or(file_bit(fd), Ordering::Relaxed);
-            // SAFETY: The call reads only `bytes`.
-            let n = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
-            Offer::Done(usize::try_from(n).map_err(|_| errno()))
-        }
-        Some(libc::S_IFIFO | libc::S_IFSOCK) if full => Offer::Full,
-        Some(_) => Offer::Refused,
-    }
-}
-
-/// [`write`] for a program with a shutdown runner. A write that may wait is an [`attempt_write`],
-/// and when one is cut short while a hook waits, the hook gets a turn before the rest is
-/// written. `OutOfMemoryError` can be pending, as for [`write`].
-///
-/// # Safety
-/// As for [`write`].
-pub(crate) unsafe fn write_hooked(fd: i32, data: *const u8, len: usize) -> isize {
-    if !signals_are_deferred() || FILES.load(Ordering::Relaxed) & file_bit(fd) != 0 {
-        // SAFETY: The caller's range.
-        return unsafe { libc::write(fd, data.cast(), len) };
-    }
-    // SAFETY: The caller's range, which no one changes before the copy is made.
-    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
-    let mut offer = write_now_hooked(fd, bytes);
-    loop {
-        match offer {
-            Offer::Done(wrote) => return returned(wrote),
-            // Only a call that was cut short, with a shutdown to begin or a hook to run, leaves
-            // this loop.
-            Offer::Waited(Some(wrote)) => {
-                let unmoved = wrote == Err(libc::EINTR);
-                let cut = unmoved || matches!(wrote, Ok(n) if n < len);
-                if cut && (pending_signal().is_some() || hook_awaits_turn() != 0) {
-                    break;
-                }
-                if !unmoved {
-                    return returned(wrote);
-                }
-                // The caller would ask for the descriptor's type again, so the retry is here.
-                offer = Offer::Waited(attempt_write(fd, bytes));
-            }
-            Offer::Waited(None) | Offer::Full | Offer::Refused => break,
-        }
-    }
-    // Made before the first switch, so it holds what the array held when the call began.
-    let mut copy = Vec::new();
-    if copy.try_reserve_exact(len).is_err() {
-        if let Offer::Waited(Some(Ok(n))) = offer {
-            return returned(Ok(n));
-        }
-        refuse_hooked_copy();
-        return returned(Err(libc::ENOMEM));
-    }
-    copy.extend_from_slice(bytes);
-    write_copy_hooked(fd, copy, offer)
-}
-
-/// [`gc::throw_out_of_memory`] for [`write_hooked`]. A call of that function from here changes how
-/// it is inlined into the allocation entries that every program links.
+/// [`gc::throw_out_of_memory`] for [`waits::write_hooked`]. A call of that function from there
+/// changes how it is inlined into the allocation entries that every program links.
+#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
 #[cold]
 #[inline(never)]
 pub(crate) fn refuse_hooked_copy() {
@@ -1556,63 +1274,18 @@ pub(crate) fn refuse_hooked_copy() {
     );
 }
 
-/// [`write_copy`] for [`write_hooked`].
-fn write_copy_hooked(fd: i32, copy: Vec<u8>, mut offer: Offer) -> isize {
-    let mut rest = &copy[..];
-    let mut waited = false;
-    // Set when the hooks have just had a turn, until the next wait for room.
-    let mut turned = false;
-    loop {
-        let whole = matches!(offer, Offer::Waited(None | Some(Err(libc::EINTR))));
-        // What was asked of a call, and what came of it, or `None` if none was made.
-        let (offered, wrote) = match offer {
-            Offer::Done(wrote) => (rest.len(), Some(wrote)),
-            Offer::Waited(wrote) => (rest.len(), wrote),
-            Offer::Full if waited => (rest.len(), attempt_write(fd, rest)),
-            Offer::Full => {
-                wait_for_room_hooked(fd, turned);
-                turned = false;
-                waited = true;
-                offer = write_now_hooked(fd, rest);
-                continue;
-            }
-            Offer::Refused => {
-                wait_for_room_hooked(fd, turned);
-                let part = &rest[..rest.len().min(libc::PIPE_BUF)];
-                (part.len(), attempt_write(fd, part))
-            }
-        };
-        match wrote {
-            Some(Ok(n)) => rest = &rest[n..],
-            None | Some(Err(libc::EINTR)) => {}
-            Some(Err(error)) => return returned(Err(error)),
-        }
-        let cut = !matches!(wrote, Some(Ok(n)) if n == offered);
-        if cut {
-            begin_if_signalled();
-        }
-        if rest.is_empty() {
-            return returned(Ok(copy.len()));
-        }
-        turned = cut && hook_awaits_turn() != 0;
-        if turned {
-            wait(Wait::Hooks(Hooks::Turn));
-        }
-        waited = false;
-        offer = if whole {
-            // Nothing moved, so the whole range is still the offer.
-            Offer::Waited(attempt_write(fd, rest))
-        } else {
-            write_now_hooked(fd, rest)
-        };
-    }
+/// `rest` without the `moved` bytes that a write's count says are gone.
+#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+pub(crate) fn after(rest: &[u8], moved: usize) -> &[u8] {
+    &rest[moved..]
 }
 
 /// Waits for room in `fd`. Just after the hooks' turn it looks first and goes on if there is
 /// room, so that a turn at each slice's end cannot keep the write from ever being made.
-fn wait_for_room_hooked(fd: i32, turned: bool) {
+#[cfg_attr(target_os = "macos", expect(dead_code, reason = "for hooked writes"))]
+pub(crate) fn wait_for_room_hooked(fd: i32, turned: bool) {
     if turned {
-        let mut poll = libc::pollfd {
+        let mut poll = Source {
             fd,
             events: libc::POLLOUT,
             revents: 0,
@@ -1621,8 +1294,8 @@ fn wait_for_room_hooked(fd: i32, turned: bool) {
             tv_sec: 0,
             tv_nsec: 0,
         };
-        // SAFETY: One `pollfd`, a live timeout, and a null mask, which changes nothing.
-        if unsafe { os::ppoll(&mut poll, 1, &now, ptr::null()) } > 0 {
+        // With no mask the wait leaves the thread's signals as they are.
+        if waits::wait_masked(std::slice::from_mut(&mut poll), Some(&now), None) > 0 {
             return;
         }
     }
@@ -1633,129 +1306,43 @@ fn wait_for_room_hooked(fd: i32, turned: bool) {
     });
 }
 
-mod os {
-    #[cfg(target_os = "linux")]
-    pub(super) type TimerSpec = libc::itimerspec;
-    #[cfg(target_os = "macos")]
-    #[repr(C)]
-    pub(super) struct TimerSpec {
-        pub(super) it_interval: libc::timespec,
-        pub(super) it_value: libc::timespec,
+/// Gives the test what a program that can register a hook has once it registers one: the
+/// task paths that wait for it, and a hook. Dropping it resets the runtime.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn hook_program() -> impl Drop {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            crate::reset_runtime();
+        }
     }
-    #[cfg(target_os = "linux")]
-    pub(super) type TimerId = libc::timer_t;
-    #[cfg(target_os = "macos")]
-    pub(super) type TimerId = *mut libc::c_void;
+    extern "C" fn no_runner(_: *mut gc::JrtObjectHeader) {
+        panic!("the test starts no task");
+    }
+    crate::reset_runtime();
+    // SAFETY: No tables: both lengths are 0.
+    unsafe { gc::jrt_gc_init_stack_maps(ptr::null(), 0, ptr::null(), 0) };
+    // SAFETY: The test starts no task, so the runner is never called.
+    unsafe {
+        crate::tasks::jrt_set_task_runner(
+            no_runner as *const (),
+            0,
+            &crate::tasks::JRT_HOOK_TASK_PATHS,
+            0,
+            0,
+        );
+    }
+    jrt_set_shutdown_hook_count(1);
+    Reset
+}
 
-    #[cfg(target_os = "linux")]
-    pub(super) fn is_timer_code(code: libc::c_int) -> bool {
-        code == libc::SI_TIMER
-    }
-    #[cfg(target_os = "macos")]
-    pub(super) fn is_timer_code(_code: libc::c_int) -> bool {
-        // The ticking handler is not installed on macOS: require_timer_support panics first.
-        panic!("macOS signal timer handling is not implemented")
-    }
-
-    #[cfg(target_os = "linux")]
-    #[inline(always)]
-    pub(super) fn require_timer_support() {}
-    #[cfg(target_os = "macos")]
-    pub(super) fn require_timer_support() {
-        panic!("macOS per-signal timer is not implemented")
-    }
-
-    #[cfg(target_os = "linux")]
-    pub(super) unsafe fn ppoll(
-        fds: *mut libc::pollfd,
-        count: libc::nfds_t,
-        time: *const libc::timespec,
-        mask: *const libc::sigset_t,
-    ) -> libc::c_int {
-        // SAFETY: The caller supplies valid buffers and pointers.
-        unsafe { libc::ppoll(fds, count, time, mask) }
-    }
-    #[cfg(target_os = "macos")]
-    pub(super) unsafe fn ppoll(
-        _fds: *mut libc::pollfd,
-        _count: libc::nfds_t,
-        _time: *const libc::timespec,
-        _mask: *const libc::sigset_t,
-    ) -> libc::c_int {
-        panic!("macOS atomic signal wait is not implemented")
-    }
-
-    #[cfg(target_os = "linux")]
-    pub(super) unsafe fn pwritev2(
-        fd: libc::c_int,
-        iov: *const libc::iovec,
-        count: libc::c_int,
-        offset: i64,
-        flags: libc::c_int,
-    ) -> isize {
-        // SAFETY: The caller supplies a readable iovec array.
-        unsafe { libc::pwritev2(fd, iov, count, offset, flags) }
-    }
-    #[cfg(target_os = "macos")]
-    pub(super) unsafe fn pwritev2(
-        _fd: libc::c_int,
-        _iov: *const libc::iovec,
-        _count: libc::c_int,
-        _offset: i64,
-        _flags: libc::c_int,
-    ) -> isize {
-        panic!("macOS non-blocking write is not implemented")
-    }
-    #[cfg(target_os = "linux")]
-    pub(super) const NOWAIT: libc::c_int = libc::RWF_NOWAIT;
-    #[cfg(target_os = "macos")]
-    pub(super) const NOWAIT: libc::c_int = 0;
-
-    #[cfg(target_os = "linux")]
-    pub(super) unsafe fn timer_settime(
-        id: TimerId,
-        flags: libc::c_int,
-        spec: *const TimerSpec,
-        old: *mut TimerSpec,
-    ) -> libc::c_int {
-        // SAFETY: The caller supplies valid timer state and pointers.
-        unsafe { libc::timer_settime(id, flags, spec, old) }
-    }
-    #[cfg(target_os = "macos")]
-    pub(super) unsafe fn timer_settime(
-        _id: TimerId,
-        _flags: libc::c_int,
-        _spec: *const TimerSpec,
-        _old: *mut TimerSpec,
-    ) -> libc::c_int {
-        panic!("macOS per-signal timer is not implemented")
-    }
-    #[cfg(target_os = "linux")]
-    pub(super) unsafe fn timer_gettime(id: TimerId, left: *mut TimerSpec) -> libc::c_int {
-        // SAFETY: The caller supplies a valid timer and output pointer.
-        unsafe { libc::timer_gettime(id, left) }
-    }
-    #[cfg(target_os = "macos")]
-    pub(super) unsafe fn timer_gettime(_id: TimerId, _left: *mut TimerSpec) -> libc::c_int {
-        panic!("macOS per-signal timer is not implemented")
-    }
-    #[cfg(target_os = "linux")]
-    pub(super) unsafe fn timer_create(
-        clock: libc::clockid_t,
-        event: *mut libc::sigevent,
-        id: *mut TimerId,
-    ) -> libc::c_int {
-        // SAFETY: The caller supplies initialized event and output storage.
-        unsafe { libc::timer_create(clock, event, id) }
-    }
-    #[cfg(target_os = "macos")]
-    pub(super) unsafe fn timer_create(
-        _clock: libc::clockid_t,
-        _event: *mut libc::sigevent,
-        _id: *mut TimerId,
-    ) -> libc::c_int {
-        panic!("macOS per-signal timer is not implemented")
-    }
+/// A new file in memory, under a descriptor this process has not written to.
+#[cfg(test)]
+pub(crate) fn memory_file() -> std::os::fd::OwnedFd {
+    use std::os::fd::FromRawFd;
+    // SAFETY: The name is NUL-terminated, and the new descriptor has no other owner.
+    unsafe { std::os::fd::OwnedFd::from_raw_fd(libc::memfd_create(c"written".as_ptr(), 0)) }
 }
 
 #[cfg(test)]
@@ -1820,36 +1407,6 @@ mod tests {
         crate::reset_runtime();
         std::fs::remove_file(&file).expect("remove the test file");
         std::fs::remove_dir(&dir).expect("remove the test directory");
-    }
-
-    /// Gives the test what a program that can register a hook has once it registers one: the
-    /// task paths that wait for it, and a hook. Dropping it resets the runtime.
-    #[must_use]
-    fn hook_program() -> impl Drop {
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                crate::reset_runtime();
-            }
-        }
-        extern "C" fn no_runner(_: *mut gc::JrtObjectHeader) {
-            panic!("the test starts no task");
-        }
-        crate::reset_runtime();
-        // SAFETY: No tables: both lengths are 0.
-        unsafe { gc::jrt_gc_init_stack_maps(ptr::null(), 0, ptr::null(), 0) };
-        // SAFETY: The test starts no task, so the runner is never called.
-        unsafe {
-            crate::tasks::jrt_set_task_runner(
-                no_runner as *const (),
-                0,
-                &crate::tasks::JRT_HOOK_TASK_PATHS,
-                0,
-                0,
-            );
-        }
-        jrt_set_shutdown_hook_count(1);
-        Reset
     }
 
     #[test]
@@ -2015,359 +1572,6 @@ mod tests {
         reset();
     }
 
-    /// Runs `f` on a new thread whose `pwritev2` fails with `errno` without reaching the kernel's
-    /// own checks, as under a sandbox that refuses the call. A seccomp filter lasts as long as
-    /// its thread (seccomp(2)). Panics if `f` does not return.
-    fn with_pwritev2_failing<R: Send + 'static>(
-        errno: i32,
-        f: impl FnOnce() -> R + Send + 'static,
-    ) -> R {
-        with_calls_failing(&[libc::SYS_pwritev2], errno, f)
-    }
-
-    /// [`with_pwritev2_failing`] for each system call in `numbers`.
-    fn with_calls_failing<R: Send + 'static>(
-        numbers: &'static [libc::c_long],
-        errno: i32,
-        f: impl FnOnce() -> R + Send + 'static,
-    ) -> R {
-        let (done, result) = std::sync::mpsc::channel();
-        let thread = std::thread::spawn(move || {
-            let errno = u32::try_from(errno).expect("an errno");
-            let code = |parts: u32| u16::try_from(parts).expect("a BPF code");
-            // SAFETY: The helpers only fill in a struct.
-            let mut filter = unsafe {
-                // The syscall's number is the first field of `seccomp_data`.
-                let load = libc::BPF_STMT(code(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS), 0);
-                let mut filter = vec![load];
-                // Each number jumps over the ones after it to the failure.
-                for (index, &number) in numbers.iter().enumerate() {
-                    let after = u8::try_from(numbers.len() - 1 - index).expect("a short list");
-                    filter.push(libc::BPF_JUMP(
-                        code(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K),
-                        u32::try_from(number).expect("a syscall number"),
-                        after,
-                        u8::from(after == 0),
-                    ));
-                }
-                filter.push(libc::BPF_STMT(
-                    code(libc::BPF_RET | libc::BPF_K),
-                    libc::SECCOMP_RET_ERRNO | errno,
-                ));
-                filter.push(libc::BPF_STMT(
-                    code(libc::BPF_RET | libc::BPF_K),
-                    libc::SECCOMP_RET_ALLOW,
-                ));
-                filter
-            };
-            let program = libc::sock_fprog {
-                len: filter.len() as u16,
-                filter: filter.as_mut_ptr(),
-            };
-            // SAFETY: Both calls affect only this thread, and `program` outlives the second,
-            // which copies the filter.
-            unsafe {
-                // `prctl` is variadic, and the kernel reads each argument as an `unsigned long`.
-                let [on, off]: [libc::c_ulong; 2] = [1, 0];
-                let no_new = libc::prctl(libc::PR_SET_NO_NEW_PRIVS, on, off, off, off);
-                assert_eq!(no_new, 0);
-                let mode = libc::c_ulong::from(libc::SECCOMP_MODE_FILTER);
-                assert_eq!(libc::prctl(libc::PR_SET_SECCOMP, mode, &program), 0);
-            }
-            done.send(f()).expect("the test is waiting");
-        });
-        let result = result
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .expect("the write returns");
-        thread.join().expect("the filtered thread panicked");
-        result
-    }
-
-    /// Writes a byte to `fd` and returns what `write` did, with `errno` if it failed.
-    fn try_a_byte(fd: i32) -> Result<isize, i32> {
-        // SAFETY: One readable byte.
-        let n = unsafe { write(fd, b"x".as_ptr(), 1) };
-        if n < 0 {
-            Err(std::io::Error::last_os_error()
-                .raw_os_error()
-                .expect("an errno"))
-        } else {
-            Ok(n)
-        }
-    }
-
-    /// A number no descriptor has: it is above any limit on open files.
-    const CLOSED: i32 = i32::MAX;
-
-    /// An attempted write leaves neither flag behind that would let a later signal arm a tick,
-    /// whether it was made, failed or was not made for a pending signal.
-    #[test]
-    #[cfg_attr(miri, ignore = "Miri has no timers or signals")]
-    fn an_attempted_write_leaves_no_tick_wanted() {
-        use std::os::fd::AsRawFd;
-
-        let _guard = gc::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        reset();
-        let _program = hook_program();
-        let (_reader, writer) = std::io::pipe().expect("pipe");
-        let idle = || (IN_CALL.load(Ordering::SeqCst), WANT.load(Ordering::SeqCst));
-        assert_eq!(attempt_write(writer.as_raw_fd(), b"x"), Some(Ok(1)));
-        assert_eq!(idle(), (false, 0));
-        assert_eq!(attempt_write(CLOSED, b"x"), Some(Err(libc::EBADF)));
-        assert_eq!(idle(), (false, 0));
-        let term = u8::try_from(libc::SIGTERM).expect("a signal number");
-        JRT_PENDING_SIGNAL.store(term, Ordering::SeqCst);
-        assert_eq!(attempt_write(writer.as_raw_fd(), b"x"), None);
-        assert_eq!(idle(), (false, 0));
-        JRT_PENDING_SIGNAL.store(0, Ordering::SeqCst);
-    }
-
-    /// A call after one that a tick was wanted for is not ticked for it.
-    #[test]
-    #[cfg_attr(miri, ignore = "Miri has no timers or signals")]
-    fn a_call_after_a_wanted_one_is_not_ticked() {
-        let _guard = gc::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        reset();
-        IN_CALL.store(true, Ordering::SeqCst);
-        WANT.store(libc::SIGTERM, Ordering::SeqCst);
-        assert!(ticks_wanted(libc::SIGTERM));
-        end_call();
-        IN_CALL.store(true, Ordering::SeqCst);
-        assert!(!ticks_wanted(libc::SIGTERM));
-        IN_CALL.store(false, Ordering::SeqCst);
-    }
-
-    /// Goes on from a whole-range write that moved nothing, with `pwritev2` refused, so that
-    /// asking about `fd` again would cut the write to `PIPE_BUF` and wait for room. Gives the
-    /// result and `errno`.
-    fn write_on_from_nothing(fd: i32, bytes: &[u8], made: Option<Wrote>) -> (isize, c_int) {
-        let copy = bytes.to_vec();
-        with_pwritev2_failing(libc::EPERM, move || {
-            let n = write_copy_hooked(fd, copy, Offer::Waited(made));
-            (n, errno())
-        })
-    }
-
-    /// A cancelled call and an interrupted one.
-    const MOVED_NOTHING: [Option<Wrote>; 2] = [None, Some(Err(libc::EINTR))];
-
-    #[test]
-    #[cfg_attr(miri, ignore = "Miri has no pwritev2 or seccomp")]
-    fn a_datagram_whose_write_moved_nothing_stays_one_message() {
-        use std::os::{fd::AsRawFd, unix::net::UnixDatagram};
-
-        let _guard = gc::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        reset();
-        let _program = hook_program();
-        let bytes: Vec<u8> = (0..3 * libc::PIPE_BUF).map(|i| (i % 251) as u8).collect();
-        for made in MOVED_NOTHING {
-            let (reader, writer) = UnixDatagram::pair().expect("socket pair");
-            let (n, _) = write_on_from_nothing(writer.as_raw_fd(), &bytes, made);
-            assert_eq!(n, bytes.len() as isize, "{made:?}");
-            reader.set_nonblocking(true).expect("set nonblocking");
-            let mut message = vec![0; 2 * bytes.len()];
-            assert_eq!(reader.recv(&mut message).expect("one message"), bytes.len());
-            assert_eq!(message[..bytes.len()], bytes);
-            assert!(reader.recv(&mut message).is_err(), "only one message");
-        }
-    }
-
-    #[test]
-    #[cfg_attr(miri, ignore = "Miri has no pwritev2 or seccomp")]
-    fn a_full_pipe_after_a_write_that_moved_nothing_gives_eagain() {
-        use std::os::fd::AsRawFd;
-
-        let _guard = gc::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        reset();
-        let _program = hook_program();
-        let bytes = vec![b'.'; 3 * libc::PIPE_BUF];
-        for made in MOVED_NOTHING {
-            let (_reader, writer) = std::io::pipe().expect("pipe");
-            let fd = writer.as_raw_fd();
-            // SAFETY: Calls on a descriptor the test owns, which read only `bytes`.
-            unsafe {
-                assert_eq!(libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK), 0);
-                while libc::write(fd, bytes.as_ptr().cast(), libc::PIPE_BUF) > 0 {}
-            }
-            let got = write_on_from_nothing(fd, &bytes, made);
-            assert_eq!(got, (-1, libc::EAGAIN), "{made:?}");
-        }
-    }
-
-    /// What one write of `len` bytes did: its result, and what the other end then held, one
-    /// entry for each message of a datagram socket.
-    type Outcome = (Result<isize, i32>, Vec<Vec<u8>>);
-
-    /// Writes to a fresh descriptor of `kind` with the hooked entry's write or the plain one's.
-    fn write_to_a_fresh(kind: &str, hooked: bool) -> Outcome {
-        use std::{
-            io::Read,
-            os::fd::AsRawFd,
-            os::unix::net::{UnixDatagram, UnixStream},
-        };
-
-        // A pipe can hold as little as one page, and nothing drains it during the write.
-        let length = match kind {
-            "pipe" | "stream" => libc::PIPE_BUF,
-            _ => 3 * libc::PIPE_BUF,
-        };
-        let bytes: Vec<u8> = (0..length).map(|i| (i % 251) as u8).collect();
-        let send = |fd: i32| {
-            // SAFETY: The range is `bytes`.
-            let n = unsafe {
-                if hooked {
-                    write_hooked(fd, bytes.as_ptr(), bytes.len())
-                } else {
-                    write(fd, bytes.as_ptr(), bytes.len())
-                }
-            };
-            if n < 0 { Err(errno()) } else { Ok(n) }
-        };
-        let drain = |mut reader: Box<dyn Read>| {
-            let mut all = Vec::new();
-            reader.read_to_end(&mut all).expect("read what was written");
-            vec![all]
-        };
-        match kind {
-            "pipe" => {
-                let (reader, writer) = std::io::pipe().expect("pipe");
-                let result = send(writer.as_raw_fd());
-                drop(writer);
-                (result, drain(Box::new(reader)))
-            }
-            "stream" => {
-                let (reader, writer) = UnixStream::pair().expect("socket pair");
-                let result = send(writer.as_raw_fd());
-                drop(writer);
-                (result, drain(Box::new(reader)))
-            }
-            "datagram" => {
-                let (reader, writer) = UnixDatagram::pair().expect("socket pair");
-                let result = send(writer.as_raw_fd());
-                reader.set_nonblocking(true).expect("set nonblocking");
-                let mut messages = Vec::new();
-                let mut message = vec![0; 2 * bytes.len()];
-                while let Ok(n) = reader.recv(&mut message) {
-                    messages.push(message[..n].to_vec());
-                }
-                (result, messages)
-            }
-            "full nonblocking pipe" => {
-                let (_reader, writer) = std::io::pipe().expect("pipe");
-                let fd = writer.as_raw_fd();
-                // SAFETY: Calls on a descriptor the test owns.
-                unsafe {
-                    assert_eq!(libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK), 0);
-                    while libc::write(fd, bytes.as_ptr().cast(), libc::PIPE_BUF) > 0 {}
-                }
-                (send(fd), Vec::new())
-            }
-            "file" => {
-                // SAFETY: A C string and no flags.
-                let fd = unsafe { libc::memfd_create(c"parity".as_ptr(), 0) };
-                assert!(fd >= 0);
-                let result = send(fd);
-                let mut held = vec![0; 2 * bytes.len()];
-                // SAFETY: The call fills at most the buffer's length.
-                let n = unsafe { libc::pread(fd, held.as_mut_ptr().cast(), held.len(), 0) };
-                held.truncate(usize::try_from(n).expect("the file reads"));
-                // The runtime's close, which forgets that the number named a file.
-                assert_eq!(close(fd), 0);
-                (result, vec![held])
-            }
-            "closed" => (send(CLOSED), Vec::new()),
-            other => panic!("no descriptor of kind {other}"),
-        }
-    }
-
-    /// With no signal and no hook to run, the hooked entry's write gives the bytes, the message
-    /// boundaries, the result and the error of the plain one. That holds where the system answers,
-    /// where it refuses `pwritev2`, and where it cannot say what the descriptor is either. Only
-    /// there does a full nonblocking pipe give `EAGAIN`; elsewhere both writes wait for room.
-    #[test]
-    #[cfg_attr(miri, ignore = "Miri has no pwritev2 or seccomp")]
-    fn the_hooked_write_does_what_the_plain_one_does() {
-        const UNKNOWN: &[libc::c_long] =
-            &[libc::SYS_pwritev2, libc::SYS_fstat, libc::SYS_newfstatat];
-        let _guard = gc::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        reset();
-        let _program = hook_program();
-        let compare = |kind: &'static str, refused: &'static [libc::c_long]| {
-            let [plain, hooked] = [false, true].map(|hooked| {
-                with_calls_failing(refused, libc::EPERM, move || write_to_a_fresh(kind, hooked))
-            });
-            assert_eq!(hooked, plain, "{kind}, refused {refused:?}");
-        };
-        for kind in ["pipe", "stream", "datagram", "file", "closed"] {
-            assert_eq!(
-                write_to_a_fresh(kind, true),
-                write_to_a_fresh(kind, false),
-                "{kind}"
-            );
-            compare(kind, &[libc::SYS_pwritev2]);
-            compare(kind, UNKNOWN);
-        }
-        compare("full nonblocking pipe", UNKNOWN);
-    }
-
-    #[test]
-    #[cfg_attr(miri, ignore = "Miri has no pwritev2 or seccomp")]
-    fn a_sandbox_that_refuses_the_call_leaves_a_plain_write() {
-        use std::{io::Read, os::fd::AsRawFd};
-
-        let _guard = gc::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        reset();
-        let _program = hook_program();
-        assert_eq!(try_a_byte(CLOSED), Err(libc::EBADF));
-        for errno in [libc::ENOSYS, libc::EPERM, libc::EINVAL, libc::EOPNOTSUPP] {
-            let closed = with_pwritev2_failing(errno, || try_a_byte(CLOSED));
-            assert_eq!(closed, Err(libc::EBADF), "closed, refused with {errno}");
-
-            let (mut reader, writer) = std::io::pipe().expect("pipe");
-            let piped = with_pwritev2_failing(errno, move || try_a_byte(writer.as_raw_fd()));
-            assert_eq!(piped, Ok(1), "pipe, refused with {errno}");
-            let mut received = Vec::new();
-            reader.read_to_end(&mut received).expect("read");
-            assert_eq!(received, b"x");
-
-            let file = memory_file();
-            let filed = with_pwritev2_failing(errno, move || try_a_byte(file.as_raw_fd()));
-            assert_eq!(filed, Ok(1), "file, refused with {errno}");
-        }
-        reset();
-    }
-
-    /// A socket that `ppoll` calls writable while the write that must not block says `EAGAIN`.
-    #[test]
-    #[cfg_attr(miri, ignore = "Miri has no pwritev2 or seccomp")]
-    fn a_socket_that_reports_room_and_refuses_the_write_is_not_spun_on() {
-        use std::os::{fd::AsRawFd, unix::net::UnixDatagram};
-
-        let _guard = gc::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        reset();
-        let _program = hook_program();
-        let (reader, writer) = UnixDatagram::pair().expect("socket pair");
-        // Longer than `PIPE_BUF`, and still one datagram.
-        let sent = vec![b'x'; 3 * libc::PIPE_BUF];
-        let bytes = sent.clone();
-        let n = with_pwritev2_failing(libc::EAGAIN, move || {
-            // SAFETY: `bytes` holds its own length.
-            unsafe { write(writer.as_raw_fd(), bytes.as_ptr(), bytes.len()) }
-        });
-        assert_eq!(n, sent.len() as isize);
-        let mut received = vec![0; 2 * sent.len()];
-        let length = reader.recv(&mut received).expect("receive");
-        assert!(received[..length] == sent, "one datagram");
-        reset();
-    }
-
-    /// A new file in memory, under a descriptor this process has not written to.
-    fn memory_file() -> std::os::fd::OwnedFd {
-        use std::os::fd::FromRawFd;
-        // SAFETY: The name is NUL-terminated, and the new descriptor has no other owner.
-        unsafe { std::os::fd::OwnedFd::from_raw_fd(libc::memfd_create(c"written".as_ptr(), 0)) }
-    }
-
     fn write_a_byte(fd: i32) {
         // SAFETY: One readable byte.
         assert_eq!(unsafe { write(fd, b"x".as_ptr(), 1) }, 1);
@@ -2440,15 +1644,11 @@ mod tests {
     #[test]
     #[cfg_attr(miri, ignore = "Miri does not read the source folder")]
     fn the_runtime_never_rebinds_an_open_descriptor() {
-        let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let calls = [concat!("libc::", "dup2"), concat!("libc::", "dup3")];
-        for entry in std::fs::read_dir(sources).expect("read the sources") {
-            let path = entry.expect("a source").path();
-            if path.is_file() {
-                let text = std::fs::read_to_string(&path).expect("read a source");
-                for call in calls {
-                    assert!(!text.contains(call), "{} calls {call}", path.display());
-                }
+        for path in crate::runtime_sources() {
+            let text = std::fs::read_to_string(&path).expect("read a source");
+            for call in calls {
+                assert!(!text.contains(call), "{} calls {call}", path.display());
             }
         }
     }
@@ -2584,174 +1784,5 @@ mod tests {
         );
         assert_eq!((looks, calls, opened), (2, 1, Ok(7)));
         reset();
-    }
-
-    const TIMER_CHILD: &str = "BROLGA_TIMER_TEST_CHILD";
-
-    /// How many of the three timers are running.
-    fn running_timers() -> usize {
-        TIMERS
-            .iter()
-            .filter(|timer| {
-                assert!(timer.created.load(Ordering::SeqCst), "the timers exist");
-                // SAFETY: A zeroed `itimerspec` is valid, the timer exists, and `timer_gettime`
-                // writes only into `left`.
-                let left = unsafe {
-                    let mut left: os::TimerSpec = mem::zeroed();
-                    assert_eq!(
-                        os::timer_gettime(timer.id.load(Ordering::SeqCst), &mut left),
-                        0
-                    );
-                    left
-                };
-                left.it_value.tv_sec != 0 || left.it_value.tv_nsec != 0
-            })
-            .count()
-    }
-
-    fn installed(signal: c_int) -> libc::sighandler_t {
-        // SAFETY: A zeroed `sigaction` is valid, and the call only writes it.
-        unsafe {
-            let mut action: libc::sigaction = mem::zeroed();
-            assert_eq!(libc::sigaction(signal, ptr::null(), &mut action), 0);
-            action.sa_sigaction
-        }
-    }
-
-    fn raise(signal: c_int) {
-        // SAFETY: `raise` has no preconditions; the handler runs before it returns.
-        assert_eq!(unsafe { libc::raise(signal) }, 0);
-    }
-
-    fn kernel_call_handler(signal: c_int) {
-        on_signal_ticking(signal, ptr::null_mut(), ptr::null_mut());
-    }
-
-    /// Runs in a process of its own, which it ends with `SIGTERM`.
-    fn timer_child() {
-        reset();
-        // SAFETY: `alarm` has no preconditions. It ends a child that hangs.
-        unsafe { libc::alarm(20) };
-        // Whatever the test process inherited, the child needs all three signals handled.
-        for signal in SIGNALS {
-            // SAFETY: `SIG_DFL` is a valid disposition.
-            unsafe { libc::signal(signal, libc::SIG_DFL) };
-        }
-        jrt_install_signal_handlers();
-        // SAFETY: The test starts no task and returns from no `main`, so the runner is never
-        // called.
-        unsafe { jrt_set_shutdown_runner_ticking(ptr::dangling()) };
-        jrt_set_shutdown_hook_count(1);
-        let forget_signal = || JRT_PENDING_SIGNAL.store(0, Ordering::SeqCst);
-
-        // A signal outside an open, as during a long library call, arms nothing.
-        raise(libc::SIGHUP);
-        assert_eq!(running_timers(), 0);
-        forget_signal();
-
-        // Nor does a release outside an open. One inside an open arms the timer.
-        for (opening, running) in [(false, 0), (true, 1)] {
-            jrt_signals_hold();
-            kernel_call_handler(libc::SIGTERM);
-            assert_eq!(running_timers(), 0, "a held signal arms nothing");
-            IN_CALL.store(opening, Ordering::SeqCst);
-            jrt_signals_release_hooked();
-            assert_eq!(running_timers(), running);
-            end_call();
-            assert_eq!(running_timers(), 0);
-            forget_signal();
-        }
-
-        // A tick that comes during a hold changes nothing that is held.
-        let polls = JRT_POLL_REQUESTED.load(Ordering::SeqCst);
-        jrt_signals_hold();
-        // SAFETY: A zeroed `siginfo_t` is valid.
-        let mut tick: libc::siginfo_t = unsafe { mem::zeroed() };
-        tick.si_code = libc::SI_TIMER;
-        on_signal_ticking(libc::SIGTERM, &mut tick, ptr::null_mut());
-        assert_eq!(HOLD.load(Ordering::SeqCst), HELD);
-        assert_eq!(JRT_PENDING_SIGNAL.load(Ordering::SeqCst), 0);
-        assert_eq!(JRT_POLL_REQUESTED.load(Ordering::SeqCst), polls);
-        jrt_signals_release_hooked();
-        assert_eq!(running_timers(), 0);
-
-        // `--run` takes back the flag and the tick around a program.
-        leave_an_open_armed();
-        assert_eq!(open_tick_state(), (3, true));
-        stop_ticks();
-        assert_eq!(open_tick_state(), (3, false));
-
-        // A tick that finds the shutdown begun stops its timer.
-        IN_CALL.store(true, Ordering::SeqCst);
-        raise(libc::SIGINT);
-        assert_eq!(running_timers(), 1);
-        BEGUN.store(true, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(running_timers(), 0);
-
-        // A host takes a signal that has a timer, and blocks it. The next install gives it the
-        // handler that knows ticks again, and unblocks it.
-        reset();
-        let mut term = empty_set();
-        let mut mask = empty_set();
-        // SAFETY: `SIG_DFL` is a valid disposition, and both sets are initialized and live.
-        unsafe {
-            libc::signal(libc::SIGTERM, libc::SIG_DFL);
-            libc::sigaddset(&mut term, libc::SIGTERM);
-            libc::pthread_sigmask(libc::SIG_BLOCK, &term, ptr::null_mut());
-            reinstall_signal_handlers();
-            libc::pthread_sigmask(libc::SIG_BLOCK, ptr::null(), &mut mask);
-            assert_eq!(libc::sigismember(&mask, libc::SIGTERM), 0);
-        }
-
-        // A tick that comes late, to a run with no hook, ends nothing.
-        let seen = TICKS_SEEN.load(Ordering::SeqCst);
-        assert!(TIMERS[2].set(TICK_NANOS));
-        while TICKS_SEEN.load(Ordering::SeqCst) == seen {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        std::thread::sleep(Duration::from_millis(100));
-        assert_eq!(TICKS_SEEN.load(Ordering::SeqCst), seen + 1);
-        assert!(!TIMERS[2].armed.load(Ordering::SeqCst));
-        assert_eq!(JRT_POLL_REQUESTED.load(Ordering::SeqCst), 0);
-        assert_eq!(JRT_PENDING_SIGNAL.load(Ordering::SeqCst), 0);
-        assert_eq!(installed(libc::SIGTERM), handler_ticking());
-        println!("survived the leftover tick");
-
-        // A signal the host ignores stays ignored.
-        // SAFETY: `SIG_IGN` is a valid disposition.
-        unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
-        reinstall_signal_handlers();
-        assert_eq!(installed(libc::SIGHUP), libc::SIG_IGN);
-
-        // With no hook a real signal still ends the process.
-        raise(libc::SIGTERM);
-        unreachable!("the signal ended the process");
-    }
-
-    #[test]
-    #[cfg_attr(miri, ignore = "Miri has no timers or processes")]
-    fn a_timer_ticks_only_for_an_open_and_a_leftover_tick_ends_nothing() {
-        if std::env::var_os(TIMER_CHILD).is_some() {
-            timer_child();
-        }
-        let child = std::process::Command::new(std::env::current_exe().expect("this test binary"))
-            .args([
-                "--exact",
-                "shutdown::tests::a_timer_ticks_only_for_an_open_and_a_leftover_tick_ends_nothing",
-                "--nocapture",
-                "--test-threads=1",
-            ])
-            .env(TIMER_CHILD, "1")
-            .output()
-            .expect("the child runs");
-        let out = String::from_utf8_lossy(&child.stdout);
-        let err = String::from_utf8_lossy(&child.stderr);
-        assert_eq!(
-            child.status.code(),
-            Some(status_of(libc::SIGTERM as u8)),
-            "{out}{err}"
-        );
-        assert!(out.contains("survived the leftover tick"), "{out}{err}");
     }
 }

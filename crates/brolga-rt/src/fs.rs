@@ -1854,7 +1854,7 @@ pub unsafe extern "C" fn jrt_fs_open_hooked(path: *const JrtObjectHeader, flags:
 }
 
 /// [`jrt_fs_write`] for a program with a shutdown runner, whose write can be interrupted so that
-/// a hook runs ([`shutdown::write_hooked`]). It opens with its base's guard, and the rest is a
+/// a hook runs ([`crate::waits::write_hooked`]). It opens with its base's guard, and the rest is a
 /// copy, as for [`crate::stdio::jrt_fd_write_hooked`].
 ///
 /// # Safety
@@ -1873,7 +1873,7 @@ pub unsafe extern "C" fn jrt_fs_write_hooked(
     let mut left = len as usize;
     while left > 0 {
         // SAFETY: `data` points to `left` readable bytes.
-        let n = retry(|| unsafe { shutdown::write_hooked(fd, data, left) });
+        let n = retry(|| unsafe { crate::waits::write_hooked(fd, data, left) });
         if n < 0 {
             return -errno();
         }
