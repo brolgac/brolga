@@ -107,13 +107,13 @@ RULES = [
     *((f"scripts/{name}/", NOTHING_MORE) for name in ["data", "text_tables", "tz_tables", "week_tables"]),
     # The static part runs these.
     *((f"scripts/{name}.py", NOTHING_MORE) for name in
-      ["agent_signal", "bot_endorsement", "classlib_import", "github_checks", "demand_coverage", "demand_history", "fuzz_generators", "github_wait", "idea",
+      ["agent_signal", "bot_endorsement", "classlib_import", "compare_builds", "github_checks", "demand_coverage", "demand_history", "fuzz_generators", "github_wait", "idea",
        "main_verify", "member_tests", "native_image_compare", "outside_items",
        "recalled_code", "release_probes", "status", "weaker_check", "web_page", "ziggurat_tables"]),
     ("scripts/classlib_import/", NOTHING_MORE),
     # No part runs these.
     *((f"scripts/{name}", NOTHING_MORE) for name in
-      ["bench_build.sh", "compare_builds.py", "corpus_rss.py",
+      ["bench_build.sh", "corpus_rss.py",
        "jtreg_run.py", "native_image_compare/", "online_checks.py", "outdated.py",
        "random_run.py", "token_counts.py"]),
     ("deny.toml", NOTHING_MORE),
