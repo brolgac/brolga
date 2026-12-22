@@ -1,11 +1,10 @@
-import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
@@ -14,47 +13,12 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Shared by the probes for issue 526. A fact is one line, {@code key = value}, written when it is
- * known. A line that starts with {@code #} is detail for the private log. MacReport alone decides
- * what may be posted.
+ * known. A line that starts with {@code #} is detail.
  */
 final class MacProbe {
     static final boolean MAC = System.getProperty("os.name").startsWith("Mac");
 
     private static final long START = System.nanoTime();
-
-    /** The texts the C library gives for the errors a probe can meet, on macOS and on Linux. */
-    private static final String[][] ERRORS = {
-        {"Operation not permitted", "EPERM"},
-        {"No such file or directory", "ENOENT"},
-        {"Input/output error", "EIO"},
-        {"Device not configured", "ENXIO"},
-        {"No such device or address", "ENXIO"},
-        {"Bad file descriptor", "EBADF"},
-        {"Permission denied", "EACCES"},
-        {"Resource busy", "EBUSY"},
-        {"Device or resource busy", "EBUSY"},
-        {"File exists", "EEXIST"},
-        {"Cross-device link", "EXDEV"},
-        {"Invalid cross-device link", "EXDEV"},
-        {"Not a directory", "ENOTDIR"},
-        {"Is a directory", "EISDIR"},
-        {"Invalid argument", "EINVAL"},
-        {"Too many open files in system", "ENFILE"},
-        {"Too many open files", "EMFILE"},
-        {"No space left on device", "ENOSPC"},
-        {"Read-only file system", "EROFS"},
-        {"Too many links", "EMLINK"},
-        {"File name too long", "ENAMETOOLONG"},
-        {"Directory not empty", "ENOTEMPTY"},
-        {"Too many levels of symbolic links", "ELOOP"},
-        {"Illegal byte sequence", "EILSEQ"},
-        {"Invalid or incomplete multibyte or wide character", "EILSEQ"},
-        {"Operation not supported on socket", "EOPNOTSUPP"},
-        {"Operation not supported on transport endpoint", "EOPNOTSUPP"},
-        {"Operation not supported", "ENOTSUP"},
-        {"Function not implemented", "ENOSYS"},
-        {"Inappropriate ioctl for device", "ENOTTY"},
-    };
 
     private MacProbe() {
     }
@@ -88,30 +52,19 @@ final class MacProbe {
         return value ? "yes" : "no";
     }
 
-    /** The code units of one name, such as {@code 0063 0061}. */
-    static String units(String name) {
-        return String.join(" ", name.chars().mapToObj(c -> String.format("%04x", c)).toList());
-    }
-
-    static String units(List<String> names) {
-        return names.isEmpty() ? "none" : names.size() > 1 ? "several" : units(names.getFirst());
-    }
-
-    // ---- folders ---------------------------------------------------------------
-
-    /**
-     * A folder the script handed over. It is a plain, resolved path inside the work folder, or the
-     * script's own folder in /dev/shm.
-     */
-    static Path folder(String argument) throws IOException {
-        Path path = Path.of(argument);
-        Path work = Path.of("").toAbsolutePath();
-        boolean ours = path.startsWith(work) || argument.startsWith("/dev/shm/brolga526.");
-        if (!argument.matches("/[A-Za-z0-9/._+-]*") || !ours || !Files.isDirectory(path)
-                || !path.toRealPath().equals(path)) {
-            throw new IllegalArgumentException("not a folder of this run: " + argument);
+    /** {@code yes} or {@code no}, or {@code unknown} when the lookup failed. */
+    static String there(Path path) {
+        if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+            return "yes";
         }
-        return path;
+        return Files.notExists(path, LinkOption.NOFOLLOW_LINKS) ? "no" : "unknown";
+    }
+
+    /** The code units of each name, such as {@code 0063 0061, 0064}. */
+    static String units(List<String> names) {
+        return names.isEmpty() ? "none" : String.join(", ", names.stream()
+                .map(name -> String.join(" ", name.chars().mapToObj(c -> String.format("%04x", c)).toList()))
+                .toList());
     }
 
     // ---- probes ----------------------------------------------------------------
@@ -208,27 +161,15 @@ final class MacProbe {
         }
     }
 
-    /** The exception's class and, where its text names one, the error. The text stays private. */
+    /** The exception's class and reason, which for a system error is the system's text. */
     static String thrown(Throwable e) {
         detail(e);
-        String errno = errno(e);
-        return "throws " + e.getClass().getSimpleName() + (errno.isEmpty() ? "" : " " + errno);
+        String reason = reason(e);
+        return "throws " + e.getClass().getSimpleName() + (reason == null ? "" : ": " + reason);
     }
 
-    static String errno(Throwable e) {
-        String reason = e instanceof FileSystemException system ? system.getReason() : e.getMessage();
-        if (reason == null) {
-            return "";
-        }
-        if (e instanceof FileNotFoundException) {
-            reason = reason.substring(reason.lastIndexOf('(') + 1);
-        }
-        for (String[] error : ERRORS) {
-            if (reason.startsWith(error[0])) {
-                return error[1];
-            }
-        }
-        return "";
+    static String reason(Throwable e) {
+        return e instanceof FileSystemException system ? system.getReason() : e.getMessage();
     }
 
     /**
@@ -261,9 +202,10 @@ final class MacProbe {
         }
     }
 
-    /** Never waits, and frees an opener of either end. Nothing is written. */
+    /** Frees an opener of either end. It never waits, creates nothing and follows no link. */
     private static void openBothWays(Path fifo) {
-        try (var _ = new RandomAccessFile(fifo.toFile(), "rw")) {
+        try (var _ = Files.newByteChannel(fifo, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS)) {
             Thread.sleep(300);
         } catch (IOException | InterruptedException e) {
             detail(e);
@@ -338,6 +280,12 @@ final class MacProbe {
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(mode));
     }
 
+    /** Takes every permission from a file, and checks that the system enforces it. */
+    static void close(Path file) throws IOException {
+        chmod(file, "---------");
+        require(mode(file).equals("---------") && !Files.isReadable(file), "mode 000");
+    }
+
     /** The sorted names in {@code folder}. */
     static List<String> names(Path folder) throws IOException {
         List<String> names = new ArrayList<>();
@@ -362,6 +310,11 @@ final class MacProbe {
         must("/bin/sh", "-c", ": > \"$1/$(printf '" + escapes + "')\"", "sh", folder.toString());
     }
 
+    /** Whether two times differ by less than the coarsest step of a file system. */
+    static boolean near(FileTime a, FileTime b) {
+        return Math.abs(a.to(TimeUnit.MILLISECONDS) - b.to(TimeUnit.MILLISECONDS)) < 2000;
+    }
+
     /**
      * How {@code time} relates to the time that was set, the one before, and the modified time.
      * Any of the three may be null.
@@ -370,7 +323,7 @@ final class MacProbe {
         if (set != null && time.equals(set)) {
             return "as-set";
         }
-        if (set != null && Math.abs(time.to(TimeUnit.MILLISECONDS) - set.to(TimeUnit.MILLISECONDS)) < 2000) {
+        if (set != null && near(time, set)) {
             return "as-set-rounded";
         }
         if (before != null && time.equals(before)) {
@@ -379,6 +332,6 @@ final class MacProbe {
         if (modified != null && time.equals(modified)) {
             return "as-modified";
         }
-        return "other";
+        return "other " + time;
     }
 }

@@ -15,6 +15,7 @@ import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.UserDefinedFileAttributeView;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,28 +36,49 @@ public class MacCopy {
     private static int cases;
 
     private enum Kind {
-        FILE, LOCKED, APPEND_ONLY, UNREADABLE, COMPRESSED, LINK, DANGLING_LINK, EMPTY_FOLDER,
-        LOCKED_FOLDER, FULL_FOLDER, FIFO, SOCKET, HARD_LINKED
+        FILE, LOCKED, APPEND_ONLY, UNREADABLE, COMPRESSED, LINK, EMPTY_FOLDER, FIFO, SOCKET
     }
 
     private enum Op {
         COPY, COPY_WITH_ATTRIBUTES, MOVE
     }
 
+    /** An extended attribute a source is given, and its value in hexadecimal. */
+    private enum Attribute {
+        NOTE("org.example.note", "note"),
+        NEVER("org.example.never#N", "note"),
+        QUARANTINE("com.apple.quarantine", "0081;00000000;Probe;"),
+        FINDERINFO("com.apple.FinderInfo", "AAAAAAAA" + "\0".repeat(24)),
+        RESOURCEFORK("com.apple.ResourceFork", "resource".repeat(2500)),
+        ONLINK("org.example.onlink", "note");
+
+        final String name;
+        final byte[] value;
+
+        Attribute(String name, String value) {
+            this.name = name;
+            this.value = value.getBytes(StandardCharsets.US_ASCII);
+        }
+
+        String label() {
+            return "xattr." + name().toLowerCase(java.util.Locale.ROOT);
+        }
+
+        String hex() {
+            return HexFormat.of().formatHex(value);
+        }
+    }
+
+    /** What a read of an attribute gave. Both parts are null when there is no such attribute. */
+    private record Read(String hex, String failure) {
+    }
+
     public static void main(String[] args) throws Exception {
-        Path work = MacProbe.folder(args[0]);
-        Path volume = MacProbe.folder(args[1]);
-        from = Files.createTempDirectory(work, "p");
-        to = Files.createTempDirectory(volume, "p");
+        from = Files.createTempDirectory(Path.of(args[0]), "p");
+        to = Files.createTempDirectory(Path.of(args[1]), "p");
         for (Kind kind : Kind.values()) {
             for (Op op : Op.values()) {
                 MacProbe.probe("copy." + kind + "." + op, probe -> transfer(probe, kind, op));
-            }
-        }
-        for (String target : List.of("decorated", "locked", "link-to-file", "link-to-folder", "empty-folder",
-                "full-folder", "fifo")) {
-            for (Op op : Op.values()) {
-                MacProbe.probe("replace." + target + "." + op, probe -> replace(probe, target, op));
             }
         }
     }
@@ -66,26 +88,24 @@ public class MacCopy {
         Path source = Files.createDirectory(from.resolve("c" + number)).resolve("s");
         Path target = Files.createDirectory(to.resolve("t" + number)).resolve("t");
         make(kind, source);
-        Look before = Look.at(source, names(kind));
+        List<Attribute> given = attributes(kind);
+        Look before = Look.at(source, given);
         probe.ready();
-        boolean link = kind == Kind.LINK || kind == Kind.DANGLING_LINK;
-        String result = MacProbe.releasing(probe, () -> switch (op) {
-            case COPY -> Files.copy(source, target, options(link));
-            case COPY_WITH_ATTRIBUTES -> Files.copy(source, target,
-                    options(link, StandardCopyOption.COPY_ATTRIBUTES));
-            case MOVE -> Files.move(source, target);
-        }, source, target);
+        CopyOption[] options = options(kind, op);
+        String result = MacProbe.releasing(probe,
+                () -> op == Op.MOVE ? Files.move(source, target) : Files.copy(source, target, options),
+                source, target);
         probe.fact("result", result);
         if (result.equals("unfinished")) {
             return;
         }
-        probe.fact("source", Files.exists(source, NOFOLLOW) ? "kept" : "gone");
+        probe.fact("source-kept", MacProbe.there(source));
         String type = type(target);
         probe.fact("target", type);
-        if (type.equals("none")) {
+        if (type.equals("none") || type.equals("unknown")) {
             return;
         }
-        Look after = Look.at(target, names(kind));
+        Look after = Look.at(target, given);
         probe.fact("mode", after.mode.equals(before.mode) ? "same" : after.mode);
         probe.fact("modified", kept(after.modified, before.modified));
         probe.fact("accessed", kept(after.accessed, before.accessed));
@@ -96,17 +116,28 @@ public class MacCopy {
             probe.fact("source-flags", before.flags);
             probe.fact("flags", after.flags);
         }
-        for (String name : names(kind)) {
-            probe.fact("xattr." + name, compare(before.attributes.get(name), after.attributes.get(name)));
+        for (Attribute attribute : given) {
+            compare(probe, attribute, before.attributes.get(attribute), after.attributes.get(attribute));
         }
-        if (MacProbe.MAC && !names(kind).isEmpty() && kind != Kind.LINK) {
-            probe.fact("acl", before.acl.isEmpty() ? "setup failed"
-                    : after.acl.isEmpty() ? "lost" : after.acl.equals(before.acl) ? "kept" : "changed");
-        }
-        if (kind == Kind.HARD_LINKED) {
-            probe.fact("links", Files.getAttribute(target, "unix:nlink", NOFOLLOW));
+        if (MacProbe.MAC && decorated(kind)) {
+            probe.fact("acl", !denies(before.acl) ? "setup failed"
+                    : after.acl.equals(before.acl) ? "kept"
+                    : after.acl.isEmpty() ? "lost" : "changed to " + after.acl);
         }
         content(probe, kind, type, target);
+    }
+
+    private static void compare(MacProbe.Probe probe, Attribute attribute, Read source, Read target) {
+        String label = attribute.label();
+        if (source.hex == null) {
+            probe.fact(label, "setup failed");
+            return;
+        }
+        if (!source.hex.equals(attribute.hex())) {
+            probe.fact(label + ".source", "not as given");
+        }
+        probe.fact(label, target.failure != null ? "unreadable: " + target.failure
+                : target.hex == null ? "lost" : target.hex.equals(source.hex) ? "kept" : "changed");
     }
 
     private static void content(MacProbe.Probe probe, Kind kind, String type, Path target) {
@@ -122,21 +153,15 @@ public class MacCopy {
                     probe.fact("content", text.equals(expected) ? "same" : text.isEmpty() ? "empty" : "different");
                 }
                 case "link" -> {
-                    String expected = kind == Kind.DANGLING_LINK ? "nowhere" : "linked";
-                    boolean same = Files.readSymbolicLink(target).toString().equals(expected);
+                    boolean same = Files.readSymbolicLink(target).toString().equals("linked");
                     probe.fact("content", same ? "same" : "different");
                 }
-                case "folder" -> {
-                    List<String> expected = kind == Kind.FULL_FOLDER ? List.of("inside") : List.of();
-                    List<String> found = MacProbe.names(target);
-                    probe.fact("content", found.equals(expected) ? "same" : found.isEmpty() ? "empty" : "different");
-                }
+                case "folder" -> probe.fact("content", MacProbe.names(target).isEmpty() ? "empty" : "different");
                 default -> {
                 }
             }
         } catch (IOException e) {
-            MacProbe.detail(e);
-            probe.fact("content", "unreadable");
+            probe.fact("content", "unreadable: " + MacProbe.thrown(e));
         }
     }
 
@@ -146,16 +171,13 @@ public class MacCopy {
             return "kept";
         }
         boolean old = before.toInstant().isBefore(Instant.now().minusSeconds(3600));
-        return old && MacProbe.time(after, before, null, null).equals("as-set-rounded") ? "kept-rounded" : "new";
-    }
-
-    private static String compare(String source, String target) {
-        return source == null ? "setup failed" : target == null ? "lost" : source.equals(target) ? "kept" : "changed";
+        return old && MacProbe.near(after, before) ? "kept-rounded" : "new";
     }
 
     private static String type(Path path) throws IOException {
-        if (!Files.exists(path, NOFOLLOW)) {
-            return "none";
+        String there = MacProbe.there(path);
+        if (!there.equals("yes")) {
+            return there.equals("no") ? "none" : "unknown";
         }
         BasicFileAttributes basic = Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW);
         if (basic.isSymbolicLink()) {
@@ -170,42 +192,43 @@ public class MacCopy {
         return MacProbe.isFifo(path) ? "fifo" : "socket";
     }
 
-    private static CopyOption[] options(boolean link, CopyOption... more) {
-        List<CopyOption> options = new ArrayList<>(List.of(more));
-        if (link) {
+    private static CopyOption[] options(Kind kind, Op op) {
+        List<CopyOption> options = new ArrayList<>();
+        if (op == Op.COPY_WITH_ATTRIBUTES) {
+            options.add(StandardCopyOption.COPY_ATTRIBUTES);
+        }
+        if (kind == Kind.LINK) {
             options.add(NOFOLLOW);
         }
         return options.toArray(new CopyOption[0]);
     }
 
+    /** Whether a case has permissions, attributes, an ACL and flags of its own. */
+    private static boolean decorated(Kind kind) {
+        return kind == Kind.FILE || kind == Kind.EMPTY_FOLDER;
+    }
+
     /** The extended attributes a case sets on its source. */
-    private static List<String> names(Kind kind) {
+    private static List<Attribute> attributes(Kind kind) {
         if (kind == Kind.LINK) {
-            return MacProbe.MAC ? List.of("onlink") : List.of();
+            return MacProbe.MAC ? List.of(Attribute.ONLINK) : List.of();
         }
-        if (kind != Kind.FILE && kind != Kind.EMPTY_FOLDER) {
+        if (!decorated(kind)) {
             return List.of();
         }
         if (!MacProbe.MAC) {
-            return List.of("note");
+            return List.of(Attribute.NOTE);
         }
-        List<String> names = new ArrayList<>(List.of("note", "never", "quarantine", "finderinfo"));
+        List<Attribute> attributes = new ArrayList<>(
+                List.of(Attribute.NOTE, Attribute.NEVER, Attribute.QUARANTINE, Attribute.FINDERINFO));
         if (kind == Kind.FILE) {
-            names.add("resourcefork");
+            attributes.add(Attribute.RESOURCEFORK);
         }
-        return names;
+        return attributes;
     }
 
-    private static String attributeName(String label) {
-        return switch (label) {
-            case "note" -> "org.example.note";
-            case "never" -> "org.example.never#N";
-            case "onlink" -> "org.example.onlink";
-            case "quarantine" -> "com.apple.quarantine";
-            case "finderinfo" -> "com.apple.FinderInfo";
-            case "resourcefork" -> "com.apple.ResourceFork";
-            default -> throw new AssertionError(label);
-        };
+    private static boolean denies(List<String> acl) {
+        return acl.stream().anyMatch(entry -> entry.contains("deny chown"));
     }
 
     private static void make(Kind kind, Path path) throws Exception {
@@ -213,7 +236,7 @@ public class MacCopy {
         switch (kind) {
             case FILE -> {
                 Files.writeString(path, DATA);
-                decorate(path);
+                decorate(kind, path);
             }
             case LOCKED, APPEND_ONLY -> {
                 Files.writeString(path, DATA);
@@ -223,8 +246,7 @@ public class MacCopy {
             case UNREADABLE -> {
                 Files.writeString(path, DATA);
                 setTimes(path);
-                MacProbe.chmod(path, "---------");
-                MacProbe.require(MacProbe.mode(path).equals("---------") && !Files.isReadable(path), "mode 000");
+                MacProbe.close(path);
             }
             case COMPRESSED -> {
                 MacProbe.requireMac();
@@ -237,24 +259,14 @@ public class MacCopy {
                 Files.writeString(folder.resolve("linked"), DATA);
                 Files.createSymbolicLink(path, Path.of("linked"));
                 if (MacProbe.MAC) {
-                    MacProbe.run("/usr/bin/xattr", "-s", "-w", attributeName("onlink"), "note", path.toString());
+                    MacProbe.run("/usr/bin/xattr", "-s", "-wx", Attribute.ONLINK.name, Attribute.ONLINK.hex(),
+                            path.toString());
                 }
                 setTimes(path);
             }
-            case DANGLING_LINK -> Files.createSymbolicLink(path, Path.of("nowhere"));
             case EMPTY_FOLDER -> {
                 Files.createDirectory(path);
-                decorate(path);
-            }
-            case LOCKED_FOLDER -> {
-                Files.createDirectory(path);
-                setTimes(path);
-                MacProbe.setFlag("uchg", path);
-            }
-            case FULL_FOLDER -> {
-                Files.createDirectory(path);
-                Files.writeString(path.resolve("inside"), DATA);
-                setTimes(path);
+                decorate(kind, path);
             }
             case FIFO -> {
                 MacProbe.must("/usr/bin/mkfifo", path.toString());
@@ -267,166 +279,70 @@ public class MacCopy {
                         .bind(UnixDomainSocketAddress.of(relative)).close();
                 MacProbe.require(type(path).equals("socket"), "socket");
             }
-            case HARD_LINKED -> {
-                Files.writeString(path, DATA);
-                Files.createLink(folder.resolve("other"), path);
-                setTimes(path);
-            }
         }
     }
 
-    /**
-     * Permissions, extended attributes, an ACL, flags and old times. A volume may refuse any of
-     * them, and {@link Look} shows which ones took.
-     */
-    private static void decorate(Path path) throws Exception {
+    /** Permissions, extended attributes, an ACL, flags and old times. */
+    private static void decorate(Kind kind, Path path) throws Exception {
         String name = path.toString();
-        try {
-            MacProbe.chmod(path, "rwxr-x--x");
-        } catch (IOException e) {
-            MacProbe.detail(e);
-        }
+        MacProbe.chmod(path, "rwxr-x--x");
+        MacProbe.require(MacProbe.mode(path).equals("rwxr-x--x"), "mode");
         if (MacProbe.MAC) {
-            MacProbe.run("/usr/bin/xattr", "-w", attributeName("note"), "note", name);
-            MacProbe.run("/usr/bin/xattr", "-w", attributeName("never"), "note", name);
-            MacProbe.run("/usr/bin/xattr", "-w", attributeName("quarantine"), "0081;00000000;Probe;", name);
-            MacProbe.run("/usr/bin/xattr", "-wx", attributeName("finderinfo"),
-                    "41".repeat(8) + "00".repeat(24), name);
-            if (!Files.isDirectory(path)) {
-                MacProbe.run("/usr/bin/xattr", "-w", attributeName("resourcefork"),
-                        "resource".repeat(2500), name);
+            // An attribute or ACL entry that fails here shows as a failed setup of its own.
+            for (Attribute attribute : attributes(kind)) {
+                MacProbe.run("/usr/bin/xattr", "-wx", attribute.name, attribute.hex(), name);
             }
             MacProbe.run("/bin/chmod", "+a", "everyone deny chown", name);
-            MacProbe.run("/usr/bin/chflags", "hidden,nodump", name);
+            MacProbe.must("/usr/bin/chflags", "hidden,nodump", name);
+            List<String> flags = List.of(MacProbe.flags(path).split(","));
+            MacProbe.require(flags.contains("hidden") && flags.contains("nodump"), "flags");
         } else {
             Files.getFileAttributeView(path, UserDefinedFileAttributeView.class)
-                    .write("note", ByteBuffer.wrap("note".getBytes(StandardCharsets.US_ASCII)));
+                    .write(Attribute.NOTE.name, ByteBuffer.wrap(Attribute.NOTE.value));
         }
         setTimes(path);
     }
 
-    private static void setTimes(Path path) {
-        try {
-            Files.getFileAttributeView(path, BasicFileAttributeView.class, NOFOLLOW).setTimes(OLD, OLD, OLDER);
-        } catch (IOException e) {
-            MacProbe.detail(e);
-        }
+    private static void setTimes(Path path) throws IOException {
+        var view = Files.getFileAttributeView(path, BasicFileAttributeView.class, NOFOLLOW);
+        view.setTimes(OLD, OLD, OLDER);
+        MacProbe.require(MacProbe.near(view.readAttributes().lastModifiedTime(), OLD), "modified time");
     }
 
     /** What a path holds besides its content, read without following a link. */
     private record Look(String mode, FileTime modified, FileTime accessed, FileTime created, String flags,
-            List<String> acl, Map<String, String> attributes) {
-        static Look at(Path path, List<String> names) throws Exception {
+            List<String> acl, Map<Attribute, Read> attributes) {
+        static Look at(Path path, List<Attribute> given) throws Exception {
             BasicFileAttributes basic = Files.readAttributes(path, BasicFileAttributes.class, NOFOLLOW);
             String mode = MacProbe.mode(path, NOFOLLOW);
-            Map<String, String> attributes = new LinkedHashMap<>();
-            for (String name : names) {
-                String value = read(path, name);
-                if (value != null) {
-                    attributes.put(name, value);
-                }
+            Map<Attribute, Read> attributes = new LinkedHashMap<>();
+            for (Attribute attribute : given) {
+                attributes.put(attribute, read(path, attribute));
             }
             return new Look(mode, basic.lastModifiedTime(), basic.lastAccessTime(), basic.creationTime(),
                     MacProbe.MAC ? MacProbe.flags(path) : "-", MacProbe.MAC ? MacProbe.acl(path) : List.of(),
                     attributes);
         }
 
-        /** An attribute's value, or null when the path has none that can be read. */
-        private static String read(Path path, String label) throws Exception {
+        private static Read read(Path path, Attribute attribute) throws Exception {
             if (MacProbe.MAC) {
-                MacProbe.Ran ran = MacProbe.run("/usr/bin/xattr", "-s", "-px", attributeName(label), path.toString());
-                return ran.status() == 0 ? ran.output().replaceAll("\\s", "") : null;
+                MacProbe.Ran ran = MacProbe.run("/usr/bin/xattr", "-s", "-px", attribute.name, path.toString());
+                if (ran.status() == 0) {
+                    return new Read(ran.output().replaceAll("\\s", "").toLowerCase(java.util.Locale.ROOT), null);
+                }
+                boolean none = ran.output().contains("No such xattr");
+                return new Read(null, none ? null : "status " + ran.status() + " " + ran.output().strip());
             }
             try {
                 var view = Files.getFileAttributeView(path, UserDefinedFileAttributeView.class, NOFOLLOW);
                 ByteBuffer value = ByteBuffer.allocate(64);
-                view.read(label, value);
-                return new String(value.array(), 0, value.position(), StandardCharsets.US_ASCII);
+                view.read(attribute.name, value);
+                return new Read(HexFormat.of().formatHex(value.array(), 0, value.position()), null);
             } catch (IOException e) {
                 MacProbe.detail(e);
-                return null;
+                String reason = String.valueOf(MacProbe.reason(e));
+                return new Read(null, reason.contains("No data available") ? null : reason);
             }
-        }
-    }
-
-    /** Replacing a target that is a link, a folder or a decorated file, and what survives beside it. */
-    private static void replace(MacProbe.Probe probe, String kind, Op op) throws Exception {
-        int number = ++cases;
-        Path source = Files.createDirectory(from.resolve("c" + number)).resolve("s");
-        Path folder = Files.createDirectory(to.resolve("t" + number));
-        Path victim = Files.createDirectory(folder.resolve("victim"));
-        Path victimFile = Files.writeString(victim.resolve("kept"), "kept");
-        Path target = folder.resolve("t");
-        Files.writeString(source, "new");
-        List<String> attributes = kind.equals("decorated") ? names(Kind.FILE) : List.of();
-        switch (kind) {
-            case "decorated" -> {
-                Files.writeString(target, "old");
-                decorate(target);
-            }
-            case "locked" -> {
-                Files.writeString(target, "old");
-                MacProbe.setFlag("uchg", target);
-            }
-            case "link-to-file" -> Files.createSymbolicLink(target, victimFile);
-            case "link-to-folder" -> Files.createSymbolicLink(target, victim);
-            case "empty-folder" -> Files.createDirectory(target);
-            case "full-folder" -> {
-                Files.createDirectory(target);
-                Files.writeString(target.resolve("inside"), "old");
-            }
-            case "fifo" -> {
-                MacProbe.must("/usr/bin/mkfifo", target.toString());
-                MacProbe.require(MacProbe.isFifo(target), "fifo");
-            }
-            default -> throw new AssertionError(kind);
-        }
-        Look old = Look.at(target, attributes);
-        Look fresh = Look.at(source, List.of());
-        probe.ready();
-        String result = MacProbe.releasing(probe, () -> switch (op) {
-            case COPY -> Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
-            case COPY_WITH_ATTRIBUTES -> Files.copy(source, target,
-                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
-            case MOVE -> Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
-        }, source, target);
-        probe.fact("result", result);
-        if (result.equals("unfinished")) {
-            return;
-        }
-        probe.fact("source", Files.exists(source, NOFOLLOW) ? "kept" : "gone");
-        probe.fact("victim", !Files.exists(victimFile) ? "gone"
-                : Files.readString(victimFile).equals("kept") ? "intact" : "changed");
-        List<String> extra = new ArrayList<>(MacProbe.names(folder));
-        extra.removeAll(List.of("t", "victim"));
-        probe.fact("extra-files", MacProbe.yes(!extra.isEmpty()));
-        String type = type(target);
-        probe.fact("target", type);
-        if (type.equals("none")) {
-            return;
-        }
-        Look after = Look.at(target, attributes);
-        probe.fact("mode", after.mode);
-        probe.fact("created", after.created.equals(old.created) ? "old-target"
-                : after.created.equals(fresh.created) ? "source" : "new");
-        probe.fact("modified", after.modified.equals(fresh.modified) ? "source"
-                : after.modified.equals(old.modified) ? "old-target" : "new");
-        if (MacProbe.MAC) {
-            probe.fact("flags", after.flags);
-        }
-        for (String name : attributes) {
-            String value = after.attributes.get(name);
-            probe.fact("xattr." + name, old.attributes.get(name) == null ? "setup failed"
-                    : value == null ? "gone" : value.equals(old.attributes.get(name)) ? "old-target" : "changed");
-        }
-        if (MacProbe.MAC && kind.equals("decorated")) {
-            probe.fact("acl", old.acl.isEmpty() ? "setup failed"
-                    : after.acl.isEmpty() ? "gone" : after.acl.equals(old.acl) ? "old-target" : "changed");
-        }
-        if (type.equals("file") && Files.isReadable(target)) {
-            String text = Files.readString(target, StandardCharsets.ISO_8859_1);
-            probe.fact("content", text.equals("new") ? "new" : text.equals("old") ? "old"
-                    : text.isEmpty() ? "empty" : "different");
         }
     }
 }

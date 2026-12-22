@@ -4,41 +4,25 @@
  *
  * cc -o mac-settings MacSettings.c -framework CoreFoundation && ./mac-settings MODE
  *
- * MODE is "settings", "codeset" or "tmpdir". It reads settings and writes nothing. A line that
- * begins "private." describes this Mac. The report compares it and never posts it.
+ * MODE is "settings", "codeset" or "tmpdir". It reads settings and writes nothing.
  */
 #include <CoreFoundation/CoreFoundation.h>
-#include <ctype.h>
+#include <errno.h>
 #include <langinfo.h>
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
-#include <sys/utsname.h>
 #include <unistd.h>
-
-/* The form of a locale name, with its letters and digits replaced. */
-static void shape(const char *label, const char *value) {
-    printf("%s.shape = ", label);
-    if (*value == 0) {
-        printf("empty");
-    }
-    for (; *value != 0 && *value != '@'; value++) {
-        unsigned char c = (unsigned char)*value;
-        putchar(islower(c) ? 'l' : isupper(c) ? 'U' : isdigit(c) ? '9' : c);
-    }
-    printf("%s\n", *value == '@' ? "@keywords" : "");
-}
 
 static void text(const char *label, CFStringRef value) {
     char bytes[256];
-    if (value == NULL || !CFStringGetCString(value, bytes, sizeof bytes, kCFStringEncodingUTF8)) {
-        printf("# no %s locale\n", label);
-        return;
+    if (value != NULL && CFStringGetCString(value, bytes, sizeof bytes, kCFStringEncodingUTF8)) {
+        printf("%s = %s\n", label, bytes);
+    } else {
+        printf("%s = failed\n", label);
     }
-    printf("private.%s = %s\n", label, bytes);
-    shape(label, bytes);
 }
 
 static void composed(unsigned code) {
@@ -58,7 +42,7 @@ static void composed(unsigned code) {
     CFRelease(value);
 }
 
-/* The user's own temporary folder, compared with TMPDIR. Trailing slashes do not count. */
+/* The user's own temporary folder, and what TMPDIR says beside it. */
 static void temporary(void) {
     char folder[1024];
     size_t length = confstr(_CS_DARWIN_USER_TEMP_DIR, folder, sizeof folder);
@@ -66,24 +50,29 @@ static void temporary(void) {
         printf("temporary.confstr = failed\n");
         return;
     }
-    printf("private.confstr = %s\n", folder);
-    printf("temporary.confstr-ends-with-slash = %s\n", folder[length - 2] == '/' ? "yes" : "no");
-    printf("temporary.confstr-under-var-folders = %s\n",
-           strncmp(folder, "/var/folders/", 13) == 0 ? "yes" : "no");
-    printf("temporary.confstr-writable = %s\n", access(folder, W_OK) == 0 ? "yes" : "no");
-    const char *variable = getenv("TMPDIR");
-    int same = 0;
-    if (variable != NULL) {
-        size_t a = strlen(folder), b = strlen(variable);
-        while (a > 1 && folder[a - 1] == '/') {
-            a--;
-        }
-        while (b > 1 && variable[b - 1] == '/') {
-            b--;
-        }
-        same = a == b && strncmp(folder, variable, a) == 0;
+    printf("temporary.confstr = %s\n", folder);
+    if (access(folder, W_OK) == 0) {
+        printf("temporary.confstr-writable = yes\n");
+    } else {
+        int error = errno;
+        printf("temporary.confstr-writable = errno %d (%s)\n", error, strerror(error));
     }
-    printf("temporary.confstr-is-TMPDIR = %s\n", same ? "yes" : "no");
+    const char *variable = getenv("TMPDIR");
+    printf("temporary.TMPDIR = %s\n", variable == NULL ? "unset" : variable);
+}
+
+static void zone(void) {
+    char link[1024];
+    ssize_t n = readlink("/etc/localtime", link, sizeof link - 1);
+    if (n < 0) {
+        int error = errno;
+        printf("zone.localtime-link = errno %d (%s)\n", error, strerror(error));
+    } else {
+        link[n] = 0;
+        printf("zone.localtime-link = %s\n", link);
+    }
+    CFTimeZoneRef system = CFTimeZoneCopySystem();
+    text("zone.CFTimeZone", system == NULL ? NULL : CFTimeZoneGetName(system));
 }
 
 int main(int argc, char **argv) {
@@ -104,37 +93,23 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    char version[64] = "";
+    char version[64];
     size_t size = sizeof version;
-    if (sysctlbyname("kern.osproductversion", version, &size, NULL, 0) != 0) {
-        strcpy(version, "failed");
-    }
-    printf("version.kern.osproductversion = %s\n", version);
-    struct utsname names;
-    if (uname(&names) == 0) {
-        printf("version.uname.sysname = %s\n", names.sysname);
-        printf("version.uname.machine = %s\n", names.machine);
+    if (sysctlbyname("kern.osproductversion", version, &size, NULL, 0) == 0) {
+        printf("version.kern.osproductversion = %s\n", version);
+    } else {
+        int error = errno;
+        printf("version.kern.osproductversion = errno %d (%s)\n", error, strerror(error));
     }
     temporary();
 
     CFArrayRef languages = CFLocaleCopyPreferredLanguages();
-    text("preferred", languages != NULL && CFArrayGetCount(languages) > 0
-                          ? (CFStringRef)CFArrayGetValueAtIndex(languages, 0)
-                          : NULL);
+    text("locale.preferred", languages != NULL && CFArrayGetCount(languages) > 0
+                                 ? (CFStringRef)CFArrayGetValueAtIndex(languages, 0)
+                                 : NULL);
     CFLocaleRef current = CFLocaleCopyCurrent();
-    text("current", current == NULL ? NULL : CFLocaleGetIdentifier(current));
-
-    char link[1024];
-    ssize_t n = readlink("/etc/localtime", link, sizeof link - 1);
-    link[n < 0 ? 0 : n] = 0;
-    CFTimeZoneRef zone = CFTimeZoneCopySystem();
-    char name[256] = "";
-    if (zone != NULL) {
-        CFStringGetCString(CFTimeZoneGetName(zone), name, sizeof name, kCFStringEncodingUTF8);
-    }
-    const char *tail = strstr(link, "zoneinfo/");
-    printf("zone.CFTimeZone-is-localtime-link-tail = %s\n",
-           tail != NULL && strcmp(tail + 9, name) == 0 ? "yes" : "no");
+    text("locale.current", current == NULL ? NULL : CFLocaleGetIdentifier(current));
+    zone();
 
     const unsigned codes[] = {0x212b, 0x2126, 0xf900, 0x0958, 0x1e9b, 0xac00};
     for (size_t i = 0; i < sizeof codes / sizeof *codes; i++) {

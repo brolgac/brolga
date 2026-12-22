@@ -6,7 +6,9 @@
  *
  * It works in a new folder inside FOLDER, with a fresh folder in it for each probe, and reads the
  * metadata of /, /dev and /dev/null. Run it as an ordinary user. A line is "key = value". A line
- * that starts with "#" is detail for the private log.
+ * that starts with "#" is detail.
+ *
+ * "./mac-files --space FOLDER" prints only the total and usable bytes that statfs gives.
  */
 #include <dirent.h>
 #include <errno.h>
@@ -29,33 +31,19 @@
 
 static char root[PATH_MAX];
 
-static const char *errname(int number) {
-    static const struct {
-        int number;
-        const char *name;
-    } names[] = {
-        {EPERM, "EPERM"},       {ENOENT, "ENOENT"},   {EIO, "EIO"},         {ENXIO, "ENXIO"},
-        {EBADF, "EBADF"},       {EACCES, "EACCES"},   {EBUSY, "EBUSY"},     {EEXIST, "EEXIST"},
-        {EXDEV, "EXDEV"},       {ENODEV, "ENODEV"},   {ENOTDIR, "ENOTDIR"}, {EISDIR, "EISDIR"},
-        {EINVAL, "EINVAL"},     {ENOTTY, "ENOTTY"},   {ENOSPC, "ENOSPC"},   {EROFS, "EROFS"},
-        {EMLINK, "EMLINK"},     {ERANGE, "ERANGE"},   {ENAMETOOLONG, "ENAMETOOLONG"},
-        {ENOTEMPTY, "ENOTEMPTY"}, {ELOOP, "ELOOP"},   {EILSEQ, "EILSEQ"},   {ENOTSUP, "ENOTSUP"},
-        {EOPNOTSUPP, "EOPNOTSUPP"}, {ENOSYS, "ENOSYS"}, {ENOTSOCK, "ENOTSOCK"},
-    };
-    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
-        if (names[i].number == number) {
-            return names[i].name;
-        }
-    }
-    return "E-other";
-}
-
 static void say(const char *value, const char *format, ...) {
     va_list arguments;
     va_start(arguments, format);
     vprintf(format, arguments);
     va_end(arguments);
     printf(" = %s\n", value);
+}
+
+/* "errno N (text)", for the number saved right after the call that failed. */
+static const char *failure(int number) {
+    static char text[128];
+    snprintf(text, sizeof text, "errno %d (%s)", number, strerror(number));
+    return text;
 }
 
 /* Records "ok" or the error of the call that returned code. Call it with that call as argument. */
@@ -65,20 +53,24 @@ static void outcome(long code, const char *format, ...) {
     va_start(arguments, format);
     vprintf(format, arguments);
     va_end(arguments);
-    printf(" = %s\n", code >= 0 ? "ok" : errname(number));
-    if (code < 0) {
-        printf("# errno %d %s\n", number, strerror(number));
-    }
+    printf(" = %s\n", code >= 0 ? "ok" : failure(number));
 }
 
-/* A setter's outcome, which is "no-effect" when it reported success and nothing changed. */
-static void setter(long code, int took, const char *format, ...) {
-    int number = errno;
+/* The errno of a failed call, or 0. Call it with that call as argument. */
+static int error_of(long code) {
+    return code < 0 ? errno : 0;
+}
+
+/*
+ * A setter's outcome, which is "no-effect" when it reported success and nothing changed. "seen"
+ * says whether the result could be read back.
+ */
+static void setter(int error, int seen, int took, const char *format, ...) {
     va_list arguments;
     va_start(arguments, format);
     vprintf(format, arguments);
     va_end(arguments);
-    printf(" = %s\n", code < 0 ? errname(number) : took ? "ok" : "no-effect");
+    printf(" = %s\n", error != 0 ? failure(error) : !seen ? "not read back" : took ? "ok" : "no-effect");
 }
 
 /* Starts a probe in a folder of its own. */
@@ -111,13 +103,21 @@ static int make_socket(const char *path) {
     return good;
 }
 
+/* Whether the mode is in force: the system refuses this access. */
+static int refused(const char *path, mode_t mode, int access_wanted) {
+    struct stat st;
+    errno = 0;
+    return lstat(path, &st) == 0 && (st.st_mode & 07777) == mode && access(path, access_wanted) != 0
+           && errno == EACCES;
+}
+
 /* Creates one subject under its own name in the current folder. */
 static int make_subject(const char *name) {
     int good = 0;
     if (strcmp(name, "file") == 0) {
         good = make_file("file", 0600);
     } else if (strcmp(name, "unreadable") == 0) {
-        good = make_file("unreadable", 0000);
+        good = make_file("unreadable", 0000) && refused("unreadable", 0000, R_OK);
     } else if (strcmp(name, "link") == 0) {
         good = make_file("file", 0600) && symlink("file", "link") == 0;
     } else if (strcmp(name, "dangling") == 0) {
@@ -125,10 +125,11 @@ static int make_subject(const char *name) {
     } else if (strcmp(name, "folder") == 0) {
         good = mkdir("folder", 0700) == 0 && make_file("folder/inside", 0600) && make_file("folder/second", 0600);
     } else if (strcmp(name, "closed") == 0) {
-        good = mkdir("closed", 0700) == 0 && make_file("closed/inside", 0600) && chmod("closed", 0000) == 0;
+        good = mkdir("closed", 0700) == 0 && make_file("closed/inside", 0600) && chmod("closed", 0000) == 0
+               && refused("closed", 0000, R_OK) && refused("closed", 0000, X_OK);
     } else if (strcmp(name, "unsearchable") == 0) {
         good = mkdir("unsearchable", 0700) == 0 && make_file("unsearchable/inside", 0600)
-               && chmod("unsearchable", 0600) == 0;
+               && chmod("unsearchable", 0600) == 0 && refused("unsearchable", 0600, X_OK);
     } else if (strcmp(name, "fifo") == 0) {
         good = mkfifo("fifo", 0600) == 0;
     } else if (strcmp(name, "socket") == 0) {
@@ -139,6 +140,7 @@ static int make_subject(const char *name) {
 
 /* A fresh folder that holds the subject, or a failed setup recorded under the probe's key. */
 static int with_subject(const char *name, const char *format, ...) {
+    errno = 0;
     if (fresh() && make_subject(name)) {
         return 1;
     }
@@ -147,16 +149,36 @@ static int with_subject(const char *name, const char *format, ...) {
     va_start(arguments, format);
     vprintf(format, arguments);
     va_end(arguments);
-    printf(".setup = failed\n# setup %s: %s\n", name, strerror(number));
+    printf(".setup = failed\n# setup %s: %s\n", name, number == 0 ? "the mode is not enforced" : strerror(number));
     return 0;
 }
 
-static struct stat look(const char *path) {
-    struct stat st;
-    if (lstat(path, &st) != 0) {
-        memset(&st, 0, sizeof st);
+/* lstat, with a failure recorded under the key. */
+static int look(const char *path, struct stat *st, const char *format, ...) {
+    if (lstat(path, st) == 0) {
+        return 1;
     }
-    return st;
+    int number = errno;
+    va_list arguments;
+    va_start(arguments, format);
+    vprintf(format, arguments);
+    va_end(arguments);
+    printf(" = %s\n", failure(number));
+    return 0;
+}
+
+static void mode_of(const char *path, const char *format, ...) {
+    struct stat st;
+    int error = error_of(lstat(path, &st));
+    va_list arguments;
+    va_start(arguments, format);
+    vprintf(format, arguments);
+    va_end(arguments);
+    if (error != 0) {
+        printf(" = %s\n", failure(error));
+    } else {
+        printf(" = %o\n", (unsigned)(st.st_mode & 07777));
+    }
 }
 
 static int set_created(const char *path, int fd, time_t seconds, unsigned long options) {
@@ -190,24 +212,31 @@ static void held(const char *how, int flags, const char *name) {
     char names[2000];
     outcome(flistxattr(fd, names, sizeof names, 0), "open.%s.%s.flistxattr", how, name);
 
+    struct stat now;
     mode_t mode = (st.st_mode & 07777) == 0640 ? 0650 : 0640;
-    code = fchmod(fd, mode);
-    setter(code, (look(name).st_mode & 07777) == mode, "open.%s.%s.fchmod", how, name);
+    int error = error_of(fchmod(fd, mode));
+    int seen = lstat(name, &now) == 0;
+    setter(error, seen, seen && (now.st_mode & 07777) == mode, "open.%s.%s.fchmod", how, name);
     struct timespec times[2] = {{1000000000, 0}, {1000000000, 0}};
-    code = futimens(fd, times);
-    setter(code, look(name).st_mtimespec.tv_sec == 1000000000, "open.%s.%s.futimens", how, name);
-    code = set_created(NULL, fd, 900000000, 0);
-    setter(code, look(name).st_birthtimespec.tv_sec == 900000000, "open.%s.%s.fsetattrlist-created", how, name);
+    error = error_of(futimens(fd, times));
+    seen = lstat(name, &now) == 0;
+    setter(error, seen, seen && now.st_mtimespec.tv_sec == 1000000000, "open.%s.%s.futimens", how, name);
+    error = error_of(set_created(NULL, fd, 900000000, 0));
+    seen = lstat(name, &now) == 0;
+    setter(error, seen, seen && now.st_birthtimespec.tv_sec == 900000000, "open.%s.%s.fsetattrlist-created",
+           how, name);
 
     if (S_ISLNK(st.st_mode)) {
         const char *expected = strcmp(name, "link") == 0 ? "file" : "nowhere";
         char target[200];
         ssize_t n = freadlink(fd, target, sizeof target - 1);
+        error = error_of(n);
         target[n < 0 ? 0 : n] = 0;
-        setter(n, strcmp(target, expected) == 0, "open.%s.%s.freadlink", how, name);
+        setter(error, 1, strcmp(target, expected) == 0, "open.%s.%s.freadlink", how, name);
         n = readlinkat(fd, "", target, sizeof target - 1);
+        error = error_of(n);
         target[n < 0 ? 0 : n] = 0;
-        setter(n, strcmp(target, expected) == 0, "open.%s.%s.readlinkat-empty", how, name);
+        setter(error, 1, strcmp(target, expected) == 0, "open.%s.%s.readlinkat-empty", how, name);
     } else {
         char target[200];
         outcome(freadlink(fd, target, sizeof target), "open.%s.%s.freadlink", how, name);
@@ -217,19 +246,23 @@ static void held(const char *how, int flags, const char *name) {
 
 /* The calls a runtime would make by path, which needs no open. */
 static void by_path(const char *name) {
+    struct stat now;
     if (with_subject(name, "path.chmod.%s", name)) {
         mode_t mode = 0640;
-        int code = chmod(name, mode);
-        setter(code, (look(name).st_mode & 07777) == mode, "path.chmod.%s.result", name);
+        int error = error_of(chmod(name, mode));
+        int seen = lstat(name, &now) == 0;
+        setter(error, seen, seen && (now.st_mode & 07777) == mode, "path.chmod.%s.result", name);
     }
     if (with_subject(name, "path.utimensat.%s", name)) {
         struct timespec times[2] = {{1000000000, 0}, {1000000000, 0}};
-        int code = utimensat(AT_FDCWD, name, times, AT_SYMLINK_NOFOLLOW);
-        setter(code, look(name).st_mtimespec.tv_sec == 1000000000, "path.utimensat.%s.result", name);
+        int error = error_of(utimensat(AT_FDCWD, name, times, AT_SYMLINK_NOFOLLOW));
+        int seen = lstat(name, &now) == 0;
+        setter(error, seen, seen && now.st_mtimespec.tv_sec == 1000000000, "path.utimensat.%s.result", name);
     }
     if (with_subject(name, "path.set-created.%s", name)) {
-        int code = set_created(name, -1, 900000000, FSOPT_NOFOLLOW);
-        setter(code, look(name).st_birthtimespec.tv_sec == 900000000, "path.set-created.%s.result", name);
+        int error = error_of(set_created(name, -1, 900000000, FSOPT_NOFOLLOW));
+        int seen = lstat(name, &now) == 0;
+        setter(error, seen, seen && now.st_birthtimespec.tv_sec == 900000000, "path.set-created.%s.result", name);
     }
 }
 
@@ -418,28 +451,42 @@ static void stored_name(const char *label, const char *stored, const char *asked
     }
 }
 
+static unsigned long long bytes(unsigned long long blocks, unsigned long long size) {
+    return blocks * size;
+}
+
 static void volume_facts(void) {
-    struct statfs volume;
+    struct statfs volume, after;
     if (statfs(".", &volume) != 0) {
         outcome(-1, "volume.statfs");
         return;
     }
     say(volume.f_fstypename, "volume.type");
+    say(volume.f_mntonname, "volume.mounted-on");
+    say(volume.f_mntfromname, "volume.mounted-from");
     printf("volume.block = %u\n", (unsigned)volume.f_bsize);
     say((volume.f_flags & MNT_RDONLY) != 0 ? "yes" : "no", "volume.read-only");
-    say(volume.f_bavail > 0 ? "yes" : "no", "volume.usable-positive");
+    printf("volume.total = %llu\n", bytes(volume.f_blocks, volume.f_bsize));
+    printf("volume.usable = %llu\n", bytes(volume.f_bavail, volume.f_bsize));
 
-    unsigned long long usable = (unsigned long long)volume.f_bavail * volume.f_bsize;
-    printf("private.statfs.usable = %llu\n", usable);
-    printf("private.statfs.total = %llu\n", (unsigned long long)volume.f_blocks * volume.f_bsize);
     struct statvfs other;
     if (statvfs(".", &other) != 0) {
         outcome(-1, "volume.statvfs");
         return;
     }
-    unsigned long long narrow = (unsigned long long)other.f_bavail * other.f_frsize;
-    unsigned long long apart = narrow > usable ? narrow - usable : usable - narrow;
-    say(apart <= usable / 100 + (1ULL << 26) ? "yes" : "no", "volume.statvfs-usable-matches-statfs");
+    if (statfs(".", &after) != 0) {
+        outcome(-1, "volume.statfs-again");
+        return;
+    }
+    unsigned long long narrow = bytes(other.f_bavail, other.f_frsize);
+    unsigned long long first = bytes(volume.f_bavail, volume.f_bsize);
+    unsigned long long second = bytes(after.f_bavail, after.f_bsize);
+    unsigned long long low = first < second ? first : second;
+    unsigned long long high = first < second ? second : first;
+    printf("volume.statvfs.usable = %llu\n", narrow);
+    /* Free space moves, so statvfs is bracketed by a statfs reading on each side. */
+    say(narrow + volume.f_bsize >= low && narrow <= high + volume.f_bsize ? "yes" : "no",
+        "volume.statvfs-usable-matches-statfs");
 }
 
 static void link_modes(void) {
@@ -452,74 +499,98 @@ static void link_modes(void) {
     }
     /* The mode asked for is one that neither the link nor its target starts with. */
     if (with_subject("link", "link.fchmodat-nofollow")) {
-        printf("link.fchmodat-nofollow.link-before = %o\n", (unsigned)(look("link").st_mode & 07777));
+        mode_of("link", "link.fchmodat-nofollow.link-before");
         outcome(fchmodat(AT_FDCWD, "link", 0710, AT_SYMLINK_NOFOLLOW), "link.fchmodat-nofollow.result");
-        printf("link.fchmodat-nofollow.link-after = %o\n", (unsigned)(look("link").st_mode & 07777));
-        printf("link.fchmodat-nofollow.target-after = %o\n", (unsigned)(look("file").st_mode & 07777));
+        mode_of("link", "link.fchmodat-nofollow.link-after");
+        mode_of("file", "link.fchmodat-nofollow.target-after");
     }
     if (with_subject("link", "link.fchmod-symlink-fd")) {
-        printf("link.fchmod-symlink-fd.link-before = %o\n", (unsigned)(look("link").st_mode & 07777));
+        mode_of("link", "link.fchmod-symlink-fd.link-before");
         int fd = open("link", O_SYMLINK | O_CLOEXEC);
         if (fd < 0) {
             outcome(fd, "link.fchmod-symlink-fd.setup-open");
             return;
         }
         outcome(fchmod(fd, 0710), "link.fchmod-symlink-fd.result");
-        printf("link.fchmod-symlink-fd.link-after = %o\n", (unsigned)(look("link").st_mode & 07777));
-        printf("link.fchmod-symlink-fd.target-after = %o\n", (unsigned)(look("file").st_mode & 07777));
+        mode_of("link", "link.fchmod-symlink-fd.link-after");
+        mode_of("file", "link.fchmod-symlink-fd.target-after");
         close(fd);
     }
 }
 
-static void unlinks(void) {
+/* Whether a folder is still there after a call that should not have removed it. */
+static void kept(const char *path, const char *key) {
     struct stat st;
+    int error = error_of(lstat(path, &st));
+    say(error == 0 ? "yes" : error == ENOENT ? "no" : failure(error), "unlink.%s.folder-kept", key);
+}
+
+static void unlinks(void) {
     if (with_subject("folder", "unlink.folder")) {
         outcome(unlink("folder"), "unlink.folder.result");
-        say(lstat("folder", &st) == 0 ? "yes" : "no", "unlink.folder.folder-kept");
+        kept("folder", "folder");
     }
     if (with_subject("folder", "unlink.unlinkat-folder")) {
         outcome(unlinkat(AT_FDCWD, "folder", 0), "unlink.unlinkat-folder.result");
-        say(lstat("folder", &st) == 0 ? "yes" : "no", "unlink.unlinkat-folder.folder-kept");
+        kept("folder", "unlinkat-folder");
     }
     if (fresh() && mkdir("empty", 0700) == 0) {
         outcome(unlink("empty"), "unlink.empty-folder.result");
-        say(lstat("empty", &st) == 0 ? "yes" : "no", "unlink.empty-folder.folder-kept");
+        kept("empty", "empty-folder");
     } else {
         say("failed", "unlink.empty-folder.setup");
     }
 }
 
 static void times(void) {
-    if (with_subject("file", "times.set-created")) {
-        time_t born = look("file").st_birthtimespec.tv_sec;
+    struct stat before, st, file;
+    if (with_subject("file", "times.set-created") && look("file", &before, "times.set-created.setup")) {
         struct timeval old[2] = {{1000000000, 0}, {1000000000, 0}};
         outcome(utimes("file", old), "times.utimes-older.result");
-        time_t after = look("file").st_birthtimespec.tv_sec;
-        say(after == 1000000000 ? "as-modified" : after == born ? "unchanged" : "other",
-            "times.utimes-older.created");
+        if (look("file", &st, "times.utimes-older.created")) {
+            say(st.st_birthtimespec.tv_sec == 1000000000 ? "as-modified"
+                : st.st_birthtimespec.tv_sec == before.st_birthtimespec.tv_sec ? "unchanged"
+                                                                               : "other",
+                "times.utimes-older.created");
+        }
 
         outcome(set_created("file", -1, 1200000000, 0), "times.set-created.result");
-        struct stat st = look("file");
-        time_t created = st.st_birthtimespec.tv_sec, modified = st.st_mtimespec.tv_sec;
-        say(created == 1200000000 ? "as-set" : created == modified ? "as-modified" : "other",
-            "times.set-created.created");
-        say(modified == 1000000000 ? "as-set" : modified == 1200000000 ? "as-created" : "other",
-            "times.set-created.modified");
+        if (look("file", &st, "times.set-created.created")) {
+            time_t created = st.st_birthtimespec.tv_sec, modified = st.st_mtimespec.tv_sec;
+            say(created == 1200000000 ? "as-set" : created == modified ? "as-modified" : "other",
+                "times.set-created.created");
+            say(modified == 1000000000 ? "as-set" : modified == 1200000000 ? "as-created" : "other",
+                "times.set-created.modified");
+        }
     }
-    if (with_subject("link", "times.set-created-on-link")) {
-        time_t born = look("link").st_birthtimespec.tv_sec;
-        time_t target = look("file").st_birthtimespec.tv_sec;
+    if (with_subject("link", "times.set-created-on-link") && look("link", &before, "times.set-created-on-link.setup")
+        && look("file", &file, "times.set-created-on-link.setup")) {
         outcome(set_created("link", -1, 800000000, FSOPT_NOFOLLOW), "times.set-created-on-link.result");
-        time_t link = look("link").st_birthtimespec.tv_sec;
-        say(link == 800000000 ? "as-set" : link == born ? "unchanged" : "other",
-            "times.set-created-on-link.link");
-        time_t after = look("file").st_birthtimespec.tv_sec;
-        say(after == target ? "unchanged" : after == 800000000 ? "as-set" : "other",
-            "times.set-created-on-link.target");
+        if (look("link", &st, "times.set-created-on-link.link")) {
+            say(st.st_birthtimespec.tv_sec == 800000000 ? "as-set"
+                : st.st_birthtimespec.tv_sec == before.st_birthtimespec.tv_sec ? "unchanged"
+                                                                               : "other",
+                "times.set-created-on-link.link");
+        }
+        if (look("file", &st, "times.set-created-on-link.target")) {
+            say(st.st_birthtimespec.tv_sec == file.st_birthtimespec.tv_sec ? "unchanged"
+                : st.st_birthtimespec.tv_sec == 800000000 ? "as-set"
+                                                          : "other",
+                "times.set-created-on-link.target");
+        }
     }
 }
 
 int main(int argc, char **argv) {
+    if (argc == 3 && strcmp(argv[1], "--space") == 0) {
+        struct statfs volume;
+        if (statfs(argv[2], &volume) != 0) {
+            perror("statfs");
+            return 1;
+        }
+        printf("%llu %llu\n", bytes(volume.f_blocks, volume.f_bsize), bytes(volume.f_bavail, volume.f_bsize));
+        return 0;
+    }
     if (argc != 2 || geteuid() == 0) {
         fprintf(stderr, "usage: mac-files FOLDER, as an ordinary user\n");
         return 2;
