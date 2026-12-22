@@ -16,7 +16,7 @@ The library starts from TeaVM's classes (decision 0001). TeaVM's `TCRC32` and `T
 - The fixtures `ChecksumValues`, `ChecksumBuffers` and `CheckedStreams` match OpenJDK 25.
 - In the review, our classes and the JDK's ran side by side in one JVM. 60,000 random sequences of 20 calls each, over arrays and over heap, read-only, sliced and direct buffers, gave the same value after every call.
 - A program that uses one of the three classes links 3 to 4 KB for it.
-- A CRC of 100 MB takes about 10 times as long as on the JVM, and an Adler-32 about 1.3 times as long (one pinned core, median of three processes).
+- Over 100 MB, `CRC32` takes 10.5 times as long as on the JVM (59.8 against 5.7 ms), `CRC32C` 7.5 times and `Adler32` 1.3 times (one pinned core, median of three processes).
 
 ## What is given up
 
