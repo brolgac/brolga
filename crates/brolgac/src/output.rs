@@ -40,7 +40,8 @@ impl Staging {
         let owner_only = Permissions::from_mode(0o700);
         tempfile::Builder::new()
             .prefix("brolgac-link-")
-            // Nobody else may swap the executable before it is installed.
+            // Nobody without write access to the temporary folder can swap the executable
+            // before it is installed.
             .permissions(owner_only.clone())
             .tempdir_in(&under)
             .and_then(|folder| {

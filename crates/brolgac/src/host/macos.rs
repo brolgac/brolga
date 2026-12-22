@@ -71,9 +71,14 @@ pub(crate) struct PrivateFile {
 
 impl PrivateFile {
     fn new() -> Result<Self, CompilerError> {
+        Self::swept_by(Command::new("/bin/sh"))
+    }
+
+    /// [`PrivateFile::new`] with the sweeper run by `shell`.
+    fn swept_by(shell: Command) -> Result<Self, CompilerError> {
         let folder = Staging::new()?;
         let path = folder.object();
-        let sweeper = Sweeper::watch(&path).map_err(|e| {
+        let sweeper = Sweeper::watch(shell, &path).map_err(|e| {
             CompilerError::Linker(format!(
                 "cannot run `/bin/sh`, which removes the object file if brolgac is stopped: {e}"
             ))
@@ -127,13 +132,20 @@ impl ObjectFile for PrivateFile {
 struct Sweeper(Child);
 
 impl Sweeper {
-    fn watch(object: &Path) -> io::Result<Self> {
+    fn watch(mut shell: Command, object: &Path) -> io::Result<Self> {
         let folder = object.parent().expect("an object file is in a folder");
+        let name = object.file_name().expect("an object file has a name");
         // It removes these two names and nothing else.
         const SWEEP: &str = r#"read -r _; /bin/rm -f -- "$1"; /bin/rmdir -- "$2""#;
-        Command::new("/bin/sh")
+        shell
             .args(["-c", SWEEP, "sh"])
-            .args([object, folder])
+            .args([name, folder.as_os_str()])
+            // A user's environment could end the `read` early or stop the script, as `TMOUT`,
+            // an exported `read` and `SHELLOPTS` do in bash.
+            .env_clear()
+            // `rm` gets a bare name in the folder the shell holds, so it removes nothing
+            // elsewhere if the folder's path comes to lead there.
+            .current_dir(folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -155,17 +167,91 @@ impl Drop for Sweeper {
 #[cfg(test)]
 mod tests {
     use std::{
-        os::unix::process::ExitStatusExt,
+        os::unix::{fs::symlink, process::ExitStatusExt},
         time::{Duration, Instant},
     };
+
+    use tempfile::TempDir;
 
     use super::*;
 
     /// Where [`an_owner_of_an_object_file`] writes the path of its object file.
     const REPORT: &str = "BROLGAC_TEST_OBJECT_REPORT";
 
+    /// The shell that owner runs its sweeper with, when it is not the product's.
+    const SHELL: &str = "BROLGAC_TEST_SWEEPER_SHELL";
+
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+    }
+
+    fn wait_for(done: impl Fn() -> bool, what: &str) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !done() {
+            assert!(Instant::now() < deadline, "{what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Another process that holds an object file, in a temporary folder of its own.
+    struct Owner {
+        process: Child,
+        work: TempDir,
+        temp: PathBuf,
+        object: PathBuf,
+    }
+
+    impl Owner {
+        /// Starts an owner from a command that `configure` may change.
+        fn start(configure: impl FnOnce(&mut Command)) -> Self {
+            let work = tempfile::tempdir().expect("temp dir");
+            let temp = work.path().join("tmp");
+            fs::create_dir(&temp).expect("mkdir");
+            let report = work.path().join("report");
+            let mut command = Command::new(std::env::current_exe().expect("this test binary"));
+            command
+                .args(["--exact", "host::macos::tests::an_owner_of_an_object_file"])
+                .env(REPORT, &report)
+                .env("TMPDIR", &temp)
+                .stdout(Stdio::null())
+                .process_group(0);
+            configure(&mut command);
+            let process = command.spawn().expect("spawn the owner");
+            let mut owner = Self {
+                process,
+                work,
+                temp,
+                object: PathBuf::new(),
+            };
+            wait_for(|| report.exists(), "no object file was made");
+            owner.object = PathBuf::from(fs::read_to_string(&report).expect("the report"));
+            assert!(owner.object.starts_with(&owner.temp) && owner.object.exists());
+            owner
+        }
+
+        /// Ends the owner with `signal`.
+        fn end(&mut self, signal: libc::c_int) {
+            let group = -libc::pid_t::try_from(self.process.id()).expect("pid");
+            // SAFETY: the group holds only the owner, which has not been waited for.
+            let sent = unsafe { libc::kill(group, signal) };
+            assert_eq!(sent, 0);
+            assert_eq!(self.process.wait().expect("wait").signal(), Some(signal));
+        }
+
+        fn wait_for_an_empty_temporary_folder(&self, what: &str) {
+            wait_for(
+                || fs::read_dir(&self.temp).expect("read tmp").next().is_none(),
+                what,
+            );
+        }
+    }
+
+    impl Drop for Owner {
+        fn drop(&mut self) {
+            // A failed test leaves no owner asleep. Both do nothing once it has been waited for.
+            let _ = self.process.kill();
+            let _ = self.process.wait();
+        }
     }
 
     #[test]
@@ -181,13 +267,21 @@ mod tests {
         assert!(!folder.exists(), "{}", folder.display());
     }
 
-    /// Not a test of its own. The test below runs it in another process and stops that process.
+    /// Not a test of its own. The tests below run it in another process and stop that process.
     #[test]
     fn an_owner_of_an_object_file() {
         let Some(report) = std::env::var_os(REPORT).map(PathBuf::from) else {
             return;
         };
-        let object = PrivateFile::new().expect("an object file");
+        let object = match std::env::var_os(SHELL) {
+            Some(shell) => {
+                let mut shell = Command::new(shell);
+                shell.arg("--posix");
+                PrivateFile::swept_by(shell)
+            }
+            None => PrivateFile::new(),
+        }
+        .expect("an object file");
         fs::write(object.path(), b"bytes").expect("write by path");
         let partial = report.with_extension("partial");
         fs::write(&partial, object.path().as_os_str().as_encoded_bytes()).expect("report");
@@ -197,50 +291,72 @@ mod tests {
 
     #[test]
     fn a_signal_that_stops_the_owner_removes_the_object_file() {
-        let wait_for = |done: &dyn Fn() -> bool, what: &str| {
-            let deadline = Instant::now() + Duration::from_secs(60);
-            while !done() {
-                assert!(Instant::now() < deadline, "{what}");
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        };
         for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGKILL] {
-            let work = tempfile::tempdir().expect("temp dir");
-            let temp = work.path().join("tmp");
-            fs::create_dir(&temp).expect("mkdir");
-            let report = work.path().join("report");
-            let mut owner = Command::new(std::env::current_exe().expect("this test binary"));
-            owner
-                .args(["--exact", "host::macos::tests::an_owner_of_an_object_file"])
-                .env(REPORT, &report)
-                .env("TMPDIR", &temp)
-                .stdout(Stdio::null())
-                .process_group(0);
-            // SAFETY: `signal` is async-signal-safe. A test run in the background inherits an
-            // ignored SIGINT, which the owner would inherit in turn.
-            unsafe {
-                owner.pre_exec(move || {
-                    if signal != libc::SIGKILL {
-                        libc::signal(signal, libc::SIG_DFL);
-                    }
-                    Ok(())
-                });
-            }
-            let mut owner = owner.spawn().expect("spawn the owner");
-            wait_for(&|| report.exists(), "no object file was made");
-            let object = PathBuf::from(fs::read_to_string(&report).expect("the report"));
-            assert!(object.starts_with(&temp) && object.exists());
-
-            // SAFETY: the group holds only the owner, which has not been waited for.
-            let sent =
-                unsafe { libc::kill(-libc::pid_t::try_from(owner.id()).expect("pid"), signal) };
-            assert_eq!(sent, 0);
-            assert_eq!(owner.wait().expect("wait").signal(), Some(signal));
-            wait_for(
-                &|| fs::read_dir(&temp).expect("read tmp").next().is_none(),
-                &format!("signal {signal} left the folder"),
-            );
+            let mut owner = Owner::start(|command| {
+                // SAFETY: `signal` is async-signal-safe. A test run in the background inherits
+                // an ignored SIGINT, which the owner would inherit in turn.
+                unsafe {
+                    command.pre_exec(move || {
+                        if signal != libc::SIGKILL {
+                            libc::signal(signal, libc::SIG_DFL);
+                        }
+                        Ok(())
+                    });
+                }
+            });
+            owner.end(signal);
+            owner.wait_for_an_empty_temporary_folder(&format!("signal {signal} left the folder"));
         }
+    }
+
+    /// Runs an owner whose environment sets `name`, and checks that its sweeper waits while it
+    /// lives and removes the file when it is killed. The `/bin/sh` of macOS is bash, which these
+    /// variables change. That of most Linux systems is not, so this names bash.
+    fn assert_bash_sweeper_ignores(name: &str, value: &str) {
+        let mut owner = Owner::start(|command| {
+            command.env(SHELL, "/bin/bash").env(name, value);
+        });
+        // Longer than the `TMOUT` a test gives.
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(owner.object.exists(), "{name} ended the wait");
+        owner.end(libc::SIGKILL);
+        owner.wait_for_an_empty_temporary_folder(&format!("{name} left the folder"));
+    }
+
+    #[test]
+    fn a_users_tmout_does_not_end_the_sweepers_wait() {
+        assert_bash_sweeper_ignores("TMOUT", "1");
+    }
+
+    #[test]
+    fn a_users_exported_read_does_not_replace_the_sweepers() {
+        assert_bash_sweeper_ignores("BASH_FUNC_read%%", "() { return 0; }");
+    }
+
+    #[test]
+    fn a_users_errexit_does_not_stop_the_sweeper() {
+        assert_bash_sweeper_ignores("SHELLOPTS", "errexit");
+    }
+
+    #[test]
+    fn a_folder_name_that_leads_elsewhere_costs_nothing_there() {
+        let mut owner = Owner::start(|_| {});
+        let folder = owner.object.parent().expect("a folder");
+        let held = owner.work.path().join("held");
+        let other = owner.work.path().join("other");
+        fs::create_dir(&other).expect("mkdir");
+        let theirs = other.join("object.o");
+        fs::write(&theirs, b"theirs").expect("write");
+        fs::rename(folder, &held).expect("rename");
+        symlink(&other, folder).expect("symlink");
+
+        owner.end(libc::SIGKILL);
+        let ours = held.join("object.o");
+        wait_for(
+            || !ours.exists() || !theirs.exists(),
+            "the sweeper removed nothing",
+        );
+        assert!(theirs.exists(), "the sweeper followed the folder's name");
     }
 
     #[test]
