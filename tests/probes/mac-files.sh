@@ -1,324 +1,475 @@
 #!/bin/sh
 # Probes for brolga issue #526: files, paths and host facts on macOS.
 #
-#     sh tests/probes/mac-files.sh [RESULTS_FILE]
+#     sh /path/to/mac-files.sh
 #
-# Needs JDK 25 on PATH. Apple's command line tools are needed for the C probes; without them the
-# Java probes still run. Run it as an ordinary user. It takes under two minutes. The sources it
-# builds, Mac*.java and Mac*.c, lie beside it.
+# Run it as an ordinary user, from a folder you can write to. Pick one outside Desktop, Documents,
+# Downloads, iCloud Drive and external drives, so that macOS has no reason to ask for permission.
+# It needs JDK 25 on PATH. Apple's command line tools are needed for the C probes; without them the
+# Java probes still run. Every step has a time limit, so a stuck one is cut off. Its sources,
+# Mac*.java and Mac*.c, lie beside it.
 #
-# What this touches:
-#   * It makes one new folder under $TMPDIR, does all its work there, and deletes it at the end.
-#   * On a Mac it creates two small disk images in that folder (ExFAT and case-sensitive APFS),
-#     mounts them inside the folder without showing them in Finder, and detaches them at the end.
-#     On Linux it uses one new folder in /dev/shm in their place, and deletes that too.
-#   * Inside the folder it sets file flags (including "locked"), ACL entries and extended
+# What you post
+#   The script makes one new folder, brolga526-results.XXXXXX, in the current folder.
+#     post-this.txt    attach this to the issue. It holds fixed keys with checked values.
+#     private-log.txt  keep this one. It can name your computer, folders and settings.
+#
+# What else it touches
+#   * It does its work in one new folder under $TMPDIR, which it deletes at the end. TMPDIR, and
+#     the folder of the sources, must be plain paths: letters, digits and / . _ + - only.
+#   * On a Mac it creates two 40 MB disk images in that folder (ExFAT and case-sensitive APFS),
+#     mounts them inside it without showing them in Finder, and detaches them at the end. When it
+#     can't tell that they are detached, it deletes nothing and says what to do. On Linux it uses
+#     one new folder in /dev/shm in their place.
+#   * Inside those folders it sets file flags (including "locked"), ACL entries and extended
 #     attributes on its own files.
 #   * It reads the metadata of /, /dev, /dev/null, /tmp, /etc/localtime, /usr/share/zoneinfo and
 #     /etc/mime.types, and reads your locale and time zone settings.
-#   * It writes one results file: RESULTS_FILE, or macos-526-results.txt in the current folder.
 #   * It uses no network and changes no setting.
-#
-# The results file holds no user name, home path, host name or serial number. Your locale and time
-# zone are compared inside the script and reported as yes/no and as shapes such as "ll_UU".
 set -u
+unset CDPATH
+unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
+umask 022
+
+# Where the system's own tools are. A Mac's PATH can put other ones with other options first.
+system_path=/usr/bin:/bin:/usr/sbin:/sbin
 
 refuse() {
-    echo "$1" >&2
+    printf '%s\n' "$1" >&2
     exit 1
 }
 
-# Every path is made absolute here, because the probes run from the work folder.
-src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
-out=${1:-macos-526-results.txt}
-case $out in
-    /*) ;;
-    *) out=$PWD/$out ;;
+# limited SECONDS reap|keep keep|clear COMMAND...
+# Runs a command in a process group of its own, which is killed at the limit or on an interrupt.
+# With "reap" the group is also killed when the command ends. With "clear" the command gets no
+# locale variables. The status is 124 after the limit.
+limiter='
+use POSIX qw(WNOHANG);
+my ($seconds, $mode, $locale) = splice @ARGV, 0, 3;
+delete @ENV{grep { /^(LC_|LANG$|LANGUAGE$)/ } keys %ENV} if $locale eq "clear";
+my $signal;
+for my $name (qw(INT TERM HUP)) {
+    $SIG{$name} = sub { $signal = $name } unless ($SIG{$name} || "") eq "IGNORE";
+}
+my $child = fork;
+die "fork: $!\n" unless defined $child;
+if (!$child) {
+    setpgrp 0, 0;
+    exec { $ARGV[0] } @ARGV;
+    warn "cannot run $ARGV[0]: $!\n";
+    POSIX::_exit(127);
+}
+setpgrp $child, $child;
+my $status;
+sub wait_for {
+    my ($end) = @_;
+    while (!defined $status && time < $end) {
+        if (waitpid($child, WNOHANG) == $child) { $status = $?; }
+        else { select undef, undef, undef, 0.05; }
+    }
+}
+my $end = time + $seconds;
+while (!defined $status && !$signal && time < $end) {
+    wait_for(time + 1);
+}
+if (!defined $status) {
+    kill "TERM", -$child;
+    kill "CONT", -$child;
+    wait_for(time + 3);
+    kill "KILL", -$child;
+    wait_for(time + 3);
+    if ($signal) { $SIG{$signal} = "DEFAULT"; kill $signal, $$; }
+    exit 124;
+}
+kill "KILL", -$child if $mode eq "reap";
+if ($signal) { $SIG{$signal} = "DEFAULT"; kill $signal, $$; }
+exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
+'
+limited() {
+    perl -e "$limiter" "$@"
+}
+
+# Succeeds for a path of letters, digits and / . _ + - only.
+plain() (
+    LC_ALL=C
+    case $1 in
+        *[!A-Za-z0-9/._+-]*) exit 1 ;;
+    esac
+)
+
+# ---- what is needed, before anything is created --------------------------------
+
+# Both folders are made absolute, and a trailing "x" keeps a newline at the end of a name.
+case $0 in
+    */*) src=${0%/*} ;;
+    *) src=. ;;
 esac
+case $src in
+    /*) ;;
+    *) src=./$src ;;
+esac
+src=$(cd -- "$src/" && pwd -P && echo x) || exit 1
+src=${src%?x}
+plain "$src" || refuse "The probe sources are in a folder whose path holds more than letters, digits and / . _ + - . Move them to a plain folder."
 
-mac=no
-[ "$(uname -s)" = Darwin ] && mac=yes
+tmp=${TMPDIR:-/tmp}
+case $tmp in
+    /*) parent=$tmp ;;
+    *) parent=./$tmp ;;
+esac
+parent=$(cd -- "$parent" 2>/dev/null && pwd -P && echo x) || refuse "TMPDIR is not a folder. Set TMPDIR to a plain folder, such as /tmp."
+parent=${parent%?x}
+plain "$tmp" && plain "$parent" || refuse "TMPDIR holds more than letters, digits and / . _ + - . Set TMPDIR to a plain folder, such as /tmp."
 
-# These add options and a line of output to every Java run, and can name private paths.
-unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
-
-[ "$(id -u)" != 0 ] || refuse "Run this as an ordinary user, not root."
-command -v java >/dev/null || refuse "A JDK 25 must be on PATH."
-version=$(javac -J-XX:-UsePerfData -version 2>/dev/null | sed -n 's/^javac \([0-9]*\).*/\1/p')
-[ "${version:-0}" -ge 25 ] || refuse "A JDK 25 must be on PATH."
-
-# The results file is checked before the probes run, without creating or emptying it.
-case $out in */) refuse "$out is a folder. Name a results file." ;; esac
-if [ -e "$out" ]; then
-    [ -f "$out" ] && [ -w "$out" ] || refuse "Cannot write $out"
-else
-    trial=$(mktemp "$(dirname -- "$out")/.brolga526.XXXXXX" 2>/dev/null) || refuse "Cannot write $out"
-    rm -f "$trial"
+command -v perl >/dev/null || refuse "perl must be on PATH."
+mac=no platform=linux
+if [ "$(limited 10 reap keep uname -s)" = Darwin ]; then
+    mac=yes platform=mac
 fi
 
-work=
-shm=
-cleanup() {
-    trap '' INT TERM HUP
-    [ -n "$work" ] || return 0
+java=$(command -v java) || refuse "A JDK 25 must be on PATH."
+javac=$(command -v javac) || refuse "A JDK 25 must be on PATH."
+case $java in /*) ;; *) java=$PWD/$java ;; esac
+case $javac in /*) ;; *) javac=$PWD/$javac ;; esac
+[ $mac = no ] || PATH=$system_path:$PATH
+
+[ "$(limited 10 reap keep id -u)" != 0 ] || refuse "Run this as an ordinary user, not root."
+javac_version=$(limited 60 reap keep "$javac" -J-XX:-UsePerfData -version 2>/dev/null)
+javac_version=${javac_version#javac }
+javac_version=${javac_version%%[!0-9.]*}
+[ "${javac_version%%.*}" -ge 25 ] 2>/dev/null || refuse "A JDK 25 must be on PATH."
+
+# ---- results, work folder and cleanup ------------------------------------------
+
+results='' work='' shm='' current='' state=''
+made_exfat=no made_cs=no attach_exfat=none attach_cs=none images=no
+
+# Rewrites post-this.txt from the private log.
+report() {
+    [ -n "$work" ] && [ -f "$work/classes/MacReport.class" ] || return 0
+    limited 60 reap keep "$java" -XX:-UsePerfData -cp "$work/classes" MacReport "$platform" \
+        < "$log" > "$results/post-this.new" 2>> "$log" &&
+        limited 10 reap keep mv -f -- "$results/post-this.new" "$results/post-this.txt"
+}
+
+# The number of the device that holds a path, in $number.
+device() {
+    number=
+    limited 10 reap keep stat -f %d "$1" > "$work/device" 2>> "$log" || return 1
+    read -r number < "$work/device" || return 1
+    case $number in
+        '' | *[!0-9-]*) return 1 ;;
+    esac
+}
+
+# Whether an image's folder holds another device than the work folder: 0 yes, 1 no, 2 can't tell.
+mounted() {
+    device "$work" || return 2
+    work_device=$number
+    device "$work/mnt-$1" || return 2
+    [ "$number" != "$work_device" ]
+}
+
+# Detaches one image. Succeeds only when it is sure that nothing is mounted on its folder, and that
+# no unfinished attach can mount something there later.
+release() {
+    eval "made=\$made_$1 attach=\$attach_$1"
+    [ "$made" = yes ] || return 0
+    for force in no yes; do
+        mounted "$1"
+        case $? in
+            1) break ;;
+            2) return 1 ;;
+        esac
+        if [ $force = no ]; then
+            limited 60 reap keep hdiutil detach "$work/mnt-$1" -quiet >> "$log" 2>&1
+        else
+            limited 60 reap keep hdiutil detach "$work/mnt-$1" -force -quiet >> "$log" 2>&1
+        fi
+    done
+    mounted "$1"
+    [ $? = 1 ] && [ "$attach" != unknown ]
+}
+
+# Succeeds when the system lists no attached image from the work folder.
+nothing_attached() {
+    [ $images = yes ] || return 0
+    limited 30 reap keep hdiutil info > "$work/attached" 2>> "$log" || return 1
+    # The folder's own random name matches /var and /private/var alike.
+    limited 10 reap keep grep -qF -- "${work##*/}/" "$work/attached"
+    [ $? = 1 ]
+}
+
+# Deletes a folder this script made, without crossing into another file system. chflags and chmod -N
+# get no symbolic link, because chmod -N would act on the file the link names.
+remove() {
+    limited 60 reap keep chmod -R u+rwx "$1" > /dev/null 2>&1
+    if [ $mac = yes ]; then
+        limited 60 reap keep find "$1" -xdev ! -type l -exec chflags nouchg,nouappnd {} + >> "$log" 2>&1
+        limited 60 reap keep find "$1" -xdev ! -type l -exec chmod -N {} + >> "$log" 2>&1
+        limited 60 reap keep chmod -R u+rwx "$1" >> "$log" 2>&1
+        limited 60 reap keep rm -rf -x "$1" >> "$log" 2>&1
+    else
+        limited 60 reap keep rm -rf --one-file-system "$1" >> "$log" 2>&1
+    fi
+    [ ! -e "$1" ] || printf 'Some of %s could not be deleted. See %s.\n' "$1" "$log" >&2
+}
+
+delete_work() {
     cd / || return
     if [ $mac = yes ]; then
-        for name in exfat cs; do
-            mount | grep -qF " on $work/mnt-$name (" || continue
-            if ! hdiutil detach "$work/mnt-$name" -force -quiet; then
-                echo "Could not detach $work/mnt-$name. Detach it, then delete $work." >&2
-                return
-            fi
-        done
-        chflags -R -P nouchg,nouappnd "$work" 2>/dev/null
-        chmod -R -P -N "$work" 2>/dev/null
+        gone=yes
+        release exfat || gone=no
+        release cs || gone=no
+        nothing_attached || gone=no
+        if [ $gone = no ]; then
+            printf '\nNothing was deleted, because a disk image may still be attached or mounted.\n' >&2
+            printf 'Run "hdiutil info", and "hdiutil detach <device>" for each image that lies under\n' >&2
+            printf '%s\n' "$work" >&2
+            printf 'When it lists none of them, these delete the folder and its locked files:\n' >&2
+            printf '  chmod -R u+rwx %s\n' "$work" >&2
+            printf '  find %s -xdev ! -type l -exec chflags nouchg,nouappnd {} +\n' "$work" >&2
+            printf '  find %s -xdev ! -type l -exec chmod -N {} +\n' "$work" >&2
+            printf '  chmod -R u+rwx %s\n' "$work" >&2
+            printf '  rm -rf -x %s\n' "$work" >&2
+            return
+        fi
     fi
-    for folder in "$work" ${shm:+"$shm"}; do
-        chmod -R u+rwx "$folder" 2>/dev/null
-        rm -rf "$folder"
-    done
+    remove "$work"
+    [ -z "$shm" ] || remove "$shm"
+}
+
+cleanup() {
+    trap '' INT TERM HUP
+    [ -n "$results" ] || return 0
+    [ -z "$current" ] || printf '\n== end %s interrupted\n' "$current" >> "$log"
+    report
+    [ -z "$work" ] || delete_work
+    printf '\nThe results are in %s\n' "$results" >&2
+    printf '  post-this.txt    attach this to the issue\n' >&2
+    printf '  private-log.txt  keep this one to yourself\n' >&2
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/brolga526.XXXXXX") || exit 1
-work=$(cd "$work" && pwd -P) || exit 1
+here=$(pwd -P && echo x) || exit 1
+here=${here%?x}
+results=$(limited 10 reap keep mktemp -d "$here/brolga526-results.XXXXXX") ||
+    refuse "Cannot make a folder here. Run this from a folder you can write to."
+log=$results/private-log.txt
+limited 10 reap keep chmod 700 "$results" || exit 1
+printf 'PRIVATE. Do not post this file. It can name your computer, your folders and your settings.\n' > "$log"
+printf 'brolga #526 probe results\nsections.missing = all\n' > "$results/post-this.txt"
 
-mkdir "$work/classes" "$work/raw" "$work/here"
-cd "$work" || exit 1
+work=$(limited 10 reap keep mktemp -d "$parent/brolga526.XXXXXX") || exit 1
+cd -- "$work" || exit 1
+limited 10 reap keep mkdir classes here home names tmp tmpdir-moved || exit 1
 
-echo "Building..." >&2
-javac -J-XX:-UsePerfData -proc:none -d classes "$src/MacProbe.java" "$src/MacCopy.java" \
-    "$src/MacNames.java" "$src/MacAttributes.java" "$src/MacHost.java" || exit 1
-# A C probe that does not build leaves the compiler's messages in the results.
-c_probes=
+# ---- sections ------------------------------------------------------------------
+
+begin() {
+    current=$1 state=complete
+    printf 'Probing %s\n' "$1" >&2
+    printf '\n== begin %s\n' "$1" >> "$log"
+}
+# step SECONDS keep|clear COMMAND...
+step() {
+    seconds=$1 locale=$2
+    shift 2
+    limited "$seconds" reap "$locale" "$@" >> "$log" 2>&1 < /dev/null
+    status=$?
+    case $status in
+        0) ;;
+        124) state=timed-out ;;
+        *)
+            state=failed
+            printf '\n# exit status %s\n' "$status" >> "$log"
+            ;;
+    esac
+}
+finish() {
+    printf '\n== end %s %s\n' "$current" "$state" >> "$log"
+    current=''
+    report
+}
+skip() {
+    printf '\n== skip %s %s\n' "$1" "$2" >> "$log"
+}
+fact() {
+    printf '%s = %s\n' "$1" "$2" >> "$log"
+}
+
+printf 'Building...\n' >&2
+limited 180 reap keep "$javac" -J-XX:-UsePerfData -proc:none -encoding UTF-8 -d classes \
+    "$src/MacProbe.java" "$src/MacReport.java" "$src/MacCopy.java" "$src/MacNames.java" \
+    "$src/MacAttributes.java" "$src/MacHost.java" >> "$log" 2>&1 ||
+    refuse "The Java probes did not build. The private log says why."
+
+# ---- the machine, the C probes and the other volumes ---------------------------
+
+begin machine
+fact uname.s "$(limited 10 reap keep uname -s)"
+fact uname.m "$(limited 10 reap keep uname -m)"
+kernel=$(limited 10 reap keep uname -r)
+fact kernel "${kernel%%[!0-9.]*}"
+[ $mac = no ] || fact macos "$(limited 30 reap keep sw_vers -productVersion)"
+fact java "$javac_version"
+fact ulimit.open-files "$(ulimit -n)"
+
+compiler=no
+built_files=no built_copyfile=no built_settings=no
 build() {
     name=$1
     shift
-    if cc -o "mac-$name" "$@" 2>"raw/build-$name"; then
-        c_probes="$c_probes $name"
+    if limited 120 reap keep env TMPDIR="$work/tmp" cc -o "mac-$name" "$@" >> "$log" 2>&1; then
+        eval "built_$name=yes"
     fi
+    eval "fact built.$name \$built_$name"
 }
-if [ $mac = yes ] && xcode-select -p >/dev/null 2>&1; then
-    build files "$src/MacFiles.c"
-    build copyfile "$src/MacCopyfile.c"
-    build settings "$src/MacSettings.c" -framework CoreFoundation
+if [ $mac = yes ]; then
+    if limited 30 reap keep xcode-select -p > /dev/null 2>&1; then
+        compiler=yes
+    fi
+    fact c-compiler $compiler
+    if [ $compiler = yes ]; then
+        build files "$src/MacFiles.c"
+        build copyfile "$src/MacCopyfile.c"
+        build settings "$src/MacSettings.c" -framework CoreFoundation
+    fi
 fi
 
-# The other volumes are disk images inside the work folder.
-volumes=
+# image NAME FILESYSTEM. Succeeds when the image is mounted inside the work folder.
+image() {
+    images=yes
+    limited 90 reap keep hdiutil create -quiet -size 40m -fs "$2" -volname probe526 "$work/$1.dmg" >> "$log" 2>&1 || return 1
+    limited 10 reap keep mkdir "$work/mnt-$1" || return 1
+    eval "made_$1=yes attach_$1=unknown"
+    limited 90 keep keep hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$work/mnt-$1" "$work/$1.dmg" >> "$log" 2>&1
+    status=$?
+    # An attach that was cut short can still finish later, so its state stays unknown.
+    [ $status -lt 124 ] || return 1
+    eval "attach_$1=done"
+    [ $status = 0 ] && mounted "$1"
+}
+
+volume_exfat=no volume_cs=no
 if [ $mac = yes ]; then
-    for name in exfat cs; do
-        fs=ExFAT
-        [ $name = cs ] && fs="Case-sensitive APFS"
-        if hdiutil create -quiet -size 40m -fs "$fs" -volname probe526 "$work/$name.dmg" \
-            && mkdir "$work/mnt-$name" \
-            && hdiutil attach -quiet -nobrowse -mountpoint "$work/mnt-$name" "$work/$name.dmg"; then
-            volumes="$volumes $name"
+    image exfat ExFAT && volume_exfat=yes
+    fact volume.exfat $volume_exfat
+    image cs "Case-sensitive APFS" && volume_cs=yes
+    fact volume.cs $volume_cs
+else
+    if shm=$(limited 10 reap keep mktemp -d /dev/shm/brolga526.XXXXXX 2>> "$log"); then
+        fact volume.shm yes
+    else
+        shm=''
+        fact volume.shm no
+    fi
+fi
+finish
+
+# ---- host, locale and zone -----------------------------------------------------
+
+# A file and an argument whose names are not ASCII.
+: > "names/$(printf 'caf\303\251')"
+argument=$(printf 'arg\303\251')
+
+# skip_c SECTION NAME: records why a C probe's section cannot run.
+skip_c() {
+    if [ $compiler = yes ]; then
+        skip "$1" build-failed
+    else
+        skip "$1" no-compiler
+    fi
+}
+
+begin host
+step 60 keep "$java" -XX:-UsePerfData -cp classes MacHost "$work/names" "$argument" host
+finish
+
+# host_run LABEL MODE ENV_ARGUMENT [JAVA_OPTION...]
+# Runs the host probe under a setting of this script's choosing, with no other locale variables.
+host_run() {
+    label=$1 mode=$2 setting=$3
+    shift 3
+    begin "env.$label"
+    step 60 clear env "$setting" "$java" -XX:-UsePerfData "$@" -cp classes MacHost "$work/names" "$argument" "$mode"
+    if [ $built_settings = yes ]; then
+        case $mode in
+            forced | no-locale) step 30 clear env "$setting" ./mac-settings codeset ;;
+            tmpdir) step 30 clear env "$setting" ./mac-settings tmpdir ;;
+        esac
+    fi
+    finish
+}
+# Icelandic, so that "yes" to what was asked for is unlikely to describe the machine's own setting.
+host_run lc-all-c forced LC_ALL=C
+host_run lang-is-utf8 forced LANG=is_IS.UTF-8 -Dexpect.language=is -Dexpect.country=IS
+host_run lang-is-latin1 forced LANG=is_IS.ISO8859-1 -Dexpect.language=is -Dexpect.country=IS
+host_run no-locale no-locale PROBE526=1
+host_run tz-tokyo zone TZ=Asia/Tokyo -Dexpect.zone=Asia/Tokyo
+host_run tz-unknown zone TZ=Nowhere/City
+host_run tz-empty zone TZ=
+host_run tz-unset zone-unset -uTZ
+host_run tmpdir-moved tmpdir "TMPDIR=$work/tmpdir-moved"
+
+if [ $mac = yes ]; then
+    if [ $built_settings = yes ]; then
+        begin settings
+        step 30 clear env -uTZ ./mac-settings settings
+        finish
+        begin settings.lang-is
+        step 30 clear env LANG=is_IS.UTF-8 ./mac-settings settings
+        finish
+    else
+        skip_c settings
+        skip_c settings.lang-is
+    fi
+fi
+
+# ---- volumes -------------------------------------------------------------------
+
+# volume NAME FOLDER: every probe of one volume, under one locale of this script's choosing.
+volume() {
+    begin "copy.$1"
+    step 200 clear env LANG=en_US.UTF-8 "$java" -XX:-UsePerfData -Dprobe.seconds=150 -cp classes MacCopy "$work/here" "$2"
+    finish
+    begin "names.$1"
+    step 120 clear env LANG=en_US.UTF-8 "$java" -XX:-UsePerfData -Dprobe.seconds=90 -cp classes MacNames "$2"
+    finish
+    begin "attrs.$1"
+    step 120 clear env LANG=en_US.UTF-8 "$java" -XX:-UsePerfData -Dprobe.seconds=90 "-Duser.home=$work/home" \
+        -cp classes MacAttributes "$2"
+    finish
+    [ $mac = yes ] || return 0
+    for probes in files copyfile; do
+        eval "built=\$built_$probes"
+        if [ "$built" = yes ]; then
+            begin "$probes.$1"
+            step 60 clear "./mac-$probes" "$2"
+            finish
+        else
+            skip_c "$probes.$1"
         fi
     done
-elif [ -d /dev/shm ] && shm=$(mktemp -d /dev/shm/brolga526.XXXXXX); then
-    volumes=shm
+}
+
+volume same "$work/here"
+if [ $mac = yes ]; then
+    for name in exfat cs; do
+        eval "usable=\$volume_$name"
+        if [ "$usable" = yes ]; then
+            volume $name "$work/mnt-$name"
+        else
+            for kind in copy names attrs files copyfile; do
+                skip "$kind.$name" no-volume
+            done
+        fi
+    done
+elif [ -n "$shm" ]; then
+    volume shm "$shm"
+else
+    for kind in copy names attrs; do
+        skip "$kind.shm" no-volume
+    done
 fi
-
-folder_of() {
-    case $1 in
-        same) echo "$work/here" ;;
-        shm) echo "$shm" ;;
-        *) echo "$work/mnt-$1" ;;
-    esac
-}
-
-# A probe that hangs is killed, and its output says so.
-probe() {
-    limit=$1
-    shift
-    perl -e 'alarm shift; exec @ARGV' "$limit" "$@" 2>&1
-    status=$?
-    [ $status = 0 ] || echo "probe.status = $status"
-}
-jvm() {
-    limit=$1
-    shift
-    probe "$limit" java -XX:-UsePerfData -Dprobe.seconds=60 -cp "$work/classes" "$@"
-}
-
-echo "Probing copies and moves..." >&2
-others=
-for name in $volumes; do others="$others $name=$(folder_of $name)"; done
-jvm 90 MacCopy "$work/here" $others > raw/copy
-
-echo "Probing names, attributes and descriptors..." >&2
-for name in same $volumes; do
-    folder=$(folder_of $name)
-    { jvm 45 MacNames "$folder"; jvm 45 MacAttributes "$folder"; } > "raw/jvm-$name"
-    : > "raw/c-$name"
-    case $c_probes in *files*) probe 20 ./mac-files "$folder" >> "raw/c-$name" ;; esac
-    case $c_probes in *copyfile*) probe 20 ./mac-copyfile "$folder" >> "raw/c-$name" ;; esac
-done
-
-echo "Probing properties, locale and zone..." >&2
-mkdir names && : > "names/$(printf 'caf\303\251')"
-argument=$(printf 'arg\303\251')
-host() {
-    jvm 20 MacHost "$work/names" "$argument"
-}
-clean_locale="env -u LC_ALL -u LC_CTYPE -u LC_MESSAGES -u LANG"
-run_as() {
-    label=$1
-    shift
-    "$@" java -XX:-UsePerfData -cp "$work/classes" MacHost "$work/names" "$argument" > "raw/env-$label" 2>&1
-    case $c_probes in *settings*) "$@" ./mac-settings codeset > "raw/codeset-$label" 2>&1 ;; esac
-}
-host > raw/host
-run_as LC_ALL=C env LC_ALL=C
-run_as LANG=fr_CA.UTF-8 $clean_locale LANG=fr_CA.UTF-8
-run_as LANG=fr_CA.ISO8859-1 $clean_locale LANG=fr_CA.ISO8859-1
-run_as no-locale-variables $clean_locale
-run_as TZ=Asia-Tokyo env TZ=Asia/Tokyo
-run_as TZ=unknown env TZ=Nowhere/City
-run_as TZ=empty env TZ=
-: > raw/settings
-case $c_probes in
-    *settings*)
-        probe 20 ./mac-settings > raw/settings
-        $clean_locale LANG=fr_CA.UTF-8 ./mac-settings > raw/settings-fr 2>&1
-        ;;
-esac
-
-# ---- report ------------------------------------------------------------------
-
-year=$(date -u +%Y)
-# Case numbers and the run's own timestamps differ between volumes without meaning anything.
-normal() {
-    sed -e 's/VOL_[a-z]*/ROOT/g' -e 's#ROOT/\([a-z]*\)[0-9][0-9]*#ROOT/\1#g' \
-        -e 's/= f[0-9][0-9]*$/= f/' -e "s/$year-[0-9-]*T[0-9:.]*Z/NOW/g"
-}
-# Lines of the second file that the first does not have, and names only the first has.
-differences() {
-    awk -F' = ' 'NR == FNR { base[$1] = $0; next }
-        { seen[$1] = 1; if (base[$1] != $0) print }
-        END { for (k in base) if (!(k in seen)) print k " = absent here" }' "$1" "$2" | LC_ALL=C sort
-}
-copies_on() {
-    grep -E "^(copy|replace)\.$1\." raw/copy | sed "s/^\([a-z]*\)\.$1\./\1./" | normal
-}
-
-# A locale or zone can be this Mac's own setting. Only values that the run asked for are shown.
-hide_settings() {
-    awk -F' = ' '
-        /^locale\./ { if ($2 !~ /^(fr|CA|fr_CA|en|US|en_US|null)?$/) { print $1 " = differs from the first run"; next } }
-        /^zone\.id / { if ($2 != "Asia/Tokyo" && $2 != "GMT") { print $1 " = differs from the first run"; next } }
-        { print }'
-}
-value() {
-    awk -F' = ' -v key="$1" '$1 == key { print $2 }' "$2"
-}
-# The language, script or region of a locale name.
-part() {
-    echo "$2" | awk -v want="$1" '{ sub(/@.*/, ""); n = split($0, t, /[-_]/)
-        if (want == "language") { print t[1]; exit }
-        for (i = 2; i <= n; i++) {
-            if (want == "script" && length(t[i]) == 4) { print t[i]; exit }
-            if (want == "region" && t[i] ~ /^([A-Z][A-Z]|[0-9][0-9][0-9])$/) { print t[i]; exit }
-        } }'
-}
-equal() {
-    [ "$1" = "$2" ] && echo yes || echo no
-}
-compare_locale() {
-    preferred=$(value private.preferred raw/settings)
-    current=$(value private.current raw/settings)
-    for key in language script country; do
-        of=$key
-        [ $key = country ] && of=region
-        java_value=$(value "locale.property user.$key" raw/host)
-        [ "$java_value" = null ] && java_value=
-        format=$(value "locale.property user.$key.format" raw/host)
-        [ "$format" = null ] && format=
-        echo "user.$key is empty = $(equal "$java_value" "")"
-        echo "user.$key equals the preferred language's $of = $(equal "$java_value" "$(part $of "$preferred")")"
-        echo "user.$key equals the current locale's $of = $(equal "$java_value" "$(part $of "$current")")"
-        echo "user.$key.format is empty = $(equal "$format" "")"
-        echo "user.$key.format equals the current locale's $of = $(equal "$format" "$(part $of "$current")")"
-    done
-    default=$(value locale.default raw/host)
-    lang=${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}
-    echo "locale.default equals the locale variables = $(equal "$default" "${lang%%.*}")"
-    for key in default display format; do
-        echo "locale.$key shape = $(value locale.$key raw/host | sed 's/[a-z]/l/g;s/[A-Z]/U/g;s/[0-9]/9/g')"
-    done
-    if [ -s raw/settings-fr ]; then
-        a=$(grep '^private\.' raw/settings)
-        b=$(grep '^private\.' raw/settings-fr)
-        echo "CoreFoundation's locale is the same under LANG=fr_CA = $(equal "$a" "$b")"
-    fi
-}
-
-{
-    echo "brolga #526 probe results"
-    echo
-    echo "== machine"
-    echo "uname = $(uname -s) $(uname -r) $(uname -m)"
-    [ $mac = yes ] && echo "sw_vers = $(sw_vers -productVersion)"
-    java -version 2>&1 | head -n 1
-    echo "ulimit -n = $(ulimit -n)"
-    echo "volumes = same$volumes"
-    echo "C probes built =$c_probes"
-    for file in raw/build-*; do
-        [ -s "$file" ] || continue
-        echo
-        echo "== C build messages, ${file#raw/build-}"
-        head -n 20 "$file"
-    done
-    echo
-    echo "== host, this environment"
-    grep -v -e '^locale\.' -e '^zone\.id ' raw/host
-    grep -v -e '^private\.' raw/settings
-    echo
-    echo "== default locale against the system's settings"
-    if [ -s raw/settings ]; then compare_locale; else echo "not read on this system"; fi
-    for file in raw/env-*; do
-        label=${file#raw/env-}
-        echo
-        echo "== host under $label, lines that differ"
-        differences raw/host "$file" | hide_settings
-        [ -f "raw/codeset-$label" ] && cat "raw/codeset-$label"
-    done
-    echo
-    echo "== copy and move, work volume"
-    copies_on same | tee raw/copy-same
-    grep -v -E '^(copy|replace)\.' raw/copy
-    echo
-    echo "== names and attributes, work volume"
-    normal < raw/jvm-same | tee raw/jvm-same.normal
-    echo
-    echo "== C probes, work volume"
-    normal < raw/c-same | tee raw/c-same.normal
-    for name in $volumes; do
-        echo
-        echo "== $name volume, lines that differ from the work volume"
-        copies_on $name > raw/copy-other
-        differences raw/copy-same raw/copy-other
-        normal < "raw/jvm-$name" > raw/jvm-other
-        differences raw/jvm-same.normal raw/jvm-other
-        normal < "raw/c-$name" > raw/c-other
-        differences raw/c-same.normal raw/c-other
-    done
-} > raw/report 2>&1
-
-# A last pass over the whole report for anything that names this Mac or its user.
-SECRET_WORK=$work SECRET_SRC=$src SECRET_USER=$(id -un) SECRET_HOST=$(hostname) perl -pe '
-    s/\Q$ENV{SECRET_WORK}\E/WORK/g;
-    s/\Q$ENV{SECRET_SRC}\E/PROBES/g;
-    s{/var/folders/[^/\s]+/[^/\s]+}{/var/folders/XX/YYYY}g;
-    s/\Q$ENV{HOME}\E/HOME/g if length($ENV{HOME} // "") > 1;
-    s/\b\Q$ENV{SECRET_USER}\E\b/USER/g if length($ENV{SECRET_USER}) > 2;
-    s/\b\Q$ENV{SECRET_HOST}\E\b/HOSTNAME/gi if length($ENV{SECRET_HOST}) > 2;
-' raw/report > report || exit 1
-if ! cp report "$out"; then
-    kept=$(mktemp "${TMPDIR:-/tmp}/brolga526-results.XXXXXX") && cp report "$kept" &&
-        echo "Could not write $out. The results are in $kept." >&2
-    exit 1
-fi
-echo "Wrote $out ($(wc -l < "$out" | tr -d ' ') lines). Please read it before posting it." >&2

@@ -1,4 +1,5 @@
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -13,43 +14,87 @@ import java.util.List;
 
 /**
  * Names that differ only in case or in Unicode form, directory streams, and links that must not be
- * followed out of a folder. {@code java MacNames FOLDER}, once for each volume.
+ * followed out of a folder. {@code java MacNames FOLDER}, once for each volume, from the work
+ * folder.
  */
 public class MacNames {
+    private static final LinkOption NOFOLLOW = LinkOption.NOFOLLOW_LINKS;
     private static Path root;
     private static int folders;
 
     public static void main(String[] args) throws Exception {
-        root = MacProbe.root(args[0], "ROOT");
+        root = Files.createTempDirectory(MacProbe.folder(args[0]), "n");
+        cases();
+        forms();
+        streams();
+        links();
+        folderDeletes();
+    }
+
+    private static Path fresh() throws IOException {
+        return Files.createDirectory(root.resolve("n" + ++folders));
+    }
+
+    /** Which of two spellings a name has. */
+    private static String spelled(String name, String stored, String asked) {
+        return name.equals(stored) ? "stored" : name.equals(asked) ? "asked" : "other";
+    }
+
+    /** Which of two spellings a folder holds. */
+    private static String holds(Path folder, String stored, String asked) throws IOException {
+        List<String> names = MacProbe.names(folder);
+        if (names.isEmpty()) {
+            return "neither";
+        }
+        if (names.size() == 1) {
+            return spelled(names.getFirst(), stored, asked);
+        }
+        return names.size() == 2 && names.contains(stored) && names.contains(asked) ? "both" : "other";
+    }
+
+    private interface Resolve {
+        Path run() throws Exception;
+    }
+
+    private static String resolved(Resolve resolve, String stored, String asked) {
         try {
-            MacProbe.section("case", MacNames::cases);
-            MacProbe.section("form", MacNames::forms);
-            MacProbe.section("stream", MacNames::streams);
-            MacProbe.section("link", MacNames::deletes);
-        } finally {
-            MacProbe.print();
-            MacProbe.remove(root);
+            return spelled(resolve.run().getFileName().toString(), stored, asked);
+        } catch (Exception e) {
+            return MacProbe.thrown(e);
         }
     }
 
-    private static Path fresh() throws Exception {
-        return Files.createDirectory(root.resolve("n" + ++folders)).resolve("");
+    // ---- case ------------------------------------------------------------------
+
+    private interface OnPair {
+        Object run(Path stored, Path other) throws Exception;
     }
 
-    private static void cases() throws Exception {
-        Path folder = fresh();
-        Path stored = Files.writeString(folder.resolve("Name.txt"), "data");
-        Path other = folder.resolve("name.txt");
-        MacProbe.ask("case.exists", () -> Files.exists(other));
-        MacProbe.ask("case.equals", () -> stored.equals(other));
-        MacProbe.ask("case.compareTo", () -> Integer.signum(stored.compareTo(other)));
-        MacProbe.ask("case.isSameFile", () -> Files.isSameFile(stored, other));
-        MacProbe.ask("case.toRealPath", other::toRealPath);
-        MacProbe.ask("case.toRealPath-nofollow", () -> other.toRealPath(LinkOption.NOFOLLOW_LINKS));
-        MacProbe.ask("case.getCanonicalPath", () -> other.toFile().getCanonicalPath());
-        MacProbe.ask("case.createFile", () -> Files.createFile(other));
-        MacProbe.ask("case.matcher", () -> FileSystems.getDefault().getPathMatcher("glob:NAME.*")
-                .matches(Path.of("name.txt")));
+    /** A probe on a new folder that holds {@code Name.txt} and is asked about {@code name.txt}. */
+    private static void pair(String name, OnPair ask) {
+        MacProbe.probe(name, probe -> {
+            Path folder = fresh();
+            Path stored = Files.writeString(folder.resolve("Name.txt"), "data");
+            MacProbe.require(MacProbe.names(folder).equals(List.of("Name.txt")), "stored name");
+            probe.ready();
+            probe.fact("", ask.run(stored, folder.resolve("name.txt")));
+        });
+    }
+
+    private static void cases() {
+        String stored = "Name.txt";
+        String asked = "name.txt";
+        pair("case.exists", (a, b) -> MacProbe.yes(Files.exists(b)));
+        pair("case.equals", (a, b) -> MacProbe.yes(a.equals(b)));
+        pair("case.compareTo", (a, b) -> Integer.signum(a.compareTo(b)));
+        pair("case.isSameFile", (a, b) -> MacProbe.outcome(() -> Files.isSameFile(a, b)));
+        pair("case.toRealPath", (a, b) -> resolved(b::toRealPath, stored, asked));
+        pair("case.toRealPath-nofollow", (a, b) -> resolved(() -> b.toRealPath(NOFOLLOW), stored, asked));
+        pair("case.getCanonicalPath",
+                (a, b) -> resolved(() -> b.toFile().getCanonicalFile().toPath(), stored, asked));
+        pair("case.createFile", (a, b) -> MacProbe.outcome(() -> Files.createFile(b)));
+        pair("case.matcher", (a, b) -> MacProbe.yes(
+                FileSystems.getDefault().getPathMatcher("glob:NAME.*").matches(b.getFileName())));
 
         caseChange("case.move", (from, to) -> Files.move(from, to));
         caseChange("case.move-replace", (from, to) -> Files.move(from, to, StandardCopyOption.REPLACE_EXISTING));
@@ -58,25 +103,33 @@ public class MacNames {
         caseChange("case.copy-replace", (from, to) -> Files.copy(from, to, StandardCopyOption.REPLACE_EXISTING));
         caseChange("case.renameTo", (from, to) -> from.toFile().renameTo(to.toFile()));
 
-        MacProbe.ask("case.delete-other-case", () -> {
+        MacProbe.probe("case.delete-other-case", probe -> {
             Path in = fresh();
             Files.writeString(in.resolve("Name"), "data");
-            Files.delete(in.resolve("name"));
-            return MacProbe.names(in);
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                Files.delete(in.resolve("name"));
+                return null;
+            }));
+            probe.fact("names", holds(in, "Name", "name"));
         });
-        MacProbe.ask("case.move-folder-into-itself", () -> {
+        MacProbe.probe("case.move-folder-into-itself", probe -> {
             Path in = fresh();
             Path outer = Files.createDirectory(in.resolve("Outer"));
             Files.writeString(outer.resolve("kept"), "data");
-            String result = MacProbe.outcome(() -> Files.move(outer, in.resolve("outer").resolve("in")));
-            return result + "; " + MacProbe.names(in) + " " + MacProbe.names(outer);
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> Files.move(outer, in.resolve("outer").resolve("in"))));
+            probe.fact("names", holds(in, "Outer", "outer"));
+            probe.fact("inside-kept", MacProbe.yes(Files.exists(outer.resolve("kept"))));
         });
-        MacProbe.ask("case.hard-link-onto-other-name", () -> {
+        MacProbe.probe("case.hard-link-onto-other-name", probe -> {
             Path in = fresh();
             Path one = Files.writeString(in.resolve("one"), "data");
             Path two = Files.createLink(in.resolve("two"), one);
-            String result = MacProbe.outcome(() -> Files.move(one, two, StandardCopyOption.REPLACE_EXISTING));
-            return result + "; " + MacProbe.names(in);
+            probe.ready();
+            probe.fact("result",
+                    MacProbe.outcome(() -> Files.move(one, two, StandardCopyOption.REPLACE_EXISTING)));
+            probe.fact("names", holds(in, "one", "two"));
         });
     }
 
@@ -85,129 +138,255 @@ public class MacNames {
     }
 
     private static void caseChange(String name, Change change) {
-        MacProbe.ask(name, () -> {
+        MacProbe.probe(name, probe -> {
             Path folder = fresh();
             Path from = Files.writeString(folder.resolve("Name"), "data");
-            String result = MacProbe.outcome(() -> change.apply(from, folder.resolve("name")));
+            MacProbe.require(MacProbe.names(folder).equals(List.of("Name")), "stored name");
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> change.apply(from, folder.resolve("name"))));
+            probe.fact("names", holds(folder, "Name", "name"));
             List<String> names = MacProbe.names(folder);
-            return result + "; now " + names + " holding "
-                    + MacProbe.outcome(() -> Files.readString(folder.resolve(names.getFirst())));
+            if (!names.isEmpty()) {
+                boolean same = Files.readString(folder.resolve(names.getFirst())).equals("data");
+                probe.fact("content", same ? "same" : "different");
+            }
         });
     }
 
-    private static void forms() throws Exception {
+    // ---- Unicode form ----------------------------------------------------------
+
+    private interface OnForm {
+        Object run(Path folder, Path stored, Path other) throws Exception;
+    }
+
+    private static void forms() {
         String composed = "caf" + (char) 0xe9;
         String decomposed = "cafe" + (char) 0x301;
         for (String[] pair : new String[][] {{"nfc", composed, decomposed}, {"nfd", decomposed, composed}}) {
-            String label = "form." + pair[0] + "-stored";
-            Path folder = fresh();
-            Path stored = Files.createFile(folder.resolve(pair[1]));
-            Path other = folder.resolve(pair[2]);
-            MacProbe.ask(label + ".exists-other", () -> Files.exists(other));
-            MacProbe.ask(label + ".createFile-other", () -> Files.createFile(other));
-            MacProbe.ask(label + ".directory-stream", () -> MacProbe.names(folder));
-            MacProbe.ask(label + ".File.list", () -> Arrays.toString(folder.toFile().list()));
-            MacProbe.ask(label + ".File.listFiles", () -> Arrays.toString(folder.toFile().listFiles()));
-            MacProbe.ask(label + ".walk", () -> {
-                try (var walk = Files.walk(folder)) {
-                    return walk.map(p -> p.getFileName().toString()).skip(1).toList();
+            String label = "form." + pair[0] + "-stored.";
+            String stored = pair[1];
+            String asked = pair[2];
+            form(label + "exists-other", stored, asked, (f, a, b) -> MacProbe.yes(Files.exists(b)));
+            form(label + "createFile-other", stored, asked,
+                    (f, a, b) -> MacProbe.outcome(() -> Files.createFile(b)));
+            form(label + "directory-stream", stored, asked, (f, a, b) -> holds(f, stored, asked));
+            form(label + "File.list", stored, asked, (f, a, b) -> {
+                String[] names = f.toFile().list();
+                return names.length == 1 ? spelled(names[0], stored, asked) : "other";
+            });
+            form(label + "File.listFiles", stored, asked, (f, a, b) -> {
+                File[] files = f.toFile().listFiles();
+                return files.length == 1 ? spelled(files[0].getName(), stored, asked) : "other";
+            });
+            form(label + "walk", stored, asked, (f, a, b) -> {
+                try (var walk = Files.walk(f)) {
+                    List<String> names = walk.skip(1).map(p -> p.getFileName().toString()).toList();
+                    return names.size() == 1 ? spelled(names.getFirst(), stored, asked) : "other";
                 }
             });
-            MacProbe.ask(label + ".glob-other", () -> {
-                try (var stream = Files.newDirectoryStream(folder, pair[2])) {
-                    return stream.iterator().hasNext();
+            form(label + "glob-other", stored, asked, (f, a, b) -> {
+                try (var stream = Files.newDirectoryStream(f, asked)) {
+                    return MacProbe.yes(stream.iterator().hasNext());
                 }
             });
-            MacProbe.ask(label + ".matcher-other", () -> FileSystems.getDefault()
-                    .getPathMatcher("glob:" + pair[2]).matches(stored.getFileName()));
-            MacProbe.ask(label + ".toRealPath-other", other::toRealPath);
-            MacProbe.ask(label + ".toRealPath-other-nofollow", () -> other.toRealPath(LinkOption.NOFOLLOW_LINKS));
-            MacProbe.ask(label + ".equals", () -> stored.equals(other));
-            MacProbe.ask(label + ".compareTo", () -> Integer.signum(stored.compareTo(other)));
-            MacProbe.ask(label + ".move-to-other", () -> {
-                Files.move(stored, other);
-                return MacProbe.names(folder);
+            form(label + "matcher-other", stored, asked, (f, a, b) -> MacProbe.yes(
+                    FileSystems.getDefault().getPathMatcher("glob:" + asked).matches(a.getFileName())));
+            form(label + "toRealPath-other", stored, asked,
+                    (f, a, b) -> resolved(b::toRealPath, stored, asked));
+            form(label + "toRealPath-other-nofollow", stored, asked,
+                    (f, a, b) -> resolved(() -> b.toRealPath(NOFOLLOW), stored, asked));
+            form(label + "equals", stored, asked, (f, a, b) -> MacProbe.yes(a.equals(b)));
+            form(label + "compareTo", stored, asked, (f, a, b) -> Integer.signum(a.compareTo(b)));
+            MacProbe.probe(label + "move-to-other", probe -> {
+                Path folder = fresh();
+                MacProbe.createExactly(folder, stored);
+                probe.ready();
+                probe.fact("result",
+                        MacProbe.outcome(() -> Files.move(folder.resolve(stored), folder.resolve(asked))));
+                probe.fact("names", holds(folder, stored, asked));
             });
         }
-        // Which composition File.list applies: singletons and exclusions are unchanged or replaced.
+        // Which composition listing applies, on names that Unicode's two forms treat differently.
         for (int code : new int[] {0x212b, 0x2126, 0xf900, 0x0958, 0x1e9b, 0xac00}) {
-            MacProbe.ask("form.File.list-of-" + Integer.toHexString(code), () -> {
-                String name = "x" + Character.toString(code);
-                String parts = Normalizer.normalize(name, Normalizer.Form.NFD);
-                Path one = fresh();
-                Files.createFile(one.resolve(name));
-                Path two = fresh();
-                Files.createFile(two.resolve(parts));
-                return "stored as is " + Arrays.toString(one.toFile().list()) + " stream " + MacProbe.names(one)
-                        + "; stored decomposed " + Arrays.toString(two.toFile().list());
+            String name = "x" + Character.toString(code);
+            String parts = Normalizer.normalize(name, Normalizer.Form.NFD);
+            String label = "form.File.list-of-" + Integer.toHexString(code);
+            MacProbe.probe(label + ".stored-as-is", probe -> {
+                Path folder = fresh();
+                MacProbe.createExactly(folder, name);
+                probe.ready();
+                probe.fact("File.list", MacProbe.units(Arrays.asList(folder.toFile().list())));
+                probe.fact("stream", MacProbe.units(MacProbe.names(folder)));
+            });
+            MacProbe.probe(label + ".stored-decomposed", probe -> {
+                Path folder = fresh();
+                MacProbe.createExactly(folder, parts);
+                probe.ready();
+                probe.fact("File.list", MacProbe.units(Arrays.asList(folder.toFile().list())));
             });
         }
-        MacProbe.ask("form.unpaired-surrogate", () -> Files.createFile(fresh().resolve("x" + (char) 0xd800)).getFileName());
-        MacProbe.ask("form.noncharacter", () -> Files.createFile(fresh().resolve("x" + (char) 0xffff)).getFileName());
     }
 
-    private static void streams() throws Exception {
-        Path folder = fresh();
-        Path outside = Files.createDirectory(folder.resolve("outside"));
-        Path kept = Files.writeString(outside.resolve("kept"), "kept");
-        Files.setPosixFilePermissions(kept, PosixFilePermissions.fromString("rw-r--r--"));
-        Path inside = Files.createDirectory(folder.resolve("inside"));
-        Files.createSymbolicLink(inside.resolve("to-folder"), outside);
-        Files.createSymbolicLink(inside.resolve("to-file"), kept);
+    private static void form(String name, String stored, String asked, OnForm ask) {
+        MacProbe.probe(name, probe -> {
+            Path folder = fresh();
+            MacProbe.createExactly(folder, stored);
+            MacProbe.require(MacProbe.names(folder).size() == 1, "one stored name");
+            probe.ready();
+            probe.fact("", ask.run(folder, folder.resolve(stored), folder.resolve(asked)));
+        });
+    }
 
-        try (var stream = Files.newDirectoryStream(inside)) {
-            MacProbe.fact("stream.is-SecureDirectoryStream", stream instanceof SecureDirectoryStream);
-            if (!(stream instanceof SecureDirectoryStream<Path> secure)) {
+    // ---- directory streams -----------------------------------------------------
+
+    /**
+     * {@code inside}, with links {@code to-folder} and {@code to-file} that lead out of it, held as a
+     * secure directory stream.
+     */
+    private record Held(Path folder, Path inside, Path outside, Path kept, SecureDirectoryStream<Path> stream) {
+    }
+
+    private interface OnStream {
+        void run(MacProbe.Probe probe, Held held) throws Exception;
+    }
+
+    private static void secure(String name, OnStream ask) {
+        MacProbe.probe(name, probe -> {
+            Path folder = fresh();
+            Path outside = Files.createDirectory(folder.resolve("outside"));
+            Path kept = Files.writeString(outside.resolve("kept"), "kept");
+            Files.setPosixFilePermissions(kept, PosixFilePermissions.fromString("rw-r--r--"));
+            Path inside = Files.createDirectory(folder.resolve("inside"));
+            Files.createSymbolicLink(inside.resolve("to-folder"), outside);
+            Files.createSymbolicLink(inside.resolve("to-file"), kept);
+            try (var stream = Files.newDirectoryStream(inside)) {
+                if (!(stream instanceof SecureDirectoryStream<Path> held)) {
+                    throw new MacProbe.Unsupported();
+                }
+                ask.run(probe, new Held(folder, inside, outside, kept, held));
+            }
+        });
+    }
+
+    private static void streams() {
+        MacProbe.probe("stream.is-SecureDirectoryStream", probe -> {
+            try (var stream = Files.newDirectoryStream(fresh())) {
+                probe.ready();
+                probe.fact("", MacProbe.yes(stream instanceof SecureDirectoryStream));
+            }
+        });
+        secure("stream.open-link-nofollow", (probe, held) -> {
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(
+                    () -> held.stream().newDirectoryStream(Path.of("to-folder"), NOFOLLOW)));
+        });
+        secure("stream.chmod-link-nofollow", (probe, held) -> {
+            Path link = held.inside().resolve("to-file");
+            probe.ready();
+            probe.fact("link-before", MacProbe.mode(link, NOFOLLOW));
+            probe.fact("result", MacProbe.outcome(() -> {
+                held.stream().getFileAttributeView(Path.of("to-file"), PosixFileAttributeView.class, NOFOLLOW)
+                        .setPermissions(PosixFilePermissions.fromString("rwx--x---"));
+                return null;
+            }));
+            probe.fact("link-after", MacProbe.mode(link, NOFOLLOW));
+            probe.fact("target-after", MacProbe.mode(held.kept()));
+        });
+        secure("stream.deleteFile-folder", (probe, held) -> {
+            Path sub = Files.createDirectory(held.inside().resolve("sub"));
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                held.stream().deleteFile(Path.of("sub"));
+                return null;
+            }));
+            probe.fact("folder-kept", MacProbe.yes(Files.isDirectory(sub)));
+        });
+        secure("stream.deleteDirectory-link", (probe, held) -> {
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                held.stream().deleteDirectory(Path.of("to-folder"));
+                return null;
+            }));
+            probe.fact("link-kept", MacProbe.yes(Files.exists(held.inside().resolve("to-folder"), NOFOLLOW)));
+            probe.fact("target-kept", MacProbe.yes(Files.exists(held.kept())));
+        });
+        secure("stream.deleteFile-link", (probe, held) -> {
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                held.stream().deleteFile(Path.of("to-folder"));
+                return null;
+            }));
+            probe.fact("link-kept", MacProbe.yes(Files.exists(held.inside().resolve("to-folder"), NOFOLLOW)));
+            probe.fact("target-kept", MacProbe.yes(Files.exists(held.kept())));
+        });
+        secure("stream.deleteDirectory-full", (probe, held) -> {
+            Path full = Files.createDirectory(held.inside().resolve("full"));
+            Path file = Files.createFile(full.resolve("x"));
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                held.stream().deleteDirectory(Path.of("full"));
+                return null;
+            }));
+            probe.fact("inside-kept", MacProbe.yes(Files.exists(file)));
+        });
+        secure("stream.after-rename-of-folder", (probe, held) -> {
+            Files.createFile(held.inside().resolve("late"));
+            Path moved = Files.move(held.inside(), held.folder().resolve("moved"));
+            Files.createDirectory(held.inside());
+            Files.createFile(held.inside().resolve("late"));
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                held.stream().deleteFile(Path.of("late"));
+                return null;
+            }));
+            probe.fact("moved-folder-kept", MacProbe.yes(Files.exists(moved.resolve("late"))));
+            probe.fact("new-folder-kept", MacProbe.yes(Files.exists(held.inside().resolve("late"))));
+        });
+    }
+
+    // ---- links and folders -----------------------------------------------------
+
+    private interface LinkUse {
+        Object use(Path link, Path target) throws Exception;
+    }
+
+    /** A folder with a link in it that leads outside, and whether what the link names survives. */
+    private static void withLink(String name, boolean modes, LinkUse use) {
+        MacProbe.probe(name, probe -> {
+            Path folder = fresh();
+            Path outside = Files.createDirectory(folder.resolve("outside"));
+            Path target = Files.writeString(outside.resolve("kept"), "kept");
+            MacProbe.chmod(target, "rw-r--r--");
+            Path inside = Files.createDirectory(folder.resolve("in"));
+            Path link = Files.createSymbolicLink(inside.resolve("link"), target);
+            probe.ready();
+            if (modes) {
+                probe.fact("link-before", MacProbe.mode(link, NOFOLLOW));
+            }
+            probe.fact("result", MacProbe.outcome(() -> use.use(link, target)));
+            boolean kept = Files.exists(link, NOFOLLOW);
+            probe.fact("link", kept ? "kept" : "gone");
+            if (modes && kept) {
+                probe.fact("link-after", MacProbe.mode(link, NOFOLLOW));
+            }
+            if (!Files.exists(target)) {
+                probe.fact("target", "gone");
                 return;
             }
-            MacProbe.ask("stream.open-link-nofollow",
-                    () -> secure.newDirectoryStream(Path.of("to-folder"), LinkOption.NOFOLLOW_LINKS).getClass() != null);
-            MacProbe.ask("stream.chmod-link-nofollow", () -> {
-                secure.getFileAttributeView(Path.of("to-file"), PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS)
-                        .setPermissions(PosixFilePermissions.fromString("rwx------"));
-                return "returned";
-            });
-            MacProbe.ask("stream.chmod-link-nofollow.target-after", () -> mode(kept));
-            MacProbe.ask("stream.deleteFile-folder", () -> {
-                Files.createDirectory(inside.resolve("sub"));
-                secure.deleteFile(Path.of("sub"));
-                return "deleted";
-            });
-            MacProbe.ask("stream.deleteDirectory-link", () -> {
-                secure.deleteDirectory(Path.of("to-folder"));
-                return "deleted";
-            });
-            MacProbe.ask("stream.deleteFile-link", () -> {
-                secure.deleteFile(Path.of("to-folder"));
-                return "deleted; outside has " + MacProbe.names(outside);
-            });
-            MacProbe.ask("stream.deleteDirectory-full", () -> {
-                Path full = Files.createDirectory(inside.resolve("full"));
-                Files.createFile(full.resolve("x"));
-                secure.deleteDirectory(Path.of("full"));
-                return "deleted";
-            });
-            MacProbe.ask("stream.after-rename-of-folder", () -> {
-                Files.createFile(inside.resolve("late"));
-                Path moved = Files.move(inside, folder.resolve("moved"));
-                Files.createDirectory(inside);
-                Files.createFile(inside.resolve("late"));
-                secure.deleteFile(Path.of("late"));
-                return "old " + Files.exists(moved.resolve("late")) + " new " + Files.exists(inside.resolve("late"));
-            });
-        }
+            probe.fact("target", Files.readString(target).equals("kept") ? "intact" : "changed");
+            probe.fact("target-after", MacProbe.mode(target));
+        });
     }
 
-    /** Every way to delete or change a link or a folder, and whether what a link names survives. */
-    private static void deletes() {
-        MacProbe.ask("link.Files.delete", () -> withLink((link, target) -> {
+    private static void links() {
+        withLink("link.Files.delete", false, (link, target) -> {
             Files.delete(link);
-            return "deleted";
-        }));
-        MacProbe.ask("link.File.delete", () -> withLink((link, target) -> link.toFile().delete()));
-        MacProbe.ask("link.move-over", () -> withLink((link, target) -> Files.move(
-                Files.writeString(link.resolveSibling("new"), "new"), link, StandardCopyOption.REPLACE_EXISTING)));
-        MacProbe.ask("link.walk-and-delete", () -> withLink((link, target) -> {
+            return null;
+        });
+        withLink("link.File.delete", false, (link, target) -> link.toFile().delete());
+        withLink("link.move-over", false, (link, target) -> Files.move(
+                Files.writeString(link.resolveSibling("new"), "new"), link, StandardCopyOption.REPLACE_EXISTING));
+        withLink("link.walk-and-delete", false, (link, target) -> {
             List<Path> found;
             try (var walk = Files.walk(link.getParent())) {
                 found = walk.toList();
@@ -215,60 +394,49 @@ public class MacNames {
             for (Path path : found.reversed()) {
                 Files.delete(path);
             }
-            return "deleted " + found.stream().map(p -> p.getFileName().toString()).toList();
-        }));
-        MacProbe.ask("link.chmod-nofollow", () -> withLink((link, target) -> {
-            Files.getFileAttributeView(link, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS)
-                    .setPermissions(PosixFilePermissions.fromString("rwx------"));
-            return "returned, link " + mode(link, LinkOption.NOFOLLOW_LINKS) + " target " + mode(target);
-        }));
-        MacProbe.ask("link.setAttribute-mode-nofollow", () -> withLink((link, target) -> {
-            Files.setAttribute(link, "unix:mode", 0700, LinkOption.NOFOLLOW_LINKS);
-            return "returned, link " + mode(link, LinkOption.NOFOLLOW_LINKS) + " target " + mode(target);
-        }));
+            return null;
+        });
+        // The mode asked for is one that neither the link nor its target starts with.
+        withLink("link.chmod-nofollow", true, (link, target) -> {
+            Files.getFileAttributeView(link, PosixFileAttributeView.class, NOFOLLOW)
+                    .setPermissions(PosixFilePermissions.fromString("rwx--x---"));
+            return null;
+        });
+        withLink("link.setAttribute-mode-nofollow", true,
+                (link, target) -> Files.setAttribute(link, "unix:mode", 0710, NOFOLLOW));
+    }
 
-        MacProbe.ask("folder.File.delete-empty", () -> {
+    private static void folderDeletes() {
+        MacProbe.probe("folder.File.delete-empty", probe -> {
             Path empty = Files.createDirectory(fresh().resolve("empty"));
-            boolean deleted = empty.toFile().delete();
-            return deleted + ", still there " + Files.exists(empty);
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> empty.toFile().delete()));
+            probe.fact("folder-kept", MacProbe.yes(Files.exists(empty)));
         });
-        MacProbe.ask("folder.File.delete-full", () -> {
+        MacProbe.probe("folder.File.delete-full", probe -> {
             Path full = Files.createDirectory(fresh().resolve("full"));
-            Files.createFile(full.resolve("x"));
-            boolean deleted = full.toFile().delete();
-            return deleted + ", still there " + Files.exists(full.resolve("x"));
+            Path file = Files.createFile(full.resolve("x"));
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> full.toFile().delete()));
+            probe.fact("inside-kept", MacProbe.yes(Files.exists(file)));
         });
-        MacProbe.ask("folder.Files.delete-full", () -> {
+        MacProbe.probe("folder.Files.delete-full", probe -> {
             Path full = Files.createDirectory(fresh().resolve("full"));
-            Files.createFile(full.resolve("x"));
-            Files.delete(full);
-            return "deleted";
+            Path file = Files.createFile(full.resolve("x"));
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                Files.delete(full);
+                return null;
+            }));
+            probe.fact("inside-kept", MacProbe.yes(Files.exists(file)));
         });
-        MacProbe.ask("folder.File.renameTo-empty-folder", () -> {
+        MacProbe.probe("folder.File.renameTo-empty-folder", probe -> {
             Path in = fresh();
             Path a = Files.createDirectory(in.resolve("a"));
             Path b = Files.createDirectory(in.resolve("b"));
-            return a.toFile().renameTo(b.toFile()) + " " + MacProbe.names(in);
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> a.toFile().renameTo(b.toFile())));
+            probe.fact("names", holds(in, "a", "b"));
         });
-    }
-
-    private interface LinkUse {
-        Object use(Path link, Path target) throws Exception;
-    }
-
-    /** A folder with a link in it that leads outside, and whether the outside file survives. */
-    private static String withLink(LinkUse use) throws Exception {
-        Path folder = fresh();
-        Path outside = Files.createDirectory(folder.resolve("outside"));
-        Path target = Files.writeString(outside.resolve("kept"), "kept");
-        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rw-r--r--"));
-        Path inside = Files.createDirectory(folder.resolve("in"));
-        Path link = Files.createSymbolicLink(inside.resolve("link"), target);
-        String result = MacProbe.outcome(() -> use.use(link, target));
-        return result + "; outside " + MacProbe.outcome(() -> Files.readString(target)) + " " + mode(target);
-    }
-
-    private static String mode(Path path, LinkOption... options) throws Exception {
-        return PosixFilePermissions.toString(Files.getPosixFilePermissions(path, options));
     }
 }

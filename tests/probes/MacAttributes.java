@@ -1,10 +1,12 @@
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.file.FileStore;
+import java.nio.file.FileSystemException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -13,14 +15,13 @@ import java.nio.file.SecureDirectoryStream;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
 
 /**
- * Attributes and creation time, links, the file store, exceptions and their messages. {@code java
+ * Attributes and creation time, links, the file store, exceptions and name limits. {@code java
  * MacAttributes FOLDER}, once for each volume, from the work folder.
  */
 public class MacAttributes {
@@ -28,32 +29,37 @@ public class MacAttributes {
     private static final FileTime OLDER = FileTime.from(Instant.parse("1999-01-01T00:00:00.555555555Z"));
     private static final FileTime LATER = FileTime.from(Instant.parse("2010-01-01T00:00:00.25Z"));
     private static final LinkOption NOFOLLOW = LinkOption.NOFOLLOW_LINKS;
+    private static final String EXTENSIONS =
+            "txt htm html css csv js md markdown json xml pdf ps eps rtf wasm bin zip gz tar 7z rar jar "
+            + "doc xls ppt docx xlsx pptx odt ods odp png jpg jpeg gif svg webp bmp tif tiff mp3 m4a ogg wav "
+            + "flac mp4 mpg mpeg webm mov java class sh c h py rs toml yaml yml heic avif log TXT";
     private static Path root;
     private static int count;
 
     public static void main(String[] args) throws Exception {
-        root = MacProbe.root(args[0], "ROOT");
-        try {
-            MacProbe.section("time", MacAttributes::times);
-            MacProbe.section("link", MacAttributes::links);
-            MacProbe.section("store", MacAttributes::store);
-            MacProbe.section("error", MacAttributes::exceptions);
-            MacProbe.section("limit", MacAttributes::limits);
-        } finally {
-            MacProbe.print();
-            MacProbe.remove(root);
-        }
+        root = Files.createTempDirectory(MacProbe.folder(args[0]), "a");
+        times();
+        links();
+        stores();
+        contentTypes();
+        exceptions();
+        limits();
     }
 
-    private static Path file() throws Exception {
-        return Files.writeString(root.resolve("f" + ++count), "data");
+    /** A path in the probe folder that nothing uses yet. */
+    private static synchronized Path unused() {
+        return root.resolve("f" + ++count);
     }
 
-    private static FileTime created(Path path) throws Exception {
+    private static Path file() throws IOException {
+        return Files.writeString(unused(), "data");
+    }
+
+    private static FileTime created(Path path) throws IOException {
         return (FileTime) Files.getAttribute(path, "creationTime", NOFOLLOW);
     }
 
-    private static FileTime modified(Path path) throws Exception {
+    private static FileTime modified(Path path) throws IOException {
         return Files.getLastModifiedTime(path, NOFOLLOW);
     }
 
@@ -61,276 +67,467 @@ public class MacAttributes {
         return Files.getFileAttributeView(path, BasicFileAttributeView.class, NOFOLLOW);
     }
 
-    private static void times() throws Exception {
-        MacProbe.ask("view.names", () -> new TreeSet<>(FileSystems.getDefault().supportedFileAttributeViews()));
-        MacProbe.ask("view.unix-keys", () -> new TreeSet<>(Files.readAttributes(file(), "unix:*").keySet()));
-        MacProbe.ask("time.created-equals-modified-when-new", () -> {
-            Path f = file();
-            return created(f).equals(modified(f));
+    private interface OnFile {
+        void run(MacProbe.Probe probe, Path file) throws Exception;
+    }
+
+    /** A probe on a new file. */
+    private static void onFile(String name, OnFile ask) {
+        MacProbe.probe(name, probe -> {
+            ask.run(probe, file());
         });
-        MacProbe.ask("time.created-after-a-write", () -> {
-            Path f = file();
+    }
+
+    // ---- times -----------------------------------------------------------------
+
+    private static void times() {
+        MacProbe.probe("view.names", probe -> {
+            probe.ready();
+            probe.fact("", String.join(",", new TreeSet<>(FileSystems.getDefault().supportedFileAttributeViews())));
+        });
+        onFile("time.created-equals-modified-when-new", (probe, f) -> {
+            probe.ready();
+            probe.fact("", MacProbe.yes(created(f).equals(modified(f))));
+        });
+        onFile("time.created-after-a-write", (probe, f) -> {
             FileTime before = created(f);
+            probe.ready();
             Thread.sleep(1100);
             Files.writeString(f, "more");
-            return "created " + (created(f).equals(before) ? "unchanged" : "changed")
-                    + ", modified " + (modified(f).equals(before) ? "equals it" : "differs");
+            probe.fact("created", created(f).equals(before) ? "unchanged" : "other");
+            probe.fact("modified", modified(f).equals(before) ? "unchanged" : "other");
         });
-        MacProbe.ask("time.set-modified-older", () -> {
-            Path f = file();
+        onFile("time.set-modified-older", (probe, f) -> {
+            FileTime before = created(f);
+            probe.ready();
             Files.setLastModifiedTime(f, OLD);
-            return "modified " + modified(f) + " created " + created(f);
+            probe.fact("modified", MacProbe.time(modified(f), OLD, null, null));
+            probe.fact("created", MacProbe.time(created(f), null, before, modified(f)));
         });
-        MacProbe.ask("time.setTimes-created-older", () -> {
-            Path f = file();
-            view(f).setTimes(null, null, OLDER);
-            return "created " + created(f);
+        onFile("time.setTimes-created-older", (probe, f) -> {
+            FileTime before = created(f);
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                view(f).setTimes(null, null, OLDER);
+                return null;
+            }));
+            probe.fact("created", MacProbe.time(created(f), OLDER, before, modified(f)));
         });
-        MacProbe.ask("time.setTimes-created-after-modified", () -> {
-            Path f = file();
+        onFile("time.setTimes-created-after-modified", (probe, f) -> {
             Files.setLastModifiedTime(f, OLD);
-            view(f).setTimes(null, null, LATER);
-            return "created " + created(f) + " modified " + modified(f);
+            FileTime before = created(f);
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                view(f).setTimes(null, null, LATER);
+                return null;
+            }));
+            probe.fact("created", MacProbe.time(created(f), LATER, before, modified(f)));
+            probe.fact("modified", MacProbe.time(modified(f), OLD, null, null));
         });
-        MacProbe.ask("time.setTimes-all-three", () -> {
-            Path f = file();
-            view(f).setTimes(LATER, OLD, OLDER);
+        onFile("time.setTimes-all-three", (probe, f) -> {
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                view(f).setTimes(LATER, OLD, OLDER);
+                return null;
+            }));
             BasicFileAttributes a = Files.readAttributes(f, BasicFileAttributes.class);
-            return "modified " + a.lastModifiedTime() + " accessed " + a.lastAccessTime() + " created " + a.creationTime();
+            probe.fact("modified", MacProbe.time(a.lastModifiedTime(), LATER, null, null));
+            probe.fact("accessed", MacProbe.time(a.lastAccessTime(), OLD, null, null));
+            probe.fact("created", MacProbe.time(a.creationTime(), OLDER, null, a.lastModifiedTime()));
         });
-        MacProbe.ask("time.setAttribute-creationTime", () -> {
-            Path f = file();
-            Files.setAttribute(f, "creationTime", OLDER);
-            return created(f);
+        onFile("time.setAttribute-creationTime", (probe, f) -> {
+            FileTime before = created(f);
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> Files.setAttribute(f, "creationTime", OLDER)));
+            probe.fact("created", MacProbe.time(created(f), OLDER, before, modified(f)));
         });
-        MacProbe.ask("time.before-1970", () -> {
-            Path f = file();
+        onFile("time.before-1970", (probe, f) -> {
             FileTime time = FileTime.from(Instant.parse("1960-01-01T00:00:00.5Z"));
-            Files.setLastModifiedTime(f, time);
-            return modified(f) + " created " + created(f);
+            FileTime before = created(f);
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> Files.setLastModifiedTime(f, time)));
+            probe.fact("modified", MacProbe.time(modified(f), time, null, null));
+            probe.fact("created", MacProbe.time(created(f), null, before, modified(f)));
         });
-        MacProbe.ask("time.link-setTimes-nofollow", () -> {
-            Path f = file();
-            Path link = Files.createSymbolicLink(root.resolve("tl"), f);
-            view(link).setTimes(OLD, null, OLDER);
-            return "link " + modified(link) + " " + created(link) + ", target changed " + modified(f).equals(OLD);
+        onFile("time.link-setTimes-nofollow", (probe, f) -> {
+            Path link = Files.createSymbolicLink(unused(), f);
+            FileTime target = modified(f);
+            FileTime before = created(link);
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                view(link).setTimes(OLD, null, OLDER);
+                return null;
+            }));
+            probe.fact("link-modified", MacProbe.time(modified(link), OLD, null, null));
+            probe.fact("link-created", MacProbe.time(created(link), OLDER, before, modified(link)));
+            probe.fact("target", modified(f).equals(target) ? "unchanged" : "other");
         });
-        MacProbe.ask("time.secure-stream-setTimes-created", () -> {
-            Path folder = Files.createDirectory(root.resolve("ts"));
+        MacProbe.probe("time.secure-stream-setTimes-created", probe -> {
+            Path folder = Files.createDirectory(unused());
             Path f = Files.createFile(folder.resolve("f"));
+            FileTime before = created(f);
             try (var stream = Files.newDirectoryStream(folder)) {
                 if (!(stream instanceof SecureDirectoryStream<Path> secure)) {
-                    return "no SecureDirectoryStream";
+                    throw new MacProbe.Unsupported();
                 }
-                secure.getFileAttributeView(Path.of("f"), BasicFileAttributeView.class).setTimes(null, null, OLDER);
+                probe.ready();
+                probe.fact("result", MacProbe.outcome(() -> {
+                    secure.getFileAttributeView(Path.of("f"), BasicFileAttributeView.class)
+                            .setTimes(null, null, OLDER);
+                    return null;
+                }));
             }
-            return "created " + created(f);
+            probe.fact("created", MacProbe.time(created(f), OLDER, before, modified(f)));
         });
-        for (String device : List.of("/dev/null", "/dev", "/")) {
-            MacProbe.ask("time.of" + device, () -> {
-                Path p = Path.of(device);
-                return "created equals modified " + created(p).equals(modified(p)) + ", created is epoch "
-                        + (created(p).toMillis() == 0);
+        for (String[] device : new String[][] {{"dev-null", "/dev/null"}, {"dev", "/dev"}, {"root", "/"}}) {
+            MacProbe.probe("time.of-" + device[0], probe -> {
+                Path p = Path.of(device[1]);
+                probe.ready();
+                probe.fact("created-equals-modified", MacProbe.yes(created(p).equals(modified(p))));
+                probe.fact("created-is-epoch", MacProbe.yes(created(p).toMillis() == 0));
             });
         }
-        MacProbe.ask("time.of-fifo", () -> {
-            Path p = root.resolve("tf");
-            MacProbe.run("/usr/bin/mkfifo", p.toString());
-            String result = MacProbe.releasing(p, () -> {
+        MacProbe.probe("time.of-fifo", probe -> {
+            Path p = unused();
+            MacProbe.must("/usr/bin/mkfifo", p.toString());
+            MacProbe.require(MacProbe.isFifo(p), "fifo");
+            probe.ready();
+            String result = MacProbe.releasing(probe, () -> {
                 view(p).setTimes(OLD, null, null);
-                return "set";
-            });
-            return result + "; modified " + modified(p) + " created " + created(p);
+                return null;
+            }, p);
+            probe.fact("result", result);
+            if (!result.equals("unfinished")) {
+                probe.fact("modified", MacProbe.time(modified(p), OLD, null, null));
+            }
         });
-        MacProbe.ask("time.set-on-mode-000", () -> {
-            Path f = file();
-            Files.setPosixFilePermissions(f, PosixFilePermissions.fromString("---------"));
-            Files.setLastModifiedTime(f, OLD);
-            return modified(f);
+        onFile("time.set-on-mode-000", (probe, f) -> {
+            MacProbe.chmod(f, "---------");
+            MacProbe.require(!Files.isReadable(f), "mode 000");
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> Files.setLastModifiedTime(f, OLD)));
+            probe.fact("modified", MacProbe.time(modified(f), OLD, null, null));
         });
-        MacProbe.ask("time.set-on-socket", () -> {
-            Path socket = root.resolve("so");
+        onSocket("time.set-on-socket", (probe, socket) -> {
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> Files.setLastModifiedTime(socket, OLD)));
+            probe.fact("modified", MacProbe.time(modified(socket), OLD, null, null));
+        });
+        onFile("time.chmod-on-mode-000", (probe, f) -> {
+            MacProbe.chmod(f, "---------");
+            MacProbe.require(!Files.isReadable(f), "mode 000");
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                MacProbe.chmod(f, "rw-------");
+                return null;
+            }));
+            probe.fact("mode", MacProbe.mode(f));
+        });
+        onSocket("time.chmod-on-socket", (probe, socket) -> {
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> {
+                MacProbe.chmod(socket, "rwx--x---");
+                return null;
+            }));
+            probe.fact("mode", MacProbe.mode(socket));
+        });
+    }
+
+    private static void onSocket(String name, OnFile ask) {
+        MacProbe.probe(name, probe -> {
+            Path socket = unused();
+            // A relative name keeps the address within the system's short limit.
             ServerSocketChannel.open(StandardProtocolFamily.UNIX)
                     .bind(UnixDomainSocketAddress.of(Path.of("").toAbsolutePath().relativize(socket))).close();
-            Files.setLastModifiedTime(socket, OLD);
-            return modified(socket);
-        });
-        MacProbe.ask("time.chmod-on-mode-000", () -> {
-            Path f = file();
-            Files.setPosixFilePermissions(f, PosixFilePermissions.fromString("---------"));
-            Files.setPosixFilePermissions(f, PosixFilePermissions.fromString("rw-------"));
-            return "set";
+            ask.run(probe, socket);
         });
     }
 
-    private static void links() throws Exception {
-        Path f = file();
-        Path link = Files.createSymbolicLink(root.resolve("l"), f.getFileName());
-        MacProbe.ask("link.read", () -> Files.readSymbolicLink(link));
-        MacProbe.ask("link.read-not-a-link", () -> Files.readSymbolicLink(f));
-        MacProbe.ask("link.permissions", () -> PosixFilePermissions.toString(Files.getPosixFilePermissions(link, NOFOLLOW)));
-        MacProbe.ask("link.createLink-to-link-is-link",
-                () -> Files.isSymbolicLink(Files.createLink(root.resolve("h"), link)));
-        MacProbe.ask("link.createLink-to-folder", () -> Files.createLink(root.resolve("hd"), root));
-        MacProbe.ask("link.isSameFile-hard", () -> Files.isSameFile(Files.createLink(root.resolve("h2"), f), f));
-        Path loop = Files.createSymbolicLink(root.resolve("loop"), Path.of("loop"));
-        MacProbe.ask("link.loop-toRealPath", loop::toRealPath);
-        MacProbe.ask("link.loop-read", () -> Files.readString(loop));
-        MacProbe.ask("link.loop-exists", () -> Files.exists(loop) + " notExists " + Files.notExists(loop));
-        MacProbe.ask("link.chain-of-33", () -> {
+    // ---- links -----------------------------------------------------------------
+
+    private static void links() {
+        onFile("link.read", (probe, f) -> {
+            Path link = Files.createSymbolicLink(unused(), f.getFileName());
+            probe.ready();
+            probe.fact("", Files.readSymbolicLink(link).equals(f.getFileName()) ? "as-made" : "other");
+        });
+        onFile("link.read-not-a-link", (probe, f) -> {
+            probe.ready();
+            probe.fact("", MacProbe.outcome(() -> Files.readSymbolicLink(f)));
+        });
+        onFile("link.permissions", (probe, f) -> {
+            Path link = Files.createSymbolicLink(unused(), f.getFileName());
+            probe.ready();
+            probe.fact("", MacProbe.mode(link, NOFOLLOW));
+        });
+        onFile("link.createLink-to-link-is-link", (probe, f) -> {
+            Path link = Files.createSymbolicLink(unused(), f.getFileName());
+            Path hard = unused();
+            probe.ready();
+            probe.fact("result", MacProbe.outcome(() -> Files.createLink(hard, link)));
+            if (Files.exists(hard, NOFOLLOW)) {
+                probe.fact("is-link", MacProbe.yes(Files.isSymbolicLink(hard)));
+            }
+        });
+        onFile("link.createLink-to-folder", (probe, f) -> {
+            probe.ready();
+            probe.fact("", MacProbe.outcome(() -> Files.createLink(unused(), root)));
+        });
+        onFile("link.isSameFile-hard", (probe, f) -> {
+            Path hard = Files.createLink(unused(), f);
+            probe.ready();
+            probe.fact("", MacProbe.yes(Files.isSameFile(hard, f)));
+        });
+        onLoop("link.loop-toRealPath", (probe, loop) -> {
+            probe.ready();
+            probe.fact("", MacProbe.outcome(loop::toRealPath));
+        });
+        onLoop("link.loop-read", (probe, loop) -> {
+            probe.ready();
+            probe.fact("", MacProbe.outcome(() -> Files.readString(loop)));
+        });
+        onLoop("link.loop-exists", (probe, loop) -> {
+            probe.ready();
+            probe.fact("exists", MacProbe.yes(Files.exists(loop)));
+            probe.fact("notExists", MacProbe.yes(Files.notExists(loop)));
+        });
+        onFile("link.chain-of-33", (probe, f) -> {
             Path at = f;
             for (int i = 0; i < 33; i++) {
-                at = Files.createSymbolicLink(root.resolve("chain" + i), at.getFileName());
+                at = Files.createSymbolicLink(unused(), at.getFileName());
             }
-            return Files.readString(at);
+            Path last = at;
+            probe.ready();
+            probe.fact("", MacProbe.outcome(() -> Files.readString(last)));
         });
-        MacProbe.ask("link.tmp-toRealPath", () -> Path.of("/tmp").toRealPath());
-        MacProbe.ask("link.tmp-getCanonicalPath", () -> new File("/tmp").getCanonicalPath());
-        MacProbe.ask("link.dot-dot-after-link", () -> {
-            Path deep = Files.createDirectories(root.resolve("d1").resolve("d2"));
-            Path to = Files.createSymbolicLink(root.resolve("ld"), deep);
-            return to.resolve("..").toRealPath() + " nofollow " + to.resolve("..").toRealPath(NOFOLLOW);
+        MacProbe.probe("link.tmp-toRealPath", probe -> {
+            probe.ready();
+            probe.fact("", Path.of("/tmp").toRealPath());
         });
-        MacProbe.ask("hidden.dot-and-flag", () -> {
-            Path flagged = file();
-            MacProbe.run("/usr/bin/chflags", "hidden", flagged.toString());
-            return Files.isHidden(root.resolve(".x")) + " " + Files.isHidden(flagged);
+        MacProbe.probe("link.tmp-getCanonicalPath", probe -> {
+            probe.ready();
+            probe.fact("", new File("/tmp").getCanonicalPath());
         });
-        MacProbe.ask("access.locked-file", () -> {
-            Path locked = file();
-            MacProbe.run("/usr/bin/chflags", "uchg", locked.toString());
-            return "readable " + Files.isReadable(locked) + " writable " + Files.isWritable(locked) + " canWrite "
-                    + locked.toFile().canWrite();
+        MacProbe.probe("link.dot-dot-after-link", probe -> {
+            Path at = Files.createDirectory(unused());
+            Path deep = Files.createDirectories(at.resolve("d1").resolve("d2"));
+            Path to = Files.createSymbolicLink(at.resolve("ld"), deep);
+            probe.ready();
+            probe.fact("follow", parent(to.resolve("..").toRealPath(), at));
+            probe.fact("nofollow", parent(to.resolve("..").toRealPath(NOFOLLOW), at));
+        });
+        onFile("hidden.dot", (probe, f) -> {
+            Path dot = Files.createFile(root.resolve(".dot"));
+            probe.ready();
+            probe.fact("", MacProbe.yes(Files.isHidden(dot)));
+        });
+        MacProbe.probe("hidden.flag", probe -> {
+            Path f = file();
+            MacProbe.setFlag("hidden", f);
+            probe.ready();
+            probe.fact("", MacProbe.yes(Files.isHidden(f)));
+        });
+        MacProbe.probe("access.locked-file", probe -> {
+            Path f = file();
+            MacProbe.setFlag("uchg", f);
+            probe.ready();
+            probe.fact("readable", MacProbe.yes(Files.isReadable(f)));
+            probe.fact("writable", MacProbe.yes(Files.isWritable(f)));
+            probe.fact("canWrite", MacProbe.yes(f.toFile().canWrite()));
         });
     }
 
-    private static void store() throws Exception {
-        List<String> paths = new ArrayList<>(List.of(root.toString(), "/dev"));
-        for (String path : paths) {
-            String label = path.equals("/dev") ? "store.dev" : "store.here";
-            MacProbe.ask(label + ".type", () -> Files.getFileStore(Path.of(path)).type());
-            MacProbe.ask(label + ".name", () -> Files.getFileStore(Path.of(path)).name().replaceAll("disk\\d+(s\\d+)*", "diskN"));
-            MacProbe.ask(label + ".toString", () -> {
-                String text = Files.getFileStore(Path.of(path)).toString().replaceAll("disk\\d+(s\\d+)*", "diskN");
-                return text.replace(root.getParent().toString(), "WORK");
-            });
-            MacProbe.ask(label + ".read-only", () -> Files.getFileStore(Path.of(path)).isReadOnly());
-        }
-        MacProbe.ask("store.here.sizes", () -> {
-            FileStore store = Files.getFileStore(root);
-            return "usable>0 " + (store.getUsableSpace() > 0) + " total>=usable "
-                    + (store.getTotalSpace() >= store.getUsableSpace()) + " block " + store.getBlockSize();
+    private static String parent(Path resolved, Path at) throws IOException {
+        Path real = at.toRealPath();
+        return resolved.equals(real) ? "of-the-link"
+                : resolved.equals(real.resolve("d1")) ? "of-the-target" : "other";
+    }
+
+    private static void onLoop(String name, OnFile ask) {
+        MacProbe.probe(name, probe -> {
+            Path loop = unused();
+            Files.createSymbolicLink(loop, loop.getFileName());
+            ask.run(probe, loop);
         });
-        MacProbe.ask("store.here.views", () -> {
+    }
+
+    // ---- file store ------------------------------------------------------------
+
+    private static void stores() {
+        for (String[] path : new String[][] {{"store.here", root.toString()}, {"store.dev", "/dev"}}) {
+            MacProbe.probe(path[0], probe -> {
+                FileStore store = Files.getFileStore(Path.of(path[1]));
+                probe.ready();
+                MacProbe.detail(store);
+                probe.fact("type", store.type());
+                probe.fact("name-is-device", MacProbe.yes(store.name().startsWith("/dev/")));
+                probe.fact("toString-is-mount-then-name", MacProbe.yes(
+                        store.toString().startsWith("/") && store.toString().endsWith(" (" + store.name() + ")")));
+                probe.fact("read-only", MacProbe.yes(store.isReadOnly()));
+            });
+        }
+        MacProbe.probe("store.sizes", probe -> {
             FileStore store = Files.getFileStore(root);
+            probe.ready();
+            probe.fact("usable-positive", MacProbe.yes(store.getUsableSpace() > 0));
+            probe.fact("total-at-least-usable", MacProbe.yes(store.getTotalSpace() >= store.getUsableSpace()));
+            probe.fact("block", store.getBlockSize());
+            probe.fact("File-usable-matches", MacProbe.yes(
+                    Math.abs(root.toFile().getUsableSpace() - store.getUsableSpace()) < 100_000_000L));
+            // The report compares these with what the system call gives, and posts neither.
+            MacProbe.fact("private.store.usable", store.getUsableSpace());
+            MacProbe.fact("private.store.total", store.getTotalSpace());
+        });
+        MacProbe.probe("store.views", probe -> {
+            FileStore store = Files.getFileStore(root);
+            probe.ready();
             List<String> supported = new ArrayList<>();
-            for (String view : List.of("basic", "posix", "owner", "unix", "user", "acl", "dos")) {
+            for (String view : List.of("acl", "basic", "dos", "owner", "posix", "unix", "user")) {
                 if (store.supportsFileAttributeView(view)) {
                     supported.add(view);
                 }
             }
-            return supported;
+            probe.fact("", String.join(",", supported));
         });
-        MacProbe.ask("store.of-missing", () -> Files.getFileStore(root.resolve("missing")));
-        MacProbe.ask("store.File.usable-matches", () -> {
-            long usable = root.toFile().getUsableSpace();
-            long store = Files.getFileStore(root).getUsableSpace();
-            return Math.abs(usable - store) < 100_000_000L;
-        });
-        MacProbe.ask("content-type", () -> {
-            List<String> types = new ArrayList<>();
-            for (String e : ("txt htm html css csv js md markdown json xml pdf ps eps rtf wasm bin zip gz tar 7z rar jar "
-                    + "doc xls ppt docx xlsx pptx odt ods odp png jpg jpeg gif svg webp bmp tif tiff mp3 m4a ogg wav "
-                    + "flac mp4 mpg mpeg webm mov java class sh c h py rs toml yaml yml heic avif log TXT").split(" ")) {
-                types.add(e + "=" + Files.probeContentType(root.resolve("q." + e)));
-            }
-            return types;
+        MacProbe.probe("store.of-missing", probe -> {
+            probe.ready();
+            probe.fact("", MacProbe.outcome(() -> Files.getFileStore(root.resolve("missing"))));
         });
     }
 
-    private static void exceptions() throws Exception {
-        Path full = Files.createDirectory(root.resolve("full"));
-        Path inside = Files.createFile(full.resolve("x"));
-        Path empty = Files.createDirectory(root.resolve("empty"));
-        Path f = file();
-        Path missing = root.resolve("missing");
-        Path under = f.resolve("x");
-        MacProbe.ask("error.delete-full-folder", () -> {
-            Files.delete(full);
-            return "deleted";
+    private static void contentTypes() {
+        for (String extension : EXTENSIONS.split(" ")) {
+            MacProbe.probe("content-type." + extension, probe -> {
+                probe.ready();
+                String type = Files.probeContentType(root.resolve("q." + extension));
+                probe.fact("", type == null ? "none" : type);
+            });
+        }
+    }
+
+    // ---- exceptions ------------------------------------------------------------
+
+    private interface OnFolder {
+        Object run(Path folder) throws Throwable;
+    }
+
+    /**
+     * A new folder that holds the file {@code x}, a folder {@code full} with a file in it, an empty
+     * folder {@code empty}, and no {@code missing}.
+     */
+    private static void error(String name, OnFolder ask) {
+        MacProbe.probe("error." + name, probe -> {
+            Path folder = Files.createDirectory(unused());
+            Files.writeString(folder.resolve("x"), "data");
+            Files.createFile(Files.createDirectory(folder.resolve("full")).resolve("x"));
+            Files.createDirectory(folder.resolve("empty"));
+            probe.ready();
+            probe.fact("", MacProbe.outcome(() -> ask.run(folder)));
         });
-        MacProbe.ask("error.delete-missing", () -> {
-            Files.delete(missing);
-            return "deleted";
+    }
+
+    private static Object delete(Path path) throws IOException {
+        Files.delete(path);
+        return null;
+    }
+
+    private static void exceptions() {
+        error("delete-full-folder", at -> delete(at.resolve("full")));
+        error("delete-missing", at -> delete(at.resolve("missing")));
+        error("deleteIfExists-under-a-file", at -> Files.deleteIfExists(at.resolve("x").resolve("y")));
+        error("create-under-a-file", at -> Files.createFile(at.resolve("x").resolve("y")));
+        error("create-existing", at -> Files.createFile(at.resolve("x")));
+        error("read-folder", at -> Files.readString(at.resolve("full")));
+        error("write-folder", at -> Files.writeString(at.resolve("full"), "y"));
+        error("list-file", at -> Files.list(at.resolve("x")).toList());
+        error("move-file-onto-folder", at -> Files.move(at.resolve("x"), at.resolve("empty")));
+        error("move-folder-into-itself", at -> Files.move(at.resolve("full"), at.resolve("full").resolve("in")));
+        error("FileInputStream-folder", at -> new FileInputStream(at.resolve("full").toFile()));
+        error("FileInputStream-missing", at -> new FileInputStream(at.resolve("missing").toFile()));
+        error("FileOutputStream-no-parent",
+                at -> new FileOutputStream(at.resolve("missing").resolve("x").toFile()));
+        error("createNewFile-no-parent", at -> at.resolve("missing").resolve("x").toFile().createNewFile());
+        closedFolder("delete-in-read-only-folder", "r-x------", (probe, inside) ->
+                probe.fact("", MacProbe.outcome(() -> delete(inside))));
+        closedFolder("read-in-closed-folder", "---------", (probe, inside) ->
+                probe.fact("", MacProbe.outcome(() -> Files.readString(inside))));
+        closedFolder("exists-in-closed-folder", "---------", (probe, inside) -> {
+            probe.fact("exists", MacProbe.yes(Files.exists(inside)));
+            probe.fact("notExists", MacProbe.yes(Files.notExists(inside)));
         });
-        MacProbe.ask("error.delete-under-a-file", () -> Files.deleteIfExists(under));
-        MacProbe.ask("error.create-under-a-file", () -> Files.createFile(under));
-        MacProbe.ask("error.create-existing", () -> Files.createFile(f));
-        MacProbe.ask("error.read-folder", () -> Files.readString(full));
-        MacProbe.ask("error.write-folder", () -> Files.writeString(full, "x"));
-        MacProbe.ask("error.list-file", () -> Files.list(f).toList());
-        MacProbe.ask("error.move-file-onto-folder", () -> Files.move(f, empty));
-        MacProbe.ask("error.move-folder-into-itself", () -> Files.move(full, full.resolve("in")));
-        MacProbe.ask("error.FileInputStream-folder", () -> new FileInputStream(full.toFile()));
-        MacProbe.ask("error.FileInputStream-missing", () -> new FileInputStream(missing.toFile()));
-        MacProbe.ask("error.FileOutputStream-no-parent", () -> new FileOutputStream(missing.resolve("x").toFile()));
-        MacProbe.ask("error.createNewFile-no-parent", () -> missing.resolve("x").toFile().createNewFile());
-        Files.setPosixFilePermissions(full, PosixFilePermissions.fromString("r-x------"));
-        MacProbe.ask("error.delete-in-read-only-folder", () -> {
-            Files.delete(inside);
-            return "deleted";
-        });
-        Files.setPosixFilePermissions(full, PosixFilePermissions.fromString("---------"));
-        MacProbe.ask("error.read-in-closed-folder", () -> Files.readString(inside));
-        MacProbe.ask("error.exists-in-closed-folder", () -> Files.exists(inside) + " notExists " + Files.notExists(inside));
-        Files.setPosixFilePermissions(full, PosixFilePermissions.fromString("rwx------"));
-        MacProbe.ask("error.open-fifo-as-folder", () -> {
-            Path fifo = root.resolve("ef");
-            MacProbe.run("/usr/bin/mkfifo", fifo.toString());
-            return MacProbe.releasing(fifo, () -> Files.newDirectoryStream(fifo));
+        MacProbe.probe("error.open-fifo-as-folder", probe -> {
+            Path fifo = unused();
+            MacProbe.must("/usr/bin/mkfifo", fifo.toString());
+            MacProbe.require(MacProbe.isFifo(fifo), "fifo");
+            probe.ready();
+            probe.fact("", MacProbe.releasing(probe, () -> Files.newDirectoryStream(fifo), fifo));
         });
         for (String flag : List.of("uchg", "uappnd")) {
-            Path locked = file();
-            MacProbe.run("/usr/bin/chflags", flag, locked.toString());
-            MacProbe.ask("error." + flag + ".write", () -> Files.writeString(locked, "y"));
-            MacProbe.ask("error." + flag + ".delete", () -> {
-                Files.delete(locked);
-                return "deleted";
-            });
-            MacProbe.ask("error." + flag + ".File.delete", () -> locked.toFile().delete());
+            locked(flag + ".write", flag, f -> Files.writeString(f, "y"));
+            locked(flag + ".delete", flag, f -> delete(f));
+            locked(flag + ".File.delete", flag, f -> f.toFile().delete());
         }
-        MacProbe.ask("error.delete-acl-denied", () -> {
+        MacProbe.probe("error.delete-acl-denied", probe -> {
+            MacProbe.requireMac();
             Path denied = file();
-            MacProbe.run("/bin/chmod", "+a", "everyone deny delete", denied.toString());
-            Files.delete(denied);
-            return "deleted";
+            MacProbe.must("/bin/chmod", "+a", "everyone deny delete", denied.toString());
+            MacProbe.require(!MacProbe.acl(denied).isEmpty(), "acl");
+            probe.ready();
+            probe.fact("", MacProbe.outcome(() -> delete(denied)));
         });
     }
 
-    private static void limits() throws Exception {
-        for (int[] name : new int[][] {{'a', 255}, {'a', 256}, {0xe9, 255}, {0xe9, 256}, {0x4e00, 255}, {0x1f600, 127},
-                {0x1f600, 128}}) {
-            MacProbe.ask("limit.name-" + Integer.toHexString(name[0]) + "x" + name[1], () -> {
+    private static void locked(String name, String flag, OnFolder ask) {
+        MacProbe.probe("error." + name, probe -> {
+            Path f = file();
+            MacProbe.setFlag(flag, f);
+            probe.ready();
+            probe.fact("", MacProbe.outcome(() -> ask.run(f)));
+        });
+    }
+
+    private static void closedFolder(String name, String mode, OnFile ask) {
+        MacProbe.probe("error." + name, probe -> {
+            Path folder = Files.createDirectory(unused());
+            Path inside = Files.writeString(folder.resolve("x"), "data");
+            MacProbe.chmod(folder, mode);
+            MacProbe.require(MacProbe.mode(folder).equals(mode), "folder mode");
+            probe.ready();
+            ask.run(probe, inside);
+        });
+    }
+
+    // ---- limits ----------------------------------------------------------------
+
+    private static void limits() {
+        for (int[] name : new int[][] {{'a', 255}, {'a', 256}, {0xe9, 255}, {0xe9, 256}, {0x4e00, 255},
+                {0x1f600, 127}, {0x1f600, 128}}) {
+            MacProbe.probe("limit.name-" + Integer.toHexString(name[0]) + "x" + name[1], probe -> {
+                Path folder = Files.createDirectory(unused());
+                probe.ready();
                 try {
-                    Files.createFile(root.resolve(Character.toString(name[0]).repeat(name[1])));
-                } catch (java.nio.file.FileSystemException e) {
-                    return "refused, " + e.getReason();
+                    Files.createFile(folder.resolve(Character.toString(name[0]).repeat(name[1])));
+                    probe.fact("", "created");
+                } catch (FileSystemException e) {
+                    MacProbe.detail(e);
+                    probe.fact("", "refused " + MacProbe.errno(e));
                 }
-                return "created";
             });
         }
-        MacProbe.ask("limit.path-bytes", () -> {
-            Path at = root;
-            try {
-                for (int i = 0; i < 100; i++) {
-                    at = Files.createDirectory(at.resolve("d".repeat(100)));
+        // The longest absolute path of a folder this volume lets us make, in bytes.
+        MacProbe.probe("limit.path-bytes", probe -> {
+            Path at = Files.createDirectory(unused());
+            probe.ready();
+            for (int size = 100; size > 0; size /= 2) {
+                while (at.toString().length() < 20000) {
+                    try {
+                        at = Files.createDirectory(at.resolve("d".repeat(size)));
+                    } catch (IOException e) {
+                        break;
+                    }
                 }
-            } catch (java.io.IOException e) {
-                long below = at.toString().length();
-                return "longest made " + (below / 100 * 100) + "+, then " + e.getClass().getSimpleName()
-                        + " " + e.getMessage().replaceAll(".*: ", "");
             }
-            return "10000 and more";
+            probe.fact("", at.toString().length() >= 20000 ? "20000 or more" : at.toString().length());
         });
     }
 }

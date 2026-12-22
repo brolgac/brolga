@@ -1,101 +1,273 @@
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileVisitResult;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
-import java.util.regex.Pattern;
 
 /**
- * Shared by the probes for issue 526. Facts print one a line, sorted by name. Folder paths, the home
- * folder and the user name are replaced before anything is printed.
+ * Shared by the probes for issue 526. A fact is one line, {@code key = value}, written when it is
+ * known. A line that starts with {@code #} is detail for the private log. MacReport alone decides
+ * what may be posted.
  */
 final class MacProbe {
     static final boolean MAC = System.getProperty("os.name").startsWith("Mac");
 
-    private static final Map<String, String> FACTS = new TreeMap<>();
-    private static final Map<String, String> MASKS = new LinkedHashMap<>();
     private static final long START = System.nanoTime();
+
+    /** The texts the C library gives for the errors a probe can meet, on macOS and on Linux. */
+    private static final String[][] ERRORS = {
+        {"Operation not permitted", "EPERM"},
+        {"No such file or directory", "ENOENT"},
+        {"Input/output error", "EIO"},
+        {"Device not configured", "ENXIO"},
+        {"No such device or address", "ENXIO"},
+        {"Bad file descriptor", "EBADF"},
+        {"Permission denied", "EACCES"},
+        {"Resource busy", "EBUSY"},
+        {"Device or resource busy", "EBUSY"},
+        {"File exists", "EEXIST"},
+        {"Cross-device link", "EXDEV"},
+        {"Invalid cross-device link", "EXDEV"},
+        {"Not a directory", "ENOTDIR"},
+        {"Is a directory", "EISDIR"},
+        {"Invalid argument", "EINVAL"},
+        {"Too many open files in system", "ENFILE"},
+        {"Too many open files", "EMFILE"},
+        {"No space left on device", "ENOSPC"},
+        {"Read-only file system", "EROFS"},
+        {"Too many links", "EMLINK"},
+        {"File name too long", "ENAMETOOLONG"},
+        {"Directory not empty", "ENOTEMPTY"},
+        {"Too many levels of symbolic links", "ELOOP"},
+        {"Illegal byte sequence", "EILSEQ"},
+        {"Invalid or incomplete multibyte or wide character", "EILSEQ"},
+        {"Operation not supported on socket", "EOPNOTSUPP"},
+        {"Operation not supported on transport endpoint", "EOPNOTSUPP"},
+        {"Operation not supported", "ENOTSUP"},
+        {"Function not implemented", "ENOSYS"},
+        {"Inappropriate ioctl for device", "ENOTTY"},
+    };
 
     private MacProbe() {
     }
 
-    interface Section {
-        void run() throws Exception;
+    // ---- output ----------------------------------------------------------------
+
+    static synchronized void fact(String key, Object value) {
+        System.out.println(key + " = " + printable(String.valueOf(value)));
+        System.out.flush();
+    }
+
+    static synchronized void detail(Object text) {
+        System.out.println("# " + printable(String.valueOf(text)));
+        System.out.flush();
+    }
+
+    /** One line of ASCII. Other characters appear as their code units. */
+    private static String printable(String text) {
+        StringBuilder out = new StringBuilder();
+        for (char c : text.toCharArray()) {
+            if (c >= 32 && c < 127) {
+                out.append(c);
+            } else {
+                out.append(String.format("<%04x>", (int) c));
+            }
+        }
+        return out.toString();
+    }
+
+    static String yes(boolean value) {
+        return value ? "yes" : "no";
+    }
+
+    /** The code units of one name, such as {@code 0063 0061}. */
+    static String units(String name) {
+        return String.join(" ", name.chars().mapToObj(c -> String.format("%04x", c)).toList());
+    }
+
+    static String units(List<String> names) {
+        return names.isEmpty() ? "none" : names.size() > 1 ? "several" : units(names.getFirst());
+    }
+
+    // ---- folders ---------------------------------------------------------------
+
+    /**
+     * A folder the script handed over. It is a plain, resolved path inside the work folder, or the
+     * script's own folder in /dev/shm.
+     */
+    static Path folder(String argument) throws IOException {
+        Path path = Path.of(argument);
+        Path work = Path.of("").toAbsolutePath();
+        boolean ours = path.startsWith(work) || argument.startsWith("/dev/shm/brolga526.");
+        if (!argument.matches("/[A-Za-z0-9/._+-]*") || !ours || !Files.isDirectory(path)
+                || !path.toRealPath().equals(path)) {
+            throw new IllegalArgumentException("not a folder of this run: " + argument);
+        }
+        return path;
+    }
+
+    // ---- probes ----------------------------------------------------------------
+
+    /**
+     * One probe's facts. An exception before {@link #ready} is a failed setup. Nothing is written
+     * once the probe is closed.
+     */
+    static final class Probe {
+        private final String name;
+        private boolean ready;
+        private boolean closed;
+
+        private Probe(String name) {
+            this.name = name;
+        }
+
+        synchronized void ready() {
+            ready = true;
+        }
+
+        synchronized void fact(String field, Object value) {
+            if (!closed) {
+                MacProbe.fact(field.isEmpty() ? name : name + "." + field, value);
+            }
+        }
+
+        private synchronized void failed(Throwable e) {
+            if (e instanceof Unsupported) {
+                fact("setup", "unsupported");
+                return;
+            }
+            fact(ready ? "probe" : "setup", "failed");
+            detail(name + ": " + e);
+        }
+
+        private synchronized void abandon() {
+            fact("probe", "unfinished");
+            closed = true;
+        }
+    }
+
+    /** The system has no such thing, so there is nothing to probe. */
+    static final class Unsupported extends RuntimeException {
+        private static final long serialVersionUID = 1;
     }
 
     interface Body {
+        void run(Probe probe) throws Exception;
+    }
+
+    interface Call {
         Object run() throws Throwable;
     }
 
-    /** A new folder under {@code parent}, printed as {@code label}. */
-    static Path root(String parent, String label) throws IOException {
-        Path root = Files.createTempDirectory(Path.of(parent).toRealPath(), "p").toRealPath();
-        MASKS.put(root.toString(), label);
-        return root;
-    }
-
-    static void fact(String name, Object value) {
-        FACTS.put(name, clean(value));
-    }
-
-    /** Records what {@code body} returns, or what it throws, waiting at most ten seconds. */
-    static void ask(String name, Body body) {
-        if (System.nanoTime() - START > Long.getLong("probe.seconds", 30) * 1_000_000_000L) {
-            fact(name, "not run, out of time");
+    static void probe(String name, Body body) {
+        Probe probe = new Probe(name);
+        if (System.nanoTime() - START > Long.getLong("probe.seconds", 60) * 1_000_000_000L) {
+            probe.fact("probe", "not run");
             return;
         }
-        fact(name, within(10_000, body));
-    }
-
-    /** A group of probes whose setup may fail on some volume. */
-    static void section(String name, Section section) {
-        try {
-            section.run();
-        } catch (Exception e) {
-            fact("section." + name, "throws " + e.getClass().getSimpleName() + ": " + e.getMessage());
+        Thread work = Thread.ofPlatform().daemon().start(() -> {
+            try {
+                body.run(probe);
+            } catch (Throwable e) {
+                probe.failed(e);
+            }
+        });
+        join(work, 15_000);
+        if (work.isAlive()) {
+            probe.abandon();
         }
     }
 
-    private static String within(long millis, Body body) {
-        String[] result = new String[1];
-        Thread work = Thread.ofPlatform().daemon().start(() -> result[0] = outcome(body));
-        join(work, millis);
-        return work.isAlive() ? "still running after " + millis / 1000 + " s" : result[0];
+    static void require(boolean condition, String what) {
+        if (!condition) {
+            throw new IllegalStateException("setup: " + what);
+        }
+    }
+
+    static void requireMac() {
+        if (!MAC) {
+            throw new Unsupported();
+        }
+    }
+
+    /** {@code ok}, {@code returned true} or {@code false}, or what was thrown. */
+    static String outcome(Call call) {
+        try {
+            Object value = call.run();
+            return value instanceof Boolean answer ? "returned " + answer : "ok";
+        } catch (Throwable e) {
+            return thrown(e);
+        }
+    }
+
+    /** The exception's class and, where its text names one, the error. The text stays private. */
+    static String thrown(Throwable e) {
+        detail(e);
+        String errno = errno(e);
+        return "throws " + e.getClass().getSimpleName() + (errno.isEmpty() ? "" : " " + errno);
+    }
+
+    static String errno(Throwable e) {
+        String reason = e instanceof FileSystemException system ? system.getReason() : e.getMessage();
+        if (reason == null) {
+            return "";
+        }
+        if (e instanceof FileNotFoundException) {
+            reason = reason.substring(reason.lastIndexOf('(') + 1);
+        }
+        for (String[] error : ERRORS) {
+            if (reason.startsWith(error[0])) {
+                return error[1];
+            }
+        }
+        return "";
     }
 
     /**
-     * {@link #outcome} of a call that may wait for the other end of the FIFO at {@code fifo}. A call
-     * that waits is given that end, with one byte in it.
+     * {@link #outcome} of a call that may wait for the other end of a FIFO. After a second, each of
+     * {@code ends} that is a FIFO at that moment is opened and closed. A call that still waits is
+     * {@code unfinished}, and its files are then in no state to be looked at.
      */
-    static String releasing(Path fifo, Body body) {
+    static String releasing(Probe probe, Call call, Path... ends) {
         String[] result = new String[1];
-        Thread work = Thread.ofPlatform().daemon().start(() -> result[0] = outcome(body));
+        Thread work = Thread.ofPlatform().daemon().start(() -> result[0] = outcome(call));
         join(work, 1000);
-        if (!work.isAlive()) {
-            return result[0];
-        }
-        outcome(() -> {
-            // Opening both ways never waits, and frees an opener of either end.
-            try (var both = new RandomAccessFile(fifo.toFile(), "rw")) {
-                both.write('x');
-                Thread.sleep(300);
+        if (work.isAlive()) {
+            for (Path end : ends) {
+                if (isFifo(end)) {
+                    probe.fact("waited-for-fifo", "yes");
+                    openBothWays(end);
+                }
             }
-            return null;
-        });
-        join(work, 3000);
-        return "waited for the other end, then " + (work.isAlive() ? "still waiting" : result[0]);
+            join(work, 5000);
+        }
+        return work.isAlive() ? "unfinished" : result[0];
+    }
+
+    static boolean isFifo(Path path) {
+        try {
+            int mode = (Integer) Files.getAttribute(path, "unix:mode", LinkOption.NOFOLLOW_LINKS);
+            return (mode & 0170000) == 0010000;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** Never waits, and frees an opener of either end. Nothing is written. */
+    private static void openBothWays(Path fifo) {
+        try (var _ = new RandomAccessFile(fifo.toFile(), "rw")) {
+            Thread.sleep(300);
+        } catch (IOException | InterruptedException e) {
+            detail(e);
+        }
     }
 
     private static void join(Thread work, long millis) {
@@ -106,76 +278,64 @@ final class MacProbe {
         }
     }
 
-    static String outcome(Body body) {
-        try {
-            return String.valueOf(body.run());
-        } catch (Throwable e) {
-            return "throws " + e.getClass().getSimpleName() + ": " + e.getMessage();
-        }
+    // ---- commands --------------------------------------------------------------
+
+    /** A command's exit status, or -1 when it did not finish, and what it printed. */
+    record Ran(int status, String output) {
     }
 
-    /** ASCII with the masks applied. Other characters appear as their code units. */
-    static String clean(Object value) {
-        String text = String.valueOf(value);
-        for (Map.Entry<String, String> mask : MASKS.entrySet()) {
-            text = text.replace(mask.getKey(), mask.getValue());
-        }
-        text = scrub(text, System.getProperty("user.home"), "HOME");
-        text = text.replaceAll("/(private/)?var/folders/[^/\\s]+/[^/\\s]+", "/var/folders/XX/YYYY");
-        String user = System.getProperty("user.name");
-        if (user != null && user.length() > 1) {
-            text = text.replaceAll("\\b" + Pattern.quote(user) + "\\b", "USER");
-        }
-        return ascii(text);
-    }
-
-    private static String scrub(String text, String secret, String label) {
-        return secret == null || secret.length() < 2 ? text : text.replace(secret, label);
-    }
-
-    static String ascii(String text) {
-        StringBuilder out = new StringBuilder();
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '\n') {
-                out.append(" | ");
-            } else if (c >= 32 && c < 127) {
-                out.append(c);
-            } else {
-                out.append(String.format("<%04x>", (int) c));
-            }
-        }
-        return out.toString();
-    }
-
-    static void print() {
-        FACTS.forEach((name, value) -> System.out.println(name + " = " + value));
-    }
-
-    /** The exit status of a command, or -1 when it could not run. */
-    static int run(String... command) {
+    static Ran run(String... command) throws IOException, InterruptedException {
+        Path output = Files.createTempFile(Path.of("").toAbsolutePath(), "command", ".out");
         try {
             Process process = new ProcessBuilder(command).redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
-            return process.waitFor(10, TimeUnit.SECONDS) ? process.exitValue() : -1;
-        } catch (IOException | InterruptedException e) {
-            return -1;
+                    .redirectOutput(output.toFile()).start();
+            int status = -1;
+            if (process.waitFor(10, TimeUnit.SECONDS)) {
+                status = process.exitValue();
+            } else {
+                process.destroyForcibly();
+            }
+            String text = Files.readString(output, StandardCharsets.ISO_8859_1);
+            if (status != 0) {
+                detail(String.join(" ", command) + " -> " + status + ": " + text.strip());
+            }
+            return new Ran(status, text);
+        } finally {
+            Files.delete(output);
         }
     }
 
-    /** The output of a command on a Mac, its lines joined, or {@code n/a}. */
-    static String output(String... command) {
-        if (!MAC) {
-            return "n/a";
-        }
-        try {
-            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-            String text = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            process.waitFor(10, TimeUnit.SECONDS);
-            return String.join(" | ", text.strip().lines().toList());
-        } catch (IOException | InterruptedException e) {
-            return "n/a";
-        }
+    static void must(String... command) throws IOException, InterruptedException {
+        require(run(command).status() == 0, command[0]);
+    }
+
+    /** The BSD file flags, such as {@code hidden,nodump}, or {@code -}. */
+    static String flags(Path path) throws IOException, InterruptedException {
+        Ran ran = run("/usr/bin/stat", "-f", "%Sf", path.toString());
+        return ran.status() == 0 ? ran.output().strip() : "unreadable";
+    }
+
+    static void setFlag(String flag, Path path) throws IOException, InterruptedException {
+        requireMac();
+        must("/usr/bin/chflags", flag, path.toString());
+        require(List.of(flags(path).split(",")).contains(flag), "flag " + flag);
+    }
+
+    /** The entries {@code ls} prints under a file, without the line that names it. */
+    static List<String> acl(Path path) throws IOException, InterruptedException {
+        Ran ran = run("/bin/ls", "-lde", path.toString());
+        require(ran.status() == 0, "ls");
+        return ran.output().lines().filter(line -> line.matches(" \\d+: .*")).map(String::strip).toList();
+    }
+
+    // ---- files -----------------------------------------------------------------
+
+    static String mode(Path path, LinkOption... options) throws IOException {
+        return PosixFilePermissions.toString(Files.getPosixFilePermissions(path, options));
+    }
+
+    static void chmod(Path path, String mode) throws IOException {
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(mode));
     }
 
     /** The sorted names in {@code folder}. */
@@ -190,46 +350,35 @@ final class MacProbe {
         return names;
     }
 
-    /** Removes everything under {@code root}, after unlocking what a probe locked. */
-    static void remove(Path root) throws IOException {
-        if (MAC) {
-            run("/usr/bin/chflags", "-R", "-P", "nouchg,nouappnd", root.toString());
-            run("/bin/chmod", "-R", "-P", "-N", root.toString());
+    /**
+     * Creates {@code name} in {@code folder} with its UTF-8 bytes as they are. A shell does it,
+     * because the JVM may change the composition of a name on its way to the system.
+     */
+    static void createExactly(Path folder, String name) throws IOException, InterruptedException {
+        StringBuilder escapes = new StringBuilder();
+        for (byte b : name.getBytes(StandardCharsets.UTF_8)) {
+            escapes.append(String.format("\\%03o", b & 0xff));
         }
-        Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
-            @Override
-            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) throws IOException {
-                try {
-                    Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"));
-                } catch (IOException e) {
-                    // A volume without permissions refuses this, and the delete below still works.
-                }
-                return FileVisitResult.CONTINUE;
-            }
+        must("/bin/sh", "-c", ": > \"$1/$(printf '" + escapes + "')\"", "sh", folder.toString());
+    }
 
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-                Files.deleteIfExists(file);
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult visitFileFailed(Path file, IOException failure) throws IOException {
-                // A volume that keeps attributes in a second file removes it with the first.
-                if (failure instanceof NoSuchFileException) {
-                    return FileVisitResult.CONTINUE;
-                }
-                throw failure;
-            }
-
-            @Override
-            public FileVisitResult postVisitDirectory(Path dir, IOException failure) throws IOException {
-                Files.delete(dir);
-                return FileVisitResult.CONTINUE;
-            }
-        });
-        if (Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("left behind: " + clean(root));
+    /**
+     * How {@code time} relates to the time that was set, the one before, and the modified time.
+     * Any of the three may be null.
+     */
+    static String time(FileTime time, FileTime set, FileTime before, FileTime modified) {
+        if (set != null && time.equals(set)) {
+            return "as-set";
         }
+        if (set != null && Math.abs(time.to(TimeUnit.MILLISECONDS) - set.to(TimeUnit.MILLISECONDS)) < 2000) {
+            return "as-set-rounded";
+        }
+        if (before != null && time.equals(before)) {
+            return "unchanged";
+        }
+        if (modified != null && time.equals(modified)) {
+            return "as-modified";
+        }
+        return "other";
     }
 }
