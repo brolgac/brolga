@@ -2067,18 +2067,6 @@ fn const_int(builder: &FunctionBuilder, v: ClifValue) -> Option<i64> {
     }
 }
 
-fn emit_has_pending_exception<M: ModuleEmitter + ?Sized>(
-    builder: &mut FunctionBuilder,
-    module: &mut M,
-    pending_exc_data: DataId,
-    ptr_ty: ClifType,
-) -> ClifValue {
-    let gv = module.declare_data_in_func(pending_exc_data, builder.func);
-    let addr = builder.ins().symbol_value(ptr_ty, gv);
-    let exc = builder.ins().load(ptr_ty, MemFlagsData::trusted(), addr, 0);
-    builder.ins().icmp_imm_s(IntCC::NotEqual, exc, 0)
-}
-
 /// Loads `obj->class_meta->euler_in` and returns a 1-bit flag for `target_in <= euler_in <= target_out`.
 fn emit_euler_interval_check(
     builder: &mut FunctionBuilder,
@@ -3055,6 +3043,76 @@ mod tests {
         )
         .unwrap();
         (clif_ir, safepoints, offsets)
+    }
+
+    /// Lowers a function that allocates twice, so that it reads the allocator and the class
+    /// record more than once. It is lowered again in the same context with a stack check, as a
+    /// function with a large frame is.
+    fn assert_declares_each_data_item_once<M: Module>(mut module: M) {
+        use crate::jrt_dialect::{JrtAllocObjectOp, JrtReturnOp};
+        use cranelift_codegen::ir::GlobalValueData;
+        use pliron::{identifier::Identifier, op::Op};
+
+        let ctx = &mut Context::new();
+        let mut state = make_test_state(&mut module);
+        let ptr_ty: TypeHandle = JrtPtrType::get(ctx).into();
+        let fn_ty = FunctionType::get(ctx, vec![], vec![ptr_ty]);
+        let name = Identifier::try_from("allocates_twice").unwrap();
+        let func = FuncOp::new(ctx, name, fn_ty);
+        let bb = func.get_entry_block(ctx);
+        let first = JrtAllocObjectOp::new(ctx, "jmeta_TestObj", 24);
+        first.get_operation().insert_at_back(bb, ctx);
+        let second = JrtAllocObjectOp::new(ctx, "jmeta_TestObj", 24);
+        second.get_operation().insert_at_back(bb, ctx);
+        let ret = JrtReturnOp::new(ctx, Some(second.get_result(ctx)));
+        ret.get_operation().insert_at_back(bb, ctx);
+
+        let sig = build_func_signature(ctx, &module, func, state.ptr_ty).unwrap();
+        let mut clif_ctx = module.make_context();
+        let mut fn_builder_ctx = FunctionBuilderContext::new();
+        for check in [StackCheck::None, StackCheck::Prologue] {
+            clif_ctx.func.signature = sig.clone();
+            lower_function_body(
+                ctx,
+                func,
+                None,
+                check,
+                &mut module,
+                &mut state,
+                &mut clif_ctx,
+                &mut fn_builder_ctx,
+            )
+            .unwrap();
+            let mut names = FxHashSet::default();
+            for data in clif_ctx.func.global_values.values() {
+                let GlobalValueData::Symbol { name, .. } = data else {
+                    panic!("lowering declares only symbols:\n{}", clif_ctx.func);
+                };
+                assert!(
+                    names.insert(name.clone()),
+                    "{name:?} is declared twice:\n{}",
+                    clif_ctx.func
+                );
+            }
+            let uses = clif_ctx.func.to_string().matches("symbol_value").count();
+            assert!(
+                uses > names.len(),
+                "no item is used twice:\n{}",
+                clif_ctx.func
+            );
+            compile_function(&module, "allocates_twice", &mut clif_ctx).unwrap();
+            module.clear_context(&mut clif_ctx);
+        }
+    }
+
+    #[test]
+    fn a_function_declares_each_data_item_once_in_object_and_jit() {
+        let isa = build_object_isa(TargetCpu::Baseline, VerifyCodegen::On).unwrap();
+        let builder =
+            ObjectBuilder::new(isa, "data_refs", cranelift_module::default_libcall_names())
+                .unwrap();
+        assert_declares_each_data_item_once(ObjectModule::new(builder));
+        assert_declares_each_data_item_once(new_jit_module(VerifyCodegen::On).unwrap());
     }
 
     #[test]

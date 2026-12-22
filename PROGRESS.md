@@ -245,6 +245,27 @@ All timings are 5-run medians in release mode with identical stdout verified aga
 
 `BenchGatewaySlices` with `jcranelift --run` (full JIT compile + execute, NullAway) also improved from `542.11 ms` to `236.20 ms` (**2.30x** faster, matching cold OpenJDK 25's `226.61 ms` including full compilation).
 
+### One Declaration for Each Data Address (2026-12-22)
+
+A function declares each data item once, so a loop holds one copy of its address (#545, decision [0171](docs/decisions/0171-cranelift-is-not-patched-to-keep-addresses-in-loops.md)). `38638b6` against the change on the reference build host, one session, one pinned core, equal output.
+
+| Case | Instructions | Median ms | Compile instructions |
+| --- | ---: | --- | ---: |
+| `BenchLibrary lock` | -27.9% | 159.8 to 111.7 | |
+| `BenchLibrary map` | -3.8% | 229.4 to 218.0 | |
+| `BenchLibrary table` | -2.9% | 277.4 to 255.7 | |
+| `BenchLibrary print` | -7.2% | 379.4 to 368.6 | |
+| `BenchLibrary stdout` | -6.7% | 340.1 to 337.4 | |
+| exp4j | -8.9% | 43.4 to 41.1 | -2.2% |
+| YAML loop | -3.0% | 529.3 to 516.4 | -2.1% |
+| `storage` | 0.0% | within 2% | -1.3% |
+| `havlak` | -1.1% | within 2% | -3.0% |
+| `minimal-json` | -2.2% | within 2% | -1.6% |
+
+- `BenchInterfaceCall` runs the same number of instructions in all six cases.
+- `BenchInterfaceCall table` took 457 ms before and 523 ms after. That is code placement: moving all code by 0 to 56 bytes takes the old build from 454 to 930 ms, and the medians over 8 offsets are 576 and 580 ms.
+- `BenchLibrary stdout` has two speeds with the same bytes, 337 and 368 ms.
+
 ## Direction
 
 Stated by the owner on 2026-12-11.
