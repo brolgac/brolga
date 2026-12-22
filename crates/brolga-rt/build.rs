@@ -8,7 +8,14 @@ fn main() {
     // The waits of macOS, on macOS and in the tests that run them on Linux.
     println!("cargo::rustc-check-cfg=cfg(macos_waits)");
     let target = std::env::var("CARGO_CFG_TARGET_OS").expect("cargo sets the target");
-    if target == "macos" || std::env::var_os("CARGO_FEATURE_TEST_MACOS_WAITS").is_some() {
+    let tested = std::env::var_os("CARGO_FEATURE_TEST_MACOS_WAITS").is_some();
+    // `PROFILE` is `release` for the release profile and every profile that inherits it.
+    let released = std::env::var("PROFILE").expect("cargo sets the profile") == "release";
+    assert!(
+        !(tested && released),
+        "the feature test-macos-waits is for tests, and is not built in the release profile"
+    );
+    if target == "macos" || tested {
         println!("cargo::rustc-cfg=macos_waits");
     }
 
