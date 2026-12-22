@@ -7,6 +7,9 @@
 //! - The runtime, which writes only the fields `RUNTIME_WRITTEN_FIELDS` and
 //!   `SYSTEM_STREAM_FIELDS` name. Tests in `brolga_rt::runtime_writes` hold the runtime to
 //!   those lists, and every intrinsic is a runtime function.
+//! - The runtime again, which caches an enum's constants in the `enum_constants` slot of its
+//!   `java.lang.Class` object, through the struct `JrtClassHeader`. `java/lang/Class` declares
+//!   no field, so no `FieldKey` can name that slot and no fact can be about it.
 //! - Codegen, which writes a `String` `ConstantValue` into its field at startup.
 //! - `Object.clone()`, which copies a field from an object of the same class, so the copy holds
 //!   a value that field already held.
