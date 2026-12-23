@@ -31,6 +31,8 @@ The owner agreed to the helper thread on 2026-12-21.
 - The alarm's own methods run on three fake actors in every order of their steps: 4,093 states with the handler on the Java thread, and 7,329 with another thread. No wake is lost and no tick is late.
 - Probes on a Mac (M5 Ultra, macOS 27.2, #535): a signal just before `pselect` ends the wait, also beside a helper thread. A write of 512 bytes goes through once `pselect` reports room. A repeated tick ends a write to a full pipe, socket, terminal and FIFO, and an open of a FIFO, within 22 to 24 ms. A write of 1 MiB to an empty pipe returns the 65,536 bytes it moved.
 - On the same Mac the system enforces `RLIMIT_AS` and reports infinity when nothing is set. A new process already has about 466 GiB mapped.
+- On the same Mac, `main` at `5692b52` passes the signal, hook, terminal and pipe tests against the JVM there, apart from 57 that are marked as needing Linux. In four of the shutdown cases the JVM never ends, because a hook's `close` waits for the blocked read or write of `main`. A compiled program ends there and prints what the JVM prints on Linux.
+- On the same Mac, a program with three hooks ran under a limit of 4 MiB to 8 GiB above the smallest one that macOS accepts. From 16 MiB on every hook runs. At 4 and 8 MiB the program says that the hooks cannot run.
 - The build `test-macos-waits` runs the macOS path on Linux. `runtime/macos_waits.rs` compares it with the JVM under a library that raises signals at chosen instructions. Of 17 faults planted in the waits, each is caught in every build that its test covers.
 
 ## What is given up
@@ -43,7 +45,7 @@ A program with a hook has one thread on Linux and two on macOS. Compared with Li
 - `SIGURG` belongs to the runtime. Native code that a program calls must not take it.
 - Java on another thread than `main` can miss a signal that every thread blocks, because macOS gives it to `main`. Only unit tests and JIT tests run Java there.
 
-Under a finite `RLIMIT_AS` on a Mac, no test covers the mapping of the hooks' stacks. Nothing was run on macOS 15 or an M1.
+Under a finite `RLIMIT_AS` on a Mac, no case is known in which mapping the hooks' stacks ahead is what lets them run: `malloc` ends the process first. Signals at chosen instructions are tested on Linux only. Nothing was run on macOS 15 or an M1.
 
 ## What would reopen it
 
