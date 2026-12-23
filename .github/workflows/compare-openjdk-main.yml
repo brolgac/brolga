@@ -1,0 +1,52 @@
+name: Audit merged Java against OpenJDK
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compare-openjdk-main
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out merged main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Use runner's Java 25
+        run: |
+          test -n "$JAVA_HOME_25_X64"
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
+      - name: Fetch pinned TeaVM imports
+        run: python3 scripts/corpus_fetch.py --only teavm-classlib
+      - name: Compare first-parent steps
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$AFTER_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$AFTER_SHA"
+          git update-ref refs/heads/main "$AFTER_SHA"
+          if [ "$EVENT_NAME" = push ]; then
+            [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
+            test "$BEFORE_SHA" != 0000000000000000000000000000000000000000
+            git merge-base --is-ancestor "$BEFORE_SHA" "$AFTER_SHA"
+            BASE="$BEFORE_SHA"
+          else
+            BASE="$(git rev-list --first-parent --max-count=51 HEAD | tail -1)"
+          fi
+          python3 scripts/recalled_merge.py check "$AFTER_SHA" --base "$BASE" --after-merge

@@ -60,7 +60,7 @@ def check_workflow(source, kind):
         job = section(jobs, name, 2)
         if re.findall(r'^    runs-on: (.+)$', job, re.M) != ['ubuntu-24.04']:
             raise ValueError(f'{name} must use the GitHub-hosted ubuntu-24.04 runner')
-        if not re.search(r'^    if: \$\{\{ github\.event\.repository\.private == false \}\}$', job, re.M):
+        if kind == 'pull_request' and not re.search(r'^    if: \$\{\{ github\.event\.repository\.private == false \}\}$', job, re.M):
             raise ValueError(f'{name} lacks private-repository guard')
         if not re.search(r'^    timeout-minutes: [1-9][0-9]*$', job, re.M):
             raise ValueError(f'{name} lacks time limit')
@@ -83,10 +83,10 @@ def check_comparison(source):
     if re.findall(r'^  (\S+):', jobs, re.M) != ['compare']:
         raise ValueError('comparison job differs')
     job = section(jobs, 'compare', 2)
-    if len(re.findall(r'^    if:', job, re.M)) != 1:
-        raise ValueError('comparison has another job condition')
+    if re.findall(r'^    if:', job, re.M):
+        raise ValueError('comparison has a job condition')
     if re.findall(r'^      - (.+)$', job, re.M) != ['name: ' + name for name in (
-            'Check out protected base', "Use runner's Java 25", 'Fetch the pinned TeaVM source',
+            'Check out protected base', "Use runner's Java 25", 'Fetch pinned TeaVM imports',
             'Compare pull request data')]:
         raise ValueError('comparison has extra steps')
     if re.findall(r'^        uses: (\S+)', job, re.M) != [
@@ -102,7 +102,7 @@ def check_comparison(source):
         '          git update-ref refs/heads/main "$BASE_SHA" >/dev/null 2>&1 || fail',
         '          git fetch --quiet --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/origin/checked-pr" 2>/dev/null || fail',
         '          test "$(git rev-parse refs/remotes/origin/checked-pr 2>/dev/null)" = "$PR_HEAD" || fail',
-        '          python3 scripts/recalled_merge.py check "$PR_HEAD" --base "$BASE_SHA" --verdicts "$RUNNER_TEMP/empty-verdicts.toml"',
+        '          python3 scripts/recalled_merge.py check "$PR_HEAD" --base "$BASE_SHA"',
     )
     if any(job.count(line) != 1 for line in required):
         raise ValueError('comparison source or immutable revisions differ')
@@ -111,10 +111,9 @@ def check_comparison(source):
             "      - name: Use runner's Java 25",
             '        run: |',
             '          test -n "$JAVA_HOME_25_X64"',
-            '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
-            '      # A change to a file of classlib/src is compared with the TeaVM file it was imported from.',
-            '      - name: Fetch the pinned TeaVM source',
-            '        run: python3 scripts/corpus_fetch.py --only teavm-classlib']:
+        '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
+        '      - name: Fetch pinned TeaVM imports',
+        '        run: python3 scripts/corpus_fetch.py --only teavm-classlib']:
         raise ValueError('comparison setup differs')
     compare = job.split('        run: |\n')[-1]
     expected_run = [
@@ -127,11 +126,78 @@ def check_comparison(source):
         '          git update-ref refs/heads/main "$BASE_SHA" >/dev/null 2>&1 || fail',
         '          git fetch --quiet --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/origin/checked-pr" 2>/dev/null || fail',
         '          test "$(git rev-parse refs/remotes/origin/checked-pr 2>/dev/null)" = "$PR_HEAD" || fail',
-        '          : > "$RUNNER_TEMP/empty-verdicts.toml"',
-        '          python3 scripts/recalled_merge.py check "$PR_HEAD" --base "$BASE_SHA" --verdicts "$RUNNER_TEMP/empty-verdicts.toml"',
+        '          python3 scripts/recalled_merge.py check "$PR_HEAD" --base "$BASE_SHA"',
     ]
     if compare.splitlines() != expected_run:
         raise ValueError('comparison command differs')
+
+
+def check_main_comparison(source):
+    event = section(source, 'on')
+    if event.splitlines() != [
+            '  push:', '    branches: [main]', '  schedule:',
+            "    - cron: '17 3 * * *'", '  workflow_dispatch:']:
+        raise ValueError('main audit triggers differ')
+    if 'secrets.' in source or 'pull_request_target' in source or re.search(r'^    if:', source, re.M):
+        raise ValueError('main audit can be skipped or use secrets')
+    if section(source, 'permissions').strip() != 'contents: read':
+        raise ValueError('main audit permissions differ')
+    jobs = section(source, 'jobs')
+    if re.findall(r'^  (\S+):', jobs, re.M) != ['audit']:
+        raise ValueError('main audit job differs')
+    job = section(jobs, 'audit', 2)
+    if re.findall(r'^      - name: (.+)$', job, re.M) != [
+            'Check out merged main', "Use runner's Java 25", 'Fetch pinned TeaVM imports',
+            'Compare first-parent steps']:
+        raise ValueError('main audit steps differ')
+    if re.findall(r'^        uses: (\S+)', job, re.M) != [
+            'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683']:
+        raise ValueError('main audit action differs')
+    required = (
+        '    runs-on: ubuntu-24.04', '    timeout-minutes: 30',
+        '          ref: ${{ github.sha }}', '          fetch-depth: 0',
+        '          persist-credentials: false',
+        '          test -n "$JAVA_HOME_25_X64"',
+        '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
+        '        run: python3 scripts/corpus_fetch.py --only teavm-classlib',
+        '          EVENT_NAME: ${{ github.event_name }}',
+        '          BEFORE_SHA: ${{ github.event.before }}',
+        '          AFTER_SHA: ${{ github.sha }}',
+        '          git merge-base --is-ancestor "$BEFORE_SHA" "$AFTER_SHA"',
+        '          BASE="$(git rev-list --first-parent --max-count=51 HEAD | tail -1)"',
+        '          python3 scripts/recalled_merge.py check "$AFTER_SHA" --base "$BASE" --after-merge',
+    )
+    if any(job.count(line) != 1 for line in required):
+        raise ValueError('main audit source or revisions differ')
+    if '  cancel-in-progress: false' not in source:
+        raise ValueError('main audit cancellation differs')
+    setup = job[job.index("      - name: Use runner's Java 25"):job.index('      - name: Compare first-parent steps')]
+    if setup.splitlines() != [
+            "      - name: Use runner's Java 25",
+            '        run: |',
+            '          test -n "$JAVA_HOME_25_X64"',
+            '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
+            '      - name: Fetch pinned TeaVM imports',
+            '        run: python3 scripts/corpus_fetch.py --only teavm-classlib']:
+        raise ValueError('main audit setup differs')
+    compare = job.split('        run: |\n')[-1]
+    expected_run = [
+        '          set -euo pipefail',
+        '          [[ "$AFTER_SHA" =~ ^[0-9a-f]{40}$ ]]',
+        '          test "$(git rev-parse HEAD)" = "$AFTER_SHA"',
+        '          git update-ref refs/heads/main "$AFTER_SHA"',
+        '          if [ "$EVENT_NAME" = push ]; then',
+        '            [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]',
+        '            test "$BEFORE_SHA" != 0000000000000000000000000000000000000000',
+        '            git merge-base --is-ancestor "$BEFORE_SHA" "$AFTER_SHA"',
+        '            BASE="$BEFORE_SHA"',
+        '          else',
+        '            BASE="$(git rev-list --first-parent --max-count=51 HEAD | tail -1)"',
+        '          fi',
+        '          python3 scripts/recalled_merge.py check "$AFTER_SHA" --base "$BASE" --after-merge',
+    ]
+    if compare.splitlines() != expected_run:
+        raise ValueError('main audit command differs')
 
 
 def check_owners(source):
@@ -154,9 +220,10 @@ def check(pr, owners):
     check_owners(owners)
 
 
-def selftest(pr, owners, comparison):
+def selftest(pr, owners, comparison, main_comparison):
     check(pr, owners)
     check_comparison(comparison)
+    check_main_comparison(main_comparison)
     cases = [
         (pr.replace('pull_request:', 'pull_request_target:', 1), owners),
         (pr.replace('contents: read', 'contents: write', 1), owners),
@@ -181,7 +248,7 @@ def selftest(pr, owners, comparison):
         comparison.replace('pull_request:', 'pull_request_target:', 1),
         comparison.replace('branches: [main]', 'branches: [develop]', 1),
         comparison.replace('contents: read', 'contents: write', 1),
-        comparison.replace('github.event.repository.private == false', 'true', 1),
+        comparison.replace('    runs-on: ubuntu-24.04', '    if: false\n    runs-on: ubuntu-24.04', 1),
         comparison.replace('11bd71901bbe5b1630ceea73d27597364c9af683', 'v4', 1),
         comparison.replace('persist-credentials: false', 'persist-credentials: true', 1),
         comparison.replace('runs-on: ubuntu-24.04', 'runs-on: self-hosted', 1),
@@ -194,9 +261,6 @@ def selftest(pr, owners, comparison):
         comparison.replace('          git fetch --quiet', '          git checkout "$PR_HEAD"\n          git fetch --quiet', 1),
         comparison.replace('          git fetch --quiet', '          git fetch --quiet\n          echo --min-score 999', 1),
         comparison.replace('          git fetch --quiet', '          cache: untrusted\n          git fetch --quiet', 1),
-        comparison.replace('--only teavm-classlib', '--only teavm-classlib\n        env:\n          JCL_CORPUS_CACHE: untrusted', 1),
-        comparison.replace('--only teavm-classlib', '--only teavm-classlib && git checkout "$PR_HEAD"', 1),
-        comparison.replace('corpus_fetch.py --only teavm-classlib', 'corpus_fetch.py', 1),
         comparison.replace('          test -n "$JAVA_HOME_25_X64"', '          test -n "$JAVA_HOME_25_X64"\n          true', 1),
         comparison.replace('      - name: Compare pull request data', '      - name: Another step\n        run: true\n      - name: Compare pull request data', 1),
         comparison.replace('      - name: Compare pull request data', '      - run: true\n      - name: Compare pull request data', 1),
@@ -207,18 +271,33 @@ def selftest(pr, owners, comparison):
         except ValueError:
             continue
         raise AssertionError(f'comparison violation {n} passed')
-    print(f'github_checks selftest: {len(cases) + len(comparison_cases)} violations caught')
+    main_cases = [
+        main_comparison.replace('branches: [main]', 'branches: [develop]', 1),
+        main_comparison.replace('workflow_dispatch:', 'pull_request_target:', 1),
+        main_comparison.replace('cancel-in-progress: false', 'cancel-in-progress: true', 1),
+        main_comparison.replace('--after-merge', '', 1),
+        main_comparison.replace('    runs-on: ubuntu-24.04', '    if: false\n    runs-on: ubuntu-24.04', 1),
+    ]
+    for n, case in enumerate(main_cases, 1):
+        try:
+            check_main_comparison(case)
+        except ValueError:
+            continue
+        raise AssertionError(f'main comparison violation {n} passed')
+    print(f'github_checks selftest: {len(cases) + len(comparison_cases) + len(main_cases)} violations caught')
 
 
 def main():
     pr = (ROOT / '.github/workflows/pull-request.yml').read_text()
     owners = (ROOT / 'CODEOWNERS').read_text()
     comparison = (ROOT / '.github/workflows/compare-openjdk.yml').read_text()
+    main_comparison = (ROOT / '.github/workflows/compare-openjdk-main.yml').read_text()
     if sys.argv[1:] == ['selftest']:
-        selftest(pr, owners, comparison)
+        selftest(pr, owners, comparison, main_comparison)
     elif not sys.argv[1:]:
         check(pr, owners)
         check_comparison(comparison)
+        check_main_comparison(main_comparison)
         print('github_checks: ok')
     else:
         raise SystemExit('usage: github_checks.py [selftest]')
