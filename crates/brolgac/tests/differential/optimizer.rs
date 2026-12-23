@@ -159,6 +159,183 @@ fn class_literal_comparisons_use_header_metadata_and_match_openjdk() {
     }
 }
 
+/// No class can override `getClass`, so `super.getClass()` selects the method `this.getClass()`
+/// does and takes the same fast paths. The instructions differ, and so does the receiver check of
+/// an interface's `I.super.getClass()`.
+#[test]
+fn super_calls_of_object_methods_match_openjdk() {
+    let (unopt, opt) = assert_fixture_parity_keeping_every_body("SuperObjectMethods");
+    let ir_of = |artifacts: &CompileArtifacts, class: &str, method: &str, descriptor: &str| {
+        let class = format!("SuperObjectMethods${class}");
+        let symbol = brolga_frontend::mangle_method_symbol(&class, method, descriptor);
+        extract_func_ir(artifacts.jrt_ir(), &symbol).to_owned()
+    };
+    let object = "(Ljava/lang/Object;)Z";
+    for artifacts in [&unopt, &opt] {
+        for (class, method, descriptor, literals) in [
+            ("Child", "isChild", "()Z", 1),
+            ("Child", "isNotChild", "()Z", 1),
+            ("Child", "isParent", "()Z", 1),
+            ("Child", "sameAs", object, 0),
+            ("Child", "reversed", object, 0),
+            ("Child", "twice", "()Z", 0),
+            ("Tagged", "isLeaf", "()Z", 1),
+            ("Tagged", "sameClassAs", object, 0),
+        ] {
+            let ir = ir_of(artifacts, class, method, descriptor);
+            assert_eq!(ir.matches("jrt.load_field").count(), 2 - literals, "{ir}");
+            assert_eq!(ir.matches("jrt.class_word").count(), literals, "{ir}");
+            assert!(!ir.contains("jrt_object_get_class"), "{ir}");
+        }
+        let alone = ir_of(artifacts, "Child", "alone", "()Ljava/lang/Class;");
+        assert!(alone.contains("jrt_object_get_class"), "{alone}");
+    }
+}
+
+#[test]
+fn interface_class_comparisons_use_header_metadata_and_match_openjdk() {
+    let (unopt, opt) = assert_fixture_parity_keeping_every_body("ClassPairCompare");
+    let shapes = "(LClassPairCompare$Shape;LClassPairCompare$Shape;)Z";
+    for artifacts in [&unopt, &opt] {
+        for (method, descriptor) in [
+            ("same", shapes),
+            ("different", shapes),
+            (
+                "interfaceFirst",
+                "(LClassPairCompare$Shape;Ljava/lang/Object;)Z",
+            ),
+            (
+                "interfaceSecond",
+                "(Ljava/lang/Object;LClassPairCompare$Shape;)Z",
+            ),
+            (
+                "serializables",
+                "(Ljava/io/Serializable;Ljava/io/Serializable;)Z",
+            ),
+            (
+                "cloneables",
+                "(Ljava/lang/Cloneable;Ljava/lang/Cloneable;)Z",
+            ),
+            ("runnables", "(Ljava/lang/Runnable;Ljava/lang/Runnable;)Z"),
+            (
+                "sequences",
+                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Z",
+            ),
+            ("ordered", shapes),
+            (
+                "orderedMixed",
+                "(LClassPairCompare$Shape;Ljava/lang/Object;)Z",
+            ),
+            (
+                "orderedOtherWay",
+                "(Ljava/lang/Object;LClassPairCompare$Shape;)Z",
+            ),
+        ] {
+            let symbol =
+                brolga_frontend::mangle_method_symbol("ClassPairCompare", method, descriptor);
+            let ir = extract_func_ir(artifacts.jrt_ir(), &symbol);
+            assert_eq!(ir.matches("jrt.load_field").count(), 2, "{ir}");
+            assert!(!ir.contains("jrt_object_get_class"), "{ir}");
+        }
+        let symbol = brolga_frontend::mangle_method_symbol("ClassPairCompare", "kept", shapes);
+        let kept = extract_func_ir(artifacts.jrt_ir(), &symbol);
+        assert!(kept.contains("jrt_object_get_class"), "{kept}");
+    }
+    if optimizer_runs() {
+        let symbol =
+            brolga_frontend::mangle_method_symbol("ClassPairCompare", "inlinedKept", shapes);
+        let inlined = extract_func_ir(opt.jrt_ir(), &symbol);
+        assert_eq!(
+            inlined.matches("jrt_object_get_class").count(),
+            2,
+            "{inlined}"
+        );
+    }
+}
+
+/// A comparison that loads headers throws what its two interface calls would: each order of the
+/// calls, a null receiver, a receiver that lost the interface, and a class literal on either side.
+#[test]
+fn interface_class_comparisons_of_null_and_skewed_receivers_match_openjdk() {
+    let root = fixtures_dir().join("staged").join("SkewedClassPair");
+    let stages: Vec<Vec<PathBuf>> = ["stage1", "stage2"]
+        .iter()
+        .map(|stage| {
+            let mut sources = Vec::new();
+            collect_files_with_ext(&root.join(stage), "java", &mut sources);
+            sources.sort();
+            sources
+        })
+        .collect();
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(&stages, workdir.path());
+    let (unopt, opt) = assert_class_dir_parity_in(
+        workdir.path(),
+        "SkewedClassPair",
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::KeepWithEveryBody,
+    );
+    let kind = "LKind;";
+    let object = "Ljava/lang/Object;";
+    for artifacts in [&unopt, &opt] {
+        for (method, parameters, literals, checks) in [
+            ("interfaces", [kind, kind].concat(), 0, 2),
+            ("interfaceThenVirtual", [kind, object].concat(), 0, 1),
+            ("virtualThenInterface", [object, kind].concat(), 0, 1),
+            ("literalFirst", kind.to_owned(), 1, 1),
+            ("literalSecond", kind.to_owned(), 1, 1),
+        ] {
+            let symbol = brolga_frontend::mangle_method_symbol(
+                "SkewedClassPair",
+                method,
+                &format!("({parameters})Z"),
+            );
+            let ir = extract_func_ir(artifacts.jrt_ir(), &symbol);
+            assert_eq!(ir.matches("jrt.class_word").count(), literals, "{ir}");
+            assert_eq!(ir.matches("jrt.load_field").count(), 2 - literals, "{ir}");
+            assert_eq!(ir.matches("jrt.check_receiver").count(), checks, "{ir}");
+            assert!(!ir.contains("jrt_object_get_class"), "{ir}");
+        }
+    }
+}
+
+#[test]
+fn multiply_high_is_one_instruction_and_matches_openjdk() {
+    let (unopt, opt) = assert_fixture_parity_keeping_every_body("MultiplyHigh");
+    let symbol =
+        |class: &str, method: &str| brolga_frontend::mangle_method_symbol(class, method, "(JJ)J");
+    let takes_one = |artifacts: &CompileArtifacts, class: &str, method: &str, kind: &str| {
+        let ir = extract_func_ir(artifacts.jrt_ir(), &symbol(class, method));
+        assert_eq!(ir.matches(kind).count(), 1, "{ir}");
+        assert_eq!(ir.matches("jrt.binop").count(), 1, "{ir}");
+        assert!(!ir.contains("jrt.call"), "{ir}");
+    };
+    for artifacts in [&unopt, &opt] {
+        takes_one(artifacts, "MultiplyHigh", "signed", "\"mulhi\"");
+        takes_one(artifacts, "MultiplyHigh", "unsigned", "\"umulhi\"");
+        // Method references take the instruction too, so nothing reaches `Math`'s own bodies.
+        for method in ["multiplyHigh", "unsignedMultiplyHigh"] {
+            let body = symbol("java/lang/Math", method);
+            assert!(!artifacts.jrt_ir().contains(&body), "{body}");
+        }
+    }
+    // `StrictMath` calls `Math`, so its methods take the one instruction, and so does a caller
+    // they are inlined into.
+    takes_one(&unopt, "java/lang/StrictMath", "multiplyHigh", "\"mulhi\"");
+    takes_one(
+        &unopt,
+        "java/lang/StrictMath",
+        "unsignedMultiplyHigh",
+        "\"umulhi\"",
+    );
+    if optimizer_runs() {
+        takes_one(&opt, "MultiplyHigh", "strictSigned", "\"mulhi\"");
+        takes_one(&opt, "MultiplyHigh", "strictUnsigned", "\"umulhi\"");
+    }
+}
+
 #[test]
 fn inline_call_exceptions_match_openjdk() {
     let artifacts = assert_differential_parity("InlineCallExceptions");
@@ -1144,6 +1321,13 @@ fn assert_staged_fixture_parity_all_modes(name: &str, entry: &str) {
     let workdir = TempDir::new().expect("failed to create temp dir");
     compile_java_stages(&stages, workdir.path());
     assert_class_dir_parity_all_modes(workdir.path(), entry, &[], None);
+}
+
+/// `super.hashCode()` and its like, compiled when no superclass declared the method, run the
+/// override a superclass has gained since, and `Object`'s once a superclass has lost it.
+#[test]
+fn super_calls_run_the_override_added_after_compilation() {
+    assert_staged_fixture_parity_all_modes("SuperOfObject", "SuperOfObject");
 }
 
 #[test]

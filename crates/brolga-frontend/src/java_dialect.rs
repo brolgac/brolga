@@ -186,18 +186,24 @@ pub enum JavaBinOpKind {
     Min,
     /// Floating-point maximum: NaN if either operand is NaN, and +0.0 above -0.0.
     Max,
+    /// The upper 64 bits of the signed 128-bit product of two `long`s.
+    MulHigh,
+    /// The upper 64 bits of the unsigned 128-bit product of two `long`s.
+    UnsignedMulHigh,
 }
 
 impl JavaBinOpKind {
     /// The kind that computes the static call `owner.name descriptor` exactly (`Math.min` and
-    /// `Math.max` on `float` and `double`).
+    /// `Math.max` on `float` and `double`, and the two high products of `Math`).
     pub fn for_math_call(owner: &str, name: &str, descriptor: &str) -> Option<Self> {
-        if owner != "java/lang/Math" || !matches!(descriptor, "(DD)D" | "(FF)F") {
+        if owner != "java/lang/Math" {
             return None;
         }
-        match name {
-            "min" => Some(Self::Min),
-            "max" => Some(Self::Max),
+        match (name, descriptor) {
+            ("min", "(DD)D" | "(FF)F") => Some(Self::Min),
+            ("max", "(DD)D" | "(FF)F") => Some(Self::Max),
+            ("multiplyHigh", "(JJ)J") => Some(Self::MulHigh),
+            ("unsignedMultiplyHigh", "(JJ)J") => Some(Self::UnsignedMulHigh),
             _ => None,
         }
     }
@@ -222,6 +228,8 @@ impl JavaBinOpKind {
             Self::Dcmpg => "dcmpg",
             Self::Min => "min",
             Self::Max => "max",
+            Self::MulHigh => "mulhi",
+            Self::UnsignedMulHigh => "umulhi",
         }
     }
 
@@ -245,6 +253,8 @@ impl JavaBinOpKind {
             "dcmpg" => Self::Dcmpg,
             "min" => Self::Min,
             "max" => Self::Max,
+            "mulhi" => Self::MulHigh,
+            "umulhi" => Self::UnsignedMulHigh,
             other => panic!("invalid JavaBinOpKind attribute: {other}"),
         }
     }
@@ -698,9 +708,35 @@ impl JavaLocalStoreOp {
     format = "$java_binop_kind $0 `,` $1 `:` type($0)",
     interfaces = [NOpdsInterface<2>, OneResultInterface],
     attributes = (java_binop_kind: StringAttr),
-    verifier = "succ",
 )]
 pub struct JavaBinOp;
+
+impl Verify for JavaBinOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        let kind = self.kind(ctx);
+        if !matches!(
+            kind,
+            JavaBinOpKind::MulHigh | JavaBinOpKind::UnsignedMulHigh
+        ) {
+            return Ok(());
+        }
+        let op = self.get_operation().deref(ctx);
+        let long = |value: Value| {
+            let ty = value.get_type(ctx);
+            ty.deref(ctx)
+                .downcast_ref::<IntegerType>()
+                .is_some_and(|int| int.width() == 64)
+        };
+        if !op.operands().chain(op.results()).all(long) {
+            return verify_err!(
+                self.loc(ctx),
+                "java.binop {} takes and yields long",
+                kind.as_str()
+            );
+        }
+        Ok(())
+    }
+}
 
 impl JavaBinOp {
     pub fn new(
@@ -3451,6 +3487,31 @@ mod tests {
         let int = JavaConstIntOp::new(ctx, 0).get_result(ctx);
         Operation::replace_operand(check.get_operation(), ctx, 0, int);
         assert!(check.verify(ctx).is_err());
+    }
+
+    #[test]
+    fn high_products_reject_int_operands() {
+        use super::{JavaBinOp, JavaBinOpKind, JavaConstIntOp, JavaConstLongOp};
+        use pliron::{
+            builtin::op_interfaces::OneResultInterface, common_traits::Verify, context::Context,
+            op::Op, operation::Operation, r#type::Typed,
+        };
+
+        let ctx = &mut Context::new();
+        for kind in [JavaBinOpKind::MulHigh, JavaBinOpKind::UnsignedMulHigh] {
+            let long = JavaConstLongOp::new(ctx, 1).get_result(ctx);
+            let int = JavaConstIntOp::new(ctx, 1).get_result(ctx);
+            let (long_ty, int_ty) = (long.get_type(ctx), int.get_type(ctx));
+            let product = JavaBinOp::new(ctx, kind, long, long, long_ty);
+            product.verify(ctx).unwrap();
+            for operand in [0, 1] {
+                Operation::replace_operand(product.get_operation(), ctx, operand, int);
+                assert!(product.verify(ctx).is_err());
+                Operation::replace_operand(product.get_operation(), ctx, operand, long);
+            }
+            let narrow = JavaBinOp::new(ctx, kind, long, long, int_ty);
+            assert!(narrow.verify(ctx).is_err());
+        }
     }
 
     /// Ops that never leave an exception pending. `java.throw` and `java.unwind_return` exit with

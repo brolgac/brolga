@@ -367,7 +367,9 @@ fn cost(ctx: &Context, op: Ptr<Operation>) -> Option<u32> {
             // By a constant `int` a division compiles to a multiplication. Any other takes tens
             // of cycles, or is a runtime call.
             JavaBinOpKind::Div | JavaBinOpKind::Rem => const_i32(ctx, divisor).map(|_| SLOW),
-            JavaBinOpKind::Mul => Some(SLOW),
+            JavaBinOpKind::Mul | JavaBinOpKind::MulHigh | JavaBinOpKind::UnsignedMulHigh => {
+                Some(SLOW)
+            }
             _ if divisor.get_type(ctx).deref(ctx).is::<IntegerType>() => Some(1),
             // Floating-point arithmetic and comparisons.
             _ => Some(SLOW),

@@ -2439,6 +2439,8 @@ fn emit_binop<M: ModuleEmitter + ?Sized>(
         }
         JavaBinOpKind::Min => builder.ins().fmin(lhs, rhs),
         JavaBinOpKind::Max => builder.ins().fmax(lhs, rhs),
+        JavaBinOpKind::MulHigh => builder.ins().smulhi(lhs, rhs),
+        JavaBinOpKind::UnsignedMulHigh => builder.ins().umulhi(lhs, rhs),
         JavaBinOpKind::Fcmpg | JavaBinOpKind::Dcmpg => {
             let lt = builder.ins().fcmp(FloatCC::LessThan, lhs, rhs);
             let eq = builder.ins().fcmp(FloatCC::Equal, lhs, rhs);
