@@ -299,6 +299,11 @@ pub fn pipe_capacity(fd: BorrowedFd<'_>) -> usize {
     usize::try_from(capacity).expect("a positive capacity")
 }
 
+/// Loads `library` into the program that `cmd` starts.
+pub fn preload(cmd: &mut Command, library: &Path) {
+    cmd.env("LD_PRELOAD", library);
+}
+
 /// macOS alone can make a volume in a file without being the administrator.
 pub enum Volume {}
 
