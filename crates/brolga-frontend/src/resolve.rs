@@ -304,15 +304,7 @@ impl ProgramMetadata {
         name: &str,
         descriptor: &str,
     ) -> &'a str {
-        let names_superclass = name != "<init>"
-            && owner != caller
-            && self.get(owner).is_some_and(|c| !c.is_interface)
-            && self.is_subtype(caller, owner);
-        let direct = self
-            .get(caller)
-            .filter(|c| names_superclass && !c.is_interface)
-            .and_then(|c| c.super_name.as_deref());
-        let Some(direct) = direct else {
+        let Some(direct) = self.super_lookup_start(caller, owner, name) else {
             return owner;
         };
         let found = self.select_special(direct, name, descriptor);
@@ -326,6 +318,18 @@ impl ProgramMetadata {
         found.map_or(owner, |found| &found.declarer.name)
     }
 
+    /// The direct superclass of `caller`, where an `invokespecial` naming `owner` looks its
+    /// method up from that class (JVMS §6.5): `owner` is a superclass of `caller`.
+    pub(crate) fn super_lookup_start(&self, caller: &str, owner: &str, name: &str) -> Option<&str> {
+        let names_superclass = name != "<init>"
+            && owner != caller
+            && self.get(owner).is_some_and(|c| !c.is_interface)
+            && self.is_subtype(caller, owner);
+        self.get(caller)
+            .filter(|c| names_superclass && !c.is_interface)
+            .and_then(|c| c.super_name.as_deref())
+    }
+
     /// The `invokespecial` lookup (JVMS §6.5) from C = `owner`. The class that a lifted call
     /// names is C already: see [`Self::super_call_owner`].
     fn select_special(
@@ -335,24 +339,33 @@ impl ProgramMetadata {
         descriptor: &str,
     ) -> Option<ResolvedMethod<'_>> {
         let class = self.get(owner)?;
+        self.special_declaration(class, name, descriptor)
+            .or_else(|| single_concrete(&self.maximally_specific_methods(class, name, descriptor)))
+    }
+
+    /// Steps 1 to 3 of the `invokespecial` lookup from C = `class`: the declaration of C, of a
+    /// superclass, or of `Object` for an interface. It may be abstract.
+    pub(crate) fn special_declaration<'a>(
+        &'a self,
+        class: &'a ClassInfo,
+        name: &str,
+        descriptor: &str,
+    ) -> Option<ResolvedMethod<'a>> {
         let instance = |m: &MethodInfo| !m.is_static;
         if let Some(found) = declared(class, name, descriptor, instance) {
             return Some(found);
         }
         if class.is_interface {
-            if let Some(found) = self.public_object_method(name, descriptor) {
+            return self.public_object_method(name, descriptor);
+        }
+        let mut cur = class.super_name.as_deref().and_then(|s| self.get(s));
+        while let Some(info) = cur {
+            if let Some(found) = declared(info, name, descriptor, instance) {
                 return Some(found);
             }
-        } else {
-            let mut cur = class.super_name.as_deref().and_then(|s| self.get(s));
-            while let Some(info) = cur {
-                if let Some(found) = declared(info, name, descriptor, instance) {
-                    return Some(found);
-                }
-                cur = info.super_name.as_deref().and_then(|s| self.get(s));
-            }
+            cur = info.super_name.as_deref().and_then(|s| self.get(s));
         }
-        single_concrete(&self.maximally_specific_methods(class, name, descriptor))
+        None
     }
 
     /// The method an `invokestatic` calls: the resolved method, which must be static.

@@ -11,5 +11,6 @@ public class SuperOfObject {
         System.out.println(forms.inner());
         System.out.println(forms.cloning());
         System.out.println(new Uncloneable().cloning());
+        SuperOfAbstract.run(args);
     }
 }
