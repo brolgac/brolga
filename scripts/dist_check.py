@@ -32,6 +32,7 @@ import argparse, json, os, pathlib, shutil, subprocess, sys, tarfile, tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import corpus_lib  # noqa: E402
+from dist import MACOS  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Programs the moved compiler builds: a fixed cost, and two differential fixtures that reach
@@ -157,7 +158,7 @@ def body(work, target_dir, version):
     if sys.platform == "darwin":
         oldest = {name: oldest_macos(path) for name, path in
                   (("the release compiler", release), ("a built program", work / "Hello-release"))}
-        check(set(oldest.values()) == {"15.0"}, f"the oldest macOS is 15.0: {oldest}")
+        check(set(oldest.values()) == {MACOS}, f"the oldest macOS is {MACOS}: {oldest}")
     check(b"BROLGAC_TEST_JIT_CACHE" not in release.read_bytes(), "no test JIT cache in the release compiler")
     check(b"JRT_TEST_MACOS_WAITS" not in (lib / "libbrolga_rt.a").read_bytes(),
           "the release runtime has its own system's waits, not the test build's")
