@@ -7,7 +7,8 @@ against their sha256. A release jar source also fetches its binary by sha256. Ru
 verifies the existing tree and changes nothing.
 
 usage: corpus_fetch.py [--cache DIR] [--only NAME ...] [--tier TIER] [--exclude-tier TIER]
-                       [--jars-file FILE]
+                       [--jars-file FILE] [--sources-only]
+--sources-only leaves out the jars, for a use that compiles nothing.
 --jars-file names another TOML file of [[jar]] entries (tests/status/demand-libraries.toml) whose
 jars are fetched into the same cache.
 The cache defaults to $JCL_CORPUS_CACHE, then target/corpus-cache.
@@ -117,6 +118,7 @@ def main():
     parser.add_argument("--tier")
     parser.add_argument("--exclude-tier")
     parser.add_argument("--jars-file", type=pathlib.Path)
+    parser.add_argument("--sources-only", action="store_true")
     args = parser.parse_args()
 
     manifest = corpus_lib.load_manifest()
@@ -131,6 +133,8 @@ def main():
     needed_jars = set()
     for source in sources:
         fetch_source(cache, source)
+        if args.sources_only:
+            continue
         if "binary_url" in source:
             fetch_binary(cache, source)
         for unit in source["unit"]:
