@@ -114,6 +114,7 @@ pub(crate) fn place_polls(
                     method,
                     line: site.line,
                     caller: None,
+                    message: None,
                 });
             }
             let ops: Vec<_> = dom
@@ -132,6 +133,7 @@ pub(crate) fn place_polls(
                         method,
                         line: None,
                         caller: None,
+                        message: None,
                     })
                 })
         });
@@ -413,6 +415,7 @@ mod tests {
                 method,
                 line: Some(line),
                 caller,
+                message: None,
             })
         };
         let call_10 = frame(spin, 10, None);
@@ -487,6 +490,7 @@ mod tests {
                 method,
                 line: Some(line),
                 caller,
+                message: None,
             })
         };
         let outer = frame(main, 3, None);

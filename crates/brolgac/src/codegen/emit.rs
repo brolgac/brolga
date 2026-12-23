@@ -4,6 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::{collections::BTreeMap, sync::Arc};
 
 use brolga_frontend::{
+    ChainId,
     java_dialect::{DispatchCall, ElemKind, JavaBinOpKind, ReceiverRule},
     mangle_method_symbol,
 };
@@ -47,6 +48,7 @@ use super::{
     get_or_declare_local, get_or_define_string_data, inline_array_max_len, is_jrt_ptr,
     pliron_to_clif_type, record_ssa_value,
 };
+use super::{NullLocations, frame_table};
 use crate::{
     CompilerError,
     jrt_dialect::{
@@ -300,6 +302,10 @@ pub(super) struct CodegenCx<'a, 'b> {
     /// Whether that check comes right after the current op, so the op needs none of its own.
     checked_next: bool,
     may_have_thrown: bool,
+    /// The current op's frame chain.
+    pub chain: Option<ChainId>,
+    /// The chain of its report of a null reference, when the exception has a message.
+    pub null_chain: Option<ChainId>,
 }
 
 impl<'a, 'b> CodegenCx<'a, 'b> {
@@ -338,6 +344,8 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             handler_bb: None,
             checked_next: false,
             may_have_thrown: false,
+            chain: None,
+            null_chain: None,
         }
     }
 
@@ -667,13 +675,30 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
         )
     }
 
+    fn null_locations(&self) -> NullLocations {
+        NullLocations::new(self.chain, self.null_chain)
+    }
+
+    /// Calls `symbol`, which raises `NullPointerException` for a null reference, with the
+    /// exception's message on the call.
+    fn call_reporting_null<T>(&mut self, call: impl FnOnce(&mut Self) -> T) -> T {
+        self.builder
+            .set_srcloc(frame_table::chain_srcloc(self.null_chain.or(self.chain)));
+        let result = call(self);
+        self.builder
+            .set_srcloc(frame_table::chain_srcloc(self.chain));
+        result
+    }
+
     pub fn emit_null_check(&mut self, obj: ClifValue) -> Result<(), CompilerError> {
         let throw_bb = self.throw_target();
+        let locations = self.null_locations();
         emit_inline_null_check(
             &mut self.builder,
             self.module,
             &mut self.state.runtime_funcs,
             obj,
+            locations,
             throw_bb,
         )
     }
@@ -686,6 +711,7 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
         error: IndexError,
     ) -> Result<(), CompilerError> {
         let throw_bb = self.throw_target();
+        let locations = self.null_locations();
         emit_inline_bounds_check(
             &mut self.builder,
             self.module,
@@ -694,6 +720,7 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             idx,
             skip_null,
             error,
+            locations,
             throw_bb,
         )
     }
@@ -2109,11 +2136,10 @@ fn emit_itable_lookup(
 ) -> Result<ClifValue, CompilerError> {
     let meta = cx.meta_addr(interface_meta, "interface meta")?;
     let slot_val = cx.builder.ins().iconst(types::I32, i64::from(slot));
-    let fn_ptr = cx.call_runtime_helper(
-        "jrt_itable_lookup",
-        &[receiver, meta, slot_val],
-        cx.ptr_ty(),
-    )?;
+    let ptr_ty = cx.ptr_ty();
+    let fn_ptr = cx.call_reporting_null(|cx| {
+        cx.call_runtime_helper("jrt_itable_lookup", &[receiver, meta, slot_val], ptr_ty)
+    })?;
     cx.test_pending();
     Ok(fn_ptr)
 }
@@ -2298,7 +2324,8 @@ impl EmitCranelift for JrtCallRuntimeOp {
             ret_ty,
         )?;
         let callee_ref = cx.module.declare_func_in_func(callee_id, cx.builder.func);
-        let call_inst = cx.builder.ins().call(callee_ref, &args);
+        // An instance method the runtime implements checks its own receiver.
+        let call_inst = cx.call_reporting_null(|cx| cx.builder.ins().call(callee_ref, &args));
         if ret_ty.is_some() {
             let res = cx.builder.inst_results(call_inst)[0];
             let pliron_res = src_op.deref(cx.ctx).get_result(0);
@@ -2531,7 +2558,7 @@ impl EmitCranelift for JrtCheckCastInterfaceOp {
 impl EmitCranelift for JrtThrowOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
         let exc = cx.operand(self, 0);
-        cx.call_runtime_void("jrt_throw", &[exc])
+        cx.call_reporting_null(|cx| cx.call_runtime_void("jrt_throw", &[exc]))
     }
 }
 
