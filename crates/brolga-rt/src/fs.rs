@@ -1244,10 +1244,15 @@ pub unsafe extern "C" fn jrt_fs_copy_metadata(
     let source = attributes[ATTR_MODE] as libc::mode_t;
     #[cfg(target_os = "macos")]
     let clone = is_clone(from, to, attributes);
-    // The mode may forbid the attributes, so a clone gets them while the copy is still private.
+    // The mode may forbid every attribute, so these come while the copy is still private. Outside
+    // a clone the JVM's copy of a read-only file loses the attributes, but the fork is contents.
     #[cfg(target_os = "macos")]
-    if clone && let Err(error) = copy_extended_attributes(from, to) {
+    if let Err(error) = copy_resource_fork(from, to) {
         return -error;
+    }
+    #[cfg(target_os = "macos")]
+    if clone {
+        copy_extended_attributes(from, to);
     }
     #[cfg(target_os = "macos")]
     let source = if clone { source & 0o1777 } else { source };
@@ -1270,8 +1275,8 @@ pub unsafe extern "C" fn jrt_fs_copy_metadata(
     #[cfg(target_os = "linux")]
     copy_extended_attributes(from, to);
     #[cfg(target_os = "macos")]
-    if !clone && let Err(error) = copy_extended_attributes(from, to) {
-        return -error;
+    if !clone {
+        copy_extended_attributes(from, to);
     }
     let times = [
         libc::timespec {
@@ -2016,24 +2021,39 @@ fn keeps_birth_time(dirfd: libc::c_int, path: &CStr, flags: libc::c_int, itself:
     rc == 0 && returned.commonattr & libc::ATTR_CMN_CRTIME != 0
 }
 
+/// As on Linux. ExFAT and FAT are the file systems that cannot refuse to replace.
 #[cfg(target_os = "macos")]
 fn rename_noreplace(dirfd: libc::c_int, from: &CStr, to: &CStr) -> i32 {
     // SAFETY: Both paths are NUL-terminated strings and dirfd names the directory.
     let rc =
         unsafe { libc::renameatx_np(dirfd, from.as_ptr(), dirfd, to.as_ptr(), libc::RENAME_EXCL) };
-    if rc == 0 { 0 } else { -errno() }
+    if rc == 0 {
+        return 0;
+    }
+    if host_errno() != libc::ENOTSUP {
+        return -errno();
+    }
+    // SAFETY: Both are C strings.
+    if unsafe { libc::renameat(dirfd, from.as_ptr(), dirfd, to.as_ptr()) } < 0 {
+        -errno()
+    } else {
+        0
+    }
 }
 
-/// Copies the extended attributes of `from` as far as the target file system and the caller's
-/// privileges allow. The access control list is not among them, as in a copy the JVM makes.
-///
-/// A resource fork is part of a file's contents, so one that does not arrive whole is an error.
+/// A part of a file's contents that macOS keeps as an extended attribute.
 #[cfg(target_os = "macos")]
-fn copy_extended_attributes(from: i32, to: i32) -> Result<(), i32> {
+const RESOURCE_FORK: &CStr = c"com.apple.ResourceFork";
+
+/// Copies the extended attributes of `from` as far as the target file system and the caller's
+/// privileges allow. The access control list is not among them, as in a copy the JVM makes, and
+/// [`copy_resource_fork`] copies the resource fork.
+#[cfg(target_os = "macos")]
+fn copy_extended_attributes(from: i32, to: i32) {
     // SAFETY: A null list of no length asks for the size.
     let size = unsafe { libc::flistxattr(from, std::ptr::null_mut(), 0, 0) };
     if size <= 0 {
-        return Ok(());
+        return;
     }
     let mut names = vec![0_u8; size as usize];
     // SAFETY: `names` holds that many writable bytes.
@@ -2041,8 +2061,7 @@ fn copy_extended_attributes(from: i32, to: i32) -> Result<(), i32> {
     let mut value = Vec::new();
     for name in names[..n.max(0) as usize].split_inclusive(|&b| b == 0) {
         let name = CStr::from_bytes_with_nul(name).expect("the kernel ends each name with a NUL");
-        if name == c"com.apple.ResourceFork" {
-            copy_resource_fork(from, to, name)?;
+        if name == RESOURCE_FORK {
             continue;
         }
         let name = name.as_ptr();
@@ -2060,38 +2079,40 @@ fn copy_extended_attributes(from: i32, to: i32) -> Result<(), i32> {
             unsafe { libc::fsetxattr(to, name, value.as_ptr().cast(), len as usize, 0, 0) };
         }
     }
-    Ok(())
 }
 
-/// Copies the resource fork, which can be as large as a file, in parts. Its attribute alone takes
-/// a position.
+/// Copies the resource fork, if `from` has one. A fork that does not arrive whole is an error,
+/// because a move deletes its source afterwards. It is asked for by name, so that a list of
+/// attributes that cannot be read does not pass for a file without a fork.
+///
+/// It can be as large as a file and goes in parts. No other attribute takes a position.
 #[cfg(target_os = "macos")]
-fn copy_resource_fork(from: i32, to: i32, name: &CStr) -> Result<(), i32> {
-    let name = name.as_ptr();
+fn copy_resource_fork(from: i32, to: i32) -> Result<(), i32> {
+    let name = RESOURCE_FORK.as_ptr();
     let mut part = vec![0_u8; 1 << 20];
     let mut at = 0_u32;
     loop {
         // SAFETY: `name` is a C string and `part` holds `part.len()` writable bytes.
         let n = unsafe { libc::fgetxattr(from, name, part.as_mut_ptr().cast(), part.len(), at, 0) };
         if n < 0 {
-            return Err(errno());
+            let none = at == 0 && matches!(host_errno(), libc::ENOATTR | libc::ENOTSUP);
+            return if none { Ok(()) } else { Err(errno()) };
         }
         if n == 0 {
-            break;
+            return Ok(());
         }
         // SAFETY: `name` is a C string and the first `n` bytes of `part` are filled.
         if unsafe { libc::fsetxattr(to, name, part.as_ptr().cast(), n as usize, at, 0) } < 0 {
             return Err(errno());
         }
         at = at.checked_add(n as u32).ok_or(libc::EFBIG)?;
-    }
-    // A full HFS+ volume reports success for a part it did not store.
-    // SAFETY: `name` is a C string, and a null value of no length asks for the size.
-    let stored = unsafe { libc::fgetxattr(to, name, std::ptr::null_mut(), 0, 0, 0) };
-    if i64::from(at) == stored as i64 {
-        Ok(())
-    } else {
-        Err(libc::ENOSPC)
+        // A full HFS+ volume reports success for a part it did not store. The size shows that only
+        // until a later part is stored, which leaves a hole before it.
+        // SAFETY: `name` is a C string, and a null value of no length asks for the size.
+        let stored = unsafe { libc::fgetxattr(to, name, std::ptr::null_mut(), 0, 0, 0) };
+        if i64::from(at) != stored as i64 {
+            return Err(libc::ENOSPC);
+        }
     }
 }
 

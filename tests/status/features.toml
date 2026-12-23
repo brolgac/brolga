@@ -321,7 +321,7 @@ name = "macOS"
 status = "missing"
 size = "L"
 decision = "0060"
-note = "Not ready for use, and no release carries it. On Apple silicon programs build and run, and most of the tests against OpenJDK pass. `Files.getFileStore` and moving a folder to another volume throw, a copy with its attributes loses the flags that lock a file, and the default locale, the temporary folder and some system properties differ from the JVM's."
+note = "Not ready for use, and no release carries it. On Apple silicon programs build and run, and most of the tests against OpenJDK pass. `Files.getFileStore` and moving a folder to another volume throw, a copy with its attributes loses the flags that lock a file and fails when the resource fork does not fit, and the default locale, the temporary folder and some system properties differ from the JVM's."
 code = [{ file = "jstdlib/java/nio/file/Files.java", contains = '"/proc/self/mountinfo"' }]
 
 [[runtime]]

@@ -844,6 +844,83 @@ pub fn full_stream() -> fs::File {
     writer.try_clone().expect("share the pipe")
 }
 
+/// A volume of 5 MiB in a file, mounted until this is dropped.
+pub struct Volume {
+    /// Holds the file and the folder it is mounted on.
+    home: tempfile::TempDir,
+}
+
+impl Volume {
+    /// Makes and mounts a volume of `file_system`, as `hdiutil create -fs` names it.
+    pub fn small(file_system: &str) -> Option<Self> {
+        let volume = Self {
+            home: tempfile::tempdir().expect("a folder for the volume"),
+        };
+        let image = volume.home.path().join("volume.dmg");
+        fs::create_dir(volume.path()).expect("a folder to mount on");
+        let mut create = Command::new("/usr/bin/hdiutil");
+        create
+            .args(["create", "-quiet", "-size", "5m", "-volname", "brolgac"])
+            .args(["-fs", file_system])
+            .arg(&image);
+        let mut attach = Command::new("/usr/bin/hdiutil");
+        attach
+            .args([
+                "attach",
+                "-quiet",
+                "-nobrowse",
+                "-noautoopen",
+                "-mountpoint",
+            ])
+            .arg(volume.path())
+            .arg(&image);
+        for mut step in [create, attach] {
+            let status = step.status().expect("run hdiutil");
+            assert!(status.success(), "{step:?}: {status}");
+        }
+        Some(volume)
+    }
+
+    /// The folder it is mounted on.
+    pub fn path(&self) -> PathBuf {
+        self.home.path().join("mounted")
+    }
+
+    /// The resource fork of `file`, which is empty when it has none.
+    pub fn resource_fork(&self, file: &Path) -> Vec<u8> {
+        let path = c_string(file.as_os_str().as_bytes());
+        let name = c"com.apple.ResourceFork".as_ptr();
+        // SAFETY: Both names are C strings, and a null value of no length asks for the size.
+        let size = unsafe { libc::getxattr(path.as_ptr(), name, std::ptr::null_mut(), 0, 0, 0) };
+        let mut fork = vec![0; usize::try_from(size).unwrap_or(0)];
+        if !fork.is_empty() {
+            // SAFETY: Both names are C strings, and `fork` holds that many writable bytes.
+            let read = unsafe {
+                libc::getxattr(
+                    path.as_ptr(),
+                    name,
+                    fork.as_mut_ptr().cast(),
+                    fork.len(),
+                    0,
+                    0,
+                )
+            };
+            assert_eq!(read, size, "{}", io::Error::last_os_error());
+        }
+        fork
+    }
+}
+
+impl Drop for Volume {
+    fn drop(&mut self) {
+        // The volume may not be mounted, when making it has failed.
+        let _ = Command::new("/usr/bin/hdiutil")
+            .args(["detach", "-quiet", "-force"])
+            .arg(self.path())
+            .status();
+    }
+}
+
 /// macOS has no `SOCK_SEQPACKET` in the Unix domain.
 pub fn seqpacket_pair() -> (OwnedFd, OwnedFd) {
     panic!("tests/platform has no macos form of `seqpacket_pair`")

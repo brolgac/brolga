@@ -99,6 +99,23 @@ pub fn pipe_capacity(_fd: BorrowedFd<'_>) -> usize {
     unported("pipe_capacity")
 }
 
+/// macOS alone can make a volume in a file without being the administrator.
+pub enum Volume {}
+
+impl Volume {
+    pub fn small(_file_system: &str) -> Option<Self> {
+        None
+    }
+
+    pub fn path(&self) -> PathBuf {
+        match *self {}
+    }
+
+    pub fn resource_fork(&self, _file: &Path) -> Vec<u8> {
+        match *self {}
+    }
+}
+
 pub fn fill_pipe(_read: BorrowedFd<'_>, _write: BorrowedFd<'_>, _room: usize) {
     unported("fill_pipe")
 }
