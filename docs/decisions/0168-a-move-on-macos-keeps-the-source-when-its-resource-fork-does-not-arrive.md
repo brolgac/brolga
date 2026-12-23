@@ -25,11 +25,15 @@ Issue 549 has the programs and their output, from one Mac with OpenJDK 25.0.5.1,
 
 - A file with a resource fork of 8 MB was moved to an HFS+ volume of 4 MB. `Files.move` returned normally, the source was gone, and the fork hadn't arrived. This happened in two runs of two.
 - A fork of 3,000 bytes arrived in every move, and in every copy with `COPY_ATTRIBUTES`, to APFS and to FAT.
-- `fcopyfile` with `COPYFILE_XATTR` carries the fork, so one call tells whether it arrived.
+- `fcopyfile` with `COPYFILE_XATTR` carries the fork.
+- On a full HFS+ volume `fsetxattr` returns 0 for a part that it didn't store, and so does `fsync` afterwards. A later part that fits leaves a hole and the right size. So the runtime copies the fork in parts and reads the size back after each one.
+- macOS refuses a fork of 5 bytes on ExFAT and FAT with `EINVAL` and takes one of 286. Such a move fails and keeps its source, where the JVM loses the fork without an exception.
 
 ## What is given up
 
-A program that moves such a file between volumes gets an exception where the JVM reports success. The check costs one more call for each file moved between volumes.
+A program that moves such a file between volumes gets an exception where the JVM reports success. The check costs at least one more call for each file moved between volumes.
+
+ExFAT and FAT can't refuse to replace a file in a rename, so the last step of a move there is a plain rename. A file that another process creates between the check and the rename is replaced. The same holds on Linux file systems without that flag (decision 0146).
 
 ## What would reopen it
 

@@ -18,7 +18,8 @@ use tempfile::TempDir;
 
 use super::{
     Log, ModalFixture, OpenWindow, Seen, Step, Waits, allow_preload, assert_same_lines,
-    follow_steps, make_fifo, signalled_process, signalled_process_over, sorted_lines,
+    await_end_of_writers, follow_steps, make_fifo, signalled_process, signalled_process_over,
+    sorted_lines,
 };
 use crate::{
     common::{
@@ -409,21 +410,8 @@ fn a_signal_handler_keeps_errno() {
 
 /// Returns once no process holds the program's side of the terminal, leaving its output unread.
 fn await_hang_up(controller: &impl AsFd) {
-    // Linux reports a hang-up whether or not it is asked for, and macOS only when it is. macOS
-    // can also return while output waits unread, hence the loop.
-    let mut hang_up = libc::pollfd {
-        fd: controller.as_fd().as_raw_fd(),
-        events: libc::POLLHUP,
-        revents: 0,
-    };
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while hang_up.revents & (libc::POLLHUP | libc::POLLERR) == 0 {
-        assert!(Instant::now() < deadline, "the program did not end");
-        // SAFETY: One live `pollfd`.
-        let ready = unsafe { libc::poll(&mut hang_up, 1, 60_000) };
-        assert_eq!(ready, 1, "the program did not end");
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    let ended = await_end_of_writers(controller, Some(Duration::from_secs(60)));
+    assert!(ended, "the program did not end");
 }
 
 /// Reads the terminal up to the line `ready`, sends `signal` if one is given once the program has
@@ -562,11 +550,7 @@ impl Sink {
             }
         };
         if let Sink::PipeWithRoom(room) = self {
-            let size = platform::pipe_capacity(write.as_fd());
-            let mut filler = fs::File::from(write.try_clone().expect("share the pipe"));
-            filler
-                .write_all(&vec![b'.'; size - room])
-                .expect("fill the pipe");
+            platform::fill_pipe(read.as_fd(), write.as_fd(), room);
         }
         if !blocks {
             stop_blocking(&write);
@@ -615,7 +599,7 @@ fn run_into(
 /// with no hook registered at run time.
 #[test]
 fn a_write_that_cannot_block_fails_as_on_openjdk() {
-    let fixture = ModalFixture::new("NonBlockingWrite");
+    let fixture = ModalFixture::new("WriteWithoutRoom");
     let unread = vec![Step::AwaitEnd];
     let signalled = vec![
         Step::Await("ready"),
@@ -671,7 +655,7 @@ fn a_write_that_cannot_block_fails_as_on_openjdk() {
 /// takes varies from run to run, so the bytes are not compared.
 #[test]
 fn a_write_to_a_full_terminal_that_cannot_block_fails_as_on_openjdk() {
-    let fixture = ModalFixture::new("NonBlockingWrite");
+    let fixture = ModalFixture::new("WriteWithoutRoom");
     let jvm = {
         let (controller, terminal) = open_terminal();
         stop_blocking(&terminal);
@@ -720,11 +704,11 @@ fn a_write_to_a_full_terminal_that_cannot_block_fails_as_on_openjdk() {
 }
 
 /// Waits until the pipe that `read` reads is full.
-fn await_full(read: &impl AsFd) {
-    let size = platform::pipe_capacity(read.as_fd());
-    let size = libc::c_int::try_from(size).expect("a pipe's size fits an int");
-    let fd = read.as_fd().as_raw_fd();
+fn await_full(read: &(impl AsRawFd + AsFd)) {
+    let fd = read.as_raw_fd();
     let mut held: libc::c_int = 0;
+    let size = platform::pipe_capacity(read.as_fd());
+    let size = libc::c_int::try_from(size).expect("a pipe's size fits in int");
     let deadline = Instant::now() + Duration::from_secs(60);
     while held < size {
         assert!(Instant::now() < deadline, "the pipe did not fill");
@@ -742,13 +726,13 @@ fn await_full(read: &impl AsFd) {
     ignore = "needs a macOS port: an `LD_PRELOAD` library switches the flag before `ppoll`"
 )]
 fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
-    let program = WaitWindow::of("NonBlockingWrite");
+    let program = WaitWindow::of("WriteWithoutRoom");
     for (what, events) in switch_while_a_write_waits(&program, "file", 0) {
         assert_eq!(events, ["wait fd 1 out", "ready out"], "{what}");
     }
 }
 
-/// Runs `NonBlockingWrite` in `mode`, on the JVM and compiled, with its standard output switched
+/// Runs `WriteWithoutRoom` in `mode`, on the JVM and compiled, with its standard output switched
 /// to non-blocking while its write waits for room, and one page read after that. Every run fails
 /// the write and ends with `status`. Returns what the shim recorded of each compiled run.
 fn switch_while_a_write_waits(

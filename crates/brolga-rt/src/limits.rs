@@ -146,7 +146,7 @@ fn invalid(var: &str, what: &str, raw: &OsString) -> ! {
 /// it is where `JAVA_TOOL_OPTIONS` is first read.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_arm_limits(max_heap: usize, stack_size: usize) {
-    raise_open_file_limit();
+    set_open_file_limit();
     let launcher = launcher_options::options();
     let heap = setting(
         MAX_HEAP_VAR,
@@ -180,11 +180,11 @@ pub extern "C" fn jrt_arm_limits(max_heap: usize, stack_size: usize) {
     high_water::arm(low, limit, reserve);
 }
 
-/// Raises the soft limit for open files as far as the hard limit allows, as the JVM does when it
-/// starts. It never lowers the limit. When the system refuses, the limit stays as it was and
-/// nothing is printed.
+/// Sets the soft limit for open files as the JVM does when it starts: to the hard limit on Linux,
+/// and on macOS to at most 1048576, which can also lower it. When the system refuses, the limit
+/// stays as it was and nothing is printed.
 #[cfg(not(miri))]
-fn raise_open_file_limit() {
+fn set_open_file_limit() {
     let mut files = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -193,16 +193,16 @@ fn raise_open_file_limit() {
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut files) } != 0 {
         return;
     }
-    let wanted = crate::platform::open_file_ceiling(files.rlim_max);
-    if wanted > files.rlim_cur {
-        files.rlim_cur = wanted;
+    let limit = crate::platform::new_open_file_limit(files.rlim_cur, files.rlim_max);
+    if let Some(soft) = limit {
+        files.rlim_cur = soft;
         // SAFETY: `files` is a valid `rlimit`.
         unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &files) };
     }
 }
 
 #[cfg(miri)]
-fn raise_open_file_limit() {}
+fn set_open_file_limit() {}
 
 /// Maps the main thread's stack down to `lowest`. The kernel maps that stack as calls reach it, and
 /// ends the process with `SIGSEGV` when the address space is used up by then. Mapped now, a deep

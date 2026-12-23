@@ -784,9 +784,157 @@ fn end_watcher(program: libc::pid_t) {
     unsafe { libc::kill(group, libc::SIGKILL) };
 }
 
-/// macOS cannot be asked how much a pipe holds.
+/// macOS cannot be asked how much a pipe holds, and the program's end alone does not show it.
 pub fn pipe_capacity(_fd: BorrowedFd<'_>) -> usize {
     panic!("tests/platform has no macos form of `pipe_capacity`")
+}
+
+/// Writes to the pipe `write`, which is left not blocking, until it is full.
+fn write_until_full(write: &mut fs::File) {
+    use std::io::Write;
+
+    // SAFETY: `F_SETFL` changes only the flags of a pipe that the caller holds open.
+    let set = unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+    assert_eq!(set, 0, "{}", io::Error::last_os_error());
+    // Single bytes at the end, since a longer write is refused while some room is left.
+    for size in [4096, 1] {
+        let refused = loop {
+            if let Err(refused) = write.write_all(&vec![b'.'; size]) {
+                break refused;
+            }
+        };
+        assert_eq!(refused.kind(), io::ErrorKind::WouldBlock, "{refused}");
+    }
+}
+
+/// Whether `fd` is a socket, whose connection ends when the caller closes it. After a `shutdown`
+/// macOS takes the bytes of later writes for as long as another process has a copy of `fd`. Without
+/// one, a writer fills the socket and then waits until the last copy is closed.
+pub fn end_connection(fd: BorrowedFd<'_>) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+
+    let file = fs::File::from(fd.try_clone_to_owned().expect("share the socket"));
+    file.metadata()
+        .expect("the descriptor is open")
+        .file_type()
+        .is_socket()
+}
+
+/// Fills the new pipe from `write` to `read` until it has room for `room` more bytes. A pipe
+/// holds 65536 bytes, and only 512 once a few hundred are open, so it is filled and then drained.
+pub fn fill_pipe(read: BorrowedFd<'_>, write: BorrowedFd<'_>, room: usize) {
+    use std::io::Read;
+
+    let mut write = fs::File::from(write.try_clone_to_owned().expect("share the pipe"));
+    write_until_full(&mut write);
+    // SAFETY: As in `write_until_full`. A new pipe has no flags to keep.
+    let set = unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, 0) };
+    assert_eq!(set, 0, "{}", io::Error::last_os_error());
+    let mut held: libc::c_int = 0;
+    // SAFETY: `FIONREAD` writes one `int`.
+    let asked = unsafe { libc::ioctl(read.as_raw_fd(), libc::FIONREAD, &raw mut held) };
+    assert_eq!(asked, 0, "{}", io::Error::last_os_error());
+    let held = usize::try_from(held).expect("a byte count");
+    assert!(
+        room <= held,
+        "a pipe of {held} bytes has no room for {room}"
+    );
+    let read = read.try_clone_to_owned().expect("share the pipe");
+    fs::File::from(read)
+        .read_exact(&mut vec![0; room])
+        .expect("drain the pipe");
+}
+
+/// A stream that refuses every write. A pipe that is full and does not block does so here.
+pub fn full_stream() -> fs::File {
+    use std::io::PipeReader;
+
+    // The reader stays open, so that the pipe is full and not broken.
+    static FULL: OnceLock<(PipeReader, fs::File)> = OnceLock::new();
+    let (_, writer) = FULL.get_or_init(|| {
+        let (reader, writer) = io::pipe().expect("a pipe");
+        let mut writer = fs::File::from(OwnedFd::from(writer));
+        write_until_full(&mut writer);
+        (reader, writer)
+    });
+    writer.try_clone().expect("share the pipe")
+}
+
+/// A volume of 5 MiB in a file, mounted until this is dropped.
+pub struct Volume {
+    /// Holds the file and the folder it is mounted on.
+    home: tempfile::TempDir,
+}
+
+impl Volume {
+    /// Makes and mounts a volume of `file_system`, as `hdiutil create -fs` names it.
+    pub fn small(file_system: &str) -> Option<Self> {
+        let volume = Self {
+            home: tempfile::tempdir().expect("a folder for the volume"),
+        };
+        let image = volume.home.path().join("volume.dmg");
+        fs::create_dir(volume.path()).expect("a folder to mount on");
+        let mut create = Command::new("/usr/bin/hdiutil");
+        create
+            .args(["create", "-quiet", "-size", "5m", "-volname", "brolgac"])
+            .args(["-fs", file_system])
+            .arg(&image);
+        let mut attach = Command::new("/usr/bin/hdiutil");
+        attach
+            .args([
+                "attach",
+                "-quiet",
+                "-nobrowse",
+                "-noautoopen",
+                "-mountpoint",
+            ])
+            .arg(volume.path())
+            .arg(&image);
+        for mut step in [create, attach] {
+            let status = step.status().expect("run hdiutil");
+            assert!(status.success(), "{step:?}: {status}");
+        }
+        Some(volume)
+    }
+
+    /// The folder it is mounted on.
+    pub fn path(&self) -> PathBuf {
+        self.home.path().join("mounted")
+    }
+
+    /// The resource fork of `file`, which is empty when it has none.
+    pub fn resource_fork(&self, file: &Path) -> Vec<u8> {
+        let path = c_string(file.as_os_str().as_bytes());
+        let name = c"com.apple.ResourceFork".as_ptr();
+        // SAFETY: Both names are C strings, and a null value of no length asks for the size.
+        let size = unsafe { libc::getxattr(path.as_ptr(), name, std::ptr::null_mut(), 0, 0, 0) };
+        let mut fork = vec![0; usize::try_from(size).unwrap_or(0)];
+        if !fork.is_empty() {
+            // SAFETY: Both names are C strings, and `fork` holds that many writable bytes.
+            let read = unsafe {
+                libc::getxattr(
+                    path.as_ptr(),
+                    name,
+                    fork.as_mut_ptr().cast(),
+                    fork.len(),
+                    0,
+                    0,
+                )
+            };
+            assert_eq!(read, size, "{}", io::Error::last_os_error());
+        }
+        fork
+    }
+}
+
+impl Drop for Volume {
+    fn drop(&mut self) {
+        // The volume may not be mounted, when making it has failed.
+        let _ = Command::new("/usr/bin/hdiutil")
+            .args(["detach", "-quiet", "-force"])
+            .arg(self.path())
+            .status();
+    }
 }
 
 /// macOS has no `SOCK_SEQPACKET` in the Unix domain.
@@ -839,9 +987,9 @@ pub fn has_attribute(path: &Path, name: &str) -> bool {
         return true;
     }
     let err = io::Error::last_os_error();
-    assert_eq!(
-        err.raw_os_error(),
-        Some(libc::ENOATTR),
+    // A file this user cannot read does not show whether it has one, on Linux either.
+    assert!(
+        matches!(err.raw_os_error(), Some(libc::ENOATTR | libc::EACCES)),
         "getxattr of {}: {err}",
         path.display()
     );
@@ -888,3 +1036,27 @@ fn a_watcher_that_is_not_ready_fails_the_launch() {
         assert!(started.elapsed() < Duration::from_secs(30), "{failed}");
     }
 }
+
+/// The arguments with which a program takes its default locale from the environment, as the JVM
+/// does when the settings name no language.
+pub const LANGUAGE_FROM_ENVIRONMENT: &[&str] = &["-AppleLanguages", "()"];
+
+/// The settings that choose the default locale: the preferred languages, and the locale of the
+/// formats. A program that gets them as `-AppleLanguages` and `-AppleLocale` in its arguments
+/// takes them in place of the user's.
+pub const LANGUAGE_SETTINGS: &[[&str; 2]] = &[
+    ["(en-US)", "en_US"],
+    ["(de-CH, fr-FR)", "en_US"],
+    ["(de)", "fr_CA"],
+    ["(en)", "en_US@rg=dezzzz"],
+    ["(en-GB)", "de_DE"],
+    ["(es-419)", "es_MX"],
+    ["(tr-TR)", "tr_TR"],
+    ["(he-IL)", "he_IL"],
+    ["(id)", "id_ID"],
+    ["(zh-Hans)", "zh_Hant_TW"],
+    ["(sr-Latn-RS)", "en_US"],
+    ["(ff-Adlm-GN)", "en_US"],
+    // No language at all.
+    ["()", "fr_CA"],
+];

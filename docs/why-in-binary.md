@@ -95,10 +95,10 @@ size drivers: Java methods 3110133 bytes, .text 4298994 bytes; each at least
 ```
 
 - A reference's bytes are those of the methods every path to which goes through it: the methods it dominates in the graph reachability followed, with each method's compiled size.
-- Only methods the binary holds count. The link drops a method every caller inlined, and it is in neither a reference's bytes nor the header's total. To learn which, the link reads a copy of the object file whose functions' sections are named for them; the binary it writes is the same.
+- Only methods the binary holds count. A method every caller inlined is left out of the binary, and it is in neither a reference's bytes nor the header's total. To learn which, the link reads a copy of the object file whose functions' sections are named for them; the binary it writes is the same.
 - A method that dispatch reaches needs both its call and its class's instantiation. The ranking takes the larger of two counts, one where only the call leads to it and one where only the instantiation does. Each is a lower bound.
 - The lines can nest: a reference that dominates another counts the other's bytes too, so the second line of the list may be part of the first.
-- Ties are broken by the reference's location, then by what it reaches.
+- Ties are broken by the reference's location, then by what it reaches. A call of a method that is inlined everywhere can tie with a reference inside that method.
 - It needs a build, so `--check` with it is a usage error.
 
 ## JSON

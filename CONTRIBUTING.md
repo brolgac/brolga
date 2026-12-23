@@ -6,7 +6,7 @@ The rules for working in this repository are in [`AGENTS.md`](AGENTS.md). They a
 
 A contributor without access to the owner's machines follows the same rules with a different hand-off.
 
-- **Setup.** The README's Requirements section lists what a build needs: Linux, JDK 25, a C compiler, the Rust toolchain that `rust-toolchain.toml` pins, and for the Miri and ASan suites the nightly that `nightly-toolchain.toml` pins. `just` runs the recipes. Run `just online-checks` once with the network on before the first `just verify`; among other things it builds Miri's standard library. Three inputs are fetched, not committed, and each is pinned:
+- **Setup.** The README's Requirements section lists what a build needs: Linux, JDK 25, a C compiler, the Rust toolchain that `rust-toolchain.toml` pins, and for the Miri and ASan suites the nightly that `nightly-toolchain.toml` pins. `just verify` also needs the target for macOS (`rustup target add aarch64-apple-darwin`). `just` runs the recipes. Run `just online-checks` once with the network on before the first `just verify`; among other things it builds Miri's standard library. Three inputs are fetched, not committed, and each is pinned:
   - the TeaVM checkout that library imports start from, with `scripts/corpus_fetch.py --only teavm-classlib` (`classlib/imported.toml` names the commit);
   - the CLDR, tzdata and Unicode files the table generators read, with `scripts/data_fetch.py` (decision 0074);
   - the corpus programs, with `scripts/corpus_fetch.py`, needed only for corpus work.

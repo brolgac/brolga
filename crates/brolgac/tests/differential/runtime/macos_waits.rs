@@ -588,7 +588,7 @@ fn a_write_cut_before_a_shutdown_keeps_the_turn() {
     ignore = "needs a macOS port: an `LD_PRELOAD` library switches the flag before `pselect`"
 )]
 fn a_descriptor_switched_while_a_hooks_write_waits_fails_at_the_next_wait() {
-    let program = WaitWindow::with("NonBlockingWrite", Waits::Macos);
+    let program = WaitWindow::with("WriteWithoutRoom", Waits::Macos);
     for (what, events) in switch_while_a_write_waits(&program, "inHook", 5) {
         assert_eq!(
             events.first().map(String::as_str),

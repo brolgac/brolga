@@ -73,6 +73,7 @@ use crate::{
     jrt_dialect::{
         JrtCheckExceptionOp, JrtClassInitRecordOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtGlobalOp,
         JrtLocalLoadOp, JrtLocalStoreOp, JrtPollSignalOp, JrtPtrType, JrtRemovedMethodOp,
+        JrtUncalledMethodOp,
     },
     layout::{
         ArrayMetaLayout, ClassLayout, ProgramLayout, RUNTIME_CLASSES, STRING_CLASS, offset_i32,
@@ -209,8 +210,8 @@ fn build_base_flag_builder(
 /// never what the binary prints, so it is a build setting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum TargetCpu {
-    /// A fixed level that does not depend on the build machine: `x86-64-v2` on x86-64. aarch64
-    /// has no fixed level yet and uses the build machine's features.
+    /// A fixed level that does not depend on the build machine: `x86-64-v2` on x86-64, and
+    /// `armv8.0-a` on aarch64, which every aarch64 CPU has.
     #[default]
     Baseline,
     /// Every feature the build machine reports. The binary stops with an illegal instruction on
@@ -219,28 +220,28 @@ pub enum TargetCpu {
 }
 
 impl TargetCpu {
-    /// The Cranelift preset this level enables, or `None` for the build machine's features.
-    fn preset(self) -> Option<&'static str> {
-        match self {
-            TargetCpu::Baseline if cfg!(target_arch = "x86_64") => Some("x86-64-v2"),
-            TargetCpu::Baseline | TargetCpu::Native => None,
-        }
-    }
-
     /// The level the settings record names.
     pub fn name(self) -> &'static str {
-        self.preset().unwrap_or("native")
+        match self {
+            TargetCpu::Baseline if cfg!(target_arch = "x86_64") => "x86-64-v2",
+            TargetCpu::Baseline if cfg!(target_arch = "aarch64") => "armv8.0-a",
+            TargetCpu::Baseline | TargetCpu::Native => "native",
+        }
     }
 
     fn isa_builder(self) -> Result<cranelift_codegen::isa::Builder, CompilerError> {
         let codegen_error = |e: &str| CompilerError::Codegen(e.to_string());
-        let Some(preset) = self.preset() else {
+        let level = self.name();
+        if level == "native" {
             return cranelift_native::builder().map_err(codegen_error);
-        };
+        }
         let mut builder = cranelift_native::builder_with_options(false).map_err(codegen_error)?;
-        builder
-            .enable(preset)
-            .map_err(|e| CompilerError::Codegen(e.to_string()))?;
+        // ARMv8.0 is what Cranelift assumes of an aarch64 CPU, so it has no preset for that.
+        if level != "armv8.0-a" {
+            builder
+                .enable(level)
+                .map_err(|e| CompilerError::Codegen(e.to_string()))?;
+        }
         Ok(builder)
     }
 }
@@ -682,6 +683,7 @@ fn emit_to_module<M: Module>(
         internal_funcs: FxHashMap::default(),
         removed_entries: FxHashMap::default(),
         runtime_funcs: FxHashMap::default(),
+        uncalled: FxHashSet::default(),
         continuations,
         frames,
         resource_table,
@@ -746,6 +748,8 @@ fn emit_to_module<M: Module>(
             records.push(record);
         } else if let Some(removed_method) = Operation::get_op::<JrtRemovedMethodOp>(op_ptr, ctx) {
             removed.push((removed_method.symbol(ctx), removed_method.method_name(ctx)));
+        } else if let Some(uncalled) = Operation::get_op::<JrtUncalledMethodOp>(op_ptr, ctx) {
+            state.uncalled.insert(uncalled.symbol(ctx));
         } else {
             let opid = Operation::get_opid(op_ptr, ctx).to_string();
             return Err(CompilerError::Codegen(format!(
@@ -813,7 +817,7 @@ fn emit_to_module<M: Module>(
             method,
             "(Ljava/lang/Class;)Ljava/lang/String;",
         );
-        state.internal_funcs.contains_key(&symbol)
+        state.runs(&symbol)
     });
     let slots = itable_slots::ItableSlots::assign(layout);
     state.itable_slots = layout
@@ -975,7 +979,9 @@ fn define_class_init_records<M: Module>(
         let meta = module.declare_data_in_data(state.meta_datas[meta_sym], &mut desc);
         desc.write_data_addr(offset(offset_of!(ClassInitRecord, meta)), meta, 0);
         if let Some(clinit) = record.clinit(ctx) {
-            let (func_id, _) = state.internal_funcs[&clinit];
+            let func_id = state
+                .java_func(&clinit)
+                .expect("a record's initializer is compiled");
             let func = module.declare_func_in_data(func_id, &mut desc);
             desc.write_function_addr(offset(offset_of!(ClassInitRecord, clinit)), func);
         }
@@ -3045,6 +3051,7 @@ mod tests {
             internal_funcs: FxHashMap::default(),
             removed_entries: FxHashMap::default(),
             runtime_funcs: FxHashMap::default(),
+            uncalled: FxHashSet::default(),
             continuations: FxHashSet::default(),
             frames: JrtFrames::default(),
             resource_table: None,

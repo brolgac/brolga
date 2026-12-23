@@ -308,6 +308,54 @@ fn system_properties_and_environment_match_openjdk() {
     assert_fixture_parity_all_modes("DefaultLocale", &[("LC_ALL", "C")]);
 }
 
+/// The system's name and version, the encodings, the temporary folder and the zone, by what the
+/// environment sets. An empty locale variable counts as unset.
+#[test]
+fn host_facts_match_openjdk() {
+    let unset = [("LC_ALL", ""), ("LC_CTYPE", ""), ("LANG", "")];
+    let mut cases = vec![unset.to_vec()];
+    for change in [
+        ("LANG", "C"),
+        ("LANG", "en_US"),
+        ("LC_CTYPE", "UTF-8"),
+        ("LC_ALL", "C"),
+        ("LC_ALL", "xx_YY.UTF-8"),
+        ("LC_ALL", "fr_CA.ISO8859-1"),
+        ("TMPDIR", "/nowhere"),
+        ("TZ", ""),
+        ("TZ", ":Europe/Paris"),
+        ("TZ", "Nowhere/City"),
+        ("TZ", "UTC0"),
+        ("TZ", "GMT+3"),
+        ("TZ", "/usr/share/zoneinfo/Asia/Tokyo"),
+    ] {
+        let mut env = unset.to_vec();
+        env.retain(|(name, _)| *name != change.0);
+        env.push(change);
+        cases.push(env);
+    }
+    let invocations: Vec<Invocation<'_>> = cases
+        .iter()
+        .map(|env| Invocation {
+            env,
+            ..Default::default()
+        })
+        .collect();
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("HostFacts547.java")]],
+        workdir.path(),
+    );
+    assert_class_dir_parity_in(
+        workdir.path(),
+        "HostFacts547",
+        &invocations,
+        Default::default(),
+        None,
+        IrText::Drop,
+    );
+}
+
 /// Program classes in `javax`, `sun`, `jdk` and `com.sun`, and a default-package class named
 /// `jdk`: their frames print without a module and are compared exactly.
 #[test]
@@ -1715,6 +1763,8 @@ enum Step {
     /// Close the test's end of the program's output, so that its next write has no reader. A
     /// [`Step::Signal`] or [`Step::Input`] may follow.
     HangUp,
+    /// End the connection of the socket the program writes to, and keep the test's end open.
+    ShutDown,
     /// Give the program a moment to fill its output pipe and block. On a slow machine the next
     /// step only comes before it does.
     Settle,
@@ -1755,24 +1805,18 @@ fn follow_steps(
                 .write_all(text.as_bytes())
                 .expect("write the program's input"),
             Step::HangUp => hang_up(output.take().expect("the output is open")),
+            Step::ShutDown => {
+                use std::os::fd::AsRawFd;
+
+                let output = output.as_ref().expect("the output is open").as_fd();
+                // SAFETY: `shutdown` takes no pointers, and the descriptor is open.
+                let ended = unsafe { libc::shutdown(output.as_raw_fd(), libc::SHUT_RDWR) };
+                assert_eq!(ended, 0, "{}", std::io::Error::last_os_error());
+            }
             Step::Settle => std::thread::sleep(std::time::Duration::from_millis(300)),
             Step::AwaitEnd => {
-                use std::os::fd::AsRawFd;
-                let output = output.as_ref().expect("the output is open");
-                // Linux reports a hang-up whether or not it is asked for, and macOS only when
-                // it is. macOS also returns while output waits unread, hence the loop.
-                let mut hangup = libc::pollfd {
-                    fd: output.as_fd().as_raw_fd(),
-                    events: libc::POLLHUP,
-                    revents: 0,
-                };
-                // The pipe hangs up when the program ends, which its time limit ensures.
-                while hangup.revents & (libc::POLLHUP | libc::POLLERR) == 0 {
-                    // SAFETY: One live `pollfd`.
-                    let ready = unsafe { libc::poll(&mut hangup, 1, -1) };
-                    assert!(ready >= 0, "wait for the program to end");
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
+                // Its time limit ensures that the program ends.
+                await_end_of_writers(output.as_ref().expect("the output is open"), None);
             }
             Step::Kill => {
                 std::thread::sleep(std::time::Duration::from_millis(300));
@@ -1786,6 +1830,35 @@ fn follow_steps(
             .expect("read the program's output");
     }
     seen
+}
+
+/// Waits until no process holds the writing side of `output` any more, leaving what was written
+/// unread. Returns whether that happened within `limit`.
+fn await_end_of_writers(
+    output: &impl std::os::fd::AsFd,
+    limit: Option<std::time::Duration>,
+) -> bool {
+    use std::os::fd::AsRawFd;
+
+    let start = std::time::Instant::now();
+    // Linux reports a hang-up whether or not it is asked for, and macOS only when it is.
+    let mut hangup = libc::pollfd {
+        fd: output.as_fd().as_raw_fd(),
+        events: libc::POLLHUP,
+        revents: 0,
+    };
+    while hangup.revents & (libc::POLLHUP | libc::POLLERR) == 0 {
+        if limit.is_some_and(|limit| start.elapsed() > limit) {
+            return false;
+        }
+        // macOS does not wake a call that waits when the last writer goes with output unread, so
+        // each call is short. It also returns early while output waits unread.
+        // SAFETY: One live `pollfd`.
+        let ready = unsafe { libc::poll(&mut hangup, 1, 100) };
+        assert!(ready >= 0, "wait for the program to end");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    true
 }
 
 /// Has `cmd` start with SIGHUP, SIGINT, SIGTERM and SIGXFSZ at their default actions, which a
@@ -1813,12 +1886,10 @@ fn start_with_default_signals(cmd: &mut Command) {
 fn hang_up(output: impl std::os::fd::AsFd) {
     use std::os::fd::AsRawFd;
 
-    let fd = output.as_fd().as_raw_fd();
-    // SAFETY: `shutdown` takes no pointers, and `output` keeps `fd` open.
-    if unsafe { libc::shutdown(fd, libc::SHUT_RDWR) } == 0 {
-        // It ends the connection itself, whatever copies of the descriptor there are.
+    if platform::end_connection(output.as_fd()) {
         return;
     }
+    let fd = output.as_fd().as_raw_fd();
     let writer = fs::File::options()
         .write(true)
         .open(format!("/proc/self/fd/{fd}"))
@@ -2260,35 +2331,54 @@ fn a_write_with_no_reader_matches_openjdk() {
     let fixture = ModalFixture::new("BrokenPipe");
     assert_signal_parity(&fixture, &cases);
 
-    // A parent process can hand a program a socket for standard output.
-    for (_, kind) in socket_kinds() {
+    // A parent process can hand a program a socket for standard output, and end the connection with
+    // or without closing its own end. On macOS the program can still write in the second case.
+    let after_shutdown = &[
+        Step::Await("ready"),
+        Step::ShutDown,
+        Step::Input("closed\n"),
+    ][..];
+    for ((_, kind), steps) in socket_kinds()
+        .into_iter()
+        .flat_map(|kind| [(kind, after_closing), (kind, after_shutdown)])
+    {
         let messages = |socket: std::fs::File| Messages {
             socket,
             unread: Default::default(),
         };
-        let (output, child_output) = socket_pair(kind);
+        // The end stays open until the program has ended, unless a step closes it.
+        let pair = || {
+            let pair = socket_pair(kind);
+            let kept = steps.iter().any(|step| matches!(step, Step::ShutDown));
+            let kept = kept.then(|| pair.0.try_clone().expect("share the socket"));
+            (pair, kept)
+        };
+        let ((output, child_output), kept) = pair();
         let jvm = signalled_process_over(
             fixture.command(None, "stdout", &["HOOK=1"]),
             messages(output.into()),
             child_output,
-            after_closing,
+            steps,
             "writing to a closed socket on the JVM",
         );
+        drop(kept);
         for how in fixture.compiled(false) {
             let what = fixture.what(how, "stdout on a closed socket");
             let cmd = fixture.command(Some(how), "stdout", &["HOOK=1"]);
+            let (ends, kept) = pair();
             let (stdout, mut actual) = test_program::signalled_output_over(
                 &cmd,
                 &what,
-                socket_pair(kind),
+                ends,
                 |output, input, stop, signal| {
                     let output = Messages {
                         socket: output,
                         unread: Default::default(),
                     };
-                    follow_steps(output, input, signal, stop, after_closing)
+                    follow_steps(output, input, signal, stop, steps)
                 },
             );
+            drop(kept);
             actual.stdout = stdout;
             assert_same_output(&what, &actual, &jvm);
         }
@@ -2411,14 +2501,10 @@ fn a_runtime_report_that_cannot_be_written_keeps_the_status() {
     .expect("brolgac compilation failed");
     let (reader, closed) = std::io::pipe().expect("a pipe");
     drop(reader);
-    let mut reports = vec![("a closed pipe", Stdio::from(closed))];
-    if on_linux("Linux only: macOS has no `/dev/full`") {
-        let full = fs::File::options()
-            .write(true)
-            .open("/dev/full")
-            .expect("open /dev/full");
-        reports.insert(0, ("a full device", Stdio::from(full)));
-    }
+    let reports = [
+        ("a full device", Stdio::from(platform::full_stream())),
+        ("a closed pipe", Stdio::from(closed)),
+    ];
     for (name, stderr) in reports {
         let status = dies_with_test(&mut Command::new(&exe))
             .env("BROLGA_MAX_HEAP", "none")
@@ -2505,6 +2591,65 @@ fn a_low_hard_limit_on_open_files_is_reached_as_on_openjdk() {
         2000,
         "over 400: false, then ",
     );
+}
+
+/// A program sets its limits for open files to what a JVM sets them to, whatever it starts with.
+/// Linux takes the hard limit. macOS takes at most 1048576, and lowers a soft limit above that.
+#[test]
+fn the_limits_on_open_files_are_those_of_openjdk() {
+    let allowed = hard_open_file_limit();
+    let fixture = ModalFixture::new("OpenFileLimit");
+    let work = TempDir::new().expect("scratch dir");
+    fs::write(
+        work.path().join("open_file_limit.c"),
+        include_str!("open_file_limit.c"),
+    )
+    .expect("write the library");
+    let flags = ["-shared", "-fPIC", "-o", "library", "open_file_limit.c"];
+    run_tool(work.path(), "cc", &flags);
+    let library = work.path().join("library");
+
+    let mut limits = vec!["true".to_owned()];
+    for (soft, hard) in [
+        (256, 512),
+        (512, 512),
+        (256, 10_000),
+        (256, 300_000),
+        (256, 1 << 20),
+        (256, 2_000_000),
+        (1_500_000, 2_000_000),
+        (2_000_000, 2_000_000),
+    ] {
+        // Only root may raise the hard limit.
+        if hard <= allowed {
+            limits.push(format!("ulimit -Sn {soft} && ulimit -Hn {hard}"));
+        }
+    }
+    for limits in limits {
+        // Set last, because macOS takes the variable away from a program of its own, like `sh`.
+        let script = format!(
+            "{limits} && export LD_PRELOAD=\"$LIBRARY\" DYLD_INSERT_LIBRARIES=\"$LIBRARY\" && \
+             exec \"$0\" \"$@\""
+        );
+        let command = |how| {
+            let mut cmd = fixture.command(how, "1", &["sh", "-c", &script]);
+            cmd.env("LIBRARY", &library);
+            allow_preload(&mut cmd);
+            cmd
+        };
+        let jvm = oracle::Java::wrap(command(None))
+            .output()
+            .expect("the JVM runs");
+        assert!(
+            String::from_utf8_lossy(&jvm.stdout).contains("limits at exit: soft "),
+            "{limits}: {jvm:?}"
+        );
+        for how in fixture.compiled(true) {
+            let what = format!("{} under {limits}", fixture.what(how, "1"));
+            let native = command(Some(how)).test_output(&what);
+            assert_same_output(&what, &native, &jvm);
+        }
+    }
 }
 
 /// A timed wait on a condition releases the lock for its length, so the shutdown hook a signal

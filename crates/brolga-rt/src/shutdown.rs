@@ -77,6 +77,12 @@ static RUNNER: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 /// The files to delete once the shutdown has completed, in the order they were registered, each
 /// with the process that registered it. A forked child inherits the list and must not act on it.
 static DELETIONS: Mutex<Vec<(libc::pid_t, Vec<u8>)>> = Mutex::new(Vec::new());
+/// Makes the lock of [`DELETIONS`], which every program takes when it ends.
+#[cfg(target_os = "macos")]
+pub(crate) fn make_lock() {
+    drop(DELETIONS.lock().expect("the deletion list is not poisoned"));
+}
+
 /// Whether [`DELETIONS`] holds a file.
 static HAS_DELETE: AtomicBool = AtomicBool::new(false);
 
@@ -119,12 +125,19 @@ extern "C" fn on_signal(signal: c_int) {
 /// privileged process therefore removes the variable here, before anything can fail, so the
 /// hook prints its one line and a note and no frames. An unprivileged process keeps the variable,
 /// because its caller owns the process and `System.getenv` must read what the JVM's reads.
+///
+/// On macOS the variables that name files for the C library go too.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_install_panic_hook() {
     if crate::privilege::is_privileged() {
         // SAFETY: `main` calls this before it starts a thread or reads the environment, so
         // nothing else can touch the environment concurrently.
         unsafe { std::env::remove_var("RUST_BACKTRACE") };
+        // SAFETY: As above.
+        #[cfg(target_os = "macos")]
+        unsafe {
+            crate::privilege::remove_the_callers_files()
+        };
     }
     std::panic::set_hook(Box::new(|info| {
         // A write that fails must not panic inside the hook.
@@ -1345,21 +1358,24 @@ pub(crate) fn memory_file() -> std::os::fd::OwnedFd {
     unsafe { std::os::fd::OwnedFd::from_raw_fd(libc::memfd_create(c"written".as_ptr(), 0)) }
 }
 
-/// A new file with no name, under a descriptor this process has not written to.
+/// A new file that no folder names, under a descriptor this process has not written to. macOS has
+/// no files in memory.
 #[cfg(all(test, not(target_os = "linux")))]
 pub(crate) fn memory_file() -> std::os::fd::OwnedFd {
-    static MADE: AtomicUsize = AtomicUsize::new(0);
-    let number = MADE.fetch_add(1, Ordering::Relaxed);
-    let name = format!("brolga-written-{}-{number}", std::process::id());
-    let path = std::env::temp_dir().join(name);
-    let file = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .expect("a new file");
-    std::fs::remove_file(&path).expect("the file was just made");
-    file.into()
+    use std::os::fd::FromRawFd;
+    let mut path = std::env::temp_dir()
+        .join("brolga-written-XXXXXX")
+        .into_os_string()
+        .into_encoded_bytes();
+    path.push(0);
+    // SAFETY: `path` is a NUL-terminated template that `mkstemp` fills in place, `unlink` reads
+    // it back, and the new descriptor has no other owner.
+    unsafe {
+        let fd = libc::mkstemp(path.as_mut_ptr().cast());
+        assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+        assert_eq!(libc::unlink(path.as_ptr().cast()), 0);
+        std::os::fd::OwnedFd::from_raw_fd(fd)
+    }
 }
 
 #[cfg(test)]

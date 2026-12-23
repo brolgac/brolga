@@ -3,14 +3,15 @@
 
 use rustc_hash::FxHashMap;
 use std::{
+    cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     fmt::{self, Write as _},
 };
 
 use brolga_frontend::{
     CallKind, CheckedClassInfo, CheckedMethodInfo, Finding, FindingCategory, FindingKind,
-    FindingLocation, LiftedProgram, MethodId, is_jdk_class, is_library_class,
-    lift_program_bytes_for_check_with_stdlib, mangle_method_symbol,
+    FindingLocation, LiftedProgram, MethodId, lift_program_bytes_for_check_with_stdlib,
+    mangle_method_symbol,
 };
 use pliron::context::Context;
 use serde::Serialize;
@@ -18,7 +19,7 @@ use serde::Serialize;
 use crate::{
     CompilerError, ProofChecks, class_init,
     layout::ProgramLayout,
-    lowering::lower_java_to_jrt_for_check,
+    lowering::{lower_java_to_jrt_for_check, reached_failures},
     perf::{self, PerformanceSection},
     reach::{self, Reachability},
     unthrown::{ExceptionCheckScope, ExceptionFindingsSection},
@@ -262,7 +263,8 @@ pub fn check_program_bytes_with_stdlib(
 }
 
 /// Checks only what can execute from `entry_class`'s `main`. A program whose reachable check is
-/// clean compiles, and a program that compiles has a clean reachable check.
+/// clean compiles, and a program that compiles has a clean reachable check. A build that refuses
+/// a program names the findings this check lists, in this order, with the optimizer on or off.
 pub fn check_reachable_program_bytes_with_stdlib(
     program_binaries: &[Vec<u8>],
     stdlib_binaries: &[Vec<u8>],
@@ -344,7 +346,7 @@ fn check_program(
     why: Option<&crate::why::WhyRequest>,
 ) -> Result<CheckReport, CompilerError> {
     let mut ctx = Context::new();
-    let (mut lifted, explicit_stdlib) = lift_program_bytes_for_check_with_stdlib(
+    let mut lifted = lift_program_bytes_for_check_with_stdlib(
         &mut ctx,
         program_binaries,
         stdlib_binaries,
@@ -373,22 +375,16 @@ fn check_program(
         &lifted.metadata,
         &crate::layout::array_types_in(&ctx, lifted.module),
     );
-    let is_library = |class_name: &str| {
-        explicit_stdlib.contains(class_name)
-            || is_library_class(class_name)
-            || is_jdk_class(class_name)
-    };
+    let is_library = lifted.library_classes();
     let native_dispatch = match entry_class {
         // Reachability analysis reports these for the calls it reaches.
         Some(_) => Vec::new(),
-        None => reach::native_dispatch_findings(&ctx, &lifted, &layout, is_library),
+        None => reach::native_dispatch_findings(&ctx, &lifted, &layout, &is_library),
     };
     let lowering_findings = lower_java_to_jrt_for_check(&mut ctx, &lifted, layout, reach.as_ref())?;
 
-    let mut all_findings: Vec<Finding> = lifted
-        .lift_failures
-        .iter()
-        .filter(|f| reach.as_ref().is_none_or(|r| r.methods.contains(&f.symbol)))
+    let reached = reach.as_ref().map(|reach| &reach.methods);
+    let mut all_findings: Vec<Finding> = reached_failures(&lifted, reached)
         .map(|f| f.finding.clone())
         .collect();
     if let Some(reach) = &reach {
@@ -418,7 +414,8 @@ fn check_program(
             binaries.extend_from_slice(program_binaries);
             let sites = crate::performance_sites(&binaries, entry_class)?;
             Some(PerformanceSection::Analyzed(perf::build_report(
-                sites, is_library,
+                sites,
+                &is_library,
             )))
         }
     };
@@ -430,7 +427,7 @@ fn check_program(
             let mut binaries = stdlib_binaries.to_vec();
             binaries.extend_from_slice(program_binaries);
             let exc_report =
-                crate::exception_findings_report(&binaries, entry_class, scope, is_library)?;
+                crate::exception_findings_report(&binaries, entry_class, scope, &is_library)?;
             Some(ExceptionFindingsSection::Analyzed(exc_report))
         }
         _ => None,
@@ -605,6 +602,37 @@ fn finalize_missing_classes(
     reports
 }
 
+/// The order of one method's findings.
+fn by_place(a: &Finding, b: &Finding) -> Ordering {
+    a.location
+        .bytecode_offset
+        .cmp(&b.location.bytecode_offset)
+        .then_with(|| a.location.line.cmp(&b.location.line))
+        .then_with(|| a.category.cmp(&b.category))
+        .then_with(|| a.kind.cmp(&b.kind))
+}
+
+/// `findings` as the report lists them, each once, with the library's issues before the
+/// program's and both by class, method and place. A build names its findings in this order.
+/// `is_library` is [`LiftedProgram::library_classes`].
+pub(crate) fn in_listing_order(
+    mut findings: Vec<Finding>,
+    is_library: impl Fn(&str) -> bool,
+) -> Vec<Finding> {
+    findings.sort_by(|a, b| {
+        let of_program = |finding: &Finding| !is_library(&finding.location.class);
+        let (x, y) = (&a.location, &b.location);
+        of_program(a)
+            .cmp(&of_program(b))
+            .then_with(|| x.class.cmp(&y.class))
+            .then_with(|| x.method_name.cmp(&y.method_name))
+            .then_with(|| x.method_descriptor.cmp(&y.method_descriptor))
+            .then_with(|| by_place(a, b))
+    });
+    findings.dedup();
+    findings
+}
+
 /// Aggregates checked class metadata and raw findings into a deterministic `CheckReport`.
 pub fn build_check_report(
     scope: CheckScope,
@@ -675,14 +703,7 @@ pub fn build_check_report(
                 descriptor: m.descriptor.clone(),
             };
             let mut m_findings = findings_by_method.remove(&method_id).unwrap_or_default();
-            m_findings.sort_by(|a, b| {
-                a.location
-                    .bytecode_offset
-                    .cmp(&b.location.bytecode_offset)
-                    .then_with(|| a.location.line.cmp(&b.location.line))
-                    .then_with(|| a.category.cmp(&b.category))
-                    .then_with(|| a.kind.cmp(&b.kind))
-            });
+            m_findings.sort_by(by_place);
             // A lambda's site and its method can be refused for the same reason.
             m_findings.dedup();
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the GitHub trust boundaries and CODEOWNERS; no YAML package is needed."""
 
+import hashlib
 import pathlib
 import re
 import sys
@@ -9,6 +10,10 @@ from weaker_check import PROTECTED
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PIN = re.compile(r"^[a-f0-9]{40}$")
+# The SHA-256 of each comparison workflow. YAML writes one thing in many ways, so the rules below
+# can miss a step or a condition. A change to a workflow changes its line here too.
+COMPARISON_SHA256 = "a77bbc804cb0303cd5216ecada3faa779d4c1d448218ecf287084b8eb484a4a5"
+MAIN_COMPARISON_SHA256 = "25142335d60198603b9eeb58425d33f18d70d8df985bb1cf7d676157cc6950ab"
 
 
 def section(source, name, indent=0):
@@ -97,6 +102,7 @@ def check_comparison(source):
         '          fetch-depth: 0',
         '          persist-credentials: false',
         '          PR_HEAD: ${{ github.event.pull_request.head.sha }}',
+        '          GITHUB_TOKEN: ${{ github.token }}',
         '          PR_NUMBER: ${{ github.event.pull_request.number }}',
         '          BASE_SHA: ${{ github.event.pull_request.base.sha }}',
         '          git update-ref refs/heads/main "$BASE_SHA" >/dev/null 2>&1 || fail',
@@ -160,6 +166,7 @@ def check_main_comparison(source):
         '          test -n "$JAVA_HOME_25_X64"',
         '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
         '        run: python3 scripts/corpus_fetch.py --only teavm-classlib',
+        '          GITHUB_TOKEN: ${{ github.token }}',
         '          EVENT_NAME: ${{ github.event_name }}',
         '          BEFORE_SHA: ${{ github.event.before }}',
         '          AFTER_SHA: ${{ github.sha }}',
@@ -200,6 +207,11 @@ def check_main_comparison(source):
         raise ValueError('main audit command differs')
 
 
+def check_text(source, expected):
+    if hashlib.sha256(source.encode()).hexdigest() != expected:
+        raise ValueError('workflow text differs from its hash in github_checks.py')
+
+
 def check_owners(source):
     actual = set()
     for line in source.splitlines():
@@ -224,6 +236,8 @@ def selftest(pr, owners, comparison, main_comparison):
     check(pr, owners)
     check_comparison(comparison)
     check_main_comparison(main_comparison)
+    check_text(comparison, COMPARISON_SHA256)
+    check_text(main_comparison, MAIN_COMPARISON_SHA256)
     cases = [
         (pr.replace('pull_request:', 'pull_request_target:', 1), owners),
         (pr.replace('contents: read', 'contents: write', 1), owners),
@@ -284,7 +298,23 @@ def selftest(pr, owners, comparison, main_comparison):
         except ValueError:
             continue
         raise AssertionError(f'main comparison violation {n} passed')
-    print(f'github_checks selftest: {len(cases) + len(comparison_cases) + len(main_cases)} violations caught')
+    compare_step = '      - name: Compare pull request data\n'
+    text_cases = [
+        comparison.replace(compare_step, '      -\n        run: true\n' + compare_step, 1),
+        comparison.replace(compare_step, compare_step + '        if: false\n', 1),
+        comparison.replace(compare_step, compare_step + '        continue-on-error: true\n', 1),
+        comparison.replace(compare_step, compare_step + '        shell: bash -c true {0}\n', 1),
+        comparison.replace('    runs-on: ubuntu-24.04', '    container: other\n    runs-on: ubuntu-24.04', 1),
+    ]
+    for n, case in enumerate(text_cases, 1):
+        assert case != comparison
+        try:
+            check_text(case, COMPARISON_SHA256)
+        except ValueError:
+            continue
+        raise AssertionError(f'text violation {n} passed')
+    caught = len(cases) + len(comparison_cases) + len(main_cases) + len(text_cases)
+    print(f'github_checks selftest: {caught} violations caught')
 
 
 def main():
@@ -298,6 +328,8 @@ def main():
         check(pr, owners)
         check_comparison(comparison)
         check_main_comparison(main_comparison)
+        check_text(comparison, COMPARISON_SHA256)
+        check_text(main_comparison, MAIN_COMPARISON_SHA256)
         print('github_checks: ok')
     else:
         raise SystemExit('usage: github_checks.py [selftest]')

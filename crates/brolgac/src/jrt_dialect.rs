@@ -428,9 +428,21 @@ impl JrtUnaryOp {
     format = "$jrt_cmp_pred $0 `,` $1",
     interfaces = [NOpdsInterface<2>, OneResultInterface],
     attributes = (jrt_cmp_pred: StringAttr),
-    verifier = "succ",
 )]
 pub struct JrtICmpOp;
+
+impl Verify for JrtICmpOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        let is_ref = |i| {
+            let operand = self.get_operation().deref(ctx).get_operand(i);
+            operand.get_type(ctx).deref(ctx).is::<JrtPtrType>()
+        };
+        if is_ref(0) || is_ref(1) {
+            return verify_err!(self.loc(ctx), "jrt.icmp compares a jrt.ptr");
+        }
+        Ok(())
+    }
+}
 
 impl JrtICmpOp {
     pub fn new(ctx: &mut Context, pred: JavaCmpPred, lhs: Value, rhs: Value) -> Self {
@@ -1604,6 +1616,58 @@ impl JrtMainArgsOp {
     }
 }
 
+/// Materializes a class word: the address of a static `ClassMeta` symbol, as an object's header
+/// holds it. With no symbol it is zero, which no header holds. The result is an integer, so the
+/// collector does not treat it as a heap root.
+#[pliron_op(
+    name = "jrt.class_word",
+    format = "$jrt_class_word_meta `:` type($0)",
+    interfaces = [NOpdsInterface<0>, OneResultInterface],
+    attributes = (jrt_class_word_meta: StringAttr),
+)]
+pub struct JrtClassWordOp;
+
+impl Verify for JrtClassWordOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        if self
+            .get_result(ctx)
+            .get_type(ctx)
+            .deref(ctx)
+            .is::<JrtPtrType>()
+        {
+            return verify_err!(self.loc(ctx), "jrt.class_word yields a jrt.ptr");
+        }
+        Ok(())
+    }
+}
+
+impl JrtClassWordOp {
+    pub fn new(ctx: &mut Context, meta_symbol: Option<String>) -> Self {
+        let word_ty = IntegerType::get(ctx, 64, Signedness::Unsigned);
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![word_ty.into()],
+            vec![],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        // The empty string is no symbol.
+        op.set_attr_jrt_class_word_meta(ctx, StringAttr::new(meta_symbol.unwrap_or_default()));
+        op
+    }
+
+    pub fn meta_symbol(&self, ctx: &Context) -> Option<String> {
+        let symbol = self
+            .get_attr_jrt_class_word_meta(ctx)
+            .expect("jrt.class_word must carry jrt_class_word_meta")
+            .as_str()
+            .to_owned();
+        (!symbol.is_empty()).then_some(symbol)
+    }
+}
+
 /// Materializes the canonical `java.lang.Class` pointer for a static `ClassMeta` symbol.
 #[pliron_op(
     name = "jrt.const_class",
@@ -2076,9 +2140,24 @@ impl JrtVTableCallOp {
     format = "$jrt_ptr_cmp_pred $0 `,` $1",
     interfaces = [NOpdsInterface<2>, OneResultInterface],
     attributes = (jrt_ptr_cmp_pred: StringAttr),
-    verifier = "succ",
 )]
 pub struct JrtPtrCmpOp;
+
+impl Verify for JrtPtrCmpOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        let is_ref = |i| {
+            let operand = self.get_operation().deref(ctx).get_operand(i);
+            operand.get_type(ctx).deref(ctx).is::<JrtPtrType>()
+        };
+        if !is_ref(0) || !is_ref(1) {
+            return verify_err!(
+                self.loc(ctx),
+                "jrt.ptr_cmp compares a value that is no jrt.ptr"
+            );
+        }
+        Ok(())
+    }
+}
 
 impl JrtPtrCmpOp {
     pub fn new(ctx: &mut Context, pred: JavaCmpPred, lhs: Value, rhs: Value) -> Self {
@@ -2717,6 +2796,34 @@ impl JrtRemovedMethodOp {
     pub fn method_name(&self, ctx: &Context) -> String {
         self.get_attr_jrt_removed_method_name(ctx)
             .expect("jrt.removed_method must carry jrt_removed_method_name")
+            .as_str()
+            .to_owned()
+    }
+}
+
+/// A method whose function is not compiled, because nothing refers to it once its calls are
+/// inlined or removed. Module-level. Codegen emits nothing for it, and panics if anything asks
+/// for its function.
+#[pliron_op(
+    name = "jrt.uncalled_method",
+    format = "$jrt_uncalled_method_symbol",
+    interfaces = [NOpdsInterface<0>, NResultsInterface<0>],
+    attributes = (jrt_uncalled_method_symbol: StringAttr),
+    verifier = "succ",
+)]
+pub struct JrtUncalledMethodOp;
+
+impl JrtUncalledMethodOp {
+    pub fn new(ctx: &mut Context, symbol: impl Into<String>) -> Self {
+        let op = Operation::new(ctx, Self::get_concrete_op_info(), vec![], vec![], vec![], 0);
+        let op = Self { op };
+        op.set_attr_jrt_uncalled_method_symbol(ctx, StringAttr::new(symbol.into()));
+        op
+    }
+
+    pub fn symbol(&self, ctx: &Context) -> String {
+        self.get_attr_jrt_uncalled_method_symbol(ctx)
+            .expect("jrt.uncalled_method must carry jrt_uncalled_method_symbol")
             .as_str()
             .to_owned()
     }
