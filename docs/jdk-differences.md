@@ -2,6 +2,17 @@
 
 Where `brolgac` matches Java 25, what it leaves out, and where a program can behave differently from OpenJDK. The status page attached to each release (`status.html`) carries the current counts and describes every feature, including the partly supported ones. `just status` writes the generated blocks below from `tests/status/features.toml` and the tools' output.
 
+## Platforms
+
+`brolgac` builds for the system and the CPU architecture it runs on.
+
+| System | Needs |
+| --- | --- |
+| Linux on x86-64 or aarch64 | glibc 2.34 or newer for a built program, and 2.39 for the compiler |
+| macOS on Apple silicon | macOS 15 or newer, on an M1 or newer. There is no support for Intel Macs |
+
+The status page says for each system what has been tested and what is still missing.
+
 ## Library areas left out
 
 A program that uses a missing class or member does not build, and the compiler names it. For each area the status page says what is missing, and for a feature that is not planned it names a replacement, says to use a JVM, or notes that the JDK has disabled or removed it too. `just status` writes the tables from `tests/status/features.toml`.

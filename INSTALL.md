@@ -1,10 +1,11 @@
 # brolgac
 
-brolgac compiles Java 25 command-line programs to native Linux binaries. A binary needs no JVM to run.
+brolgac compiles Java 25 command-line programs to native binaries for the system it runs on, Linux or macOS. A binary needs no JVM to run.
 
 ## What you need
 
-- The compiler archive needs Linux x86-64 with glibc 2.39 or later. By default an executable you build needs Linux, an x86-64-v2 or newer CPU and a compatible glibc. Building on the oldest system you support helps keep it portable. With `--target-cpu=native`, the destination CPU also needs the features used from the build machine.
+- **Linux:** the compiler archive needs x86-64 with glibc 2.39 or later. By default an executable you build needs Linux, an x86-64-v2 or newer CPU and a compatible glibc. Building on the oldest system you support helps keep it portable. With `--target-cpu=native`, the destination CPU also needs the features used from the build machine.
+- **macOS:** the compiler and the executables you build need macOS 15 or newer on Apple silicon (M1 or newer). Macs with an Intel processor are not supported. Releases before 0.2 have no archive for macOS.
 - A JDK 8 or later, to compile your application. brolgac reads the class files `javac` writes for Java 8 through 25. With a JDK later than 25, compile with `javac --release 25`. brolgac itself doesn't need a JDK.
 - A C compiler and the C library's development files, which brolgac uses to link.
 
@@ -15,22 +16,39 @@ sudo apt update
 sudo apt install openjdk-25-jdk-headless gcc libc6-dev
 ```
 
-If you install with mise (below), mise can supply the JDK too, so `openjdk-25-jdk-headless` is not needed. The C compiler and the C library's development files come from the system.
+On macOS install Apple's Command Line Tools, which hold the C compiler. The command opens a window that asks before it installs them. They are enough, so you don't need Xcode.
+
+```bash
+xcode-select --install
+```
+
+Then install a JDK, for example from [Adoptium](https://adoptium.net/temurin/releases/?version=25), and check that `javac -version` prints its version. If it can't locate a Java Runtime instead, put the JDK's `bin` folder first in `PATH`, or set `JAVA_HOME` to the JDK's folder. macOS has a `javac` of its own, which looks for a JDK there and in `/Library/Java/JavaVirtualMachines`.
+
+If you install with mise (below), mise can supply the JDK too, so you can skip that part. The C compiler and the C library's development files come from the system.
 
 ## Install
 
 Each release now includes `status.html` as a separate download. Open it in a browser to check which features that version supports.
 
-The downloadable compiler is for Linux x86-64.
+The downloadable compiler is for Linux x86-64 and, from 0.2, for macOS on Apple silicon.
 
 There are two ways. Both give the same files, and the compiler finds its libraries beside itself wherever they land.
 
 ### From the Releases page
 
-Download the archive, `brolgac-0.1.0-x86_64-unknown-linux-gnu.tar.gz`, and `SHA256SUMS` from the same release into an empty folder. In that folder, check the download.
+Download the archive for your system and `SHA256SUMS` from the same release into an empty folder.
+
+| System | Archive |
+| --- | --- |
+| Linux x86-64 | `brolgac-0.1.0-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS on Apple silicon | `brolgac-0.2.0-aarch64-apple-darwin.tar.gz` |
+
+#### On Linux
+
+In that folder, check the download.
 
 ```bash
-sha256sum -c SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
 ```
 
 Continue only if it prints the archive's name and `OK`. Then install the archive.
@@ -44,6 +62,34 @@ brolgac --version
 
 The `export` line changes only the current shell. Add it to your shell's startup file to keep it. Bash may use `~/.bash_profile` or `~/.bash_login` instead of `~/.profile` for a login shell. Run the line in shells that have not read that file.
 
+#### On macOS
+
+In that folder, check the download.
+
+```bash
+shasum -a 256 --ignore-missing -c SHA256SUMS
+```
+
+Continue only if it prints the archive's name and `OK`. Then install the archive.
+
+```bash
+xattr -c brolgac-0.2.0-aarch64-apple-darwin.tar.gz
+mkdir -p ~/.local/brolgac
+tar -xzf brolgac-0.2.0-aarch64-apple-darwin.tar.gz -C ~/.local/brolgac --strip-components=1
+export PATH="$HOME/.local/brolgac/bin:$PATH"
+brolgac --version
+```
+
+**Why `xattr`:** a browser marks what it downloads as quarantined, and `tar` gives the mark to every file it unpacks. macOS then refuses to start `brolgac`, because Apple has not notarized it. The first command removes the mark, which is why the check comes before it. A download with `curl` or mise has no mark.
+
+If macOS has already refused to start `brolgac`, close the window without moving the file to the Trash, and remove the mark from the installed files.
+
+```bash
+xattr -dr com.apple.quarantine ~/.local/brolgac
+```
+
+The `export` line changes only the current shell. Add it to `~/.zshrc` to keep it.
+
 ### With mise
 
 [mise](https://mise.jdx.dev/installing-mise.html) can install the same archive from the public repository. Install this exact release:
@@ -52,6 +98,8 @@ The `export` line changes only the current shell. Add it to your shell's startup
 mise use --pin github:brolgac/brolga@0.1.0
 mise exec -- brolgac --version
 ```
+
+On macOS use 0.2.0 or later, once it is released. Releases before that have no archive for it.
 
 The first command installs the release and writes the resolved version to the project's mise configuration. Commit that file to share the pin. Add `-g` for a global installation. `mise where github:brolgac/brolga` prints the installed folder.
 
@@ -89,8 +137,8 @@ brolgac -cp classes --main Hello -o hello
 
 - `-cp` takes folders of class files and jars, separated by `:`, as `java -cp` does.
 - `--main` names the class whose `main` method runs.
-- The binary is one file. The destination needs a compatible glibc and CPU, as described above.
-- The binary is stripped of symbols, which keeps it small. Build with `--no-strip` to keep them for `gdb` and `perf`.
+- The binary is one file. The destination needs a compatible system and CPU, as described above.
+- The binary is stripped of symbols, which keeps it small. Build with `--no-strip` to keep them for a debugger or a profiler.
 
 ## Working with a coding agent
 
@@ -125,7 +173,8 @@ JAVA_TOOL_OPTIONS="-Dname=value -Xmx512m" ./hello
 - With `-XX:+IgnoreUnrecognizedVMOptions` anywhere in the variable, every such option is skipped, with one line on stderr for each (`brolgac: skipped JAVA_TOOL_OPTIONS option: -XX:+UseG1GC`). As on the JVM, the last `-XX:+IgnoreUnrecognizedVMOptions` or `-XX:-IgnoreUnrecognizedVMOptions` counts. The flag does not skip a limit this runtime cannot honour (`-XX:MaxRAM*`, `-XX:MinRAMPercentage`, `-xmx`, `-xss`) or a value the JVM refuses such as `-Xmx0`. Those still end the program, because skipping one would remove a limit you set.
 - `-D` sets the property, except those the JVM keeps for itself (`java.version`, `java.vm.name`, `native.encoding` and the like). `user.timezone`, `user.language`, `user.country`, `user.script`, `user.variant` and `file.encoding` can also change the default time zone, locale and charset. To use UTF-32, UTF-32BE or UTF-32LE, pass the charset explicitly. Setting `file.encoding` or `stdin.encoding` to one of them leaves the default charset or standard input on UTF-8. `line.separator` and `stdout.encoding` change the property only. `java.io.tmpdir` moves the folder `Files.createTempFile` uses, `user.dir` is the folder `java.nio.file` resolves relative paths against in every call, and `java.io` opens relative names in the working directory, as on the JVM. A later `System.setProperty` of `file.encoding` or `java.io.tmpdir` changes the property only.
 - When Linux marks execution as secure (set-user-ID, set-group-ID or file capabilities), the runtime ignores `JAVA_TOOL_OPTIONS`, `BROLGA_MAX_HEAP`, `BROLGA_STACK_SIZE` and `JRT_GC_STRESS`. Such a program prints no `Picked up` line, backtrace or address on a runtime failure, whatever `RUST_BACKTRACE` says. It removes that variable before Java code reads the environment. For a service running with the user's own privileges, clear these variables in the environment that starts it.
-- Locale and time-zone settings can still affect a privileged program's output. The dynamic loader removes `TZDIR`, `LOCPATH` and `NLSPATH` in secure execution (`ld.so(8)`).
+- On macOS the same holds when the system marks the program as set-ID (`issetugid(2)`), and when its real and effective user or group IDs differ.
+- Locale and time-zone settings can still affect a privileged program's output. On Linux the dynamic loader removes `TZDIR`, `LOCPATH` and `NLSPATH` in secure execution (`ld.so(8)`).
 - `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` and `JAVA_OPTS` are not read.
 
 Under a hard address-space limit, leave room outside the heap for stacks. After a program caught `OutOfMemoryError` with the address space full, deep recursion could crash it before shutdown. In that case it now throws `StackOverflowError`, allowing hooks to run on exit (#365).

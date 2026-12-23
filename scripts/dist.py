@@ -30,7 +30,9 @@ The project's licence files, LICENSE-MIT and LICENSE-APACHE, come from the repos
 the build fails without them. --test-licences DIR takes them from DIR instead, for tests only:
 the archive's name then ends in -TEST.
 
-The archive is reproducible: entries sorted, times zero, owner root, modes 0755 or 0644."""
+The archive is reproducible: entries sorted, times zero, owner root, modes 0755 or 0644. On macOS
+that needs the same Command Line Tools too, since the linker writes the version of their SDK into the
+compiler."""
 import argparse, gzip, hashlib, io, json, os, pathlib, shutil, subprocess, sys, tarfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -39,6 +41,9 @@ PROJECT_LICENCES = ("LICENSE-MIT", "LICENSE-APACHE")
 PROGRAM_NOTICES = "PROGRAM-NOTICES"
 # What an example is made of. Anything else under examples/ was left by running one.
 EXAMPLE_SUFFIXES = (".java", ".sh", ".txt")
+# The oldest macOS that is supported, which the compiler's file names as every program it builds does.
+# Without it rustc writes 11.0.
+MACOS = "15.0"
 # Licence files of code this repository carries from elsewhere: source, name in share/doc.
 CARRIED_LICENCES = (
     ("classlib/LICENSE", "classlib-LICENSE"),
@@ -149,7 +154,8 @@ def main():
     print(f"dist: brolgac {version}+{commit} for {host}", file=sys.stderr)
     run(["cargo", "build", "--release", "--locked", "-q", "-p", "brolgac", "-p", "brolga-rt",
          "--features", "brolgac/dist", "--config", config],
-        env={**os.environ, "BROLGAC_COMMIT": commit, "CARGO_TARGET_DIR": str(dist_target)})
+        env={**os.environ, "BROLGAC_COMMIT": commit, "CARGO_TARGET_DIR": str(dist_target),
+             **({"MACOSX_DEPLOYMENT_TARGET": MACOS} if host.endswith("-apple-darwin") else {})})
     # The development compiler builds the library. Built second and with the same packages as
     # `just verify`'s release part, so beside that part it waits for cargo's lock and then has
     # nothing left to do.
