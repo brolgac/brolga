@@ -147,7 +147,8 @@ def check_main_comparison(source):
         raise ValueError('main audit job differs')
     job = section(jobs, 'audit', 2)
     if re.findall(r'^      - name: (.+)$', job, re.M) != [
-            'Check out merged main', 'Fetch pinned TeaVM imports', 'Compare first-parent steps']:
+            'Check out merged main', "Use runner's Java 25", 'Fetch pinned TeaVM imports',
+            'Compare first-parent steps']:
         raise ValueError('main audit steps differ')
     if re.findall(r'^        uses: (\S+)', job, re.M) != [
             'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683']:
@@ -156,6 +157,8 @@ def check_main_comparison(source):
         '    runs-on: ubuntu-24.04', '    timeout-minutes: 30',
         '          ref: ${{ github.sha }}', '          fetch-depth: 0',
         '          persist-credentials: false',
+        '          test -n "$JAVA_HOME_25_X64"',
+        '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
         '        run: python3 scripts/corpus_fetch.py --only teavm-classlib',
         '          EVENT_NAME: ${{ github.event_name }}',
         '          BEFORE_SHA: ${{ github.event.before }}',
@@ -168,6 +171,15 @@ def check_main_comparison(source):
         raise ValueError('main audit source or revisions differ')
     if '  cancel-in-progress: false' not in source:
         raise ValueError('main audit cancellation differs')
+    setup = job[job.index("      - name: Use runner's Java 25"):job.index('      - name: Compare first-parent steps')]
+    if setup.splitlines() != [
+            "      - name: Use runner's Java 25",
+            '        run: |',
+            '          test -n "$JAVA_HOME_25_X64"',
+            '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
+            '      - name: Fetch pinned TeaVM imports',
+            '        run: python3 scripts/corpus_fetch.py --only teavm-classlib']:
+        raise ValueError('main audit setup differs')
     compare = job.split('        run: |\n')[-1]
     expected_run = [
         '          set -euo pipefail',

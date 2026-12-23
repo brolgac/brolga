@@ -113,7 +113,8 @@ def check(branch, base, after_merge=False):
         return 0
     result = subprocess.run([sys.executable, str(ROOT / 'scripts/recalled_code.py'),
                              'scan', '--base', fork, '--ours-rev', tip, '--history',
-                             *([] if after_merge else ['--main-rev', baseline])], cwd=ROOT, check=False)
+                             *(['--whole-class'] if after_merge else []),
+                             '--main-rev', baseline], cwd=ROOT, check=False)
     return result.returncode
 
 
@@ -214,8 +215,22 @@ def selftest():
         setup('checkout', '-q', 'main')
         with mock.patch.dict(recalled_code.__dict__, ROOT=root):
             inherited = recalled_code.changed_java(base, merged, main_tip)
-        assert inherited['jstdlib/Main.java'][1] == set()
-        assert inherited['jstdlib/Branch.java'][1]
+        assert inherited['jstdlib/Main.java'][2] == set()
+        assert inherited['jstdlib/Branch.java'][2]
+        with mock.patch.dict(globals(), ROOT=root), \
+                mock.patch.object(subprocess, 'run', side_effect=run):
+            with contextlib.redirect_stdout(io.StringIO()):
+                assert check('behind', base, after_merge=True) == 0
+            assert '--whole-class' in seen[-1]
+            assert seen[-1][-2:] == ['--main-rev', base]
+        (root / 'jstdlib/Main.java').write_text('class Main { int inherited(){ return 7; } }')
+        setup('add', '-A')
+        setup('commit', '-qm', 'main rewrites inherited Java')
+        rewritten_main = setup('rev-parse', 'HEAD')
+        with mock.patch.dict(recalled_code.__dict__, ROOT=root):
+            stale = recalled_code.changed_java(base, merged, rewritten_main)
+        assert stale['jstdlib/Main.java'][2] == set()
+        assert stale['jstdlib/Branch.java'][2]
         setup('checkout', '-qb', 'skipped', base)
         (root / 'docs.txt').write_text('changed')
         setup('add', '-A')

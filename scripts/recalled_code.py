@@ -5,8 +5,8 @@ Every changed Java file is scanned. A method's score is the strongest ordered
 chain of matching token runs against one JDK method. Run rarity comes from
 pinned independent Java; gaps cost bits, and copied coverage contributes bits.
 Pinned TeaVM runs contribute nothing. Short methods and executable blocks are
-also checked alone; short regions contribute to a class score against one JDK
-class. The policy cutoffs are below.
+also checked alone; changed short regions contribute to a class score against
+one JDK class. The main audit sums whole classes. The policy cutoffs are below.
 
 The JDK archive is never unpacked to disk. When the corpus cache folder exists, one compressed
 copy stays in its openjdk-unread/ folder, which nobody opens. A run copies that file into a
@@ -306,9 +306,12 @@ def declared_type(words, start):
 
 
 def token_hash(words):
-    text = ' '.join(words)
-    canonical = [match.group() for match in LEGACY_LEX.finditer(text)
-                 if not match.group().startswith(('//', '/*'))]
+    canonical = []
+    for word in words:
+        if word.startswith('"""'):
+            canonical.append(word)
+        else:
+            canonical.extend(match.group() for match in LEGACY_LEX.finditer(word))
     return hashlib.sha256(json.dumps(canonical, separators=(',', ':')).encode()).hexdigest()
 
 
@@ -534,20 +537,20 @@ def branch_lines(base, rev):
     if rev:
         args.append(rev)
     names = git(*args, '--', 'jstdlib', 'classlib/src').split(b'\0')
+    added = set(git('diff', '--no-renames', '--diff-filter=A', '--name-only', '-z',
+                    base, *([rev] if rev else []), '--', 'jstdlib', 'classlib/src').split(b'\0'))
+    deleted = set(git('diff', '--no-renames', '--diff-filter=D', '--name-only', '-z',
+                      base, *([rev] if rev else []), '--', 'jstdlib', 'classlib/src').split(b'\0'))
     changed = {}
     for name in names:
         if not name or not name.endswith(b'.java'):
             continue
         path = name.decode()
-        try:
-            before = own_file(path, base).splitlines()
-        except subprocess.CalledProcessError:
-            before = []
-        try:
-            after = own_file(path, rev).splitlines()
-        except (FileNotFoundError, subprocess.CalledProcessError):
+        before = [] if name in added else own_file(path, base).splitlines()
+        if name in deleted:
             changed[path] = None
             continue
+        after = own_file(path, rev).splitlines()
         changed[path] = changed_line_numbers(before, after)
     return changed
 
@@ -757,10 +760,11 @@ def library_member(name):
     return relative.split('.java.', 1)[0] + '.java' if '.java.' in relative else relative
 
 
-# The measured policy threshold for methods with at least 40 tokens.
+# The review policy uses separate method-length bands.
 THRESHOLD = 55
-SHORT_THRESHOLD = 45
-BLOCK_THRESHOLD = 150
+MID_THRESHOLD = 45
+SHORT_THRESHOLD = 40
+BLOCK_THRESHOLD = 55
 LEGACY_THRESHOLD = 120
 CLASS_THRESHOLD = 300
 COVERAGE_BONUS = 20
@@ -932,6 +936,53 @@ def fingerprints(body):
     return {min(grams[i:i + WINDOW]) for i in range(len(grams) - WINDOW + 1)}
 
 
+class PrefixMax2D:
+    def __init__(self, left_size, right_size):
+        self.left_size = left_size
+        self.right_size = right_size
+        self.tree = {}
+
+    def add(self, left_end, right_end, score):
+        x = left_end
+        while x <= self.left_size:
+            row = self.tree.setdefault(x, {})
+            y = right_end
+            while y <= self.right_size:
+                row[y] = max(row.get(y, -math.inf), score)
+                y += y & -y
+            x += x & -x
+
+    def best(self, left_end, right_end):
+        result = -math.inf
+        x = left_end
+        while x > 0:
+            row = self.tree.get(x, {})
+            y = right_end
+            while y > 0:
+                result = max(result, row.get(y, -math.inf))
+                y -= y & -y
+            x -= x & -x
+        return result
+
+
+class PrefixMax1D:
+    def __init__(self, size):
+        self.size = size
+        self.tree = {}
+
+    def add(self, position, score):
+        while position <= self.size:
+            self.tree[position] = max(self.tree.get(position, -math.inf), score)
+            position += position & -position
+
+    def best(self, position):
+        result = -math.inf
+        while position > 0:
+            result = max(result, self.tree.get(position, -math.inf))
+            position -= position & -position
+        return result
+
+
 def run_score(left, left_grams, right, positions, evidence_prefix, eligible_prefix):
     if len(left) < MIN_METHOD:
         return 0
@@ -960,20 +1011,43 @@ def run_score(left, left_grams, right, positions, evidence_prefix, eligible_pref
     runs.sort(key=lambda run: (run[0] + run[2], run[1] + run[2]))
     best = 0.0
     chain = []
+    earlier = PrefixMax2D(len(left), len(right))
+    same_right = collections.defaultdict(lambda: PrefixMax1D(len(left)))
+    by_left_end = collections.defaultdict(list)
+    by_right_end = collections.defaultdict(list)
     for start, other, length in runs:
         score = evidence(start, length)
-        for prior, (left_start, right_start, prior_length) in enumerate(runs[:len(chain)]):
-            trim = max(0, left_start + prior_length - start,
-                       right_start + prior_length - other)
+        prior = earlier.best(start, other - 1)
+        if prior != -math.inf:
+            score = max(score, evidence(start, length) + prior - 6 - 0.1 * (start + other))
+        prior = same_right[other].best(start)
+        if prior != -math.inf:
+            score = max(score, evidence(start, length) + prior - 1 - 0.1 * start)
+        overlapping = set()
+        for end in range(start + 1, start + length - GRAM + 1):
+            overlapping.update(by_left_end.get(end, ()))
+        for end in range(other + 1, other + length - GRAM + 1):
+            overlapping.update(by_right_end.get(end, ()))
+        for prior in overlapping:
+            left_start, right_start, prior_length = runs[prior]
+            left_end = left_start + prior_length
+            right_end = right_start + prior_length
+            trim = max(0, left_end - start, right_end - other)
             if length - trim < GRAM:
                 continue
-            left_gap = start + trim - left_start - prior_length
-            right_gap = other + trim - right_start - prior_length
+            left_gap = start + trim - left_end
+            right_gap = other + trim - right_end
             gap_cost = ((1 + 0.1 * left_gap) if right_gap == 0 else
                         (6 + 0.1 * (left_gap + right_gap)))
             score = max(score, chain[prior] + evidence(start + trim, length - trim) - gap_cost)
         chain.append(score)
         best = max(best, score)
+        left_end = start + length
+        right_end = other + length
+        earlier.add(left_end, right_end, score + 0.1 * (left_end + right_end))
+        same_right[right_end].add(left_end, score + 0.1 * left_end)
+        by_left_end[left_end].append(len(chain) - 1)
+        by_right_end[right_end].append(len(chain) - 1)
     return round(best, 1)
 
 
@@ -1155,43 +1229,59 @@ def archive_audit(scratch, index):
     print(f'archive-known-self-score {index.score(examples[0])[0]}', flush=True)
 
 
+def source_at_revision(path, revision):
+    if not revision or not git('ls-tree', '-z', revision, '--', path):
+        return ''
+    return own_file(path, revision)
+
+
+def trusted_merged_parents(base, rev, main_rev):
+    if not rev:
+        return ()
+    trusted_tip = main_rev or base
+    candidates = {parent for line in git('rev-list', '--parents', f'{base}..{rev}').decode().splitlines()
+                  for parent in line.split()[2:]}
+    inherited = []
+    for parent in sorted(candidates):
+        try:
+            common = git('merge-base', parent, trusted_tip).decode().strip()
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == 1:
+                continue
+            raise
+        if common == parent:
+            inherited.append(parent)
+    return tuple(inherited)
+
+
 def changed_java(base, rev, main_rev=None):
     args = ['diff', '--no-renames', '--name-only', '-z', base]
     if rev:
         args.append(rev)
     names = git(*args, '--').split(b'\0')
+    added = set(git('diff', '--no-renames', '--diff-filter=A', '--name-only', '-z',
+                    base, *([rev] if rev else []), '--').split(b'\0'))
+    deleted = set(git('diff', '--no-renames', '--diff-filter=D', '--name-only', '-z',
+                      base, *([rev] if rev else []), '--').split(b'\0'))
+    trusted_revs = (*trusted_merged_parents(base, rev, main_rev),
+                    *((main_rev,) if main_rev else ()))
     result = {}
     for raw in names:
-        if not raw or not raw.endswith(b'.java'):
+        if not raw or not raw.endswith(b'.java') or raw in deleted:
             continue
         path = raw.decode()
-        try:
-            after = own_file(path, rev)
-        except (FileNotFoundError, subprocess.CalledProcessError):
-            continue
-        try:
-            before = own_file(path, base)
-        except subprocess.CalledProcessError:
-            before = ''
-        try:
-            main_source = own_file(path, main_rev) if main_rev else ''
-        except subprocess.CalledProcessError:
-            main_source = ''
+        after = own_file(path, rev)
+        before = '' if raw in added else own_file(path, base)
         lines = changed_line_numbers(before.splitlines(), after.splitlines())
-        ignored = {(key, digest) for _name, key, digest, _first, _last, _span
+        ignored = {digest for _name, _key, digest, _first, _last, _span
                    in executable_regions(before)}
-        main_digests = {digest for _name, _key, digest, _first, _last, _span
-                        in executable_regions(main_source)}
+        inherited = {digest for trusted in trusted_revs
+                     for _name, _key, digest, _first, _last, _span
+                     in executable_regions(source_at_revision(path, trusted))}
         current = executable_regions(after)
-        active_lines = {line for _name, key, digest, first, last, _span in current
-                        if (key, digest) not in ignored and digest not in main_digests
-                        for line in range(first, last + 1)}
-        for _name, key, digest, first, last, _span in current:
-            if (key, digest) not in ignored and digest not in main_digests:
-                lines.update(range(first, last + 1))
-            else:
-                lines.difference_update(set(range(first, last + 1)) - active_lines)
-        result[path] = (after, lines)
+        active = {digest for _name, _key, digest, _first, _last, _span in current
+                  if digest not in ignored and digest not in inherited}
+        result[path] = (after, lines, active)
     return result
 
 
@@ -1203,9 +1293,6 @@ def teavm_baselines(paths, api_names, rev=None, trusted_base=None):
     import corpus_lib
     manifest = tomllib.loads(own_file('classlib/imported.toml', rev))
     by_class = {entry['class']: entry for entry in manifest['file']}
-    prior = (tomllib.loads(own_file('classlib/imported.toml', trusted_base))
-             if trusted_base else manifest)
-    prior_classes = {entry['class'] for entry in prior['file']}
     origins = {f"classlib/src/{entry['path']}": entry['class']
                for entry in manifest['file'] if f"classlib/src/{entry['path']}" in chosen}
     origins.update({f"classlib/src/{entry['path']}": entry['derived_from']
@@ -1225,9 +1312,6 @@ def teavm_baselines(paths, api_names, rev=None, trusted_base=None):
         baseline = imported[source_class]
         if hashlib.sha256(baseline).hexdigest() != entry['import_sha256']:
             raise ValueError('pinned TeaVM import hash mismatch')
-        if source_class not in prior_classes and not entry.get('edited') and \
-                own_file(path, rev).encode('utf-8') != baseline:
-            raise ValueError('new TeaVM import text differs from pinned source')
         source = baseline.decode('utf-8')
         lexed = tokens(source)
         digests = set()
@@ -1291,21 +1375,34 @@ def legacy_scan(base, revision, scratch, verdicts, main_rev=None):
     return unjudged(rows, own, verdicts)
 
 
-def indexed_scan(index, changed, verdicts, teavm=None):
+def region_cutoff(name, length):
+    if name.startswith('<'):
+        return BLOCK_THRESHOLD
+    if length < LONG_METHOD:
+        return SHORT_THRESHOLD
+    return MID_THRESHOLD if length < 100 else THRESHOLD
+
+
+def indexed_scan(index, changed, verdicts, teavm=None, whole_class=False):
     rows = []
     failed = False
     information = []
     short_classes = collections.defaultdict(lambda: collections.defaultdict(float))
-    for path, (source, lines) in sorted(changed.items()):
+    for path, change in sorted(changed.items()):
+        source, lines, *marked = change
+        active = marked[0] if marked else None
+        def changed_region(digest, first, last):
+            return (digest in active if active is not None else
+                    any(first <= line <= last for line in lines))
         if non_method_change(source, lines):
             information.append(path)
         lexed = tokens(source)
         parsed = executable_regions(source)
-        affected = {owner_of(signature)
-                    for _name, signature, _digest, first, last, _span in parsed
-                    if any(first <= line <= last for line in lines)}
+        affected = ({owner_of(signature)
+                     for _name, signature, _digest, first, last, _span in parsed
+                     if changed_region(_digest, first, last)} if whole_class else set())
         for name, signature, digest, first, last, span in parsed:
-            changed_method = any(first <= line <= last for line in lines)
+            changed_method = changed_region(digest, first, last)
             if not changed_method and owner_of(signature) not in affected:
                 continue
             if not changed_method and span[1] - span[0] + 1 >= LONG_METHOD:
@@ -1323,7 +1420,7 @@ def indexed_scan(index, changed, verdicts, teavm=None):
                 rows.append((path, signature, len(body), score, foreign, accepted, digest))
             if len(body) < LONG_METHOD:
                 if not accepted:
-                    cutoff = BLOCK_THRESHOLD if name.startswith('<') else SHORT_THRESHOLD
+                    cutoff = region_cutoff(name, len(body))
                     if changed_method and score >= cutoff and not excluded_java(path):
                         failed = True
                     own_class = (path, owner_of(signature))
@@ -1332,7 +1429,7 @@ def indexed_scan(index, changed, verdicts, teavm=None):
                         by_foreign[archive_class] = max(by_foreign.get(archive_class, 0), points)
                     for archive_class, points in by_foreign.items():
                         short_classes[own_class][archive_class] += points
-            elif (changed_method and score >= (BLOCK_THRESHOLD if name.startswith('<') else THRESHOLD)
+            elif (changed_method and score >= region_cutoff(name, len(body))
                   and not accepted and not excluded_java(path)):
                 failed = True
     for (path, owner), candidates in sorted(short_classes.items()):
@@ -1351,10 +1448,11 @@ def indexed_history_test(index, scratch):
         changed = changed_java(f'{revision}^', revision)
         rows, _failed, _information = indexed_scan(index, changed, {})
         target = [(path, signature, score, first, last)
-                  for path, (source, lines) in changed.items() if target_file and
+                  for path, (source, lines, *marked) in changed.items() if target_file and
                   path.endswith('/' + target_file)
                   for _name, signature, _digest, first, last, _span in methods(source)
-                  if f'.{target_name}(' in signature and any(first <= line <= last for line in lines)
+                  if f'.{target_name}(' in signature and
+                  (_digest in marked[0] if marked else any(first <= line <= last for line in lines))
                   for row_path, row_signature, _length, score, _foreign, _accepted, _exact in rows
                   if row_path == path and row_signature == signature]
         classes = [(score, foreign) for path, signature, _length, score, foreign, _accepted, _exact in rows
@@ -1365,8 +1463,10 @@ def indexed_history_test(index, scratch):
                     if path.endswith('/' + target_file) and
                     any(path == own and first <= end and begin <= last
                         for own, _signature, _points, begin, end in target)] if target_file else []
-        new_hits = [score for _path, _signature, score, _first, _last in target
-                    if score >= THRESHOLD]
+        new_hits = [score for path, signature, score, _first, _last in target
+                    if any(row_path == path and row_signature == signature and
+                           score >= region_cutoff(signature.rsplit('.', 1)[-1], length)
+                           for row_path, row_signature, length, *_rest in rows)]
         class_hits = [score for score, _foreign in classes if score >= CLASS_THRESHOLD]
         print(f'{label}: indexed={new_hits} legacy={old_hits} class={classes}', flush=True)
         if target_file and not (new_hits or old_hits or class_hits):
@@ -1576,7 +1676,7 @@ def measure(index, sample_size, include_library=True, validation_only=False,
                           if part is not None and plain is not None]
                 score = max((points for _length, matches in scored for points, _name, _class in matches),
                             default=0)
-                hit = any(points >= (SHORT_THRESHOLD if length < LONG_METHOD else THRESHOLD)
+                hit = any(points >= region_cutoff('method', length)
                           for length, matches in scored for points, _name, _class in matches)
                 if not hit:
                     by_class = collections.defaultdict(float)
@@ -1599,7 +1699,7 @@ def measure(index, sample_size, include_library=True, validation_only=False,
                 if plain is None:
                     continue
                 score, _foreign = index.score(planted, plain)
-                hit = score >= (SHORT_THRESHOLD if len(planted) < LONG_METHOD else THRESHOLD)
+                hit = score >= region_cutoff('method', len(planted))
             totals[(kind, band)].append(score)
             policy_hits[(kind, band)].append(hit)
             if sample_size < 5:
@@ -1966,6 +2066,10 @@ def selftest():
 
 
 def index_selftest():
+    text_block = ('class Block { int run(int value) { String text = """\n'
+                  ' <a href="http://x.example">""";\n return value; } }')
+    copied_block = text_block.replace('return value;', 'return value * 31;')
+    assert next(methods(text_block))[2] != next(methods(copied_block))[2]
     assert owner_of('Outer.Inner.fold(Map.Entry,int...)') == 'Outer.Inner'
     check_source_roots('pub const SOURCE_ROOTS: [&str; 2] = ["jstdlib", "classlib/src"];')
     try:
@@ -1996,6 +2100,18 @@ def index_selftest():
     inserted = segments[:16] + ('added', 'call', '(', ')') + segments[16:32] + (
         'other', 'call', '(', ')') + segments[32:]
     assert chain_index.score(inserted)[0] > chain_index.score(segments[:16])[0]
+    def repeated_prints(count, seed):
+        rng = random.Random(seed)
+        lines = '\n'.join(f'System.out.println("s{rng.random()}" + box{number}.length());'
+                          for number in range(count))
+        return f'class Repeated {{ void run() {{\n{lines}\n}} }}'
+    repeated_index = ArchiveIndex()
+    repeated_source = repeated_prints(50, 1)
+    repeated_index.add(normalized_body(repeated_source, next(methods(repeated_source))[-1]),
+                       'foreign/Repeated.java')
+    repeated_source = repeated_prints(100, 2)
+    assert repeated_index.score(normalized_body(repeated_source,
+                                                next(methods(repeated_source))[-1]))[0] == 484.5
     known = {segments[i:i + GRAM] for i in range(len(segments) - GRAM + 1)}
     assert chain_index.score(segments, known_grams=known)[0] == 0
     raw = tuple(word for word, _line in tokens(source)[first[-1][0]:first[-1][1] + 1])
@@ -2003,9 +2119,57 @@ def index_selftest():
     changed = {'elsewhere/Buckets.java': (moved, {1})}
     rows, failed, _information = indexed_scan(index, changed, {})
     assert len(renamed) < LONG_METHOD and failed
-    assert failed == (same_score >= (SHORT_THRESHOLD if len(renamed) < LONG_METHOD else THRESHOLD))
+    assert failed == (same_score >= region_cutoff(second[0], len(renamed)))
     assert rows[0][3] == same_score
     assert any(signature.endswith('.<short-methods>') for _path, signature, *_rest in rows)
+    assert region_cutoff('method', 20) == 40
+    assert region_cutoff('method', 60) == 45
+    assert region_cutoff('method', 100) == 55
+    assert region_cutoff('<static1>', 100) == 55
+    class_source = ('class Pair {\nint first() { int a = 31; a += 9; return a; }\n'
+                    'int second() { int b = 47; b += 8; return b; }\n}')
+    class_methods = list(methods(class_source))
+    class_index = ArchiveIndex()
+    scores = []
+    for method in class_methods:
+        body = normalized_body(class_source, method[-1])
+        class_index.add(body, 'foreign/Pair.java', class_name='foreign/Pair.java#Pair')
+    for method in class_methods:
+        body = normalized_body(class_source, method[-1])
+        scores.append(class_index.score(body)[0])
+    assert len(class_methods) == 2 and all(scores)
+    class_changed = {'elsewhere/Pair.java': (class_source, {class_methods[0][3]})}
+    with mock.patch.dict(globals(), CLASS_THRESHOLD=max(scores) + 0.1,
+                         SHORT_THRESHOLD=10000):
+        changed_rows, _failed, _info = indexed_scan(class_index, class_changed, {})
+        whole_rows, _failed, _info = indexed_scan(class_index, class_changed, {},
+                                                  whole_class=True)
+    class_score = lambda rows: next(score for _path, signature, _length, score, *_rest
+                                    in rows if signature.endswith('.<short-methods>'))
+    assert class_score(changed_rows) < max(scores) + 0.1
+    assert class_score(whole_rows) >= max(scores) + 0.1
+    scan_fakes = {'revision_pairs': lambda *_args: [('base', 'tip')],
+                  'changed_java': lambda *_args: class_changed,
+                  'archive_index': lambda *_args: class_index,
+                  'verify_archive_index': lambda *_args: None,
+                  'load_weights': lambda: class_index.weights,
+                  'teavm_baselines': lambda *_args: {},
+                  'verdict_index': lambda: ({}, {}),
+                  'private_folder': lambda: (None, None)}
+    with mock.patch.dict(globals(), scan_fakes | {
+            'CLASS_THRESHOLD': max(scores) + 0.1, 'SHORT_THRESHOLD': 10000}):
+        with mock.patch.object(sys, 'argv', ['recalled_code.py', 'scan', '--base', 'base',
+                                            '--ours-rev', 'tip']), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            assert main() == 0
+        assert 'verdict=not-required' in output.getvalue()
+        assert 'verdict=pending' not in output.getvalue()
+        with mock.patch.object(sys, 'argv', ['recalled_code.py', 'scan', '--base', 'base',
+                                            '--ours-rev', 'tip', '--whole-class']), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            assert main() == 1
+        assert 'short-method class sum' in output.getvalue()
+        assert 'Rewrite each flagged region' in output.getvalue()
     verdict = {('elsewhere/Buckets.java', second[1], second[2]): {'sha256': second[2]}}
     with mock.patch.dict(globals(), LONG_METHOD=12, THRESHOLD=20):
         assert indexed_scan(index, changed, {})[1]
@@ -2035,10 +2199,14 @@ def index_selftest():
     assert any(name.startswith('<lambda') for name, *_rest in executable_regions(wrapped_lambda))
     copies = {'fork': '', 'main': 'class Main { int value(){ return 3; } }',
               'merge': 'class Merged { int value(){ return 3; } }'}
-    with mock.patch.object(sys.modules[__name__], 'git', return_value=b'jstdlib/Inherited.java\0'), \
+    def inherited_git(*arguments):
+        if '--diff-filter=' in ' '.join(arguments) or arguments[0] == 'rev-list':
+            return b''
+        return b'jstdlib/Inherited.java\0'
+    with mock.patch.object(sys.modules[__name__], 'git', side_effect=inherited_git), \
             mock.patch.object(sys.modules[__name__], 'own_file',
                               side_effect=lambda _path, rev: copies[rev]):
-        assert changed_java('fork', 'merge', 'main')['jstdlib/Inherited.java'][1] == set()
+        assert changed_java('fork', 'merge', 'main')['jstdlib/Inherited.java'][2] == set()
     with tempfile.TemporaryDirectory() as folder:
         scratch = pathlib.Path(folder)
         archive = scratch / 'jdk.tar.gz'
@@ -2087,6 +2255,18 @@ def index_selftest():
                 mock.patch.object(classlib_import, 'regenerate', return_value={'example.Base': upstream}):
             assert teavm_baselines({'classlib/src/example/Base.java'}, frozenset(),
                                    trusted_base='trusted')
+            copied = ('class Base { int value(int value) { int next = value * 37; '
+                      'next ^= next >>> 4; if (next > 12) next += 5; return next; } }')
+            (root / 'classlib/src/example/Base.java').write_text(copied)
+            baseline = teavm_baselines({'classlib/src/example/Base.java'}, frozenset(),
+                                       trusted_base='trusted')
+            copied_index = ArchiveIndex()
+            copied_index.add(normalized_body(copied, next(methods(copied))[-1]),
+                             'foreign/Original.java')
+            copied_rows, copied_failed, _info = indexed_scan(
+                copied_index, {'classlib/src/example/Base.java':
+                               (copied, {1})}, {}, baseline)
+            assert copied_rows and copied_failed
             manifest = root / 'classlib/imported.toml'
             manifest.write_text(manifest.read_text().replace(
                 classlib_import.upstream_path('example.Base'), 'other/Unrelated.java'))
@@ -2134,7 +2314,7 @@ def index_selftest():
             run('add', '-A')
             run('commit', '-qm', 'comment')
             comment_tip = run('rev-parse', 'HEAD')
-            assert changed_java(tip, comment_tip)['generated/Hidden.java'][1] == set()
+            assert changed_java(tip, comment_tip)['generated/Hidden.java'][2] == set()
             old_text = path.read_text()
             addition = 'int before(){ return 7; } '
             path.write_text(old_text.replace('int value()', addition + 'int value()'))
@@ -2144,7 +2324,79 @@ def index_selftest():
             path.write_text(path.read_text().replace(addition, ''))
             run('add', '-A')
             run('commit', '-qm', 'delete above')
-            assert changed_java(with_extra, run('rev-parse', 'HEAD'))['generated/Hidden.java'][1] == set()
+            assert changed_java(with_extra, run('rev-parse', 'HEAD'))['generated/Hidden.java'][2] == set()
+            before_blocks = ('class Hidden {\n static { int value = 31; value += 9; }\n'
+                             'int other() { return 1; }\n}')
+            path.write_text(before_blocks)
+            run('add', '-A')
+            run('commit', '-qm', 'numbered block base')
+            blocks_base = run('rev-parse', 'HEAD')
+            after_blocks = before_blocks.replace('class Hidden {\n',
+                                                 'class Hidden {\n static { int added = 2; }\n')
+            path.write_text(after_blocks)
+            run('add', '-A')
+            run('commit', '-qm', 'numbered block shift')
+            blocks_tip = run('rev-parse', 'HEAD')
+            shifted = changed_java(blocks_base, blocks_tip)['generated/Hidden.java']
+            old_digest = next(digest for _name, signature, digest, *_rest
+                              in executable_regions(before_blocks) if '<static1>' in signature)
+            assert old_digest not in shifted[2]
+            assert len(shifted[2]) == 1
+            same_line = ('class Hidden { int edited() { return 1; } '
+                         'int copied() { int value = 31; value += 9; return value; } }')
+            path.write_text(same_line)
+            run('add', '-A')
+            run('commit', '-qm', 'same line base')
+            line_base = run('rev-parse', 'HEAD')
+            path.write_text(same_line.replace('return 1;', 'return 2;'))
+            run('add', '-A')
+            run('commit', '-qm', 'same line neighbor')
+            line_tip = run('rev-parse', 'HEAD')
+            marked = changed_java(line_base, line_tip)['generated/Hidden.java']
+            copied = next(digest for _name, signature, digest, *_rest in methods(same_line)
+                          if '.copied(' in signature)
+            assert copied not in marked[2] and len(marked[2]) == 1
+            read_file = own_file
+            def broken_read(name, revision):
+                if name == 'generated/Hidden.java' and revision == line_tip:
+                    raise subprocess.CalledProcessError(9, 'git show')
+                return read_file(name, revision)
+            with mock.patch.object(sys.modules[__name__], 'own_file', side_effect=broken_read):
+                try:
+                    changed_java(line_base, line_tip)
+                except subprocess.CalledProcessError:
+                    pass
+                else:
+                    raise AssertionError('a failed changed-file read was treated as a deletion')
+            path.unlink()
+            run('add', '-A')
+            run('commit', '-qm', 'delete Java')
+            assert 'generated/Hidden.java' not in changed_java(line_tip, run('rev-parse', 'HEAD'))
+            (root / 'jstdlib').mkdir()
+            library = root / 'jstdlib/Hidden.java'
+            library.write_text(same_line)
+            run('add', '-A')
+            run('commit', '-qm', 'library base')
+            library_base = run('rev-parse', 'HEAD')
+            library.write_text(same_line.replace('return 1;', 'return 2;'))
+            run('add', '-A')
+            run('commit', '-qm', 'library change')
+            library_tip = run('rev-parse', 'HEAD')
+            def broken_library(name, revision):
+                if name == 'jstdlib/Hidden.java' and revision == library_tip:
+                    raise subprocess.CalledProcessError(9, 'git show')
+                return read_file(name, revision)
+            with mock.patch.object(sys.modules[__name__], 'own_file', side_effect=broken_library):
+                try:
+                    branch_lines(library_base, library_tip)
+                except subprocess.CalledProcessError:
+                    pass
+                else:
+                    raise AssertionError('legacy changed-file read was treated as a deletion')
+            library.unlink()
+            run('add', '-A')
+            run('commit', '-qm', 'delete library Java')
+            assert branch_lines(library_tip, run('rev-parse', 'HEAD'))['jstdlib/Hidden.java'] is None
 
 
 def comparison_selftest():
@@ -2501,6 +2753,7 @@ def main():
     parser.add_argument('--main-rev')
     parser.add_argument('--ours-rev')
     parser.add_argument('--history', action='store_true')
+    parser.add_argument('--whole-class', action='store_true')
     parser.add_argument('--out', type=pathlib.Path)
     parser.add_argument('--sample', type=int, default=20)
     parser.add_argument('--no-library', action='store_true')
@@ -2545,7 +2798,7 @@ def main():
                 for path, source, _entry in own_files(rev)})
                 for base, rev in pairs]
             extra = {path: source for _base, _rev, changed in changes
-                     for path, (source, _lines) in changed.items()}
+                     for path, (source, _lines, *_marked) in changed.items()}
             index = archive_index(scratch, extra)
             index.weights = load_weights()
             verify_archive_index(index)
@@ -2572,9 +2825,11 @@ def main():
             else:
                 verdicts, _notes = verdict_index()
                 lines = []
+                failures = []
                 for previous, rev, changed in changes:
                     teavm = teavm_baselines(set(changed), index.api_names, rev, args.base)
-                    rows, failed, information = indexed_scan(index, changed, verdicts, teavm)
+                    rows, failed, information = indexed_scan(
+                        index, changed, verdicts, teavm, args.whole_class)
                     status |= failed
                     if any(path.startswith(tuple(root + '/' for root in SOURCE_ROOTS))
                            for path in changed):
@@ -2582,17 +2837,38 @@ def main():
                         status |= bool(legacy)
                         for score, path, first, last, *_rest in legacy:
                             lines.append(f'commit={rev or "working"} legacy {path}:{first}-{last} '
-                                         f'score={score:.1f} verdict=pending')
+                                         f'score={score:.1f} cutoff={LEGACY_THRESHOLD} '
+                                         'verdict=needed')
+                            failures.append(f'{path}:{first}-{last} reached the legacy cutoff')
                     for path, signature, length, score, foreign, accepted, exact in rows:
+                        is_class = signature.endswith('.<short-methods>')
+                        cutoff = (CLASS_THRESHOLD if is_class else
+                                  region_cutoff(signature.rsplit('.', 1)[-1], length))
+                        needs_verdict = (score >= cutoff and not accepted and
+                                         not excluded_java(path))
+                        verdict = ('information' if excluded_java(path) else
+                                   'needed' if needs_verdict else
+                                   accepted or 'not-required')
                         lines.append(f'commit={rev or "working"} {path} {signature} tokens={length} '
-                                     f'score={score} match={foreign or "none"} '
-                                     f'verdict={"information" if excluded_java(path) else accepted or "pending"} sha256={exact}')
+                                     f'score={score} cutoff={cutoff} match={foreign or "none"} '
+                                     f'verdict={verdict} sha256={exact}')
+                        if needs_verdict:
+                            kind = 'short-method class sum' if is_class else 'region'
+                            failures.append(f'{path} {signature}: {kind} score {score} '
+                                            f'reached cutoff {cutoff}')
                     for path in information:
                         lines.append(f'commit={rev or "working"} information: class or field text changed in {path}')
                     for path in changed:
                         if excluded_java(path):
                             lines.append(f'commit={rev or "working"} information: test or fixture Java in {path}')
                 output = '\n'.join(lines)
+                if status:
+                    output += ('\nComparison failed: ' + str(len(failures)) +
+                               ' unreviewed library comparison hit(s).\n' +
+                               '\n'.join(f'- {failure}' for failure in failures) +
+                               '\nRewrite each flagged region using JDK API documentation and JVM '
+                               'probes, or ask the owner for a reviewed verdict on protected main; '
+                               'then push a new commit to rerun the check.')
                 if args.out:
                     write_output(args.out, output + '\n')
                 else:
