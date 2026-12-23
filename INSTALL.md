@@ -22,7 +22,7 @@ On macOS install Apple's Command Line Tools, which hold the C compiler. The comm
 xcode-select --install
 ```
 
-Then install a JDK, for example from [Adoptium](https://adoptium.net/temurin/releases/?version=25), and check that `javac -version` prints 25 or later. If it can't locate a Java Runtime instead, put the JDK's `bin` folder first in `PATH`, because macOS has a `javac` of its own that only finds JDKs in `/Library/Java/JavaVirtualMachines`.
+Then install a JDK, for example from [Adoptium](https://adoptium.net/temurin/releases/?version=25), and check that `javac -version` prints 25 or later. If it can't locate a Java Runtime instead, put the JDK's `bin` folder first in `PATH`, or set `JAVA_HOME` to the JDK's folder. macOS has a `javac` of its own, which looks for a JDK there and in `/Library/Java/JavaVirtualMachines`.
 
 If you install with mise (below), mise can supply the JDK too, so you can skip that part. The C compiler and the C library's development files come from the system.
 
@@ -99,6 +99,8 @@ mise use --pin github:brolgac/brolga@0.1.0
 mise exec -- brolgac --version
 ```
 
+On macOS use 0.2.0 or later, once it is released. Releases before that have no archive for it.
+
 The first command installs the release and writes the resolved version to the project's mise configuration. Commit that file to share the pin. Add `-g` for a global installation. `mise where github:brolgac/brolga` prints the installed folder.
 
 Without a version, mise can reuse an installed copy or skip a release less than a day old. An unversioned `mise use github:brolgac/brolga` remains a release-day probe, not the first installation command.
@@ -171,7 +173,7 @@ JAVA_TOOL_OPTIONS="-Dname=value -Xmx512m" ./hello
 - With `-XX:+IgnoreUnrecognizedVMOptions` anywhere in the variable, every such option is skipped, with one line on stderr for each (`brolgac: skipped JAVA_TOOL_OPTIONS option: -XX:+UseG1GC`). As on the JVM, the last `-XX:+IgnoreUnrecognizedVMOptions` or `-XX:-IgnoreUnrecognizedVMOptions` counts. The flag does not skip a limit this runtime cannot honour (`-XX:MaxRAM*`, `-XX:MinRAMPercentage`, `-xmx`, `-xss`) or a value the JVM refuses such as `-Xmx0`. Those still end the program, because skipping one would remove a limit you set.
 - `-D` sets the property, except those the JVM keeps for itself (`java.version`, `java.vm.name`, `native.encoding` and the like). `user.timezone`, `user.language`, `user.country`, `user.script`, `user.variant` and `file.encoding` can also change the default time zone, locale and charset. To use UTF-32, UTF-32BE or UTF-32LE, pass the charset explicitly. Setting `file.encoding` or `stdin.encoding` to one of them leaves the default charset or standard input on UTF-8. `line.separator` and `stdout.encoding` change the property only. `java.io.tmpdir` moves the folder `Files.createTempFile` uses, `user.dir` is the folder `java.nio.file` resolves relative paths against in every call, and `java.io` opens relative names in the working directory, as on the JVM. A later `System.setProperty` of `file.encoding` or `java.io.tmpdir` changes the property only.
 - When Linux marks execution as secure (set-user-ID, set-group-ID or file capabilities), the runtime ignores `JAVA_TOOL_OPTIONS`, `BROLGA_MAX_HEAP`, `BROLGA_STACK_SIZE` and `JRT_GC_STRESS`. Such a program prints no `Picked up` line, backtrace or address on a runtime failure, whatever `RUST_BACKTRACE` says. It removes that variable before Java code reads the environment. For a service running with the user's own privileges, clear these variables in the environment that starts it.
-- On macOS the same holds for a program that is set-user-ID or set-group-ID, or that starts with real and effective IDs that differ.
+- On macOS the same holds when the system marks the program as set-ID (`issetugid(2)`), and when its real and effective user or group IDs differ.
 - Locale and time-zone settings can still affect a privileged program's output. On Linux the dynamic loader removes `TZDIR`, `LOCPATH` and `NLSPATH` in secure execution (`ld.so(8)`).
 - `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS` and `JAVA_OPTS` are not read.
 

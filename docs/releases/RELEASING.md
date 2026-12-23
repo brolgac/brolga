@@ -24,6 +24,7 @@ How a version of `brolgac` is cut. Each step names who does it; "owner" steps pu
 | Library recall comparison | `python3 scripts/recalled_code.py legacy-scan --out reports/recalled-release.md` on the release commit, on a build host with network access | exits 0 for the whole library; a reviewer resolves every unjudged place before the tag. The comparison misses short pieces, so the reviewer still asks of each new method which document or probe settled its steps. The JDK archive remains private to the run. |
 | Status page | `just status`, then commit any change to `docs/jdk-differences.md` before the release commit. Run it again on the release commit and copy `target/status/index.html` to `status.html`, which the release attaches | `docs/jdk-differences.md` has the generated tables, and `status.html` is the page with the release counts |
 | Install guide | read `INSTALL.md`, which ships as the archive's `README.md`, against every issue closed since the last release | no gap listed that has since closed; a sentence that names a known difference is wrong once its issue is closed |
+| Versions in the install commands | `grep -n '[0-9]\.[0-9]\.[0-9]' INSTALL.md README.md` | every version in a command that installs `brolgac`, and in the name of an archive, is the one being released |
 | Notes | `docs/releases/<version>.md`, and `python3 scripts/release_probes.py P` on the unpacked archive (`P`) | every number from a run on the release commit; every claim about behaviour backed by a test, or by a probe run on the archive, and the report names which; every probe PASS and none SKIPPED; read the notes against every issue closed since the last release, as for the install guide |
 | Library areas left out, from 0.1 | `python3 scripts/status.py --left-out`, pasted into the notes | the same tables as `docs/jdk-differences.md`, which `--check-evidence` compares with `tests/status/features.toml`. An example of what works, in the notes or in `README.md`, is a program that ran in the corpus, and not a library that is complete in the release's scope |
 | Public wording, for a public release | `grep -n -i 'private\|pre-release' README.md INSTALL.md` | no line that calls the release or the repository private, or that asks for an account with access |
@@ -79,16 +80,16 @@ A `SIGKILL` or a power cut leaves the folder behind. On Linux only root can reac
 
 ## The archive
 
-A release has one archive for each system: Linux on x86-64, and macOS on Apple silicon. Steps 1 to 4 are done for both, each on a machine of its own system.
+A release has one archive for each system: Linux on x86-64, and macOS on Apple silicon. Steps 1 to 3 and 5 are done for both, each on a machine of its own system.
 
 1. Build it twice, from two clean checkouts of the release commit in different folders: `python3 scripts/dist.py --out <dir>`. On a Mac both builds need the same Command Line Tools, because the compiler names the version of their SDK. The release commit is the one that holds the notes, because the version string names it. Build once on a draft commit to rehearse, and again on the final one.
 2. The two archives must be byte-identical. If they are not, stop; the release is not reproducible and that is a defect.
 3. `python3 scripts/dist_check.py` passes. It checks a test archive that it builds itself, so also compare every example from the real archive with the JVM.
-4. Install it by the archive's `README.md` alone, in fresh Ubuntu 26.04 and 24.04 containers with no network, and run every example. On a Mac do the same in a shell without the build's tools (`env -i HOME="$HOME" PATH=<JDK 25>/bin:/usr/bin:/bin zsh -f`), and download the archive with a browser, since only that shows what a user meets with a quarantined file.
-5. Run OpenJDK's tests against the unpacked archive (`P`), on a machine that holds no credentials (decision 0014). After the `fetch` and `select` steps of `scripts/jtreg_run.py`:
+4. Write `sha256sum brolgac-<version>-*.tar.gz`, in a folder that holds the two final archives and nothing else, to `SHA256SUMS`. The checksum is not in the committed notes, because the archive names the commit that holds them.
+5. Install it by the archive's `README.md` alone, in fresh Ubuntu 26.04 and 24.04 containers with no network, and run every example. On a Mac do the same in a shell without the build's tools (`env -i HOME="$HOME" PATH=<JDK 25>/bin:/usr/bin:/bin zsh -f`), and download the archive with a browser, since only that shows what a user meets with a quarantined file.
+6. Run OpenJDK's tests against the unpacked archive (`P`), on a machine that holds no credentials (decision 0014). After the `fetch` and `select` steps of `scripts/jtreg_run.py`:
    `python3 scripts/jtreg_run.py run --src <src> --selection <sel> --out <out> --brolgac P/bin/brolgac --runtime P/lib/brolgac/libbrolga_rt.a --stdlib P/lib/brolgac/stdlib`
    Compare the outcomes with the last run recorded in decision 0014, and explain every test that passed then and does not now.
-6. Write `sha256sum brolgac-<version>-*.tar.gz`, with both archives in one folder, to `SHA256SUMS`. The checksum is not in the committed notes, because the archive names the commit that holds them.
 
 ## The tag and the release (owner)
 
