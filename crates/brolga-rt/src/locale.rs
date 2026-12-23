@@ -273,12 +273,17 @@ fn launcher_property(name: &str) -> Option<Vec<u8>> {
 }
 
 /// The [`block`] of this process. On macOS both locales are the language of the system settings,
-/// and the environment counts only when the settings name none, as on the JVM.
+/// and the environment counts only when the settings name none, as on the JVM. A privileged process
+/// follows the environment alone: CoreFoundation decides by `issetugid` whether the caller may
+/// choose the preferences it reads, and [`is_privileged`] covers more.
+///
+/// [`is_privileged`]: crate::privilege::is_privileged
 fn process_block() -> Vec<u8> {
     #[cfg(target_os = "macos")]
-    {
+    if !crate::privilege::is_privileged() {
         let macos::Settings { language, formats } = macos::settings();
-        if !language.is_empty() {
+        // A program argument can hold any text, and a language is ASCII.
+        if !language.is_empty() && language.is_ascii() {
             let parts = Parts::of_system(language, formats);
             let setting = Some(("AppleLanguages", language.clone()));
             return block_of(parts, parts, [&setting, &setting], launcher_property);

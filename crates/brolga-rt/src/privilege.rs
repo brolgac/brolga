@@ -270,13 +270,14 @@ mod tests {
     }
 
     /// Copies this program into `folder` and runs its test `name` as a child with `env`, plain and
-    /// then set-group-ID for another group of the caller's. `issetugid` is 0 in both. Returns what
-    /// each printed.
+    /// then set-group-ID for another group of the caller's. `issetugid` is 0 in both. The child also
+    /// gets `arguments`, which the test harness takes for names of tests. Returns what each printed.
     #[cfg(target_os = "macos")]
     fn plain_and_set_group_id(
         folder: &std::path::Path,
         name: &str,
         env: &[(&str, &std::ffi::OsStr)],
+        arguments: &[&str],
     ) -> [String; 2] {
         use std::{fs, os::unix::fs::PermissionsExt};
 
@@ -298,7 +299,8 @@ mod tests {
             fs::set_permissions(&copy, fs::Permissions::from_mode(mode)).expect("the mode");
             let name = format!("privilege::tests::{name}");
             let out = std::process::Command::new(&copy)
-                .args(["--exact", &name, "--nocapture", "--test-threads=1"])
+                .args(["--exact", &name, "--nocapture", "--test-threads=1", "--"])
+                .args(arguments)
                 .env(CHILD, "copy")
                 .envs(env.iter().copied())
                 .output()
@@ -349,6 +351,7 @@ mod tests {
                 ("LC_ALL", LOCALE.as_ref()),
                 ("PATH_LOCALE", folder.as_os_str()),
             ],
+            &[],
         );
         fs::remove_dir_all(&folder).expect("the folder goes");
         let expected = [
@@ -407,6 +410,7 @@ mod tests {
                 &folder,
                 "a_privileged_process_reads_no_zone_file_of_its_callers",
                 &[("TZ", tz.as_ref())],
+                &[],
             );
             (tz, is_path, copies)
         });
@@ -424,6 +428,32 @@ mod tests {
                 assert!(privileged.contains(expected), "{tz}: {privileged}");
             }
         }
+    }
+
+    /// The language settings come from the caller's preferences, or from the program's arguments as
+    /// here. A privileged process doesn't ask for them, so only the plain copy says Welsh.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_privileged_process_does_not_ask_for_the_language_settings() {
+        if std::env::var_os(CHILD).is_some() {
+            crate::shutdown::jrt_install_panic_hook();
+            let language = crate::locale::environment_default_language();
+            let language = String::from_utf8_lossy(&language);
+            println!("privileged {}, language {language}.", is_privileged());
+            std::process::exit(0);
+        }
+        let folder = std::env::temp_dir().join(format!("brolga-language-{}", std::process::id()));
+        std::fs::create_dir(&folder).expect("a folder for the program");
+        let [plain, privileged] = plain_and_set_group_id(
+            &folder,
+            "a_privileged_process_does_not_ask_for_the_language_settings",
+            &[("LC_ALL", "fr_FR.UTF-8".as_ref())],
+            &["-AppleLanguages", "(cy-GB)"],
+        );
+        std::fs::remove_dir_all(&folder).expect("the folder goes");
+        assert!(plain.contains("privileged false, language cy."), "{plain}");
+        let expected = "privileged true, language fr.";
+        assert!(privileged.contains(expected), "{privileged}");
     }
 
     /// An allocation failure goes to std's allocation error hook, not the panic hook, and that

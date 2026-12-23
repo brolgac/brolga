@@ -26,12 +26,12 @@ pub(super) fn settings() -> &'static Settings {
 }
 
 /// Reads the settings on a new thread, since the calls need more stack than a Java thread may have
-/// left. With every signal blocked there, no handler runs on it. Without a thread there are no
-/// settings.
+/// left. With every signal blocked there, no handler runs on it. A program that is refused the thread
+/// ends, since going on would give it another locale without a word.
 fn on_a_thread_of_its_own() -> Settings {
     extern "C" fn read_into(settings: *mut c_void) -> *mut c_void {
         // SAFETY: The thread that waits for this one passed a `Settings` that nothing else uses.
-        unsafe { *settings.cast::<Settings>() = read().unwrap_or_default() };
+        unsafe { *settings.cast::<Settings>() = read() };
         ptr::null_mut()
     }
 
@@ -53,9 +53,15 @@ fn on_a_thread_of_its_own() -> Settings {
             libc::pthread_sigmask(libc::SIG_SETMASK, &before, ptr::null_mut()),
             0
         );
-        if made == 0 {
-            assert_eq!(libc::pthread_join(thread, ptr::null_mut()), 0);
+        if made != 0 {
+            crate::report(format_args!(
+                "Error: cannot start the thread that reads the language settings: \
+                 pthread_create: {}",
+                std::io::Error::from_raw_os_error(made)
+            ));
+            std::process::exit(1);
         }
+        assert_eq!(libc::pthread_join(thread, ptr::null_mut()), 0);
     }
     settings
 }
@@ -139,8 +145,8 @@ impl CoreFoundation {
     }
 }
 
-fn read() -> Option<Settings> {
-    let library = CoreFoundation::load()?;
+fn read() -> Settings {
+    let library = CoreFoundation::load().expect("every macOS has CoreFoundation and these calls");
     let mut settings = Settings::default();
     // SAFETY: A copied object is live until it is released here, once, and what is got from it is
     // live for as long. The list holds strings, and an identifier is one.
@@ -158,5 +164,5 @@ fn read() -> Option<Settings> {
             (library.release)(locale);
         }
     }
-    Some(settings)
+    settings
 }
