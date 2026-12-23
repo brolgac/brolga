@@ -36,10 +36,11 @@ use crate::{
     frames::is_library_class,
     hierarchy::ProgramMetadata,
     java_dialect::{
-        JavaCheckCastOp, JavaCheckReceiverOp, JavaConstStringOp, JavaGetFieldOp, JavaInitClassOp,
-        JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp,
-        JavaNewOp, JavaPutFieldOp, JavaPutStaticOp, JavaReturnOp, JavaThrowOp, JavaUnaryOp,
-        JavaUnaryOpKind, JavaUnwindReturnOp, ReceiverRule, jvm_type_to_pliron,
+        JavaBinOp, JavaBinOpKind, JavaCheckCastOp, JavaCheckReceiverOp, JavaConstStringOp,
+        JavaGetFieldOp, JavaInitClassOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp,
+        JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaNewOp, JavaPutFieldOp, JavaPutStaticOp,
+        JavaReturnOp, JavaThrowOp, JavaUnaryOp, JavaUnaryOpKind, JavaUnwindReturnOp, ReceiverRule,
+        jvm_type_to_pliron,
     },
     lambda_check::{AdaptPosition, Conversion, conversion},
     lifter::{STRING_CLASS, STRING_FACTORY, string_factory_descriptor},
@@ -1093,6 +1094,13 @@ pub(crate) fn emit_lambda_sam(
     }
 
     let raw_result: Option<Value> = match &lambda.impl_kind {
+        // A reference to a high product is the instruction, as a call of it is.
+        ReferenceKind::InvokeStatic if let Some(kind) = high_product(lambda) => {
+            let ty = impl_ret_ty.expect("a high product returns a long");
+            let op = JavaBinOp::new(ctx, kind, call_args[0], call_args[1], ty);
+            op.get_operation().insert_at_back(bb, ctx);
+            Some(op.get_result(ctx))
+        }
         ReferenceKind::InvokeStatic => {
             let call = JavaInvokeStaticOp::new(
                 ctx,
@@ -1535,4 +1543,19 @@ fn class_desc_name(
     Ok(Some(
         cp.try_get_utf8(*name_idx)?.to_str_lossy().replace('.', "/"),
     ))
+}
+
+/// The instruction that computes `lambda`'s implementation, when it is a high product of `Math`.
+fn high_product(lambda: &SynthesizedLambda) -> Option<JavaBinOpKind> {
+    JavaBinOpKind::for_math_call(
+        &lambda.impl_owner,
+        &lambda.impl_name,
+        &lambda.impl_descriptor,
+    )
+    .filter(|kind| {
+        matches!(
+            kind,
+            JavaBinOpKind::MulHigh | JavaBinOpKind::UnsignedMulHigh
+        )
+    })
 }

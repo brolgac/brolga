@@ -289,9 +289,45 @@ impl ProgramMetadata {
         false
     }
 
-    /// The `invokespecial` lookup (JVMS §6.5) with C taken as `owner`. javac names the direct
-    /// superclass in `super.m()` calls (JLS §13.1), so the `ACC_SUPER` rule that redirects C to
-    /// the current class's direct superclass never changes C for its output.
+    /// The class that an `invokespecial` of `caller` naming `owner` is lifted to name.
+    ///
+    /// Where `owner` is a superclass of `caller`, the JVM looks the method up from the direct
+    /// superclass of `caller`, not from `owner` (JVMS §6.5), and this is the class that lookup
+    /// finds the method in. The two can differ after separate compilation: `javac` names
+    /// `java/lang/Object` for a method of `Object` that no superclass declares, and a
+    /// superclass may declare one since. Elsewhere, as in an interface's `I.super.m()`, this
+    /// is `owner`.
+    pub(crate) fn super_call_owner<'a>(
+        &'a self,
+        caller: &str,
+        owner: &'a str,
+        name: &str,
+        descriptor: &str,
+    ) -> &'a str {
+        let names_superclass = name != "<init>"
+            && owner != caller
+            && self.get(owner).is_some_and(|c| !c.is_interface)
+            && self.is_subtype(caller, owner);
+        let direct = self
+            .get(caller)
+            .filter(|c| names_superclass && !c.is_interface)
+            .and_then(|c| c.super_name.as_deref());
+        let Some(direct) = direct else {
+            return owner;
+        };
+        let found = self.select_special(direct, name, descriptor);
+        // The metadata's `Object` declares no `clone`: the runtime has it, for the calls that
+        // name `Object`. It is a class's method, so it comes before any interface's.
+        if (name, descriptor) == ("clone", "()Ljava/lang/Object;")
+            && found.is_none_or(|found| found.declarer.is_interface)
+        {
+            return OBJECT;
+        }
+        found.map_or(owner, |found| &found.declarer.name)
+    }
+
+    /// The `invokespecial` lookup (JVMS §6.5) from C = `owner`. The class that a lifted call
+    /// names is C already: see [`Self::super_call_owner`].
     fn select_special(
         &self,
         owner: &str,
