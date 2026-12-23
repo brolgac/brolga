@@ -266,7 +266,7 @@ status = "not planned"
 decision = "0003"
 progress = "`invokedynamic` bootstrap"
 note = "The bootstraps `javac` emits are supported. Any other is an `UnsupportedBootstrap` finding."
-use_instead = { text = "Write the construct in Java source; `javac` emits only the bootstraps the supported row names.", row = "`invokedynamic` bootstraps" }
+use_instead = { text = "Write the construct in Java source; the bootstraps `javac` emits for it are supported.", row = "`invokedynamic` bootstraps" }
 code = [{ file = "crates/brolga-frontend/src/indy.rs", contains = "FindingKind::UnsupportedBootstrap {" }]
 
 [[language]]

@@ -92,6 +92,16 @@ brolgac -cp classes --main Hello -o hello
 - The binary is one file. The destination needs a compatible glibc and CPU, as described above.
 - The binary is stripped of symbols, which keeps it small. Build with `--no-strip` to keep them for `gdb` and `perf`.
 
+## Working with a coding agent
+
+Put this line in your project's own `AGENTS.md`, or the file your agent reads in its place.
+
+```markdown
+This project is built with brolgac. Run `brolgac --agents.md` before you add a dependency or fix a refused build.
+```
+
+The command prints a short table of contents for the installed version: where to find how to check and build, what a refusal means, what is left out and what differs from a JVM. Leave its output out of your file, so that it cannot go stale.
+
 ## Coming from `java` options
 
 A built program passes every argument to `main`, as `java App args` does for what follows the class name. `./hello -Xmx64m` sets no heap limit. A built program reads a subset of JVM options from `JAVA_TOOL_OPTIONS`; other options can stop startup.
