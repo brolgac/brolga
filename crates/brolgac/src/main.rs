@@ -163,8 +163,11 @@ Output:
   --check              report what would not compile, without compiling. With --main, the
                        exit status is 3 when -o would refuse the program, and 0 when it would
                        not, including when the only gaps are in code that cannot run. Without
-                       --main there is no program to judge: it lists every method's gaps and
-                       exits 0. A check that cannot run or a refused class path exits 1.
+                       --main there is no program to judge: a completed check lists every
+                       method's gaps and exits 0. A refused class path, such as one with an
+                       unreadable jar or a newer class file, exits 1. With or without --main,
+                       any other finding that stops the check exits 3, even one for a preview
+                       class that nothing uses.
     --perf             with --check and --main, also report where the program will be slow.
     --check-exceptions=immediate|transitive
                        with --check and --main, report unthrown declared checked exceptions and

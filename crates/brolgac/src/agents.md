@@ -1,7 +1,7 @@
 # brolgac {version}: where to look
 
 brolgac compiles the class files `javac` (JDK 25 or later) writes into a native executable, linking with a C compiler, and takes only part of Java: a build can refuse code that runs on a JVM.
-Below, sources are in `src`, classes in `classes` (with Maven, `target/classes`) and the main class is `App`. With jars, every command below needs them on `-cp`: `lib.jar` for `javac`, `classes:lib.jar` for `brolgac`.
+Below, sources are in `src`, classes in `classes` (with Maven, `target/classes`) and the main class is `App`. With jars, put them on `-cp` to compile the sources, and to check, run or build the program where the command has `-cp`: `lib.jar` for `javac`, `classes:lib.jar` for `brolgac`.
 {checkout}
 ## Check, run, build
 - Make class files, after each edit: `javac --release 25 -d classes src/App.java`

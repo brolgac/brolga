@@ -3877,15 +3877,9 @@ fn follow_the_guide(dir: &Path, commands: &[Vec<String>], class_path: &str) {
     }
 }
 
-#[test]
-fn every_command_the_agents_guide_names_runs() {
-    let commands = named_commands(&printed(&["--agents.md"]));
-    let work = guide_project(
-        "public class App { public static void main(String[] args) { \
-         System.out.println(\"hello\"); } }\n",
-    );
-    let dir = work.path();
-    // The project file that `--help` shows, which the guide says is enough for a bare check.
+/// Writes the project file that `--help` shows, which the guide says is enough for a bare
+/// check. Its class path is `classes` and `lib.jar`.
+fn write_the_project_file_of_help(dir: &Path) {
     let help = printed(&["--help"]);
     let project: Vec<&str> = help
         .lines()
@@ -3899,31 +3893,62 @@ fn every_command_the_agents_guide_names_runs() {
         "a header and every key: {project:?}"
     );
     fs::write(dir.join("brolga.toml"), project.join("\n")).expect("the project file writes");
+}
 
-    // `a_refused_build_is_answered_as_the_agents_guide_says` gives the name.
-    let commands: Vec<Vec<String>> = commands
+/// Every command of the guide that can run as printed. The one left out takes the name of a
+/// finding, which `a_refused_build_is_answered_as_the_agents_guide_says` gets from a refusal.
+fn commands_that_run_as_printed(guide: &str) -> Vec<Vec<String>> {
+    let (named, commands): (Vec<_>, Vec<_>) = named_commands(guide)
         .into_iter()
-        .filter(|command| !command.iter().any(|word| word == "<name>"))
-        .collect();
+        .partition(|command| command.iter().any(|word| word == "<name>"));
+    assert_eq!(named, [["brolgac", "--explain", "<name>"]]);
     assert!(commands.len() >= 10, "{commands:?}");
+    commands
+}
+
+#[test]
+fn every_command_the_agents_guide_names_runs() {
+    let commands = commands_that_run_as_printed(&printed(&["--agents.md"]));
+    let work = guide_project(
+        "public class App { public static void main(String[] args) { \
+         System.out.println(\"hello\"); } }\n",
+    );
+    let dir = work.path();
+    write_the_project_file_of_help(dir);
     follow_the_guide(dir, &commands, "classes");
 }
 
-/// The guide's commands that compile, check, run or build a program, as it says to write them
-/// for a project with `lib.jar`.
-fn guide_commands_with_the_jar() -> Vec<Vec<String>> {
-    let mut commands = named_commands(&printed(&["--agents.md"]));
-    commands.retain(|command| command[0] == "javac" || command.iter().any(|word| word == "-cp"));
+/// What the guide says about a project with jars, up to the class paths it gives: the commands
+/// that compile the sources, and those that check, run or build and have `-cp`.
+const JAR_SENTENCE: &str = "With jars, put them on `-cp` to compile the sources, and to check, \
+     run or build the program where the command has `-cp`: ";
+
+/// The guide's commands for a project with `lib.jar`, and the class path it gives `brolgac`.
+/// The commands the jar sentence names get the class paths it gives. The others, the lookups
+/// among them, are as printed.
+fn guide_commands_with_the_jar() -> (Vec<Vec<String>>, String) {
+    let guide = printed(&["--agents.md"]);
+    let (_, after) = guide
+        .split_once(JAR_SENTENCE)
+        .unwrap_or_else(|| panic!("the guide does not say {JAR_SENTENCE:?}:\n{guide}"));
+    let paths = after.lines().next().expect("the class paths follow");
+    let spans: Vec<&str> = paths.split('`').skip(1).step_by(2).collect();
+    let [for_javac, "javac", for_brolgac, "brolgac"] = spans[..] else {
+        panic!("a class path for `javac`, then one for `brolgac`: {paths}");
+    };
+    let mut commands = commands_that_run_as_printed(&guide);
     for command in &mut commands {
+        let compiles = command[0] == "javac";
+        let path = if compiles { for_javac } else { for_brolgac };
         match command.iter().position(|word| word == "-cp") {
-            Some(at) if command[0] == "brolgac" => command[at + 1] = "classes:lib.jar".to_owned(),
-            Some(_) => {}
-            None => {
-                command.splice(1..1, ["-cp", "lib.jar"].map(str::to_owned));
+            Some(at) => command[at + 1] = path.to_owned(),
+            None if compiles => {
+                command.splice(1..1, ["-cp", path].map(str::to_owned));
             }
+            None => {}
         }
     }
-    commands
+    (commands, for_brolgac.to_owned())
 }
 
 const APP_THAT_CALLS_THE_JAR: &str = "public class App { public static void main(String[] args) { \
@@ -3932,11 +3957,9 @@ const APP_THAT_CALLS_THE_JAR: &str = "public class App { public static void main
 #[test]
 fn the_agents_guide_takes_a_jar_on_every_class_path() {
     let work = guide_project(APP_THAT_CALLS_THE_JAR);
-    follow_the_guide(
-        work.path(),
-        &guide_commands_with_the_jar(),
-        "classes:lib.jar",
-    );
+    write_the_project_file_of_help(work.path());
+    let (commands, class_path) = guide_commands_with_the_jar();
+    follow_the_guide(work.path(), &commands, &class_path);
 }
 
 #[test]
@@ -3968,7 +3991,16 @@ fn a_class_nothing_uses_can_fail_the_check_the_agents_guide_names() {
         &["--create", "--file", "lib.jar", "-C", "lib/classes", "."],
     );
 
-    let commands = guide_commands_with_the_jar();
+    // What the guide says about the exit status of the checks.
+    let guide = printed(&["--agents.md"]);
+    for said in [
+        "(exit 3: yes; without a main class, a completed check lists gaps and exits 0)",
+        "every class must load; on failure, read stderr",
+    ] {
+        assert!(guide.contains(said), "{said:?} is not in:\n{guide}");
+    }
+
+    let (commands, _) = guide_commands_with_the_jar();
     for javac in commands.iter().filter(|command| command[0] == "javac") {
         assert!(run_as_written(dir, javac).status.success(), "{javac:?}");
     }
@@ -3987,6 +4019,13 @@ fn a_class_nothing_uses_can_fail_the_check_the_agents_guide_names() {
         assert_eq!(out.status.code(), Some(3), "{command:?}");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(stderr.contains("error[PreviewClassFile]"), "{stderr}");
+    }
+
+    // A check of a jar that cannot be read does not complete either.
+    fs::write(dir.join("lib.jar"), "not an archive").expect("the jar writes");
+    for command in [check, &without_main] {
+        let out = run_as_written(dir, command);
+        assert_eq!(out.status.code(), Some(1), "{command:?}");
     }
 }
 
