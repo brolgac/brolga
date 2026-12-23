@@ -105,6 +105,16 @@ const CLS_OBJECT: &str = "java/lang/Object";
 const CLS_RECORD: &str = "java/lang/Record";
 const CLS_STRING: &str = "java/lang/String";
 
+impl CallTarget {
+    /// The finding for a call nothing can run.
+    pub fn into_gap(self) -> Option<FindingKind> {
+        match self {
+            Self::Unresolved(kind) => Some(kind),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) fn classify_static(
     metadata: &ProgramMetadata,
     funcs: &CallableFuncs<'_>,

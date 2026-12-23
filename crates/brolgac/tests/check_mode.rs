@@ -935,10 +935,11 @@ fn check_mode_matches_normal_compile_rejection_findings() {
     let check_finding1 = all_program_findings(&check1)[0].clone();
 
     let err1 = compile_error(&tmp, &bins1, "FrontendReject");
-    match err1 {
-        CompilerError::Frontend(FrontendError::Unsupported(f)) => assert_eq!(*f, check_finding1),
-        other => panic!("expected FrontendError::Unsupported, got {other:?}"),
-    }
+    assert_eq!(
+        err1.findings(),
+        std::slice::from_ref(&check_finding1),
+        "{err1}"
+    );
 
     // The reachable check lifts the method when it reaches it, and lists it as partially analyzed.
     let reached1 =
@@ -973,10 +974,7 @@ fn check_mode_matches_normal_compile_rejection_findings() {
     let check_finding2 = all_program_findings(&check2)[0].clone();
 
     let err2 = compile_error(&tmp, &bins2, "LoweringReject");
-    match err2 {
-        CompilerError::Unsupported(f) => assert_eq!(*f, check_finding2),
-        other => panic!("expected CompilerError::Unsupported, got {other:?}"),
-    }
+    assert_eq!(err2.findings().first(), Some(&check_finding2), "{err2}");
 
     // 3. A method with the signature of a package-private method in another package overrides
     // nothing (JVMS §5.4.5). It gets its own vtable slot, so the program checks clean.
@@ -1344,6 +1342,340 @@ fn run_in_parallel(jobs: &[Box<dyn Fn() + Sync + '_>]) {
             });
         }
     });
+}
+
+/// Compiles the `java.base` sources under `root`, which change classes of the JDK. Returns the
+/// folder of class files and the `--patch-module` value that puts them in the module.
+fn compile_patch(root: &Path) -> (TempDir, String) {
+    let patch = TempDir::new().expect("failed to create temp dir");
+    let mut sources = Vec::new();
+    collect_files_with_ext(root, "java", &mut sources);
+    sources.sort();
+    let javac = javac_command()
+        .arg("--patch-module")
+        .arg(format!("java.base={}", root.display()))
+        .arg("-d")
+        .arg(patch.path())
+        .args(&sources)
+        .cached_output()
+        .expect("failed to invoke javac");
+    assert!(
+        javac.status.success(),
+        "{}",
+        String::from_utf8_lossy(&javac.stderr)
+    );
+    let module = format!("java.base={}", patch.path().display());
+    (patch, module)
+}
+
+fn read_classes(paths: &[PathBuf]) -> Vec<Vec<u8>> {
+    paths
+        .iter()
+        .map(|p| fs::read(p).expect("failed to read .class"))
+        .collect()
+}
+
+/// A program of `tests/fixtures/findings/` or `gaps/`, built as the test that names it does.
+struct FindingProgram {
+    what: String,
+    entry: String,
+    classes: Vec<Vec<u8>>,
+}
+
+/// The programs that one file or folder of `tests/fixtures/findings/` or `gaps/` holds.
+fn finding_programs(path: &Path) -> Vec<FindingProgram> {
+    let findings_dir = workspace_root().join("tests/fixtures/findings");
+    let name = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .expect("a fixture has a UTF-8 name");
+    let program = |what: String, entry: &str, classes| FindingProgram {
+        what,
+        entry: entry.to_owned(),
+        classes,
+    };
+    let staged = |root: &Path, entry: &str| {
+        let (_dir, paths) = compile_staged(root);
+        let mut classes = read_classes(&paths);
+        if entry == "ChangedAccess" {
+            for (path, class) in paths.iter().zip(&mut classes) {
+                if path
+                    .file_name()
+                    .is_some_and(|file| file == "Nest$Open.class")
+                {
+                    *class = without_public_flag(class);
+                }
+            }
+        }
+        program(root.display().to_string(), entry, classes)
+    };
+    let patched = |library: &str| {
+        let (_patch, module) = compile_patch(&findings_dir.join(library));
+        let (_dir, paths) =
+            compile_java_sources(&[path.to_path_buf()], &["--patch-module", &module]);
+        program(path.display().to_string(), name, read_classes(&paths))
+    };
+    match name {
+        // The libraries that other fixtures compile against.
+        "changed-library" | "patched-jdk" => Vec::new(),
+        "ChangedAccess" | "ChangedSupertypes" | "VersionSkew" => vec![staged(path, name)],
+        "ChangedLibraryMembers" => vec![patched("changed-library")],
+        "NewAbstractLibraryClass" | "NewAbstractLibraryClassRef" => vec![patched("patched-jdk")],
+        "staged" => [
+            ("ConstructorRefToInterface", "Ref8"),
+            ("LibraryDefault", "C3"),
+            ("MarkerInterface", "D9"),
+            ("ObjectFinalize", "D10"),
+        ]
+        .map(|(folder, entry)| staged(&path.join(folder), entry))
+        .into(),
+        "GlueNames" => [
+            "Array",
+            "Call",
+            "DeclaredType",
+            "Field",
+            "MethodReference",
+            "StaticCall",
+            "Superclass",
+        ]
+        .map(|case| {
+            let (_dir, classes) = glue_names_program(case);
+            program(format!("GlueNames/{case}"), "Main", classes)
+        })
+        .into(),
+        _ => {
+            assert!(
+                path.extension()
+                    .is_some_and(|extension| extension == "java"),
+                "{}: say in `finding_programs` how this folder is built",
+                path.display()
+            );
+            let (_dir, paths) = compile_java_sources(&[path.to_path_buf()], &[]);
+            // A class whose name starts with `Gone` is compiled against and then left out.
+            let kept: Vec<PathBuf> = paths
+                .into_iter()
+                .filter(|p| {
+                    let file = p.file_name().and_then(|f| f.to_str()).expect("file name");
+                    !file.starts_with("Gone")
+                })
+                .collect();
+            vec![program(
+                path.display().to_string(),
+                name,
+                read_classes(&kept),
+            )]
+        }
+    }
+}
+
+/// Asserts that the default build, `--opt-java=off`, `--run` and the reachable check name the
+/// same findings of `program`, in the same order.
+fn assert_builds_name_what_the_check_lists(program: &FindingProgram) {
+    let FindingProgram {
+        what,
+        entry,
+        classes,
+    } = program;
+    let listed: Vec<Finding> =
+        match check_reachable_program_bytes_with_stdlib(classes, stdlib_classes(), entry) {
+            Ok(report) => report
+                .stdlib_issues
+                .iter()
+                .chain(&report.program_classes)
+                .flat_map(|class| &class.methods)
+                .flat_map(|method| method.findings.clone())
+                .collect(),
+            Err(error) => {
+                assert!(error.finding().is_some(), "{what}: {error}");
+                error.findings().to_vec()
+            }
+        };
+    let program = with_stdlib(classes);
+    let out = TempDir::new().expect("temp dir");
+    // With no runtime to link, a build that finds nothing stops at the link.
+    let no_runtime = out.path().join("no-runtime.a");
+    for (build, config) in [
+        ("default", brolgac::OptConfig::all_enabled()),
+        ("--opt-java=off", brolgac::OptConfig::disabled()),
+    ] {
+        let error = brolgac::compile_program_to_executable_with_opts(
+            &program,
+            entry,
+            &no_runtime,
+            &out.path().join("program"),
+            config,
+        )
+        .expect_err("there is no runtime to link");
+        if listed.is_empty() {
+            assert!(
+                matches!(error, CompilerError::Linker(_)),
+                "{what}, {build}: the check is clean, and the build stops with {error}"
+            );
+        } else {
+            assert_eq!(error.findings(), listed, "{what}, {build}");
+        }
+    }
+    // A JIT run of a program with no findings would run it.
+    if !listed.is_empty() {
+        let error =
+            brolgac::run_program_jit_with_opts(&program, entry, brolgac::OptConfig::all_enabled())
+                .expect_err("the program has findings");
+        assert_eq!(error.findings(), listed, "{what}, --run");
+    }
+}
+
+#[test]
+fn builds_name_the_findings_the_reachable_check_lists() {
+    let mut paths = Vec::new();
+    for folder in ["findings", "gaps"] {
+        let root = workspace_root().join("tests/fixtures").join(folder);
+        for entry in fs::read_dir(root).expect("a fixture folder") {
+            paths.push(entry.expect("fixture").path());
+        }
+    }
+    paths.sort();
+    let jobs: Vec<Box<dyn Fn() + Sync + '_>> = paths
+        .iter()
+        .map(|path| {
+            Box::new(move || {
+                for program in finding_programs(path) {
+                    assert_builds_name_what_the_check_lists(&program);
+                }
+            }) as Box<dyn Fn() + Sync>
+        })
+        .collect();
+    run_in_parallel(&jobs);
+}
+
+/// A build prints every finding and not only the first, as text and in the JSON report.
+#[test]
+fn a_build_reports_every_finding() {
+    let src = TempDir::new().expect("temp dir");
+    let source = src.path().join("TwoGaps.java");
+    fs::write(
+        &source,
+        "public class TwoGaps {\n    static void first() {\n        \
+         System.out.println(TwoGaps.class.getDeclaredMethods().length);\n    }\n    \
+         static void second() throws Exception {\n        \
+         System.out.println(TwoGaps.class.getDeclaredFields().length);\n    }\n    \
+         public static void main(String[] args) throws Exception {\n        second();\n        \
+         first();\n    }\n}\n",
+    )
+    .expect("write source");
+    let (workdir, _) = compile_java_sources(&[source], &[]);
+    let build = |format: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(workdir.path())
+            .args(["--no-project", "-o", "out", "--runtime", "no-runtime.a"])
+            .args(["--stdlib".as_ref(), stdlib_classes_dir().as_os_str()])
+            .args(["-cp", ".", "--main", "TwoGaps", format])
+            .output()
+            .expect("run brolgac");
+        assert!(!output.status.success(), "{output:?}");
+        output
+    };
+
+    let text = String::from_utf8(build("--format=text").stderr).expect("UTF-8 output");
+    let first = text.find("getDeclaredMethods").expect("first's finding");
+    let second = text.find("getDeclaredFields").expect("second's finding");
+    assert!(first < second, "the methods are listed by name: {text}");
+
+    let json: serde_json::Value =
+        serde_json::from_slice(&build("--format=json").stdout).expect("a JSON report");
+    let methods: Vec<&str> = json["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .map(|finding| {
+            finding["location"]["method_name"]
+                .as_str()
+                .expect("a method")
+        })
+        .collect();
+    assert_eq!(methods, ["first", "second"], "{json}");
+}
+
+/// A class passed with `--stdlib` is listed with the library's issues, also when its name is
+/// outside the library's and the JDK's packages. A build lists it there as the check does.
+#[test]
+fn builds_list_a_passed_library_class_where_the_check_does() {
+    let src = TempDir::new().expect("temp dir");
+    fs::create_dir(src.path().join("zlib")).expect("package folder");
+    // The program's class sorts first by name, and the library's is listed first.
+    let sources = [
+        (
+            "Alpha.java",
+            "public class Alpha { public static void main(String[] args) { System.out.println(\
+             Alpha.class.getDeclaredMethods().length + zlib.Helper.fields()); } }",
+        ),
+        (
+            "zlib/Helper.java",
+            "package zlib; public class Helper { public static int fields() { \
+             return Helper.class.getDeclaredFields().length; } }",
+        ),
+    ]
+    .map(|(file, text)| {
+        let path = src.path().join(file);
+        fs::write(&path, text).expect("write source");
+        path
+    });
+    let (workdir, _) = compile_java_sources(&sources, &[]);
+    let [app, library] = ["app", "library"].map(|folder| workdir.path().join(folder));
+    fs::create_dir(&app).expect("program folder");
+    fs::create_dir_all(library.join("zlib")).expect("library folder");
+    fs::rename(workdir.path().join("Alpha.class"), app.join("Alpha.class")).expect("move");
+    let helper = library.join("zlib/Helper.class");
+    fs::rename(workdir.path().join("zlib/Helper.class"), &helper).expect("move");
+    brolga_frontend::index::write_index(&library, &[helper]).expect("index the library");
+
+    let brolgac = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(workdir.path())
+            .args(["--no-project", "--runtime", "no-runtime.a"])
+            .args(["--stdlib".as_ref(), stdlib_classes_dir().as_os_str()])
+            .args(["--stdlib", "library", "-cp", "app", "--main", "Alpha"])
+            .args(args)
+            .output()
+            .expect("run brolgac");
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        output
+    };
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = brolgac(&[args, &["--format=json"]].concat());
+        serde_json::from_slice(&output.stdout).expect("a JSON report")
+    };
+    let expected = ["zlib/Helper", "Alpha"];
+
+    let report = json(&["--check"]);
+    let listed: Vec<&str> = ["stdlib_issues", "program_classes"]
+        .iter()
+        .flat_map(|group| report[group].as_array().expect("classes"))
+        .filter(|class| {
+            class["methods"]
+                .as_array()
+                .expect("methods")
+                .iter()
+                .any(|method| !method["findings"].as_array().expect("findings").is_empty())
+        })
+        .map(|class| class["class"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(listed, expected, "{report}");
+
+    for build in ["--opt-java=on", "--opt-java=off"] {
+        let report = json(&["-o", "out", build]);
+        let named: Vec<&str> = report["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .map(|finding| finding["location"]["class"].as_str().expect("a class"))
+            .collect();
+        assert_eq!(named, expected, "{build}: {report}");
+    }
+
+    let run = String::from_utf8(brolgac(&["--run"]).stderr).expect("UTF-8 output");
+    let library_gap = run.find("getDeclaredFields").expect("the library's gap");
+    let program_gap = run.find("getDeclaredMethods").expect("the program's gap");
+    assert!(library_gap < program_gap, "{run}");
 }
 
 #[test]
@@ -2350,12 +2682,12 @@ fn check_site_edits(name: &str, source: &str, cases: &[(&[SiteEdit], Option<Find
             findings.iter().any(|f| f.kind == *kind),
             "{case}: {findings:#?}"
         );
-        match compile_error(&tmp, &with_stdlib(&program), name) {
-            CompilerError::Frontend(FrontendError::Unsupported(finding)) => {
-                assert_eq!(finding.kind, *kind, "{case}")
-            }
-            other => panic!("{case}: {other:?}"),
-        }
+        let error = compile_error(&tmp, &with_stdlib(&program), name);
+        assert_eq!(
+            error.finding().map(|f| &f.kind),
+            Some(kind),
+            "{case}: {error}"
+        );
         // Check mode without an entry class also builds the lambda's own methods.
         let whole = check_program_bytes_with_stdlib(&program, stdlib_classes())
             .expect("check mode reports the lambda");
@@ -3055,12 +3387,12 @@ fn a_lambda_parameter_count_mismatch_is_a_finding() {
                 "{case}: {findings:#?}"
             );
         }
-        match compile_error(&tmp, &with_stdlib(&program), "Counts") {
-            CompilerError::Frontend(FrontendError::Unsupported(finding)) => {
-                assert_eq!(finding.kind, kind, "{case}")
-            }
-            other => panic!("{case}: {other:?}"),
-        }
+        let error = compile_error(&tmp, &with_stdlib(&program), "Counts");
+        assert_eq!(
+            error.finding().map(|f| &f.kind),
+            Some(&kind),
+            "{case}: {error}"
+        );
     }
 }
 
@@ -4385,25 +4717,7 @@ fn a_constructor_reference_to_an_interface_is_a_finding() {
 fn new_of_an_abstract_library_class_is_a_finding() {
     // Explanation example: `new java.time.zone.ZoneRules()` compiled against a patched concrete declaration reports this finding when the supplied library declares it abstract.
     let findings_dir = workspace_root().join("tests/fixtures/findings");
-    let patch = TempDir::new().expect("failed to create temp dir");
-    let patch_source = findings_dir.join("patched-jdk/java/time/zone/ZoneRules.java");
-    let patched = javac_command()
-        .arg("--patch-module")
-        .arg(format!(
-            "java.base={}",
-            findings_dir.join("patched-jdk").display()
-        ))
-        .arg("-d")
-        .arg(patch.path())
-        .arg(&patch_source)
-        .cached_output()
-        .expect("failed to invoke javac");
-    assert!(
-        patched.status.success(),
-        "{}",
-        String::from_utf8_lossy(&patched.stderr)
-    );
-    let patched_base = format!("java.base={}", patch.path().display());
+    let (_patch, patched_base) = compile_patch(&findings_dir.join("patched-jdk"));
     for program in ["NewAbstractLibraryClass", "NewAbstractLibraryClassRef"] {
         let (_dir, class_paths) = compile_java_sources(
             &[findings_dir.join(format!("{program}.java"))],
@@ -4451,30 +4765,10 @@ fn changed_member_kinds_are_not_findings_in_reachable_code() {
 #[test]
 fn changed_library_members_are_findings() {
     let findings_dir = workspace_root().join("tests/fixtures/findings");
-    let library = findings_dir.join("changed-library");
-    let patch = TempDir::new().expect("failed to create temp dir");
-    let mut sources = Vec::new();
-    collect_files_with_ext(&library, "java", &mut sources);
-    sources.sort();
-    let patched = javac_command()
-        .arg("--patch-module")
-        .arg(format!("java.base={}", library.display()))
-        .arg("-d")
-        .arg(patch.path())
-        .args(&sources)
-        .cached_output()
-        .expect("failed to invoke javac");
-    assert!(
-        patched.status.success(),
-        "{}",
-        String::from_utf8_lossy(&patched.stderr)
-    );
+    let (_patch, patched_base) = compile_patch(&findings_dir.join("changed-library"));
     let (_dir, class_paths) = compile_java_sources(
         &[findings_dir.join("ChangedLibraryMembers.java")],
-        &[
-            "--patch-module",
-            &format!("java.base={}", patch.path().display()),
-        ],
+        &["--patch-module", &patched_base],
     );
     let binaries: Vec<Vec<u8>> = class_paths
         .iter()
@@ -4617,9 +4911,8 @@ fn classes_with_a_supertype_of_the_wrong_kind_are_findings() {
     let error = compile_error(&tmp, &program, "ChangedSupertypes");
     assert!(
         matches!(
-            &error,
-            CompilerError::Frontend(FrontendError::Unsupported(finding))
-                if matches!(finding.kind, FindingKind::WrongSupertype(_))
+            error.finding().map(|f| &f.kind),
+            Some(FindingKind::WrongSupertype(_))
         ),
         "{error}"
     );
@@ -4925,12 +5218,11 @@ fn type_tests_of_absent_types_are_findings() {
         let report = check_reachable_program_bytes_with_stdlib(&binaries, stdlib_classes(), entry)
             .expect("check mode");
         let error = compile_error(&tmp, &program, entry);
-        let CompilerError::Frontend(FrontendError::Unsupported(finding)) = &error else {
-            panic!("{entry}: {error}");
-        };
-        assert!(
-            all_program_findings(&report).contains(&&**finding),
-            "{entry}: the build stopped at {finding}, which the check does not list"
+        assert!(!error.findings().is_empty(), "{entry}: {error}");
+        assert_eq!(
+            error.findings().iter().collect::<Vec<_>>(),
+            all_program_findings(&report),
+            "{entry}"
         );
     }
 }
@@ -5075,9 +5367,8 @@ fn classes_with_a_missing_supertype_are_findings() {
     let error = compile_error(&tmp, &program, "MissingSupertypes");
     assert!(
         matches!(
-            &error,
-            CompilerError::Frontend(FrontendError::Unsupported(finding))
-                if matches!(finding.kind, FindingKind::MissingSupertype(_))
+            error.finding().map(|f| &f.kind),
+            Some(FindingKind::MissingSupertype(_))
         ),
         "{error}"
     );
@@ -7780,15 +8071,14 @@ fn unstructured_locking_is_a_finding() {
         ]
     );
 
-    match compile_error(&tmp, &bins, "LockUser") {
-        CompilerError::Frontend(FrontendError::Unsupported(f)) => {
-            assert!(
-                matches!(f.kind, FindingKind::UnstructuredLocking { .. }),
-                "{f:?}"
-            );
-        }
-        other => panic!("expected FrontendError::Unsupported, got {other:?}"),
-    }
+    let error = compile_error(&tmp, &bins, "LockUser");
+    assert!(
+        matches!(
+            error.finding().map(|f| &f.kind),
+            Some(FindingKind::UnstructuredLocking { .. })
+        ),
+        "{error}"
+    );
 }
 
 /// A call through an interface the build lacks is that unresolved interface method, in check mode
@@ -7917,11 +8207,9 @@ fn a_call_through_a_missing_interface_is_a_finding() {
             )
             .err()
             .unwrap_or_else(|| panic!("compiling {entry} must fail"));
-            let (CompilerError::Unsupported(finding)
-            | CompilerError::Frontend(FrontendError::Unsupported(finding))) = error
-            else {
-                panic!("{entry} {build}: expected a finding, got {error:?}");
-            };
+            let finding = error
+                .finding()
+                .unwrap_or_else(|| panic!("{entry} {build}: expected a finding, got {error:?}"));
             assert_eq!(
                 finding.kind.missing_class(),
                 Some(missing),

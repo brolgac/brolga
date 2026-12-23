@@ -245,6 +245,8 @@ pub(super) struct ModuleCodegenState {
     /// registration still names, by the method's symbol.
     pub removed_entries: FxHashMap<String, FuncId>,
     pub runtime_funcs: FxHashMap<String, FuncId>,
+    /// The methods a `jrt.uncalled_method` marks, which have no function.
+    pub uncalled: FxHashSet<String>,
     /// Ops that continue the lowering of the `java` op before them; see `LoweredProgram`.
     pub continuations: FxHashSet<Ptr<Operation>>,
     /// The frame chain of every `jrt` op, for the frame table.
@@ -255,6 +257,24 @@ pub(super) struct ModuleCodegenState {
     pub string_globals: Vec<(DataId, StringLiteralSlot)>,
     /// The `ClassInitRecord` of each class initialized at first use.
     pub init_records: BTreeMap<String, DataId>,
+}
+
+impl ModuleCodegenState {
+    /// The function of the method `symbol`, for a reference to it, or `None` when the program
+    /// defines none. Panics for a method left out as uncalled, since something refers to it.
+    pub fn java_func(&self, symbol: &str) -> Option<FuncId> {
+        assert!(
+            !self.uncalled.contains(symbol),
+            "`{symbol}` is referred to, but it was left out as uncalled"
+        );
+        self.internal_funcs.get(symbol).map(|&(id, _)| id)
+    }
+
+    /// Whether the program runs the method `symbol`: from its own function, or only from copies
+    /// inlined into its callers.
+    pub fn runs(&self, symbol: &str) -> bool {
+        self.internal_funcs.contains_key(symbol) || self.uncalled.contains(symbol)
+    }
 }
 
 /// Per-function Cranelift emission context passed to every `EmitCranelift` implementation.
@@ -783,19 +803,13 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
         self.call_runtime_void("jrt_install_signal_handlers", &[])?;
         let runner = self
             .state
-            .internal_funcs
-            .get(crate::shutdown::RUNNER_SYMBOL.as_str())
-            .map(|&(id, _)| id);
+            .java_func(crate::shutdown::RUNNER_SYMBOL.as_str());
         if let Some(func_id) = runner {
             let fref = self.module.declare_func_in_func(func_id, self.builder.func);
             let address = self.builder.ins().func_addr(ptr_ty, fref);
             self.call_runtime_void("jrt_set_shutdown_runner", &[address])?;
         }
-        let task_runner = self
-            .state
-            .internal_funcs
-            .get(crate::tasks::RUNNER_SYMBOL.as_str())
-            .map(|&(id, _)| id);
+        let task_runner = self.state.java_func(crate::tasks::RUNNER_SYMBOL.as_str());
         if let Some(func_id) = task_runner {
             let fref = self.module.declare_func_in_func(func_id, self.builder.func);
             let address = self.builder.ins().func_addr(ptr_ty, fref);
@@ -922,7 +936,10 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
                 .map(|(name, descriptor)| {
                     let sym =
                         mangle_method_symbol(crate::class_init::HELPER_CLASS, name, descriptor);
-                    let (func_id, _) = self.state.internal_funcs[&sym];
+                    let func_id = self
+                        .state
+                        .java_func(&sym)
+                        .expect("a program with class records compiles the helpers");
                     let fref = self.module.declare_func_in_func(func_id, self.builder.func);
                     self.builder.ins().func_addr(ptr_ty, fref)
                 })
@@ -936,8 +953,8 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             .filter_map(|cls| {
                 let values_desc = format!("()[L{};", cls.class_name);
                 let values_sym = mangle_method_symbol(&cls.class_name, "values", &values_desc);
-                let func_id = match self.state.internal_funcs.get(&values_sym) {
-                    Some(&(id, _)) => id,
+                let func_id = match self.state.java_func(&values_sym) {
+                    Some(id) => id,
                     None => *self.state.removed_entries.get(&values_sym)?,
                 };
                 let &meta_id = self.state.meta_datas.get(&cls.meta_symbol)?;
@@ -1997,11 +2014,7 @@ impl EmitCranelift for JrtDispatchCheckOp {
         let ptr_ty = cx.ptr_ty();
         let receiver = cx.operand(self, 0);
         let trap = &cx.state.dispatch_traps[&self.call(cx.ctx)];
-        let target_func = cx
-            .state
-            .internal_funcs
-            .get(&trap.target_symbol)
-            .map(|&(id, _)| id);
+        let target_func = cx.state.java_func(&trap.target_symbol);
         let site = format!("{}: {}", cx.func_name, trap.text);
         let (interface_id, slot) = match trap.slot {
             DispatchSlot::VTable { slot } => (DISPATCH_VTABLE, slot),
@@ -2236,12 +2249,10 @@ impl EmitCranelift for JrtCallOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
         let src_op = self.get_operation();
         let sym = self.symbol(cx.ctx);
-        let (callee_id, _) = cx
+        let callee_id = cx
             .state
-            .internal_funcs
-            .get(&sym)
+            .java_func(&sym)
             .ok_or_else(|| CompilerError::Codegen(format!("undeclared function: {sym}")))?;
-        let callee_id = *callee_id;
         let args = cx.operands(self);
         let callee_ref = cx.module.declare_func_in_func(callee_id, cx.builder.func);
         let has_res = src_op.deref(cx.ctx).get_num_results() > 0;

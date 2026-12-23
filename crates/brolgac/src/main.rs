@@ -369,6 +369,14 @@ impl FindingOutput {
         self.json.is_some()
     }
 
+    /// Reports each of the findings that stopped a build or a check.
+    fn report_all(&mut self, stopped: &[brolga_frontend::Finding]) {
+        for finding in stopped {
+            let text = brolgac::explain::format_finding(finding, &self.hierarchy);
+            self.report(finding, || text);
+        }
+    }
+
     /// Prints `finding` as `text` does, or keeps it for the report.
     fn report(&mut self, finding: &brolga_frontend::Finding, text: impl FnOnce() -> String) {
         match &mut self.json {
@@ -1072,12 +1080,10 @@ fn main() {
             Err(e) => {
                 // An error that is a finding is listed as one, as a build lists it.
                 match e.finding() {
-                    Some(finding) => {
-                        let parents = brolgac::explain::hierarchy_from_bytes(&program_binaries);
-                        findings.hierarchy = parents.clone();
-                        findings.report(finding, || {
-                            brolgac::explain::format_finding(finding, &parents)
-                        });
+                    Some(_) => {
+                        findings.hierarchy =
+                            brolgac::explain::hierarchy_from_bytes(&program_binaries);
+                        findings.report_all(e.findings());
                         findings.finish(BuildOutcome::Refused, None);
                     }
                     None if findings.is_json() => {
@@ -1191,11 +1197,13 @@ fn main() {
                 }
             }
             Err(e) => {
-                if let Some(finding) = e.finding() {
+                if e.finding().is_some() {
                     let mut hierarchy_bytes = binaries.clone();
                     hierarchy_bytes.extend(library_bytes().unwrap_or_default());
                     let parents = brolgac::explain::hierarchy_from_bytes(&hierarchy_bytes);
-                    note!("{}", brolgac::explain::format_finding(finding, &parents));
+                    for finding in e.findings() {
+                        note!("{}", brolgac::explain::format_finding(finding, &parents));
+                    }
                 } else {
                     note!("JIT execution failed: {e}");
                 }
@@ -1283,10 +1291,8 @@ fn main() {
                 findings.hierarchy = brolgac::explain::hierarchy_from_bytes(&hierarchy_bytes);
             }
             match e.finding() {
-                Some(finding) => {
-                    let parents = &findings.hierarchy;
-                    let text = brolgac::explain::format_finding(finding, parents);
-                    findings.report(finding, || text);
+                Some(_) => {
+                    findings.report_all(e.findings());
                     findings.finish(BuildOutcome::Refused, None);
                 }
                 None if findings.is_json() => findings.finish(

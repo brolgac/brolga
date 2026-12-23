@@ -2801,6 +2801,34 @@ impl JrtRemovedMethodOp {
     }
 }
 
+/// A method whose function is not compiled, because nothing refers to it once its calls are
+/// inlined or removed. Module-level. Codegen emits nothing for it, and panics if anything asks
+/// for its function.
+#[pliron_op(
+    name = "jrt.uncalled_method",
+    format = "$jrt_uncalled_method_symbol",
+    interfaces = [NOpdsInterface<0>, NResultsInterface<0>],
+    attributes = (jrt_uncalled_method_symbol: StringAttr),
+    verifier = "succ",
+)]
+pub struct JrtUncalledMethodOp;
+
+impl JrtUncalledMethodOp {
+    pub fn new(ctx: &mut Context, symbol: impl Into<String>) -> Self {
+        let op = Operation::new(ctx, Self::get_concrete_op_info(), vec![], vec![], vec![], 0);
+        let op = Self { op };
+        op.set_attr_jrt_uncalled_method_symbol(ctx, StringAttr::new(symbol.into()));
+        op
+    }
+
+    pub fn symbol(&self, ctx: &Context) -> String {
+        self.get_attr_jrt_uncalled_method_symbol(ctx)
+            .expect("jrt.uncalled_method must carry jrt_uncalled_method_symbol")
+            .as_str()
+            .to_owned()
+    }
+}
+
 /// Initializes `class` unless it has started (JLS 12.4.2): reads the state in its
 /// `jrt.class_init_record`, and calls `jrt_init_class` unless it is done. May throw.
 #[pliron_op(

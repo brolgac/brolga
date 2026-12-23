@@ -3281,10 +3281,16 @@ fn the_top_size_driver_saves_at_least_the_bytes_it_states() {
     let (with, first) = ranking("with");
     let (_, second) = ranking("with");
     assert_eq!(first, second, "two runs rank differently");
-    let top = &with["references"][0];
-    assert_eq!(top["location"]["class"], "app/Main", "{with}");
-    assert_eq!(top["callee"], "app/Helper.go()Ljava/lang/String;", "{with}");
-    let stated = top["bytes"].as_u64().expect("bytes");
+    let references = with["references"].as_array().expect("references");
+    let call = references
+        .iter()
+        .find(|r| r["callee"] == "app/Helper.go()Ljava/lang/String;")
+        .unwrap_or_else(|| panic!("the call of `go` is not ranked: {with}"));
+    assert_eq!(call["location"]["class"], "app/Main", "{with}");
+    // `go` is inlined at its one call and has no code of its own, so the call of it brings in
+    // no more than the references inside it.
+    assert_eq!(call["bytes"], references[0]["bytes"], "{with}");
+    let stated = call["bytes"].as_u64().expect("bytes");
     let (without, _) = ranking("without");
     let before = with["method_bytes"].as_u64().expect("bytes");
     let after = without["method_bytes"].as_u64().expect("bytes");

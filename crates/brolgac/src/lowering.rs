@@ -2,6 +2,7 @@
 
 pub(crate) mod calls;
 mod class_words;
+pub(crate) mod gaps;
 mod ops;
 
 use crate::opt::null_check::CallTargets;
@@ -9,8 +10,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
 
 use brolga_frontend::{
-    BytecodeSite, ChainId, ClassOrigin, Finding, FindingKind, Frame, FrameChains, LiftedProgram,
-    MethodId, MethodIdx, ProgramMetadata, is_library_class,
+    BytecodeSite, ChainId, ClassOrigin, Finding, FindingKind, Frame, FrameChains, LiftFailure,
+    LiftedProgram, MethodId, MethodIdx, ProgramMetadata, ResolvedField, is_library_class,
     java_dialect::{
         JavaClassDeclOp, JavaPollSignalOp, JavaProgramEntryOp, JavaRefType, JavaStaticFieldOp,
     },
@@ -47,12 +48,13 @@ use crate::{
         JrtCallOp, JrtCallRuntimeOp, JrtCatchExceptionOp, JrtCheckExceptionOp,
         JrtClassInitRecordOp, JrtClearExceptionOp, JrtConstI32Op, JrtConstI64Op, JrtGlobalAddrOp,
         JrtGlobalOp, JrtInitClassOp, JrtMainArgsOp, JrtNonnullParamCheckOp, JrtPtrType,
-        JrtRegisterGlobalRootOp, JrtRemovedMethodOp, JrtReturnOp,
+        JrtRegisterGlobalRootOp, JrtRemovedMethodOp, JrtReturnOp, JrtUncalledMethodOp,
     },
     layout::{ClassLayout, Layouts, ProgramLayout},
     reach::Reachability,
     shutdown,
     stack_check::{self, StackChecks},
+    uncalled,
 };
 
 /// Result of lowering a `java` dialect program into the `jrt` dialect.
@@ -108,8 +110,18 @@ pub struct ProgramSettings {
     pub limits: Limits,
 }
 
+/// What lowering does with a function that nothing names ([`crate::uncalled`]).
+#[derive(Debug, Clone, Copy)]
+pub enum Uncalled<'a> {
+    /// Lowers it like any other.
+    Lower,
+    /// Leaves it out, and with it each of `also` although something names it. Only a test
+    /// fills `also`, to break the analysis.
+    LeaveOut { also: &'a [&'a str] },
+}
+
 enum LowerMode<'a> {
-    Compile(&'a Reachability, ProgramSettings),
+    Compile(&'a Reachability, ProgramSettings, Uncalled<'a>),
     /// Check mode over every lifted method, or only over what `Some` reachability keeps.
     Check(Option<&'a Reachability>),
 }
@@ -117,16 +129,17 @@ enum LowerMode<'a> {
 /// Lowers a verified `java` dialect program, already pruned to `reach`, into a verified `jrt`
 /// dialect module, synthesizing the C-ABI `main(argc, argv) -> i32` startup wrapper. Dispatch
 /// table entries and enum `values()` registrations that name removed methods get entries that
-/// report the method and abort.
+/// report the method and abort. `uncalled` says whether a function nothing names is lowered.
 pub fn lower_java_to_jrt(
     ctx: &mut Context,
     program: &LiftedProgram,
     layout: ProgramLayout,
     reach: &Reachability,
     settings: ProgramSettings,
+    uncalled: Uncalled<'_>,
 ) -> Result<LoweredProgram, CompilerError> {
-    let (lowered, findings) =
-        lower_java_to_jrt_impl(ctx, program, layout, LowerMode::Compile(reach, settings))?;
+    let mode = LowerMode::Compile(reach, settings, uncalled);
+    let (lowered, findings) = lower_java_to_jrt_impl(ctx, program, layout, mode)?;
     assert!(
         findings.is_empty(),
         "fail-fast lowering must return Err rather than accumulating findings"
@@ -147,31 +160,28 @@ pub fn lower_java_to_jrt_for_check(
     Ok(findings)
 }
 
-fn lower_java_to_jrt_impl(
-    ctx: &mut Context,
-    program: &LiftedProgram,
-    layout: ProgramLayout,
-    mode: LowerMode<'_>,
-) -> Result<(LoweredProgram, Vec<Finding>), CompilerError> {
-    let fail_fast = matches!(mode, LowerMode::Compile(..));
-    let scope = match mode {
-        LowerMode::Compile(reach, _) => Some(reach),
-        LowerMode::Check(scope) => scope,
-    };
-    let java_threads = scope.map_or(JavaThreads::One, |reach| reach.java_threads);
-    let java_module = program.module;
-    let metadata = &program.metadata;
+/// The methods that failed to lift, and with `reached`, those of them that can execute.
+pub(crate) fn reached_failures<'a>(
+    program: &'a LiftedProgram,
+    reached: Option<&'a FxHashSet<String>>,
+) -> impl Iterator<Item = &'a LiftFailure> {
+    program
+        .lift_failures
+        .iter()
+        .filter(move |f| reached.is_none_or(|reached| reached.contains(&f.symbol)))
+}
 
-    let mod_name = java_module.get_symbol_name(ctx);
-    let jrt_module = ModuleOp::new(ctx, mod_name);
-    let top_ops: Vec<_> = java_module.get_body(ctx, 0).deref(ctx).iter(ctx).collect();
-
+/// The symbols of `top_ops`: the functions, the static fields, and the static fields that hold
+/// references.
+fn declared_symbols(
+    ctx: &Context,
+    top_ops: &[Ptr<Operation>],
+) -> (FxHashSet<String>, FxHashSet<String>, Vec<String>) {
     let mut defined_funcs: FxHashSet<String> = FxHashSet::default();
     let mut defined_globals: FxHashSet<String> = FxHashSet::default();
     let mut ptr_globals: Vec<String> = Vec::new();
-    let mut continuations: FxHashSet<Ptr<Operation>> = FxHashSet::default();
 
-    for &op_ptr in &top_ops {
+    for &op_ptr in top_ops {
         if let Some(field) = Operation::get_op::<JavaStaticFieldOp>(op_ptr, ctx) {
             let sym = field.symbol(ctx);
             if field.field_type(ctx).deref(ctx).is::<JavaRefType>() {
@@ -182,14 +192,34 @@ fn lower_java_to_jrt_impl(
             defined_funcs.insert(func.get_symbol_name(ctx).to_string());
         }
     }
+    (defined_funcs, defined_globals, ptr_globals)
+}
+
+fn lower_java_to_jrt_impl(
+    ctx: &mut Context,
+    program: &LiftedProgram,
+    mut layout: ProgramLayout,
+    mode: LowerMode<'_>,
+) -> Result<(LoweredProgram, Vec<Finding>), CompilerError> {
+    let fail_fast = matches!(mode, LowerMode::Compile(..));
+    let scope = match mode {
+        LowerMode::Compile(reach, ..) => Some(reach),
+        LowerMode::Check(scope) => scope,
+    };
+    let java_threads = scope.map_or(JavaThreads::One, |reach| reach.java_threads);
+    let java_module = program.module;
+    let metadata = &program.metadata;
+
+    let mod_name = java_module.get_symbol_name(ctx);
+    let jrt_module = ModuleOp::new(ctx, mod_name);
+    let top_ops: Vec<_> = java_module.get_body(ctx, 0).deref(ctx).iter(ctx).collect();
+
+    let (mut defined_funcs, defined_globals, ptr_globals) = declared_symbols(ctx, &top_ops);
+    let mut continuations: FxHashSet<Ptr<Operation>> = FxHashSet::default();
+
     if !fail_fast {
-        defined_funcs.extend(
-            program
-                .lift_failures
-                .iter()
-                .filter(|f| scope.is_none_or(|reach| reach.methods.contains(&f.symbol)))
-                .map(|f| f.symbol.clone()),
-        );
+        let reached = scope.map(|reach| &reach.methods);
+        defined_funcs.extend(reached_failures(program, reached).map(|f| f.symbol.clone()));
     }
     let no_removed = FxHashSet::default();
     let unreached = scope.map(|reach| Unreached {
@@ -200,10 +230,34 @@ fn lower_java_to_jrt_impl(
         Some(unreached) => unreached,
         None => &no_removed,
     };
-    if let LowerMode::Compile(..) = mode {
+    // Check mode reports what every reached method holds, so it leaves nothing out.
+    let mut left_out = BTreeSet::new();
+    if let LowerMode::Compile(reach, _, uncalled) = mode {
         for entry in removed_method_entries(ctx, metadata, &layout, &defined_funcs) {
             defined_funcs.insert(entry.symbol(ctx));
             jrt_module.append_operation(ctx, entry.get_operation(), 0);
+        }
+        if let Uncalled::LeaveOut { also } = uncalled {
+            left_out = uncalled::find(
+                ctx,
+                java_module,
+                metadata,
+                layout.view(metadata),
+                &defined_funcs,
+                &reach.class_init,
+            );
+            for &symbol in also {
+                assert!(
+                    defined_funcs.contains(symbol) && left_out.insert(symbol.to_owned()),
+                    "`{symbol}` is not a function that would be compiled, so leaving it out \
+                     tests nothing"
+                );
+            }
+            layout.leave_uncompiled(&left_out);
+            for symbol in &left_out {
+                let marker = JrtUncalledMethodOp::new(ctx, symbol.as_str());
+                jrt_module.append_operation(ctx, marker.get_operation(), 0);
+            }
         }
     }
 
@@ -230,7 +284,7 @@ fn lower_java_to_jrt_impl(
     let mut call_targets = CallTargets::default();
     // Check mode emits no code, so it needs no class to test inline.
     let implementers = match mode {
-        LowerMode::Compile(reach, _) => {
+        LowerMode::Compile(reach, ..) => {
             implementer_classes(layout.view(metadata), &reach.instantiated)
         }
         LowerMode::Check(_) => InterfaceClasses::default(),
@@ -249,6 +303,9 @@ fn lower_java_to_jrt_impl(
             jrt_module.append_operation(ctx, global.get_operation(), 0);
         } else if let Some(java_func) = Operation::get_op::<FuncOp>(op_ptr, ctx) {
             let sym_str = java_func.get_symbol_name(ctx).to_string();
+            if left_out.contains(&sym_str) {
+                continue;
+            }
             let current_method = program
                 .func_methods
                 .get(&sym_str)
@@ -313,7 +370,7 @@ fn lower_java_to_jrt_impl(
         }
     }
 
-    if let LowerMode::Compile(reach, settings) = mode {
+    if let LowerMode::Compile(reach, settings, _) = mode {
         // The entry wrapper needs String even when the Java program ignores its arguments.
         if metadata.get(CLS_STRING).is_none() {
             return Err(CompilerError::MissingStandardLibrary);
@@ -514,7 +571,7 @@ fn lower_java_to_jrt_impl(
     }
 
     let stack_checks = match mode {
-        LowerMode::Compile(reach, _) => stack_check::plan(
+        LowerMode::Compile(reach, ..) => stack_check::plan(
             &call_graph,
             metadata,
             layout.view(metadata),
@@ -522,6 +579,9 @@ fn lower_java_to_jrt_impl(
         ),
         LowerMode::Check(_) => StackChecks::default(),
     };
+    if fail_fast {
+        uncalled::verify(ctx, jrt_module, metadata, layout.view(metadata));
+    }
     // The Java functions' trees are not needed after lowering.
     crate::opt::domtree::clear_cache();
     verify_op(&jrt_module, ctx).map_err(|e| CompilerError::Verification(e.to_string()))?;
@@ -724,7 +784,14 @@ fn lower_function(
                 Some(&chain) => Some(chain),
                 None => src_chains.get(&src_op).copied(),
             };
-            lowerer.lower(&mut cx)?;
+            // A build has already stopped at every gap, so only a check asks here.
+            match (!cx.fail_fast)
+                .then(|| lowerer.gap(cx.ctx, &cx.names()))
+                .flatten()
+            {
+                Some(kind) => cx.report_gap(src_op, kind),
+                None => lowerer.lower(&mut cx)?,
+            }
         }
     }
 
@@ -1019,6 +1086,25 @@ pub(super) fn find_missing_class(
     None
 }
 
+/// The instance field that `owner`'s reference to `name` resolves to.
+fn instance_field<'a>(
+    metadata: &'a ProgramMetadata,
+    owner: &str,
+    name: &str,
+    descriptor: &str,
+) -> Result<ResolvedField<'a>, FindingKind> {
+    metadata
+        .resolve_field(owner, name, descriptor)
+        .filter(|r| !r.is_static)
+        .ok_or_else(|| FindingKind::UnresolvedField {
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+            descriptor: descriptor.to_owned(),
+            is_static: false,
+            missing_class: find_missing_class(metadata, owner, false),
+        })
+}
+
 fn resolve_field_layout(
     metadata: &ProgramMetadata,
     layout: Layouts<'_>,
@@ -1026,18 +1112,7 @@ fn resolve_field_layout(
     name: &str,
     descriptor: &str,
 ) -> Result<crate::layout::FieldLayout, FindingKind> {
-    let Some(resolved) = metadata
-        .resolve_field(owner, name, descriptor)
-        .filter(|r| !r.is_static)
-    else {
-        return Err(FindingKind::UnresolvedField {
-            owner: owner.to_owned(),
-            name: name.to_owned(),
-            descriptor: descriptor.to_owned(),
-            is_static: false,
-            missing_class: find_missing_class(metadata, owner, false),
-        });
-    };
+    let resolved = instance_field(metadata, owner, name, descriptor)?;
     let declarer = &resolved.declarer.name;
     let class_layout = layout
         .class(owner)

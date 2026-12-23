@@ -31,6 +31,7 @@ pub mod stdlib;
 mod sync_methods;
 mod tasks;
 pub mod throws;
+mod uncalled;
 pub mod unthrown;
 pub mod why;
 
@@ -93,7 +94,7 @@ use crate::{
     execution::JavaThreads,
     host::{Current, Host, ObjectFile},
     layout::{Layouts, ProgramLayout},
-    lowering::lower_java_to_jrt,
+    lowering::{Uncalled, lower_java_to_jrt},
     opt::{OpProvenance, Planted, decisions::DecisionLog, optimize_java_module},
     output::Staging,
     reach::Reachability,
@@ -103,8 +104,10 @@ use crate::{
 pub enum CompilerError {
     #[error("frontend error: {0}")]
     Frontend(#[from] FrontendError),
-    #[error("unsupported construct: {0}")]
-    Unsupported(Box<brolga_frontend::Finding>),
+    /// What the program uses that cannot be compiled, in the order the reachable check lists
+    /// it. Never empty.
+    #[error("unsupported construct: {}", .0[0])]
+    Unsupported(Vec<brolga_frontend::Finding>),
     #[error("IR verification error: {0}")]
     Verification(String),
     #[error(
@@ -137,12 +140,19 @@ pub enum CompilerError {
 }
 
 impl CompilerError {
-    /// The finding that stopped compilation, when the program used something unsupported.
+    /// The first finding that stopped compilation, when the program used something unsupported.
     pub fn finding(&self) -> Option<&brolga_frontend::Finding> {
+        self.findings().first()
+    }
+
+    /// Every finding that stopped compilation.
+    pub fn findings(&self) -> &[brolga_frontend::Finding] {
         match self {
-            CompilerError::Unsupported(finding)
-            | CompilerError::Frontend(FrontendError::Unsupported(finding)) => Some(finding),
-            _ => None,
+            CompilerError::Unsupported(findings) => findings,
+            CompilerError::Frontend(FrontendError::Unsupported(finding)) => {
+                std::slice::from_ref(finding)
+            }
+            _ => &[],
         }
     }
 }
@@ -585,20 +595,22 @@ pub fn run_program_jit_with_resources<'c>(
 }
 
 /// A lifted program pruned to what can execute from its entry point, then optimized.
-struct Prepared {
+struct Prepared<'a> {
     layout: ProgramLayout,
     reach: Reachability,
     java_ir_before_opt: Option<String>,
     opt_stats: OptStats,
     resources: Vec<EmbeddedResource>,
     resource_plan: ResourcePlan,
+    uncalled: Uncalled<'a>,
 }
 
 /// Finds what can execute from the entry point, lifting each method body as the analysis
-/// reaches it, and stops at the first reachable method that failed to lift. Array types are laid
-/// out after the analysis, from the reachable code, and table entries of classes that are never
-/// instantiated stop naming removed methods. `wrong_analysis` breaks the result before pruning,
-/// for tests.
+/// reaches it, and stops with everything reachable that cannot be compiled. That is decided
+/// before the optimizer runs, so what the optimizer removes does not change it. Array types are
+/// laid out after the analysis, from the reachable code, and table entries of classes that are
+/// never instantiated stop naming removed methods. `wrong_analysis` breaks the result before
+/// pruning, for tests.
 fn prune_to_reachable(
     ctx: &mut Context,
     lifted: &mut LiftedProgram,
@@ -611,18 +623,10 @@ fn prune_to_reachable(
     let mut layout = ProgramLayout::build_classes(&lifted.metadata);
     let mut reach = reach::analyze(ctx, lifted, &layout, record_edges)?;
     lifted.finish_lifting(ctx)?;
-    if let Some(failure) = lifted
-        .lift_failures
-        .iter()
-        .find(|f| reach.methods.contains(&f.symbol))
-    {
-        let finding = Box::new(failure.finding.clone());
-        return Err(CompilerError::Frontend(FrontendError::Unsupported(finding)));
-    }
-    if let Some(finding) = reach.findings.first() {
-        let finding = Box::new(finding.clone());
-        return Err(CompilerError::Frontend(FrontendError::Unsupported(finding)));
-    }
+    let mut findings: Vec<_> = lowering::reached_failures(lifted, Some(&reach.methods))
+        .map(|failure| failure.finding.clone())
+        .collect();
+    findings.extend(reach.findings.iter().cloned());
     for symbol in wrong_analysis.removed_methods {
         assert!(
             reach.methods.remove(*symbol),
@@ -636,6 +640,18 @@ fn prune_to_reachable(
         );
     }
     reach::prune(ctx, lifted, &reach);
+    findings.extend(lowering::gaps::find(
+        ctx,
+        lifted,
+        layout.view(&lifted.metadata),
+        &reach.methods,
+    ));
+    if !findings.is_empty() {
+        return Err(CompilerError::Unsupported(check::in_listing_order(
+            findings,
+            lifted.library_classes(),
+        )));
+    }
     let wrapped = sync_methods::wrap(
         ctx,
         lifted.module,
@@ -741,18 +757,29 @@ struct Contents<'a> {
 }
 
 /// Prunes the program to what can execute from the entry point and optimizes what is left.
-fn prepare(
+fn prepare<'a>(
     ctx: &mut Context,
     lifted: &mut LiftedProgram,
     opt_config: &OptConfig,
-    contents: Contents<'_>,
+    contents: Contents<'a>,
     times: &mut PhaseTimes,
-) -> Result<Prepared, CompilerError> {
+) -> Result<Prepared<'a>, CompilerError> {
     let Contents {
         wrong_analysis,
         resources,
         settings_record: _,
     } = contents;
+    let uncalled = if opt_config.opt_java && opt_config.drop_uncalled {
+        Uncalled::LeaveOut {
+            also: wrong_analysis.left_out,
+        }
+    } else {
+        assert!(
+            wrong_analysis.left_out.is_empty(),
+            "a test leaves functions out only of a build that leaves uncalled ones out"
+        );
+        Uncalled::Lower
+    };
     let (layout, reach) = times.time(Phase::Reach, || {
         prune_to_reachable(
             ctx,
@@ -845,6 +872,7 @@ fn prepare(
         opt_stats,
         resources: embedded,
         resource_plan,
+        uncalled,
     })
 }
 
@@ -860,7 +888,7 @@ pub fn plan_resources(
     resources: Resources<'_>,
 ) -> Result<ResourcePlan, CompilerError> {
     let ctx = &mut Context::new();
-    let (mut lifted, _) = lift_program_bytes_for_check_with_stdlib(
+    let mut lifted = lift_program_bytes_for_check_with_stdlib(
         ctx,
         program_binaries,
         stdlib_binaries,
@@ -1068,7 +1096,14 @@ pub(crate) fn run_lifted_jit_with(
     let mut times = PhaseTimes::default();
     let prepared = prepare(ctx, &mut lifted, opt_config, contents, &mut times)?;
     let java_ir = ir_text(ctx, lifted.module, opt_config.keep_ir_text, &mut times);
-    let lowered = lower_java_to_jrt(ctx, &lifted, prepared.layout, &prepared.reach, settings)?;
+    let lowered = lower_java_to_jrt(
+        ctx,
+        &lifted,
+        prepared.layout,
+        &prepared.reach,
+        settings,
+        prepared.uncalled,
+    )?;
     let jrt_ir = ir_text(ctx, lowered.module, opt_config.keep_ir_text, &mut times);
     let artifacts = CompileArtifacts {
         warnings: lifted.finalizer_warnings(&prepared.reach.instantiated),
@@ -1193,7 +1228,14 @@ fn compile_lifted_to_object<'c>(
     let mut prepared = prepare(ctx, &mut lifted, opt_config, contents, &mut times)?;
     let java_ir = ir_text(ctx, lifted.module, opt_config.keep_ir_text, &mut times);
     let lowered = times.time(Phase::Lower, || {
-        lower_java_to_jrt(ctx, &lifted, prepared.layout, &prepared.reach, settings)
+        lower_java_to_jrt(
+            ctx,
+            &lifted,
+            prepared.layout,
+            &prepared.reach,
+            settings,
+            prepared.uncalled,
+        )
     })?;
     let jrt_ir = ir_text(ctx, lowered.module, opt_config.keep_ir_text, &mut times);
 
@@ -1311,6 +1353,8 @@ pub struct WrongAnalysis<'a> {
     /// The synchronized-method wrapper keeps every exit handler, including ones nothing
     /// reaches, which leaves a block the entry cannot reach.
     pub keep_unreached_sync_handlers: bool,
+    /// Functions that are not compiled although something refers to them.
+    pub left_out: &'a [&'a str],
 }
 
 /// Marks the functions named `symbols` as proven non-null-returning, as a wrong null-check pass

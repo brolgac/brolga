@@ -130,6 +130,9 @@ pub struct OptConfig {
     pub type_check_elim: bool,
     pub load_elim: bool,
     pub bounds_check_elim: bool,
+    /// Leaves out of the binary each function that nothing names once calls are inlined. A test
+    /// that reads the lowered body of such a function turns it off.
+    pub drop_uncalled: bool,
     pub verify_ir: VerifyIr,
     pub verify_codegen: VerifyCodegen,
     pub proof_checks: ProofChecks,
@@ -175,6 +178,7 @@ impl OptConfig {
             type_check_elim: true,
             load_elim: true,
             bounds_check_elim: true,
+            drop_uncalled: true,
             verify_ir: VerifyIr::for_build(),
             verify_codegen: VerifyCodegen::for_build(),
             proof_checks: ProofChecks::for_build(),
@@ -196,6 +200,7 @@ impl OptConfig {
             type_check_elim: false,
             load_elim: true,
             bounds_check_elim: false,
+            drop_uncalled: false,
             verify_ir: VerifyIr::for_build(),
             verify_codegen: VerifyCodegen::for_build(),
             proof_checks: ProofChecks::for_build(),
