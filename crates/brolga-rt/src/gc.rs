@@ -3836,6 +3836,8 @@ mod tests {
         assert_eq!(system_bytes_held(), held);
     }
 
+    // macOS has no `MAP_FIXED_NOREPLACE`, which this test maps into the hole with.
+    #[cfg(target_os = "linux")]
     #[test]
     #[cfg_attr(miri, ignore = "Miri never unmaps a given-back block")]
     fn the_cushion_leaves_alone_what_is_mapped_where_it_gave_a_block_back() {

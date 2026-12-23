@@ -321,7 +321,7 @@ fn write_ticked(fd: i32, bytes: &[u8]) -> Wrote {
 /// says that it has room. Nothing but a write tells it from a full one, so a socket without room is
 /// offered one before each wait, which the tick ends if it is full.
 fn write_in_rounds(fd: i32, bytes: &[u8]) -> isize {
-    let kind = kind_of(fd);
+    let mut kind = kind_of(fd);
     if let Kind::File = kind {
         FILES.fetch_or(file_bit(fd), Relaxed);
         return returned(write_once(fd, bytes));
@@ -340,6 +340,9 @@ fn write_in_rounds(fd: i32, bytes: &[u8]) -> isize {
                     return without_a_copy(done);
                 }
                 wait_for_room_hooked(fd, false);
+                // The wait returns at once for a descriptor that another process has made
+                // non-blocking. Its write then has to be made, so that it fails.
+                kind = kind_of(fd);
                 tried = false;
                 continue;
             }
@@ -712,7 +715,6 @@ pub(crate) fn open_tick_state() -> Option<(usize, bool)> {
 }
 
 #[cfg(test)]
-#[cfg(target_os = "linux")]
 mod tests {
     use std::{
         sync::{Arc, atomic::AtomicBool, atomic::Ordering, atomic::fence},
@@ -871,7 +873,8 @@ mod tests {
         unsafe {
             let mut files: libc::rlimit = mem::zeroed();
             assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut files), 0);
-            files.rlim_cur = files.rlim_max;
+            // Above every number below, and macOS takes no more.
+            files.rlim_cur = files.rlim_max.min(10_240);
             assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &files), 0);
         }
         for high in [1023, 1024, 1087, 5000] {
@@ -964,22 +967,27 @@ mod tests {
         assert_eq!(set, 0);
         assert!(matches!(kind_of(write), Kind::Nonblocking));
         assert!(matches!(kind_of(socket(libc::SOCK_STREAM)), Kind::Socket));
-        for message in [libc::SOCK_DGRAM, libc::SOCK_SEQPACKET] {
-            assert!(matches!(kind_of(socket(message)), Kind::Message));
-        }
+        assert!(matches!(kind_of(socket(libc::SOCK_DGRAM)), Kind::Message));
+        // macOS has no such socket in the Unix domain.
+        #[cfg(target_os = "linux")]
+        assert!(matches!(
+            kind_of(socket(libc::SOCK_SEQPACKET)),
+            Kind::Message
+        ));
         // SAFETY: The calls take no memory but the path.
-        let (terminal, device, file) = unsafe {
+        let (terminal, device) = unsafe {
             (
                 libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY),
                 libc::open(c"/dev/null".as_ptr(), libc::O_WRONLY),
-                libc::open(c"/proc/self/exe".as_ptr(), libc::O_RDONLY),
             )
         };
+        let program = std::env::current_exe().expect("this test binary");
+        let file = std::fs::File::open(program).expect("a regular file");
         assert!(matches!(kind_of(terminal), Kind::Stream));
         // A character device that is no terminal, and a number that names nothing.
         assert!(matches!(kind_of(device), Kind::Message));
         assert!(matches!(kind_of(-1), Kind::Message));
-        assert!(matches!(kind_of(file), Kind::File));
+        assert!(matches!(kind_of(file.as_raw_fd()), Kind::File));
     }
 
     /// Two runs on two threads, with a host's own action and block around each.

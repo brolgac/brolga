@@ -83,6 +83,8 @@ pub const SLEEPING_THREAD: &str = "";
 
 pub const LISTS_PROCESSES: bool = false;
 
+pub const HOST_WAITS_ARE_MACOS: bool = false;
+
 pub fn processes() -> Vec<(u32, u32)> {
     unported("processes")
 }

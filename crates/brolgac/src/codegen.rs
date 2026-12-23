@@ -2865,6 +2865,10 @@ mod tests {
     /// `--run` can run one program after another, so it takes back what an open may have left
     /// both before a program and, with no install to hide an omission, after it.
     #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "Linux only: macOS has no per-signal timer"
+    )]
     fn a_jit_run_takes_back_open_ticks_on_both_sides() {
         use brolga_rt::shutdown::{leave_an_open_armed, open_tick_state};
         use std::sync::atomic::{AtomicBool, Ordering};

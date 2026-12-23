@@ -269,6 +269,9 @@ fn text(field: &[libc::c_char]) -> String {
 /// Whether [`processes`] has a form here.
 pub const LISTS_PROCESSES: bool = true;
 
+/// Whether the host's own runtime has the waits of macOS.
+pub const HOST_WAITS_ARE_MACOS: bool = true;
+
 /// Every pid from `proc_listallpids`.
 fn all_pids() -> Vec<u32> {
     let mut pids: Vec<libc::pid_t> = vec![0; 4096];

@@ -480,6 +480,10 @@ fn fuzz_seed(seed: u64) -> Result<brolga_fuzz::Coverage, String> {
 /// has meanwhile given its default action, ends nothing in the second.
 #[cfg(feature = "test-jit-cache")]
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: macOS has no per-signal timer"
+)]
 fn a_tick_left_by_one_run_ends_nothing_in_the_next() {
     use brolga_rt::shutdown;
     use std::{

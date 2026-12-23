@@ -251,6 +251,9 @@ pub fn waiting_report(pid: u32) -> String {
 /// Whether [`processes`] has a form here.
 pub const LISTS_PROCESSES: bool = true;
 
+/// Whether the host's own runtime has the waits of macOS.
+pub const HOST_WAITS_ARE_MACOS: bool = false;
+
 /// Every running process with its parent's pid.
 pub fn processes() -> Vec<(u32, u32)> {
     let mut found = Vec::new();

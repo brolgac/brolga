@@ -496,14 +496,39 @@ fn thread_stack_low(main_thread: bool) -> usize {
     crate::platform::thread_stack_low(main_thread)
 }
 
+/// Whether a soft `RLIMIT_AS` of `soft` limits the address space. `getrlimit` reads
+/// `RLIM_INFINITY` when nothing is set.
+#[cfg(any(target_os = "macos", test))]
+fn limits_address_space(soft: libc::rlim_t) -> bool {
+    soft != libc::RLIM_INFINITY
+}
+
+/// Records whether the address space is limited, which makes the runtime reserve the shutdown
+/// hooks' stacks ahead. The main thread's stack needs no mapping here: macOS gives it a fixed one,
+/// reported by `pthread_get_stacksize_np`.
 #[cfg(all(not(miri), target_os = "macos"))]
 fn grow_stack(_lowest: usize) {
-    // macOS thread stacks have a fixed mapping reported by pthread_get_stacksize_np.
+    let mut space = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `space` is a valid out-pointer.
+    assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_AS, &mut space) }, 0);
+    ADDRESS_SPACE_LIMITED.store(limits_address_space(space.rlim_cur), Ordering::Relaxed);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_finite_address_space_limit_counts() {
+        assert!(!limits_address_space(libc::RLIM_INFINITY));
+        // A new macOS process already uses about 466 GiB, so a limit there is at least that.
+        for soft in [0, 1 << 30, 466 << 30, libc::RLIM_INFINITY - 1] {
+            assert!(limits_address_space(soft), "{soft}");
+        }
+    }
 
     #[test]
     fn sizes_use_the_jvm_syntax() {

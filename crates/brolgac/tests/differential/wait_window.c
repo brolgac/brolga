@@ -4,11 +4,13 @@
    A wait is a ppoll, or the pselect of the macOS waits, that has a mask or a time limit other
    than zero. WAIT_WINDOW_RAISE picks where the first one gets WAIT_WINDOW_SIGNAL:
      block   just before the call that blocks the signals for it. WAIT_WINDOW_SITE names that
-             call, as a run with "before" printed it
+             call, as a run with "before" printed it: where it was made from, and how many
+             calls had been made from there by then
      before  just before the wait, which comes after the runtime's last look for a signal
      after   as the wait returns ready or at the end of its time
    A wait that follows a raise is given at most 10 s, and one that takes that long is recorded as
-   stalled. With "block", restoring the mask before any wait is recorded as unblocked.
+   stalled. With "block", a call that restores the stop signals' mask before any wait, on the
+   thread that blocked them, is recorded as unblocked once it has succeeded.
 
    WAIT_WINDOW_INPUT puts a pipe that holds "g", and keeps its writer, on the descriptor of that
    wait first, so that the wait finds it ready and nothing else.
@@ -31,8 +33,8 @@
    before a pselect. One found closed a hundred times ends the process.
 
    With WAIT_WINDOW_LOG set, the process prints the events on standard error as it exits, one a
-   line after "shim: ". With "before" it also prints, after "shim-site: ", where the signals
-   were blocked for the wait. */
+   line after "shim: ". With "before" it also prints, after "shim-site: ", the call that blocked
+   the signals for the wait. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -74,17 +76,29 @@ static int (*real_fcntl)(int, int, ...);
 static int (*real_sigmask)(int, const sigset_t *, sigset_t *);
 static ssize_t (*real_write)(int, const void *, size_t);
 
+/* One call that blocks the signals: where it was made from, and which of the calls from there it
+   was, counted from 1. */
+struct block {
+    uint64_t site;
+    int occurrence;
+};
+
 static struct {
     const char *raise;
-    uint64_t site;
+    struct block block;
     int signo, input, stop, mark, nonblock;
     long late;
 } wanted;
 
-/* Where the signals were last blocked, and where they were for the first wait. */
-static uint64_t last_site, wait_site;
+/* This thread's last call that blocked the signals. */
+static _Thread_local struct block last_block;
+/* The one before the first wait. */
+static struct block wait_block;
 /* Set from a raise before the block until the mask is restored or a wait begins. */
 static int raised_at_block;
+/* The thread that raised before its block, and its mask then. */
+static pthread_t blocker;
+static sigset_t mask_before_block;
 /* Set once the first wait has been chosen. */
 static int waited;
 
@@ -102,8 +116,8 @@ static void report(void) {
         print(line, snprintf(line, sizeof line, "shim: %s\n", events[slot]));
     }
     if (raise_is("before")) {
-        print(line, snprintf(line, sizeof line, "shim-site: %llx\n",
-                             (unsigned long long)wait_site));
+        print(line, snprintf(line, sizeof line, "shim-site: %llx %d\n",
+                             (unsigned long long)wait_block.site, wait_block.occurrence));
     }
 }
 
@@ -123,7 +137,11 @@ __attribute__((constructor)) static void prepare(void) {
     const char *late = getenv("WAIT_WINDOW_LATE");
     wanted.raise = getenv("WAIT_WINDOW_RAISE");
     wanted.signo = signo ? atoi(signo) : 0;
-    wanted.site = site ? strtoull(site, NULL, 16) : 0;
+    if (site) {
+        char *rest;
+        wanted.block.site = strtoull(site, &rest, 16);
+        wanted.block.occurrence = atoi(rest);
+    }
     wanted.late = late ? atol(late) : 0;
     wanted.input = getenv("WAIT_WINDOW_INPUT") != NULL;
     wanted.stop = getenv("WAIT_WINDOW_STOP") != NULL;
@@ -157,6 +175,33 @@ __attribute__((noinline)) static uint64_t call_site(void) {
     return site;
 }
 
+/* Counts this call among those made from `site`. */
+static struct block block_at(uint64_t site) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct block sites[64];
+    pthread_mutex_lock(&lock);
+    size_t each = 0;
+    size_t room = sizeof sites / sizeof *sites;
+    while (each < room && sites[each].occurrence && sites[each].site != site) {
+        each++;
+    }
+    if (each == room) {
+        _exit(98);
+    }
+    sites[each].site = site;
+    sites[each].occurrence++;
+    struct block block = sites[each];
+    pthread_mutex_unlock(&lock);
+    return block;
+}
+
+/* Whether `set` blocks and unblocks the stop signals as `other` does. */
+static int same_stop_signals(const sigset_t *set, const sigset_t *other) {
+    return sigismember(set, SIGHUP) == sigismember(other, SIGHUP) &&
+           sigismember(set, SIGINT) == sigismember(other, SIGINT) &&
+           sigismember(set, SIGTERM) == sigismember(other, SIGTERM);
+}
+
 int pthread_sigmask(int how, const sigset_t *set, sigset_t *old) {
     if (!real_sigmask) {
         real_sigmask =
@@ -170,20 +215,25 @@ int pthread_sigmask(int how, const sigset_t *set, sigset_t *old) {
             }
         }
         if (wanted.raise) {
-            static int raised;
-            last_site = call_site();
-            if (raise_is("block") && last_site == wanted.site &&
-                !__atomic_exchange_n(&raised, 1, __ATOMIC_SEQ_CST)) {
+            last_block = block_at(call_site());
+            if (raise_is("block") && last_block.site == wanted.block.site &&
+                last_block.occurrence == wanted.block.occurrence) {
+                blocker = pthread_self();
+                real_sigmask(SIG_SETMASK, NULL, &mask_before_block);
                 raised_at_block = 1;
                 raise_the_signal();
             }
         }
     }
-    if (how == SIG_SETMASK && raised_at_block) {
+    int restores = how == SIG_SETMASK && set && raised_at_block &&
+                   pthread_equal(blocker, pthread_self()) &&
+                   same_stop_signals(set, &mask_before_block);
+    int result = real_sigmask(how, set, old);
+    if (restores && result == 0) {
         raised_at_block = 0;
         record("unblocked");
     }
-    return real_sigmask(how, set, old);
+    return result;
 }
 
 static const char *named(short events) {
@@ -258,7 +308,7 @@ static void put_input_on(int fd) {
 
 /* The wait that gets the raise, or the one that follows a raise before the block. */
 static int chosen_wait(struct waiting *wait, const struct timespec *limit) {
-    wait_site = last_site;
+    wait_block = last_block;
     record_wait(wait, limit);
     if (wanted.input) {
         if (wait->count != 1) {

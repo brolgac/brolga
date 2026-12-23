@@ -25,7 +25,8 @@ use crate::{
     common::{
         Compiled, assert_same_output, dies_with_test, join_rethrowing, run_tool, spawn_in_test,
     },
-    oracle, platform,
+    oracle,
+    platform::{self, on_linux},
     terminal::{Screen, open_terminal},
     test_program::{self, TestProgram},
 };
@@ -615,9 +616,14 @@ fn a_write_that_cannot_block_fails_as_on_openjdk() {
         ("inHook", "set", Sink::Pipe, &unread),
         ("signalled", "set", Sink::Pipe, &signalled),
     ];
+    let mut cases = cases.to_vec();
+    cases.retain(|&(_, _, sink, _)| {
+        !matches!(sink, Sink::PipeWithRoom(_))
+            || on_linux("needs a macOS port: a full pipe is measured with `F_GETPIPE_SZ`")
+    });
     std::thread::scope(|scope| {
         let fixture = &fixture;
-        let runs = cases.map(|(mode, hook, sink, steps)| {
+        let runs = cases.into_iter().map(|(mode, hook, sink, steps)| {
             spawn_in_test(scope, move || {
                 let case = format!("{mode} hook {hook} {sink:?}");
                 let command = |how| {
@@ -639,7 +645,7 @@ fn a_write_that_cannot_block_fails_as_on_openjdk() {
                 }
             })
         });
-        for run in runs {
+        for run in runs.collect::<Vec<_>>() {
             join_rethrowing(run);
         }
     });
@@ -721,6 +727,19 @@ fn await_full(read: &(impl AsRawFd + AsFd)) {
 )]
 fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
     let program = WaitWindow::of("WriteWithoutRoom");
+    for (what, events) in switch_while_a_write_waits(&program, "file", 0) {
+        assert_eq!(events, ["wait fd 1 out", "ready out"], "{what}");
+    }
+}
+
+/// Runs `WriteWithoutRoom` in `mode`, on the JVM and compiled, with its standard output switched
+/// to non-blocking while its write waits for room, and one page read after that. Every run fails
+/// the write and ends with `status`. Returns what the shim recorded of each compiled run.
+fn switch_while_a_write_waits(
+    program: &WaitWindow,
+    mode: &str,
+    status: i32,
+) -> Vec<(String, Vec<String>)> {
     let what = "the flag switched while a write waits";
     let take_one_page = |output: &mut dyn Read| {
         let mut page = [0; 4096];
@@ -737,7 +756,7 @@ fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
         let (read, write) = Sink::Pipe.open(true);
         let shared = write.try_clone().expect("share the pipe");
         let (errors, child_errors) = std::io::pipe().expect("a pipe for standard error");
-        let mut command = program.fixture.command(None, "file", &[]);
+        let mut command = program.fixture.command(None, mode, &[]);
         command
             .stdin(Stdio::null())
             .stdout(Stdio::from(write))
@@ -771,10 +790,12 @@ fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
         String::from_utf8_lossy(&jvm.stderr),
         "failed: Resource temporarily unavailable\nhook\n"
     );
+    assert_eq!(jvm.status.code(), Some(status), "{jvm:?}");
+    let mut recorded = Vec::new();
 
     for how in program.fixture.compiled(false) {
-        let what = format!("{}: {what}", program.fixture.what(how, "file"));
-        let cmd = program.command(how, "file", &[], &[("WAIT_WINDOW_NONBLOCK", "1")]);
+        let what = format!("{}: {what}", program.fixture.what(how, mode));
+        let cmd = program.command(how, mode, &[], &[("WAIT_WINDOW_NONBLOCK", "1")]);
         let (read, write) = Sink::Pipe.open(true);
         let shared = write.try_clone().expect("share the pipe");
         let (stdout, output) = test_program::signalled_output_over(
@@ -794,9 +815,10 @@ fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
         );
         let mut run = take_events(output);
         run.output.stdout = stdout;
-        assert_eq!(run.events, ["wait fd 1 out", "ready out"], "{what}");
         assert_same_output(&what, &run.output, &jvm);
+        recorded.push((what, run.events));
     }
+    recorded
 }
 
 /// Waits until the descriptor `fd`, or one that shares its open file, has been made non-blocking.
