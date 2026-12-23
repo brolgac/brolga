@@ -193,6 +193,115 @@ fn super_calls_of_object_methods_match_openjdk() {
 }
 
 #[test]
+fn interface_class_comparisons_use_header_metadata_and_match_openjdk() {
+    let (unopt, opt) = assert_fixture_parity_keeping_every_body("ClassPairCompare");
+    let shapes = "(LClassPairCompare$Shape;LClassPairCompare$Shape;)Z";
+    for artifacts in [&unopt, &opt] {
+        for (method, descriptor) in [
+            ("same", shapes),
+            ("different", shapes),
+            (
+                "interfaceFirst",
+                "(LClassPairCompare$Shape;Ljava/lang/Object;)Z",
+            ),
+            (
+                "interfaceSecond",
+                "(Ljava/lang/Object;LClassPairCompare$Shape;)Z",
+            ),
+            (
+                "serializables",
+                "(Ljava/io/Serializable;Ljava/io/Serializable;)Z",
+            ),
+            (
+                "cloneables",
+                "(Ljava/lang/Cloneable;Ljava/lang/Cloneable;)Z",
+            ),
+            ("runnables", "(Ljava/lang/Runnable;Ljava/lang/Runnable;)Z"),
+            (
+                "sequences",
+                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Z",
+            ),
+            ("ordered", shapes),
+            (
+                "orderedMixed",
+                "(LClassPairCompare$Shape;Ljava/lang/Object;)Z",
+            ),
+            (
+                "orderedOtherWay",
+                "(Ljava/lang/Object;LClassPairCompare$Shape;)Z",
+            ),
+        ] {
+            let symbol =
+                brolga_frontend::mangle_method_symbol("ClassPairCompare", method, descriptor);
+            let ir = extract_func_ir(artifacts.jrt_ir(), &symbol);
+            assert_eq!(ir.matches("jrt.load_field").count(), 2, "{ir}");
+            assert!(!ir.contains("jrt_object_get_class"), "{ir}");
+        }
+        let symbol = brolga_frontend::mangle_method_symbol("ClassPairCompare", "kept", shapes);
+        let kept = extract_func_ir(artifacts.jrt_ir(), &symbol);
+        assert!(kept.contains("jrt_object_get_class"), "{kept}");
+    }
+    if optimizer_runs() {
+        let symbol =
+            brolga_frontend::mangle_method_symbol("ClassPairCompare", "inlinedKept", shapes);
+        let inlined = extract_func_ir(opt.jrt_ir(), &symbol);
+        assert_eq!(
+            inlined.matches("jrt_object_get_class").count(),
+            2,
+            "{inlined}"
+        );
+    }
+}
+
+/// A comparison that loads headers throws what its two interface calls would: each order of the
+/// calls, a null receiver, a receiver that lost the interface, and a class literal on either side.
+#[test]
+fn interface_class_comparisons_of_null_and_skewed_receivers_match_openjdk() {
+    let root = fixtures_dir().join("staged").join("SkewedClassPair");
+    let stages: Vec<Vec<PathBuf>> = ["stage1", "stage2"]
+        .iter()
+        .map(|stage| {
+            let mut sources = Vec::new();
+            collect_files_with_ext(&root.join(stage), "java", &mut sources);
+            sources.sort();
+            sources
+        })
+        .collect();
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(&stages, workdir.path());
+    let (unopt, opt) = assert_class_dir_parity_in(
+        workdir.path(),
+        "SkewedClassPair",
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::Keep,
+    );
+    let kind = "LKind;";
+    let object = "Ljava/lang/Object;";
+    for artifacts in [&unopt, &opt] {
+        for (method, parameters, literals, checks) in [
+            ("interfaces", [kind, kind].concat(), 0, 2),
+            ("interfaceThenVirtual", [kind, object].concat(), 0, 1),
+            ("virtualThenInterface", [object, kind].concat(), 0, 1),
+            ("literalFirst", kind.to_owned(), 1, 1),
+            ("literalSecond", kind.to_owned(), 1, 1),
+        ] {
+            let symbol = brolga_frontend::mangle_method_symbol(
+                "SkewedClassPair",
+                method,
+                &format!("({parameters})Z"),
+            );
+            let ir = extract_func_ir(artifacts.jrt_ir(), &symbol);
+            assert_eq!(ir.matches("jrt.class_word").count(), literals, "{ir}");
+            assert_eq!(ir.matches("jrt.load_field").count(), 2 - literals, "{ir}");
+            assert_eq!(ir.matches("jrt.check_receiver").count(), checks, "{ir}");
+            assert!(!ir.contains("jrt_object_get_class"), "{ir}");
+        }
+    }
+}
+
+#[test]
 fn inline_call_exceptions_match_openjdk() {
     let artifacts = assert_differential_parity("InlineCallExceptions");
     if optimizer_runs() {

@@ -60,10 +60,9 @@ struct Uses {
 }
 
 enum SideKind {
-    /// `getClass()`, by `invokevirtual`.
-    VirtualCall,
-    /// `getClass()`, by `invokeinterface`, as `javac` calls it on a receiver of interface type.
-    InterfaceCall,
+    /// `getClass()`, by `invokevirtual`, or by `invokeinterface` as `javac` calls it on a
+    /// receiver of interface type.
+    Call,
     Literal,
 }
 
@@ -103,13 +102,12 @@ pub(super) fn class_words(ctx: &Context, dom: &DomTree) -> ClassWords {
         };
         let pair = match (&a.kind, &b.kind) {
             (SideKind::Literal, SideKind::Literal) => false,
-            (SideKind::Literal, _) | (_, SideKind::Literal) => true,
-            // Two calls are taken only when both are `invokevirtual` in the function's own code,
-            // with no check of either result.
-            (SideKind::VirtualCall, SideKind::VirtualCall) => [&a, &b]
+            (SideKind::Literal, SideKind::Call) | (SideKind::Call, SideKind::Literal) => true,
+            // Two calls are taken only when both are in the function's own code, with no check
+            // of either result.
+            (SideKind::Call, SideKind::Call) => [&a, &b]
                 .iter()
                 .all(|side| side.passed.is_empty() && !side.checked),
-            _ => false,
         };
         if pair {
             for side in [a, b] {
@@ -162,9 +160,9 @@ fn side_kind(ctx: &Context, op: Ptr<Operation>) -> Option<SideKind> {
         name == "getClass" && descriptor == "()Ljava/lang/Class;"
     };
     if let Some(call) = Operation::get_op::<JavaInvokeVirtualOp>(op, ctx) {
-        is_get_class(call.name(ctx), call.descriptor(ctx)).then_some(SideKind::VirtualCall)
+        is_get_class(call.name(ctx), call.descriptor(ctx)).then_some(SideKind::Call)
     } else if let Some(call) = Operation::get_op::<JavaInvokeInterfaceOp>(op, ctx) {
-        is_get_class(call.name(ctx), call.descriptor(ctx)).then_some(SideKind::InterfaceCall)
+        is_get_class(call.name(ctx), call.descriptor(ctx)).then_some(SideKind::Call)
     } else {
         (Operation::is_op::<JavaConstClassOp>(op, ctx)
             || Operation::is_op::<JavaConstPrimitiveClassOp>(op, ctx))
