@@ -1867,34 +1867,50 @@ mod tests {
         assert_eq!(report[0]["kind"]["descriptor"], "(LI;LB;[LI;[LB;IB[I[B)V");
     }
 
-    #[test]
-    fn every_public_finding_name_and_feature_cause_has_a_page() {
+    /// The finding kinds that tests/public-surface.toml lists, which are all of them.
+    fn public_kinds() -> BTreeSet<String> {
         let manifest: toml::Value =
             toml::from_str(include_str!("../../../tests/public-surface.toml"))
                 .expect("surface parses");
-        let pages: std::collections::BTreeSet<_> = PAGES.iter().map(|(name, _)| *name).collect();
         let approved = manifest["approved"].as_array().expect("approved entries");
-        for group in approved {
-            if group["sort"].as_str() != Some("json") {
-                continue;
-            }
-            for name in group["names"].as_array().expect("names") {
+        let kinds: BTreeSet<String> = approved
+            .iter()
+            .filter(|group| group["sort"].as_str() == Some("json"))
+            .flat_map(|group| group["names"].as_array().expect("names"))
+            .filter_map(|name| {
                 let name = name.as_str().expect("a name is text");
-                if let Some(kind) = name
-                    .strip_prefix("FindingKind.")
-                    .and_then(|rest| rest.split('.').next())
-                    && !matches!(
-                        kind,
-                        "type"
-                            | "UnresolvedClass"
-                            | "UnresolvedMethod"
-                            | "UnresolvedField"
-                            | "MissingSupertype"
-                    )
-                {
-                    assert!(pages.contains(kind), "no page for {kind}");
-                }
-            }
+                let kind = name.strip_prefix("FindingKind.")?.split('.').next()?;
+                (kind != "type").then(|| kind.to_owned())
+            })
+            .collect();
+        assert!(kinds.contains("UnresolvedMethod"), "{kinds:?}");
+        kinds
+    }
+
+    /// `--explain` has one namespace, and a page that lists features would hide the finding or the
+    /// feature of the same name.
+    #[test]
+    fn a_page_that_lists_features_shares_its_name_with_no_finding_and_no_feature() {
+        for kind in public_kinds() {
+            assert!(feature_lists(&kind).is_none(), "{kind} is also a finding");
+        }
+        for entry in catalog() {
+            assert!(
+                feature_lists(&entry.short).is_none(),
+                "{} is also a feature",
+                entry.short
+            );
+        }
+    }
+
+    #[test]
+    fn every_public_finding_name_and_feature_cause_has_a_page() {
+        let pages: BTreeSet<_> = PAGES.iter().map(|(name, _)| *name).collect();
+        for kind in public_kinds() {
+            assert!(
+                pages.contains(kind.as_str()) || MULTI_CAUSE_KINDS.contains(&kind.as_str()),
+                "no page for {kind}"
+            );
         }
         for entry in catalog() {
             assert!(
