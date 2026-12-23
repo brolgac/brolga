@@ -2163,6 +2163,13 @@ fn the_shutdown_sequence_matches_openjdk_in_each_case() {
         ("opensFifoWhileHookWorks", &ready),
         ("daemonOpens", &[]),
     ] {
+        if mode.starts_with("closed")
+            && !on_linux(
+                "needs a macOS expectation: the JVM hangs there in a hook's `close` of a pipe that `main` waits on",
+            )
+        {
+            continue;
+        }
         for stress in ["JRT_GC_STRESS=0", "JRT_GC_STRESS=1"] {
             let fifo = make_fifo(&fifo_dir, &format!("{mode}-{stress}"));
             cases.push(SignalCase {
