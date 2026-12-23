@@ -159,6 +159,39 @@ fn class_literal_comparisons_use_header_metadata_and_match_openjdk() {
     }
 }
 
+/// No class can override `getClass`, so `super.getClass()` selects the method `this.getClass()`
+/// does and takes the same fast paths. The instructions differ, and so does the receiver check of
+/// an interface's `I.super.getClass()`.
+#[test]
+fn super_calls_of_object_methods_match_openjdk() {
+    let (unopt, opt) = assert_fixture_parity_keeping_every_body("SuperObjectMethods");
+    let ir_of = |artifacts: &CompileArtifacts, class: &str, method: &str, descriptor: &str| {
+        let class = format!("SuperObjectMethods${class}");
+        let symbol = brolga_frontend::mangle_method_symbol(&class, method, descriptor);
+        extract_func_ir(artifacts.jrt_ir(), &symbol).to_owned()
+    };
+    let object = "(Ljava/lang/Object;)Z";
+    for artifacts in [&unopt, &opt] {
+        for (class, method, descriptor, literals) in [
+            ("Child", "isChild", "()Z", 1),
+            ("Child", "isNotChild", "()Z", 1),
+            ("Child", "isParent", "()Z", 1),
+            ("Child", "sameAs", object, 0),
+            ("Child", "reversed", object, 0),
+            ("Child", "twice", "()Z", 0),
+            ("Tagged", "isLeaf", "()Z", 1),
+            ("Tagged", "sameClassAs", object, 0),
+        ] {
+            let ir = ir_of(artifacts, class, method, descriptor);
+            assert_eq!(ir.matches("jrt.load_field").count(), 2 - literals, "{ir}");
+            assert_eq!(ir.matches("jrt.class_word").count(), literals, "{ir}");
+            assert!(!ir.contains("jrt_object_get_class"), "{ir}");
+        }
+        let alone = ir_of(artifacts, "Child", "alone", "()Ljava/lang/Class;");
+        assert!(alone.contains("jrt_object_get_class"), "{alone}");
+    }
+}
+
 #[test]
 fn inline_call_exceptions_match_openjdk() {
     let artifacts = assert_differential_parity("InlineCallExceptions");

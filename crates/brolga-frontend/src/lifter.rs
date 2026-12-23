@@ -2581,23 +2581,39 @@ impl<'a> MethodLifter<'a> {
                         pc,
                     )?;
                 }
-                let call = JavaInvokeSpecialOp::new(
-                    self.ctx,
-                    site.owner,
-                    site.name,
-                    site.descriptor,
-                    site.args,
-                    site.ret_ty,
-                );
-                if checks_receiver {
-                    call.set_check_receiver_null(self.ctx, true);
-                }
-                if let Some(interface) = interface {
-                    call.set_receiver_interface(self.ctx, interface);
-                }
-                call.get_operation().insert_at_back(*bb, self.ctx);
+                let call = if is_final_object_method(&site.name, &site.descriptor) {
+                    // No class overrides it, so `super.getClass()` and its like select what
+                    // `this.getClass()` does, and every later stage sees one form. An interface
+                    // is not the owner: `wait` and `notify` are found only through `Object`.
+                    JavaInvokeVirtualOp::new(
+                        self.ctx,
+                        "java/lang/Object",
+                        site.name,
+                        site.descriptor,
+                        site.args,
+                        site.ret_ty,
+                    )
+                    .get_operation()
+                } else {
+                    let call = JavaInvokeSpecialOp::new(
+                        self.ctx,
+                        site.owner,
+                        site.name,
+                        site.descriptor,
+                        site.args,
+                        site.ret_ty,
+                    );
+                    if checks_receiver {
+                        call.set_check_receiver_null(self.ctx, true);
+                    }
+                    if let Some(interface) = interface {
+                        call.set_receiver_interface(self.ctx, interface);
+                    }
+                    call.get_operation()
+                };
+                call.insert_at_back(*bb, self.ctx);
                 if site.ret_ty.is_some() {
-                    stack.push(call.get_operation().deref(self.ctx).get_result(0));
+                    stack.push(call.deref(self.ctx).get_result(0));
                 }
                 Ok(StepOutcome::MayThrow)
             })(),
@@ -5163,6 +5179,16 @@ impl<'a> MethodLifter<'a> {
     fn string_ref_ty(&self) -> TypeHandle {
         JavaRefType::get(self.ctx, "java/lang/String".to_owned()).into()
     }
+}
+
+/// Whether `name descriptor` names a `final` instance method of `Object`.
+fn is_final_object_method(name: &str, descriptor: &str) -> bool {
+    matches!(
+        (name, descriptor),
+        ("getClass", "()Ljava/lang/Class;")
+            | ("wait", "()V" | "(J)V" | "(JI)V")
+            | ("notify" | "notifyAll", "()V")
+    )
 }
 
 /// The descriptor letter of the primitive type whose `Class` object `owner.TYPE` holds.
