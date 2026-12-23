@@ -2595,9 +2595,18 @@ impl<'a> MethodLifter<'a> {
                     )
                     .get_operation()
                 } else {
+                    let owner = self
+                        .metadata
+                        .super_call_owner(
+                            self.class_name,
+                            &site.owner,
+                            &site.name,
+                            &site.descriptor,
+                        )
+                        .to_owned();
                     let call = JavaInvokeSpecialOp::new(
                         self.ctx,
-                        site.owner,
+                        owner,
                         site.name,
                         site.descriptor,
                         site.args,
