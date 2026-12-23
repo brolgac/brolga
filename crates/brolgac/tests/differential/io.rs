@@ -675,6 +675,11 @@ fn file_time_fractional_units_match_openjdk() {
 }
 
 #[test]
+fn creation_times_and_changes_in_an_open_folder_match_openjdk() {
+    assert_fixture_parity_all_modes("FileAttributes548", &[]);
+}
+
+#[test]
 fn directory_stream_keeps_a_queued_entry_after_close() {
     assert_fixture_parity_all_modes("ClosedElement412", &[]);
 }

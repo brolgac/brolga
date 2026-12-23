@@ -479,6 +479,10 @@ fn mask_tick(how: c_int) {
 }
 
 /// The tick has nothing to do but end the call, which it does by having a handler.
+///
+/// Its address says whose handler is installed, so there may be only one. The compiler puts a copy
+/// of a function as small as this in each codegen unit that uses it, unless it is never inlined.
+#[inline(never)]
 extern "C" fn on_tick(_: c_int) {}
 
 /// Makes the alarm ready for the calling thread, which runs Java. It comes before any stop
@@ -675,9 +679,9 @@ pub(crate) fn stop_ticks() {
     }
 }
 
-/// For the tests of `--run`, which arm a timer.
+/// Marks a call as under way that no one will leave, and returns whether the alarm for it exists.
 pub(crate) fn leave_an_open_armed() -> bool {
-    panic!("macOS has no per-signal timer")
+    arm().is_ok() && enter()
 }
 
 /// For the tests of `--run`, which arm a timer.

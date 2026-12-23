@@ -1,6 +1,6 @@
 //! Operating-system calls whose contracts differ between Linux and macOS.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 
 #[cfg(target_os = "linux")]
 pub(crate) unsafe fn errno_location() -> *mut libc::c_int {
@@ -120,8 +120,9 @@ pub(crate) const TASK_MAP_FLAGS: libc::c_int = libc::MAP_NORESERVE;
 
 #[cfg(target_os = "linux")]
 pub(crate) const EMPTY_PATH: libc::c_int = libc::AT_EMPTY_PATH;
+/// macOS has no such flag. [`crate::fs`] reads this one itself, and no call gets it.
 #[cfg(target_os = "macos")]
-pub(crate) const EMPTY_PATH: libc::c_int = 0;
+pub(crate) const EMPTY_PATH: libc::c_int = 1 << 30;
 
 #[cfg(target_os = "linux")]
 pub(crate) const OPEN_PATH_FLAGS: libc::c_int = libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
@@ -134,6 +135,95 @@ pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int =
     libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC;
 #[cfg(target_os = "macos")]
 pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int = libc::O_SEARCH | libc::O_CLOEXEC;
+
+/// The version of macOS, such as `27.2`. `uname` has the kernel's.
+#[cfg(target_os = "macos")]
+pub(crate) fn product_version() -> Option<Vec<u8>> {
+    let mut version = vec![0_u8; 64];
+    let mut len = version.len();
+    // SAFETY: The name is a C string, and `version` has room for the `len` bytes.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"kern.osproductversion".as_ptr(),
+            version.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let end = version.iter().position(|&b| b == 0)?;
+    version.truncate(end);
+    (rc == 0 && end > 0).then_some(version)
+}
+
+/// The user's own folder for temporary files, with a slash at its end. `TMPDIR` does not count.
+#[cfg(target_os = "macos")]
+pub(crate) fn temporary_folder() -> Option<Vec<u8>> {
+    let mut folder = vec![0_u8; libc::PATH_MAX as usize];
+    // SAFETY: `folder` has room for that many bytes.
+    let len = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            folder.as_mut_ptr().cast(),
+            folder.len(),
+        )
+    };
+    // The length counts the NUL.
+    if len < 2 || len > folder.len() {
+        return None;
+    }
+    folder.truncate(len - 1);
+    Some(folder)
+}
+
+/// The free blocks a user may fill on the file system of `path`, and a block's size. None when the
+/// call fails, with `errno` set.
+#[cfg(target_os = "linux")]
+#[inline(always)]
+pub(crate) fn available_blocks(path: &CStr) -> Option<(u64, u64)> {
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is a C string and `stat` points to writable storage.
+    if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } < 0 {
+        return None;
+    }
+    // SAFETY: `statvfs` succeeded and initialized the structure.
+    let stat = unsafe { stat.assume_init() };
+    Some((stat.f_bavail, stat.f_frsize))
+}
+
+/// The macOS form. `statvfs` counts blocks in 32 bits there, too few for a large volume.
+#[cfg(target_os = "macos")]
+pub(crate) fn available_blocks(path: &CStr) -> Option<(u64, u64)> {
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: `path` is a C string and `stat` points to writable storage.
+    if unsafe { libc::statfs(path.as_ptr(), stat.as_mut_ptr()) } < 0 {
+        return None;
+    }
+    // SAFETY: `statfs` succeeded and initialized the structure.
+    let stat = unsafe { stat.assume_init() };
+    Some((stat.f_bavail, u64::from(stat.f_bsize)))
+}
+
+/// Reads the text of the symbolic link that `fd` holds open with [`OPEN_PATH_FLAGS`].
+///
+/// # Safety
+/// `buf` must have room for `len` bytes.
+#[cfg(target_os = "linux")]
+#[inline(always)]
+pub(crate) unsafe fn read_open_link(fd: libc::c_int, buf: *mut c_char, len: usize) -> isize {
+    // SAFETY: The empty path names the descriptor's own link. The caller supplies `len` bytes.
+    unsafe { libc::readlinkat(fd, c"".as_ptr(), buf, len) }
+}
+
+/// The macOS form, where an empty path names nothing.
+///
+/// # Safety
+/// `buf` must have room for `len` bytes.
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn read_open_link(fd: libc::c_int, buf: *mut c_char, len: usize) -> isize {
+    // SAFETY: The caller supplies `len` writable bytes.
+    unsafe { libc::freadlink(fd, buf, len) as isize }
+}
 
 /// The error numbers that `brolga.internal.NativeFiles` declares. They are Linux's.
 mod java {

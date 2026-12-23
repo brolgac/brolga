@@ -296,6 +296,42 @@ pub fn pipe_capacity(fd: BorrowedFd<'_>) -> usize {
     usize::try_from(capacity).expect("a positive capacity")
 }
 
+/// macOS alone can make a volume in a file without being the administrator.
+pub enum Volume {}
+
+impl Volume {
+    pub fn small(_file_system: &str) -> Option<Self> {
+        None
+    }
+
+    pub fn path(&self) -> PathBuf {
+        match *self {}
+    }
+
+    pub fn resource_fork(&self, _file: &Path) -> Vec<u8> {
+        match *self {}
+    }
+}
+
+/// Fills the new pipe from `write` to `read` until it has room for `room` more bytes.
+pub fn fill_pipe(_read: BorrowedFd<'_>, write: BorrowedFd<'_>, room: usize) {
+    use std::io::Write;
+
+    let size = pipe_capacity(write);
+    let write = write.try_clone_to_owned().expect("share the pipe");
+    fs::File::from(write)
+        .write_all(&vec![b'.'; size - room])
+        .expect("fill the pipe");
+}
+
+/// A stream that refuses every write.
+pub fn full_stream() -> fs::File {
+    fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("open /dev/full")
+}
+
 /// A connected pair of Unix `SOCK_SEQPACKET` sockets.
 pub fn seqpacket_pair() -> (OwnedFd, OwnedFd) {
     let mut ends = [0; 2];

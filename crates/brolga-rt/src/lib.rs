@@ -4676,7 +4676,8 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; 337]> = OnceLock::new();
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 338 } else { 337 }]> =
+        OnceLock::new();
     SPECS.get_or_init(|| {
         [
             // `jrt_exit` diverges (`-> !`), so its return type is declared explicitly as void.
@@ -4769,6 +4770,8 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 stdio::jrt_locale_encoding,
                 MayThrow::No,
             ),
+            #[cfg(target_os = "macos")]
+            rt0("jrt_name_encoding", stdio::jrt_name_encoding, MayThrow::No),
             rt0("jrt_nano_time", stdio::jrt_nano_time, MayThrow::No),
             // File calls report failure as a negated errno, which Java turns into the exception. A
             // write that has to wait copies its bytes, and throws when there is no memory for them.
