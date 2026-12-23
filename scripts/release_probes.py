@@ -21,11 +21,12 @@ PATH, HOME, LANG=C.UTF-8, TZ=UTC and what the probe sets.
 Builds pass --verify-codegen, except DefaultBuild's, which shows that the compiler as shipped
 builds a program.
 
-The privileged probes run a copy of a program that the kernel starts with AT_SECURE set. By
+The privileged probes run a copy of a program that starts with more privilege than its caller. By
 default the copy is set-group-ID for a second group of the caller, and the probes are reported as
 SKIPPED, with the reason, where the machine cannot make one. --sudo makes the copy set-user-ID
-nobody instead, calling sudo once and letting it ask for the password. docs/releases/RELEASING.md
-says what that does as root.
+nobody instead, calling sudo once and letting it ask for the password. On macOS each pass has more
+than one copy. docs/releases/RELEASING.md says which passes a release needs and what --sudo does as
+root.
 
 --only runs the probes of that name. --out keeps the builds and outputs in DIR, which must not
 exist; otherwise they go to a temporary folder that is removed when every probe passes.
@@ -34,6 +35,9 @@ To see what a fix changed, run the script against the previous release's archive
 
 Needs java and javac 25, a C compiler, localedef for the locale probes, and strace for the probe
 that fails one system call."""
+
+# macOS has Python 3.9, which can't evaluate the annotations below.
+from __future__ import annotations
 
 import argparse
 import contextlib
@@ -1258,8 +1262,17 @@ def probes():
 # the privileged run must not do.
 PRIVILEGED = own("Privileged")
 RUNTIME_VARIABLES = ("BROLGA_MAX_HEAP", "BROLGA_STACK_SIZE", "JRT_GC_STRESS", "JAVA_TOOL_OPTIONS")
-PRIVILEGED_PROBES = ("PrivilegedVariables", "PrivilegedBacktrace")
+LINUX_PRIVILEGED = ("PrivilegedVariables", "PrivilegedBacktrace")
+MACOS_PRIVILEGED = ("PrivilegedVariables", "PrivilegedRemoved")
+MACOS = sys.platform == "darwin"
+PRIVILEGED_PROBES = MACOS_PRIVILEGED if MACOS else LINUX_PRIVILEGED
 BACKTRACE = {"RUST_BACKTRACE": "full"}
+# What a privileged program on macOS removes from its environment. No address space limit makes the
+# runtime's own allocation fail there, so the program says which of them it still has.
+REMOVED = {"RUST_BACKTRACE": "full", "PATH_LOCALE": "/var/empty"}
+# Starts a program and passes its own raised id on. macOS clears its flag for that program, so only
+# the ids still show the privilege.
+WRAPPER = "#include <unistd.h>\nint main(int c, char **v) { return c < 2 ? 2 : execv(v[1], v + 1); }\n"
 
 
 def privileged_cases(limit):
@@ -1303,7 +1316,65 @@ def judge_privileged(mechanism, limit, controls, results):
     for outcome, failed in ((variables, "READ"), (backtrace, "BACKTRACE")):
         if outcome.problems:
             outcome.verdict = failed
-    return dict(zip(PRIVILEGED_PROBES, (variables, backtrace)))
+    return dict(zip(LINUX_PRIVILEGED, (variables, backtrace)))
+
+
+def macos_cases():
+    """(name, variables, arguments) of each run on macOS."""
+    return [*((name, {name: "not-a-value"}, []) for name in RUNTIME_VARIABLES),
+            ("removed", REMOVED, list(REMOVED))]
+
+
+def judge_macos(controls, plain, runs, notes=()):
+    """The outcomes of both privileged probes on macOS. `plain` is the unprivileged run of the
+    removed variables. `runs` maps each way to raise the privilege to its runs by case."""
+    variables = Outcome("IGNORED", "IGNORED", list(controls), [*runs, *notes])
+    removed = Outcome("REMOVED", "REMOVED", [], [*runs, *notes])
+    kept = missing([f"{name}={value}" for name, value in REMOVED.items()], plain, "control")
+    removed.problems += kept
+    for way, results in runs.items():
+        for name in RUNTIME_VARIABLES:
+            if results[name].status != 0:
+                variables.problems.append(f"{way}: read {name}: {excerpt(results[name], 4)}")
+        gone = [f"{name}=null" for name in REMOVED]
+        removed.problems += missing(gone, results["removed"], way)
+    for outcome, failed in ((variables, "READ"), (removed, "KEPT")):
+        if outcome.problems:
+            outcome.verdict = failed
+    return dict(zip(MACOS_PRIVILEGED, (variables, removed)))
+
+
+def macos_commands(folder, program, copies):
+    """The command of each way to start `program` with more privilege. `copies` holds the way's name,
+    the bytes of the file that raises the privilege, its owner, group and mode. A file other than
+    the program is the wrapper, which starts a plain copy."""
+    plain = folder / "plain"
+    plain.write_bytes(program)
+    plain.chmod(0o755)
+    commands = {}
+    for number, (way, data, owner, group, mode) in enumerate(copies):
+        copy = folder / f"copy-{number}"
+        copy.write_bytes(data)
+        os.chown(copy, owner, group)
+        # After chown, which clears the bit.
+        copy.chmod(mode)
+        commands[way] = [str(copy)] if data == program else [str(copy), str(plain)]
+    return commands
+
+
+def macos_wrapper(folder):
+    """The wrapper, built with the C compiler that brolgac links with."""
+    source, built = folder / "wrapper.c", folder / "wrapper"
+    source.write_text(WRAPPER)
+    done = subprocess.run(["cc", "-o", str(built), str(source)], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise ProbeError(f"cc did not build the wrapper: {done.stderr[:300]}")
+    return built
+
+
+def macos_controls(ctx, program, folder):
+    return (variable_controls(ctx, program, folder),
+            run([str(program), *REMOVED], folder, ctx.env(REMOVED)))
 
 
 def second_group(gid, groups):
@@ -1332,12 +1403,14 @@ def run_setgid(ctx):
     """The outcomes of the privileged probes with a set-group-ID copy, or the reason this machine
     cannot make one."""
     group = second_group(os.getgid(), os.getgroups())
-    obstacle = setgid_obstacle(group, os.statvfs(SETGID_PARENT).f_flag,
-                               pathlib.Path("/proc/self/status").read_text())
+    status = "" if MACOS else pathlib.Path("/proc/self/status").read_text()
+    obstacle = setgid_obstacle(group, os.statvfs(SETGID_PARENT).f_flag, status)
     if obstacle:
         return obstacle
     program = ctx.program(PRIVILEGED)
     folder = ctx.folder("run/privileged")
+    if MACOS:
+        return run_setgid_macos(ctx, program, folder, group)
     limit = allocation_failure_limit(ctx, program, folder)
     with tempfile.TemporaryDirectory(prefix="release-probe-setgid-", dir=SETGID_PARENT) as work:
         copy = pathlib.Path(work) / "program"
@@ -1355,22 +1428,51 @@ def run_setgid(ctx):
     return judge_privileged("set-group-ID", limit, variable_controls(ctx, program, folder), results)
 
 
+def run_setgid_macos(ctx, program, folder, group):
+    wrapper = macos_wrapper(folder)
+    data = program.read_bytes()
+    with tempfile.TemporaryDirectory(prefix="release-probe-setgid-", dir=SETGID_PARENT) as work:
+        try:
+            commands = macos_commands(pathlib.Path(work), data, [
+                ("set-group-ID copy", data, -1, group, 0o2750),
+                ("set-group-ID wrapper", wrapper.read_bytes(), -1, group, 0o2750)])
+        except PermissionError as error:
+            return f"cannot give a file to group {group}: {error.strerror}"
+        runs = {way: {name: run([*cmd, *arguments], folder, ctx.env(variables))
+                      for name, variables, arguments in macos_cases()}
+                for way, cmd in commands.items()}
+    note = "the caller is in the group, so this tests only the comparison of ids, not issetugid()"
+    return judge_macos(*macos_controls(ctx, program, folder), runs, [note])
+
+
 def run_setuid(ctx):
     """The outcomes of the privileged probes with a set-user-ID copy, with one call to sudo."""
     program = ctx.program(PRIVILEGED)
     folder = ctx.folder("run/privileged")
+    if MACOS:
+        controls, plain = macos_controls(ctx, program, folder)
+        runs = {way: ran_by_root(results)
+                for way, results in sudo_step(program, macos_wrapper(folder)).items()}
+        return judge_macos(controls, plain, runs)
     limit = allocation_failure_limit(ctx, program, folder)
     controls = variable_controls(ctx, program, folder)
+    return judge_privileged("set-user-ID", limit, controls, ran_by_root(sudo_step(program, limit)))
+
+
+def ran_by_root(results):
+    return {name: Ran(r["status"], r["out"].encode(), r["err"].encode()) for name, r in results.items()}
+
+
+def sudo_step(program, extra):
+    """What `privileged_step` prints for `program` and its other argument."""
     # sudo asks for the password on the terminal. Nothing here reads or passes one. With -k it
     # ignores a cached ticket and leaves none, so the programs the other probes run cannot use it.
     with interrupt_held():
         step = subprocess.run(["sudo", "-k", "--", sys.executable, "-I", str(SCRIPT), "privileged-step",
-                               str(program), str(limit)], stdout=subprocess.PIPE)
+                               str(program), str(extra)], stdout=subprocess.PIPE)
     if step.returncode != 0:
         raise ProbeError(f"the sudo step ended with status {step.returncode}")
-    results = {name: Ran(r["status"], r["out"].encode(), r["err"].encode())
-               for name, r in json.loads(step.stdout).items()}
-    return judge_privileged("set-user-ID", limit, controls, results)
+    return json.loads(step.stdout)
 
 
 @contextlib.contextmanager
@@ -1436,6 +1538,40 @@ def read_program(path, uid, cap=PROGRAM_CAP):
     return data
 
 
+def macos_step(program, wrapper):
+    """Runs as root under sudo, as `privileged_step` does on Linux. macOS can't start a program
+    through a descriptor. So the folder lets the user who called sudo reach the files in it, and
+    nobody, as whom the wrapper starts the plain copy."""
+    uid, gid = int(os.environ["SUDO_UID"]), int(os.environ["SUDO_GID"])
+    if os.geteuid() != 0 or uid == 0:
+        sys.exit("run release_probes.py --sudo as an ordinary user")
+    caller, nobody = pwd.getpwuid(uid).pw_name, pwd.getpwnam("nobody")
+    if nobody.pw_gid in os.getgrouplist(caller, gid):
+        sys.exit("the caller is in the group of nobody, so no copy would set issetugid()")
+    data, wrapper = read_program(program, uid), read_program(wrapper, uid)
+    runs = {}
+    with removed_at_end("/var/tmp") as work:
+        for user in (caller, "nobody"):
+            subprocess.run(["/bin/chmod", "+a", f"user:{user} allow search", str(work)], check=True)
+        commands = macos_commands(work, data, [
+            ("set-user-ID copy", data, nobody.pw_uid, nobody.pw_gid, 0o4755),
+            ("set-user-ID wrapper", wrapper, nobody.pw_uid, nobody.pw_gid, 0o4755),
+            ("set-group-ID copy, caller not in the group", data, 0, nobody.pw_gid, 0o2755)])
+        for way, cmd in commands.items():
+            runs[way] = {name: run_as(uid, gid, [*cmd, *arguments], variables)
+                         for name, variables, arguments in macos_cases()}
+    print(json.dumps(runs))
+
+
+def run_as(uid, gid, cmd, variables, descriptors=()):
+    """One run of the root step, as the user who called sudo."""
+    done = subprocess.run(cmd, cwd="/", env={"PATH": "/usr/bin:/bin", **variables}, user=uid,
+                          group=gid, extra_groups=[], pass_fds=descriptors,
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    return {"status": done.returncode, "out": done.stdout.decode("utf-8", "replace"),
+            "err": done.stderr.decode("utf-8", "replace")}
+
+
 def privileged_step(program, limit):
     """Runs as root under sudo. It copies `program` into a folder only root can enter, makes the
     copy set-user-ID nobody, runs it as the user who called sudo, prints the results as JSON and
@@ -1458,11 +1594,7 @@ def privileged_step(program, limit):
         path = f"/proc/self/fd/{descriptor}"
         for name, variables, ulimit in privileged_cases(limit):
             cmd = under(ulimit, [path]) if ulimit else [path]
-            done = subprocess.run(cmd, cwd="/", env={"PATH": "/usr/bin:/bin", **variables}, user=uid,
-                                  group=gid, extra_groups=[], pass_fds=[descriptor],
-                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-            results[name] = {"status": done.returncode, "out": done.stdout.decode("utf-8", "replace"),
-                             "err": done.stderr.decode("utf-8", "replace")}
+            results[name] = run_as(uid, gid, cmd, variables, [descriptor])
     print(json.dumps(results))
 
 
@@ -1632,7 +1764,7 @@ def selftest_privileged():
 
     def verdicts(controls=(), **changed):
         outcomes = judge_privileged("set-group-ID", 4000, controls, good | changed)
-        return tuple(outcomes[name].verdict for name in PRIVILEGED_PROBES)
+        return tuple(outcomes[name].verdict for name in LINUX_PRIVILEGED)
 
     assert verdicts() == ("IGNORED", "NO BACKTRACE")
     assert verdicts(JRT_GC_STRESS=Ran(1, b"", b"bad value\n")) == ("READ", "NO BACKTRACE")
@@ -1640,6 +1772,20 @@ def selftest_privileged():
     for stderr in (b"memory allocation of 4096 bytes failed\nstack backtrace:\n",
                    b"memory allocation of 4096 bytes failed at 0x55\n", b"another failure\n"):
         assert verdicts(backtrace=Ran(134, b"", stderr)) == ("IGNORED", "BACKTRACE"), stderr
+
+    kept = Ran(0, "".join(f"{name}={value}\n" for name, value in REMOVED.items()).encode(), b"")
+    gone = Ran(0, "".join(f"{name}=null\n" for name in REMOVED).encode(), b"")
+    fine = {name: quiet for name in RUNTIME_VARIABLES} | {"removed": gone}
+
+    def macos_verdicts(plain=kept, controls=(), **changed):
+        outcomes = judge_macos(controls, plain, {"copy": fine, "wrapper": fine | changed})
+        return tuple(outcomes[name].verdict for name in MACOS_PRIVILEGED)
+
+    assert macos_verdicts() == ("IGNORED", "REMOVED")
+    assert macos_verdicts(BROLGA_MAX_HEAP=Ran(134, b"", b"bad value\n")) == ("READ", "REMOVED")
+    assert macos_verdicts(controls=("control: the program did not notice a bad X",))[0] == "READ"
+    assert macos_verdicts(removed=kept) == ("IGNORED", "KEPT")
+    assert macos_verdicts(plain=gone) == ("IGNORED", "KEPT"), "the control must show the variables"
 
     assert second_group(1000, [1000]) is None and second_group(1000, []) is None
     assert second_group(1000, [1000, 27, 4]) == 4
@@ -1698,7 +1844,10 @@ def main():
         print(json.dumps(refusal_members()))
         return 0
     if sys.argv[1:2] == ["privileged-step"]:
-        privileged_step(sys.argv[2], int(sys.argv[3]))
+        if MACOS:
+            macos_step(sys.argv[2], sys.argv[3])
+        else:
+            privileged_step(sys.argv[2], int(sys.argv[3]))
         return 0
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("prefix", help="the unpacked archive, the folder that holds bin/brolgac")
