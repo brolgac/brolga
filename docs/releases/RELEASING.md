@@ -59,10 +59,12 @@ Before cutting the release base, wait for all reviews in flight and all four rep
 - A claim in the notes that no test backs gets a probe in the table before the release.
 - The table "A different answer, with no error" has a last column, "Why", with one short reason for each row: "JDK bug" (with a link to the bug in the JDK's tracker when one exists, and the JDK release that fixes it when one does), "Our bug", or "Deliberate:" followed by the reason in a few words and its decision record. A JDK bug is a case where the JVM's answer contradicts its own documentation or the standard it cites. Look the bug up; do not write a bug number from memory.
 - A probe that fails because a gap closed is a claim the notes must drop. Change its row in the same commit.
-- The privileged probes run a set-group-ID copy, which anyone in a second group can make. `--sudo` runs them with a set-user-ID copy instead. A release does not need that pass, because the runtime reads one kernel flag, `AT_SECURE`, and both copies set it.
+- The privileged probes run a set-group-ID copy, which anyone in a second group can make. `--sudo` runs them with a set-user-ID copy instead. Which passes a release needs depends on the system:
+  - **Linux: the one without `--sudo`.** The runtime reads one kernel flag, `AT_SECURE`, and both copies set it.
+  - **macOS: both.** The runtime reads `issetugid()` and also compares the real and effective ids. macOS leaves the flag at 0 when the caller is already in the file's group, so the copies made without root test only the comparison. The `--sudo` pass has the copies that set the flag, one of them for a group the caller isn't in, and a program that a set-user-ID wrapper starts with its raised id.
 - To show that a fix also applies to the previous release, run the script against that release's archive.
 
-**What `--sudo` does as root.** The script calls `sudo -k` once, so `sudo` always asks for the password and keeps no ticket. `sudo` runs the checkout's copy of the script as root, which then does this and nothing else:
+**What `--sudo` does as root.** The script calls `sudo -k` once, so `sudo` always asks for the password and keeps no ticket. `sudo` runs the checkout's copy of the script as root, which then does this and nothing else on Linux:
 
 1. reads the built probe program, which must be a regular file of the caller's own;
 2. copies it into a new folder under `/var/tmp` that only root can enter;
@@ -70,7 +72,9 @@ Before cutting the release base, wait for all reviews in flight and all four rep
 4. runs it five times as the caller, never as root;
 5. removes the folder, also when the run is interrupted or the connection drops.
 
-A `SIGKILL` or a power cut leaves the folder behind, and only root can reach it. Run the script from a checkout you trust, with the system's `python3`, and never add a `NOPASSWD` rule for it.
+On macOS it reads two files in step 1, the program and a small wrapper that starts another program. In steps 2 to 4 it makes three copies and runs each five times: the program set-user-ID `nobody`, the wrapper set-user-ID `nobody`, and the program set-group-ID for the group of `nobody`. macOS can't start a program through a descriptor, so an access list lets the caller and `nobody` reach the files in the folder, and no other user.
+
+A `SIGKILL` or a power cut leaves the folder behind. On Linux only root can reach it. On macOS the caller and `nobody` still can, so remove it with `sudo rm -r /var/tmp/release-probe-setuid-*`. Run the script from a checkout you trust, with the system's `python3`, and never add a `NOPASSWD` rule for it.
 
 ## The archive
 
