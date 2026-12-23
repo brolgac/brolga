@@ -67,6 +67,17 @@ pub(crate) enum Mismatch {
     Refused,
 }
 
+/// An `invokespecial` that selects an abstract method, which throws `AbstractMethodError` each
+/// time it runs (JVMS §6.5).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AbstractSpecial {
+    /// The exception's message, worded as HotSpot words it.
+    pub message: String,
+    /// The class that HotSpot gives an overpass method, which a stack trace shows as a frame
+    /// with no line.
+    pub overpass: Option<String>,
+}
+
 /// Whether JVMS §5.4.4 certainly lets `caller` use `class`.
 fn class_access_shown(caller: &str, class: &ClassInfo) -> bool {
     class.is_public || package_of(&class.name) == package_of(caller)
@@ -156,6 +167,75 @@ impl ProgramMetadata {
             "{wanted} method '{}'",
             external_method(Some(&resolved.declarer.name), name, descriptor)
         )))
+    }
+
+    /// The error of an `invokespecial` of `caller` naming `owner` that selects an abstract
+    /// method. `None` means the lookup selects something else or fails in another way, and
+    /// also that the library may hold the method the JDK would run: the abstract declaration is
+    /// the library's, or only interfaces declare the method and a library supertype takes part.
+    pub(crate) fn abstract_special(
+        &self,
+        caller: &str,
+        owner: &str,
+        name: &str,
+        descriptor: &str,
+    ) -> Option<AbstractSpecial> {
+        if name == "<init>" {
+            return None;
+        }
+        let resolved = self.resolve_method(owner, name, descriptor)?;
+        let visibility = resolved.method.visibility;
+        // The JVM checks access before it looks for the method to run. A private method is
+        // never the abstract one.
+        let accessible = member_access_shown(caller, resolved.declarer, visibility)
+            || (visibility == Visibility::Protected
+                && self.is_subtype(caller, &resolved.declarer.name));
+        if resolved.method.is_static
+            || visibility == Visibility::Private
+            || !accessible
+            || !class_access_shown(caller, self.get(owner)?)
+        {
+            return None;
+        }
+        let start = self
+            .super_lookup_start(caller, owner, name)
+            .unwrap_or(owner);
+        let class = self.get(start)?;
+        let plain = |declarer: &str| AbstractSpecial {
+            message: format!("'{}'", external_method(Some(declarer), name, descriptor)),
+            overpass: None,
+        };
+        if let Some(found) = self.special_declaration(class, name, descriptor) {
+            return (found.method.is_abstract && !is_library_class(&found.declarer.name))
+                .then(|| plain(owner));
+        }
+        let maximal = self.maximally_specific_methods(class, name, descriptor);
+        // `Object` has these in the JDK and the metadata's `Object` does not.
+        let object_member = matches!(
+            (name, descriptor),
+            ("clone", "()Ljava/lang/Object;") | ("finalize", "()V")
+        );
+        if object_member
+            || maximal.is_empty()
+            || maximal
+                .iter()
+                .any(|m| !m.method.is_abstract || is_library_class(&m.declarer.name))
+            || self.library_may_implement(class)
+        {
+            return None;
+        }
+        // HotSpot gives an overpass to an interface as it does to a class.
+        if self.has_default_above(class) {
+            return Some(AbstractSpecial {
+                message: format!("Method {}.{name}{descriptor} is abstract", class.name),
+                overpass: Some(class.name.clone()),
+            });
+        }
+        if class.is_interface {
+            return Some(plain(owner));
+        }
+        let declarers: Vec<&str> = maximal.iter().map(|m| m.declarer.name.as_str()).collect();
+        Some(plain(self.hotspot_order(class, &declarers)[0]))
     }
 
     /// How a field instruction of `caller` contradicts the field it resolves to, if it does
@@ -365,8 +445,9 @@ impl ProgramMetadata {
         false
     }
 
-    /// Whether a superinterface of `class` or of a superclass declares an instance method with
-    /// a body, which makes HotSpot look for defaults when it loads `class`.
+    /// Whether `class` itself, if an interface, or a superinterface of it or of a superclass
+    /// declares an instance method with a body, private ones included, which makes HotSpot look
+    /// for defaults when it loads `class`.
     fn has_default_above(&self, class: &ClassInfo) -> bool {
         self.transitive_interfaces(&class.name).iter().any(|iface| {
             self.get(iface).is_some_and(|info| {
@@ -589,5 +670,83 @@ mod tests {
         let slot = meta.empty_slot(class, "L", "m", "()I");
         assert_eq!(slot.error, SlotError::ConflictingDefaults);
         assert_eq!(slot.message, "Conflicting default methods: L.m R.m");
+    }
+
+    /// The `super` call of `p/Sub`, whose superclass is `Parent`, to `m()I` of `Parent`.
+    fn super_call(parent: ClassInfo, interfaces: Vec<ClassInfo>) -> Option<AbstractSpecial> {
+        let mut meta = build_program_metadata(Vec::new(), &[], Some("Main")).unwrap();
+        let name = parent.name.clone();
+        let mut sub = type_info("p/Sub", &[], false, false);
+        sub.super_name = Some(name.clone());
+        for info in interfaces.into_iter().chain([parent, sub]) {
+            meta.class_index
+                .insert(info.name.clone(), meta.classes.len());
+            meta.classes.push(info);
+        }
+        meta.abstract_special("p/Sub", &name, "m", "()I")
+    }
+
+    /// A class that declares `m` with what `change` makes of a public concrete method.
+    fn declaring(name: &str, change: impl FnOnce(&mut MethodInfo)) -> ClassInfo {
+        let mut info = type_info(name, &[], false, true);
+        change(&mut info.methods[0]);
+        info
+    }
+
+    #[test]
+    fn only_an_abstract_selection_is_an_abstract_call() {
+        let public = super_call(declaring("q/P", |m| m.is_abstract = true), vec![]);
+        assert_eq!(public.unwrap().message, "'int q.P.m()'");
+        let protected = declaring("q/P", |m| {
+            m.is_abstract = true;
+            m.visibility = Visibility::Protected;
+        });
+        assert!(super_call(protected, vec![]).is_some());
+
+        // Each of these throws another error or runs a method.
+        let refused: [fn(&mut MethodInfo); 4] = [
+            |_| {},
+            |m| m.is_static = true,
+            |m| m.visibility = Visibility::Private,
+            |m| {
+                m.is_abstract = true;
+                m.visibility = Visibility::Package;
+            },
+        ];
+        for change in refused {
+            assert_eq!(super_call(declaring("q/P", change), vec![]), None);
+        }
+        let gone = type_info("q/P", &[], false, false);
+        assert_eq!(super_call(gone, vec![]), None);
+
+        let defaults = vec![
+            type_info("L", &[], true, true),
+            type_info("R", &[], true, true),
+        ];
+        let conflicting = type_info("q/P", &["L".to_owned(), "R".to_owned()], false, false);
+        assert_eq!(super_call(conflicting, defaults), None);
+    }
+
+    #[test]
+    fn an_abstract_method_the_library_may_implement_is_not_an_abstract_call() {
+        let abstract_interface = |name: &str| {
+            let mut info = type_info(name, &[], true, true);
+            info.methods[0].is_abstract = true;
+            info
+        };
+        let inheriting = |interfaces: &[&str]| {
+            let interfaces: Vec<String> = interfaces.iter().map(|&i| i.to_owned()).collect();
+            type_info("q/P", &interfaces, false, false)
+        };
+        let user = super_call(inheriting(&["I"]), vec![abstract_interface("I")]);
+        assert_eq!(user.unwrap().message, "'int I.m()'");
+
+        let library = "java/util/Gap";
+        let declared_there = super_call(inheriting(&[library]), vec![abstract_interface(library)]);
+        assert_eq!(declared_there, None);
+        let beside_it = vec![abstract_interface("I"), type_info(library, &[], true, true)];
+        assert_eq!(super_call(inheriting(&["I", library]), beside_it), None);
+        let superclass = declaring("java/util/Base", |m| m.is_abstract = true);
+        assert_eq!(super_call(superclass, vec![]), None);
     }
 }

@@ -39,7 +39,7 @@ use crate::{
         EnumLabelDefect, Finding, FindingKind, FindingLocation, MethodId, extract_line_table,
         lookup_source_line,
     },
-    frames::OpFrames,
+    frames::{Frame, OpFrames},
     hierarchy::{ClassOrigin, ProgramMetadata, build_program_metadata},
     index::{IndexedLibrary, LibraryClasses},
     indy::{
@@ -70,6 +70,14 @@ use crate::{
 };
 
 const CLASS_CHANGE_ERROR: &str = "java/lang/IncompatibleClassChangeError";
+const ABSTRACT_METHOD_ERROR: &str = "java/lang/AbstractMethodError";
+
+/// The frame of an overpass method, which `ops` run in: the ones that create the error and so
+/// record its stack trace.
+struct OverpassFrame {
+    method: MethodId,
+    ops: Vec<Ptr<Operation>>,
+}
 
 /// Result of lifting a multi-class JVM program into the `java` dialect. Its parsed class files
 /// borrow from the class file bytes, `'c`.
@@ -227,7 +235,8 @@ impl<'c> LiftedProgram<'c> {
                 func_methods: &mut self.func_methods,
                 op_locations: &mut self.op_locations,
                 lift_failures: &mut self.lift_failures,
-                synthesized: &mut self.op_frames.synthesized,
+                op_methods: &mut self.op_methods,
+                op_frames: &mut self.op_frames,
                 empty_slot_stubs: &mut self.empty_slot_stubs,
             },
         )
@@ -466,7 +475,8 @@ pub struct BodyLifter<'a, 'c> {
     func_methods: &'a mut FxHashMap<String, MethodId>,
     op_locations: &'a mut FxHashMap<Ptr<Operation>, BytecodeSite>,
     lift_failures: &'a mut Vec<LiftFailure>,
-    synthesized: &'a mut FxHashSet<String>,
+    op_methods: &'a mut FxHashMap<Ptr<Operation>, MethodId>,
+    op_frames: &'a mut OpFrames,
     empty_slot_stubs: &'a mut BTreeSet<String>,
 }
 
@@ -490,7 +500,7 @@ impl<'a> BodyLifter<'a, '_> {
             },
         );
         if !slot.has_frame {
-            self.synthesized.insert(slot.symbol.clone());
+            self.op_frames.synthesized.insert(slot.symbol.clone());
         }
         func
     }
@@ -570,6 +580,8 @@ impl<'a> BodyLifter<'a, '_> {
                     &bodies.lambda_sites,
                     self.metadata,
                     self.op_locations,
+                    self.op_methods,
+                    self.op_frames,
                     &mut findings,
                 );
                 (lifted, method_id)
@@ -1058,6 +1070,8 @@ fn lift_method(
     lambda_sites: &LambdaSiteMap,
     metadata: &ProgramMetadata,
     op_locations: &mut FxHashMap<Ptr<Operation>, BytecodeSite>,
+    op_methods: &mut FxHashMap<Ptr<Operation>, MethodId>,
+    op_frames: &mut OpFrames,
     findings: &mut Vec<Finding>,
 ) -> Result<FuncOp, FrontendError> {
     let class_name = method_id.class.as_str();
@@ -1162,6 +1176,9 @@ fn lift_method(
         offsets,
         line_table,
         op_locations,
+        op_methods,
+        op_frames,
+        overpass: None,
         lambda_sites,
         func_region,
         instructions,
@@ -1303,6 +1320,10 @@ struct MethodLifter<'a> {
     offsets: CodeOffsets,
     line_table: Vec<(usize, u32)>,
     op_locations: &'a mut FxHashMap<Ptr<Operation>, BytecodeSite>,
+    op_methods: &'a mut FxHashMap<Ptr<Operation>, MethodId>,
+    op_frames: &'a mut OpFrames,
+    /// The overpass frame of the current instruction, applied once its sites are recorded.
+    overpass: Option<OverpassFrame>,
     lambda_sites: &'a LambdaSiteMap,
     func_region: Ptr<Region>,
     instructions: &'a [Instruction],
@@ -1425,6 +1446,26 @@ impl<'a> MethodLifter<'a> {
                 self.op_locations.insert(op, site);
             }
             cur_bb = new_bb.deref(self.ctx).get_next();
+        }
+    }
+
+    /// Puts the overpass's frame, which has no line, on top of the calling instruction's, as
+    /// the optimizer records a call it inlines.
+    fn record_overpass(&mut self, overpass: OverpassFrame, site: BytecodeSite) {
+        let method = self.op_frames.chains.method_index(self.method_id);
+        let caller = self.op_frames.chains.intern(Frame {
+            method,
+            line: site.line,
+            caller: None,
+        });
+        let no_line = BytecodeSite {
+            bytecode_offset: 0,
+            line: None,
+        };
+        for op in overpass.ops {
+            self.op_locations.insert(op, no_line);
+            self.op_methods.insert(op, overpass.method.clone());
+            self.op_frames.callers.insert(op, caller);
         }
     }
 
@@ -1558,6 +1599,9 @@ impl<'a> MethodLifter<'a> {
                 }
             }
             self.record_new_ops(start_bb, prev_tail_op, prev_last_bb, site);
+            if let Some(overpass) = self.overpass.take() {
+                self.record_overpass(overpass, site);
+            }
             if matches!(outcome, StepOutcome::Terminated) {
                 return Ok(());
             }
@@ -2571,6 +2615,14 @@ impl<'a> MethodLifter<'a> {
                 // The verifier lets any object through here, so the JVM checks it when it runs.
                 let interface = (site.name != "<init>" && self.is_interface(&self.method_id.class))
                     .then(|| self.method_id.class.clone());
+                // The JVM selects the method when it resolves the instruction, so the error
+                // comes before any null check of the receiver.
+                let abstract_call = self.metadata.abstract_special(
+                    self.class_name,
+                    &site.owner,
+                    &site.name,
+                    &site.descriptor,
+                );
                 if let Some(interface) = &interface {
                     let receiver = *site.args.first().expect("invokespecial has a receiver");
                     self.emit_receiver_check(
@@ -2580,6 +2632,22 @@ impl<'a> MethodLifter<'a> {
                         ReceiverRule::InterfaceSpecial,
                         pc,
                     )?;
+                }
+                if let Some(abstract_call) = abstract_call {
+                    self.overpass = abstract_call.overpass.map(|class| OverpassFrame {
+                        method: MethodId {
+                            class,
+                            name: site.name.to_string(),
+                            descriptor: site.descriptor.to_string(),
+                        },
+                        ops: Vec::new(),
+                    });
+                    return self.lift_new_error(
+                        bb,
+                        ABSTRACT_METHOD_ERROR,
+                        &abstract_call.message,
+                        pc,
+                    );
                 }
                 let call = if is_final_object_method(&site.name, &site.descriptor) {
                     // No class overrides it, so `super.getClass()` and its like select what
@@ -2955,6 +3023,11 @@ impl<'a> MethodLifter<'a> {
             None,
         );
         init.get_operation().insert_at_back(*bb, self.ctx);
+        if let Some(overpass) = &mut self.overpass {
+            overpass
+                .ops
+                .extend([new_op.get_operation(), init.get_operation()]);
+        }
         self.emit_exception_check_if_guarded(bb, pc)?;
         self.emit_throw(*bb, object, pc)
     }

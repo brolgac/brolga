@@ -1324,7 +1324,8 @@ fn assert_staged_fixture_parity_all_modes(name: &str, entry: &str) {
 }
 
 /// `super.hashCode()` and its like, compiled when no superclass declared the method, run the
-/// override a superclass has gained since, and `Object`'s once a superclass has lost it.
+/// override a superclass has gained since, and `Object`'s once a superclass has lost it. One
+/// that selects a method made abstract since throws `AbstractMethodError` when it runs.
 #[test]
 fn super_calls_run_the_override_added_after_compilation() {
     assert_staged_fixture_parity_all_modes("SuperOfObject", "SuperOfObject");
