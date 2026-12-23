@@ -404,6 +404,11 @@ mod tests {
         fs::create_dir(&plain).expect("mkdir");
         assert_eq!(entries(&plain), 1, "the entry is not handed on");
 
+        // `Staging` sets the mode again, so this looks at the folder as it is made.
+        let made = temp.path().join("made");
+        MacOs::create_private_folder(&made).expect("a folder");
+        assert_eq!((entries(&made), mode(&made)), (0, 0o700));
+
         let folder = Staging::under(temp.path()).expect("a private folder");
         let object = folder.object();
         create_private(&object).expect("an object file");
