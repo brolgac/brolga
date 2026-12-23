@@ -10,8 +10,11 @@ mod platform;
 
 use platform::ProcessHandle;
 use std::{
-    io::{BufRead, BufReader, Read},
-    os::unix::process::{CommandExt, ExitStatusExt},
+    io::{BufRead, BufReader, Read, Write},
+    os::{
+        fd::{AsFd, AsRawFd},
+        unix::process::{CommandExt, ExitStatusExt},
+    },
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
@@ -150,13 +153,17 @@ fn the_helpers_describe_a_child_from_its_start_to_its_end() {
         || platform::process_state(pid),
         |&state| state == Some('S'),
     );
-    let waiting = platform::waiting_report(pid);
-    assert!(
-        !waiting.is_empty()
-            && waiting
-                .split("; ")
-                .all(|thread| thread.contains(platform::SLEEPING_THREAD)),
-        "`waiting_report` is wrong: every thread of the child sleeps, and it said {waiting:?}"
+    // The state above is that of the child's first thread. The one that reads can take longer.
+    wait_for(
+        "waiting_report",
+        "every thread of the child sleeps",
+        || platform::waiting_report(pid),
+        |waiting| {
+            !waiting.is_empty()
+                && waiting
+                    .split("; ")
+                    .all(|thread| thread.contains(platform::SLEEPING_THREAD))
+        },
     );
 
     let peaks = platform::memory_peaks(pid);
@@ -221,6 +228,35 @@ fn the_helpers_describe_a_child_from_its_start_to_its_end() {
         "`exited_within` is wrong: the child is reaped"
     );
     handle.signal(libc::SIGKILL);
+}
+
+/// macOS makes smaller pipes once a few hundred are open, so some are held here.
+#[test]
+fn a_filled_pipe_has_the_room_asked_for() {
+    // SAFETY: Both calls read or write one live `rlimit`.
+    unsafe {
+        let mut limit: libc::rlimit = std::mem::zeroed();
+        assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit), 0);
+        limit.rlim_cur = limit.rlim_cur.max(limit.rlim_max.min(2048));
+        assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &limit), 0);
+    }
+    let mut held = Vec::new();
+    for others in [0, 400] {
+        while held.len() < others {
+            held.push(std::io::pipe().expect("a pipe"));
+        }
+        for room in [0, 1, 100] {
+            let (read, write) = std::io::pipe().expect("a pipe");
+            platform::fill_pipe(read.as_fd(), write.as_fd(), room);
+            // SAFETY: `F_SETFL` changes only the flags of the pipe made here.
+            let set = unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+            assert_eq!(set, 0);
+            let fits = std::iter::repeat_with(|| (&write).write(b"x"))
+                .take_while(Result::is_ok)
+                .count();
+            assert_eq!(fits, room, "with {others} other pipes open");
+        }
+    }
 }
 
 #[test]

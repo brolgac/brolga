@@ -6529,13 +6529,11 @@ fn a_project_folder_that_cannot_be_searched_stops_the_build() {
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
-    assert!(
-        stderr.contains(&format!(
-            "brolgac: cannot search {} for brolga.toml: Permission denied",
-            sub.display()
-        )),
-        "{stderr}"
-    );
+    // macOS cannot name the folder either.
+    let named = [&*sub.to_string_lossy(), "the current folder"].map(|folder| {
+        format!("brolgac: cannot search {folder} for brolga.toml: Permission denied")
+    });
+    assert!(named.iter().any(|line| stderr.contains(line)), "{stderr}");
 }
 
 /// A bad value, a missing or repeated option and the removed spellings each exit with status 2 and

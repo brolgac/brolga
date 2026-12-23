@@ -94,7 +94,7 @@ enum ProjectChoice {
 const EXIT_UNSUPPORTED: i32 = 3;
 
 fn usage() -> &'static str {
-    "Usage: brolgac [-cp <classpath>] [--main=<class>] [-o <output>] [options]\n       brolgac <class file|dir> ... [--main=<class>] [-o <output>] [options]\n       brolgac --explain [name] | --settings=<binary> | --build-stdlib=<dir> | --builtin-classes | --builtin-calls | --notices | --help | --version"
+    "Usage: brolgac [-cp <classpath>] [--main=<class>] [-o <output>] [options]\n       brolgac <class file|dir> ... [--main=<class>] [-o <output>] [options]\n       brolgac --explain [name] | --agents.md | --settings=<binary> | --build-stdlib=<dir> | --builtin-classes | --builtin-calls | --notices | --help | --version"
 }
 
 fn help() -> String {
@@ -109,7 +109,14 @@ Project file:
   directory that holds .git. Paths in it are relative to its folder. Each of those options
   overrides the file. A build that writes a binary prints every override on stderr, and the
   binary records the settings it was built with; --check lists overrides in its JSON, and --run
-  prints nothing about settings, since its output is the program's.
+  prints nothing about settings, since its output is the program's. Each key may be left out:
+      [program]
+      main = \"App\"
+      classpath = [\"classes\", \"lib.jar\"]
+      resources = \"referenced\"
+      assertions = false
+      max-heap = \"512m\"
+      stack-size = \"2m\"
   --project=<file>     read this project file instead.
   --no-project         read no project file and print nothing about settings.
 
@@ -151,12 +158,16 @@ Output:
                        The exit status is the program's. When -o would refuse the program,
                        nothing runs and the status is 3. A program can exit 3 itself, so read
                        stderr to tell the two apart.
-  --explain [name]     explain a finding or feature; without a name, list names.
+  --explain [name]     explain a finding or feature; without a name, list names. LeftOut and
+                       Differences list what is left out and what differs from a JVM.
   --check              report what would not compile, without compiling. With --main, the
                        exit status is 3 when -o would refuse the program, and 0 when it would
                        not, including when the only gaps are in code that cannot run. Without
-                       --main there is no program to judge: it lists every method's gaps and
-                       exits 0. A check that cannot run or a refused class path exits 1.
+                       --main there is no program to judge: a completed check lists every
+                       method's gaps and exits 0. A refused class path, such as one with an
+                       unreadable jar or a newer class file, exits 1. With or without --main,
+                       any other finding that stops the check exits 3, even one for a preview
+                       class that nothing uses.
     --perf             with --check and --main, also report where the program will be slow.
     --check-exceptions=immediate|transitive
                        with --check and --main, report unthrown declared checked exceptions and
@@ -188,9 +199,9 @@ Code generation:
   --target-cpu=baseline|native
                        the CPU features the binary may use. baseline (the default) is
                        x86-64-v2 on x86-64, so the binary runs on any x86-64 CPU since about
-                       2009; on aarch64 it is the build machine's features for now. native uses
-                       every feature of the build machine, and the binary may stop with an
-                       illegal instruction on another CPU. --settings shows the level. Never
+                       2009, and armv8.0-a on aarch64, so it runs on any aarch64 CPU. native
+                       uses every feature of the build machine, and the binary may stop with
+                       an illegal instruction on another CPU. --settings shows the level. Never
                        changes output. --run always uses the build machine's features.
   --trap-proofs        check what the optimizer proved instead of trusting it: the null,
                        bounds and array store checks it removed, the target of each call it
@@ -230,6 +241,8 @@ Diagnostics:
                        On by default in a compiler built with debug assertions.
   -h, --help, --version
 \nTools:
+  --agents.md            print, in Markdown, where a coding agent finds each answer about this
+                         version. A project's own AGENTS.md names the command.
   --settings=<binary>    print the project settings a binary was built with.
   --notices              print the licence notices every built program carries: this
                          project's own and those of the code from other projects linked in.
@@ -506,6 +519,16 @@ fn main() {
         }
         return;
     }
+    if first_option == Some(CliOption::AgentsGuide) {
+        if first_arg.next().is_some() {
+            usage_error("--agents.md takes no other argument");
+        }
+        write_to(
+            Stream::Out("the guide"),
+            &brolgac::agents::installed_guide(),
+        );
+        return;
+    }
     if first_option == Some(CliOption::Version) {
         say!(
             "the version",
@@ -727,6 +750,7 @@ fn main() {
                 }
             },
             CliOption::Explain
+            | CliOption::AgentsGuide
             | CliOption::Help
             | CliOption::Version
             | CliOption::Notices
@@ -1338,12 +1362,20 @@ fn exit_without_freeing(retained: Retained<'_>) -> ! {
 /// Reads the project file `choice` names and puts the command line's settings over it. With
 /// `report`, prints where they came from. A bad file ends the build.
 fn resolve_project(choice: ProjectChoice, cli: &ProgramTable, report: bool) -> Project {
-    let cwd = env::current_dir().expect("the build has a current directory");
+    // macOS cannot name a folder whose parent this user cannot search, and no system names one that
+    // is gone.
+    let cwd = env::current_dir();
     let path = match choice {
-        ProjectChoice::Discover => project::discover(&cwd).unwrap_or_else(|e| {
-            note!("brolgac: {e}");
-            process::exit(2);
-        }),
+        ProjectChoice::Discover => {
+            let cwd = cwd.as_ref().unwrap_or_else(|e| {
+                note!("brolgac: cannot search the current folder for brolga.toml: {e}");
+                process::exit(2);
+            });
+            project::discover(cwd).unwrap_or_else(|e| {
+                note!("brolgac: {e}");
+                process::exit(2);
+            })
+        }
         ProjectChoice::File(path) => Some(path),
         ProjectChoice::Ignore => return Project::resolve(None, cli),
     };
@@ -1352,7 +1384,7 @@ fn resolve_project(choice: ProjectChoice, cli: &ProgramTable, report: bool) -> P
             note!("brolgac: {e}");
             process::exit(2);
         });
-        if report && path.parent() != Some(cwd.as_path()) {
+        if report && path.parent() != cwd.as_deref().ok() {
             note!("brolgac: project file {}", path.display());
         }
         (path, table)
@@ -1475,6 +1507,7 @@ mod tests {
             | CliOption::Project
             | CliOption::NoProject
             | CliOption::Explain
+            | CliOption::AgentsGuide
             | CliOption::Help
             | CliOption::Version
             | CliOption::Notices

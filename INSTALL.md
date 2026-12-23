@@ -92,6 +92,16 @@ brolgac -cp classes --main Hello -o hello
 - The binary is one file. The destination needs a compatible glibc and CPU, as described above.
 - The binary is stripped of symbols, which keeps it small. Build with `--no-strip` to keep them for `gdb` and `perf`.
 
+## Working with a coding agent
+
+Put this line in your project's own `AGENTS.md`, or the file your agent reads in its place.
+
+```markdown
+This project is built with brolgac. Run `brolgac --agents.md` before you add a dependency or fix a refused build.
+```
+
+The command prints a short table of contents for the installed version: where to find how to check and build, what a refusal means, what is left out and what differs from a JVM. Leave its output out of your file, so that it cannot go stale.
+
 ## Coming from `java` options
 
 A built program passes every argument to `main`, as `java App args` does for what follows the class name. `./hello -Xmx64m` sets no heap limit. A built program reads a subset of JVM options from `JAVA_TOOL_OPTIONS`; other options can stop startup.
@@ -177,7 +187,9 @@ With the built-in symbols for `Locale.ROOT`, `SimpleDateFormat` throws `Unsuppor
 
 The default locale comes from `LC_ALL` first, then `LC_MESSAGES` for display or `LC_CTYPE` for formatting, then `LANG`. A locale the machine lacks gives US English. The program starts even if it has no formatting data for the locale. When a call needs that data, the exception names the locale and the environment variable.
 
-Run with `LC_ALL=C.UTF-8` for English and UTF-8 output, or call `Locale.setDefault(Locale.US)` in the program. With `LC_ALL=C` you get US English and ASCII output.
+On macOS the default locale is the first preferred language of the system settings, as on the JVM, and the variables count only when there is none. For US English, set `JAVA_TOOL_OPTIONS="-Duser.language=en -Duser.country=US"`. The exception's advice to set `LC_ALL` doesn't help there.
+
+On Linux, run with `LC_ALL=C.UTF-8` for English and UTF-8 output, or call `Locale.setDefault(Locale.US)` in the program. With `LC_ALL=C` you get US English and ASCII output.
 
 ## Threads
 

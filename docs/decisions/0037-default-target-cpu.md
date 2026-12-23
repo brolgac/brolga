@@ -1,11 +1,11 @@
 # 0037: x86-64 binaries target x86-64-v2 by default; the build machine's CPU is an opt-in
 
-- Status: adopted; aarch64 not decided
+- Status: adopted
 - Date: 2026-12-06
 
 ## Decision
 
-On x86-64 a built binary uses the x86-64-v2 feature level, whatever CPU built it. `--target-cpu=native` opts into every feature the build machine reports, and the binary's settings record names the level. `--run` keeps host detection, since it runs where it compiles. aarch64 keeps host detection for now and its record says `native`.
+On x86-64 a built binary uses the x86-64-v2 feature level, whatever CPU built it. `--target-cpu=native` opts into every feature the build machine reports, and the binary's settings record names the level. `--run` keeps host detection, since it runs where it compiles. On aarch64 a built binary uses ARMv8.0, and its record says `armv8.0-a`.
 
 It is a build setting under principle 1: it changes speed and which CPUs run a binary, never what the binary prints. It is recorded all the same, because a natively built binary can stop with an illegal instruction on another CPU.
 
@@ -17,6 +17,11 @@ It is a build setting under principle 1: it changes speed and which CPUs run a b
 - Cranelift 0.138.1's `x86-64-v3` preset omits `has_avx`, and without that flag Cranelift emits no VEX encoding at all, so the preset gave the same code as v2. True v3 needs `has_avx` enabled by hand; with it, native and v3 gave identical `.text` and data.
 - A differential test decodes every compiled method of a default build (71,873 instructions, none VEX) and of a native build (326 VEX on an AVX host), and checks the record's line. It fails when the default is switched and when the record and the code disagree.
 
+On aarch64 (issue 483), against a build with host detection:
+
+- The code of 42 benchmark programs is the same bytes, and so are 537 of 549 fixtures. The other 12 differ in one instruction, a `double` constant loaded through a half-precision register, which an ARMv8.0 CPU does not have.
+- The test of the level reads only the methods the compiler generates. The runtime needs no test of its own. On Linux, Rust builds it for `aarch64-unknown-linux-gnu` with nothing beyond `neon`, which is plain ARMv8.0. On macOS, its target is the M1, which is the oldest Mac that a binary has to run on.
+
 ## Given up
 
 - AVX, BMI and FMA-capable code by default. None of the ten programs gained from them.
@@ -25,4 +30,3 @@ It is a build setting under principle 1: it changes speed and which CPUs run a b
 ## What would reopen it
 
 - A measured program gaining from AVX or BMI, or Cranelift starting to use wider vectors: then v3 with `has_avx` is worth measuring as the default.
-- aarch64: Linux host detection enables `lse`, `pauth`, `fp16`, `dotprod` and `i8mm`, and the compiler emits none of the operations they affect, so identical code to ARMv8.0 is expected. A `.text` comparison on an aarch64 machine settles it, and a fixed level follows.

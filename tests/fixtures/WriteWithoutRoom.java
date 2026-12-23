@@ -7,7 +7,7 @@ import java.io.IOException;
  * {@code MODE} picks the stream and who writes. {@code HOOK} set to {@code none} leaves the
  * shutdown hook unregistered.
  */
-public class NonBlockingWrite {
+public class WriteWithoutRoom {
     public static void main(String[] args) throws Exception {
         String mode = System.getenv("MODE");
         if (!"none".equals(System.getenv("HOOK"))) {

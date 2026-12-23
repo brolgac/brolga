@@ -7,7 +7,9 @@ use std::{
     process::{Command, Stdio},
 };
 
-use brolgac::{Assertions, Limits, OptConfig, ProgramSettings, Symbols, VerifyCodegen};
+use brolgac::{
+    Assertions, Limits, OptConfig, ProgramSettings, Symbols, VerifyCodegen, project::ProjectSetting,
+};
 use tempfile::TempDir;
 
 use super::common::{
@@ -16,7 +18,12 @@ use super::common::{
     javac_with_stdlib, jspecify_annotations_cp, run_tool, runtime_staticlib, stdlib_classes,
     stdlib_dir, test_build, workspace_root,
 };
-use crate::{compile_cache, javac_cache, oracle, test_program::TestProgram, test_stdlib};
+use crate::{
+    compile_cache, javac_cache, oracle,
+    platform::{self, on_linux},
+    test_program::TestProgram,
+    test_stdlib,
+};
 
 #[test]
 fn reachable_nonempty_finalizer_warns_once_and_other_classes_do_not() {
@@ -1230,33 +1237,115 @@ fn symbol_table(exe: &Path) -> (bool, bool) {
     (has_table, names_methods)
 }
 
-/// The encodings of the instructions in the program's generated methods (`jm_` symbols) of the
-/// binary at `exe`, with how many use each.
-#[cfg(target_arch = "x86_64")]
-fn generated_encodings(exe: &Path) -> std::collections::BTreeMap<String, usize> {
-    use iced_x86::{Decoder, DecoderOptions};
+/// The code of each generated method (`jm_` symbols) of the binary at `exe`, with its address. A
+/// Mach-O symbol has no size, so there a method lasts until the next symbol.
+fn generated_code(exe: &Path) -> Vec<(u64, Vec<u8>)> {
     use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
 
     let bytes = fs::read(exe).expect("the binary is readable");
     let file = object::File::parse(&*bytes).expect("the binary is an object file");
-    let mut counts = std::collections::BTreeMap::new();
+    let macho = file.format() == object::BinaryFormat::MachO;
+    let starts: std::collections::BTreeSet<u64> = file
+        .symbols()
+        .filter(|symbol| symbol.kind() == SymbolKind::Text)
+        .map(|symbol| symbol.address())
+        .collect();
+    let mut methods = Vec::new();
     for symbol in file.symbols() {
         let name = symbol.name().expect("a symbol has a readable name");
-        if symbol.kind() != SymbolKind::Text || !name.starts_with("jm_") || symbol.size() == 0 {
+        // Mach-O puts an underscore before every name.
+        let name = if macho {
+            name.strip_prefix('_').unwrap_or(name)
+        } else {
+            name
+        };
+        if symbol.kind() != SymbolKind::Text || !name.starts_with("jm_") {
+            continue;
+        }
+        let size = if macho {
+            let next = starts.range(symbol.address() + 1..).next();
+            next.map_or(0, |next| next - symbol.address())
+        } else {
+            symbol.size()
+        };
+        if size == 0 {
             continue;
         }
         let section = file
             .section_by_index(symbol.section_index().expect("a text symbol has a section"))
             .expect("a symbol's section exists");
         let code = section
-            .data_range(symbol.address(), symbol.size())
+            .data_range(symbol.address(), size)
             .expect("a symbol's range lies in its section")
             .expect("a text section has file data");
-        for instr in Decoder::with_ip(64, code, symbol.address(), DecoderOptions::NONE) {
+        methods.push((symbol.address(), code.to_vec()));
+    }
+    methods
+}
+
+/// The encodings of the instructions in the program's generated methods of the binary at `exe`,
+/// with how many use each.
+#[cfg(target_arch = "x86_64")]
+fn generated_encodings(exe: &Path) -> std::collections::BTreeMap<String, usize> {
+    use iced_x86::{Decoder, DecoderOptions};
+
+    let mut counts = std::collections::BTreeMap::new();
+    for (address, code) in generated_code(exe) {
+        for instr in Decoder::with_ip(64, &code, address, DecoderOptions::NONE) {
             *counts.entry(format!("{:?}", instr.encoding())).or_insert(0) += 1;
         }
     }
     counts
+}
+
+/// The extension of ARMv8.0 that the instruction `word` belongs to, of those Cranelift can use:
+/// `lse`, `fp16`, `dotprod`, `i8mm` and `pauth`. The patterns are from the Arm Architecture
+/// Reference Manual's encoding index for A64.
+#[cfg(target_arch = "aarch64")]
+fn extension_above_armv8_0(word: u32) -> Option<&'static str> {
+    let is = |mask: u32, value: u32| word & mask == value;
+    // Atomic memory operations with their `swp`, then `cas`, then `casp`.
+    if is(0x3b20_0c00, 0x3820_0000) || is(0x3fa0_7c00, 0x08a0_7c00) || is(0xbfa0_7c00, 0x0820_7c00)
+    {
+        return Some("lse");
+    }
+    // Scalar floating point on half precision. ARMv8.0 has only the conversions, `fcvt`.
+    if is(0x5fe0_0000, 0x1ee0_0000) && !is(0xffff_7c00, 0x1ee2_4000) {
+        return Some("fp16");
+    }
+    // `fmadd` and its three relatives on half precision.
+    if is(0xffc0_0000, 0x1fc0_0000) {
+        return Some("fp16");
+    }
+    if is(0x9f20_fc00, 0x0e00_9400) {
+        return Some("dotprod");
+    }
+    // `usdot`, then the matrix products `smmla`, `ummla` and `usmmla`.
+    if is(0xbfe0_fc00, 0x0e80_9c00) || is(0xdfe0_f400, 0x4e80_a400) {
+        return Some("i8mm");
+    }
+    // Branches and returns that check a pointer. The forms in the hint space run everywhere.
+    if is(0xfe9f_f800, 0xd61f_0800) || is(0xfe9f_f800, 0xd71f_0800) {
+        return Some("pauth");
+    }
+    None
+}
+
+/// How many instructions the generated methods of the binary at `exe` hold, and how many of them
+/// belong to each extension of ARMv8.0.
+#[cfg(target_arch = "aarch64")]
+fn generated_extensions(exe: &Path) -> (usize, std::collections::BTreeMap<&'static str, usize>) {
+    let mut total = 0;
+    let mut counts = std::collections::BTreeMap::new();
+    for (_, code) in generated_code(exe) {
+        for word in code.as_chunks().0 {
+            total += 1;
+            if let Some(extension) = extension_above_armv8_0(u32::from_le_bytes(*word)) {
+                *counts.entry(extension).or_insert(0) += 1;
+            }
+        }
+    }
+    (total, counts)
 }
 
 /// Every test build verifies its CLIF, and the check changes no byte of what is built.
@@ -1458,18 +1547,14 @@ fn main_installs_the_panic_hook_before_anything_else() {
     );
 }
 
-/// A default build needs only x86-64-v2, whatever CPU built it: its generated methods hold no
-/// VEX or EVEX instruction. `--target-cpu=native` uses the build machine's AVX where it has
-/// one. Both print what the JVM prints, and the settings record names each level.
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn a_default_build_needs_only_x86_64_v2_and_records_its_level() {
-    let work = TempDir::new().expect("temp dir");
-    let classes = work.path().join("classes");
+/// Builds `tests/fixtures/<main>.java` at `flags`, checks that it prints what the JVM prints, and
+/// returns the binary and its settings record.
+fn build_at_cpu_level(work: &Path, main: &str, flags: &[&str], name: &str) -> (PathBuf, String) {
+    let classes = work.join("classes");
     let javac = javac_command()
         .arg("-d")
         .arg(&classes)
-        .arg(workspace_root().join("tests/fixtures/OrbitSteps.java"))
+        .arg(workspace_root().join(format!("tests/fixtures/{main}.java")))
         .cached_output()
         .expect("javac");
     assert!(
@@ -1480,48 +1565,55 @@ fn a_default_build_needs_only_x86_64_v2_and_records_its_level() {
     let java = oracle::java()
         .arg("-cp")
         .arg(&classes)
-        .arg("OrbitSteps")
+        .arg(main)
         .output()
         .expect("java")
         .stdout;
-    let build = |flags: &[&str], name: &str| {
-        let exe = work.path().join(name);
-        // `generated_encodings` finds the methods by symbol.
-        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
-            .args(flags)
-            .arg("--no-strip")
-            .arg("-cp")
-            .arg(&classes)
-            .arg("--main")
-            .arg("OrbitSteps")
-            .arg("--no-project")
-            .arg("-o")
-            .arg(&exe)
-            .arg("--stdlib")
-            .arg(stdlib_dir())
-            .arg("--runtime")
-            .arg(runtime_staticlib())
-            .output()
-            .expect("brolgac");
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(
-            Command::new(&exe).test_output("OrbitSteps").stdout,
-            java,
-            "{flags:?}"
-        );
-        let settings = Command::new(env!("CARGO_BIN_EXE_brolgac"))
-            .arg("--settings")
-            .arg(&exe)
-            .output()
-            .expect("brolgac --settings");
-        (exe, String::from_utf8(settings.stdout).unwrap())
-    };
+    let exe = work.join(name);
+    // `generated_code` finds the methods by symbol.
+    let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .args(flags)
+        .arg("--no-strip")
+        .arg("-cp")
+        .arg(&classes)
+        .arg("--main")
+        .arg(main)
+        .arg("--no-project")
+        .arg("-o")
+        .arg(&exe)
+        .arg("--stdlib")
+        .arg(stdlib_dir())
+        .arg("--runtime")
+        .arg(runtime_staticlib())
+        .output()
+        .expect("brolgac");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        Command::new(&exe).test_output(main).stdout,
+        java,
+        "{flags:?}"
+    );
+    let settings = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .arg("--settings")
+        .arg(&exe)
+        .output()
+        .expect("brolgac --settings");
+    let record = String::from_utf8(settings.stdout).expect("the settings record is UTF-8");
+    (exe, record)
+}
 
-    let (default, record) = build(&[], "default");
+/// A default build needs only x86-64-v2, whatever CPU built it: its generated methods hold no
+/// VEX or EVEX instruction. `--target-cpu=native` uses the build machine's AVX where it has
+/// one. Both print what the JVM prints, and the settings record names each level.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_default_build_needs_only_x86_64_v2_and_records_its_level() {
+    let work = TempDir::new().expect("temp dir");
+    let (default, record) = build_at_cpu_level(work.path(), "OrbitSteps", &[], "default");
     assert!(record.contains("target-cpu = \"x86-64-v2\""), "{record}");
     let encodings = generated_encodings(&default);
     assert!(
@@ -1530,13 +1622,41 @@ fn a_default_build_needs_only_x86_64_v2_and_records_its_level() {
     );
     assert_eq!(encodings.len(), 1, "only legacy encodings: {encodings:?}");
 
-    let (native, record) = build(&["--target-cpu=native"], "native");
+    let native = ["--target-cpu=native"];
+    let (native, record) = build_at_cpu_level(work.path(), "OrbitSteps", &native, "native");
     assert!(record.contains("target-cpu = \"native\""), "{record}");
     if std::arch::is_x86_feature_detected!("avx") {
         let encodings = generated_encodings(&native);
         assert!(
             encodings.contains_key("VEX"),
             "native uses AVX: {encodings:?}"
+        );
+    }
+}
+
+/// A default build needs only ARMv8.0, whatever CPU built it: its generated methods hold no
+/// instruction of a later extension. `--target-cpu=native` loads the smallest `double` through a
+/// half-precision register where the build machine has them, and an ARMv8.0 CPU stops there with
+/// an illegal instruction. Both print what the JVM prints, and the settings record names each
+/// level.
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn a_default_build_needs_only_armv8_0_and_records_its_level() {
+    let work = TempDir::new().expect("temp dir");
+    let (default, record) = build_at_cpu_level(work.path(), "SmallestDoubles", &[], "default");
+    let (total, extensions) = generated_extensions(&default);
+    assert!(total > 1000, "{total} instructions");
+    assert!(extensions.is_empty(), "only ARMv8.0: {extensions:?}");
+    assert!(record.contains("target-cpu = \"armv8.0-a\""), "{record}");
+
+    let native = ["--target-cpu=native"];
+    let (native, record) = build_at_cpu_level(work.path(), "SmallestDoubles", &native, "native");
+    assert!(record.contains("target-cpu = \"native\""), "{record}");
+    if std::arch::is_aarch64_feature_detected!("fp16") {
+        let (_, extensions) = generated_extensions(&native);
+        assert!(
+            extensions.contains_key("fp16"),
+            "native uses fp16: {extensions:?}"
         );
     }
 }
@@ -2091,18 +2211,23 @@ fn an_output_that_is_not_a_plain_file_is_treated_as_cc_treats_it() {
             "{who} replaces the link"
         );
         assert_eq!(fs::read_to_string(&target).expect("read"), "linked to");
-        assert_eq!(
-            fs::read_link(out.join(&device)).expect("still a link"),
-            Path::new("/dev/null"),
-            "{who}"
-        );
-        assert!(
-            fs::metadata(out.join(&device))
-                .expect("device")
-                .file_type()
-                .is_char_device(),
-            "{who}"
-        );
+        // Apple's linker replaces a link to a device, and `brolgac` keeps it everywhere.
+        if who == "brolgac"
+            || on_linux("needs a macOS expectation: `cc` replaces a link to a device")
+        {
+            assert_eq!(
+                fs::read_link(out.join(&device)).expect("still a link"),
+                Path::new("/dev/null"),
+                "{who}"
+            );
+            assert!(
+                fs::metadata(out.join(&device))
+                    .expect("device")
+                    .file_type()
+                    .is_char_device(),
+                "{who}"
+            );
+        }
 
         for output in [directory.as_str(), "missing/app"] {
             assert!(!build(output).status.success(), "{who}: {output}");
@@ -3217,14 +3342,7 @@ fn an_unwritable_standard_stream_never_ends_the_run_with_a_panic() {
             .output()
             .unwrap()
     };
-    let full = || {
-        Stdio::from(
-            fs::OpenOptions::new()
-                .write(true)
-                .open("/dev/full")
-                .unwrap(),
-        )
-    };
+    let full = || Stdio::from(platform::full_stream());
     let closed = || {
         let (reader, writer) = std::io::pipe().unwrap();
         drop(reader);
@@ -3251,6 +3369,7 @@ fn an_unwritable_standard_stream_never_ends_the_run_with_a_panic() {
     let cases: Vec<(Vec<String>, i32, Option<&str>)> = vec![
         (alone(&["--help"]), 0, Some("the help")),
         (alone(&["--explain"]), 0, Some("the explanation")),
+        (alone(&["--agents.md"]), 0, Some("the guide")),
         (alone(&["--version"]), 0, Some("the version")),
         (alone(&["--builtin-classes"]), 0, Some("the class list")),
         (alone(&["--builtin-calls"]), 0, Some("the answers")),
@@ -3744,4 +3863,341 @@ fn referrers(path: &Path, prefix: &str, empty: &BTreeSet<String>) -> BTreeMap<St
         referrer.references.sort();
     }
     found
+}
+
+/// The commands of `text`: each code span that runs `brolgac` or `javac`.
+fn named_commands(text: &str) -> Vec<Vec<String>> {
+    text.lines()
+        .flat_map(|line| line.split('`').skip(1).step_by(2))
+        .filter(|span| span.starts_with("brolgac ") || span.starts_with("javac "))
+        .map(|span| span.split_whitespace().map(str::to_owned).collect())
+        .collect()
+}
+
+/// Runs a command as the `--agents.md` guide writes it, in `dir`. A command that builds, checks
+/// or runs a program also gets the tests' library and runtime, and one that runs it is limited
+/// as the program is.
+fn run_as_written(dir: &Path, command: &[String]) -> std::process::Output {
+    let (tool, args) = command.split_first().expect("a command has a name");
+    let mut run = if tool == "javac" {
+        javac_command()
+    } else {
+        Command::new(env!("CARGO_BIN_EXE_brolgac"))
+    };
+    run.current_dir(dir).args(args);
+    if tool == "brolgac" && !["--help", "--explain"].contains(&args[0].as_str()) {
+        run.arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib());
+    }
+    if args.iter().any(|arg| arg == "--run") {
+        run.test_output("App")
+    } else {
+        run.output().expect("the command runs")
+    }
+}
+
+fn printed(args: &[&str]) -> String {
+    let empty = TempDir::new().expect("an empty folder");
+    let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .env_clear()
+        .current_dir(empty.path())
+        .args(args)
+        .output()
+        .expect("brolgac runs");
+    assert!(
+        out.status.success() && out.stderr.is_empty(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).expect("UTF-8 text")
+}
+
+/// A project in an empty folder: `src/App.java` holds `app`, and `lib.jar` a class it may call.
+fn guide_project(app: &str) -> TempDir {
+    let work = TempDir::new().expect("a project folder");
+    let dir = work.path();
+    for folder in ["src", "lib"] {
+        fs::create_dir(dir.join(folder)).expect("a source folder");
+    }
+    fs::write(dir.join("src/App.java"), app).expect("the program writes");
+    fs::write(
+        dir.join("lib/Lib.java"),
+        "public class Lib { public static int one() { return 1; } }\n",
+    )
+    .expect("the library writes");
+    run_tool(dir, "javac", &["-d", "lib/classes", "lib/Lib.java"]);
+    run_tool(
+        dir,
+        "jar",
+        &["--create", "--file", "lib.jar", "-C", "lib/classes", "."],
+    );
+    work
+}
+
+#[test]
+fn the_agents_guide_and_the_lists_it_names_need_no_project_and_no_tools() {
+    let guide = printed(&["--agents.md"]);
+    assert!(guide.starts_with("# brolgac "), "{guide}");
+    let (_, after) = guide
+        .split_once("source checkout, `")
+        .expect("a development build says where its documents are");
+    let root = Path::new(after.split_once('`').expect("the path closes").0);
+    assert!(root.join("docs/findings-json.md").is_file(), "{root:?}");
+    for name in ["LeftOut", "Differences"] {
+        let page = printed(&["--explain", name]);
+        assert!(page.starts_with(&format!("# {name}\n")), "{page}");
+    }
+}
+
+#[test]
+fn every_entry_of_the_agents_guide_has_a_command_or_a_document() {
+    let guide = printed(&["--agents.md"]);
+    let entries: Vec<&str> = guide
+        .lines()
+        .filter(|line| line.starts_with("- "))
+        .collect();
+    assert!(!entries.is_empty(), "{guide}");
+    for entry in entries {
+        let document = ["`docs/", "`tests/", "`INSTALL.md"]
+            .iter()
+            .any(|start| entry.contains(start));
+        assert!(document || !named_commands(entry).is_empty(), "{entry}");
+    }
+}
+
+/// Runs `commands` in `dir`, each of which must succeed. The program that `--run` runs and the
+/// one built as `app` must behave as `App` does on a JVM with `class_path`.
+fn follow_the_guide(dir: &Path, commands: &[Vec<String>], class_path: &str) {
+    let mut runs = Vec::new();
+    for command in commands {
+        let out = run_as_written(dir, command);
+        assert!(
+            out.status.success(),
+            "{command:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if command.iter().any(|word| word == "--run") {
+            runs.push(("--run", out));
+        } else if command.iter().any(|word| word == "--format=json") {
+            let report: serde_json::Value =
+                serde_json::from_slice(&out.stdout).expect("one JSON document");
+            assert_eq!(report["summary"]["program_findings"], 0, "{report}");
+        }
+    }
+    let built = Command::new(dir.join("app")).test_output("App");
+    runs.push(("the built program", built));
+    assert_eq!(runs.len(), 2, "the guide runs and builds: {commands:?}");
+    let jvm = oracle::java()
+        .current_dir(dir)
+        .args(["-cp", class_path, "App"])
+        .output()
+        .expect("java runs");
+    for (what, out) in &runs {
+        assert_same_output(what, out, &jvm);
+    }
+}
+
+/// Writes the project file that `--help` shows, which the guide says is enough for a bare
+/// check. Its class path is `classes` and `lib.jar`.
+fn write_the_project_file_of_help(dir: &Path) {
+    let help = printed(&["--help"]);
+    let project: Vec<&str> = help
+        .lines()
+        .skip_while(|line| line.trim() != "[program]")
+        .take_while(|line| line.trim() == "[program]" || line.contains(" = "))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        project.len(),
+        1 + ProjectSetting::ALL.len(),
+        "a header and every key: {project:?}"
+    );
+    fs::write(dir.join("brolga.toml"), project.join("\n")).expect("the project file writes");
+}
+
+/// Every command of the guide that can run as printed. The one left out takes the name of a
+/// finding, which `a_refused_build_is_answered_as_the_agents_guide_says` gets from a refusal.
+fn commands_that_run_as_printed(guide: &str) -> Vec<Vec<String>> {
+    let (named, commands): (Vec<_>, Vec<_>) = named_commands(guide)
+        .into_iter()
+        .partition(|command| command.iter().any(|word| word == "<name>"));
+    assert_eq!(named, [["brolgac", "--explain", "<name>"]]);
+    assert!(commands.len() >= 10, "{commands:?}");
+    commands
+}
+
+#[test]
+fn every_command_the_agents_guide_names_runs() {
+    let commands = commands_that_run_as_printed(&printed(&["--agents.md"]));
+    let work = guide_project(
+        "public class App { public static void main(String[] args) { \
+         System.out.println(\"hello\"); } }\n",
+    );
+    let dir = work.path();
+    write_the_project_file_of_help(dir);
+    follow_the_guide(dir, &commands, "classes");
+}
+
+/// What the guide says about a project with jars, up to the class paths it gives: the commands
+/// that compile the sources, and those that check, run or build and have `-cp`.
+const JAR_SENTENCE: &str = "With jars, put them on `-cp` to compile the sources, and to check, \
+     run or build the program where the command has `-cp`: ";
+
+/// The guide's commands for a project with `lib.jar`, and the class path it gives `brolgac`.
+/// The commands the jar sentence names get the class paths it gives. The others, the lookups
+/// among them, are as printed.
+fn guide_commands_with_the_jar() -> (Vec<Vec<String>>, String) {
+    let guide = printed(&["--agents.md"]);
+    let (_, after) = guide
+        .split_once(JAR_SENTENCE)
+        .unwrap_or_else(|| panic!("the guide does not say {JAR_SENTENCE:?}:\n{guide}"));
+    let paths = after.lines().next().expect("the class paths follow");
+    let spans: Vec<&str> = paths.split('`').skip(1).step_by(2).collect();
+    let [for_javac, "javac", for_brolgac, "brolgac"] = spans[..] else {
+        panic!("a class path for `javac`, then one for `brolgac`: {paths}");
+    };
+    let mut commands = commands_that_run_as_printed(&guide);
+    for command in &mut commands {
+        let compiles = command[0] == "javac";
+        let path = if compiles { for_javac } else { for_brolgac };
+        match command.iter().position(|word| word == "-cp") {
+            Some(at) => command[at + 1] = path.to_owned(),
+            None if compiles => {
+                command.splice(1..1, ["-cp", path].map(str::to_owned));
+            }
+            None => {}
+        }
+    }
+    (commands, for_brolgac.to_owned())
+}
+
+const APP_THAT_CALLS_THE_JAR: &str = "public class App { public static void main(String[] args) { \
+     System.out.println(Lib.one()); } }\n";
+
+#[test]
+fn the_agents_guide_takes_a_jar_on_every_class_path() {
+    let work = guide_project(APP_THAT_CALLS_THE_JAR);
+    write_the_project_file_of_help(work.path());
+    let (commands, class_path) = guide_commands_with_the_jar();
+    follow_the_guide(work.path(), &commands, &class_path);
+}
+
+#[test]
+fn a_class_nothing_uses_can_fail_the_check_the_agents_guide_names() {
+    let work = guide_project(APP_THAT_CALLS_THE_JAR);
+    let dir = work.path();
+    // Primitive types in patterns are a preview feature in Java 25, so javac marks the class.
+    fs::write(
+        dir.join("lib/Unused.java"),
+        "public class Unused { public static boolean small(int i) { \
+         return i instanceof byte b; } }\n",
+    )
+    .expect("the unused class writes");
+    run_tool(
+        dir,
+        "javac",
+        &[
+            "--release",
+            "25",
+            "--enable-preview",
+            "-d",
+            "lib/classes",
+            "lib/Unused.java",
+        ],
+    );
+    run_tool(
+        dir,
+        "jar",
+        &["--create", "--file", "lib.jar", "-C", "lib/classes", "."],
+    );
+
+    // What the guide says about the exit status of the checks.
+    let guide = printed(&["--agents.md"]);
+    for said in [
+        "(exit 3: yes; without a main class, a completed check lists gaps and exits 0)",
+        "every class must load; on failure, read stderr",
+    ] {
+        assert!(guide.contains(said), "{said:?} is not in:\n{guide}");
+    }
+
+    let (commands, _) = guide_commands_with_the_jar();
+    for javac in commands.iter().filter(|command| command[0] == "javac") {
+        assert!(run_as_written(dir, javac).status.success(), "{javac:?}");
+    }
+    let check = commands
+        .iter()
+        .find(|command| command.iter().any(|word| word == "--check"))
+        .expect("the guide checks a program");
+    let mut without_main = check.clone();
+    let main = without_main
+        .iter()
+        .position(|word| word == "--main")
+        .expect("the check names a main class");
+    without_main.drain(main..=main + 1);
+    for command in [check, &without_main] {
+        let out = run_as_written(dir, command);
+        assert_eq!(out.status.code(), Some(3), "{command:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("error[PreviewClassFile]"), "{stderr}");
+    }
+
+    // A check of a jar that cannot be read does not complete either.
+    fs::write(dir.join("lib.jar"), "not an archive").expect("the jar writes");
+    for command in [check, &without_main] {
+        let out = run_as_written(dir, command);
+        assert_eq!(out.status.code(), Some(1), "{command:?}");
+    }
+}
+
+#[test]
+fn a_refused_build_is_answered_as_the_agents_guide_says() {
+    let commands = named_commands(&printed(&["--agents.md"]));
+    let work = guide_project(
+        "public class App { public static void main(String[] args) throws Exception { \
+         System.out.println(String.class.getMethod(\"length\").invoke(\"abc\")); } }\n",
+    );
+    let dir = work.path();
+    let has = |command: &[String], word: &str| command.iter().any(|w| w == word);
+    let javac = commands.first().expect("the guide compiles first");
+    assert!(run_as_written(dir, javac).status.success(), "{javac:?}");
+
+    let check = commands
+        .iter()
+        .find(|c| has(c, "--check") && !has(c, "--format=json") && has(c, "classes"))
+        .expect("the guide checks a program");
+    let out = run_as_written(dir, check);
+    assert_eq!(out.status.code(), Some(3), "{check:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (_, after) = text.split_once("error[").expect("a refusal has a name");
+    let name = after.split_once(']').expect("the name closes").0;
+
+    let explain: Vec<String> = commands
+        .iter()
+        .find(|c| has(c, "<name>"))
+        .expect("the guide explains a name")
+        .iter()
+        .map(|word| word.replace("<name>", name))
+        .collect();
+    let out = run_as_written(dir, &explain);
+    assert!(out.status.success(), "{explain:?}");
+    assert!(out.stdout.starts_with(b"# Reflection\n"), "{explain:?}");
+
+    let json = commands
+        .iter()
+        .find(|c| has(c, "--format=json"))
+        .expect("the guide prints JSON");
+    let out = run_as_written(dir, json);
+    assert_eq!(out.status.code(), Some(3), "{json:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(report["ranked_gaps"][0]["cause"], "Reflection", "{report}");
+
+    // Without a main class the check lists the gaps and ends with status 0, as the guide warns.
+    let all: Vec<String> = ["brolgac", "-cp", "classes", "--check"]
+        .map(str::to_owned)
+        .into();
+    let out = run_as_written(dir, &all);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("error["));
 }

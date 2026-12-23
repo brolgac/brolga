@@ -6,7 +6,12 @@ mod linux;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) mod macos;
 
-use std::{fs::File, io, path::Path};
+use std::{
+    fs::{DirBuilder, File},
+    io,
+    os::unix::fs::DirBuilderExt,
+    path::Path,
+};
 
 use crate::CompilerError;
 
@@ -20,6 +25,12 @@ pub(crate) trait Host {
     /// A device or pipe that the output path leads to. Renaming over `/dev/null` would replace
     /// the device with a file.
     type Device;
+
+    /// Creates the folder `path`, which nobody but its owner can enter, before the umask takes its
+    /// share of the mode. Fails if the name is taken.
+    fn create_private_folder(path: &Path) -> io::Result<()> {
+        DirBuilder::new().mode(0o700).create(path)
+    }
 
     /// A new, empty object file, which lasts no longer than this process.
     fn object_file() -> Result<Self::ObjectFile, CompilerError>;
