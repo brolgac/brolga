@@ -73,8 +73,9 @@ impl Host for MacOs {
 mod acl {
     use std::{
         ffi::{CString, c_char, c_int, c_void},
+        fs::DirBuilder,
         io,
-        os::unix::ffi::OsStrExt,
+        os::unix::{ffi::OsStrExt, fs::DirBuilderExt},
         path::Path,
         ptr::NonNull,
     };
@@ -143,9 +144,22 @@ mod acl {
         Ok(list)
     }
 
+    /// Whether the volume that holds `folder` has no access control lists, as ExFAT and FAT.
+    fn has_no_lists(folder: &Path) -> io::Result<bool> {
+        let folder = CString::new(folder.as_os_str().as_bytes())?;
+        // SAFETY: the path ends in a zero byte.
+        Ok(unsafe { libc::pathconf(folder.as_ptr(), libc::_PC_EXTENDED_SECURITY_NP) } == 0)
+    }
+
     /// Creates the folder `path` with mode 0700 and no access control entries. One call makes it
-    /// with both, so there is no moment at which it has the entries of its parent.
+    /// with both, so there is no moment at which it has the entries of its parent. A volume without
+    /// lists refuses that call, and has no entries to inherit.
     pub(super) fn create_folder_without_inheritance(path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent()
+            && has_no_lists(parent)?
+        {
+            return DirBuilder::new().mode(0o700).create(path);
+        }
         let path = CString::new(path.as_os_str().as_bytes())?;
         let list = empty_list()?;
         // SAFETY: no pointer goes in.
@@ -415,6 +429,53 @@ mod tests {
         let path = object.parent().expect("a folder").to_owned();
         assert_eq!((entries(&path), mode(&path)), (0, 0o700));
         assert_eq!((entries(&object), mode(&object)), (0, 0o600));
+        drop(folder);
+        assert!(!path.exists(), "{}", path.display());
+    }
+
+    /// ExFAT has no access control lists, and refuses a folder that comes with one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_private_folder_can_be_made_on_a_volume_without_access_control_lists() {
+        struct Mounted(PathBuf);
+        impl Drop for Mounted {
+            fn drop(&mut self) {
+                // It may not be mounted, when that has failed.
+                let _ = Command::new("/usr/bin/hdiutil")
+                    .args(["detach", "-quiet", "-force"])
+                    .arg(&self.0)
+                    .status();
+            }
+        }
+        let temp = tempfile::tempdir().expect("temp dir");
+        let image = temp.path().join("volume.dmg");
+        let volume = Mounted(temp.path().join("volume"));
+        fs::create_dir(&volume.0).expect("a folder to mount on");
+        let mut create = Command::new("/usr/bin/hdiutil");
+        create
+            .args(["create", "-quiet", "-size", "5m", "-volname", "brolgac"])
+            .args(["-fs", "ExFAT"])
+            .arg(&image);
+        let mut attach = Command::new("/usr/bin/hdiutil");
+        attach
+            .args([
+                "attach",
+                "-quiet",
+                "-nobrowse",
+                "-noautoopen",
+                "-mountpoint",
+            ])
+            .arg(&volume.0)
+            .arg(&image);
+        for mut step in [create, attach] {
+            assert!(step.status().expect("run hdiutil").success(), "{step:?}");
+        }
+
+        let folder = Staging::under(&volume.0).expect("a private folder");
+        let object = folder.object();
+        create_private(&object).expect("an object file");
+        let path = object.parent().expect("a folder").to_owned();
+        assert_eq!(mode(&path), 0o700);
         drop(folder);
         assert!(!path.exists(), "{}", path.display());
     }
