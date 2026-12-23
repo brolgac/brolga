@@ -1763,6 +1763,8 @@ enum Step {
     /// Close the test's end of the program's output, so that its next write has no reader. A
     /// [`Step::Signal`] or [`Step::Input`] may follow.
     HangUp,
+    /// End the connection of the socket the program writes to, and keep the test's end open.
+    ShutDown,
     /// Give the program a moment to fill its output pipe and block. On a slow machine the next
     /// step only comes before it does.
     Settle,
@@ -1803,6 +1805,14 @@ fn follow_steps(
                 .write_all(text.as_bytes())
                 .expect("write the program's input"),
             Step::HangUp => hang_up(output.take().expect("the output is open")),
+            Step::ShutDown => {
+                use std::os::fd::AsRawFd;
+
+                let output = output.as_ref().expect("the output is open").as_fd();
+                // SAFETY: `shutdown` takes no pointers, and the descriptor is open.
+                let ended = unsafe { libc::shutdown(output.as_raw_fd(), libc::SHUT_RDWR) };
+                assert_eq!(ended, 0, "{}", std::io::Error::last_os_error());
+            }
             Step::Settle => std::thread::sleep(std::time::Duration::from_millis(300)),
             Step::AwaitEnd => {
                 // Its time limit ensures that the program ends.
@@ -1876,12 +1886,10 @@ fn start_with_default_signals(cmd: &mut Command) {
 fn hang_up(output: impl std::os::fd::AsFd) {
     use std::os::fd::AsRawFd;
 
-    let fd = output.as_fd().as_raw_fd();
-    // SAFETY: `shutdown` takes no pointers, and `output` keeps `fd` open.
-    if unsafe { libc::shutdown(fd, libc::SHUT_RDWR) } == 0 {
-        // It ends the connection itself, whatever copies of the descriptor there are.
+    if platform::end_connection(output.as_fd()) {
         return;
     }
+    let fd = output.as_fd().as_raw_fd();
     let writer = fs::File::options()
         .write(true)
         .open(format!("/proc/self/fd/{fd}"))
@@ -2323,35 +2331,54 @@ fn a_write_with_no_reader_matches_openjdk() {
     let fixture = ModalFixture::new("BrokenPipe");
     assert_signal_parity(&fixture, &cases);
 
-    // A parent process can hand a program a socket for standard output.
-    for (_, kind) in socket_kinds() {
+    // A parent process can hand a program a socket for standard output, and end the connection with
+    // or without closing its own end. On macOS the program can still write in the second case.
+    let after_shutdown = &[
+        Step::Await("ready"),
+        Step::ShutDown,
+        Step::Input("closed\n"),
+    ][..];
+    for ((_, kind), steps) in socket_kinds()
+        .into_iter()
+        .flat_map(|kind| [(kind, after_closing), (kind, after_shutdown)])
+    {
         let messages = |socket: std::fs::File| Messages {
             socket,
             unread: Default::default(),
         };
-        let (output, child_output) = socket_pair(kind);
+        // The end stays open until the program has ended, unless a step closes it.
+        let pair = || {
+            let pair = socket_pair(kind);
+            let kept = steps.iter().any(|step| matches!(step, Step::ShutDown));
+            let kept = kept.then(|| pair.0.try_clone().expect("share the socket"));
+            (pair, kept)
+        };
+        let ((output, child_output), kept) = pair();
         let jvm = signalled_process_over(
             fixture.command(None, "stdout", &["HOOK=1"]),
             messages(output.into()),
             child_output,
-            after_closing,
+            steps,
             "writing to a closed socket on the JVM",
         );
+        drop(kept);
         for how in fixture.compiled(false) {
             let what = fixture.what(how, "stdout on a closed socket");
             let cmd = fixture.command(Some(how), "stdout", &["HOOK=1"]);
+            let (ends, kept) = pair();
             let (stdout, mut actual) = test_program::signalled_output_over(
                 &cmd,
                 &what,
-                socket_pair(kind),
+                ends,
                 |output, input, stop, signal| {
                     let output = Messages {
                         socket: output,
                         unread: Default::default(),
                     };
-                    follow_steps(output, input, signal, stop, after_closing)
+                    follow_steps(output, input, signal, stop, steps)
                 },
             );
+            drop(kept);
             actual.stdout = stdout;
             assert_same_output(&what, &actual, &jvm);
         }

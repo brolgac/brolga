@@ -237,9 +237,11 @@ const ROOM: usize = 512;
 enum Kind {
     /// A regular file or a block device, which never waits for a reader.
     File,
-    /// A pipe, FIFO, stream socket or terminal, which takes the bytes in pieces.
+    /// A pipe, FIFO or terminal, which takes the bytes in pieces.
     Stream,
-    /// The same, opened not to block.
+    /// A stream socket, which does too.
+    Socket,
+    /// One of these two, opened not to block.
     Nonblocking,
     /// A message socket or anything else, or a descriptor that cannot be asked. Its write is never
     /// cut into pieces.
@@ -253,7 +255,8 @@ fn kind_of(fd: i32) -> Kind {
     if unsafe { libc::fstat(fd, &mut stat) } != 0 {
         return Kind::Message;
     }
-    let in_pieces = match stat.st_mode & libc::S_IFMT {
+    let format = stat.st_mode & libc::S_IFMT;
+    let in_pieces = match format {
         libc::S_IFREG | libc::S_IFBLK => return Kind::File,
         libc::S_IFIFO => true,
         libc::S_IFSOCK => socket_type(fd) == Some(libc::SOCK_STREAM),
@@ -268,6 +271,8 @@ fn kind_of(fd: i32) -> Kind {
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags >= 0 && flags & libc::O_NONBLOCK != 0 {
         Kind::Nonblocking
+    } else if format == libc::S_IFSOCK {
+        Kind::Socket
     } else {
         Kind::Stream
     }
@@ -311,6 +316,10 @@ fn write_ticked(fd: i32, bytes: &[u8]) -> Wrote {
 /// that waits is ticked. A round that a tick or anything else cuts short begins the shutdown of a
 /// pending signal and then gives the ready tasks a turn. A pending signal alone cuts nothing while
 /// there is room.
+///
+/// A socket whose other end was shut down but is still open takes every byte, and `pselect` never
+/// says that it has room. Nothing but a write tells it from a full one, so a socket without room is
+/// offered one before each wait, which the tick ends if it is full.
 fn write_in_rounds(fd: i32, bytes: &[u8]) -> isize {
     let kind = kind_of(fd);
     if let Kind::File = kind {
@@ -321,14 +330,20 @@ fn write_in_rounds(fd: i32, bytes: &[u8]) -> isize {
     // the array held when the call began.
     let mut copy = Vec::new();
     let mut done = 0;
+    // Whether a socket without room has been offered bytes since the last wait.
+    let mut tried = false;
     loop {
-        let stream = matches!(kind, Kind::Stream);
+        let stream = matches!(kind, Kind::Stream | Kind::Socket);
         if stream && !has_room(fd) {
-            if !keep(&mut copy, bytes) {
-                return without_a_copy(done);
+            if tried || !matches!(kind, Kind::Socket) {
+                if !keep(&mut copy, bytes) {
+                    return without_a_copy(done);
+                }
+                wait_for_room_hooked(fd, false);
+                tried = false;
+                continue;
             }
-            wait_for_room_hooked(fd, false);
-            continue;
+            tried = true;
         }
         let rest = after(if copy.is_empty() { bytes } else { &copy }, done);
         let offered = if stream {
@@ -345,6 +360,8 @@ fn write_in_rounds(fd: i32, bytes: &[u8]) -> isize {
         }
         if cut {
             begin_if_signalled();
+        } else {
+            tried = false;
         }
         if done == bytes.len() {
             return returned(Ok(done));
@@ -946,7 +963,7 @@ mod tests {
         let set = unsafe { libc::fcntl(write, libc::F_SETFL, libc::O_NONBLOCK) };
         assert_eq!(set, 0);
         assert!(matches!(kind_of(write), Kind::Nonblocking));
-        assert!(matches!(kind_of(socket(libc::SOCK_STREAM)), Kind::Stream));
+        assert!(matches!(kind_of(socket(libc::SOCK_STREAM)), Kind::Socket));
         for message in [libc::SOCK_DGRAM, libc::SOCK_SEQPACKET] {
             assert!(matches!(kind_of(socket(message)), Kind::Message));
         }

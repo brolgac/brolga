@@ -804,6 +804,19 @@ fn write_until_full(write: &mut fs::File) {
     }
 }
 
+/// Whether `fd` is a socket, whose connection ends when the caller closes it. After a `shutdown`
+/// macOS takes the bytes of later writes for as long as another process has a copy of `fd`. Without
+/// one, a writer fills the socket and then waits until the last copy is closed.
+pub fn end_connection(fd: BorrowedFd<'_>) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+
+    let file = fs::File::from(fd.try_clone_to_owned().expect("share the socket"));
+    file.metadata()
+        .expect("the descriptor is open")
+        .file_type()
+        .is_socket()
+}
+
 /// Fills the new pipe from `write` to `read` until it has room for `room` more bytes. A pipe
 /// holds 65536 bytes, and only 512 once a few hundred are open, so it is filled and then drained.
 pub fn fill_pipe(read: BorrowedFd<'_>, write: BorrowedFd<'_>, room: usize) {
