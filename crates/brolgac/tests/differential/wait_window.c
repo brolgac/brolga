@@ -90,8 +90,10 @@ static struct {
     long late;
 } wanted;
 
-/* The last call that blocked the signals, and the one for the first wait. */
-static struct block last_block, wait_block;
+/* This thread's last call that blocked the signals. */
+static _Thread_local struct block last_block;
+/* The one before the first wait. */
+static struct block wait_block;
 /* Set from a raise before the block until the mask is restored or a wait begins. */
 static int raised_at_block;
 /* The thread that raised before its block, and its mask then. */
