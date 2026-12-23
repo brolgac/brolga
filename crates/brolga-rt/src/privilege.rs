@@ -244,6 +244,81 @@ mod tests {
         }
     }
 
+    /// `setlocale` reads its files from the folder in `PATH_LOCALE`. A copy of this program that is
+    /// set-group-ID for another group of the caller's must not, though `issetugid` is 0 in it. The
+    /// folder holds a locale that the system doesn't have, so `setlocale` shows where it looked. The
+    /// plain copy finds it, which shows that the variable works.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_privileged_process_reads_no_locale_files_of_its_callers() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        const LOCALE: &str = "xx_XX.UTF-8";
+        if std::env::var_os(CHILD).is_some() {
+            crate::shutdown::jrt_install_panic_hook();
+            let kept = std::env::var_os("PATH_LOCALE").is_some();
+            // SAFETY: The name is a C string, and no other thread runs Java or uses the locale.
+            let found = !unsafe { libc::setlocale(libc::LC_ALL, c"".as_ptr()) }.is_null();
+            println!("privileged {}, kept {kept}, found {found}", is_privileged());
+            std::process::exit(0);
+        }
+        let mut groups = [0; 64];
+        // SAFETY: `groups` holds as many ids as the call is told, and `getgid` has no conditions.
+        let (count, own) = unsafe { (libc::getgroups(64, groups.as_mut_ptr()), libc::getgid()) };
+        let count = usize::try_from(count).expect("the caller's groups");
+        let other = groups[..count].iter().find(|&&group| group != own);
+        let other = *other.expect("every macOS user is in a second group");
+
+        let folder = std::env::temp_dir().join(format!("brolga-locale-{}", std::process::id()));
+        let locale = folder.join(LOCALE);
+        fs::create_dir_all(&locale).expect("a folder for the locale");
+        for file in fs::read_dir("/usr/share/locale/en_US.UTF-8").expect("the system's locale") {
+            let file = file.expect("an entry");
+            // `LC_MESSAGES` is a folder.
+            if fs::metadata(file.path()).expect("its metadata").is_file() {
+                fs::copy(file.path(), locale.join(file.file_name())).expect("a copy");
+            }
+        }
+        let messages = "LC_MESSAGES/LC_MESSAGES";
+        fs::create_dir(locale.join("LC_MESSAGES")).expect("a folder for the messages");
+        fs::copy(
+            format!("/usr/share/locale/en_US.UTF-8/{messages}"),
+            locale.join(messages),
+        )
+        .expect("a copy");
+
+        let exe = std::env::current_exe().expect("the test binary has a path");
+        let copy = folder.join("program");
+        fs::copy(exe, &copy).expect("a copy of this program");
+        std::os::unix::fs::chown(&copy, None, Some(other)).expect("a group of the caller's");
+        let mut said = Vec::new();
+        for mode in [0o755, 0o2755] {
+            // After `chown`, which clears the set-group-ID bit.
+            fs::set_permissions(&copy, fs::Permissions::from_mode(mode)).expect("the mode");
+            let out = std::process::Command::new(&copy)
+                .args([
+                    "--exact",
+                    "privilege::tests::a_privileged_process_reads_no_locale_files_of_its_callers",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(CHILD, "locale")
+                .env("LC_ALL", LOCALE)
+                .env("PATH_LOCALE", &folder)
+                .output()
+                .expect("the copy starts");
+            said.push(String::from_utf8_lossy(&out.stdout).into_owned());
+        }
+        fs::remove_dir_all(&folder).expect("the folder goes");
+        let expected = [
+            "privileged false, kept true, found true",
+            "privileged true, kept false, found false",
+        ];
+        for (said, expected) in said.iter().zip(expected) {
+            assert!(said.contains(expected), "not {expected:?}: {said}");
+        }
+    }
+
     /// An allocation failure goes to std's allocation error hook, not the panic hook, and that
     /// hook reads `RUST_BACKTRACE` itself. With the runtime's panic hook installed and the
     /// process faked privileged, neither an infallible allocation the allocator refuses nor an
