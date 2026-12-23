@@ -188,9 +188,9 @@ Code generation:
   --target-cpu=baseline|native
                        the CPU features the binary may use. baseline (the default) is
                        x86-64-v2 on x86-64, so the binary runs on any x86-64 CPU since about
-                       2009; on aarch64 it is the build machine's features for now. native uses
-                       every feature of the build machine, and the binary may stop with an
-                       illegal instruction on another CPU. --settings shows the level. Never
+                       2009, and armv8.0-a on aarch64, so it runs on any aarch64 CPU. native
+                       uses every feature of the build machine, and the binary may stop with
+                       an illegal instruction on another CPU. --settings shows the level. Never
                        changes output. --run always uses the build machine's features.
   --trap-proofs        check what the optimizer proved instead of trusting it: the null,
                        bounds and array store checks it removed, the target of each call it
@@ -1332,12 +1332,20 @@ fn exit_without_freeing(retained: Retained<'_>) -> ! {
 /// Reads the project file `choice` names and puts the command line's settings over it. With
 /// `report`, prints where they came from. A bad file ends the build.
 fn resolve_project(choice: ProjectChoice, cli: &ProgramTable, report: bool) -> Project {
-    let cwd = env::current_dir().expect("the build has a current directory");
+    // macOS cannot name a folder whose parent this user cannot search, and no system names one that
+    // is gone.
+    let cwd = env::current_dir();
     let path = match choice {
-        ProjectChoice::Discover => project::discover(&cwd).unwrap_or_else(|e| {
-            note!("brolgac: {e}");
-            process::exit(2);
-        }),
+        ProjectChoice::Discover => {
+            let cwd = cwd.as_ref().unwrap_or_else(|e| {
+                note!("brolgac: cannot search the current folder for brolga.toml: {e}");
+                process::exit(2);
+            });
+            project::discover(cwd).unwrap_or_else(|e| {
+                note!("brolgac: {e}");
+                process::exit(2);
+            })
+        }
         ProjectChoice::File(path) => Some(path),
         ProjectChoice::Ignore => return Project::resolve(None, cli),
     };
@@ -1346,7 +1354,7 @@ fn resolve_project(choice: ProjectChoice, cli: &ProgramTable, report: bool) -> P
             note!("brolgac: {e}");
             process::exit(2);
         });
-        if report && path.parent() != Some(cwd.as_path()) {
+        if report && path.parent() != cwd.as_deref().ok() {
             note!("brolgac: project file {}", path.display());
         }
         (path, table)

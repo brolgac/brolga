@@ -3,8 +3,8 @@
 
 Parts, and what each runs:
   build          cargo test --workspace --no-run, and the runtime staticlib (test-runtime profile)
-  static         fmt, clippy, classlib lint and selftest, the selftests of the corpus runner, the
-                 compile budget, this script, the change tier's table, the nightly record, the
+  static         fmt, clippy, clippy for macOS on Apple silicon (`just macos-check`), classlib lint
+                 and selftest, the selftests of the corpus runner, the compile budget, this script, the change tier's table, the nightly record, the
                  fuzz generators, the licence list and the release probes' table, the status
                  page's evidence files and the ziggurat tables and their selftest
   check          every test binary, and the doctests. It then derives the two samples below
@@ -57,10 +57,10 @@ writes a line starting "SKIP bwrap: " to its part's log. The summary marks such 
 names it on a line of its own. Where bwrap runs, any such line fails its part.
 
 Verify runs offline: it sets CARGO_NET_OFFLINE=true and exits at the start when a locked crate,
-the pinned nightly toolchain, Miri's standard library or the corpus container image is not already
-local. `just online-checks` fetches the crates and the image, with the corpus and data caches, and
-builds Miri's standard library; the message for a missing toolchain gives the rustup command that
-installs it. A cold corpus cache, or the table parts' missing files, say which script fetches
+the target for macOS, the pinned nightly toolchain, Miri's standard library or the corpus container
+image is not already local. `just online-checks` fetches the crates and the image, with the corpus and data caches, and
+builds Miri's standard library; the message for a missing toolchain or target gives the rustup
+command that installs it. A cold corpus cache, or the table parts' missing files, say which script fetches
 them.
 
 usage: verify.py [--out DIR] [--jobs N] [--cache DIR] [--test-threads N] [--check-test-threads N]
@@ -129,6 +129,8 @@ ASAN_RUSTFLAGS = "-Z sanitizer=address -C force-frame-pointers=yes --cfg jrt_fra
 
 # The sanitizer build names its target explicitly.
 ASAN_TARGET = nightly.host_triple()
+# macOS on Apple silicon, which every change must compile for.
+MACOS_TARGET = "aarch64-apple-darwin"
 # The runtime feature that runs the macOS waits on Linux, for the differential tests of that path.
 MACOS_WAITS = ["--features", "test-macos-waits"]
 PR_SET_CHILD_SUBREAPER = 36
@@ -425,6 +427,24 @@ def memory_selftest(scratch):
     assert memory.line() == "memory         PEAK       9.0 GiB of a 24.0 GiB limit", memory.line()
 
 
+def macos_selftest():
+    """A run without the target for macOS ends with the command that installs it, every change
+    selects the part that has the check, and the recipe `macos-check` runs the same command."""
+    def rustup(installed):
+        return unittest.mock.patch("subprocess.run", return_value=types.SimpleNamespace(stdout=installed))
+    with rustup(f"x86_64-unknown-linux-gnu\n{MACOS_TARGET}\n"):
+        require_macos_target()
+    with rustup("x86_64-unknown-linux-gnu\n"):
+        try:
+            require_macos_target()
+        except SystemExit as e:
+            assert f"`rustup target add {MACOS_TARGET}`" in str(e), e
+        else:
+            raise AssertionError("a missing target went unnoticed")
+    assert "static" in verify_tier.ALWAYS, "a change can leave out the check for macOS"
+    assert " ".join(macos_check()) in (REPO / "justfile").read_text(), "`just macos-check` runs another command"
+
+
 def selftest():
     """Checks count_skips on interleaved output, and that remove_tree removes a tree holding a mode-000 directory and file, a link to a
     directory outside it and a dangling link, and leaves the link's target untouched."""
@@ -470,6 +490,7 @@ def selftest():
         full_drive_selftest(pathlib.Path(scratch))
     with tempfile.TemporaryDirectory() as scratch:
         memory_selftest(pathlib.Path(scratch))
+    macos_selftest()
     print("verify selftest: ok")
 
 # Every part, in the order the summary lists them.
@@ -672,10 +693,18 @@ def check_sample_compiles(part, names, log):
         part.write(f"sampled tests compiled nothing: {', '.join(silent)}\n")
 
 
+def macos_check():
+    """The command that checks the project, its tests among it, for macOS. It links nothing, so it
+    needs no Mac. The recipe `macos-check` runs the same one."""
+    return ["cargo", "clippy", "--workspace", "--all-targets", *TEST_FEATURES, "--target", MACOS_TARGET,
+            "--", "-D", "warnings"]
+
+
 def check_static(part):
     part.run(["cargo", "fmt", "--all", "--", "--check"])
     part.run(["cargo", "clippy", "--workspace", "--all-targets", *TEST_FEATURES, "--", "-D", "warnings"])
     part.run(["cargo", "clippy", "-p", "brolga-rt", "--all-targets", *MACOS_WAITS, "--", "-D", "warnings"])
+    part.run(macos_check())
     part.run([sys.executable, "scripts/classlib_import.py", "lint"])
     part.run([sys.executable, "scripts/classlib_import.py", "selftest"])
     part.run([sys.executable, "scripts/corpus_run.py", "selftest"])
@@ -834,6 +863,15 @@ def require_nightly():
                          f"run `{pinned.install_command()}` once with the network on.")
 
 
+def require_macos_target():
+    """Exits, naming the command, when the standard library for `MACOS_TARGET` is not installed."""
+    installed = subprocess.run(["rustup", "target", "list", "--installed"], cwd=REPO, capture_output=True, text=True,
+                               check=True).stdout.split()
+    if MACOS_TARGET not in installed:
+        raise SystemExit(f"verify runs offline and the target {MACOS_TARGET} is not installed; "
+                         f"run `rustup target add {MACOS_TARGET}` once with the network on.")
+
+
 def require_miri_sysroot():
     """Exits, naming the command, when Miri's standard library is not built and the local crates
     cannot build it."""
@@ -846,8 +884,10 @@ def require_miri_sysroot():
 
 
 def require_offline_inputs(chosen):
-    """Exits, naming the input, when a locked crate, the pinned nightly, Miri's standard library
-    or the container image is missing and a chosen part needs it."""
+    """Exits, naming the input, when a locked crate, the target for macOS, the pinned nightly, Miri's
+    standard library or the container image is missing and a chosen part needs it."""
+    if "static" in chosen:
+        require_macos_target()
     if chosen & {"asan", "miri"}:
         require_nightly()
     if "miri" in chosen:

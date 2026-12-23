@@ -143,7 +143,7 @@ build-configs:
 build-config-sample:
     nice -n 10 {{no_core}} python3 scripts/build_config_sample.py
 
-# Cross-check that every workspace crate compiles for Apple silicon without network access.
+# Check that every workspace crate and its tests compile for Apple silicon, without network access; verify runs it too.
 macos-check:
     @rustup target list --installed | grep -qx aarch64-apple-darwin || { echo 'missing aarch64-apple-darwin; run rustup target add aarch64-apple-darwin' >&2; exit 1; }
-    CARGO_NET_OFFLINE=true cargo clippy --workspace --target aarch64-apple-darwin -- -D warnings
+    CARGO_NET_OFFLINE=true cargo clippy --workspace --all-targets --features brolgac/test-jit-cache --target aarch64-apple-darwin -- -D warnings

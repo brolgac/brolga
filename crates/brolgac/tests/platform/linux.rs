@@ -296,6 +296,49 @@ pub fn pipe_capacity(fd: BorrowedFd<'_>) -> usize {
     usize::try_from(capacity).expect("a positive capacity")
 }
 
+/// macOS alone can make a volume in a file without being the administrator.
+pub enum Volume {}
+
+impl Volume {
+    pub fn small(_file_system: &str) -> Option<Self> {
+        None
+    }
+
+    pub fn path(&self) -> PathBuf {
+        match *self {}
+    }
+
+    pub fn resource_fork(&self, _file: &Path) -> Vec<u8> {
+        match *self {}
+    }
+}
+
+/// Ends the connection of the socket `fd`, whatever copies of the descriptor there are, so that the
+/// next write to it fails. Returns false for anything but a socket.
+pub fn end_connection(fd: BorrowedFd<'_>) -> bool {
+    // SAFETY: `shutdown` takes no pointers, and `fd` is open.
+    unsafe { libc::shutdown(fd.as_raw_fd(), libc::SHUT_RDWR) == 0 }
+}
+
+/// Fills the new pipe from `write` to `read` until it has room for `room` more bytes.
+pub fn fill_pipe(_read: BorrowedFd<'_>, write: BorrowedFd<'_>, room: usize) {
+    use std::io::Write;
+
+    let size = pipe_capacity(write);
+    let write = write.try_clone_to_owned().expect("share the pipe");
+    fs::File::from(write)
+        .write_all(&vec![b'.'; size - room])
+        .expect("fill the pipe");
+}
+
+/// A stream that refuses every write.
+pub fn full_stream() -> fs::File {
+    fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("open /dev/full")
+}
+
 /// A connected pair of Unix `SOCK_SEQPACKET` sockets.
 pub fn seqpacket_pair() -> (OwnedFd, OwnedFd) {
     let mut ends = [0; 2];
@@ -355,3 +398,10 @@ pub fn release_unused_heap() {
         libc::malloc_trim(0);
     }
 }
+
+/// The arguments with which a program takes its default locale from the environment. It does so
+/// anyway here.
+pub const LANGUAGE_FROM_ENVIRONMENT: &[&str] = &[];
+
+/// The settings that choose the default locale. Here only the environment does.
+pub const LANGUAGE_SETTINGS: &[[&str; 2]] = &[];

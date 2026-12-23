@@ -11,7 +11,11 @@ use super::common::{
     locale_environment, locales_take_effect, run_fixture_natively, run_tool, runtime_staticlib,
     stdlib_classes,
 };
-use crate::{oracle, test_program::TestProgram};
+use crate::{
+    oracle,
+    platform::{LANGUAGE_FROM_ENVIRONMENT, LANGUAGE_SETTINGS},
+    test_program::TestProgram,
+};
 
 #[test]
 fn locale_builder_and_iso_countries_match_jvm() {
@@ -196,20 +200,42 @@ fn assert_locale_environments(class_name: &str, environments: &[(&str, Lacks)]) 
 
     let mut unsupported = 0;
     let mut failures = Vec::new();
-    for (settings, lacks) in environments {
-        if !locales_take_effect(settings) {
-            continue;
-        }
-        let env = locale_environment(settings);
-        let what = format!("{class_name} under [{settings}]");
+    let from_environment = environments
+        .iter()
+        .filter(|(settings, _)| locales_take_effect(settings))
+        .map(|(settings, lacks)| {
+            // Where the system settings choose, the environment changes nothing.
+            let lacks = if LANGUAGE_SETTINGS.is_empty() {
+                *lacks
+            } else {
+                Lacks::NOTHING
+            };
+            let what = format!("{class_name} under [{settings}]");
+            (what, Vec::new(), locale_environment(settings), lacks)
+        });
+    // A class that is run with locales the library lacks also runs with such languages.
+    let lacking = environments
+        .iter()
+        .any(|(_, lacks)| lacks.format && lacks.display);
+    let from_settings = LANGUAGE_SETTINGS
+        .iter()
+        .filter(|[languages, _]| lacking && languages.starts_with("(de"))
+        .map(|[languages, formats]| {
+            let arguments = vec!["-AppleLanguages", *languages, "-AppleLocale", *formats];
+            let what = format!("{class_name} with {languages} and {formats}");
+            (what, arguments, locale_environment(""), Lacks::BOTH)
+        });
+    for (what, arguments, env, lacks) in from_environment.chain(from_settings) {
         let jvm = oracle::java()
             .arg("-cp")
             .arg(workdir.path())
             .arg(class_name)
+            .args(&arguments)
             .envs(env.iter().map(|(n, v)| (n, v)))
             .output()
             .expect("failed to invoke java");
         let built = Command::new(&exe_path)
+            .args(&arguments)
             .envs(env.iter().map(|(n, v)| (n, v)))
             .test_output(&what);
         if built.status.code() != jvm.status.code() {
@@ -333,6 +359,55 @@ fn default_locale_and_user_properties_match_openjdk_under_each_environment() {
         "LANG=C@latin",
     ];
     assert_locale_environments("DefaultLocale", &exactly(&environments));
+}
+
+/// macOS takes the default locale from its settings. `LC_ALL` names another language, which the JVM
+/// ignores there, and `-D` options change the locale as they do elsewhere.
+#[test]
+fn the_default_locale_follows_the_language_settings_as_on_openjdk() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("DefaultLocale.java")]],
+        workdir.path(),
+    );
+    let mut class_binaries: Vec<Vec<u8>> = stdlib_classes().to_vec();
+    class_binaries.push(
+        fs::read(workdir.path().join("DefaultLocale.class")).expect("failed to read .class file"),
+    );
+    let exe_path = workdir.path().join("locale.exe");
+    compile_program_to_executable_with_opts(
+        &class_binaries,
+        "DefaultLocale",
+        runtime_staticlib(),
+        &exe_path,
+        OptConfig::all_enabled(),
+    )
+    .expect("compilation of DefaultLocale failed");
+    for [languages, formats] in LANGUAGE_SETTINGS {
+        let arguments = ["-AppleLanguages", languages, "-AppleLocale", formats];
+        for options in ["", "-Duser.language=fr -Duser.country.format=BE"] {
+            let what = format!("{languages} {formats} [{options}]");
+            let env = [("LC_ALL", "fr_FR.UTF-8"), ("JAVA_TOOL_OPTIONS", options)];
+            let jvm = oracle::java()
+                .arg("-cp")
+                .arg(workdir.path())
+                .arg("DefaultLocale")
+                .args(arguments)
+                .envs(env)
+                .output()
+                .expect("failed to invoke java");
+            assert!(jvm.status.success(), "{what}");
+            let built = Command::new(&exe_path)
+                .args(arguments)
+                .envs(env)
+                .test_output(&what);
+            assert_eq!(
+                String::from_utf8_lossy(&built.stdout),
+                String::from_utf8_lossy(&jvm.stdout),
+                "{what}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -499,6 +574,7 @@ fn a_default_locale_without_data_throws_with_its_source_and_both_ways_out() {
     .expect("compilation of DefaultLocaleMessage failed");
     let run = |settings: &str| {
         let output = Command::new(&exe_path)
+            .args(LANGUAGE_FROM_ENVIRONMENT)
             .envs(locale_environment(settings))
             .test_output("DefaultLocaleMessage");
         assert!(output.status.success(), "{settings}");

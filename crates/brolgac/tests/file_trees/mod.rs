@@ -2161,3 +2161,69 @@ fn a_move_names_the_copy_where_it_is_when_the_old_target_cannot_be_set_aside() {
         );
     }
 }
+
+/// A move to another volume keeps a file's resource fork, also when nobody may write the file, or
+/// fails and leaves the source and the target as they were (decision 0168). The JVM deletes the
+/// source of a fork that does not fit, so there is no comparison with it. The volumes are smaller
+/// than the large fork, and only macOS can make them.
+#[test]
+fn a_move_to_a_small_volume_keeps_the_resource_fork_or_the_source() {
+    let mut program = None;
+    let small: Vec<u8> = (0..300_u32).map(|i| (i % 251) as u8).collect();
+    let large = small.repeat(30_000);
+    for file_system in ["HFS+", "ExFAT"] {
+        let Some(volume) = platform::Volume::small(file_system) else {
+            return;
+        };
+        let program = program.get_or_insert_with(|| Program::compile("MoveToVolume"));
+        let sources = TempDir::new().expect("scratch dir");
+        // The system keeps folders of its own at the top of a volume.
+        let folder = volume.path().join("folder");
+        fs::create_dir(&folder).expect("a folder on the volume");
+        let (source, target) = (sources.path().join("source"), folder.join("target"));
+        for (label, exe) in &program.executables {
+            for (fork, mode, replaces) in [
+                (&small, 0o644, false),
+                (&small, 0o444, false),
+                (&small, 0o644, true),
+                (&large, 0o644, false),
+                (&large, 0o444, true),
+            ] {
+                let what = format!(
+                    "{label}, {file_system}, a fork of {} bytes, mode {mode:o}, replacing {replaces}",
+                    fork.len()
+                );
+                fs::write(&source, "new").expect("the source");
+                fs::write(source.join("..namedfork/rsrc"), fork).expect("its fork");
+                fs::set_permissions(&source, fs::Permissions::from_mode(mode)).expect("its mode");
+                if replaces {
+                    fs::write(&target, "old").expect("the old target");
+                }
+                let before = names(&folder);
+                let mut command = Command::new(exe);
+                command.args([&source, &target]);
+                command.args(replaces.then_some("replace"));
+                let output = command.test_output(&what);
+                let said = String::from_utf8_lossy(&output.stdout);
+                if fork.len() == small.len() {
+                    assert_eq!(said, "moved\n", "{what}: {output:?}");
+                    assert!(!source.exists(), "{what}: the source is still there");
+                    assert_eq!(fs::read(&target).expect("the target"), b"new", "{what}");
+                    assert!(volume.resource_fork(&target) == *fork, "{what}: the fork");
+                    fs::remove_file(&target).expect("the target goes");
+                } else {
+                    assert_eq!(said, "failed\n", "{what}: {output:?}");
+                    assert_eq!(fs::read(&source).expect("the source"), b"new", "{what}");
+                    assert!(volume.resource_fork(&source) == *fork, "{what}: the fork");
+                    assert_eq!(names(&folder), before, "{what}");
+                    if replaces {
+                        assert_eq!(fs::read(&target).expect("the target"), b"old", "{what}");
+                        fs::remove_file(&target).expect("the target goes");
+                    }
+                    fs::remove_file(&source).expect("the source goes");
+                }
+                assert!(names(&folder).is_empty(), "{what}: {:?}", names(&folder));
+            }
+        }
+    }
+}

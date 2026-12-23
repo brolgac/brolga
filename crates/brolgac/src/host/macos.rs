@@ -25,6 +25,11 @@ impl Host for MacOs {
     type ObjectFile = PrivateFile;
     type Device = PathBuf;
 
+    #[cfg(target_os = "macos")]
+    fn create_private_folder(path: &Path) -> io::Result<()> {
+        acl::create_folder_without_inheritance(path)
+    }
+
     fn object_file() -> Result<PrivateFile, CompilerError> {
         PrivateFile::new()
     }
@@ -59,6 +64,125 @@ impl Host for MacOs {
     fn fill(mut file: &File, linked: &Path) -> io::Result<()> {
         io::copy(&mut File::open(linked)?, &mut file)?;
         Ok(())
+    }
+}
+
+/// Access control lists. A folder can hand entries of its list on to what is made in it, and those
+/// let others in whatever the mode is.
+#[cfg(target_os = "macos")]
+mod acl {
+    use std::{
+        ffi::{CString, c_char, c_int, c_void},
+        fs::DirBuilder,
+        io,
+        os::unix::{ffi::OsStrExt, fs::DirBuilderExt},
+        path::Path,
+        ptr::NonNull,
+    };
+
+    // From `sys/acl.h`, `sys/fcntl.h` and `sys/stat.h`. The `libc` crate has none of them.
+    unsafe extern "C" {
+        fn acl_init(count: c_int) -> *mut c_void;
+        fn acl_free(object: *mut c_void) -> c_int;
+        fn acl_get_flagset_np(object: *mut c_void, flags: *mut *mut c_void) -> c_int;
+        fn acl_add_flag_np(flags: *mut c_void, flag: u32) -> c_int;
+        fn acl_set_flagset_np(object: *mut c_void, flags: *mut c_void) -> c_int;
+        fn filesec_init() -> *mut c_void;
+        fn filesec_free(security: *mut c_void);
+        fn filesec_set_property(
+            security: *mut c_void,
+            property: c_int,
+            value: *const c_void,
+        ) -> c_int;
+        fn mkdirx_np(path: *const c_char, security: *mut c_void) -> c_int;
+    }
+
+    const ACL_FLAG_NO_INHERIT: u32 = 1 << 17;
+    const FILESEC_MODE: c_int = 4;
+    const FILESEC_ACL: c_int = 5;
+
+    /// An `acl_t` that this owns.
+    struct List(NonNull<c_void>);
+
+    impl Drop for List {
+        fn drop(&mut self) {
+            // SAFETY: `acl_init` returned it, and nothing uses it any more.
+            unsafe { acl_free(self.0.as_ptr()) };
+        }
+    }
+
+    /// A `filesec_t` that this owns.
+    struct Security(NonNull<c_void>);
+
+    impl Drop for Security {
+        fn drop(&mut self) {
+            // SAFETY: `filesec_init` returned it, and nothing uses it any more.
+            unsafe { filesec_free(self.0.as_ptr()) };
+        }
+    }
+
+    fn check(status: c_int) -> io::Result<()> {
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
+
+    /// An empty list whose owner takes no entries from the folder it is made in.
+    fn empty_list() -> io::Result<List> {
+        // SAFETY: no pointer goes in.
+        let list = NonNull::new(unsafe { acl_init(1) }).ok_or_else(io::Error::last_os_error)?;
+        let list = List(list);
+        let mut flags = std::ptr::null_mut();
+        // SAFETY: the list is live, and `flags` points into it once the first call succeeds.
+        unsafe {
+            check(acl_get_flagset_np(list.0.as_ptr(), &mut flags))?;
+            check(acl_add_flag_np(flags, ACL_FLAG_NO_INHERIT))?;
+            check(acl_set_flagset_np(list.0.as_ptr(), flags))?;
+        }
+        Ok(list)
+    }
+
+    /// Whether the volume that holds `folder` has no access control lists, as ExFAT and FAT.
+    fn has_no_lists(folder: &Path) -> io::Result<bool> {
+        let folder = CString::new(folder.as_os_str().as_bytes())?;
+        // SAFETY: the path ends in a zero byte.
+        Ok(unsafe { libc::pathconf(folder.as_ptr(), libc::_PC_EXTENDED_SECURITY_NP) } == 0)
+    }
+
+    /// Creates the folder `path` with mode 0700 and no access control entries. One call makes it
+    /// with both, so there is no moment at which it has the entries of its parent. A volume without
+    /// lists refuses that call, and has no entries to inherit.
+    pub(super) fn create_folder_without_inheritance(path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent()
+            && has_no_lists(parent)?
+        {
+            return DirBuilder::new().mode(0o700).create(path);
+        }
+        let path = CString::new(path.as_os_str().as_bytes())?;
+        let list = empty_list()?;
+        // SAFETY: no pointer goes in.
+        let security =
+            NonNull::new(unsafe { filesec_init() }).ok_or_else(io::Error::last_os_error)?;
+        let security = Security(security);
+        let mode: libc::mode_t = 0o700;
+        // SAFETY: the mode is read as a `mode_t` and the list as an `acl_t`, which they are, and
+        // both are copied. The path ends in a zero byte.
+        unsafe {
+            check(filesec_set_property(
+                security.0.as_ptr(),
+                FILESEC_MODE,
+                (&raw const mode).cast(),
+            ))?;
+            let list = list.0.as_ptr();
+            check(filesec_set_property(
+                security.0.as_ptr(),
+                FILESEC_ACL,
+                (&raw const list).cast(),
+            ))?;
+            check(mkdirx_np(path.as_ptr(), security.0.as_ptr()))
+        }
     }
 }
 
@@ -265,6 +389,95 @@ mod tests {
         assert_eq!(mode(&path), 0o600);
         drop(object);
         assert!(!folder.exists(), "{}", folder.display());
+    }
+
+    /// The temporary folder hands an entry for a group on to every folder and file made in it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_private_folder_takes_no_access_from_the_folder_it_is_in() {
+        const ENTRY: &str = "group:staff allow list,search,add_file,add_subdirectory,\
+                             delete_child,read,write,file_inherit,directory_inherit";
+        let temp = tempfile::tempdir().expect("temp dir");
+        let given = Command::new("/bin/chmod")
+            .args(["+a", ENTRY])
+            .arg(temp.path())
+            .status()
+            .expect("run chmod");
+        assert!(given.success());
+        // `ls` prints a line for the name, and one for each entry.
+        let entries = |path: &Path| {
+            let listed = Command::new("/bin/ls")
+                .arg("-lde")
+                .arg(path)
+                .output()
+                .expect("run ls");
+            assert!(listed.status.success());
+            String::from_utf8_lossy(&listed.stdout).lines().count() - 1
+        };
+        let plain = temp.path().join("plain");
+        fs::create_dir(&plain).expect("mkdir");
+        assert_eq!(entries(&plain), 1, "the entry is not handed on");
+
+        // `Staging` sets the mode again, so this looks at the folder as it is made.
+        let made = temp.path().join("made");
+        MacOs::create_private_folder(&made).expect("a folder");
+        assert_eq!((entries(&made), mode(&made)), (0, 0o700));
+
+        let folder = Staging::under(temp.path()).expect("a private folder");
+        let object = folder.object();
+        create_private(&object).expect("an object file");
+        let path = object.parent().expect("a folder").to_owned();
+        assert_eq!((entries(&path), mode(&path)), (0, 0o700));
+        assert_eq!((entries(&object), mode(&object)), (0, 0o600));
+        drop(folder);
+        assert!(!path.exists(), "{}", path.display());
+    }
+
+    /// ExFAT has no access control lists, and refuses a folder that comes with one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_private_folder_can_be_made_on_a_volume_without_access_control_lists() {
+        struct Mounted(PathBuf);
+        impl Drop for Mounted {
+            fn drop(&mut self) {
+                // It may not be mounted, when that has failed.
+                let _ = Command::new("/usr/bin/hdiutil")
+                    .args(["detach", "-quiet", "-force"])
+                    .arg(&self.0)
+                    .status();
+            }
+        }
+        let temp = tempfile::tempdir().expect("temp dir");
+        let image = temp.path().join("volume.dmg");
+        let volume = Mounted(temp.path().join("volume"));
+        fs::create_dir(&volume.0).expect("a folder to mount on");
+        let mut create = Command::new("/usr/bin/hdiutil");
+        create
+            .args(["create", "-quiet", "-size", "5m", "-volname", "brolgac"])
+            .args(["-fs", "ExFAT"])
+            .arg(&image);
+        let mut attach = Command::new("/usr/bin/hdiutil");
+        attach
+            .args([
+                "attach",
+                "-quiet",
+                "-nobrowse",
+                "-noautoopen",
+                "-mountpoint",
+            ])
+            .arg(&volume.0)
+            .arg(&image);
+        for mut step in [create, attach] {
+            assert!(step.status().expect("run hdiutil").success(), "{step:?}");
+        }
+
+        let folder = Staging::under(&volume.0).expect("a private folder");
+        let object = folder.object();
+        create_private(&object).expect("an object file");
+        let path = object.parent().expect("a folder").to_owned();
+        assert_eq!(mode(&path), 0o700);
+        drop(folder);
+        assert!(!path.exists(), "{}", path.display());
     }
 
     /// Not a test of its own. The tests below run it in another process and stop that process.

@@ -18,13 +18,14 @@ use tempfile::TempDir;
 
 use super::{
     Log, ModalFixture, OpenWindow, Seen, Step, Waits, allow_preload, assert_same_lines,
-    follow_steps, make_fifo, signalled_process, signalled_process_over, sorted_lines,
+    await_end_of_writers, follow_steps, make_fifo, signalled_process, signalled_process_over,
+    sorted_lines,
 };
 use crate::{
     common::{
         Compiled, assert_same_output, dies_with_test, join_rethrowing, run_tool, spawn_in_test,
     },
-    oracle,
+    oracle, platform,
     terminal::{Screen, open_terminal},
     test_program::{self, TestProgram},
 };
@@ -408,14 +409,8 @@ fn a_signal_handler_keeps_errno() {
 
 /// Returns once no process holds the program's side of the terminal, leaving its output unread.
 fn await_hang_up(controller: &impl AsFd) {
-    let mut hang_up = libc::pollfd {
-        fd: controller.as_fd().as_raw_fd(),
-        events: 0,
-        revents: 0,
-    };
-    // SAFETY: One live `pollfd`.
-    let ready = unsafe { libc::poll(&mut hang_up, 1, 60_000) };
-    assert_eq!(ready, 1, "the program did not end");
+    let ended = await_end_of_writers(controller, Some(Duration::from_secs(60)));
+    assert!(ended, "the program did not end");
 }
 
 /// Reads the terminal up to the line `ready`, sends `signal` if one is given once the program has
@@ -554,13 +549,7 @@ impl Sink {
             }
         };
         if let Sink::PipeWithRoom(room) = self {
-            // SAFETY: `F_GETPIPE_SZ` only reads.
-            let size = unsafe { libc::fcntl(write.as_raw_fd(), libc::F_GETPIPE_SZ) };
-            let size = usize::try_from(size).expect("a pipe has a size");
-            let mut filler = fs::File::from(write.try_clone().expect("share the pipe"));
-            filler
-                .write_all(&vec![b'.'; size - room])
-                .expect("fill the pipe");
+            platform::fill_pipe(read.as_fd(), write.as_fd(), room);
         }
         if !blocks {
             stop_blocking(&write);
@@ -608,12 +597,8 @@ fn run_into(
 /// as on the JVM, with the same bytes out: from the program, from a hook in either shutdown, and
 /// with no hook registered at run time.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: macOS runs no program with a hook"
-)]
 fn a_write_that_cannot_block_fails_as_on_openjdk() {
-    let fixture = ModalFixture::new("NonBlockingWrite");
+    let fixture = ModalFixture::new("WriteWithoutRoom");
     let unread = vec![Step::AwaitEnd];
     let signalled = vec![
         Step::Await("ready"),
@@ -663,12 +648,8 @@ fn a_write_that_cannot_block_fails_as_on_openjdk() {
 /// The same on a terminal, which cannot be asked to write without blocking. How much a terminal
 /// takes varies from run to run, so the bytes are not compared.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: macOS runs no program with a hook"
-)]
 fn a_write_to_a_full_terminal_that_cannot_block_fails_as_on_openjdk() {
-    let fixture = ModalFixture::new("NonBlockingWrite");
+    let fixture = ModalFixture::new("WriteWithoutRoom");
     let jvm = {
         let (controller, terminal) = open_terminal();
         stop_blocking(&terminal);
@@ -717,11 +698,11 @@ fn a_write_to_a_full_terminal_that_cannot_block_fails_as_on_openjdk() {
 }
 
 /// Waits until the pipe that `read` reads is full.
-fn await_full(read: &impl AsRawFd) {
+fn await_full(read: &(impl AsRawFd + AsFd)) {
     let fd = read.as_raw_fd();
     let mut held: libc::c_int = 0;
-    // SAFETY: `F_GETPIPE_SZ` only reads.
-    let size = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
+    let size = platform::pipe_capacity(read.as_fd());
+    let size = libc::c_int::try_from(size).expect("a pipe's size fits in int");
     let deadline = Instant::now() + Duration::from_secs(60);
     while held < size {
         assert!(Instant::now() < deadline, "the pipe did not fill");
@@ -739,7 +720,7 @@ fn await_full(read: &impl AsRawFd) {
     ignore = "needs a macOS port: an `LD_PRELOAD` library switches the flag before `ppoll`"
 )]
 fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
-    let program = WaitWindow::of("NonBlockingWrite");
+    let program = WaitWindow::of("WriteWithoutRoom");
     let what = "the flag switched while a write waits";
     let take_one_page = |output: &mut dyn Read| {
         let mut page = [0; 4096];
@@ -842,10 +823,6 @@ fn non_blocking_input(text: &str, closed: bool) -> (OwnedFd, Option<PipeWriter>)
 /// on the JVM, after the bytes that were there: from the program, from a hook, and with no hook
 /// registered at run time. The end of the input is still its end.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: macOS runs no program with a hook"
-)]
 fn a_read_that_cannot_block_fails_as_on_openjdk() {
     let fixture = ModalFixture::new("NonBlockingRead");
     let cases = [
@@ -915,10 +892,6 @@ fn follow_reader(controller: impl Read + AsFd, signal: Option<&dyn Fn()>) {
 /// The same on a terminal: from the program, through the console, and from a hook in a signal's
 /// shutdown.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: macOS runs no program with a hook"
-)]
 fn a_read_of_a_terminal_that_cannot_block_fails_as_on_openjdk() {
     let fixture = ModalFixture::new("NonBlockingRead");
     for mode in ["file", "console", "signalled"] {
