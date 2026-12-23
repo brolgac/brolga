@@ -177,7 +177,9 @@ With the built-in symbols for `Locale.ROOT`, `SimpleDateFormat` throws `Unsuppor
 
 The default locale comes from `LC_ALL` first, then `LC_MESSAGES` for display or `LC_CTYPE` for formatting, then `LANG`. A locale the machine lacks gives US English. The program starts even if it has no formatting data for the locale. When a call needs that data, the exception names the locale and the environment variable.
 
-Run with `LC_ALL=C.UTF-8` for English and UTF-8 output, or call `Locale.setDefault(Locale.US)` in the program. With `LC_ALL=C` you get US English and ASCII output.
+On macOS the default locale is the first preferred language of the system settings, as on the JVM, and the variables count only when there is none. For US English, set `JAVA_TOOL_OPTIONS="-Duser.language=en -Duser.country=US"`. The exception's advice to set `LC_ALL` doesn't help there.
+
+On Linux, run with `LC_ALL=C.UTF-8` for English and UTF-8 output, or call `Locale.setDefault(Locale.US)` in the program. With `LC_ALL=C` you get US English and ASCII output.
 
 ## Threads
 

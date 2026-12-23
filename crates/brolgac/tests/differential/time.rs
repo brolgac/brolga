@@ -16,7 +16,11 @@ use super::common::{
     locales_take_effect, run_fixture_natively, run_tool, runtime_staticlib, stdlib_classes,
     stdlib_dir, under_asan, under_gc_stress,
 };
-use crate::{oracle, platform::on_linux, test_program::TestProgram};
+use crate::{
+    oracle,
+    platform::{LANGUAGE_FROM_ENVIRONMENT, on_linux},
+    test_program::TestProgram,
+};
 
 /// A `Clock` subclass the program moves by hand drives a sliding-window limiter and expiring
 /// entries, and `java.time` reads the same clock.
@@ -164,6 +168,7 @@ fn logging_formats_without_zone_data_keep_every_record() {
     let run = |route: &str, env: &[(&str, &str)]| {
         let out = Command::new(&exe_path)
             .env("TZ", "America/Los_Angeles")
+            .args(LANGUAGE_FROM_ENVIRONMENT)
             .env("LOGGING_ROUTE", route)
             .env("LC_ALL", "C.UTF-8")
             .envs(env.iter().copied())

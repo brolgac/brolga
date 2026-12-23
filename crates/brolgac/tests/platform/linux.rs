@@ -398,3 +398,10 @@ pub fn release_unused_heap() {
         libc::malloc_trim(0);
     }
 }
+
+/// The arguments with which a program takes its default locale from the environment. It does so
+/// anyway here.
+pub const LANGUAGE_FROM_ENVIRONMENT: &[&str] = &[];
+
+/// The settings that choose the default locale. Here only the environment does.
+pub const LANGUAGE_SETTINGS: &[[&str; 2]] = &[];
