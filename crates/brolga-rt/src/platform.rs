@@ -300,18 +300,20 @@ unsafe fn unlink_unless_folder(dirfd: libc::c_int, name: *const c_char) -> libc:
     unsafe { libc::unlinkat(dirfd, name, 0) }
 }
 
-/// The highest soft limit for open files to ask for under a hard limit of `hard`.
+/// The soft limit for open files that a JVM would set when it starts with the limits `soft` and
+/// `hard`, or `None` when it would leave `soft`.
 #[cfg(all(target_os = "linux", not(miri)))]
-pub(crate) fn open_file_ceiling(hard: libc::rlim_t) -> libc::rlim_t {
-    hard
+pub(crate) fn new_open_file_limit(soft: libc::rlim_t, hard: libc::rlim_t) -> Option<libc::rlim_t> {
+    (hard > soft).then_some(hard)
 }
 
-/// Apple's setrlimit(2) asks for `min(OPEN_MAX, hard)` ("COMPATIBILITY"). `libc` does not bind
-/// `OPEN_MAX` of `sys/syslimits.h`.
+/// As above. On macOS the JVM stops at 1048576, and lowers a soft limit that was higher. Apple's
+/// setrlimit(2) asks for at most `OPEN_MAX`, 10240, but the system accepts more.
 #[cfg(all(target_os = "macos", not(miri)))]
-pub(crate) fn open_file_ceiling(hard: libc::rlim_t) -> libc::rlim_t {
-    const OPEN_MAX: libc::rlim_t = 10240;
-    hard.min(OPEN_MAX)
+pub(crate) fn new_open_file_limit(soft: libc::rlim_t, hard: libc::rlim_t) -> Option<libc::rlim_t> {
+    const MOST: libc::rlim_t = 1 << 20;
+    let limit = hard.min(MOST);
+    (limit != soft).then_some(limit)
 }
 
 #[cfg(test)]

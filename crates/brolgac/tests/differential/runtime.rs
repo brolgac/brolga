@@ -2507,6 +2507,65 @@ fn a_low_hard_limit_on_open_files_is_reached_as_on_openjdk() {
     );
 }
 
+/// A program sets its limits for open files to what a JVM sets them to, whatever it starts with.
+/// Linux takes the hard limit. macOS takes at most 1048576, and lowers a soft limit above that.
+#[test]
+fn the_limits_on_open_files_are_those_of_openjdk() {
+    let allowed = hard_open_file_limit();
+    let fixture = ModalFixture::new("OpenFileLimit");
+    let work = TempDir::new().expect("scratch dir");
+    fs::write(
+        work.path().join("open_file_limit.c"),
+        include_str!("open_file_limit.c"),
+    )
+    .expect("write the library");
+    let flags = ["-shared", "-fPIC", "-o", "library", "open_file_limit.c"];
+    run_tool(work.path(), "cc", &flags);
+    let library = work.path().join("library");
+
+    let mut limits = vec!["true".to_owned()];
+    for (soft, hard) in [
+        (256, 512),
+        (512, 512),
+        (256, 10_000),
+        (256, 300_000),
+        (256, 1 << 20),
+        (256, 2_000_000),
+        (1_500_000, 2_000_000),
+        (2_000_000, 2_000_000),
+    ] {
+        // Only root may raise the hard limit.
+        if hard <= allowed {
+            limits.push(format!("ulimit -Sn {soft} && ulimit -Hn {hard}"));
+        }
+    }
+    for limits in limits {
+        // Set last, because macOS takes the variable away from a program of its own, like `sh`.
+        let script = format!(
+            "{limits} && export LD_PRELOAD=\"$LIBRARY\" DYLD_INSERT_LIBRARIES=\"$LIBRARY\" && \
+             exec \"$0\" \"$@\""
+        );
+        let command = |how| {
+            let mut cmd = fixture.command(how, "1", &["sh", "-c", &script]);
+            cmd.env("LIBRARY", &library);
+            allow_preload(&mut cmd);
+            cmd
+        };
+        let jvm = oracle::Java::wrap(command(None))
+            .output()
+            .expect("the JVM runs");
+        assert!(
+            String::from_utf8_lossy(&jvm.stdout).contains("limits at exit: soft "),
+            "{limits}: {jvm:?}"
+        );
+        for how in fixture.compiled(true) {
+            let what = format!("{} under {limits}", fixture.what(how, "1"));
+            let native = command(Some(how)).test_output(&what);
+            assert_same_output(&what, &native, &jvm);
+        }
+    }
+}
+
 /// A timed wait on a condition releases the lock for its length, so the shutdown hook a signal
 /// starts finds the lock free.
 #[test]
