@@ -729,41 +729,49 @@ sourcepath = [
 jars = ["hppc", "jackson-annotations", "joda-time", "rhino", "asm", "asm-tree", "asm-commons", "jzlib", "jetbrains-annotations"]
 
 # Jars from Maven Central, used only on the javac class path. Nothing in them is executed.
+# A jar licence is information, never a condition for checking or running the corpus.
 
 [[jar]]
 name = "hppc"
 coordinates = "com.carrotsearch:hppc:0.10.0"
 sha256 = "edc83b336476a2b06f7c17d09b17e98bb07678daf968c9825cc14275bdf20a26"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "jackson-annotations"
 coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.21"
 sha256 = "53ca085f4a150f703f49e1aabd935bd03b43e1ea3d55d135438292af22cef56b"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "joda-time"
 coordinates = "joda-time:joda-time:2.12.2"
 sha256 = "8d4d807adc8e92a83913d9ccd61e634b4907c78d88f3016d06b3b3d2b4795a02"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "rhino"
 coordinates = "org.mozilla:rhino:1.9.1"
 sha256 = "12dbb224cea124a5d32968722e8eb161c967bf15f3c9a795d1b05592b1147975"
+licence = "MPL-2.0"
 
 [[jar]]
 name = "asm"
 coordinates = "org.ow2.asm:asm:9.10.1"
 sha256 = "ed825d10ab1399c8c0cb669e688cf0c8c82629b4c8399b58352b68e92ca10fcb"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "asm-tree"
 coordinates = "org.ow2.asm:asm-tree:9.10.1"
 sha256 = "3dfb0d5b6a106cd40b5b250e39935fbf2f927f4477546a5369a3ac609cf0506b"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "asm-commons"
 coordinates = "org.ow2.asm:asm-commons:9.10.1"
 sha256 = "6d0abefb7cbf972ea16edb37ec14835372505063a45f976ab7ea889ed9497895"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "jzlib"
@@ -776,6 +784,7 @@ coordinates = "org.jetbrains:annotations:26.0.2"
 sha256 = "2037be378980d3ba9333e97955f3b2cde392aa124d04ca73ce2eee6657199297"
 
 # Application candidates for issue #397. Check-only; no third-party code runs.
+licence = "Apache-2.0"
 
 [[source]]
 name = "projog"
@@ -1199,10 +1208,13 @@ notes = "Check-only candidate; main class source: src/main/java/com/github/mauri
 name = "app"
 main = "com.github.mauricioaniche.ck.Runner"
 include = ["src/main/java/"]
-jars = ["app-org-reflections-reflections-0-9-12", "app-org-eclipse-jdt-org-eclipse-jdt-core-3-44-0", "app-com-google-guava-guava-30-1-1-jre", "app-org-slf4j-slf4j-log4j12-1-7-30", "app-commons-io-commons-io-2-10-0", "app-org-apache-commons-commons-lang3-3-12-0", "app-org-apache-commons-commons-csv-1-8", "app-org-eclipse-platform-org-eclipse-core-runtime-3-33-100", "app-log4j-log4j-1-2-17", "app-org-osgi-org-osgi-core-6-0-0", "app-org-eclipse-platform-org-eclipse-equinox-common-3-20-100"]
+jars = ["app-org-reflections-reflections-0-9-12", "app-org-eclipse-jdt-org-eclipse-jdt-core-3-44-0", "app-org-eclipse-jdt-ecj-3-44-0", "app-com-google-guava-guava-30-1-1-jre", "app-org-slf4j-slf4j-log4j12-1-7-30", "app-commons-io-commons-io-2-10-0", "app-org-apache-commons-commons-lang3-3-12-0", "app-org-apache-commons-commons-csv-1-8", "app-org-eclipse-platform-org-eclipse-core-runtime-3-33-100", "app-log4j-log4j-1-2-17", "app-org-osgi-org-osgi-core-6-0-0", "app-org-eclipse-platform-org-eclipse-equinox-common-3-20-100"]
 left_out = [
-    { classes = ["org/eclipse/core/resources/"], reason = "org.eclipse.platform:org.eclipse.core.resources:3.23.100 licence (EPL-2.0) is not on scripts/third_party.py's list" },
-    { classes = ["org/eclipse/jdt/internal/compiler/"], reason = "org.eclipse.jdt:ecj:3.44.0 licence (EPL-2.0) is not on scripts/third_party.py's list" },
+    { classes = ["org/eclipse/core/resources/"], reason = "Eclipse workspace API jar is not among ck's pinned dependencies" },
+    { classes = ["javassist/bytecode/"], reason = "transitive Javassist bytecode API is not among ck's pinned jars" },
+    { classes = ["org/eclipse/core/runtime/IConfigurationElement", "org/eclipse/core/runtime/IExtension", "org/eclipse/core/runtime/IExtensionPoint", "org/eclipse/core/runtime/IExtensionRegistry", "org/eclipse/core/runtime/RegistryFactory"], reason = "Eclipse extension registry API is not among ck's pinned jars" },
+    { classes = ["org/eclipse/equinox/log/SynchronousLogListener", "org/eclipse/osgi/service/debug/DebugOptionsListener", "org/eclipse/osgi/util/NLS"], reason = "Eclipse platform APIs are not among ck's pinned jars" },
+    { classes = ["org/slf4j/Logger", "org/slf4j/LoggerFactory"], reason = "SLF4J API is not among ck's pinned jars" },
 ]
 
 [[source]]
@@ -1360,11 +1372,8 @@ notes = "Check-only candidate; main class source: src/configgen/gen/Main.java"
 name = "app"
 main = "configgen.gen.Main"
 include = ["src/"]
-jars = ["app-org-apache-poi-poi-5-1-0", "app-org-apache-poi-poi-ooxml-5-1-0", "app-org-apache-poi-poi-ooxml-lite-5-1-0", "app-org-apache-xmlbeans-xmlbeans-5-0-2", "app-commons-codec-commons-codec-1-15", "app-commons-io-commons-io-2-11-0", "app-org-apache-commons-commons-compress-1-21", "app-org-apache-commons-commons-collections4-4-4", "app-org-apache-commons-commons-math3-3-6-1", "app-com-zaxxer-sparsebitset-1-2", "app-org-apache-logging-log4j-log4j-api-2-14-1"]
+jars = ["app-org-apache-poi-poi-5-1-0", "app-org-apache-poi-poi-ooxml-5-1-0", "app-org-apache-poi-poi-ooxml-lite-5-1-0", "app-org-apache-xmlbeans-xmlbeans-5-0-2", "app-net-sf-saxon-saxon-he-10-6", "app-commons-codec-commons-codec-1-15", "app-commons-io-commons-io-2-11-0", "app-org-apache-commons-commons-compress-1-21", "app-org-apache-commons-commons-collections4-4-4", "app-org-apache-commons-commons-math3-3-6-1", "app-com-zaxxer-sparsebitset-1-2", "app-org-apache-logging-log4j-log4j-api-2-14-1"]
 exclude = ["src/configgen/util/CSVParserTest.java", "src/configgen/util/ListParserTest.java", "src/configgen/util/FileNameExtractTest.java", "src/configgen/util/NestListParserTest.java", "src/configgen/util/ExcelWriterTest.java"]
-left_out = [
-    { classes = ["net/sf/saxon/"], reason = "provided scope dependency net.sf.saxon:Saxon-HE:10.6 of org.apache.xmlbeans:xmlbeans:5.0.2 (absent from configgen lib/); licence (MPL-2.0) is also not on scripts/third_party.py's list" },
-]
 
 [[source]]
 name = "MDTool"
@@ -1628,121 +1637,145 @@ jars = ["app-org-bouncycastle-bcprov-jdk15on-1-62", "app-org-bouncycastle-bcpkix
 name = "app-ch-qos-logback-logback-classic-1-5-16"
 coordinates = "ch.qos.logback:logback-classic:1.5.16"
 sha256 = "f985a33a68d900badec5b0c3c613ab9db66415d2cf378987357ded9da5370e32"
+licence = "EPL-1.0 OR LGPL-2.1-only"
 
 [[jar]]
 name = "app-com-adobe-xmp-xmpcore-6-1-11"
 coordinates = "com.adobe.xmp:xmpcore:6.1.11"
 sha256 = "8f7033c579b99fa0d9d6ddcb9448875b5e4b577c350002278ce46997d678b737"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-com-carrotsearch-hppc-0-8-1"
 coordinates = "com.carrotsearch:hppc:0.8.1"
 sha256 = "f540703478636d88f699f4666242e6fc9175a996c08ddceaf02106517b970406"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-core-2-18-11"
 coordinates = "com.fasterxml.jackson.core:jackson-core:2.18.11"
 sha256 = "825fa72dfb9e2f8a642322f1390dbac22c30d15ebd6dc6b3772158821ee124eb"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-databind-2-18-11"
 coordinates = "com.fasterxml.jackson.core:jackson-databind:2.18.11"
 sha256 = "075ad94a76c3edf83e1972dc26f476361eb6b9d0e260d93fc11105509bc79cab"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-databind-2-22-2"
 coordinates = "com.fasterxml.jackson.core:jackson-databind:2.22.2"
 sha256 = "d0da14c12b16b5d54719aa172d83b542ff4abeb8b0fb7db476fde8ceece760ca"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-dataformat-jackson-dataformat-xml-2-16-2"
 coordinates = "com.fasterxml.jackson.dataformat:jackson-dataformat-xml:2.16.2"
 sha256 = "e742105a875ef3f95de2a6b271053635c5e3064c65ca41cb626fe5d28fb6f9a6"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-formdev-flatlaf-3-4-1"
 coordinates = "com.formdev:flatlaf:3.4.1"
 sha256 = "8b4bbd34727f80e74555b2be3d8dcb994434654986c64f4298162247a9d35ffc"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-formdev-svgsalamander-1-1-4"
 coordinates = "com.formdev:svgSalamander:1.1.4"
 sha256 = "e0f1a4d91cc4f6ce08e8b441b1b326b898e250366a9f4c489371284c784d3211"
+licence = "BSD-2-Clause"
 
 [[jar]]
 name = "app-com-github-jai-imageio-jai-imageio-core-1-4-0"
 coordinates = "com.github.jai-imageio:jai-imageio-core:1.4.0"
 sha256 = "8ad3c68e9efffb10ac87ff8bc589adf64b04a729c5194c079efd0643607fd72a"
+licence = "BSD-3-Clause-No-Nuclear-License"
 
 [[jar]]
 name = "app-com-github-jknack-handlebars-4-1-2"
 coordinates = "com.github.jknack:handlebars:4.1.2"
 sha256 = "0bb943a31ca4c39052cdc3e31bfcd08f19a61174f103b4e60734092cfc06ff90"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-github-rjeschke-txtmark-0-13"
 coordinates = "com.github.rjeschke:txtmark:0.13"
 sha256 = "c0266f44d62dedb532f03ccb29afb1b8061adfbadc6743899d4d02fba0f0b068"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-google-code-gson-gson-2-14-0"
 coordinates = "com.google.code.gson:gson:2.14.0"
 sha256 = "2cbd119bf1961c28788310963dc80ba65f58cdeec1dd139c8bdb1240faa2c36f"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-google-code-gson-gson-2-2-2"
 coordinates = "com.google.code.gson:gson:2.2.2"
 sha256 = "0f2b5f715a5506cc14ed352e5ff406b4c480a06344a479629b85e76c2aae7faa"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-google-code-gson-gson-2-8-6"
 coordinates = "com.google.code.gson:gson:2.8.6"
 sha256 = "c8fb4839054d280b3033f800d1f5a97de2f028eb8ba2eb458ad287e536f3f25f"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-google-guava-guava-25-1-jre"
 coordinates = "com.google.guava:guava:25.1-jre"
 sha256 = "6db0c3a244c397429c2e362ea2837c3622d5b68bb95105d37c21c36e5bc70abf"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-google-guava-guava-30-1-1-jre"
 coordinates = "com.google.guava:guava:30.1.1-jre"
 sha256 = "44ce229ce26d880bf3afc362bbfcec34d7e6903d195bbb1db9f3b6e0d9834f06"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-google-guava-guava-32-1-2-jre"
 coordinates = "com.google.guava:guava:32.1.2-jre"
 sha256 = "bc65dea7cfd9e4dacf8419d8af0e741655857d27885bb35d943d7187fc3a8fce"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-google-guava-guava-33-7-1-jre"
 coordinates = "com.google.guava:guava:33.7.1-jre"
 sha256 = "796d8e28ac64e83a47c4c5935a8fecc4682650a04bbdead738ef0f5a3a0e6c46"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-ibm-icu-icu4j-68-2"
 coordinates = "com.ibm.icu:icu4j:68.2"
 sha256 = "9bd7bf869a44ba8aeb0cddd7e6616e88cd4795ba5bfce2230447cb0e185a646c"
+licence = "ICU"
 
 [[jar]]
 name = "app-com-ibm-icu-icu4j-77-1"
 coordinates = "com.ibm.icu:icu4j:77.1"
 sha256 = "b3640b9f416a4411fd33c59abbeea8fd57d024c23e1819bf9673220a97499fe3"
+licence = "Unicode-3.0"
 
 [[jar]]
 name = "app-com-jayway-jsonpath-json-path-assert-2-8-0"
 coordinates = "com.jayway.jsonpath:json-path-assert:2.8.0"
 sha256 = "5de6305e6e1df4f4c1ad603f1d7ac2394b474c767b8165701a492643ac34a56a"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-moandjiezana-toml-toml4j-0-4-0"
 coordinates = "com.moandjiezana.toml:toml4j:0.4.0"
 sha256 = "e045d985a5dee236462bd759688526d48677a55a28757b7277804c19d153743d"
+licence = "MIT"
 
 [[jar]]
 name = "app-com-thoughtworks-xstream-xstream-1-4-20"
 coordinates = "com.thoughtworks.xstream:xstream:1.4.20"
 sha256 = "87df0f0be57c92037d0110fbb225a30b651702dc275653d285afcfef31bc2e81"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-com-twelvemonkeys-imageio-imageio-core-3-11-0"
@@ -1768,56 +1801,67 @@ sha256 = "760a0ca18833948fd30afb34525c56f5bff193e7783d485220b68e0d543c4140"
 name = "app-com-zaxxer-sparsebitset-1-2"
 coordinates = "com.zaxxer:SparseBitSet:1.2"
 sha256 = "91e6b318c901a0f2dd1f6ce781d62474435ae627d22fbac9b21bbc39ffd804b6"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-commons-cli-commons-cli-1-11-0"
 coordinates = "commons-cli:commons-cli:1.11.0"
 sha256 = "8f7f8605d68e15bf32db61ec94eac6fdafc51b1bdbe1e0e0802b57d23f387792"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-commons-cli-commons-cli-1-5-0"
 coordinates = "commons-cli:commons-cli:1.5.0"
 sha256 = "bc8bb01fc0fad250385706e20f927ddcff6173f6339b387dc879237752567ac6"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-commons-codec-commons-codec-1-15"
 coordinates = "commons-codec:commons-codec:1.15"
 sha256 = "b3e9f6d63a790109bf0d056611fbed1cf69055826defeb9894a71369d246ed63"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-commons-codec-commons-codec-1-16-0"
 coordinates = "commons-codec:commons-codec:1.16.0"
 sha256 = "56595fb20b0b85bc91d0d503dad50bb7f1b9afc0eed5dffa6cbb25929000484d"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-commons-io-commons-io-2-10-0"
 coordinates = "commons-io:commons-io:2.10.0"
 sha256 = "15093cffda2a0c65783c1d371de55548303cc158df94a66fc6cd15d25c3e2ef8"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-commons-io-commons-io-2-11-0"
 coordinates = "commons-io:commons-io:2.11.0"
 sha256 = "961b2f6d87dbacc5d54abf45ab7a6e2495f89b75598962d8c723cea9bc210908"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-commons-io-commons-io-2-22-0"
 coordinates = "commons-io:commons-io:2.22.0"
 sha256 = "2b9a7b1f726fb86216dbd2c8321eabe0221dbd5b1be81c18e1cb53811b104758"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-io-github-classgraph-classgraph-4-8-102"
 coordinates = "io.github.classgraph:classgraph:4.8.102"
 sha256 = "6fef88241f1c165017a4fe69fb660f7b90167115f813a5a45a241b87b8b7c1b3"
+licence = "MIT"
 
 [[jar]]
 name = "app-io-undertow-undertow-core-2-2-14-final"
 coordinates = "io.undertow:undertow-core:2.2.14.Final"
 sha256 = "f13f5d335a5f69b03bfac3b692210edc287dad5f9cd02cd0fc7b8a3fe6026139"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-it-unimi-dsi-dsiutils-2-7-3"
 coordinates = "it.unimi.dsi:dsiutils:2.7.3"
 sha256 = "3b0482807b5d1b2793a2db5e204eed5cf6b161afc1ffb21a9a3df516cc8dca03"
+licence = "LGPL-2.1-or-later OR Apache-2.0"
 
 [[jar]]
 name = "app-it-unimi-dsi-fastutil-8-5-12"
@@ -1828,101 +1872,121 @@ sha256 = "b5543ee08d062d551cf0a5c9bc0fb70588b0382079029ba48941fa9c9be8a5d4"
 name = "app-net-fabricmc-mapping-io-0-7-1"
 coordinates = "net.fabricmc:mapping-io:0.7.1"
 sha256 = "1419e8ee795ca3cf86f707a6a2f10e613257e9c1ce91a1101602c07b7cff7a48"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-net-sf-saxon-saxon-he-11-4"
 coordinates = "net.sf.saxon:Saxon-HE:11.4"
 sha256 = "42e35494dc2e6b5e97256ae7cdf2b7ce30439c352566f35de02bed3a06a2b169"
+licence = "MPL-2.0"
 
 [[jar]]
 name = "app-nu-validator-galimatias-0-1-3"
 coordinates = "nu.validator:galimatias:0.1.3"
 sha256 = "b37cbc4513584ed6aa1d8f7529ebe77abbe28c1f54ec63b0ff28a00a2d9d2a9a"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-apache-ant-ant-1-10-14"
 coordinates = "org.apache.ant:ant:1.10.14"
 sha256 = "4cbbd9243de4c1042d61d9a15db4c43c90ff93b16d78b39481da1c956c8e9671"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-collections4-4-4"
 coordinates = "org.apache.commons:commons-collections4:4.4"
 sha256 = "1df8b9430b5c8ed143d7815e403e33ef5371b2400aadbe9bda0883762e0846d1"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-compress-1-21"
 coordinates = "org.apache.commons:commons-compress:1.21"
 sha256 = "6aecfd5459728a595601cfa07258d131972ffc39b492eb48bdd596577a2f244a"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-compress-1-28-0"
 coordinates = "org.apache.commons:commons-compress:1.28.0"
 sha256 = "e1522945218456f3649a39bc4afd70ce4bd466221519dba7d378f2141a4642ca"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-csv-1-14-1"
 coordinates = "org.apache.commons:commons-csv:1.14.1"
 sha256 = "32be0e1e76673092f5d12cb790bd2acb6c2ab04c4ea6efc69ea5ee17911c24fe"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-csv-1-8"
 coordinates = "org.apache.commons:commons-csv:1.8"
 sha256 = "a8bd56652ed4668d9d5a33994ae52f59b9e39c8eb0ebcb6684e68aeee7579a61"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-lang3-3-12-0"
 coordinates = "org.apache.commons:commons-lang3:3.12.0"
 sha256 = "d919d904486c037f8d193412da0c92e22a9fa24230b9d67a57855c5c31c7e94e"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-lang3-3-20-0"
 coordinates = "org.apache.commons:commons-lang3:3.20.0"
 sha256 = "69e5c9fa35da7a51a5fd2099dfe56a2d8d32cf233e2f6d770e796146440263f4"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-lang3-3-7"
 coordinates = "org.apache.commons:commons-lang3:3.7"
 sha256 = "6e8dc31e046508d9953c96534edf0c2e0bfe6f468966b5b842b3f87e43b6a847"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-math3-3-6-1"
 coordinates = "org.apache.commons:commons-math3:3.6.1"
 sha256 = "1e56d7b058d28b65abd256b8458e3885b674c1d588fa43cd7d1cbb9c7ef2b308"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-text-1-11-0"
 coordinates = "org.apache.commons:commons-text:1.11.0"
 sha256 = "2acf30a070b19163d5a480eae411a281341e870020e3534c6d5d4c8472739e30"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-logging-log4j-log4j-core-2-25-4"
 coordinates = "org.apache.logging.log4j:log4j-core:2.25.4"
 sha256 = "10fee2c0485d54fa44ee75d314f6295508f7b932281873db61a91b88073200e6"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-poi-poi-ooxml-lite-5-1-0"
 coordinates = "org.apache.poi:poi-ooxml-lite:5.1.0"
 sha256 = "06e5fd9e0e45a70dc931ac383c0e94e124d28ac5a1dc9de7a1c386993012153d"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-poi-poi-ooxml-5-1-0"
 coordinates = "org.apache.poi:poi-ooxml:5.1.0"
 sha256 = "24651631d1170e752b8cc3e0c158a81cb930eae02aac8d2a67c567b1aa0e50f1"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-poi-poi-5-1-0"
 coordinates = "org.apache.poi:poi:5.1.0"
 sha256 = "ee22f0b822add28215ee304f044b1d68e693d3af614ab53c6dd08a1e4b9b7aa3"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-xmlbeans-xmlbeans-5-0-2"
 coordinates = "org.apache.xmlbeans:xmlbeans:5.0.2"
 sha256 = "6c061ec293566a167dc8597289c039b0636dea7284f718a9d8e5fb1884af1305"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-atteo-evo-inflector-2-0"
 coordinates = "org.atteo:evo-inflector:2.0"
 sha256 = "61099a7a59d7bb22d441b52f074e74861ff0915fc57282202f00159f390d3562"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-bouncycastle-bcpkix-jdk15on-1-62"
@@ -1948,11 +2012,13 @@ sha256 = "c45367e490d6c818d4c990bf9682e7766822d66324b6087e14d50e940383fa75"
 name = "app-org-eclipse-jdt-org-eclipse-jdt-core-3-44-0"
 coordinates = "org.eclipse.jdt:org.eclipse.jdt.core:3.44.0"
 sha256 = "5cc842b72f8c87086747d464c1c375680c84eaae2dfd83f53a43205a221bf5e7"
+licence = "EPL-2.0"
 
 [[jar]]
 name = "app-org-jcommander-jcommander-1-85"
 coordinates = "org.jcommander:jcommander:1.85"
 sha256 = "fa7552d2831a2b20778d86851d093edca68fbc0a77f792b6223110e4fae67a70"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-jfree-jfreechart-1-0-14"
@@ -1973,86 +2039,103 @@ sha256 = "0f18192df289114e17aa1a0d0a7f8372cc9f5c7e4f7e39adcf8906fe714fa7d3"
 name = "app-org-kohsuke-args4j-args4j-maven-plugin-2-32"
 coordinates = "org.kohsuke.args4j:args4j-maven-plugin:2.32"
 sha256 = "04798b71f25a34487531e460075e851c4328efa2bf065c944b4c4c429cd0d6ba"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-mapdb-mapdb-1-0-7"
 coordinates = "org.mapdb:mapdb:1.0.7"
 sha256 = "8ed81d4cd86829c1995fe58bceb242c41a9241bc675f767bfd73ed08cf5a45b6"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-ow2-asm-asm-commons-9-9-1"
 coordinates = "org.ow2.asm:asm-commons:9.9.1"
 sha256 = "c2319e014ce7199f2b7f7d56d6bb991863168c3f4b6cd6c9f542a4937ef7ef88"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-ow2-asm-asm-tree-9-9-1"
 coordinates = "org.ow2.asm:asm-tree:9.9.1"
 sha256 = "0f3555096b720b820bbacab0b515589bee0200bee099bda14c561738ae837ba1"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-ow2-asm-asm-util-9-9-1"
 coordinates = "org.ow2.asm:asm-util:9.9.1"
 sha256 = "c5ebbbeaf68126af094b42fa4800f59bc4413abd02d95b9aefad722cd257e207"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-ow2-asm-asm-9-9-1"
 coordinates = "org.ow2.asm:asm:9.9.1"
 sha256 = "6f3828a215c920059a5efa2fb55c233d6c54ec5cadca99ce1b1bdd10077c7ddd"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-projog-projog-clp-0-3-0"
 coordinates = "org.projog:projog-clp:0.3.0"
 sha256 = "18ab52fb9e4d8bd69f72cacc6f5f91c65c8532f2cdf3bca5bfc2eec60861a94b"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-reflections-reflections-0-9-12"
 coordinates = "org.reflections:reflections:0.9.12"
 sha256 = "d168f58d32f2ae7ac5a8d5d9092adeee526c604b41125dcb45eea877960a99cf"
+licence = "WTFPL OR BSD-3-Clause"
 
 [[jar]]
 name = "app-org-relaxng-jing-20181222"
 coordinates = "org.relaxng:jing:20181222"
 sha256 = "e5e13fa92d9461f37b7c3d760780ea07cca5b7947440f99ebb7608b5b168aaa3"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-slf4j-slf4j-api-2-0-17"
 coordinates = "org.slf4j:slf4j-api:2.0.17"
 sha256 = "7b751d952061954d5abfed7181c1f645d336091b679891591d63329c622eb832"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-slf4j-slf4j-api-2-0-18"
 coordinates = "org.slf4j:slf4j-api:2.0.18"
 sha256 = "44508fd1576500688c790b190acdd16fec4f8c79a3e0b900afd70503cf055f55"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-slf4j-slf4j-log4j12-1-7-30"
 coordinates = "org.slf4j:slf4j-log4j12:1.7.30"
 sha256 = "4d41e01c40caf8a6c74add2b073055d8a4ce1c30e58154177b13f12d78abbe7b"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-slf4j-slf4j-nop-1-7-36"
 coordinates = "org.slf4j:slf4j-nop:1.7.36"
 sha256 = "c214958b07816cb4412b30c7bdbd4308ffdc6ba2a83767b8f3a9229cbd9274d6"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-slf4j-slf4j-simple-1-7-12"
 coordinates = "org.slf4j:slf4j-simple:1.7.12"
 sha256 = "ff15e390d71e9852c296fb63986995609dc8c6681f9eff45ef65281a94649acd"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-w3c-css-sac-1-3"
 coordinates = "org.w3c.css:sac:1.3"
 sha256 = "003785669f921aafe4f137468dd20a01a36111e94fd7449f26c16e7924d82d23"
+licence = "W3C"
 
 [[jar]]
 name = "app-org-zeroturnaround-zt-zip-1-13"
 coordinates = "org.zeroturnaround:zt-zip:1.13"
 sha256 = "d0ed92c019633916c7393afa3adcdd6aa116bbb0f047420e0f1ed8df85cdc47b"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-xerces-xercesimpl-2-12-2"
 coordinates = "xerces:xercesImpl:2.12.2"
 sha256 = "6fc991829af1708d15aea50c66f0beadcd2cfeb6968e0b2f55c1b0909883fe16"
+licence = "Apache-2.0"
 
 [[source]]
 name = "mindustry-server"
@@ -2100,66 +2183,79 @@ left_out = [
 name = "app-args4j-args4j-2-32"
 coordinates = "args4j:args4j:2.32"
 sha256 = "85781fe21bd389c2d1e0d67c901dc19547a8840af87b9c7950bddb5847207cea"
+licence = "MIT"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-annotations-2-18-11"
 coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.18.11"
 sha256 = "9eab0d36da981645392427eedcb087e13be542488e37f935723dc0be50d18a53"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-core-2-16-2"
 coordinates = "com.fasterxml.jackson.core:jackson-core:2.16.2"
 sha256 = "4f43e2f1430b2d2413e8e5a3d79138e57e891d6a961b18c28ac90859639d8664"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-core-2-22-2"
 coordinates = "com.fasterxml.jackson.core:jackson-core:2.22.2"
 sha256 = "ff167a6317be15895706c26668f45b898efe40ab8780970658210fe1393d52a6"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-databind-2-16-2"
 coordinates = "com.fasterxml.jackson.core:jackson-databind:2.16.2"
 sha256 = "53b6025d98c357068296e4b134242443a248c2c582800879f1c4ea93b54bafa6"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-google-code-gson-gson-2-11-0"
 coordinates = "com.google.code.gson:gson:2.11.0"
 sha256 = "57928d6e5a6edeb2abd3770a8f95ba44dce45f3b23b7a9dc2b309c581552a78b"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-google-errorprone-error-prone-annotations-2-24-1"
 coordinates = "com.google.errorprone:error_prone_annotations:2.24.1"
 sha256 = "19fe2f7155d20ea093168527999da98108103ee546d1e8b726bc4b27c31a3c30"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-guardsquare-proguard-core-9-4-1"
 coordinates = "com.guardsquare:proguard-core:9.4.1"
 sha256 = "3c9de1b921af2cf83c4619fed621419f1119975003b6bbc0e902a890766bfdb9"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-javax-xml-bind-jaxb-api-2-3-1"
 coordinates = "javax.xml.bind:jaxb-api:2.3.1"
 sha256 = "88b955a0df57880a26a74708bc34f74dcaf8ebf4e78843a28b50eae945732b06"
+licence = "CDDL-1.1 OR GPL-2.0-only WITH Classpath-exception-2.0"
 
 [[jar]]
 name = "app-org-apache-bcel-bcel-5-2"
 coordinates = "org.apache.bcel:bcel:5.2"
 sha256 = "7b87e2fd9ac3205a6e5ba9ef5e58a8f0ab8d1a0e0d00cb2a761951fa298cc733"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-logging-log4j-log4j-api-2-25-4"
 coordinates = "org.apache.logging.log4j:log4j-api:2.25.4"
 sha256 = "c4b642a7f047275215de117e0e3847eb2c7711d84a0aa7433e7b3c096daf341d"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-logging-log4j-log4j-api-2-26-1"
 coordinates = "org.apache.logging.log4j:log4j-api:2.26.1"
 sha256 = "f1810a4704ccce019d02bba029dc02a4f2ac0c997f647b465e7d409c1927f822"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-logging-log4j-log4j-core-2-26-1"
 coordinates = "org.apache.logging.log4j:log4j-core:2.26.1"
 sha256 = "2ec8c3bf5a6d7c89be8620116a2fc973f7dda1ad0261ad393c4d4726edfd3dcb"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-jfree-jcommon-1-0-17"
@@ -2170,31 +2266,37 @@ sha256 = "90a5f9ceaed977edfe8f514dcb15ddf5001cf9111a8fcd87b7cd8b0bb6231acc"
 name = "app-org-ow2-asm-asm-commons-9-11-1"
 coordinates = "org.ow2.asm:asm-commons:9.11.1"
 sha256 = "6a5095ec53726156a78b2cd2efd45bc4e877754eca7c234f61224a53d6bfa661"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-ow2-asm-asm-tree-9-11-1"
 coordinates = "org.ow2.asm:asm-tree:9.11.1"
 sha256 = "2b15c3c1b288a9fad3bb2cd6d988ba9521554914ed1f2a2029141fa3f483154a"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-ow2-asm-asm-util-9-11-1"
 coordinates = "org.ow2.asm:asm-util:9.11.1"
 sha256 = "23fdffacdfc38f447cbd8b80e058f462451fa5d4709e437067d530fa6513579d"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-ow2-asm-asm-9-11-1"
 coordinates = "org.ow2.asm:asm:9.11.1"
 sha256 = "ae4e6e10d59d0a1500317764b21881ad883f8550e33c66e6142f7032c6fb566c"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-slf4j-slf4j-api-1-7-24"
 coordinates = "org.slf4j:slf4j-api:1.7.24"
 sha256 = "baf3c7fe15fefeaf9e5b000d94547379dc48370f22a8797e239c127e7d7756ec"
+licence = "MIT"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-core-2-22-4"
 coordinates = "com.fasterxml.jackson.core:jackson-core:2.22.4"
 sha256 = "2d30c375cddea9657a1e1ef97547a2694b663b355facb4de53a097782b312d1a"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-h2database-h2-2-4-240"
@@ -2225,146 +2327,175 @@ sha256 = "17b84aa54a7b3ce6230f61567ee6ba3932cbe3d01645b05387ed30715d3b7afa"
 name = "app-commons-logging-commons-logging-1-3-5"
 coordinates = "commons-logging:commons-logging:1.3.5"
 sha256 = "6d7a744e4027649fbb50895df9497d109f98c766a637062fe8d2eabbb3140ba4"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-io-micrometer-micrometer-commons-1-16-7"
 coordinates = "io.micrometer:micrometer-commons:1.16.7"
 sha256 = "cd1ad64a94650a2ed3988a4ab48c9a7fad40c4986a81e328194dd757b5170273"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-io-micrometer-micrometer-observation-1-16-7"
 coordinates = "io.micrometer:micrometer-observation:1.16.7"
 sha256 = "74f9e4d51ef30c141de8a2409879282e572eef98665e033e8922c2fbee16862d"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-javax-activation-activation-1-1-1"
 coordinates = "javax.activation:activation:1.1.1"
 sha256 = "ae475120e9fcd99b4b00b38329bd61cdc5eb754eee03fe66c01f50e137724f99"
+licence = "CDDL-1.0"
 
 [[jar]]
 name = "app-junit-junit-4-13-2"
 coordinates = "junit:junit:4.13.2"
 sha256 = "8e495b634469d64fb8acfa3495a065cbacc8a0fff55ce1e31007be4c16dc57d3"
+licence = "EPL-1.0"
 
 [[jar]]
 name = "app-net-sf-jopt-simple-jopt-simple-5-0-4"
 coordinates = "net.sf.jopt-simple:jopt-simple:5.0.4"
 sha256 = "df26cc58f235f477db07f753ba5a3ab243ebe5789d9f89ecf68dd62ea9a66c28"
+licence = "MIT"
 
 [[jar]]
 name = "app-net-sourceforge-nekohtml-nekohtml-1-9-22"
 coordinates = "net.sourceforge.nekohtml:nekohtml:1.9.22"
 sha256 = "452978e8b6667c7b8357fd3f0a2f2f405e4560a7148143a69181735da5d19045"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-ant-ant-1-10-17"
 coordinates = "org.apache.ant:ant:1.10.17"
 sha256 = "8be692e02837f41a47a3d21cde6655792142fdf42fe23bcb16d7129cad9b2284"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-jexl-2-0-1"
 coordinates = "org.apache.commons:commons-jexl:2.0.1"
 sha256 = "f3692a66a032e8f8566fbc3b5ffbfae05c38775cd8b33108e129b2cfdba66241"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-velocity-velocity-engine-core-2-4-1"
 coordinates = "org.apache.velocity:velocity-engine-core:2.4.1"
 sha256 = "1c19157d1171d560088e485be97c93a7a2f7e9f56e517f0a30273c5c39df6231"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-codehaus-janino-commons-compiler-3-1-12"
 coordinates = "org.codehaus.janino:commons-compiler:3.1.12"
 sha256 = "17ea25d860225f4b59d0a512b4995f2e4711bdae5e15736cbcd5f6ce4dda8f7c"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-codehaus-janino-janino-3-1-12"
 coordinates = "org.codehaus.janino:janino:3.1.12"
 sha256 = "5699878c31e71c9a94cf472f95a2dad52ca7b0449c099276b8bd7e992a43595b"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-eclipse-platform-org-eclipse-core-runtime-3-33-100"
 coordinates = "org.eclipse.platform:org.eclipse.core.runtime:3.33.100"
 sha256 = "8bb3a4bb4e9657db954b522371bc9ba363175b697381f5e8bda919bc1dbd32dd"
+licence = "EPL-2.0"
 
 [[jar]]
 name = "app-org-hamcrest-hamcrest-core-1-3"
 coordinates = "org.hamcrest:hamcrest-core:1.3"
 sha256 = "66fdef91e9739348df7a096aa384a5685f4e875584cce89386a7a47251c4d8e9"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-jspecify-jspecify-1-0-0"
 coordinates = "org.jspecify:jspecify:1.0.0"
 sha256 = "1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-mozilla-rhino-engine-1-9-1"
 coordinates = "org.mozilla:rhino-engine:1.9.1"
 sha256 = "362d461cd689e73e99734f3915e5a2dc67dd50f60f10098b821d8376733d9305"
+licence = "MPL-2.0"
 
 [[jar]]
 name = "app-org-slf4j-slf4j-api-1-7-36"
 coordinates = "org.slf4j:slf4j-api:1.7.36"
 sha256 = "d3ef575e3e4979678dc01bf1dcce51021493b4d11fb7f1be8ad982877c16a1c0"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-springframework-spring-context-7-0-9"
 coordinates = "org.springframework:spring-context:7.0.9"
 sha256 = "7552a2fcfa30cea53eb14d7a65a7a8e1b1dd82e832a7164fb7e6fb105f438858"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-springframework-spring-jdbc-7-0-9"
 coordinates = "org.springframework:spring-jdbc:7.0.9"
 sha256 = "ca0d9af1c5721eef8cac1f94c8b9d27a753248bc33c86e3472bd3d1dbd78f450"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-log4j-log4j-1-2-17"
 coordinates = "log4j:log4j:1.2.17"
 sha256 = "1d31696445697720527091754369082a6651bd49781b6005deb94e56753406f9"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-eclipse-platform-org-eclipse-equinox-common-3-20-100"
 coordinates = "org.eclipse.platform:org.eclipse.equinox.common:3.20.100"
 sha256 = "bb20b4d03ebebab03cbdf60bbfed92be0f7365646fd246cb252fe6dbb3ebd448"
+licence = "EPL-2.0"
 
 [[jar]]
 name = "app-org-osgi-org-osgi-core-6-0-0"
 coordinates = "org.osgi:org.osgi.core:6.0.0"
 sha256 = "1c1bb435eb34cbf1f743653da38f604d45d53fbc95979053768cd3fc293cb931"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-springframework-spring-beans-7-0-9"
 coordinates = "org.springframework:spring-beans:7.0.9"
 sha256 = "ff218b827a25c9e8929b0cd56dfb56916cea9d5b669ed97dc7cb262508ff548b"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-springframework-spring-core-7-0-9"
 coordinates = "org.springframework:spring-core:7.0.9"
 sha256 = "5195f4722699b39878d99a832549fe65df2890b159d063b88fff31b1ca65ae36"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-databind-2-12-7-1"
 coordinates = "com.fasterxml.jackson.core:jackson-databind:2.12.7.1"
 sha256 = "3f504cac405ce066d5665ff69541484d5322f35ac7a7ec6104cf86a01008e02d"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-github-cfparser-cfml-parsing-2-11-0"
 coordinates = "com.github.cfparser:cfml.parsing:2.11.0"
 sha256 = "8966c37dc40c1bded188777d069156d8aef5c879684a28d34d203512f756a875"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-com-sun-xml-bind-jaxb-impl-2-1-17"
 coordinates = "com.sun.xml.bind:jaxb-impl:2.1.17"
 sha256 = "f83be88b892d2e29947b3ee32ab095f203155477c9bcc34fe02fa9dde8136d06"
+licence = "CDDL-1.1 OR GPL-2.0-only WITH Classpath-exception-2.0"
 
 [[jar]]
 name = "app-commons-cli-commons-cli-1-2"
 coordinates = "commons-cli:commons-cli:1.2"
 sha256 = "e7cd8951956d349b568b7ccfd4f5b2529a8c113e67c32b028f52ffda371259d9"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-commons-io-commons-io-2-15-1"
 coordinates = "commons-io:commons-io:2.15.1"
 sha256 = "a58af12ee1b68cfd2ebb0c27caef164f084381a00ec81a48cc275fd7ea54e154"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-net-java-dev-stax-utils-stax-utils-20070216"
@@ -2375,26 +2506,31 @@ sha256 = "7c7fd0892cb3362ed2e43ce2f76c8f18f2d7ff1d371ed7490775b7368f3fee9a"
 name = "app-ro-fortsoft-pf4j-pf4j-0-6"
 coordinates = "ro.fortsoft.pf4j:pf4j:0.6"
 sha256 = "19ecd527060f3f360cae01c6188e852129fef291b95d3bef3f5dcc4db0709d88"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-annotations-2-12-7"
 coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.12.7"
 sha256 = "3cacef714a89f3d68b69fa11263afa55a6aa2fdef1fff93ded22caa16b54687c"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-core-2-12-7"
 coordinates = "com.fasterxml.jackson.core:jackson-core:2.12.7"
 sha256 = "3987a6a335046e226e56b81d69668fb5a91b155ea7fd96b0851adbb7d4ac1ca6"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-module-jackson-module-jaxb-annotations-2-12-7"
 coordinates = "com.fasterxml.jackson.module:jackson-module-jaxb-annotations:2.12.7"
 sha256 = "84686ef549abf053ee3632925b024be3f330bc6f34f7e166f0537799e7f90dbd"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-github-cfparser-cfml-dictionary-2-5-0"
 coordinates = "com.github.cfparser:cfml.dictionary:2.5.0"
 sha256 = "59b37381cc1419e13adabf00f063dfbaf600cde1d156bd2c2c2b36497e3eaf38"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-javolution-javolution-5-5-1"
@@ -2422,6 +2558,7 @@ coordinates = "org.slf4j:slf4j-api:1.7.21"
 sha256 = "1d5aeb6bd98b0fdd151269eae941c05f6468a791ea0f1e68d8e7fe518af3e7df"
 
 # Modern-Java application candidates for issue #447. Check-only; no third-party code runs.
+licence = "MIT"
 
 [[source]]
 name = "fernflower"
@@ -2560,9 +2697,8 @@ notes = "Check-only modern-Java candidate (release 21, 103 stars, from github-co
 name = "app"
 main = "com.jaco.Main"
 include = ["src/main/java/"]
-jars = ["app-org-apache-httpcomponents-client5-httpclient5-5-5-2", "app-org-apache-httpcomponents-core5-httpcore5-5-3-4", "app-org-apache-httpcomponents-core5-httpcore5-h2-5-3-4", "app-org-jsoup-jsoup-1-23-2", "app-org-jline-jline-3-29-0", "app-com-fasterxml-jackson-core-jackson-databind-2-18-2", "app-com-fasterxml-jackson-core-jackson-core-2-18-2", "app-com-fasterxml-jackson-core-jackson-annotations-2-18-2", "app-com-fasterxml-jackson-dataformat-jackson-dataformat-yaml-2-18-2", "app-org-yaml-snakeyaml-2-3", "app-org-slf4j-slf4j-api-2-0-16", "app-ch-qos-logback-logback-classic-1-5-16", "app-ch-qos-logback-logback-core-1-5-16"]
+jars = ["app-org-apache-httpcomponents-client5-httpclient5-5-5-2", "app-org-apache-httpcomponents-core5-httpcore5-5-3-4", "app-org-apache-httpcomponents-core5-httpcore5-h2-5-3-4", "app-org-jsoup-jsoup-1-23-2", "app-com-google-re2j-re2j-1-8", "app-org-jline-jline-3-29-0", "app-com-fasterxml-jackson-core-jackson-databind-2-18-2", "app-com-fasterxml-jackson-core-jackson-core-2-18-2", "app-com-fasterxml-jackson-core-jackson-annotations-2-18-2", "app-com-fasterxml-jackson-dataformat-jackson-dataformat-yaml-2-18-2", "app-org-yaml-snakeyaml-2-3", "app-org-slf4j-slf4j-api-2-0-16", "app-ch-qos-logback-logback-classic-1-5-16", "app-ch-qos-logback-logback-core-1-5-16"]
 left_out = [
-    { classes = ["com/google/re2j/"], reason = "optional dependency com.google.re2j:re2j:1.8 of org.jsoup:jsoup:1.23.2; Go License is not on scripts/third_party.py's list" },
     { classes = ["org/brotli/dec/"], reason = "optional dependency org.brotli:dec:0.1.2 of org.apache.httpcomponents.client5:httpclient5:5.5.2" },
 ]
 
@@ -2644,51 +2780,61 @@ left_out = [
 name = "app-ch-qos-logback-logback-core-1-5-16"
 coordinates = "ch.qos.logback:logback-core:1.5.16"
 sha256 = "f15e206b98ca25294506d2dadfe5ce2a6da9df9cf7c85d8e7191f99a422df3c9"
+licence = "EPL-1.0 OR LGPL-2.1-only"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-annotations-2-17-1"
 coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.17.1"
 sha256 = "fccad82e13172c0e4384db71577219c9b8631c0820f4b18daaa57016fb661c76"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-annotations-2-18-2"
 coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.18.2"
 sha256 = "581bd61000ef7648943f781ca05689e56d03f6052748365a8e2b3a9b5d3fa32f"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-core-2-17-1"
 coordinates = "com.fasterxml.jackson.core:jackson-core:2.17.1"
 sha256 = "ddb26c8a1f1a84535e8213c48b35b253370434e3287b3cf15777856fc4e58ce6"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-core-2-18-2"
 coordinates = "com.fasterxml.jackson.core:jackson-core:2.18.2"
 sha256 = "d8054ae7c0d1c2d2f55d28e46026ebe5892881f3fab5f439233184381c3b4a1f"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-databind-2-17-1"
 coordinates = "com.fasterxml.jackson.core:jackson-databind:2.17.1"
 sha256 = "b6ca2f7d5b1ab245cec5495ec339773d2d90554c48592590673fb18f4400a948"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-databind-2-18-2"
 coordinates = "com.fasterxml.jackson.core:jackson-databind:2.18.2"
 sha256 = "4b364e6850dc89172fcf1d4dd26b8ff5488eda44ff4657e22dd265203dd5ab3c"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-dataformat-jackson-dataformat-yaml-2-18-2"
 coordinates = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.18.2"
 sha256 = "381a1c0711e4bb88561a6c0008b5a945465628ca07764ccd66a0d97ee07ad612"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-formdev-flatlaf-3-8"
 coordinates = "com.formdev:flatlaf:3.8"
 sha256 = "8d8489dee6b9512a669be7670fd2d010f6a7dcfb23b622329ce3c61f8529e76b"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-github-albfernandez-juniversalchardet-2-5-2"
 coordinates = "com.github.albfernandez:juniversalchardet:2.5.2"
 sha256 = "d744fe24d37748d99443146e99c668bfbe13bb305387ec65f3c398788679db5b"
+licence = "MPL-1.1 OR GPL-3.0-only OR LGPL-3.0-only"
 
 [[jar]]
 name = "app-com-github-javaparser-javaparser-core-3-26-2"
@@ -2704,21 +2850,25 @@ sha256 = "34c7ee5e4b860ebcc9ccf828e9a5217bbd6ab940b4bf897ec65aebc4056e044a"
 name = "app-com-google-code-gson-gson-2-15-0"
 coordinates = "com.google.code.gson:gson:2.15.0"
 sha256 = "96d3dd843dc2911de01cdabcd50064cb9e860353102a0a78c96fd833d396fc7d"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-google-googlejavaformat-google-java-format-1-22-0"
 coordinates = "com.google.googlejavaformat:google-java-format:1.22.0"
 sha256 = "4f4bdba0f2a3d7e84be47683a0c2a4ba69024d29d906d09784181f68f04af792"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-google-guava-guava-33-8-0-jre"
 coordinates = "com.google.guava:guava:33.8.0-jre"
 sha256 = "97b79ec3f2c0a6313a0c2df51ce1abdf8907e6531803467b81efcaaf99b35161"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-googlecode-soundlibs-jlayer-1-0-1-4"
 coordinates = "com.googlecode.soundlibs:jlayer:1.0.1.4"
 sha256 = "863a51470ab4d581c6269dcd5a0471a226932ec5b2ef3f79fe86ab559387ac5c"
+licence = "LGPL-2.1-only"
 
 [[jar]]
 name = "app-com-miglayout-miglayout-core-11-5-2"
@@ -2734,121 +2884,145 @@ sha256 = "f7e1f78da60b5a2abc4f7d00cdb5eaaa7a7425cf46a4c5d6ad7922d298f626db"
 name = "app-com-opencsv-opencsv-5-12-0"
 coordinates = "com.opencsv:opencsv:5.12.0"
 sha256 = "f1c55d80a92c8ecfe3f15fb71785d5b156f3674cb5b9ad55dcfd378ffeed2960"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-squareup-okhttp3-okhttp-4-12-0"
 coordinates = "com.squareup.okhttp3:okhttp:4.12.0"
 sha256 = "b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-squareup-okio-okio-jvm-3-6-0"
 coordinates = "com.squareup.okio:okio-jvm:3.6.0"
 sha256 = "67543f0736fc422ae927ed0e504b98bc5e269fda0d3500579337cb713da28412"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-dev-tamboui-tamboui-core-0-6-0"
 coordinates = "dev.tamboui:tamboui-core:0.6.0"
 sha256 = "8df9aa491753cb30907fc298c0df941c66dcd1cea16e75308be32ff02c3b2516"
+licence = "MIT"
 
 [[jar]]
 name = "app-dev-tamboui-tamboui-css-0-6-0"
 coordinates = "dev.tamboui:tamboui-css:0.6.0"
 sha256 = "336e15a535a4bda76a45bae24192557b3bf380944138dff718e6cbaa1680cade"
+licence = "MIT"
 
 [[jar]]
 name = "app-dev-tamboui-tamboui-jline3-backend-0-6-0"
 coordinates = "dev.tamboui:tamboui-jline3-backend:0.6.0"
 sha256 = "cfa0ba02f32db2e5cf688b9fef1104c87aa9ee76b1f4882c5f00b994cef74e8c"
+licence = "MIT"
 
 [[jar]]
 name = "app-dev-tamboui-tamboui-toolkit-0-6-0"
 coordinates = "dev.tamboui:tamboui-toolkit:0.6.0"
 sha256 = "f624695a4f12cf42f3eaf4d2e7f787eeed3740054c90b017cad99eef211f3086"
+licence = "MIT"
 
 [[jar]]
 name = "app-dev-tamboui-tamboui-tui-0-6-0"
 coordinates = "dev.tamboui:tamboui-tui:0.6.0"
 sha256 = "fe898a0e93b90e142f0a7873afad7f57b5643c4abf5ee7ee6c2df3ff6cb4b699"
+licence = "MIT"
 
 [[jar]]
 name = "app-dev-tamboui-tamboui-widgets-0-6-0"
 coordinates = "dev.tamboui:tamboui-widgets:0.6.0"
 sha256 = "59793de74b7fd14a2df0e2b20e281a1c44a8d5e8390f69beddb1e8101d0e848f"
+licence = "MIT"
 
 [[jar]]
 name = "app-info-picocli-picocli-4-7-6"
 coordinates = "info.picocli:picocli:4.7.6"
 sha256 = "ed441183f309b93f104ca9e071e314a4062a893184e18a3c7ad72ec9cba12ba0"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-info-picocli-picocli-4-7-7"
 coordinates = "info.picocli:picocli:4.7.7"
 sha256 = "f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-me-bechberger-ap-loader-all-4-6-14"
 coordinates = "me.bechberger:ap-loader-all:4.6-14"
 sha256 = "649ae6a0dd9183938593e7240b2fcccbbcaed3bdb86beeafdb9afc5d9923553e"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-me-bechberger-jthreaddump-0-5-8"
 coordinates = "me.bechberger:jthreaddump:0.5.8"
 sha256 = "b7d7d2b3693457afb60ca4952f6e169622f1586d3dd102135da1fd0bbd6aa5ba"
+licence = "MIT"
 
 [[jar]]
 name = "app-me-bechberger-util-femtocli-0-4-4"
 coordinates = "me.bechberger.util:femtocli:0.4.4"
 sha256 = "e57f837a05c9a7e4e75d88e8b2295fc908a3fdb69f0cb791bb98540da34598c7"
+licence = "MIT"
 
 [[jar]]
 name = "app-me-bechberger-util-femtojson-0-4-2"
 coordinates = "me.bechberger.util:femtojson:0.4.2"
 sha256 = "056860de941d324f204d35ad18d195771ba2eb547a37983025e661b24f939afd"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-agrona-agrona-2-7-2"
 coordinates = "org.agrona:agrona:2.7.2"
 sha256 = "eb32ab584c6bd7574c9ff15880841b3cda21b7e5a4ffb7b46c697c418d5d089e"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-csv-1-9-0"
 coordinates = "org.apache.commons:commons-csv:1.9.0"
 sha256 = "c418d6aab4db4f1f70983d355de8d7c1e755c754820a92294da2e5f5081022cc"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-commons-commons-lang3-3-18-0"
 coordinates = "org.apache.commons:commons-lang3:3.18.0"
 sha256 = "4eeeae8d20c078abb64b015ec158add383ac581571cddc45c68f0c9ae0230720"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-httpcomponents-client5-httpclient5-5-5-2"
 coordinates = "org.apache.httpcomponents.client5:httpclient5:5.5.2"
 sha256 = "5aec3f3447ec816e593e380b59fbe3e42083318af6b215bc177386f7742f6146"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-httpcomponents-core5-httpcore5-5-3-4"
 coordinates = "org.apache.httpcomponents.core5:httpcore5:5.3.4"
 sha256 = "f2b2fd7a0164e8c3120cd8437bc9fea439239e165c17262b3e907daa7e979f80"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-httpcomponents-core5-httpcore5-h2-5-3-4"
 coordinates = "org.apache.httpcomponents.core5:httpcore5-h2:5.3.4"
 sha256 = "1fb4f34e4b612e7c127ad693335583587850b17ce9b1c366f9de1ca49fe2c781"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-jcommander-jcommander-3-0"
 coordinates = "org.jcommander:jcommander:3.0"
 sha256 = "b884e8dc1e0c3cca42312357bc030cd1db921afb891c9181b697676a59c06101"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-jetbrains-annotations-26-1-0"
 coordinates = "org.jetbrains:annotations:26.1.0"
 sha256 = "ebc7aec252ed0c7d2d04c039d7f00e69f7b86b1f493c741d67b3ef31b986b054"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-jetbrains-kotlin-kotlin-stdlib-1-8-21"
 coordinates = "org.jetbrains.kotlin:kotlin-stdlib:1.8.21"
 sha256 = "042a1cd1ac976cdcfe5eb63f1d8e0b0b892c9248e15a69c8cfba495d546ea52a"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-jfree-jfreechart-1-5-6"
@@ -2859,21 +3033,25 @@ sha256 = "be7ae6310ca005ac98eceb74fa514af88cad098c808845786f762ca08a5b4bb3"
 name = "app-org-jline-jline-3-29-0"
 coordinates = "org.jline:jline:3.29.0"
 sha256 = "99c22a966838ba4291e69a5dd5689afd049500eb9362b23baace731f9c9c97dd"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-org-jsoup-jsoup-1-23-2"
 coordinates = "org.jsoup:jsoup:1.23.2"
 sha256 = "e9d8c856856680427f096d156f02a414289985c930998fcb519ce5be39b42003"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-knowm-xchart-xchart-3-8-1"
 coordinates = "org.knowm.xchart:xchart:3.8.1"
 sha256 = "610bb64d90bac7d2aeb25e7476d8b8df3d0f484315442dcab62685ff707c5ba5"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-knowm-xchart-xchart-demo-3-8-1"
 coordinates = "org.knowm.xchart:xchart-demo:3.8.1"
 sha256 = "e966104c6e989078a766a22da6646125c5f3590f5f96b3b73da59e01f81668be"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-magicwerk-brownies-collections-0-9-14"
@@ -2884,51 +3062,61 @@ sha256 = "a36159e7a365658a76ab01891559c7ed1730cd638c6f5bbf2ac5dfb8140e501b"
 name = "app-org-slf4j-slf4j-api-2-0-16"
 coordinates = "org.slf4j:slf4j-api:2.0.16"
 sha256 = "a12578dde1ba00bd9b816d388a0b879928d00bab3c83c240f7013bf4196c579a"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-slf4j-slf4j-api-2-0-20"
 coordinates = "org.slf4j:slf4j-api:2.0.20"
 sha256 = "7e1446499b359675d8aabe6af2de86b85e72ae8a2a932c0b40d0e5ba57097439"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-slf4j-slf4j-simple-2-0-17"
 coordinates = "org.slf4j:slf4j-simple:2.0.17"
 sha256 = "ddfea59ac074c6d3e24ac2c38622d2d963895e17f70b38ed4bdae4d780be6964"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-slf4j-slf4j-simple-2-0-20"
 coordinates = "org.slf4j:slf4j-simple:2.0.20"
 sha256 = "8e701404786a4f87219d39d4853c86dfe4e86ae99376a39749df6c08e75022e0"
+licence = "MIT"
 
 [[jar]]
 name = "app-org-yaml-snakeyaml-2-3"
 coordinates = "org.yaml:snakeyaml:2.3"
 sha256 = "63a76fe66b652360bd4c2c107e6f0258daa7d4bb492008ba8c26fcd230ff9146"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-tools-jackson-core-jackson-core-3-0-4"
 coordinates = "tools.jackson.core:jackson-core:3.0.4"
 sha256 = "e07428df3c608f90a39f030d14755cea514b944e8148b2f95c9521e082c6959b"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-tools-jackson-core-jackson-databind-3-0-4"
 coordinates = "tools.jackson.core:jackson-databind:3.0.4"
 sha256 = "bd2159939b413651415bb9c4e08f14aac75748008af9bb95855918a3bd92474d"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-ch-qos-logback-logback-classic-1-6-3"
 coordinates = "ch.qos.logback:logback-classic:1.6.3"
 sha256 = "beebede8db065fe1b72909ecc66bb49acda618901635d86c25fce14a5915e37e"
+licence = "EPL-2.0 OR LGPL-2.1-only"
 
 [[jar]]
 name = "app-ch-qos-logback-logback-core-1-6-3"
 coordinates = "ch.qos.logback:logback-core:1.6.3"
 sha256 = "a6967a28c8b086dee75a694d2f6fb8830c71153539866d7d8af065c9b6df91e0"
+licence = "EPL-2.0 OR LGPL-2.1-only"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-annotations-2-18-3"
 coordinates = "com.fasterxml.jackson.core:jackson-annotations:2.18.3"
 sha256 = "8aa5740d80b5a5025508b41bbadbaa1fb3772267c628b2e30681a4f45f8b8931"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-annotations-2-22"
@@ -2940,21 +3128,25 @@ licence = "Apache-2.0"
 name = "app-com-fasterxml-jackson-core-jackson-core-2-18-3"
 coordinates = "com.fasterxml.jackson.core:jackson-core:2.18.3"
 sha256 = "056bc4d3e5e53ce821450fa97b3f9e0f8dde125cf6da6884353bb1f09582e1d9"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-core-jackson-databind-2-18-3"
 coordinates = "com.fasterxml.jackson.core:jackson-databind:2.18.3"
 sha256 = "510bdda75a7a6186c5bf33b851239488a1450906ae5757121f2e1cc48a7e108f"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-fasterxml-jackson-dataformat-jackson-dataformat-yaml-2-18-3"
 coordinates = "com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.18.3"
 sha256 = "3ca00e47cfcb43e79438ddcfc8fc735e9ebac3824fb7769138609be6bd56e483"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-com-github-librepdf-openpdf-1-3-28"
 coordinates = "com.github.librepdf:openpdf:1.3.28"
 sha256 = "4ffd0c4dc3a8f2fc040bd586a6929abad8fe5cfff1af88dd942105452b34064d"
+licence = "LGPL-2.1-only OR MPL-2.0"
 
 [[jar]]
 name = "app-com-twelvemonkeys-common-common-image-3-15-3"
@@ -3000,66 +3192,79 @@ sha256 = "70d8fe5daddcdebfc3f548014bc8bb00dfee10d082c303e77c0fd5b177cf50b2"
 name = "app-commons-codec-commons-codec-1-22-1"
 coordinates = "commons-codec:commons-codec:1.22.1"
 sha256 = "78a5d732fbd715e2d10bd7150d2f8030bae57267f8aacc5c88f642cb6c2e5d3f"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-info-picocli-picocli-4-7-0"
 coordinates = "info.picocli:picocli:4.7.0"
 sha256 = "3f6ffb10ce853ef2f6f934b467ccc13c9c1708b4d83a1a5664fdb07e078e8e1c"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-io-undertow-undertow-core-2-3-21-final"
 coordinates = "io.undertow:undertow-core:2.3.21.Final"
 sha256 = "f2d04081996efc46abc77b1e03eae98c3ee12a29423bd05dc11341383af3ca19"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-io-undertow-undertow-servlet-2-3-21-final"
 coordinates = "io.undertow:undertow-servlet:2.3.21.Final"
 sha256 = "f58a88f55707a8fda037b39302c1f261ea92c03d2e922dcb2de2054e8a96b551"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-javax-json-javax-json-api-1-1-4"
 coordinates = "javax.json:javax.json-api:1.1.4"
 sha256 = "0bdb79a0a5e0cce2d8d2d339ad53453cdf90045fe34c5e4b19b064bb1aee5876"
+licence = "CDDL-1.1 OR GPL-2.0-only"
 
 [[jar]]
 name = "app-net-jafama-jafama-2-3-2"
 coordinates = "net.jafama:jafama:2.3.2"
 sha256 = "f5550bba9c6e14731c4542024180b4c430b26f8f2fb70cadf709a4de6f076991"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-httpcomponents-httpclient-4-5-14"
 coordinates = "org.apache.httpcomponents:httpclient:4.5.14"
 sha256 = "c8bc7e1c51a6d4ce72f40d2ebbabf1c4b68bfe76e732104b04381b493478e9d6"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-httpcomponents-httpcore-4-4-16"
 coordinates = "org.apache.httpcomponents:httpcore:4.4.16"
 sha256 = "6c9b3dd142a09dc468e23ad39aad6f75a0f2b85125104469f026e52a474e464f"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-jena-jena-arq-6-1-0"
 coordinates = "org.apache.jena:jena-arq:6.1.0"
 sha256 = "bc0fac2551db4b8616c861aab5b3bb5c7a3897e4516e8990bbab234a5a8f904c"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-jena-jena-base-6-1-0"
 coordinates = "org.apache.jena:jena-base:6.1.0"
 sha256 = "e5bf4dfd42ccd5e0ab731d4f6e405ad7273866fbb73fb2665be6045f52e94d15"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-jena-jena-core-6-1-0"
 coordinates = "org.apache.jena:jena-core:6.1.0"
 sha256 = "53378ad0a542d4ea467b79ecc1224ab7d2d28b2336772d351251778e692312b4"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-jena-jena-iri3986-6-1-0"
 coordinates = "org.apache.jena:jena-iri3986:6.1.0"
 sha256 = "8aa4be44c8715807608b2594feb2f03ddb59070998a8e5c2fe298b9cbeca6903"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-apache-solr-solr-solrj-9-10-0"
 coordinates = "org.apache.solr:solr-solrj:9.10.0"
 sha256 = "395386ca4075669e41c42317dc19ce6fb2eb68c8be5db51f1cb39fa7cf76be13"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-bouncycastle-bcpkix-jdk18on-1-79"
@@ -3085,21 +3290,25 @@ sha256 = "345d48a7961cc9f057e599f5301cee6a91b33f131f38e6000a67d89758ab50bb"
 name = "app-org-glassfish-javax-json-1-1-4"
 coordinates = "org.glassfish:javax.json:1.1.4"
 sha256 = "17fdeb7e22375a7fb40bb0551306f6dcf2b5743078668adcdf6c642c9a9ec955"
+licence = "CDDL-1.1 OR GPL-2.0-only"
 
 [[jar]]
 name = "app-org-jboss-threads-jboss-threads-3-9-1"
 coordinates = "org.jboss.threads:jboss-threads:3.9.1"
 sha256 = "d3af2f6b942eae683ff2de7dfe68467f8d570cbba8db37fe858977349c3bf2aa"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-jboss-xnio-xnio-api-3-8-16-final"
 coordinates = "org.jboss.xnio:xnio-api:3.8.16.Final"
 sha256 = "3572098fe1687dabd90f0222080fb158f63ca771c42ef1d39974434849f78bc4"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-jboss-xnio-xnio-nio-3-8-16-final"
 coordinates = "org.jboss.xnio:xnio-nio:3.8.16.Final"
 sha256 = "cee1ad9674ff4615f492a314a986c77b7c223ae03255c77aacc60c6cea62d59c"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-org-swinglabs-swingx-swingx-all-1-6-5-1"
@@ -3110,61 +3319,73 @@ sha256 = "2a4f82979cd16d8f1c9eea232a985dff62bf69c4794a37b96099b20d322907c0"
 name = "app-org-xerial-sqlite-jdbc-3-54-1-0"
 coordinates = "org.xerial:sqlite-jdbc:3.54.1.0"
 sha256 = "f8dce420a6016278497f4f0560f65602b9db858de141b541cf91a4644ebe4639"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-software-amazon-awssdk-auth-2-25-31"
 coordinates = "software.amazon.awssdk:auth:2.25.31"
 sha256 = "c1c497229450005244ffbaabddaee6523513230ab92f1d47dd8387e0ded19256"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-software-amazon-awssdk-aws-core-2-25-31"
 coordinates = "software.amazon.awssdk:aws-core:2.25.31"
 sha256 = "c6198d6899b09497dc1172d8fddeeb70cd7bef20ee32fda99bd429d850bf89a5"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-software-amazon-awssdk-endpoints-spi-2-25-31"
 coordinates = "software.amazon.awssdk:endpoints-spi:2.25.31"
 sha256 = "ad5e96ec0e9bfde319dc1c6dde0adedd03788ddb3c395102760fa23db729e9aa"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-software-amazon-awssdk-http-client-spi-2-25-31"
 coordinates = "software.amazon.awssdk:http-client-spi:2.25.31"
 sha256 = "2bf9c74c3f7109b1433ce6298f4c9ca80a2f7e9f4a91e34a38ea128723b8b231"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-software-amazon-awssdk-identity-spi-2-25-31"
 coordinates = "software.amazon.awssdk:identity-spi:2.25.31"
 sha256 = "7a651ede42786b0c54ba4c4725e907fd8e0e4a3c5965e86f2c966cbac413ef32"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-software-amazon-awssdk-profiles-2-25-31"
 coordinates = "software.amazon.awssdk:profiles:2.25.31"
 sha256 = "4bd8745809f8e0d0ed31a9ad5cca93a9125833ca6e0515ee2cce52a53ced8d36"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-software-amazon-awssdk-regions-2-25-31"
 coordinates = "software.amazon.awssdk:regions:2.25.31"
 sha256 = "d498d04cc01a07654266329d5ac064f9d22ecc8f236a8dd5aebd21ae95343d31"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-software-amazon-awssdk-s3-2-25-31"
 coordinates = "software.amazon.awssdk:s3:2.25.31"
 sha256 = "5bcc668eaa74d4f150bf51b779479b9b8e73c6e754ceecc711560d2d5268f821"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-software-amazon-awssdk-sdk-core-2-25-31"
 coordinates = "software.amazon.awssdk:sdk-core:2.25.31"
 sha256 = "c606f7016b47dc778159d5b0be29c31ab3d17293949f78416f9fcdc941917e35"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-software-amazon-awssdk-sts-2-25-31"
 coordinates = "software.amazon.awssdk:sts:2.25.31"
 sha256 = "6685b30dc3a3604c90892e8155890f7c8c59c0164abb7dbcdb3fca296e27c95a"
+licence = "Apache-2.0"
 
 [[jar]]
 name = "app-software-amazon-awssdk-utils-2-25-31"
 coordinates = "software.amazon.awssdk:utils:2.25.31"
 sha256 = "2447752895f9c6bba770b8414a548fbe4ed1dee34fc943c1f28ff2263f16955b"
+licence = "Apache-2.0"
 
 [[excluded]]
 name = "craftinginterpreters"
@@ -3351,10 +3572,7 @@ notes = "Check-only modern-Java candidate (release 17, 95 stars, from github-cod
 name = "app"
 main = "com.atomgraph.etl.json.JSON2RDF"
 include = ["src/main/java/"]
-jars = ["app-org-slf4j-slf4j-api-2-0-17", "app-org-slf4j-slf4j-simple-2-0-17", "app-javax-json-javax-json-api-1-1-4", "app-org-glassfish-javax-json-1-1-4", "app-org-apache-jena-jena-arq-6-1-0", "app-org-apache-jena-jena-core-6-1-0", "app-org-apache-jena-jena-base-6-1-0", "app-org-apache-jena-jena-iri3986-6-1-0", "app-info-picocli-picocli-4-7-0", "app-com-github-andrewoma-dexx-collection-0-7", "app-com-github-ben-manes-caffeine-caffeine-3-2-3", "app-commons-codec-commons-codec-1-22-0", "app-org-apache-commons-commons-lang3-3-20-0", "app-org-apache-thrift-libthrift-0-22-0"]
-left_out = [
-    { classes = ["com/google/protobuf/"], reason = "com.google.protobuf:protobuf-java:4.34.1 licence (BSD-3-Clause) is not on scripts/third_party.py's list" },
-]
+jars = ["app-org-slf4j-slf4j-api-2-0-17", "app-org-slf4j-slf4j-simple-2-0-17", "app-javax-json-javax-json-api-1-1-4", "app-org-glassfish-javax-json-1-1-4", "app-org-apache-jena-jena-arq-6-1-0", "app-org-apache-jena-jena-core-6-1-0", "app-org-apache-jena-jena-base-6-1-0", "app-org-apache-jena-jena-iri3986-6-1-0", "app-com-google-protobuf-protobuf-java-4-34-1", "app-info-picocli-picocli-4-7-0", "app-com-github-andrewoma-dexx-collection-0-7", "app-com-github-ben-manes-caffeine-caffeine-3-2-3", "app-commons-codec-commons-codec-1-22-0", "app-org-apache-commons-commons-lang3-3-20-0", "app-org-apache-thrift-libthrift-0-22-0"]
 
 [[source]]
 name = "jpdfsigner"
@@ -3384,6 +3602,29 @@ left_out = [
 ]
 
 # Transitive jars pinned for corpus apps (#445).
+
+[[jar]]
+name = "app-org-eclipse-jdt-ecj-3-44-0"
+coordinates = "org.eclipse.jdt:ecj:3.44.0"
+sha256 = "14c46ddc2e511c46c998da728f6a80f13a689c920f3832402f7ad150f6a6188d"
+licence = "EPL-2.0"
+
+[[jar]]
+name = "app-net-sf-saxon-saxon-he-10-6"
+coordinates = "net.sf.saxon:Saxon-HE:10.6"
+sha256 = "6d08df82e4ed86b6abb1a02c7b74a268fcfc5e004e83bb4ff006ec3a509bd356"
+licence = "MPL-2.0"
+
+[[jar]]
+name = "app-com-google-re2j-re2j-1-8"
+coordinates = "com.google.re2j:re2j:1.8"
+sha256 = "7b52c72156dd7f98b3237a5b35c1d34fba381b21048c89208913ad80a45dfbd7"
+
+[[jar]]
+name = "app-com-google-protobuf-protobuf-java-4-34-1"
+coordinates = "com.google.protobuf:protobuf-java:4.34.1"
+sha256 = "ae0459030b54a6f3058ad349aa01fc2edcbb2d4a84b73699675bbd125df2e96d"
+licence = "BSD-3-Clause"
 
 [[jar]]
 name = "app-com-github-andrewoma-dexx-collection-0-7"
