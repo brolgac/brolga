@@ -318,10 +318,11 @@ tests = ["crates/brolgac/tests/differential/build.rs::a_default_build_needs_only
 
 [[runtime]]
 name = "macOS"
-status = "missing"
-size = "L"
+status = "partial"
+size = "M"
 decision = "0060"
-note = "Not ready for use, and no release carries it. On Apple silicon programs build and run, and most of the tests against OpenJDK pass. `Files.getFileStore` and moving a folder to another volume throw, and a copy with its attributes loses the flags that lock a file and fails when the resource fork does not fit."
+note = "macOS 15 or newer on Apple silicon, M1 or newer. Intel Macs are not supported. The archive of a release builds there, twice with the same bytes, and installs by hand and with mise. Apple has not notarized it, so INSTALL.md says how to clear the quarantine of a browser's download. Most of the tests against OpenJDK pass. Tested on an M5 Ultra with macOS 27.2, and not on macOS 15 or an M1. `Files.getFileStore` and moving a folder to another volume throw, and a copy with its attributes loses the flags that lock a file and fails when the resource fork does not fit."
+tests = ["crates/brolgac/tests/differential/build.rs::a_default_build_needs_only_armv8_0_and_records_its_level", "crates/brolgac/tests/differential/runtime.rs::default_stack_size_matches_openjdk"]
 code = [{ file = "jstdlib/java/nio/file/Files.java", contains = '"/proc/self/mountinfo"' }]
 
 [[runtime]]

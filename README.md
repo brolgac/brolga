@@ -19,13 +19,16 @@ These scores are approximations (and in brolga's case, somewhat aspirational.) S
 ## Requirements
 
 If you're interested in _running_ brolgac (vs building from source), you need:
-* **Platform**: Linux on x86-64 or aarch64. [macOS](https://github.com/brolgac/brolga/issues/485) and [Windows](https://github.com/brolgac/brolga/issues/486) are planned.
+* **Platform**: Linux on x86-64 or aarch64, or macOS 15 or newer on Apple silicon. [Windows](https://github.com/brolgac/brolga/issues/486) is planned.
 * **Modern(ish) CPU**:
     * **x86-64**: Intel [Nehalem](https://en.wikipedia.org/wiki/Nehalem_(microarchitecture)) (2008) or AMD [Bulldozer](https://en.wikipedia.org/wiki/Bulldozer_(microarchitecture)) (2011) or later.
-    * **aarch64**: any CPU (ARMv8.0 or later). There's no aarch64 download yet, so you'd build brolga from source.
+    * **aarch64**: any CPU (ARMv8.0 or later). There's no Linux aarch64 download yet, so you'd build brolga from source.
+    * **Apple silicon**: M1 or later. The first download comes with 0.2 ([#485](https://github.com/brolgac/brolga/issues/485)), so until then you'd build brolga from source. Intel Macs aren't supported.
 * **JDK 25 or later**: you compile your application with `javac`, and brolgac reads the `.class` files. brolgac also runs the `javac` on your path itself, to build its class library on first use.
-* **glibc**: 2.39 or newer to run `brolgac`. The programs it builds need glibc 2.34 or newer.
-* **C compiler**: `cc` with GNU ld links each binary. Dynamically linked against glibc and `libgcc_s`. (on Ubuntu, preferably install `build-essential`)
+* **glibc** (Linux): 2.39 or newer to run `brolgac`. The programs it builds need glibc 2.34 or newer.
+* **C compiler**: `cc` links each binary.
+    * **Linux**: with GNU ld, dynamically linked against glibc and `libgcc_s`. (on Ubuntu, preferably install `build-essential`)
+    * **macOS**: from Apple's Command Line Tools (`xcode-select --install`).
 
 ### Building from Source
 
@@ -143,7 +146,7 @@ This is a simplified list. For more details, see [docs/jdk-differences.md](./doc
 | --- | --- | --- |
 | Java 25 language: records, sealed types, pattern `switch`, lambdas, generics | ✅ | Preview features aren't supported |
 | Linux on x86-64 and aarch64 | ✅ | glibc 2.34 or newer |
-| macOS on Apple silicon | [#485](https://github.com/brolgac/brolga/issues/485) | Planned for 0.2 |
+| macOS on Apple silicon | ⚠️ | macOS 15 or newer. Some file calls are still missing ([#485](https://github.com/brolgac/brolga/issues/485)) |
 | Windows | [#486](https://github.com/brolgac/brolga/issues/486) | |
 | Garbage collection, exceptions and stack traces | ✅ | |
 | Strings, collections and streams | ✅ | |

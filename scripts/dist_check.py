@@ -22,7 +22,8 @@ Steps, each failure printed with "FAIL" and the run exiting 1:
      a program's java.version is that JDK;
   6. every example in the archive, run through its run.sh with the moved compiler on PATH,
      prints what the JVM prints for the same class files;
-  7. a release file naming another release is refused, naming both.
+  7. a release file naming another release is refused, naming both;
+  8. on macOS, the release compiler and a program it builds name the same oldest macOS.
 
 Everything is written under a temporary folder, which is removed at the end; --keep DIR copies
 it to DIR first."""
@@ -62,6 +63,12 @@ def check(ok, what):
 
 def run(cmd, **kw):
     return subprocess.run([str(c) for c in cmd], cwd=kw.pop("cwd", ROOT), **kw)
+
+
+def oldest_macos(path):
+    """The oldest macOS that an executable names in its load commands."""
+    words = run(["otool", "-l", path], capture_output=True, text=True, check=True).stdout.split()
+    return words[words.index("minos") + 1]
 
 
 def main():
@@ -147,6 +154,10 @@ def body(work, target_dir, version):
     for label, path in paths.items():
         for f in (release, lib / "libbrolga_rt.a"):
             check(str(path).encode() not in f.read_bytes(), f"no {label} path in {f.name}")
+    if sys.platform == "darwin":
+        oldest = {name: oldest_macos(path) for name, path in
+                  (("the release compiler", release), ("a built program", work / "Hello-release"))}
+        check(set(oldest.values()) == {"15.0"}, f"the oldest macOS is 15.0: {oldest}")
     check(b"BROLGAC_TEST_JIT_CACHE" not in release.read_bytes(), "no test JIT cache in the release compiler")
     check(b"JRT_TEST_MACOS_WAITS" not in (lib / "libbrolga_rt.a").read_bytes(),
           "the release runtime has its own system's waits, not the test build's")

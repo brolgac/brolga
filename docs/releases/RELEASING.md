@@ -62,6 +62,7 @@ Before cutting the release base, wait for all reviews in flight and all four rep
 - The privileged probes run a set-group-ID copy, which anyone in a second group can make. `--sudo` runs them with a set-user-ID copy instead. Which passes a release needs depends on the system:
   - **Linux: the one without `--sudo`.** The runtime reads one kernel flag, `AT_SECURE`, and both copies set it.
   - **macOS: both.** The runtime reads `issetugid()` and also compares the real and effective ids. macOS leaves the flag at 0 when the caller is already in the file's group, so the copies made without root test only the comparison. The `--sudo` pass has the copies that set the flag, one of them for a group the caller isn't in, and a program that a set-user-ID wrapper starts with its raised id.
+- On macOS some probes stop on something that only Linux has, so a run there doesn't pass as a whole yet ([#613](https://github.com/brolgac/brolga/issues/613)).
 - To show that a fix also applies to the previous release, run the script against that release's archive.
 
 **What `--sudo` does as root.** The script calls `sudo -k` once, so `sudo` always asks for the password and keeps no ticket. `sudo` runs the checkout's copy of the script as root, which then does this and nothing else on Linux:
@@ -78,14 +79,16 @@ A `SIGKILL` or a power cut leaves the folder behind. On Linux only root can reac
 
 ## The archive
 
-1. Build it twice, from two clean checkouts of the release commit in different folders: `python3 scripts/dist.py --out <dir>`. The release commit is the one that holds the notes, because the version string names it. Build once on a draft commit to rehearse, and again on the final one.
+A release has one archive for each system: Linux on x86-64, and macOS on Apple silicon. Steps 1 to 4 are done for both, each on a machine of its own system.
+
+1. Build it twice, from two clean checkouts of the release commit in different folders: `python3 scripts/dist.py --out <dir>`. On a Mac both builds need the same Command Line Tools, because the compiler names the version of their SDK. The release commit is the one that holds the notes, because the version string names it. Build once on a draft commit to rehearse, and again on the final one.
 2. The two archives must be byte-identical. If they are not, stop; the release is not reproducible and that is a defect.
 3. `python3 scripts/dist_check.py` passes. It checks a test archive that it builds itself, so also compare every example from the real archive with the JVM.
-4. Install it by the archive's `README.md` alone, in fresh Ubuntu 26.04 and 24.04 containers with no network, and run every example.
+4. Install it by the archive's `README.md` alone, in fresh Ubuntu 26.04 and 24.04 containers with no network, and run every example. On a Mac do the same in a shell without the build's tools (`env -i HOME="$HOME" PATH=<JDK 25>/bin:/usr/bin:/bin zsh -f`), and download the archive with a browser, since only that shows what a user meets with a quarantined file.
 5. Run OpenJDK's tests against the unpacked archive (`P`), on a machine that holds no credentials (decision 0014). After the `fetch` and `select` steps of `scripts/jtreg_run.py`:
    `python3 scripts/jtreg_run.py run --src <src> --selection <sel> --out <out> --brolgac P/bin/brolgac --runtime P/lib/brolgac/libbrolga_rt.a --stdlib P/lib/brolgac/stdlib`
    Compare the outcomes with the last run recorded in decision 0014, and explain every test that passed then and does not now.
-6. Write `sha256sum brolgac-<version>-<target>.tar.gz` to `SHA256SUMS`. The checksum is not in the committed notes, because the archive names the commit that holds them.
+6. Write `sha256sum brolgac-<version>-*.tar.gz`, with both archives in one folder, to `SHA256SUMS`. The checksum is not in the committed notes, because the archive names the commit that holds them.
 
 ## The tag and the release (owner)
 
@@ -101,10 +104,10 @@ git verify-tag v<version>    # the fingerprint it prints is the one in bot-signe
 
 1. Check which GitHub account the browser is signed in to. On the development machine `gh`'s active account is the bot, so that a command that forgets its token cannot act as the owner; the release command below names the owner's account. The `github` remote is ssh, so pushes use the owner's ssh key and not `gh`.
 2. `git tag -s v<version> <commit> -m "brolgac <version>"`, then `git push origin v<version>` and `git push github v<version>`.
-3. `GH_TOKEN=$(gh auth token --user <owner>) gh release create v<version> -R <owner>/<repository> --verify-tag --title "brolgac <version> \"<name>\"" --notes-file <(tail -n +5 docs/releases/<version>.md | sed "s,](#,](https://github.com/<owner>/<repository>/blob/v<version>/docs/releases/<version>.md#,g") brolgac-<version>-<target>.tar.gz SHA256SUMS status.html`
+3. `GH_TOKEN=$(gh auth token --user <owner>) gh release create v<version> -R <owner>/<repository> --verify-tag --title "brolgac <version> \"<name>\"" --notes-file <(tail -n +5 docs/releases/<version>.md | sed "s,](#,](https://github.com/<owner>/<repository>/blob/v<version>/docs/releases/<version>.md#,g") brolgac-<version>-*.tar.gz SHA256SUMS status.html`
    The notes file opens with its heading, a blank line, its date and a blank line, which it needs in the repository. The release page shows the title and the time itself, so `tail -n +5` leaves those four lines out. A release page gives headings no anchors, so the `sed` points each link to a section (`](#…)`) at the notes file under the tag, where the anchors exist.
-4. Compare the sha256 that the release page shows beside the archive with the line in `SHA256SUMS`. GitHub computes that digest from the file it stores, so no download is needed.
-5. Install the release with mise, in a fresh Ubuntu 26.04 container and a fresh 24.04 one, each with a JDK 25, `gcc` and `libc6-dev`. `INSTALL.md` has the command and its limits. The step publishes nothing, so a reviewer or an agent may run it after the owner has made the release.
+4. Compare the sha256 that the release page shows beside each archive with its line in `SHA256SUMS`. GitHub computes that digest from the file it stores, so no download is needed.
+5. Install the release with mise, in a fresh Ubuntu 26.04 container and a fresh 24.04 one, each with a JDK 25, `gcc` and `libc6-dev`, and on a Mac with the Command Line Tools. `INSTALL.md` has the command and its limits. The step publishes nothing, so a reviewer or an agent may run it after the owner has made the release.
    - Install mise from `https://mise.run`, then run `mise use github:brolgac/brolga@<version>`. A pinned version works for a pre-release and for a release under 24 hours old. Where the repository is private, pass the token in `GITHUB_TOKEN` at run time only (`docker run -e GITHUB_TOKEN`, with no value on the command line), and never write it to a file or an image.
    - `brolgac --version` must print the release and `standard library index matches this compiler`.
    - `javac --release 25 -d classes Hello.java`, `brolgac -cp classes --main Hello -o hello` and `./hello` must print `Hello, world!`, run through `mise exec --`.
