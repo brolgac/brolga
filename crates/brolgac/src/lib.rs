@@ -649,6 +649,7 @@ fn prune_to_reachable(
     if !findings.is_empty() {
         return Err(CompilerError::Unsupported(check::in_listing_order(
             findings,
+            lifted.library_classes(),
         )));
     }
     let wrapped = sync_methods::wrap(
@@ -887,7 +888,7 @@ pub fn plan_resources(
     resources: Resources<'_>,
 ) -> Result<ResourcePlan, CompilerError> {
     let ctx = &mut Context::new();
-    let (mut lifted, _) = lift_program_bytes_for_check_with_stdlib(
+    let mut lifted = lift_program_bytes_for_check_with_stdlib(
         ctx,
         program_binaries,
         stdlib_binaries,

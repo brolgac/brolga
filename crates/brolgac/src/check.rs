@@ -10,8 +10,8 @@ use std::{
 
 use brolga_frontend::{
     CallKind, CheckedClassInfo, CheckedMethodInfo, Finding, FindingCategory, FindingKind,
-    FindingLocation, LiftedProgram, MethodId, is_jdk_class, is_library_class,
-    lift_program_bytes_for_check_with_stdlib, mangle_method_symbol,
+    FindingLocation, LiftedProgram, MethodId, lift_program_bytes_for_check_with_stdlib,
+    mangle_method_symbol,
 };
 use pliron::context::Context;
 use serde::Serialize;
@@ -346,7 +346,7 @@ fn check_program(
     why: Option<&crate::why::WhyRequest>,
 ) -> Result<CheckReport, CompilerError> {
     let mut ctx = Context::new();
-    let (mut lifted, explicit_stdlib) = lift_program_bytes_for_check_with_stdlib(
+    let mut lifted = lift_program_bytes_for_check_with_stdlib(
         &mut ctx,
         program_binaries,
         stdlib_binaries,
@@ -375,15 +375,11 @@ fn check_program(
         &lifted.metadata,
         &crate::layout::array_types_in(&ctx, lifted.module),
     );
-    let is_library = |class_name: &str| {
-        explicit_stdlib.contains(class_name)
-            || is_library_class(class_name)
-            || is_jdk_class(class_name)
-    };
+    let is_library = lifted.library_classes();
     let native_dispatch = match entry_class {
         // Reachability analysis reports these for the calls it reaches.
         Some(_) => Vec::new(),
-        None => reach::native_dispatch_findings(&ctx, &lifted, &layout, is_library),
+        None => reach::native_dispatch_findings(&ctx, &lifted, &layout, &is_library),
     };
     let lowering_findings = lower_java_to_jrt_for_check(&mut ctx, &lifted, layout, reach.as_ref())?;
 
@@ -418,7 +414,8 @@ fn check_program(
             binaries.extend_from_slice(program_binaries);
             let sites = crate::performance_sites(&binaries, entry_class)?;
             Some(PerformanceSection::Analyzed(perf::build_report(
-                sites, is_library,
+                sites,
+                &is_library,
             )))
         }
     };
@@ -430,7 +427,7 @@ fn check_program(
             let mut binaries = stdlib_binaries.to_vec();
             binaries.extend_from_slice(program_binaries);
             let exc_report =
-                crate::exception_findings_report(&binaries, entry_class, scope, is_library)?;
+                crate::exception_findings_report(&binaries, entry_class, scope, &is_library)?;
             Some(ExceptionFindingsSection::Analyzed(exc_report))
         }
         _ => None,
@@ -617,18 +614,21 @@ fn by_place(a: &Finding, b: &Finding) -> Ordering {
 
 /// `findings` as the report lists them, each once, with the library's issues before the
 /// program's and both by class, method and place. A build names its findings in this order.
-pub(crate) fn in_listing_order(mut findings: Vec<Finding>) -> Vec<Finding> {
-    fn method(finding: &Finding) -> (bool, &str, &str, &str) {
-        let at = &finding.location;
-        let of_program = !is_library_class(&at.class) && !is_jdk_class(&at.class);
-        (
-            of_program,
-            &at.class,
-            &at.method_name,
-            &at.method_descriptor,
-        )
-    }
-    findings.sort_by(|a, b| method(a).cmp(&method(b)).then_with(|| by_place(a, b)));
+/// `is_library` is [`LiftedProgram::library_classes`].
+pub(crate) fn in_listing_order(
+    mut findings: Vec<Finding>,
+    is_library: impl Fn(&str) -> bool,
+) -> Vec<Finding> {
+    findings.sort_by(|a, b| {
+        let of_program = |finding: &Finding| !is_library(&finding.location.class);
+        let (x, y) = (&a.location, &b.location);
+        of_program(a)
+            .cmp(&of_program(b))
+            .then_with(|| x.class.cmp(&y.class))
+            .then_with(|| x.method_name.cmp(&y.method_name))
+            .then_with(|| x.method_descriptor.cmp(&y.method_descriptor))
+            .then_with(|| by_place(a, b))
+    });
     findings.dedup();
     findings
 }

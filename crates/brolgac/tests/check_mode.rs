@@ -1595,6 +1595,89 @@ fn a_build_reports_every_finding() {
     assert_eq!(methods, ["first", "second"], "{json}");
 }
 
+/// A class passed with `--stdlib` is listed with the library's issues, also when its name is
+/// outside the library's and the JDK's packages. A build lists it there as the check does.
+#[test]
+fn builds_list_a_passed_library_class_where_the_check_does() {
+    let src = TempDir::new().expect("temp dir");
+    fs::create_dir(src.path().join("zlib")).expect("package folder");
+    // The program's class sorts first by name, and the library's is listed first.
+    let sources = [
+        (
+            "Alpha.java",
+            "public class Alpha { public static void main(String[] args) { System.out.println(\
+             Alpha.class.getDeclaredMethods().length + zlib.Helper.fields()); } }",
+        ),
+        (
+            "zlib/Helper.java",
+            "package zlib; public class Helper { public static int fields() { \
+             return Helper.class.getDeclaredFields().length; } }",
+        ),
+    ]
+    .map(|(file, text)| {
+        let path = src.path().join(file);
+        fs::write(&path, text).expect("write source");
+        path
+    });
+    let (workdir, _) = compile_java_sources(&sources, &[]);
+    let [app, library] = ["app", "library"].map(|folder| workdir.path().join(folder));
+    fs::create_dir(&app).expect("program folder");
+    fs::create_dir_all(library.join("zlib")).expect("library folder");
+    fs::rename(workdir.path().join("Alpha.class"), app.join("Alpha.class")).expect("move");
+    let helper = library.join("zlib/Helper.class");
+    fs::rename(workdir.path().join("zlib/Helper.class"), &helper).expect("move");
+    brolga_frontend::index::write_index(&library, &[helper]).expect("index the library");
+
+    let brolgac = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(workdir.path())
+            .args(["--no-project", "--runtime", "no-runtime.a"])
+            .args(["--stdlib".as_ref(), stdlib_classes_dir().as_os_str()])
+            .args(["--stdlib", "library", "-cp", "app", "--main", "Alpha"])
+            .args(args)
+            .output()
+            .expect("run brolgac");
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+        output
+    };
+    let json = |args: &[&str]| -> serde_json::Value {
+        let output = brolgac(&[args, &["--format=json"]].concat());
+        serde_json::from_slice(&output.stdout).expect("a JSON report")
+    };
+    let expected = ["zlib/Helper", "Alpha"];
+
+    let report = json(&["--check"]);
+    let listed: Vec<&str> = ["stdlib_issues", "program_classes"]
+        .iter()
+        .flat_map(|group| report[group].as_array().expect("classes"))
+        .filter(|class| {
+            class["methods"]
+                .as_array()
+                .expect("methods")
+                .iter()
+                .any(|method| !method["findings"].as_array().expect("findings").is_empty())
+        })
+        .map(|class| class["class"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(listed, expected, "{report}");
+
+    for build in ["--opt-java=on", "--opt-java=off"] {
+        let report = json(&["-o", "out", build]);
+        let named: Vec<&str> = report["findings"]
+            .as_array()
+            .expect("findings")
+            .iter()
+            .map(|finding| finding["location"]["class"].as_str().expect("a class"))
+            .collect();
+        assert_eq!(named, expected, "{build}: {report}");
+    }
+
+    let run = String::from_utf8(brolgac(&["--run"]).stderr).expect("UTF-8 output");
+    let library_gap = run.find("getDeclaredFields").expect("the library's gap");
+    let program_gap = run.find("getDeclaredMethods").expect("the program's gap");
+    assert!(library_gap < program_gap, "{run}");
+}
+
 #[test]
 fn class_file_redefining_a_builtin_is_a_finding() {
     let src_dir = TempDir::new().expect("failed to create temp dir");
