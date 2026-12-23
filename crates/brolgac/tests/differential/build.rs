@@ -3753,7 +3753,8 @@ fn named_commands(text: &str) -> Vec<Vec<String>> {
 }
 
 /// Runs a command as the `--agents.md` guide writes it, in `dir`. A command that builds, checks
-/// or runs a program also gets the tests' library and runtime.
+/// or runs a program also gets the tests' library and runtime, and one that runs it is limited
+/// as the program is.
 fn run_as_written(dir: &Path, command: &[String]) -> std::process::Output {
     let (tool, args) = command.split_first().expect("a command has a name");
     let mut run = if tool == "javac" {
@@ -3768,7 +3769,11 @@ fn run_as_written(dir: &Path, command: &[String]) -> std::process::Output {
             .arg("--runtime")
             .arg(runtime_staticlib());
     }
-    run.output().expect("the command runs")
+    if args.iter().any(|arg| arg == "--run") {
+        run.test_output("App")
+    } else {
+        run.output().expect("the command runs")
+    }
 }
 
 fn printed(args: &[&str]) -> String {
@@ -3840,6 +3845,38 @@ fn every_entry_of_the_agents_guide_has_a_command_or_a_document() {
     }
 }
 
+/// Runs `commands` in `dir`, each of which must succeed. The program that `--run` runs and the
+/// one built as `app` must behave as `App` does on a JVM with `class_path`.
+fn follow_the_guide(dir: &Path, commands: &[Vec<String>], class_path: &str) {
+    let mut runs = Vec::new();
+    for command in commands {
+        let out = run_as_written(dir, command);
+        assert!(
+            out.status.success(),
+            "{command:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if command.iter().any(|word| word == "--run") {
+            runs.push(("--run", out));
+        } else if command.iter().any(|word| word == "--format=json") {
+            let report: serde_json::Value =
+                serde_json::from_slice(&out.stdout).expect("one JSON document");
+            assert_eq!(report["summary"]["program_findings"], 0, "{report}");
+        }
+    }
+    let built = Command::new(dir.join("app")).test_output("App");
+    runs.push(("the built program", built));
+    assert_eq!(runs.len(), 2, "the guide runs and builds: {commands:?}");
+    let jvm = oracle::java()
+        .current_dir(dir)
+        .args(["-cp", class_path, "App"])
+        .output()
+        .expect("java runs");
+    for (what, out) in &runs {
+        assert_same_output(what, out, &jvm);
+    }
+}
+
 #[test]
 fn every_command_the_agents_guide_names_runs() {
     let commands = named_commands(&printed(&["--agents.md"]));
@@ -3863,38 +3900,94 @@ fn every_command_the_agents_guide_names_runs() {
     );
     fs::write(dir.join("brolga.toml"), project.join("\n")).expect("the project file writes");
 
-    let mut ran = 0;
-    for command in &commands {
-        // `a_refused_build_is_answered_as_the_agents_guide_says` gives the name.
-        if command.iter().any(|word| word == "<name>") {
-            continue;
-        }
-        let out = run_as_written(dir, command);
-        assert!(
-            out.status.success(),
-            "{command:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        ran += 1;
-        if command.iter().any(|word| word == "--run") {
-            assert_eq!(out.stdout, b"hello\n", "{command:?}");
-        }
-        if command.iter().any(|word| word == "--format=json") {
-            let report: serde_json::Value =
-                serde_json::from_slice(&out.stdout).expect("one JSON document");
-            assert_eq!(report["summary"]["program_findings"], 0, "{report}");
+    // `a_refused_build_is_answered_as_the_agents_guide_says` gives the name.
+    let commands: Vec<Vec<String>> = commands
+        .into_iter()
+        .filter(|command| !command.iter().any(|word| word == "<name>"))
+        .collect();
+    assert!(commands.len() >= 10, "{commands:?}");
+    follow_the_guide(dir, &commands, "classes");
+}
+
+/// The guide's commands that compile, check, run or build a program, as it says to write them
+/// for a project with `lib.jar`.
+fn guide_commands_with_the_jar() -> Vec<Vec<String>> {
+    let mut commands = named_commands(&printed(&["--agents.md"]));
+    commands.retain(|command| command[0] == "javac" || command.iter().any(|word| word == "-cp"));
+    for command in &mut commands {
+        match command.iter().position(|word| word == "-cp") {
+            Some(at) if command[0] == "brolgac" => command[at + 1] = "classes:lib.jar".to_owned(),
+            Some(_) => {}
+            None => {
+                command.splice(1..1, ["-cp", "lib.jar"].map(str::to_owned));
+            }
         }
     }
-    assert!(ran >= 10, "{commands:?}");
-    let binary = Command::new(dir.join("app"))
-        .output()
-        .expect("the program runs");
-    let jvm = Command::new("java")
-        .current_dir(dir)
-        .args(["-cp", "classes", "App"])
-        .output()
-        .expect("java runs");
-    assert_same_output("the built program", &binary, &jvm);
+    commands
+}
+
+const APP_THAT_CALLS_THE_JAR: &str = "public class App { public static void main(String[] args) { \
+     System.out.println(Lib.one()); } }\n";
+
+#[test]
+fn the_agents_guide_takes_a_jar_on_every_class_path() {
+    let work = guide_project(APP_THAT_CALLS_THE_JAR);
+    follow_the_guide(
+        work.path(),
+        &guide_commands_with_the_jar(),
+        "classes:lib.jar",
+    );
+}
+
+#[test]
+fn a_class_nothing_uses_can_fail_the_check_the_agents_guide_names() {
+    let work = guide_project(APP_THAT_CALLS_THE_JAR);
+    let dir = work.path();
+    // Primitive types in patterns are a preview feature in Java 25, so javac marks the class.
+    fs::write(
+        dir.join("lib/Unused.java"),
+        "public class Unused { public static boolean small(int i) { \
+         return i instanceof byte b; } }\n",
+    )
+    .expect("the unused class writes");
+    run_tool(
+        dir,
+        "javac",
+        &[
+            "--release",
+            "25",
+            "--enable-preview",
+            "-d",
+            "lib/classes",
+            "lib/Unused.java",
+        ],
+    );
+    run_tool(
+        dir,
+        "jar",
+        &["--create", "--file", "lib.jar", "-C", "lib/classes", "."],
+    );
+
+    let commands = guide_commands_with_the_jar();
+    for javac in commands.iter().filter(|command| command[0] == "javac") {
+        assert!(run_as_written(dir, javac).status.success(), "{javac:?}");
+    }
+    let check = commands
+        .iter()
+        .find(|command| command.iter().any(|word| word == "--check"))
+        .expect("the guide checks a program");
+    let mut without_main = check.clone();
+    let main = without_main
+        .iter()
+        .position(|word| word == "--main")
+        .expect("the check names a main class");
+    without_main.drain(main..=main + 1);
+    for command in [check, &without_main] {
+        let out = run_as_written(dir, command);
+        assert_eq!(out.status.code(), Some(3), "{command:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("error[PreviewClassFile]"), "{stderr}");
+    }
 }
 
 #[test]

@@ -1,14 +1,14 @@
 # brolgac {version}: where to look
 
-brolgac compiles the class files `javac` writes into a native executable, and takes only part of Java: a build can refuse code that runs on a JVM.
-Below, sources are in `src`, classes in `classes` (with Maven, `target/classes`) and the main class is `App`.
+brolgac compiles the class files `javac` (JDK 25 or later) writes into a native executable, linking with a C compiler, and takes only part of Java: a build can refuse code that runs on a JVM.
+Below, sources are in `src`, classes in `classes` (with Maven, `target/classes`) and the main class is `App`. With jars, every command below needs them on `-cp`: `lib.jar` for `javac`, `classes:lib.jar` for `brolgac`.
 {checkout}
 ## Check, run, build
 - Make class files, after each edit: `javac --release 25 -d classes src/App.java`
-- Would the build refuse it? `brolgac -cp classes --main App --check` (exit 3: yes; without a main class it lists gaps and exits 0)
+- Would the build refuse it? `brolgac -cp classes --main App --check` (exit 3: yes; without a main class, a completed check lists gaps and exits 0)
 - Run it without writing a binary: `brolgac -cp classes --main App --run`
 - Make the executable: `brolgac -cp classes --main App -o app`
-- Will a jar work? Call it, `javac --release 25 -cp lib.jar -d classes src/App.java`, then `brolgac -cp classes:lib.jar --main App --check` (only code the program reaches is judged)
+- Will a jar work? Call it, `javac --release 25 -cp lib.jar -d classes src/App.java`, then `brolgac -cp classes:lib.jar --main App --check` (only method bodies the program reaches are judged, but every class must load; on failure, read stderr)
 
 ## A refused build
 - Why, and what to write instead? `brolgac --explain <name>`, with the name in `error[<name>]`

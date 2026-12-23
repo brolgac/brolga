@@ -12,6 +12,7 @@ use serde_json::{Value, to_string_pretty as json_to_string_pretty, to_value as j
 
 const FEATURES: &str = include_str!("../../../tests/status/features.toml");
 const JDK_PACKAGES: &str = include_str!("../../../tests/status/jdk-packages.txt");
+const FEATURE_STATUSES: [&str; 4] = ["supported", "partial", "missing", "not planned"];
 const NEW_ISSUE_URL: &str = "https://github.com/brolgac/brolga/issues/new/choose";
 const PAGES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/explain_pages.rs"));
 const MULTI_CAUSE_KINDS: &[&str] = &[
@@ -99,11 +100,17 @@ fn feature_table() -> toml::Value {
     toml::from_str(FEATURES).expect("embedded feature table parses")
 }
 
-fn table_entries<'a>(data: &'a toml::Value, key: &str) -> impl Iterator<Item = &'a toml::Value> {
+fn table_entries<'a>(data: &'a toml::Value, key: &str) -> &'a [toml::Value] {
     data.get(key)
         .and_then(toml::Value::as_array)
+        .unwrap_or_else(|| panic!("feature table lacks the {key} array"))
+}
+
+/// The rows that have a status: the language features, then the runtime's.
+fn feature_rows(data: &toml::Value) -> impl Iterator<Item = &toml::Value> {
+    ["language", "runtime"]
         .into_iter()
-        .flatten()
+        .flat_map(|section| table_entries(data, section))
 }
 
 fn text_of<'a>(entry: &'a toml::Value, key: &str) -> &'a str {
@@ -111,6 +118,15 @@ fn text_of<'a>(entry: &'a toml::Value, key: &str) -> &'a str {
         .get(key)
         .and_then(toml::Value::as_str)
         .unwrap_or_else(|| panic!("feature table entry lacks {key}"))
+}
+
+fn status_of(row: &toml::Value) -> &str {
+    let status = text_of(row, "status");
+    assert!(
+        FEATURE_STATUSES.contains(&status),
+        "feature table row has unknown status {status}"
+    );
+    status
 }
 
 /// The issues that track a row's missing library area, as `#1, #2`.
@@ -142,12 +158,10 @@ fn replacement(data: &toml::Value, row: &toml::Value) -> String {
         return label.to_owned();
     }
     let name = text_of(instead, "row");
-    let target = ["language", "runtime"]
-        .into_iter()
-        .flat_map(|section| table_entries(data, section))
+    let target = feature_rows(data)
         .find(|target| text_of(target, "name") == name)
         .expect("a replacement names a row");
-    if text_of(target, "status") != "missing" {
+    if status_of(target) != "missing" {
         return label.to_owned();
     }
     match library_issues(target) {
@@ -159,18 +173,23 @@ fn replacement(data: &toml::Value, row: &toml::Value) -> String {
 fn left_out(data: &toml::Value) -> String {
     let mut never = "## Not planned, and what to use instead\n\n".to_owned();
     let mut planned = "## Planned, not there yet\n\n".to_owned();
-    for row in table_entries(data, "runtime") {
+    for row in feature_rows(data) {
         let name = text_of(row, "name");
-        match text_of(row, "status") {
-            "not planned" => never.push_str(&format!(
-                "- {name}: {}. More: `brolgac --explain {}`\n",
-                replacement(data, row),
-                text_of(row, "explain_name"),
-            )),
-            "missing" => {
-                if let Some(issues) = library_issues(row) {
-                    planned.push_str(&format!("- {name}: {issues}\n"));
+        match status_of(row) {
+            "not planned" => {
+                never.push_str(&format!("- {name}: {}", replacement(data, row)));
+                if row.get("explain_name").is_some() {
+                    let page = text_of(row, "explain_name");
+                    never.push_str(&format!(". More: `brolgac --explain {page}`"));
                 }
+                never.push('\n');
+            }
+            "missing" => {
+                planned.push_str(&format!("- {name}"));
+                if let Some(issues) = library_issues(row) {
+                    planned.push_str(&format!(": {issues}"));
+                }
+                planned.push('\n');
             }
             _ => {}
         }
@@ -192,10 +211,8 @@ fn differences(data: &toml::Value) -> String {
         }
         out.push('\n');
     }
-    let partly: Vec<&str> = ["language", "runtime"]
-        .into_iter()
-        .flat_map(|section| table_entries(data, section))
-        .filter(|row| text_of(row, "status") == "partial")
+    let partly: Vec<&str> = feature_rows(data)
+        .filter(|row| status_of(row) == "partial")
         .map(|row| text_of(row, "name"))
         .collect();
     out.push_str(&format!(
@@ -991,8 +1008,89 @@ mod tests {
                 "{entry}\n{text}"
             );
         }
-        let listed = text.lines().filter(|line| line.starts_with("- ")).count();
-        assert_eq!(listed, never.len() + planned.len(), "{text}");
+    }
+
+    /// The names of the rows of the feature table that have `status`, read apart from the code
+    /// that renders the pages.
+    fn names_with_status(status: &str) -> Vec<String> {
+        let data: toml::Table = toml::from_str(FEATURES).expect("the feature table parses");
+        let mut names: Vec<String> = ["language", "runtime"]
+            .iter()
+            .flat_map(|section| data[*section].as_array().expect("an array of rows"))
+            .filter(|row| row["status"].as_str() == Some(status))
+            .map(|row| row["name"].as_str().expect("a row has a name").to_owned())
+            .collect();
+        assert!(!names.is_empty(), "no row is {status}");
+        names.sort();
+        names
+    }
+
+    /// The names that the bullets under `heading` start with.
+    fn names_under(page: &str, heading: &str) -> Vec<String> {
+        let mut names: Vec<String> = page
+            .lines()
+            .skip_while(|line| *line != heading)
+            .skip(1)
+            .take_while(|line| !line.starts_with('#'))
+            .filter_map(|line| line.strip_prefix("- "))
+            .map(|entry| {
+                entry
+                    .split_once(": ")
+                    .map_or(entry, |(name, _)| name)
+                    .to_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn left_out_has_every_row_that_is_not_planned_or_missing() {
+        let text = explain(Some("LeftOut")).expect("the page");
+        for (heading, status) in [
+            ("## Not planned, and what to use instead", "not planned"),
+            ("## Planned, not there yet", "missing"),
+        ] {
+            assert_eq!(
+                names_under(&text, heading),
+                names_with_status(status),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn differences_names_every_partly_supported_row() {
+        let text = explain(Some("Differences")).expect("the page");
+        let (_, after) = text
+            .split_once("## Partly supported\n")
+            .expect("the page has the section");
+        let (_, list) = after.split_once("can still meet: ").expect("a list");
+        let mut names: Vec<&str> = list
+            .trim_end()
+            .strip_suffix('.')
+            .expect("the list is a sentence")
+            .split("; ")
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, names_with_status("partial"), "{text}");
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown status planned")]
+    fn an_unknown_status_is_rejected() {
+        let data = toml::from_str(
+            "runtime = []\n[[language]]\nname = \"Records\"\nstatus = \"planned\"\n",
+        )
+        .expect("the table parses");
+        left_out(&data);
+    }
+
+    #[test]
+    #[should_panic(expected = "feature table lacks the runtime array")]
+    fn a_missing_array_is_rejected() {
+        let data = toml::from_str("language = []\n").expect("the table parses");
+        left_out(&data);
     }
 
     #[test]
