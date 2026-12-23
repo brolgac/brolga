@@ -12,10 +12,11 @@ use tempfile::TempDir;
 
 use super::{
     STOP_SIGNALS, WaitWindow, read_of_a_closed_descriptor, signal_as_waits_end,
-    signal_just_before_waits, signals_stop_a_writer_to_a_full_terminal,
+    signal_just_before_waits, signals_stop_a_writer_to_a_full_terminal, switch_while_a_write_waits,
 };
 use crate::{
     common::{assert_same_output, join_rethrowing, spawn_in_test},
+    platform::on_linux,
     runtime::{
         Log, ModalFixture, OpenWindow, Seen, Step, Waits, WriteRun, WriteWindow, allow_preload,
         assert_same_lines, follow_steps, hooked_programs_write_to_an_inherited_file,
@@ -28,7 +29,7 @@ use crate::{
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal before `pselect`"
 )]
 fn a_signal_just_before_a_wait_runs_the_hook() {
     // A write that fills a pipe waits inside `write` here, and has tests of its own.
@@ -45,7 +46,7 @@ fn a_signal_just_before_a_wait_runs_the_hook() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal after `pselect`"
 )]
 fn a_signal_as_a_wait_ends_is_not_lost() {
     signal_as_waits_end(&WaitWindow::on(Waits::Macos));
@@ -54,7 +55,7 @@ fn a_signal_as_a_wait_ends_is_not_lost() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library ends a wait that spins"
 )]
 fn a_read_of_a_closed_descriptor_reports_its_error() {
     read_of_a_closed_descriptor(&WaitWindow::on(Waits::Macos));
@@ -64,7 +65,7 @@ fn a_read_of_a_closed_descriptor_reports_its_error() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal inside `open`"
 )]
 fn a_signal_handler_keeps_errno() {
     let program = OpenWindow::on(Waits::Macos);
@@ -93,7 +94,7 @@ fn a_signal_handler_keeps_errno() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal before `write`"
 )]
 fn a_signal_stops_a_program_writing_to_a_full_terminal_as_on_openjdk() {
     signals_stop_a_writer_to_a_full_terminal(&WaitWindow::on(Waits::Macos));
@@ -104,7 +105,7 @@ fn a_signal_stops_a_program_writing_to_a_full_terminal_as_on_openjdk() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal inside `open`"
 )]
 fn a_signal_just_before_an_open_ends_its_wait() {
     let program = OpenWindow::on(Waits::Macos);
@@ -182,7 +183,7 @@ fn a_program_with_a_hook_writes_to_an_inherited_file() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal before `write`"
 )]
 fn a_signal_just_before_a_blocking_write_runs_the_hook() {
     let program = WriteWindow::on(Waits::Macos);
@@ -214,7 +215,7 @@ fn a_signal_just_before_a_blocking_write_runs_the_hook() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal before `write`"
 )]
 fn every_blocked_write_of_a_shutdown_is_ended() {
     let program = WriteWindow::on(Waits::Macos);
@@ -288,7 +289,7 @@ fn large_write_with_a_signal_pending(
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library stands in for `write`"
 )]
 fn a_write_with_room_goes_on_while_a_signal_is_pending() {
     let program = WriteWindow::on(Waits::Macos);
@@ -302,7 +303,7 @@ fn a_write_with_room_goes_on_while_a_signal_is_pending() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library stands in for `write`"
 )]
 fn a_write_goes_on_from_the_count_the_call_returned() {
     let program = WriteWindow::on(Waits::Macos);
@@ -318,7 +319,7 @@ fn a_write_goes_on_from_the_count_the_call_returned() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library stands in for `write`"
 )]
 fn a_tick_does_not_split_a_datagram() {
     let program = WriteWindow::on(Waits::Macos);
@@ -344,7 +345,7 @@ fn a_tick_does_not_split_a_datagram() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library stands in for `write`"
 )]
 fn a_signal_does_not_split_a_datagram() {
     let program = WriteWindow::on(Waits::Macos);
@@ -415,10 +416,6 @@ fn on_a_nonblocking_pipe(fixture: &ModalFixture, mode: &str) -> Vec<(String, Out
 /// A pipe that does not block takes what it holds and then fails the write, before a shutdown
 /// and during one, as on the JVM.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
-)]
 fn a_nonblocking_pipe_fails_a_write_that_has_no_room() {
     let fixture = ModalFixture::on("NonblockingWrite", Waits::Macos);
     for mode in ["before", "during"] {
@@ -438,7 +435,7 @@ fn a_nonblocking_pipe_fails_a_write_that_has_no_room() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library refuses `pipe` and `pthread_create`"
 )]
 fn a_refused_pipe_or_thread_stops_the_program_before_it_starts() {
     let program = WaitWindow::on(Waits::Macos);
@@ -497,10 +494,6 @@ fn make_fifo(path: &Path) {
 /// A write into a full pipe that only another hook reads ends, whoever writes and however the
 /// shutdown began, with every byte there once and in order. It holds with Linux's writes too.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
-)]
 fn a_hooks_write_that_another_hook_drains_ends() {
     let fixtures = [Waits::Host, Waits::Macos].map(|waits| ModalFixture::on("DrainedWrite", waits));
     let ignored: &[&str] = &["--ignore-signal=HUP,INT,TERM"];
@@ -516,6 +509,13 @@ fn a_hooks_write_that_another_hook_drains_ends() {
             ("signal", "daemon", &[]),
             ("signal", "main", &[]),
         ]
+        .into_iter()
+        .filter(|(_, _, setup)| {
+            setup.is_empty()
+                || on_linux(
+                    "needs a macOS port: GNU `env` ignores or blocks a signal for the program",
+                )
+        })
         .map(|(mode, writer, setup)| {
             spawn_in_test(scope, move || {
                 let what = format!("{mode} {writer} {setup:?}");
@@ -529,7 +529,7 @@ fn a_hooks_write_that_another_hook_drains_ends() {
                 }
             })
         });
-        for run in runs {
+        for run in runs.collect::<Vec<_>>() {
             join_rethrowing(run);
         }
     });
@@ -537,10 +537,6 @@ fn a_hooks_write_that_another_hook_drains_ends() {
 
 /// A write that has room keeps the turn, so another hook's line does not land inside it.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
-)]
 fn a_hooks_line_that_has_room_is_not_split() {
     let fixture = ModalFixture::on("LongHookLines", Waits::Macos);
     let run = |how, what: &str| signalled_process(fixture.command(how, "natural", &[]), &[], what);
@@ -555,7 +551,7 @@ fn a_hooks_line_that_has_room_is_not_split() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library stands in for `write`"
 )]
 fn a_write_cut_before_a_shutdown_keeps_the_turn() {
     let program = WriteWindow::on(Waits::Macos);
@@ -584,11 +580,29 @@ fn a_write_cut_before_a_shutdown_keeps_the_turn() {
     }
 }
 
+/// A hook's write waits for room, and another process makes the descriptor non-blocking. The write
+/// goes on as far as the next room takes it and then fails, as on the JVM.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: an `LD_PRELOAD` library switches the flag before `pselect`"
+)]
+fn a_descriptor_switched_while_a_hooks_write_waits_fails_at_the_next_wait() {
+    let program = WaitWindow::with("NonBlockingWrite", Waits::Macos);
+    for (what, events) in switch_while_a_write_waits(&program, "inHook", 5) {
+        assert_eq!(
+            events.first().map(String::as_str),
+            Some("wait fd 1 out"),
+            "{what}"
+        );
+    }
+}
+
 /// A write that finds no room waits for it before it writes, so no `write` has to be ended.
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "Linux only: a runtime with the waits of macOS runs on Linux here"
+    ignore = "needs a macOS port: an `LD_PRELOAD` library stands in for `write`"
 )]
 fn a_write_with_no_room_waits_before_it_writes() {
     let program = WriteWindow::on(Waits::Macos);

@@ -1338,11 +1338,28 @@ pub(crate) fn hook_program() -> impl Drop {
 }
 
 /// A new file in memory, under a descriptor this process has not written to.
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) fn memory_file() -> std::os::fd::OwnedFd {
     use std::os::fd::FromRawFd;
     // SAFETY: The name is NUL-terminated, and the new descriptor has no other owner.
     unsafe { std::os::fd::OwnedFd::from_raw_fd(libc::memfd_create(c"written".as_ptr(), 0)) }
+}
+
+/// A new file with no name, under a descriptor this process has not written to.
+#[cfg(all(test, not(target_os = "linux")))]
+pub(crate) fn memory_file() -> std::os::fd::OwnedFd {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let number = MADE.fetch_add(1, Ordering::Relaxed);
+    let name = format!("brolga-written-{}-{number}", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    let file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .expect("a new file");
+    std::fs::remove_file(&path).expect("the file was just made");
+    file.into()
 }
 
 #[cfg(test)]
@@ -1514,10 +1531,7 @@ mod tests {
     fn with_a_hook_pipes_sockets_and_files_get_every_byte_in_order() {
         use std::{
             io::{Read, Seek},
-            os::{
-                fd::{AsRawFd, FromRawFd},
-                unix::net::UnixStream,
-            },
+            os::{fd::AsRawFd, unix::net::UnixStream},
         };
 
         fn write_all(fd: i32, mut bytes: &[u8]) {
@@ -1560,9 +1574,7 @@ mod tests {
         let (reader, writer) = UnixStream::pair().expect("socket pair");
         assert!(through(reader, writer, &sent) == sent, "through a socket");
 
-        // SAFETY: The name is NUL-terminated, and the new descriptor has no other owner.
-        let mut file =
-            unsafe { std::fs::File::from_raw_fd(libc::memfd_create(c"written".as_ptr(), 0)) };
+        let mut file = std::fs::File::from(memory_file());
         write_all(file.as_raw_fd(), &sent);
         file.rewind().expect("rewind");
         let mut stored = Vec::new();

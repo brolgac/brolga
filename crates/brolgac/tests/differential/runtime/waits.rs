@@ -25,6 +25,7 @@ use crate::{
         Compiled, assert_same_output, dies_with_test, join_rethrowing, run_tool, spawn_in_test,
     },
     oracle,
+    platform::{self, on_linux},
     terminal::{Screen, open_terminal},
     test_program::{self, TestProgram},
 };
@@ -408,14 +409,21 @@ fn a_signal_handler_keeps_errno() {
 
 /// Returns once no process holds the program's side of the terminal, leaving its output unread.
 fn await_hang_up(controller: &impl AsFd) {
+    // Linux reports a hang-up whether or not it is asked for, and macOS only when it is. macOS
+    // can also return while output waits unread, hence the loop.
     let mut hang_up = libc::pollfd {
         fd: controller.as_fd().as_raw_fd(),
-        events: 0,
+        events: libc::POLLHUP,
         revents: 0,
     };
-    // SAFETY: One live `pollfd`.
-    let ready = unsafe { libc::poll(&mut hang_up, 1, 60_000) };
-    assert_eq!(ready, 1, "the program did not end");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while hang_up.revents & (libc::POLLHUP | libc::POLLERR) == 0 {
+        assert!(Instant::now() < deadline, "the program did not end");
+        // SAFETY: One live `pollfd`.
+        let ready = unsafe { libc::poll(&mut hang_up, 1, 60_000) };
+        assert_eq!(ready, 1, "the program did not end");
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }
 
 /// Reads the terminal up to the line `ready`, sends `signal` if one is given once the program has
@@ -554,9 +562,7 @@ impl Sink {
             }
         };
         if let Sink::PipeWithRoom(room) = self {
-            // SAFETY: `F_GETPIPE_SZ` only reads.
-            let size = unsafe { libc::fcntl(write.as_raw_fd(), libc::F_GETPIPE_SZ) };
-            let size = usize::try_from(size).expect("a pipe has a size");
+            let size = platform::pipe_capacity(write.as_fd());
             let mut filler = fs::File::from(write.try_clone().expect("share the pipe"));
             filler
                 .write_all(&vec![b'.'; size - room])
@@ -608,10 +614,6 @@ fn run_into(
 /// as on the JVM, with the same bytes out: from the program, from a hook in either shutdown, and
 /// with no hook registered at run time.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: macOS runs no program with a hook"
-)]
 fn a_write_that_cannot_block_fails_as_on_openjdk() {
     let fixture = ModalFixture::new("NonBlockingWrite");
     let unread = vec![Step::AwaitEnd];
@@ -630,9 +632,14 @@ fn a_write_that_cannot_block_fails_as_on_openjdk() {
         ("inHook", "set", Sink::Pipe, &unread),
         ("signalled", "set", Sink::Pipe, &signalled),
     ];
+    let mut cases = cases.to_vec();
+    cases.retain(|&(_, _, sink, _)| {
+        !matches!(sink, Sink::PipeWithRoom(_))
+            || on_linux("needs a macOS port: a full pipe is measured with `F_GETPIPE_SZ`")
+    });
     std::thread::scope(|scope| {
         let fixture = &fixture;
-        let runs = cases.map(|(mode, hook, sink, steps)| {
+        let runs = cases.into_iter().map(|(mode, hook, sink, steps)| {
             spawn_in_test(scope, move || {
                 let case = format!("{mode} hook {hook} {sink:?}");
                 let command = |how| {
@@ -654,7 +661,7 @@ fn a_write_that_cannot_block_fails_as_on_openjdk() {
                 }
             })
         });
-        for run in runs {
+        for run in runs.collect::<Vec<_>>() {
             join_rethrowing(run);
         }
     });
@@ -663,10 +670,6 @@ fn a_write_that_cannot_block_fails_as_on_openjdk() {
 /// The same on a terminal, which cannot be asked to write without blocking. How much a terminal
 /// takes varies from run to run, so the bytes are not compared.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: macOS runs no program with a hook"
-)]
 fn a_write_to_a_full_terminal_that_cannot_block_fails_as_on_openjdk() {
     let fixture = ModalFixture::new("NonBlockingWrite");
     let jvm = {
@@ -717,11 +720,11 @@ fn a_write_to_a_full_terminal_that_cannot_block_fails_as_on_openjdk() {
 }
 
 /// Waits until the pipe that `read` reads is full.
-fn await_full(read: &impl AsRawFd) {
-    let fd = read.as_raw_fd();
+fn await_full(read: &impl AsFd) {
+    let size = platform::pipe_capacity(read.as_fd());
+    let size = libc::c_int::try_from(size).expect("a pipe's size fits an int");
+    let fd = read.as_fd().as_raw_fd();
     let mut held: libc::c_int = 0;
-    // SAFETY: `F_GETPIPE_SZ` only reads.
-    let size = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
     let deadline = Instant::now() + Duration::from_secs(60);
     while held < size {
         assert!(Instant::now() < deadline, "the pipe did not fill");
@@ -740,6 +743,19 @@ fn await_full(read: &impl AsRawFd) {
 )]
 fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
     let program = WaitWindow::of("NonBlockingWrite");
+    for (what, events) in switch_while_a_write_waits(&program, "file", 0) {
+        assert_eq!(events, ["wait fd 1 out", "ready out"], "{what}");
+    }
+}
+
+/// Runs `NonBlockingWrite` in `mode`, on the JVM and compiled, with its standard output switched
+/// to non-blocking while its write waits for room, and one page read after that. Every run fails
+/// the write and ends with `status`. Returns what the shim recorded of each compiled run.
+fn switch_while_a_write_waits(
+    program: &WaitWindow,
+    mode: &str,
+    status: i32,
+) -> Vec<(String, Vec<String>)> {
     let what = "the flag switched while a write waits";
     let take_one_page = |output: &mut dyn Read| {
         let mut page = [0; 4096];
@@ -756,7 +772,7 @@ fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
         let (read, write) = Sink::Pipe.open(true);
         let shared = write.try_clone().expect("share the pipe");
         let (errors, child_errors) = std::io::pipe().expect("a pipe for standard error");
-        let mut command = program.fixture.command(None, "file", &[]);
+        let mut command = program.fixture.command(None, mode, &[]);
         command
             .stdin(Stdio::null())
             .stdout(Stdio::from(write))
@@ -790,10 +806,12 @@ fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
         String::from_utf8_lossy(&jvm.stderr),
         "failed: Resource temporarily unavailable\nhook\n"
     );
+    assert_eq!(jvm.status.code(), Some(status), "{jvm:?}");
+    let mut recorded = Vec::new();
 
     for how in program.fixture.compiled(false) {
-        let what = format!("{}: {what}", program.fixture.what(how, "file"));
-        let cmd = program.command(how, "file", &[], &[("WAIT_WINDOW_NONBLOCK", "1")]);
+        let what = format!("{}: {what}", program.fixture.what(how, mode));
+        let cmd = program.command(how, mode, &[], &[("WAIT_WINDOW_NONBLOCK", "1")]);
         let (read, write) = Sink::Pipe.open(true);
         let shared = write.try_clone().expect("share the pipe");
         let (stdout, output) = test_program::signalled_output_over(
@@ -813,9 +831,10 @@ fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
         );
         let mut run = take_events(output);
         run.output.stdout = stdout;
-        assert_eq!(run.events, ["wait fd 1 out", "ready out"], "{what}");
         assert_same_output(&what, &run.output, &jvm);
+        recorded.push((what, run.events));
     }
+    recorded
 }
 
 /// Waits until the descriptor `fd`, or one that shares its open file, has been made non-blocking.
@@ -842,10 +861,6 @@ fn non_blocking_input(text: &str, closed: bool) -> (OwnedFd, Option<PipeWriter>)
 /// on the JVM, after the bytes that were there: from the program, from a hook, and with no hook
 /// registered at run time. The end of the input is still its end.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: macOS runs no program with a hook"
-)]
 fn a_read_that_cannot_block_fails_as_on_openjdk() {
     let fixture = ModalFixture::new("NonBlockingRead");
     let cases = [
@@ -915,10 +930,6 @@ fn follow_reader(controller: impl Read + AsFd, signal: Option<&dyn Fn()>) {
 /// The same on a terminal: from the program, through the console, and from a hook in a signal's
 /// shutdown.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: macOS runs no program with a hook"
-)]
 fn a_read_of_a_terminal_that_cannot_block_fails_as_on_openjdk() {
     let fixture = ModalFixture::new("NonBlockingRead");
     for mode in ["file", "console", "signalled"] {

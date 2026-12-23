@@ -262,9 +262,13 @@ pub(crate) fn runtime_staticlib() -> &'static Path {
     })
 }
 
-/// The runtime under its `test-macos-waits` feature, which runs the waits and writes of macOS on
-/// Linux. `JRT_MACOS_WAITS_LIB` names one already built, as a sanitizer build is.
+/// A runtime with the waits and writes of macOS. On macOS it is the host's own. On Linux it is the
+/// runtime under its `test-macos-waits` feature, and `JRT_MACOS_WAITS_LIB` names one already
+/// built, as a sanitizer build is.
 pub(crate) fn macos_waits_staticlib() -> &'static Path {
+    if crate::platform::HOST_WAITS_ARE_MACOS {
+        return runtime_staticlib();
+    }
     static LIB_PATH: OnceLock<PathBuf> = OnceLock::new();
     LIB_PATH.get_or_init(|| {
         let lib = std::env::var_os("JRT_MACOS_WAITS_LIB")
