@@ -1,6 +1,7 @@
 //! Progressive lowering from the high-level `java` dialect to the runtime-layout `jrt` dialect.
 
 pub(crate) mod calls;
+mod class_words;
 pub(crate) mod gaps;
 mod ops;
 
@@ -12,8 +13,7 @@ use brolga_frontend::{
     BytecodeSite, ChainId, ClassOrigin, Finding, FindingKind, Frame, FrameChains, LiftFailure,
     LiftedProgram, MethodId, MethodIdx, ProgramMetadata, ResolvedField, is_library_class,
     java_dialect::{
-        JavaClassDeclOp, JavaCmpPred, JavaInvokeVirtualOp, JavaPollSignalOp, JavaProgramEntryOp,
-        JavaRefCmpOp, JavaRefType, JavaStaticFieldOp,
+        JavaClassDeclOp, JavaPollSignalOp, JavaProgramEntryOp, JavaRefType, JavaStaticFieldOp,
     },
     mangle_class_meta_symbol, mangle_method_symbol,
 };
@@ -38,7 +38,8 @@ use pliron::{
 
 use self::{
     calls::{CallTarget, SymbolSet, Unreached},
-    ops::{LowerCx, LowerToJrt},
+    class_words::class_words,
+    ops::{LowerCx, LowerToJrt, class_word_type},
 };
 use crate::{
     CompilerError,
@@ -662,7 +663,7 @@ fn lower_function(
         !src_blocks.is_empty(),
         "java FuncOp must have at least an entry block"
     );
-    let class_compare_calls = class_compare_calls(ctx, src_blocks);
+    let class_words = class_words(ctx, &dom);
 
     let mut bb_map: FxHashMap<Ptr<BasicBlock>, Ptr<BasicBlock>> = FxHashMap::default();
     let mut value_map: FxHashMap<Value, Value> = FxHashMap::default();
@@ -671,10 +672,16 @@ fn lower_function(
         let dst_bb = if idx == 0 {
             jrt_func.get_entry_block(ctx)
         } else {
-            let arg_tys: Vec<TypeHandle> = src_bb
-                .deref(ctx)
-                .arguments()
-                .map(|v| lower_type(ctx, v.get_type(ctx)))
+            let args: Vec<Value> = src_bb.deref(ctx).arguments().collect();
+            let arg_tys: Vec<TypeHandle> = args
+                .into_iter()
+                .map(|v| {
+                    if class_words.args.contains(&v) {
+                        class_word_type(ctx)
+                    } else {
+                        lower_type(ctx, v.get_type(ctx))
+                    }
+                })
                 .collect();
             let bb = BasicBlock::new(ctx, None, arg_tys);
             bb.insert_at_back(jrt_region, ctx);
@@ -726,7 +733,7 @@ fn lower_function(
         call_targets,
         implementers,
         java_threads,
-        class_compare_calls,
+        class_words,
     };
 
     let src_chains = chains_of_ops(
@@ -789,45 +796,6 @@ fn lower_function(
     }
 
     Ok(jrt_func)
-}
-
-/// Calls whose sole result use is one side of a comparison with another `getClass()` result.
-/// Keeping the calls' positions preserves evaluation and exception order across blocks.
-fn class_compare_calls(ctx: &Context, blocks: &[Ptr<BasicBlock>]) -> FxHashSet<Ptr<Operation>> {
-    let mut uses: FxHashMap<Value, usize> = FxHashMap::default();
-    let mut comparisons = Vec::new();
-    for &bb in blocks {
-        for op in bb.deref(ctx).iter(ctx) {
-            for value in op.deref(ctx).operands() {
-                *uses.entry(value).or_default() += 1;
-            }
-            if let Some(cmp) = Operation::get_op::<JavaRefCmpOp>(op, ctx)
-                && matches!(cmp.pred(ctx), JavaCmpPred::Eq | JavaCmpPred::Ne)
-            {
-                comparisons.push(op);
-            }
-        }
-    }
-    let mut calls = FxHashSet::default();
-    for cmp in comparisons {
-        let lhs = cmp.deref(ctx).get_operand(0);
-        let rhs = cmp.deref(ctx).get_operand(1);
-        if lhs == rhs || uses.get(&lhs) != Some(&1) || uses.get(&rhs) != Some(&1) {
-            continue;
-        }
-        let pair = [lhs, rhs].map(|value| {
-            value.defining_op().and_then(|op| {
-                let call = Operation::get_op::<JavaInvokeVirtualOp>(op, ctx)?;
-                (call.name(ctx) == "getClass" && call.descriptor(ctx) == "()Ljava/lang/Class;")
-                    .then_some(op)
-            })
-        });
-        if let [Some(a), Some(b)] = pair {
-            calls.insert(a);
-            calls.insert(b);
-        }
-    }
-    calls
 }
 
 /// The frame chain of each op of `blocks` that has a bytecode site, interned in block order.

@@ -6,7 +6,7 @@ use std::{
     process::Command,
 };
 
-use brolgac::{OptConfig, ProgramSettings, ProofChecks};
+use brolgac::{CompileArtifacts, OptConfig, ProgramSettings, ProofChecks};
 use tempfile::TempDir;
 
 use super::common::{
@@ -88,6 +88,74 @@ fn class_comparisons_use_header_metadata_and_match_openjdk() {
         );
         assert_eq!(inlined.matches("jrt.load_field").count(), 2, "{inlined}");
         assert!(!inlined.contains("jrt_object_get_class"), "{inlined}");
+    }
+}
+
+#[test]
+fn class_literal_comparisons_use_header_metadata_and_match_openjdk() {
+    let (unopt, opt) = assert_fixture_parity_keeping_ir("ClassLiteralCompare");
+    let ir_of = |artifacts: &CompileArtifacts, method: &str, descriptor: &str| {
+        let symbol =
+            brolga_frontend::mangle_method_symbol("ClassLiteralCompare", method, descriptor);
+        extract_func_ir(artifacts.jrt_ir(), &symbol).to_owned()
+    };
+    let compares_words = |ir: &str, count: usize| {
+        assert_eq!(ir.matches("jrt.load_field").count(), count, "{ir}");
+        assert_eq!(ir.matches("jrt.class_word").count(), count, "{ir}");
+        assert_eq!(ir.matches("jrt.icmp").count(), count, "{ir}");
+        assert!(!ir.contains("jrt_object_get_class"), "{ir}");
+        assert!(!ir.contains("jrt_primitive_class"), "{ir}");
+        assert!(!ir.contains("jrt.const_class"), "{ir}");
+    };
+    let object = "(Ljava/lang/Object;)Z";
+    let shape = "(LClassLiteralCompare$Shape;)Z";
+    for artifacts in [&unopt, &opt] {
+        for method in [
+            "same",
+            "different",
+            "literalFirst",
+            "literalFirstDifferent",
+            "never",
+            "later",
+            "splitLines",
+        ] {
+            compares_words(&ir_of(artifacts, method, object), 1);
+        }
+        compares_words(&ir_of(artifacts, "branch", "(Ljava/lang/Object;)I"), 2);
+        for method in ["ofInterface", "interfaceLiteral"] {
+            compares_words(&ir_of(artifacts, method, shape), 1);
+        }
+        // Inlined boxing adds loads and integer comparisons of its own here.
+        let primitives = ir_of(artifacts, "primitives", "()V");
+        assert_eq!(
+            primitives.matches("jrt.class_word").count(),
+            4,
+            "{primitives}"
+        );
+        assert!(!primitives.contains("jrt_object_get_class"), "{primitives}");
+        assert!(!primitives.contains("jrt_primitive_class"), "{primitives}");
+
+        let literals = ir_of(artifacts, "twoLiterals", "()Z");
+        assert_eq!(literals.matches("jrt.const_class").count(), 2, "{literals}");
+        for (method, descriptor) in [
+            ("kept", object),
+            ("chosenLiteral", "(Ljava/lang/Object;Z)Z"),
+        ] {
+            let ir = ir_of(artifacts, method, descriptor);
+            assert!(ir.contains("jrt_object_get_class"), "{ir}");
+            assert!(!ir.contains("jrt.class_word"), "{ir}");
+        }
+    }
+    if optimizer_runs() {
+        for method in [
+            "literalArgument",
+            "primitiveArgument",
+            "returnedType",
+            "returnedLiteral",
+            "returnedPrimitive",
+        ] {
+            compares_words(&ir_of(&opt, method, object), 1);
+        }
     }
 }
 

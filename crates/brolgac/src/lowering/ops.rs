@@ -35,7 +35,7 @@ use pliron::{
     linked_list::LinkedList,
     op::Op,
     operation::Operation,
-    r#type::Typed,
+    r#type::{TypeHandle, Typed},
     value::Value,
 };
 
@@ -45,6 +45,7 @@ use super::{
         CallTarget, CallableFuncs, InlineStringCall, SymbolSet, classify_interface,
         classify_special, classify_static, classify_virtual,
     },
+    class_words::ClassWords,
     first_result_type,
     gaps::{Names, finding_at, missing_type},
     instance_field, lower_type, resolve_field_layout, resolve_static_field_global,
@@ -56,13 +57,13 @@ use crate::{
         JrtAllocArrayOp, JrtAllocObjectOp, JrtArrayLengthOp, JrtArrayLoadOp, JrtArrayStoreOp,
         JrtBinOp, JrtBrOp, JrtCallOp, JrtCallRuntimeOp, JrtCastProofCheckOp, JrtCatchExceptionOp,
         JrtCheckCastArrayOp, JrtCheckCastClassOp, JrtCheckCastInterfaceOp, JrtCheckExceptionOp,
-        JrtCheckReceiverOp, JrtClearExceptionOp, JrtCondBrOp, JrtConstClassOp, JrtConstF32Op,
-        JrtConstF64Op, JrtConstI32Op, JrtConstI64Op, JrtConstNullOp, JrtConstStringOp,
-        JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp, JrtICmpOp, JrtITableCallOp,
-        JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp, JrtInstanceOfClassOp,
-        JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadFieldOp, JrtLoadGlobalOp,
-        JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
-        JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp,
+        JrtCheckReceiverOp, JrtClassWordOp, JrtClearExceptionOp, JrtCondBrOp, JrtConstClassOp,
+        JrtConstF32Op, JrtConstF64Op, JrtConstI32Op, JrtConstI64Op, JrtConstNullOp,
+        JrtConstStringOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp, JrtICmpOp,
+        JrtITableCallOp, JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp,
+        JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadFieldOp,
+        JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp,
+        JrtMultiNewArrayOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp,
         JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp, JrtPtrCmpOp, JrtPtrType,
         JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp,
         JrtUnwindReturnOp, JrtVTableCallOp, TypeTestTarget,
@@ -103,7 +104,7 @@ pub(super) struct LowerCx<'a> {
     /// What a receiver check tests inline, by interface id.
     pub implementers: &'a InterfaceClasses,
     pub java_threads: JavaThreads,
-    pub class_compare_calls: FxHashSet<Ptr<Operation>>,
+    pub class_words: ClassWords,
 }
 
 impl<'a> LowerCx<'a> {
@@ -116,6 +117,12 @@ impl<'a> LowerCx<'a> {
             .expect("an interface in a call or check has a class layout")
             .meta_symbol
             .clone()
+    }
+
+    /// Whether `check`, a check that its operand is not null, reads a class word. What a word
+    /// stands for is never null, and a primitive type's word is zero.
+    fn checks_class_word(&self, check: Ptr<Operation>) -> bool {
+        self.class_words.holds(check.deref(self.ctx).get_operand(0))
     }
 
     /// Whether the op after `check` is an interface call on the same receiver that dispatches
@@ -392,8 +399,13 @@ impl LowerToJrt for JavaConstClassOp {
                 .clone()
         };
         let src_res = self.get_result(cx.ctx);
-        let lowered = JrtConstClassOp::new(cx.ctx, meta_sym);
-        cx.emit_and_bind(src_res, lowered);
+        if cx.class_words.ops.contains(&self.get_operation()) {
+            let word = JrtClassWordOp::new(cx.ctx, Some(meta_sym));
+            cx.emit_and_bind(src_res, word);
+        } else {
+            let lowered = JrtConstClassOp::new(cx.ctx, meta_sym);
+            cx.emit_and_bind(src_res, lowered);
+        }
         Ok(())
     }
 
@@ -405,6 +417,12 @@ impl LowerToJrt for JavaConstClassOp {
 #[op_interface_impl]
 impl LowerToJrt for JavaConstPrimitiveClassOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        if cx.class_words.ops.contains(&self.get_operation()) {
+            let src_res = self.get_result(cx.ctx);
+            let word = JrtClassWordOp::new(cx.ctx, None);
+            cx.emit_and_bind(src_res, word);
+            return Ok(());
+        }
         let descriptor = JrtConstI32Op::new(cx.ctx, self.descriptor(cx.ctx) as i32);
         let descriptor_val = descriptor.get_result(cx.ctx);
         cx.emit(descriptor);
@@ -501,17 +519,12 @@ impl LowerToJrt for JavaICmpOp {
 impl LowerToJrt for JavaRefCmpOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
         let src = self.get_operation();
-        let class_pair = (0..2).all(|i| {
-            src.deref(cx.ctx)
-                .get_operand(i)
-                .defining_op()
-                .is_some_and(|op| cx.class_compare_calls.contains(&op))
-        });
+        let words = (0..2).all(|i| cx.class_words.holds(src.deref(cx.ctx).get_operand(i)));
         let lhs = cx.operand(self, 0);
         let rhs = cx.operand(self, 1);
         let pred = self.pred(cx.ctx);
         let src_res = self.get_result(cx.ctx);
-        if class_pair {
+        if words {
             let lowered = JrtICmpOp::new(cx.ctx, pred, lhs, rhs);
             cx.emit_and_bind(src_res, lowered);
         } else {
@@ -1149,6 +1162,9 @@ impl LowerToJrt for JavaDispatchCheckOp {
 #[op_interface_impl]
 impl LowerToJrt for JavaNonnullFoldCheckOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        if cx.checks_class_word(self.get_operation()) {
+            return Ok(());
+        }
         let value = cx.operand(self, 0);
         let check = if self.checks_receiver(cx.ctx) {
             JrtNonnullFoldCheckOp::for_receiver(cx.ctx, value)
@@ -1218,6 +1234,9 @@ impl LowerToJrt for JavaInstanceOfFoldCheckOp {
 #[op_interface_impl]
 impl LowerToJrt for JavaParamFactCheckOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        if cx.checks_class_word(self.get_operation()) {
+            return Ok(());
+        }
         let value = cx.operand(self, 0);
         let check = JrtNonnullParamCheckOp::new(cx.ctx, value, self.param(cx.ctx));
         cx.emit(check);
@@ -1245,6 +1264,9 @@ impl LowerToJrt for JavaFieldFactCheckOp {
 #[op_interface_impl]
 impl LowerToJrt for JavaFieldValueFactCheckOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        if cx.checks_class_word(self.get_operation()) {
+            return Ok(());
+        }
         let value = cx.operand(self, 0);
         let check = JrtNonnullFieldCheckOp::new(cx.ctx, value, self.field(cx.ctx));
         cx.emit(check);
@@ -1255,6 +1277,9 @@ impl LowerToJrt for JavaFieldValueFactCheckOp {
 #[op_interface_impl]
 impl LowerToJrt for JavaNonnullReturnCheckOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        if cx.checks_class_word(self.get_operation()) {
+            return Ok(());
+        }
         let value = cx.operand(self, 0);
         let check = JrtNonnullResultCheckOp::new(cx.ctx, value, self.method(cx.ctx));
         cx.emit(check);
@@ -1278,26 +1303,8 @@ impl CallOp for JavaInvokeVirtualOp {
 #[op_interface_impl]
 impl LowerToJrt for JavaInvokeVirtualOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
-        if cx.class_compare_calls.contains(&self.get_operation()) {
-            assert_eq!(
-                size_of::<usize>(),
-                size_of::<u64>(),
-                "class metadata load needs 64-bit pointers"
-            );
-            let receiver = cx.operand(self, 0);
-            let result = self.get_operation().deref(cx.ctx).get_result(0);
-            // The metadata address is an integer so GC does not treat it as a heap root
-            // while the second receiver is checked for null.
-            let word_ty = IntegerType::get(cx.ctx, 64, Signedness::Unsigned).into();
-            let load = JrtLoadFieldOp::new(
-                cx.ctx,
-                receiver,
-                u32::try_from(offset_of!(JrtObjectHeader, class_meta))
-                    .expect("object header offset fits in u32"),
-                ElemKind::Long,
-                word_ty,
-            );
-            cx.emit_and_bind(result, load);
+        if cx.class_words.ops.contains(&self.get_operation()) {
+            lower_class_word_call(cx, self.get_operation());
             return Ok(());
         }
         let owner = self.owner(cx.ctx);
@@ -1328,6 +1335,10 @@ impl CallOp for JavaInvokeInterfaceOp {
 #[op_interface_impl]
 impl LowerToJrt for JavaInvokeInterfaceOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        if cx.class_words.ops.contains(&self.get_operation()) {
+            lower_class_word_call(cx, self.get_operation());
+            return Ok(());
+        }
         let owner = self.owner(cx.ctx);
         cx.assert_loadable(&owner);
         let target = self.target(cx.ctx, &cx.names());
@@ -1338,6 +1349,34 @@ impl LowerToJrt for JavaInvokeInterfaceOp {
     fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
         self.target(ctx, names).into_gap()
     }
+}
+
+/// The type of a class word. It is an integer, so the collector does not treat a word as a heap
+/// root.
+pub(super) fn class_word_type(ctx: &mut Context) -> TypeHandle {
+    IntegerType::get(ctx, 64, Signedness::Unsigned).into()
+}
+
+/// Lowers a `getClass()` call that yields a class word: a load of the receiver's header, which
+/// throws as the call does when the receiver is null.
+fn lower_class_word_call(cx: &mut LowerCx<'_>, call: Ptr<Operation>) {
+    assert_eq!(
+        size_of::<usize>(),
+        size_of::<u64>(),
+        "class metadata load needs 64-bit pointers"
+    );
+    let receiver = cx.value_map[&call.deref(cx.ctx).get_operand(0)];
+    let result = call.deref(cx.ctx).get_result(0);
+    let word_ty = class_word_type(cx.ctx);
+    let load = JrtLoadFieldOp::new(
+        cx.ctx,
+        receiver,
+        u32::try_from(offset_of!(JrtObjectHeader, class_meta))
+            .expect("object header offset fits in u32"),
+        ElemKind::Long,
+        word_ty,
+    );
+    cx.emit_and_bind(result, load);
 }
 
 #[op_interface_impl]
