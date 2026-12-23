@@ -221,6 +221,14 @@ pub(crate) fn report(line: fmt::Arguments<'_>) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
+/// Takes each lock that a program may first need when memory has run out. On macOS a lock of `std`
+/// allocates when it is first taken, so a report or an exit would abort without a message there.
+#[cfg(target_os = "macos")]
+pub(crate) fn make_locks() {
+    drop(std::io::stderr().lock());
+    shutdown::make_lock();
+}
+
 /// Runs the shutdown hooks and ends the process with the given status, backing
 /// `java.lang.System.exit(int)`.
 #[unsafe(no_mangle)]
@@ -7712,6 +7720,32 @@ mod tests {
             stderr.contains("java/lang/OutOfMemoryError") || stderr.contains("OutOfMemoryError"),
             "{stderr}"
         );
+    }
+
+    /// A program whose memory has run out still ends with its own status. The test runs itself in a
+    /// child process, since only the first lock of a process can need memory.
+    #[test]
+    #[cfg_attr(miri, ignore = "starts a process")]
+    fn a_program_ends_when_the_allocator_refuses() {
+        const CHILD: &str = "BROLGA_TEST_REFUSED_EXIT";
+        if std::env::var_os(CHILD).is_some() {
+            crate::gc::arm_cushion();
+            crate::rust_heap::refusing(crate::shutdown::complete_deletions);
+            std::process::exit(3);
+        }
+        let exe = std::env::current_exe().expect("the test binary has a path");
+        let out = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "tests::a_program_ends_when_the_allocator_refuses",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("the test binary starts");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{stderr}");
     }
 
     /// Reading the frames of a captured trace, and the text of each frame, takes no memory from

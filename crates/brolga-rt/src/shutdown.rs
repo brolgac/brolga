@@ -77,6 +77,12 @@ static RUNNER: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 /// The files to delete once the shutdown has completed, in the order they were registered, each
 /// with the process that registered it. A forked child inherits the list and must not act on it.
 static DELETIONS: Mutex<Vec<(libc::pid_t, Vec<u8>)>> = Mutex::new(Vec::new());
+/// Makes the lock of [`DELETIONS`], which every program takes when it ends.
+#[cfg(target_os = "macos")]
+pub(crate) fn make_lock() {
+    drop(DELETIONS.lock().expect("the deletion list is not poisoned"));
+}
+
 /// Whether [`DELETIONS`] holds a file.
 static HAS_DELETE: AtomicBool = AtomicBool::new(false);
 
