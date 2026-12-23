@@ -578,7 +578,6 @@ names = [
     "SQL",
     "Scanner",
     "ScheduledExecutors",
-    "ScopedValues",
     "Scripting",
     "SecureRandom",
     "SecurityManager",

@@ -1,10 +1,6 @@
 # Each code page has a complete Java example matching a marked, executed fixture region.
 # The shared fixture calls each example from main and compares all modes with OpenJDK.
 [[replacement]]
-page = "ScopedValues"
-code = true
-
-[[replacement]]
 page = "StreamGatherers"
 code = true
 

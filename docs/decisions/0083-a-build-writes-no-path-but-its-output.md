@@ -54,3 +54,18 @@ The output is replaced only after `cc` exits with success. A failed or killed bu
 
 A linker that can write its output through a descriptor, which would remove the staging folder, or a report of leftover staging folders filling a temp folder.
 
+
+## Amended 2026-12-21: macOS hands the object over in a private file (issue 523)
+
+Linux is unchanged. macOS has no `memfd_create` and no `/proc`, so there the object file is `object.o` in a folder `brolgac-link-XXXXXX` that the build makes under the temporary folder, with mode 0700 for the folder and 0600 for the file, whatever the umask. The build removes both when it ends, whether it succeeds or not. A shell in a process group of its own waits for the compiler to end and then removes the file and the folder, so a build ended by a signal leaves nothing, `SIGKILL` included. The shell gets no environment, because a variable such as `TMOUT` would end its wait early, and it holds the folder it was started in, so it never deletes in another one.
+
+### What is given up on macOS
+
+- The object has a name on disk while the link runs. The same user can read or replace it, as they can the linker's staged output.
+- A power failure, or a signal that ends the shell and the compiler together, leaves the folder.
+- Mode 0700 keeps nobody out when the temporary folder passes an access control list on to new folders, when it is shared and not sticky, or on a volume that ignores ownership. The default temporary folder belongs to the user alone. Issue 541 is about the first case.
+- A build needs `/bin/sh`, `/bin/rm` and `/bin/rmdir`, and starts one more process.
+
+### What would reopen it
+
+Apple's linker reading an object from `/dev/fd/N` of a file that has no name. Not tried.

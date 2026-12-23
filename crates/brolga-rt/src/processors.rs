@@ -38,19 +38,7 @@ fn count() -> i32 {
 /// The processors this thread may run on.
 #[cfg(not(miri))]
 fn affinity() -> u64 {
-    // SAFETY: `cpu_set_t` is an array of integers, for which all zeroes is a value.
-    let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
-    // SAFETY: `set` is writable for the size passed, and 0 names the calling thread.
-    let read = unsafe { libc::sched_getaffinity(0, size_of::<libc::cpu_set_t>(), &mut set) };
-    let count = if read == 0 {
-        // SAFETY: The call above filled `set`.
-        i64::from(unsafe { libc::CPU_COUNT(&set) })
-    } else {
-        // The mask does not fit in a `cpu_set_t` on a machine with more than 1024 processors.
-        // SAFETY: `sysconf` takes no pointers.
-        unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }
-    };
-    u64::try_from(count).unwrap_or(1)
+    crate::platform::available_processors()
 }
 
 /// The tightest quota on the cgroup `group` and those above it, in processors.

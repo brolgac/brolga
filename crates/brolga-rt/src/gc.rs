@@ -16,7 +16,7 @@ use std::{
 
 #[cfg(all(
     any(target_arch = "x86_64", target_arch = "aarch64"),
-    target_os = "linux",
+    any(target_os = "linux", target_os = "macos"),
     not(any(jrt_frame_pointers, doc, doctest, miri))
 ))]
 compile_error!(
@@ -2466,7 +2466,9 @@ pub fn alloc_string_with(len: usize, fill: impl FnOnce(&mut [u16])) -> *mut JrtO
     with_gc_roots([obj], |_| {
         // SAFETY: The payload after the header holds `len` code units and nothing else refers
         // to it. Collections do not move objects.
-        fill(unsafe { slice::from_raw_parts_mut((obj as *mut u8).add(16) as *mut u16, len) });
+        fill(unsafe {
+            slice::from_raw_parts_mut((obj as *mut u8).add(STRING_PAYLOAD_OFFSET) as *mut u16, len)
+        });
     });
     obj
 }
@@ -2479,7 +2481,7 @@ unsafe fn fill_string(obj: *mut JrtObjectHeader, meta: *const ClassMeta, units: 
     // SAFETY: Caller guarantees the allocation holds the header and `units.len()` code units.
     unsafe {
         write_string_header(obj, meta, units.len());
-        let dst = (obj as *mut u8).add(16) as *mut u16;
+        let dst = (obj as *mut u8).add(STRING_PAYLOAD_OFFSET) as *mut u16;
         ptr::copy_nonoverlapping(units.as_ptr(), dst, units.len());
     }
 }

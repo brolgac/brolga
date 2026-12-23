@@ -21,8 +21,18 @@ use super::common::{
 };
 use crate::{
     oracle,
+    platform::on_linux,
     test_program::{self, TestProgram},
 };
+
+/// The environment for a fixture that counts its open descriptors.
+fn descriptor_environment() -> &'static [(&'static str, &'static str)] {
+    if on_linux("needs a macOS port: open descriptors are listed through `/proc/self/fd`") {
+        &[]
+    } else {
+        &[("NO_DESCRIPTOR_LIST", "1")]
+    }
+}
 
 /// Runs the single-file fixture in all three modes, each run in a fresh working directory that
 /// `setup` fills first.
@@ -591,7 +601,7 @@ fn file_store_matches_openjdk() {
 
 #[test]
 fn directory_stream_releases_its_descriptor() {
-    assert_fixture_parity_all_modes("DirectoryStream412", &[]);
+    assert_fixture_parity_all_modes("DirectoryStream412", descriptor_environment());
 }
 
 #[test]
@@ -616,10 +626,13 @@ fn a_path_of_another_class_is_refused_by_the_default_file_system() {
 
 #[test]
 fn secure_directory_stream_stays_on_open_folders() {
-    assert_fixture_parity_all_modes("SecureDirectoryStream466", &[]);
-    assert_fixture_parity_all_modes("SecureDirectoryEdges466", &[]);
-    assert_fixture_parity_all_modes("SecureDirectorySwap466", &[]);
-    assert_fixture_parity_all_modes("SecureDirectoryCrossDevice466", &[]);
+    let env = descriptor_environment();
+    assert_fixture_parity_all_modes("SecureDirectoryStream466", env);
+    assert_fixture_parity_all_modes("SecureDirectoryEdges466", env);
+    assert_fixture_parity_all_modes("SecureDirectorySwap466", env);
+    if on_linux("needs a macOS port: a second file system is `/dev/shm`") {
+        assert_fixture_parity_all_modes("SecureDirectoryCrossDevice466", &[]);
+    }
 }
 
 #[test]
@@ -879,6 +892,10 @@ fn a_system_property_that_names_utf_32_does_not_select_it() {
 /// names. Without that locale on the machine both runs fall back to the C locale, so the test
 /// says so and stops there.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: the locale is looked up and named as glibc spells it"
+)]
 fn iso_8859_15_locale_encodes_streams_and_file_names_as_openjdk_does() {
     if !iso_8859_15_locale_is_installed() {
         eprintln!("SKIP locale: en_US.ISO-8859-15 is not installed");
@@ -1015,6 +1032,13 @@ fn file_descriptors_are_released() {
         "javac",
         &["-d", ".", source.to_str().expect("UTF-8 path")],
     );
+    let failing_copy: &[(&str, &str)] = if on_linux(
+        "needs a macOS port: `/proc/self/mem` makes a copy fail after it opens both files",
+    ) {
+        &[]
+    } else {
+        &[("NO_SELF_MEM", "1")]
+    };
     let jvm_dir = TempDir::new().expect("scratch dir");
     let jvm = oracle::java()
         .current_dir(jvm_dir.path())
@@ -1022,6 +1046,7 @@ fn file_descriptors_are_released() {
         .arg(tmp.path())
         .arg("FileDescriptorReuse")
         .env("FDREUSE_ROUNDS", rounds)
+        .envs(failing_copy.iter().copied())
         .output()
         .expect("failed to run java");
     let mut binaries = stdlib_classes().to_vec();
@@ -1045,6 +1070,7 @@ fn file_descriptors_are_released() {
             .args(["-c", "ulimit -n 64 && exec \"$0\""])
             .arg(&exe)
             .env("FDREUSE_ROUNDS", rounds)
+            .envs(failing_copy.iter().copied())
             .test_output("FileDescriptorReuse");
         assert_same_output(
             &format!("FileDescriptorReuse {label} with 64 descriptors"),
