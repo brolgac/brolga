@@ -1,6 +1,6 @@
 # 0017: Build settings never change behaviour; project settings live in a file
 
-- Status: adopted
+- Status: adopted; 0186 lets the project file name a mode, which changes no behaviour
 - Date: 2026-12-05
 
 ## Decision

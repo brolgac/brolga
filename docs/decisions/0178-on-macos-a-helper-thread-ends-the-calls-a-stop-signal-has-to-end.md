@@ -39,7 +39,7 @@ The owner agreed to the helper thread on 2026-12-21.
 
 A program with a hook has one thread on Linux and two on macOS. Compared with Linux:
 
-- During a shutdown a write can hold the other threads until the next tick, 20 ms, when another process takes the room between the look and the write. A full datagram socket can do so once for each try.
+- During a shutdown a write can hold the other threads until the next tick, 20 ms, when another process takes the room between the look and the write. A full datagram socket can do so once for each try. On macOS a write to a full datagram socket was also seen to fail with `ENOBUFS` instead of waiting (#636), so the two tests that need it to wait run on Linux only.
 - During a shutdown a line of more than 512 bytes, written to a pipe that another process writes to as well, can have that process's bytes inside it.
 - During a shutdown each 512 bytes cost about four system calls more than a plain write. The time wasn't measured.
 - `SIGURG` belongs to the runtime. Native code that a program calls must not take it.
