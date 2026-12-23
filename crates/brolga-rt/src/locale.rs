@@ -3,6 +3,12 @@
 //! `LC_ALL` and falling back to `LANG`. A `-D` option in `JAVA_TOOL_OPTIONS` that names a locale
 //! part (`user.language`, `user.script`, `user.country` or `user.variant`, each also with a
 //! `.display` or `.format` suffix) changes it, as it does on the JVM.
+//!
+//! On macOS the first preferred language of the system settings comes before those variables, for
+//! every category, and `-D` options change it in the same way.
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 use std::{ffi::CStr, os::unix::ffi::OsStringExt, sync::OnceLock};
 
@@ -52,15 +58,37 @@ impl<'a> Parts<'a> {
         }
         let (language, country) = split_at_first(name, b'_');
         Parts {
-            // The properties keep the withdrawn ISO 639 codes for Hebrew and Indonesian.
-            language: match language {
-                b"he" => b"iw",
-                b"id" => b"in",
-                other => other,
-            },
+            language: with_old_code(language),
             script,
             country,
             variant,
+        }
+    }
+
+    /// Reads a language of the macOS settings, `language-Script-COUNTRY` with the last two
+    /// optional. A missing country is that of `formats`, the name of the locale that the settings
+    /// give for formats, without the changes after its `@`. Anything after the country is left out:
+    /// the JVM cuts such a name in odd places, and the settings offer none.
+    #[cfg(target_os = "macos")]
+    fn of_system(name: &'a [u8], formats: &'a [u8]) -> Self {
+        let is_country = |part: &&[u8]| match part.len() {
+            2 => part.iter().all(u8::is_ascii_alphabetic),
+            3 => part.iter().all(u8::is_ascii_digit),
+            _ => false,
+        };
+        let mut parts = name.split(|&byte| byte == b'-').peekable();
+        let language = parts.next().unwrap_or_default();
+        let script = parts
+            .next_if(|part| part.len() == 4)
+            .filter(|script| SCRIPTS_THE_JVM_KEEPS.contains(script));
+        let country = parts.next().filter(is_country);
+        let (formats, _) = split_at_first(formats, b'@');
+        let of_formats = || formats.split(|&byte| byte == b'_').skip(1).find(is_country);
+        Parts {
+            language: with_old_code(language),
+            script: script.unwrap_or_default(),
+            country: country.or_else(of_formats).unwrap_or_default(),
+            variant: b"",
         }
     }
 
@@ -73,6 +101,22 @@ impl<'a> Parts<'a> {
             country: pick(self.country, other.country),
             variant: pick(self.variant, other.variant),
         }
+    }
+}
+
+/// The scripts that stay in the default locale on macOS. The JVM leaves out any other, found by
+/// asking it for each script of ISO 15924.
+#[cfg(target_os = "macos")]
+const SCRIPTS_THE_JVM_KEEPS: [&[u8]; 10] = [
+    b"Arab", b"Cyrl", b"Deva", b"Ethi", b"Hans", b"Hant", b"Latn", b"Sund", b"Syrc", b"Tfng",
+];
+
+/// The properties keep the withdrawn ISO 639 codes for Hebrew and Indonesian.
+fn with_old_code(language: &[u8]) -> &[u8] {
+    match language {
+        b"he" => b"iw",
+        b"id" => b"in",
+        other => other,
     }
 }
 
@@ -126,6 +170,22 @@ fn block(
     }
     let environment_display = parts(&display);
     let environment_format = parts(&format).or(environment_display);
+    block_of(
+        environment_display,
+        environment_format,
+        [&display, &format],
+        property,
+    )
+}
+
+/// The [`block`] of the display and format locale that the machine gives, with the setting that
+/// chose each.
+fn block_of(
+    environment_display: Parts<'_>,
+    environment_format: Parts<'_>,
+    settings: [&Option<(&'static str, Vec<u8>)>; 2],
+    property: impl Fn(&str) -> Option<Vec<u8>>,
+) -> Vec<u8> {
     let keys = [
         "user.language",
         "user.script",
@@ -155,7 +215,7 @@ fn block(
     }
 
     let mut block = Vec::new();
-    for ((parts, setting), by_option) in resolved.iter().zip([&display, &format]).zip(by_option) {
+    for ((parts, setting), by_option) in resolved.iter().zip(settings).zip(by_option) {
         for field in parts {
             block.extend_from_slice(field);
             block.push(0);
@@ -212,14 +272,28 @@ fn launcher_property(name: &str) -> Option<Vec<u8>> {
         .map(<[u8]>::to_vec)
 }
 
-/// The language of the default locale the environment and the `-D` options select.
-pub(crate) fn environment_default_language() -> Vec<u8> {
-    let block = block(
+/// The [`block`] of this process. On macOS both locales are the language of the system settings,
+/// and the environment counts only when the settings name none, as on the JVM.
+fn process_block() -> Vec<u8> {
+    #[cfg(target_os = "macos")]
+    {
+        let macos::Settings { language, formats } = macos::settings();
+        if !language.is_empty() {
+            let parts = Parts::of_system(language, formats);
+            let setting = Some(("AppleLanguages", language.clone()));
+            return block_of(parts, parts, [&setting, &setting], launcher_property);
+        }
+    }
+    block(
         environment_locale_is_installed(),
         |name| std::env::var_os(name).map(OsStringExt::into_vec),
         launcher_property,
-    );
-    block
+    )
+}
+
+/// The language of the default locale the environment and the `-D` options select.
+pub(crate) fn environment_default_language() -> Vec<u8> {
+    process_block()
         .split(|&b| b == 0)
         .next()
         .expect("a split yields a first field")
@@ -233,11 +307,7 @@ pub(crate) fn environment_default_language() -> Vec<u8> {
 /// `buf` must be a live `byte[]`; the Java caller passes a non-null one.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_default_locales(buf: *mut JrtObjectHeader) -> i32 {
-    let block = block(
-        environment_locale_is_installed(),
-        |name| std::env::var_os(name).map(OsStringExt::into_vec),
-        launcher_property,
-    );
+    let block = process_block();
     // SAFETY: The caller guarantees `buf` is a live `byte[]`.
     unsafe { host::fill(buf, &block) }
 }
@@ -266,6 +336,34 @@ mod tests {
         String::from_utf8(block)
             .expect("the test environment is UTF-8")
             .replace('\0', "|")
+    }
+
+    /// What the macOS settings `language` and `formats` select, as OpenJDK 25 answers.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_language_of_the_settings_takes_a_missing_country_from_the_formats() {
+        let read = |language: &str, formats: &str| {
+            let parts = Parts::of_system(language.as_bytes(), formats.as_bytes());
+            assert_eq!(parts.variant, b"");
+            [parts.language, parts.script, parts.country]
+                .map(|part| std::str::from_utf8(part).expect("ASCII"))
+                .join("|")
+        };
+        assert_eq!(read("de-CH", "en_US"), "de||CH");
+        assert_eq!(read("de", "en_US"), "de||US");
+        assert_eq!(read("es-419", "en_US"), "es||419");
+        assert_eq!(read("en", "en_001"), "en||001");
+        // A region chosen apart from the language is a change to the name, which the JVM ignores.
+        assert_eq!(read("de", "en_US@rg=dezzzz"), "de||US");
+        assert_eq!(read("zh-Hans", "zh_Hant_TW"), "zh|Hans|TW");
+        assert_eq!(read("sr-Latn-RS", "en_US"), "sr|Latn|RS");
+        // A script that the JVM leaves out.
+        assert_eq!(read("ff-Adlm-GN", "en_US"), "ff||GN");
+        assert_eq!(read("he", "he_IL"), "iw||IL");
+        assert_eq!(read("id-ID", "en_US"), "in||ID");
+        // Neither names a country, and what follows one is left out.
+        assert_eq!(read("de", "fr"), "de||");
+        assert_eq!(read("ca-ES-valencia", "en_US"), "ca||ES");
     }
 
     #[test]

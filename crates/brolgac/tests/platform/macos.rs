@@ -1033,3 +1033,27 @@ fn a_watcher_that_is_not_ready_fails_the_launch() {
         assert!(started.elapsed() < Duration::from_secs(30), "{failed}");
     }
 }
+
+/// The arguments with which a program takes its default locale from the environment, as the JVM
+/// does when the settings name no language.
+pub const LANGUAGE_FROM_ENVIRONMENT: &[&str] = &["-AppleLanguages", "()"];
+
+/// The settings that choose the default locale: the preferred languages, and the locale of the
+/// formats. A program that gets them as `-AppleLanguages` and `-AppleLocale` in its arguments
+/// takes them in place of the user's.
+pub const LANGUAGE_SETTINGS: &[[&str; 2]] = &[
+    ["(en-US)", "en_US"],
+    ["(de-CH, fr-FR)", "en_US"],
+    ["(de)", "fr_CA"],
+    ["(en)", "en_US@rg=dezzzz"],
+    ["(en-GB)", "de_DE"],
+    ["(es-419)", "es_MX"],
+    ["(tr-TR)", "tr_TR"],
+    ["(he-IL)", "he_IL"],
+    ["(id)", "id_ID"],
+    ["(zh-Hans)", "zh_Hant_TW"],
+    ["(sr-Latn-RS)", "en_US"],
+    ["(ff-Adlm-GN)", "en_US"],
+    // No language at all.
+    ["()", "fr_CA"],
+];

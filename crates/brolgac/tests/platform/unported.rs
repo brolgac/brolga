@@ -142,3 +142,10 @@ pub fn has_attribute(_path: &Path, _name: &str) -> bool {
 
 /// Trimming the heap only saves memory, so there is nothing to port.
 pub fn release_unused_heap() {}
+
+/// The arguments with which a program takes its default locale from the environment. It does so
+/// anyway here.
+pub const LANGUAGE_FROM_ENVIRONMENT: &[&str] = &[];
+
+/// The settings that choose the default locale. None are known here.
+pub const LANGUAGE_SETTINGS: &[[&str; 2]] = &[];
