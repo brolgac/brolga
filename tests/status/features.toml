@@ -313,8 +313,8 @@ tests = ["crates/brolgac/tests/differential/build.rs::a_default_build_needs_only
 [[runtime]]
 name = "Linux aarch64"
 status = "supported"
-note = "Every part of `just verify` passes on a Graviton 4 (Neoverse-V2), which has its own compile-budget entry. The default thread stack is 2040 KB, as the JVM's is on aarch64. Not verified: other aarch64 cores, 64 KiB pages, and run-time measurements. The compiler builds for the architecture it runs on; there is no cross-compiling. Binaries use the build machine's CPU features (Cranelift's detection of LSE, FP16, dot product and others); a fixed baseline is not chosen yet."
-tests = ["crates/brolgac/tests/differential/runtime.rs::default_stack_size_matches_openjdk", "crates/brolgac/tests/differential/optimizer.rs::dispatch_to_removed_method_aborts_and_names_it", "crates/brolga-rt/src/gc.rs::a_stale_reference_faults_on_dispatch_in_stress_mode"]
+note = "Every part of `just verify` passes on a Graviton 4 (Neoverse-V2), which has its own compile-budget entry. The default thread stack is 2040 KB, as the JVM's is on aarch64. Not verified: other aarch64 cores, 64 KiB pages, and run-time measurements. The compiler builds for the architecture it runs on; there is no cross-compiling. A default binary needs only ARMv8.0, whatever CPU built it. `--target-cpu=native` uses every feature of the build machine instead (LSE, FP16, dot product and others), and the settings record names the level."
+tests = ["crates/brolgac/tests/differential/build.rs::a_default_build_needs_only_armv8_0_and_records_its_level", "crates/brolgac/tests/differential/runtime.rs::default_stack_size_matches_openjdk", "crates/brolgac/tests/differential/optimizer.rs::dispatch_to_removed_method_aborts_and_names_it", "crates/brolga-rt/src/gc.rs::a_stale_reference_faults_on_dispatch_in_stress_mode"]
 
 [[runtime]]
 name = "macOS"
