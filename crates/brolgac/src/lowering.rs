@@ -1,6 +1,7 @@
 //! Progressive lowering from the high-level `java` dialect to the runtime-layout `jrt` dialect.
 
 pub(crate) mod calls;
+pub(crate) mod gaps;
 mod ops;
 
 use crate::opt::null_check::CallTargets;
@@ -8,8 +9,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
 
 use brolga_frontend::{
-    BytecodeSite, ChainId, ClassOrigin, Finding, FindingKind, Frame, FrameChains, LiftedProgram,
-    MethodId, MethodIdx, ProgramMetadata, is_library_class,
+    BytecodeSite, ChainId, ClassOrigin, Finding, FindingKind, Frame, FrameChains, LiftFailure,
+    LiftedProgram, MethodId, MethodIdx, ProgramMetadata, ResolvedField, is_library_class,
     java_dialect::{
         JavaClassDeclOp, JavaCmpPred, JavaInvokeVirtualOp, JavaPollSignalOp, JavaProgramEntryOp,
         JavaRefCmpOp, JavaRefType, JavaStaticFieldOp,
@@ -158,6 +159,41 @@ pub fn lower_java_to_jrt_for_check(
     Ok(findings)
 }
 
+/// The methods that failed to lift, and with `reached`, those of them that can execute.
+pub(crate) fn reached_failures<'a>(
+    program: &'a LiftedProgram,
+    reached: Option<&'a FxHashSet<String>>,
+) -> impl Iterator<Item = &'a LiftFailure> {
+    program
+        .lift_failures
+        .iter()
+        .filter(move |f| reached.is_none_or(|reached| reached.contains(&f.symbol)))
+}
+
+/// The symbols of `top_ops`: the functions, the static fields, and the static fields that hold
+/// references.
+fn declared_symbols(
+    ctx: &Context,
+    top_ops: &[Ptr<Operation>],
+) -> (FxHashSet<String>, FxHashSet<String>, Vec<String>) {
+    let mut defined_funcs: FxHashSet<String> = FxHashSet::default();
+    let mut defined_globals: FxHashSet<String> = FxHashSet::default();
+    let mut ptr_globals: Vec<String> = Vec::new();
+
+    for &op_ptr in top_ops {
+        if let Some(field) = Operation::get_op::<JavaStaticFieldOp>(op_ptr, ctx) {
+            let sym = field.symbol(ctx);
+            if field.field_type(ctx).deref(ctx).is::<JavaRefType>() {
+                ptr_globals.push(sym.clone());
+            }
+            defined_globals.insert(sym);
+        } else if let Some(func) = Operation::get_op::<FuncOp>(op_ptr, ctx) {
+            defined_funcs.insert(func.get_symbol_name(ctx).to_string());
+        }
+    }
+    (defined_funcs, defined_globals, ptr_globals)
+}
+
 fn lower_java_to_jrt_impl(
     ctx: &mut Context,
     program: &LiftedProgram,
@@ -177,30 +213,12 @@ fn lower_java_to_jrt_impl(
     let jrt_module = ModuleOp::new(ctx, mod_name);
     let top_ops: Vec<_> = java_module.get_body(ctx, 0).deref(ctx).iter(ctx).collect();
 
-    let mut defined_funcs: FxHashSet<String> = FxHashSet::default();
-    let mut defined_globals: FxHashSet<String> = FxHashSet::default();
-    let mut ptr_globals: Vec<String> = Vec::new();
+    let (mut defined_funcs, defined_globals, ptr_globals) = declared_symbols(ctx, &top_ops);
     let mut continuations: FxHashSet<Ptr<Operation>> = FxHashSet::default();
 
-    for &op_ptr in &top_ops {
-        if let Some(field) = Operation::get_op::<JavaStaticFieldOp>(op_ptr, ctx) {
-            let sym = field.symbol(ctx);
-            if field.field_type(ctx).deref(ctx).is::<JavaRefType>() {
-                ptr_globals.push(sym.clone());
-            }
-            defined_globals.insert(sym);
-        } else if let Some(func) = Operation::get_op::<FuncOp>(op_ptr, ctx) {
-            defined_funcs.insert(func.get_symbol_name(ctx).to_string());
-        }
-    }
     if !fail_fast {
-        defined_funcs.extend(
-            program
-                .lift_failures
-                .iter()
-                .filter(|f| scope.is_none_or(|reach| reach.methods.contains(&f.symbol)))
-                .map(|f| f.symbol.clone()),
-        );
+        let reached = scope.map(|reach| &reach.methods);
+        defined_funcs.extend(reached_failures(program, reached).map(|f| f.symbol.clone()));
     }
     let no_removed = FxHashSet::default();
     let unreached = scope.map(|reach| Unreached {
@@ -759,7 +777,14 @@ fn lower_function(
                 Some(&chain) => Some(chain),
                 None => src_chains.get(&src_op).copied(),
             };
-            lowerer.lower(&mut cx)?;
+            // A build has already stopped at every gap, so only a check asks here.
+            match (!cx.fail_fast)
+                .then(|| lowerer.gap(cx.ctx, &cx.names()))
+                .flatten()
+            {
+                Some(kind) => cx.report_gap(src_op, kind),
+                None => lowerer.lower(&mut cx)?,
+            }
         }
     }
 
@@ -1093,6 +1118,25 @@ pub(super) fn find_missing_class(
     None
 }
 
+/// The instance field that `owner`'s reference to `name` resolves to.
+fn instance_field<'a>(
+    metadata: &'a ProgramMetadata,
+    owner: &str,
+    name: &str,
+    descriptor: &str,
+) -> Result<ResolvedField<'a>, FindingKind> {
+    metadata
+        .resolve_field(owner, name, descriptor)
+        .filter(|r| !r.is_static)
+        .ok_or_else(|| FindingKind::UnresolvedField {
+            owner: owner.to_owned(),
+            name: name.to_owned(),
+            descriptor: descriptor.to_owned(),
+            is_static: false,
+            missing_class: find_missing_class(metadata, owner, false),
+        })
+}
+
 fn resolve_field_layout(
     metadata: &ProgramMetadata,
     layout: Layouts<'_>,
@@ -1100,18 +1144,7 @@ fn resolve_field_layout(
     name: &str,
     descriptor: &str,
 ) -> Result<crate::layout::FieldLayout, FindingKind> {
-    let Some(resolved) = metadata
-        .resolve_field(owner, name, descriptor)
-        .filter(|r| !r.is_static)
-    else {
-        return Err(FindingKind::UnresolvedField {
-            owner: owner.to_owned(),
-            name: name.to_owned(),
-            descriptor: descriptor.to_owned(),
-            is_static: false,
-            missing_class: find_missing_class(metadata, owner, false),
-        });
-    };
+    let resolved = instance_field(metadata, owner, name, descriptor)?;
     let declarer = &resolved.declarer.name;
     let class_layout = layout
         .class(owner)

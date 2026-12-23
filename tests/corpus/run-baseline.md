@@ -243,7 +243,7 @@ None.
 | Program | Outcome | Check findings | Detail |
 | --- | --- | --- | --- |
 | ParseOptions | pass | 0 |  |
-| TypedOptions | compile-gap | 6 | error[UnresolvedClass:URIAndURL]: org.apache.commons.cli.TypeHandler.putDefaultMap, line 227: java.net.URL is not available |
+| TypedOptions | compile-gap | 6 | error[UnresolvedMethod:ClassLookup]: org.apache.commons.cli.Converter.<clinit>, line 47: Class.forName(String) is not available |
 
 ## jbock
 

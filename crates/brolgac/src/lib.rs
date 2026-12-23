@@ -102,8 +102,10 @@ use crate::{
 pub enum CompilerError {
     #[error("frontend error: {0}")]
     Frontend(#[from] FrontendError),
-    #[error("unsupported construct: {0}")]
-    Unsupported(Box<brolga_frontend::Finding>),
+    /// What the program uses that cannot be compiled, in the order the reachable check lists
+    /// it. Never empty.
+    #[error("unsupported construct: {}", .0[0])]
+    Unsupported(Vec<brolga_frontend::Finding>),
     #[error("IR verification error: {0}")]
     Verification(String),
     #[error(
@@ -136,12 +138,19 @@ pub enum CompilerError {
 }
 
 impl CompilerError {
-    /// The finding that stopped compilation, when the program used something unsupported.
+    /// The first finding that stopped compilation, when the program used something unsupported.
     pub fn finding(&self) -> Option<&brolga_frontend::Finding> {
+        self.findings().first()
+    }
+
+    /// Every finding that stopped compilation.
+    pub fn findings(&self) -> &[brolga_frontend::Finding] {
         match self {
-            CompilerError::Unsupported(finding)
-            | CompilerError::Frontend(FrontendError::Unsupported(finding)) => Some(finding),
-            _ => None,
+            CompilerError::Unsupported(findings) => findings,
+            CompilerError::Frontend(FrontendError::Unsupported(finding)) => {
+                std::slice::from_ref(finding)
+            }
+            _ => &[],
         }
     }
 }
@@ -583,10 +592,11 @@ struct Prepared<'a> {
 }
 
 /// Finds what can execute from the entry point, lifting each method body as the analysis
-/// reaches it, and stops at the first reachable method that failed to lift. Array types are laid
-/// out after the analysis, from the reachable code, and table entries of classes that are never
-/// instantiated stop naming removed methods. `wrong_analysis` breaks the result before pruning,
-/// for tests.
+/// reaches it, and stops with everything reachable that cannot be compiled. That is decided
+/// before the optimizer runs, so what the optimizer removes does not change it. Array types are
+/// laid out after the analysis, from the reachable code, and table entries of classes that are
+/// never instantiated stop naming removed methods. `wrong_analysis` breaks the result before
+/// pruning, for tests.
 fn prune_to_reachable(
     ctx: &mut Context,
     lifted: &mut LiftedProgram,
@@ -599,18 +609,10 @@ fn prune_to_reachable(
     let mut layout = ProgramLayout::build_classes(&lifted.metadata);
     let mut reach = reach::analyze(ctx, lifted, &layout, record_edges)?;
     lifted.finish_lifting(ctx)?;
-    if let Some(failure) = lifted
-        .lift_failures
-        .iter()
-        .find(|f| reach.methods.contains(&f.symbol))
-    {
-        let finding = Box::new(failure.finding.clone());
-        return Err(CompilerError::Frontend(FrontendError::Unsupported(finding)));
-    }
-    if let Some(finding) = reach.findings.first() {
-        let finding = Box::new(finding.clone());
-        return Err(CompilerError::Frontend(FrontendError::Unsupported(finding)));
-    }
+    let mut findings: Vec<_> = lowering::reached_failures(lifted, Some(&reach.methods))
+        .map(|failure| failure.finding.clone())
+        .collect();
+    findings.extend(reach.findings.iter().cloned());
     for symbol in wrong_analysis.removed_methods {
         assert!(
             reach.methods.remove(*symbol),
@@ -624,6 +626,17 @@ fn prune_to_reachable(
         );
     }
     reach::prune(ctx, lifted, &reach);
+    findings.extend(lowering::gaps::find(
+        ctx,
+        lifted,
+        layout.view(&lifted.metadata),
+        &reach.methods,
+    ));
+    if !findings.is_empty() {
+        return Err(CompilerError::Unsupported(check::in_listing_order(
+            findings,
+        )));
+    }
     let wrapped = sync_methods::wrap(
         ctx,
         lifted.module,

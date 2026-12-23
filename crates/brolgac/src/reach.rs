@@ -86,7 +86,7 @@ pub struct Reachability {
     /// How each initialized class is initialized, filled in after pruning.
     pub class_init: ClassInitPlan,
     /// Entries with no method to run that reachable calls select, where the library may lack a
-    /// method the JDK has. A compile stops at the first.
+    /// method the JDK has. Each one stops a compile.
     pub findings: Vec<Finding>,
     /// `Cooperative` when the task runner is reachable: every way to start a task reaches it.
     pub java_threads: JavaThreads,

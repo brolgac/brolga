@@ -11,6 +11,7 @@ File names without a folder are in `crates/brolgac/src/`. Frontend files are wri
 - A scan reads every op in every block of a method. It does not ask whether a block can run. (`reach.rs`, `Analysis::scan`)
 - It runs once, before the optimizer. Constant folding and devirtualization cannot take anything out of its result. (`lib.rs`, `prepare` and `prune_to_reachable`)
 - After the optimizer, a function that nothing names any more is not compiled, so a method inlined at every call has no code of its own. A table keeps every method it names, whether or not a call still dispatches through it. (`uncalled.rs`, `find` and `verify`)
+- What cannot be compiled is found in the same result, also before the optimizer. A build reports all of it, with the optimizer on or off, and `--check` with the same `--main` lists the same findings in the same order. (`lowering/gaps.rs`, `find`; `check.rs`, `in_listing_order`)
 - The link later drops a function that nothing references any more. (`codegen.rs`, `emit_object_file`; `lib.rs`, `link_executable`)
 
 ## Roots

@@ -3348,3 +3348,51 @@ fn leaving_out_a_referenced_function_fails_the_compile() {
         assert!(message.contains(&line), "no `{line}` in: {message}");
     }
 }
+
+/// A gap in code that the optimizer would remove stops every build, as it stops the reachable
+/// check. One fixture's gap is in a handler, and the other's is in a function that only a handler
+/// calls.
+#[test]
+fn a_gap_the_optimizer_would_remove_stops_every_build() {
+    use brolga_frontend::FindingKind;
+    use brolgac::check_reachable_program_bytes_with_stdlib;
+
+    for entry in ["GapInRemovedHandler", "GapInUncalledFunction"] {
+        let (workdir, binaries) = javac_with_stdlib(&[fixture(&format!("findings/{entry}.java"))]);
+        let check = check_reachable_program_bytes_with_stdlib(
+            program_binaries(&binaries),
+            stdlib_classes(),
+            entry,
+        )
+        .expect("check runs");
+        let listed: Vec<_> = check
+            .program_classes
+            .iter()
+            .flat_map(|class| &class.methods)
+            .flat_map(|method| method.findings.clone())
+            .collect();
+        assert!(
+            matches!(
+                &listed[..],
+                [gap] if matches!(&gap.kind, FindingKind::UnresolvedMethod { name, .. } if name == "getDeclaredMethods")
+            ),
+            "{}",
+            check.format_text()
+        );
+
+        for (label, config) in [
+            ("unopt", OptConfig::disabled()),
+            ("opt", OptConfig::all_enabled()),
+        ] {
+            let error = compile_program_to_executable_with_opts(
+                &binaries,
+                entry,
+                runtime_staticlib(),
+                &workdir.path().join(format!("{entry}-{label}")),
+                config,
+            )
+            .expect_err("reflection is not supported");
+            assert_eq!(error.findings(), listed, "{entry}, {label}");
+        }
+    }
+}
