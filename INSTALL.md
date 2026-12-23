@@ -6,7 +6,7 @@ brolgac compiles Java 25 command-line programs to native binaries for the system
 
 - **Linux:** the compiler archive needs x86-64 with glibc 2.39 or later. By default an executable you build needs Linux, an x86-64-v2 or newer CPU and a compatible glibc. Building on the oldest system you support helps keep it portable. With `--target-cpu=native`, the destination CPU also needs the features used from the build machine.
 - **macOS:** the compiler and the executables you build need macOS 15 or newer on Apple silicon (M1 or newer). Macs with an Intel processor are not supported. Releases before 0.2 have no archive for macOS.
-- A JDK 25 or later. Its `javac` turns your source into the class files that brolgac reads. With a JDK later than 25, compile with `javac --release 25`.
+- A JDK 8 or later, to compile your application. brolgac reads the class files `javac` writes for Java 8 through 25. With a JDK later than 25, compile with `javac --release 25`. brolgac itself doesn't need a JDK.
 - A C compiler and the C library's development files, which brolgac uses to link.
 
 On Ubuntu run the following commands.
@@ -22,7 +22,7 @@ On macOS install Apple's Command Line Tools, which hold the C compiler. The comm
 xcode-select --install
 ```
 
-Then install a JDK, for example from [Adoptium](https://adoptium.net/temurin/releases/?version=25), and check that `javac -version` prints 25 or later. If it can't locate a Java Runtime instead, put the JDK's `bin` folder first in `PATH`, or set `JAVA_HOME` to the JDK's folder. macOS has a `javac` of its own, which looks for a JDK there and in `/Library/Java/JavaVirtualMachines`.
+Then install a JDK, for example from [Adoptium](https://adoptium.net/temurin/releases/?version=25), and check that `javac -version` prints its version. If it can't locate a Java Runtime instead, put the JDK's `bin` folder first in `PATH`, or set `JAVA_HOME` to the JDK's folder. macOS has a `javac` of its own, which looks for a JDK there and in `/Library/Java/JavaVirtualMachines`.
 
 If you install with mise (below), mise can supply the JDK too, so you can skip that part. The C compiler and the C library's development files come from the system.
 
