@@ -6,25 +6,26 @@ use std::{
     process::Command,
 };
 
-use brolgac::{OptConfig, ProgramSettings, ProofChecks};
+use brolgac::{CompileArtifacts, OptConfig, ProgramSettings, ProofChecks};
 use tempfile::TempDir;
 
 use super::common::{
     Invocation, IrText, JIT_STDLIB, assert_class_dir_parity_all_modes, assert_class_dir_parity_in,
     assert_differential_parity, assert_differential_parity_with_opts,
-    assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
-    assert_fixture_parity_release, assert_jit_cli_parity, assert_multi_source_differential_parity,
-    assert_reachability_fixture, classes_with_stdlib, collect_files_with_ext, compile_java_stages,
-    compile_program_to_executable_with_options, compile_program_to_executable_with_opts,
-    extract_func_ir, fixture, fixtures_dir, javac_class_dir, javac_with_stdlib,
-    javac_with_stdlib_release, method_code, optimizer_runs, runtime_staticlib, stdlib_classes,
-    stdlib_dir, workspace_root,
+    assert_fixture_parity_all_modes, assert_fixture_parity_keeping_every_body,
+    assert_fixture_parity_keeping_ir, assert_fixture_parity_release, assert_jit_cli_parity,
+    assert_multi_source_differential_parity, assert_reachability_fixture, classes_with_stdlib,
+    collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_options,
+    compile_program_to_executable_with_opts, extract_func_ir, fixture, fixtures_dir,
+    javac_class_dir, javac_with_stdlib, javac_with_stdlib_release, method_code,
+    optimized_with_every_body, optimizer_runs, runtime_staticlib, stdlib_classes, stdlib_dir,
+    workspace_root,
 };
 use crate::test_program::TestProgram;
 
 #[test]
 fn class_comparisons_use_header_metadata_and_match_openjdk() {
-    let (unopt, opt) = assert_fixture_parity_keeping_ir("ClassCompare");
+    let (unopt, opt) = assert_fixture_parity_keeping_every_body("ClassCompare");
     for artifacts in [&unopt, &opt] {
         for method in ["same", "different", "collectBetween"] {
             let symbol = brolga_frontend::mangle_method_symbol(
@@ -87,6 +88,74 @@ fn class_comparisons_use_header_metadata_and_match_openjdk() {
         );
         assert_eq!(inlined.matches("jrt.load_field").count(), 2, "{inlined}");
         assert!(!inlined.contains("jrt_object_get_class"), "{inlined}");
+    }
+}
+
+#[test]
+fn class_literal_comparisons_use_header_metadata_and_match_openjdk() {
+    let (unopt, opt) = assert_fixture_parity_keeping_every_body("ClassLiteralCompare");
+    let ir_of = |artifacts: &CompileArtifacts, method: &str, descriptor: &str| {
+        let symbol =
+            brolga_frontend::mangle_method_symbol("ClassLiteralCompare", method, descriptor);
+        extract_func_ir(artifacts.jrt_ir(), &symbol).to_owned()
+    };
+    let compares_words = |ir: &str, count: usize| {
+        assert_eq!(ir.matches("jrt.load_field").count(), count, "{ir}");
+        assert_eq!(ir.matches("jrt.class_word").count(), count, "{ir}");
+        assert_eq!(ir.matches("jrt.icmp").count(), count, "{ir}");
+        assert!(!ir.contains("jrt_object_get_class"), "{ir}");
+        assert!(!ir.contains("jrt_primitive_class"), "{ir}");
+        assert!(!ir.contains("jrt.const_class"), "{ir}");
+    };
+    let object = "(Ljava/lang/Object;)Z";
+    let shape = "(LClassLiteralCompare$Shape;)Z";
+    for artifacts in [&unopt, &opt] {
+        for method in [
+            "same",
+            "different",
+            "literalFirst",
+            "literalFirstDifferent",
+            "never",
+            "later",
+            "splitLines",
+        ] {
+            compares_words(&ir_of(artifacts, method, object), 1);
+        }
+        compares_words(&ir_of(artifacts, "branch", "(Ljava/lang/Object;)I"), 2);
+        for method in ["ofInterface", "interfaceLiteral"] {
+            compares_words(&ir_of(artifacts, method, shape), 1);
+        }
+        // Inlined boxing adds loads and integer comparisons of its own here.
+        let primitives = ir_of(artifacts, "primitives", "()V");
+        assert_eq!(
+            primitives.matches("jrt.class_word").count(),
+            4,
+            "{primitives}"
+        );
+        assert!(!primitives.contains("jrt_object_get_class"), "{primitives}");
+        assert!(!primitives.contains("jrt_primitive_class"), "{primitives}");
+
+        let literals = ir_of(artifacts, "twoLiterals", "()Z");
+        assert_eq!(literals.matches("jrt.const_class").count(), 2, "{literals}");
+        for (method, descriptor) in [
+            ("kept", object),
+            ("chosenLiteral", "(Ljava/lang/Object;Z)Z"),
+        ] {
+            let ir = ir_of(artifacts, method, descriptor);
+            assert!(ir.contains("jrt_object_get_class"), "{ir}");
+            assert!(!ir.contains("jrt.class_word"), "{ir}");
+        }
+    }
+    if optimizer_runs() {
+        for method in [
+            "literalArgument",
+            "primitiveArgument",
+            "returnedType",
+            "returnedLiteral",
+            "returnedPrimitive",
+        ] {
+            compares_words(&ir_of(&opt, method, object), 1);
+        }
     }
 }
 
@@ -239,7 +308,8 @@ fn escape_comparison_does_not_depend_on_use_order() {
 #[test]
 fn opt_null_check_elimination_and_npe_soundness_snapshot() {
     let unopt = assert_differential_parity_with_opts("OptJSpecifyNullness", OptConfig::disabled());
-    let opt = assert_differential_parity_with_opts("OptJSpecifyNullness", OptConfig::all_enabled());
+    let opt =
+        assert_differential_parity_with_opts("OptJSpecifyNullness", optimized_with_every_body());
     if !optimizer_runs() {
         return;
     }
@@ -326,7 +396,7 @@ fn erased_ops_in_try_take_their_exception_checks_with_them() {
 #[test]
 fn bounds_checks_follow_values_not_slots() {
     assert_differential_parity_with_opts("BoundsCheckSlots", OptConfig::disabled());
-    let opt = assert_differential_parity_with_opts("BoundsCheckSlots", OptConfig::all_enabled());
+    let opt = assert_differential_parity_with_opts("BoundsCheckSlots", optimized_with_every_body());
     if !optimizer_runs() {
         return;
     }
@@ -371,7 +441,8 @@ fn bounds_checks_follow_values_not_slots() {
 #[test]
 fn opt_bounds_and_type_check_elimination_snapshot() {
     let unopt = assert_differential_parity_with_opts("OptBoundsAndTypes", OptConfig::disabled());
-    let opt = assert_differential_parity_with_opts("OptBoundsAndTypes", OptConfig::all_enabled());
+    let opt =
+        assert_differential_parity_with_opts("OptBoundsAndTypes", optimized_with_every_body());
     if !optimizer_runs() {
         return;
     }
@@ -729,7 +800,7 @@ fn an_unrelated_object_where_an_interface_is_declared_throws_like_openjdk() {
         &[Invocation::default()],
         Default::default(),
         None,
-        IrText::Keep,
+        IrText::KeepWithEveryBody,
     );
     if optimizer_runs() {
         // `Impl` is the one implementer, so the call is direct and the check comes with it.
@@ -887,7 +958,7 @@ fn arrays_pass_the_receiver_check_of_cloneable_and_serializable() {
 
 #[test]
 fn opt_type_fact_merge_removes_safe_and_keeps_unsafe_checks() {
-    let opt = assert_differential_parity_with_opts("TypeFactMerge", OptConfig::all_enabled());
+    let opt = assert_differential_parity_with_opts("TypeFactMerge", optimized_with_every_body());
     let _trap = assert_differential_parity_with_opts(
         "TypeFactMerge",
         OptConfig {
@@ -1174,7 +1245,7 @@ fn load_elimination_matches_openjdk() {
 
 #[test]
 fn array_store_checks_are_elided_only_where_proven() {
-    let opt = assert_differential_parity_with_opts("ArrayStores", OptConfig::all_enabled());
+    let opt = assert_differential_parity_with_opts("ArrayStores", optimized_with_every_body());
     if !optimizer_runs() {
         return;
     }
@@ -3296,7 +3367,7 @@ fn lambdas_over_library_supertypes_match_openjdk() {
 /// functions are the ones that carry the fixture's name.
 #[test]
 fn byte_stores_through_a_known_array_kind_need_no_run_time_check() {
-    let (unopt, opt) = assert_fixture_parity_keeping_ir("ByteStoreKinds");
+    let (unopt, opt) = assert_fixture_parity_keeping_every_body("ByteStoreKinds");
     let own = |ir: &str| -> String {
         ir.split("builtin.func @")
             .filter(|func| {
@@ -3316,4 +3387,200 @@ fn byte_stores_through_a_known_array_kind_need_no_run_time_check() {
     }
     let after = own(opt.jrt_ir());
     assert!(!after.contains("byte_or_boolean"), "{after}");
+}
+
+#[test]
+fn a_function_whose_every_call_was_inlined_is_not_compiled() {
+    let entry = "UncalledFunctions";
+    let (unopt, opt) = assert_fixture_parity_keeping_ir(entry);
+    let inlined = [
+        static_symbol(entry, "middle", "(I)I"),
+        static_symbol(entry, "inner", "(I)I"),
+        static_symbol("UncalledFunctions$Point", "<init>", "(II)V"),
+        static_symbol(entry, "recover", "()V"),
+        // Its only call is in `recover`, which is left out too.
+        static_symbol(entry, "deep", "(I)I"),
+    ];
+    let compiled = |ir: &str, symbol: &str| ir.contains(&format!("builtin.func @{symbol}:"));
+    let left_out = |ir: &str, symbol: &str| {
+        ir.contains(&format!("jrt.uncalled_method builtin.string \"{symbol}\""))
+    };
+    for symbol in &inlined {
+        assert!(
+            compiled(unopt.jrt_ir(), symbol),
+            "without inlining, {symbol} has its caller"
+        );
+        if optimizer_runs() {
+            assert!(left_out(opt.jrt_ir(), symbol), "{symbol} is left out");
+            assert!(!compiled(opt.jrt_ir(), symbol), "{symbol} is not lowered");
+        }
+    }
+    let large = static_symbol(entry, "large", "(I)I");
+    assert!(compiled(opt.jrt_ir(), &large), "{large} is still called");
+}
+
+fn static_symbol(class: &str, name: &str, descriptor: &str) -> String {
+    brolga_frontend::mangle_method_symbol(class, name, descriptor)
+}
+
+/// Leaving out a function that something still names fails the compile, for each way a function
+/// can be named.
+#[test]
+fn leaving_out_a_referenced_function_fails_the_compile() {
+    let entry = "UncalledFunctions";
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("UncalledFunctions.java")]);
+    let exe = workdir.path().join(entry);
+    let main = static_symbol(entry, "main", "([Ljava/lang/String;)V");
+    let system = "java/lang/System";
+    let thread = "java/lang/Thread";
+    let color_values = static_symbol(
+        "UncalledFunctions$Color",
+        "values",
+        "()[LUncalledFunctions$Color;",
+    );
+    // Each function, and a referrer the failure must report for it.
+    let cases = [
+        (
+            static_symbol(entry, "large", "(I)I"),
+            format!("a call in `{main}`"),
+        ),
+        (
+            static_symbol("UncalledFunctions$Square", "area", "()I"),
+            "the vtable of UncalledFunctions$Square".to_owned(),
+        ),
+        (
+            static_symbol("UncalledFunctions$Hello", "greet", "()I"),
+            "the itable of UncalledFunctions$Hello".to_owned(),
+        ),
+        // A method reference's closure.
+        (
+            static_symbol("UncalledFunctions$$Lambda$1", "run", "()V"),
+            "the itable of UncalledFunctions$$Lambda$1".to_owned(),
+        ),
+        // A method the runtime calls back, from string concatenation.
+        (
+            static_symbol(
+                "UncalledFunctions$Named",
+                "toString",
+                "()Ljava/lang/String;",
+            ),
+            "the vtable of UncalledFunctions$Named".to_owned(),
+        ),
+        (
+            static_symbol("UncalledFunctions$Late", "<clinit>", "()V"),
+            "the initialization record of UncalledFunctions$Late".to_owned(),
+        ),
+        // An initializer that runs before `main`.
+        (
+            static_symbol("UncalledFunctions$Squares", "<clinit>", "()V"),
+            "a call in `main`".to_owned(),
+        ),
+        (main.clone(), "a call in `main`".to_owned()),
+        (
+            static_symbol(system, "__jrtUncaught", "(Ljava/lang/Throwable;)V"),
+            "a call in `main`".to_owned(),
+        ),
+        (
+            static_symbol(thread, "__jrtMainEnded", "()V"),
+            "a call in `main`".to_owned(),
+        ),
+        (
+            static_symbol("brolga/internal/ShutdownHooks", "__jrtRun", "()V"),
+            "the shutdown hook runner registration".to_owned(),
+        ),
+        (
+            static_symbol(thread, "__jrtRun", "(Ljava/lang/Thread;)V"),
+            "the task runner registration".to_owned(),
+        ),
+        (
+            static_symbol(
+                "brolga/internal/ClassInitErrors",
+                "thrown",
+                "(Ljava/lang/Throwable;)Ljava/lang/Throwable;",
+            ),
+            "the class initialization helper registration".to_owned(),
+        ),
+        (
+            color_values.clone(),
+            "the enum values registration".to_owned(),
+        ),
+        // A devirtualized and inlined call keeps only its proof check.
+        (
+            static_symbol("UncalledFunctions$Only", "value", "()I"),
+            format!("a dispatch check in `{main}`"),
+        ),
+    ];
+    for (symbol, referrer) in cases {
+        let failure = std::panic::catch_unwind(|| {
+            brolgac::testing::compile_program_removing(
+                &binaries,
+                entry,
+                runtime_staticlib(),
+                &exe,
+                OptConfig {
+                    proof_checks: ProofChecks::Trap,
+                    ..OptConfig::all_enabled()
+                },
+                brolgac::testing::WrongAnalysis {
+                    left_out: &[symbol.as_str()],
+                    ..Default::default()
+                },
+            )
+            .map(|_| ())
+        })
+        .expect_err(&format!("leaving out {symbol} must fail the compile"));
+        let message = failure
+            .downcast_ref::<String>()
+            .expect("an assertion panics with its message");
+        let line = format!("{referrer} names `{symbol}`");
+        assert!(message.contains(&line), "no `{line}` in: {message}");
+    }
+}
+
+/// A gap in code that the optimizer would remove stops every build, as it stops the reachable
+/// check. One fixture's gap is in a handler, and the other's is in a function that only a handler
+/// calls.
+#[test]
+fn a_gap_the_optimizer_would_remove_stops_every_build() {
+    use brolga_frontend::FindingKind;
+    use brolgac::check_reachable_program_bytes_with_stdlib;
+
+    for entry in ["GapInRemovedHandler", "GapInUncalledFunction"] {
+        let (workdir, binaries) = javac_with_stdlib(&[fixture(&format!("findings/{entry}.java"))]);
+        let check = check_reachable_program_bytes_with_stdlib(
+            program_binaries(&binaries),
+            stdlib_classes(),
+            entry,
+        )
+        .expect("check runs");
+        let listed: Vec<_> = check
+            .program_classes
+            .iter()
+            .flat_map(|class| &class.methods)
+            .flat_map(|method| method.findings.clone())
+            .collect();
+        assert!(
+            matches!(
+                &listed[..],
+                [gap] if matches!(&gap.kind, FindingKind::UnresolvedMethod { name, .. } if name == "getDeclaredMethods")
+            ),
+            "{}",
+            check.format_text()
+        );
+
+        for (label, config) in [
+            ("unopt", OptConfig::disabled()),
+            ("opt", OptConfig::all_enabled()),
+        ] {
+            let error = compile_program_to_executable_with_opts(
+                &binaries,
+                entry,
+                runtime_staticlib(),
+                &workdir.path().join(format!("{entry}-{label}")),
+                config,
+            )
+            .expect_err("reflection is not supported");
+            assert_eq!(error.findings(), listed, "{entry}, {label}");
+        }
+    }
 }

@@ -6516,33 +6516,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "org/apache/jena/riot/protobuf/wire/PB_RDF$RDF_Literal$LiteralKindCase",
-            "edge": "Superinterface",
-            "supertype": "com/google/protobuf/Internal$EnumLite",
-            "type": "MissingSupertype"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "org/apache/jena/riot/protobuf/wire/PB_RDF$RDF_StreamRow$RowCase",
-            "edge": "Superinterface",
-            "supertype": "com/google/protobuf/Internal$EnumLite",
-            "type": "MissingSupertype"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "org/apache/jena/riot/protobuf/wire/PB_RDF$RDF_Term$TermCase",
-            "edge": "Superinterface",
-            "supertype": "com/google/protobuf/Internal$EnumLite",
-            "type": "MissingSupertype"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "org/slf4j/helpers/Util$ClassContextSecurityManager",
             "edge": "Superclass",
             "supertype": "java/lang/SecurityManager",
@@ -7530,17 +7503,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Lcom/google/re2j/Pattern;",
-            "missing_class": "com/google/re2j/Pattern",
-            "name": "compile",
-            "owner": "com/google/re2j/Pattern",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljava/lang/Class;",
             "missing_class": null,
             "name": "forName",
@@ -8139,17 +8101,6 @@
             "missing_class": "java/lang/Process",
             "name": "toHandle",
             "owner": "java/lang/Process",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/String;",
-            "missing_class": "com/google/re2j/Pattern",
-            "name": "toString",
-            "owner": "com/google/re2j/Pattern",
             "type": "UnresolvedMethod"
           }
         },
@@ -8873,17 +8824,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()Z",
-            "missing_class": "com/google/re2j/Matcher",
-            "name": "find",
-            "owner": "com/google/re2j/Matcher",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Z",
             "missing_class": "java/lang/Process",
             "name": "isAlive",
             "owner": "java/lang/Process",
@@ -9393,17 +9333,6 @@
             "missing_class": "java/lang/ProcessBuilder",
             "name": "directory",
             "owner": "java/lang/ProcessBuilder",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/CharSequence;)Lcom/google/re2j/Matcher;",
-            "missing_class": "com/google/re2j/Pattern",
-            "name": "matcher",
-            "owner": "com/google/re2j/Pattern",
             "type": "UnresolvedMethod"
           }
         },
@@ -15039,6 +14968,94 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
+            "descriptor": "()Ljava/lang/Class;",
+            "missing_class": "java/lang/annotation/Annotation",
+            "name": "annotationType",
+            "owner": "java/lang/annotation/Annotation",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "org/eclipse/core/resources/IProject",
+            "name": "getName",
+            "owner": "org/eclipse/core/resources/IProject",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "org/eclipse/core/runtime/IConfigurationElement",
+            "name": "getName",
+            "owner": "org/eclipse/core/runtime/IConfigurationElement",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Ljava/lang/reflect/Type;",
+            "missing_class": "java/lang/reflect/ParameterizedType",
+            "name": "getOwnerType",
+            "owner": "java/lang/reflect/ParameterizedType",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Ljava/net/URI;",
+            "missing_class": null,
+            "name": "toUri",
+            "owner": "java/nio/file/Path",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Lorg/eclipse/core/runtime/IPath;",
+            "missing_class": "org/eclipse/core/resources/IProject",
+            "name": "getLocation",
+            "owner": "org/eclipse/core/resources/IProject",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Z",
+            "missing_class": "org/eclipse/core/resources/IProject",
+            "name": "isOpen",
+            "owner": "org/eclipse/core/resources/IProject",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Z",
+            "missing_class": "org/slf4j/Logger",
+            "name": "isDebugEnabled",
+            "owner": "org/slf4j/Logger",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
             "descriptor": "()[Ljava/beans/PropertyDescriptor;",
             "missing_class": "java/beans/BeanInfo",
             "name": "getPropertyDescriptors",
@@ -15050,10 +15067,153 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
-            "descriptor": "([C)Lorg/eclipse/jdt/internal/compiler/env/IModule;",
-            "missing_class": "org/eclipse/jdt/internal/compiler/batch/FileSystem$Classpath",
-            "name": "getModule",
-            "owner": "org/eclipse/jdt/internal/compiler/batch/FileSystem$Classpath",
+            "descriptor": "()[Ljava/lang/reflect/Type;",
+            "missing_class": "java/lang/reflect/ParameterizedType",
+            "name": "getActualTypeArguments",
+            "owner": "java/lang/reflect/ParameterizedType",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()[Lorg/eclipse/core/runtime/IConfigurationElement;",
+            "missing_class": "org/eclipse/core/runtime/IExtension",
+            "name": "getConfigurationElements",
+            "owner": "org/eclipse/core/runtime/IExtension",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()[Lorg/eclipse/core/runtime/IExtension;",
+            "missing_class": "org/eclipse/core/runtime/IExtensionPoint",
+            "name": "getExtensions",
+            "owner": "org/eclipse/core/runtime/IExtensionPoint",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "(Ljava/lang/String;)Ljava/lang/Object;",
+            "missing_class": "org/eclipse/core/runtime/IConfigurationElement",
+            "name": "createExecutableExtension",
+            "owner": "org/eclipse/core/runtime/IConfigurationElement",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "(Ljava/lang/String;)Ljava/lang/String;",
+            "missing_class": "org/eclipse/core/runtime/IConfigurationElement",
+            "name": "getAttribute",
+            "owner": "org/eclipse/core/runtime/IConfigurationElement",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "(Ljava/lang/String;)V",
+            "missing_class": "org/slf4j/Logger",
+            "name": "info",
+            "owner": "org/slf4j/Logger",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "(Ljava/lang/String;)V",
+            "missing_class": "org/slf4j/Logger",
+            "name": "warn",
+            "owner": "org/slf4j/Logger",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "(Ljava/lang/String;)Z",
+            "missing_class": "org/eclipse/core/resources/IProject",
+            "name": "hasNature",
+            "owner": "org/eclipse/core/resources/IProject",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "(Ljava/lang/String;Ljava/lang/Object;)V",
+            "missing_class": "org/slf4j/Logger",
+            "name": "debug",
+            "owner": "org/slf4j/Logger",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V",
+            "missing_class": "org/slf4j/Logger",
+            "name": "debug",
+            "owner": "org/slf4j/Logger",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "(Ljava/lang/String;Ljava/lang/String;)Lorg/eclipse/core/runtime/IExtensionPoint;",
+            "missing_class": "org/eclipse/core/runtime/IExtensionRegistry",
+            "name": "getExtensionPoint",
+            "owner": "org/eclipse/core/runtime/IExtensionRegistry",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "(Ljava/lang/String;Ljava/lang/Throwable;)V",
+            "missing_class": "org/slf4j/Logger",
+            "name": "error",
+            "owner": "org/slf4j/Logger",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "(Ljava/lang/String;Ljava/lang/Throwable;)V",
+            "missing_class": "org/slf4j/Logger",
+            "name": "warn",
+            "owner": "org/slf4j/Logger",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "(Ljava/lang/String;[Ljava/lang/Object;)V",
+            "missing_class": "org/slf4j/Logger",
+            "name": "debug",
+            "owner": "org/slf4j/Logger",
             "type": "UnresolvedMethod"
           }
         },
@@ -15061,10 +15221,54 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/io/PrintWriter;Ljava/io/PrintWriter;ZLjava/util/Map;Lorg/eclipse/jdt/core/compiler/CompilationProgress;)V",
-            "missing_class": "org/eclipse/jdt/internal/compiler/batch/Main",
+            "descriptor": "(Ljava/io/DataInputStream;)V",
+            "missing_class": "javassist/bytecode/ClassFile",
             "name": "<init>",
-            "owner": "org/eclipse/jdt/internal/compiler/batch/Main",
+            "owner": "javassist/bytecode/ClassFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "special",
+            "descriptor": "(Ljava/io/File;)V",
+            "missing_class": "java/util/jar/JarFile",
+            "name": "<init>",
+            "owner": "java/util/jar/JarFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "special",
+            "descriptor": "(Ljava/io/File;)V",
+            "missing_class": "java/util/zip/ZipFile",
+            "name": "<init>",
+            "owner": "java/util/zip/ZipFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "special",
+            "descriptor": "(Ljava/io/InputStream;)V",
+            "missing_class": "java/util/jar/JarInputStream",
+            "name": "<init>",
+            "owner": "java/util/jar/JarInputStream",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "special",
+            "descriptor": "(Ljava/lang/Object;)V",
+            "missing_class": "java/lang/ref/SoftReference",
+            "name": "<init>",
+            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -15082,11 +15286,44 @@
         {
           "category": "Unsupported",
           "kind": {
-            "call_kind": "static",
-            "descriptor": "()J",
-            "missing_class": "org/eclipse/jdt/internal/compiler/impl/CompilerOptions",
-            "name": "getFirstSupportedJdkLevel",
-            "owner": "org/eclipse/jdt/internal/compiler/impl/CompilerOptions",
+            "call_kind": "special",
+            "descriptor": "(Ljava/lang/String;)V",
+            "missing_class": "java/util/jar/JarFile",
+            "name": "<init>",
+            "owner": "java/util/jar/JarFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "special",
+            "descriptor": "(Ljava/lang/String;)V",
+            "missing_class": "java/util/zip/ZipFile",
+            "name": "<init>",
+            "owner": "java/util/zip/ZipFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "special",
+            "descriptor": "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+            "missing_class": "java/net/URI",
+            "name": "<init>",
+            "owner": "java/net/URI",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "special",
+            "descriptor": "(Ljava/net/URL;Ljava/lang/String;)V",
+            "missing_class": "java/net/URL",
+            "name": "<init>",
+            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -15094,10 +15331,32 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(J)Ljava/lang/String;",
-            "missing_class": "org/eclipse/jdt/internal/compiler/impl/CompilerOptions",
-            "name": "versionFromJdkLevel",
-            "owner": "org/eclipse/jdt/internal/compiler/impl/CompilerOptions",
+            "descriptor": "()Ljavax/lang/model/SourceVersion;",
+            "missing_class": "javax/lang/model/SourceVersion",
+            "name": "latest",
+            "owner": "javax/lang/model/SourceVersion",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "static",
+            "descriptor": "()Lorg/eclipse/core/runtime/IExtensionRegistry;",
+            "missing_class": "org/eclipse/core/runtime/RegistryFactory",
+            "name": "getRegistry",
+            "owner": "org/eclipse/core/runtime/RegistryFactory",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "static",
+            "descriptor": "()Lsun/misc/Unsafe;",
+            "missing_class": "sun/misc/Unsafe",
+            "name": "getUnsafe",
+            "owner": "sun/misc/Unsafe",
             "type": "UnresolvedMethod"
           }
         },
@@ -15116,10 +15375,21 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)J",
-            "missing_class": "org/eclipse/jdt/internal/compiler/impl/CompilerOptions",
-            "name": "versionToJdkLevel",
-            "owner": "org/eclipse/jdt/internal/compiler/impl/CompilerOptions",
+            "descriptor": "(Ljava/lang/Class;)Lorg/slf4j/Logger;",
+            "missing_class": "org/slf4j/LoggerFactory",
+            "name": "getLogger",
+            "owner": "org/slf4j/LoggerFactory",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "static",
+            "descriptor": "(Ljava/lang/StackWalker$Option;)Ljava/lang/StackWalker;",
+            "missing_class": "java/lang/StackWalker",
+            "name": "getInstance",
+            "owner": "java/lang/StackWalker",
             "type": "UnresolvedMethod"
           }
         },
@@ -15149,6 +15419,17 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
+            "descriptor": "(Ljava/lang/String;)Ljava/net/URI;",
+            "missing_class": "java/net/URI",
+            "name": "create",
+            "owner": "java/net/URI",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
             "missing_class": null,
             "name": "getSystemResource",
@@ -15160,10 +15441,98 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/util/List;)V",
-            "missing_class": "org/eclipse/jdt/internal/compiler/util/Util",
-            "name": "collectRunningVMBootclasspath",
-            "owner": "org/eclipse/jdt/internal/compiler/util/Util",
+            "descriptor": "(Ljava/lang/String;)Ljavax/lang/model/SourceVersion;",
+            "missing_class": "javax/lang/model/SourceVersion",
+            "name": "valueOf",
+            "owner": "javax/lang/model/SourceVersion",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "static",
+            "descriptor": "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;",
+            "missing_class": "java/net/URLDecoder",
+            "name": "decode",
+            "owner": "java/net/URLDecoder",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "static",
+            "descriptor": "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;",
+            "missing_class": null,
+            "name": "forName",
+            "owner": "java/lang/Class",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "static",
+            "descriptor": "(Ljava/net/URI;)Ljava/nio/file/FileSystem;",
+            "missing_class": null,
+            "name": "getFileSystem",
+            "owner": "java/nio/file/FileSystems",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "static",
+            "descriptor": "(Ljava/net/URI;Ljava/util/Map;)Ljava/nio/file/FileSystem;",
+            "missing_class": null,
+            "name": "newFileSystem",
+            "owner": "java/nio/file/FileSystems",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "static",
+            "descriptor": "(Ljava/net/URI;Ljava/util/Map;Ljava/lang/ClassLoader;)Ljava/nio/file/FileSystem;",
+            "missing_class": null,
+            "name": "newFileSystem",
+            "owner": "java/nio/file/FileSystems",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()I",
+            "missing_class": "java/lang/reflect/Field",
+            "name": "getModifiers",
+            "owner": "java/lang/reflect/Field",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()I",
+            "missing_class": "java/util/jar/JarInputStream",
+            "name": "read",
+            "owner": "java/util/jar/JarInputStream",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()J",
+            "missing_class": "java/util/zip/ZipEntry",
+            "name": "getSize",
+            "owner": "java/util/zip/ZipEntry",
             "type": "UnresolvedMethod"
           }
         },
@@ -15193,9 +15562,86 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/Class;",
+            "missing_class": "java/lang/StackWalker",
+            "name": "getCallerClass",
+            "owner": "java/lang/StackWalker",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/Class;",
+            "missing_class": "java/lang/reflect/Field",
+            "name": "getType",
+            "owner": "java/lang/reflect/Field",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/Class;",
+            "missing_class": null,
+            "name": "getEnclosingClass",
+            "owner": "java/lang/Class",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/ClassLoader;",
+            "missing_class": null,
+            "name": "getParent",
+            "owner": "java/lang/ClassLoader",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/Object;",
+            "missing_class": "java/lang/ref/SoftReference",
+            "name": "get",
+            "owner": "java/lang/ref/SoftReference",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/Object;",
+            "missing_class": "java/net/URLConnection",
+            "name": "getContent",
+            "owner": "java/net/URLConnection",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
             "descriptor": "()Ljava/lang/Object;",
             "missing_class": null,
             "name": "newInstance",
+            "owner": "java/lang/Class",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/Package;",
+            "missing_class": null,
+            "name": "getPackage",
             "owner": "java/lang/Class",
             "type": "UnresolvedMethod"
           }
@@ -15227,9 +15673,163 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()Ljava/lang/String;",
+            "missing_class": "java/lang/Package",
+            "name": "getName",
+            "owner": "java/lang/Package",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "java/lang/reflect/Field",
+            "name": "getName",
+            "owner": "java/lang/reflect/Field",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "java/net/URI",
+            "name": "getRawPath",
+            "owner": "java/net/URI",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "java/net/URI",
+            "name": "getSchemeSpecificPart",
+            "owner": "java/net/URI",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
             "missing_class": "java/net/URL",
             "name": "getFile",
             "owner": "java/net/URL",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "java/net/URL",
+            "name": "getPath",
+            "owner": "java/net/URL",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "java/net/URL",
+            "name": "getProtocol",
+            "owner": "java/net/URL",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "java/net/URL",
+            "name": "toExternalForm",
+            "owner": "java/net/URL",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "java/net/URL",
+            "name": "toString",
+            "owner": "java/net/URL",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "java/util/zip/ZipEntry",
+            "name": "getName",
+            "owner": "java/util/zip/ZipEntry",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "java/util/zip/ZipEntry",
+            "name": "toString",
+            "owner": "java/util/zip/ZipEntry",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "java/util/zip/ZipFile",
+            "name": "getName",
+            "owner": "java/util/zip/ZipFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "javassist/bytecode/ClassFile",
+            "name": "getName",
+            "owner": "javassist/bytecode/ClassFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "javassist/bytecode/ClassFile",
+            "name": "getSuperclass",
+            "owner": "javassist/bytecode/ClassFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "javassist/bytecode/annotation/Annotation",
+            "name": "getTypeName",
+            "owner": "javassist/bytecode/annotation/Annotation",
             "type": "UnresolvedMethod"
           }
         },
@@ -15259,10 +15859,120 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
+            "descriptor": "()Ljava/lang/reflect/Type;",
+            "missing_class": null,
+            "name": "getGenericSuperclass",
+            "owner": "java/lang/Class",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/net/URI;",
+            "missing_class": "java/net/URL",
+            "name": "toURI",
+            "owner": "java/net/URL",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/net/URI;",
+            "missing_class": null,
+            "name": "toURI",
+            "owner": "java/io/File",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
             "descriptor": "()Ljava/net/URLConnection;",
             "missing_class": "java/net/URL",
             "name": "openConnection",
             "owner": "java/net/URL",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/util/Enumeration;",
+            "missing_class": "java/util/zip/ZipFile",
+            "name": "entries",
+            "owner": "java/util/zip/ZipFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/util/jar/JarEntry;",
+            "missing_class": "java/util/jar/JarInputStream",
+            "name": "getNextJarEntry",
+            "owner": "java/util/jar/JarInputStream",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/util/jar/JarFile;",
+            "missing_class": "java/net/JarURLConnection",
+            "name": "getJarFile",
+            "owner": "java/net/JarURLConnection",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Ljava/util/stream/Stream;",
+            "missing_class": "java/util/zip/ZipFile",
+            "name": "stream",
+            "owner": "java/util/zip/ZipFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()V",
+            "missing_class": "java/util/zip/ZipFile",
+            "name": "close",
+            "owner": "java/util/zip/ZipFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Z",
+            "missing_class": "java/util/zip/ZipEntry",
+            "name": "isDirectory",
+            "owner": "java/util/zip/ZipEntry",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Z",
+            "missing_class": null,
+            "name": "isLocalClass",
+            "owner": "java/lang/Class",
             "type": "UnresolvedMethod"
           }
         },
@@ -15281,10 +15991,153 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(ILjava/util/ArrayList;Ljava/lang/String;Ljava/lang/String;ZZ)V",
-            "missing_class": "org/eclipse/jdt/internal/compiler/batch/Main",
-            "name": "processPathEntries",
-            "owner": "org/eclipse/jdt/internal/compiler/batch/Main",
+            "descriptor": "()[Ljava/lang/Class;",
+            "missing_class": null,
+            "name": "getInterfaces",
+            "owner": "java/lang/Class",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()[Ljava/lang/String;",
+            "missing_class": "javassist/bytecode/ClassFile",
+            "name": "getInterfaces",
+            "owner": "javassist/bytecode/ClassFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()[Ljava/lang/annotation/Annotation;",
+            "missing_class": null,
+            "name": "getDeclaredAnnotations",
+            "owner": "java/lang/Class",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()[Ljava/lang/reflect/Field;",
+            "missing_class": null,
+            "name": "getDeclaredFields",
+            "owner": "java/lang/Class",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()[Ljava/lang/reflect/Field;",
+            "missing_class": null,
+            "name": "getFields",
+            "owner": "java/lang/Class",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()[Ljava/net/URL;",
+            "missing_class": "java/net/URLClassLoader",
+            "name": "getURLs",
+            "owner": "java/net/URLClassLoader",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()[Ljavassist/bytecode/annotation/Annotation;",
+            "missing_class": "javassist/bytecode/AnnotationsAttribute",
+            "name": "getAnnotations",
+            "owner": "javassist/bytecode/AnnotationsAttribute",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/Class;)I",
+            "missing_class": "sun/misc/Unsafe",
+            "name": "arrayBaseOffset",
+            "owner": "sun/misc/Unsafe",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/Class;)I",
+            "missing_class": "sun/misc/Unsafe",
+            "name": "arrayIndexScale",
+            "owner": "sun/misc/Unsafe",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;",
+            "missing_class": null,
+            "name": "getAnnotation",
+            "owner": "java/lang/Class",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/Object;)I",
+            "missing_class": "java/lang/reflect/Field",
+            "name": "getInt",
+            "owner": "java/lang/reflect/Field",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/Object;)Ljava/lang/Object;",
+            "missing_class": "java/lang/reflect/Field",
+            "name": "get",
+            "owner": "java/lang/reflect/Field",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/Object;J)J",
+            "missing_class": "sun/misc/Unsafe",
+            "name": "getLong",
+            "owner": "sun/misc/Unsafe",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/Object;Ljava/lang/Object;)V",
+            "missing_class": "java/lang/reflect/Field",
+            "name": "set",
+            "owner": "java/lang/reflect/Field",
             "type": "UnresolvedMethod"
           }
         },
@@ -15314,10 +16167,54 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/String;)Ljava/lang/reflect/Field;",
+            "missing_class": null,
+            "name": "getDeclaredField",
+            "owner": "java/lang/Class",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
             "missing_class": null,
             "name": "getResource",
             "owner": "java/lang/ClassLoader",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
+            "missing_class": null,
+            "name": "getResources",
+            "owner": "java/lang/ClassLoader",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/String;)Ljava/util/zip/ZipEntry;",
+            "missing_class": "java/util/zip/ZipFile",
+            "name": "getEntry",
+            "owner": "java/util/zip/ZipFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/String;)Ljavassist/bytecode/AttributeInfo;",
+            "missing_class": "javassist/bytecode/ClassFile",
+            "name": "getAttribute",
+            "owner": "javassist/bytecode/ClassFile",
             "type": "UnresolvedMethod"
           }
         },
@@ -15336,11 +16233,64 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
+            "descriptor": "(Ljava/util/zip/ZipEntry;)Ljava/io/InputStream;",
+            "missing_class": "java/util/zip/ZipFile",
+            "name": "getInputStream",
+            "owner": "java/util/zip/ZipFile",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Z)V",
+            "missing_class": "java/lang/reflect/Field",
+            "name": "setAccessible",
+            "owner": "java/lang/reflect/Field",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
             "descriptor": "(Z)V",
             "missing_class": "java/net/URLConnection",
             "name": "setUseCaches",
             "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;",
+            "missing_class": null,
+            "name": "getDeclaredConstructor",
+            "owner": "java/lang/Class",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "([Ljava/lang/Object;)Ljava/lang/Object;",
+            "missing_class": "java/lang/reflect/Constructor",
+            "name": "newInstance",
+            "owner": "java/lang/reflect/Constructor",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "com/google/common/util/concurrent/FuturesGetChecked$GetCheckedTypeValidatorHolder$ClassValueValidator$1",
+            "edge": "Superclass",
+            "supertype": "java/lang/ClassValue",
+            "type": "MissingSupertype"
           }
         },
         {
@@ -15360,7 +16310,70 @@
         {
           "category": "Unsupported",
           "kind": {
+            "class": "java/lang/annotation/Annotation",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/lang/annotation/Inherited",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/lang/ref/SoftReference",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/lang/reflect/AnnotatedElement",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/lang/reflect/Field",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
             "class": "java/lang/reflect/InvocationTargetException",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/lang/reflect/ParameterizedType",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/lang/reflect/TypeVariable",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/lang/reflect/WildcardType",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/net/JarURLConnection",
             "type": "UnresolvedClass"
           }
         },
@@ -15374,6 +16387,20 @@
         {
           "category": "Unsupported",
           "kind": {
+            "class": "java/net/URI",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/net/URISyntaxException",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
             "class": "java/net/URL",
             "type": "UnresolvedClass"
           }
@@ -15381,30 +16408,127 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "org/eclipse/core/resources/IResource",
+            "class": "java/net/URLClassLoader",
             "type": "UnresolvedClass"
           }
         },
         {
           "category": "Unsupported",
           "kind": {
-            "class": "org/eclipse/jdt/core/dom/CompilationUnitResolver",
-            "edge": "Superclass",
-            "supertype": "org/eclipse/jdt/internal/compiler/Compiler",
+            "class": "java/nio/channels/ClosedByInterruptException",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/nio/file/FileSystemAlreadyExistsException",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/nio/file/FileSystemNotFoundException",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/nio/file/ProviderNotFoundException",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/util/jar/JarFile",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/util/jar/JarInputStream",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/util/zip/ZipEntry",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "java/util/zip/ZipFile",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "javassist/bytecode/AnnotationsAttribute",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "javassist/bytecode/ClassFile",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "javassist/bytecode/annotation/Annotation",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "org/eclipse/core/internal/runtime/Log",
+            "edge": "Superinterface",
+            "supertype": "org/eclipse/equinox/log/SynchronousLogListener",
             "type": "MissingSupertype"
           }
         },
         {
           "category": "Unsupported",
           "kind": {
-            "class": "org/eclipse/jdt/internal/compiler/batch/FileSystem$Classpath",
-            "type": "UnresolvedClass"
+            "class": "org/eclipse/core/internal/runtime/Messages",
+            "edge": "Superclass",
+            "supertype": "org/eclipse/osgi/util/NLS",
+            "type": "MissingSupertype"
           }
         },
         {
           "category": "Unsupported",
           "kind": {
-            "class": "org/eclipse/jdt/internal/compiler/batch/Main",
+            "class": "org/eclipse/core/internal/runtime/PlatformLogWriter",
+            "edge": "Superinterface",
+            "supertype": "org/eclipse/equinox/log/SynchronousLogListener",
+            "type": "MissingSupertype"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "org/eclipse/core/internal/runtime/TracingOptions$1",
+            "edge": "Superinterface",
+            "supertype": "org/eclipse/osgi/service/debug/DebugOptionsListener",
+            "type": "MissingSupertype"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "org/eclipse/core/resources/IResource",
             "type": "UnresolvedClass"
           }
         },
@@ -15420,53 +16544,29 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "org/eclipse/jdt/internal/core/JavaProject",
-            "edge": "Superinterface",
-            "supertype": "org/eclipse/jdt/internal/compiler/util/SuffixConstants",
-            "type": "MissingSupertype"
+            "class": "sun/misc/Unsafe",
+            "type": "UnresolvedClass"
           }
         },
         {
           "category": "Unsupported",
           "kind": {
-            "descriptor": "Ljava/util/ArrayList;",
-            "is_static": false,
-            "missing_class": "org/eclipse/jdt/internal/compiler/batch/Main",
-            "name": "pendingErrors",
-            "owner": "org/eclipse/jdt/internal/compiler/batch/Main",
+            "descriptor": "Ljava/lang/StackWalker$Option;",
+            "is_static": true,
+            "missing_class": "java/lang/StackWalker$Option",
+            "name": "RETAIN_CLASS_REFERENCE",
+            "owner": "java/lang/StackWalker$Option",
             "type": "UnresolvedField"
           }
         },
         {
           "category": "Unsupported",
           "kind": {
-            "descriptor": "Ljava/util/Set;",
+            "descriptor": "Ljavax/lang/model/SourceVersion;",
             "is_static": true,
-            "missing_class": "org/eclipse/jdt/internal/compiler/impl/CompilerOptions",
-            "name": "UNSUPPORTED_VERSIONS",
-            "owner": "org/eclipse/jdt/internal/compiler/impl/CompilerOptions",
-            "type": "UnresolvedField"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "descriptor": "[C",
-            "is_static": true,
-            "missing_class": "org/eclipse/jdt/internal/compiler/lookup/TypeConstants",
-            "name": "CharArray_JAVA_LANG_OBJECT",
-            "owner": "org/eclipse/jdt/internal/compiler/lookup/TypeConstants",
-            "type": "UnresolvedField"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "descriptor": "[C",
-            "is_static": true,
-            "missing_class": "org/eclipse/jdt/internal/compiler/lookup/TypeConstants",
-            "name": "JAVA_DOT_BASE",
-            "owner": "org/eclipse/jdt/internal/compiler/lookup/TypeConstants",
+            "missing_class": "javax/lang/model/SourceVersion",
+            "name": "RELEASE_0",
+            "owner": "javax/lang/model/SourceVersion",
             "type": "UnresolvedField"
           }
         }
@@ -16025,17 +17125,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "net/sf/saxon/tree/wrapper/VirtualNode",
-            "name": "getUnderlyingNode",
-            "owner": "net/sf/saxon/tree/wrapper/VirtualNode",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
             "descriptor": "()Ljava/lang/StackTraceElement;",
             "missing_class": "java/lang/StackWalker$StackFrame",
             "name": "toStackTraceElement",
@@ -16125,9 +17214,9 @@
           "kind": {
             "call_kind": "interface",
             "descriptor": "()Ljava/lang/String;",
-            "missing_class": "net/sf/saxon/om/Item",
-            "name": "getStringValue",
-            "owner": "net/sf/saxon/om/Item",
+            "missing_class": "javax/xml/transform/Source",
+            "name": "getSystemId",
+            "owner": "javax/xml/transform/Source",
             "type": "UnresolvedMethod"
           }
         },
@@ -16149,6 +17238,17 @@
             "descriptor": "()Ljava/lang/String;",
             "missing_class": "org/w3c/dom/Attr",
             "name": "getNamespaceURI",
+            "owner": "org/w3c/dom/Attr",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Ljava/lang/String;",
+            "missing_class": "org/w3c/dom/Attr",
+            "name": "getNodeName",
             "owner": "org/w3c/dom/Attr",
             "type": "UnresolvedMethod"
           }
@@ -16300,6 +17400,28 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
+            "descriptor": "()Lorg/w3c/dom/Document;",
+            "missing_class": "org/w3c/dom/Node",
+            "name": "getOwnerDocument",
+            "owner": "org/w3c/dom/Node",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Lorg/w3c/dom/Element;",
+            "missing_class": "org/w3c/dom/Attr",
+            "name": "getOwnerElement",
+            "owner": "org/w3c/dom/Attr",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
             "descriptor": "()Lorg/w3c/dom/Element;",
             "missing_class": "org/w3c/dom/Document",
             "name": "getDocumentElement",
@@ -16335,7 +17457,40 @@
             "call_kind": "interface",
             "descriptor": "()Lorg/w3c/dom/Node;",
             "missing_class": "org/w3c/dom/Node",
+            "name": "getFirstChild",
+            "owner": "org/w3c/dom/Node",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Lorg/w3c/dom/Node;",
+            "missing_class": "org/w3c/dom/Node",
+            "name": "getNextSibling",
+            "owner": "org/w3c/dom/Node",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Lorg/w3c/dom/Node;",
+            "missing_class": "org/w3c/dom/Node",
             "name": "getParentNode",
+            "owner": "org/w3c/dom/Node",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Lorg/w3c/dom/Node;",
+            "missing_class": "org/w3c/dom/Node",
+            "name": "getPreviousSibling",
             "owner": "org/w3c/dom/Node",
             "type": "UnresolvedMethod"
           }
@@ -16381,17 +17536,6 @@
             "missing_class": "java/awt/geom/PathIterator",
             "name": "next",
             "owner": "java/awt/geom/PathIterator",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
-            "descriptor": "()V",
-            "missing_class": "java/nio/channels/ReadableByteChannel",
-            "name": "close",
-            "owner": "java/nio/channels/ReadableByteChannel",
             "type": "UnresolvedMethod"
           }
         },
@@ -16447,6 +17591,17 @@
             "missing_class": "javax/xml/stream/XMLStreamReader",
             "name": "isStandalone",
             "owner": "javax/xml/stream/XMLStreamReader",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "()Z",
+            "missing_class": "org/w3c/dom/Node",
+            "name": "hasChildNodes",
+            "owner": "org/w3c/dom/Node",
             "type": "UnresolvedMethod"
           }
         },
@@ -16718,17 +17873,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
-            "descriptor": "(Ljava/nio/ByteBuffer;)I",
-            "missing_class": "java/nio/channels/ReadableByteChannel",
-            "name": "read",
-            "owner": "java/nio/channels/ReadableByteChannel",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
             "descriptor": "(Lorg/w3c/dom/Node;)Lorg/w3c/dom/Node;",
             "missing_class": "org/w3c/dom/Document",
             "name": "appendChild",
@@ -16744,6 +17888,17 @@
             "missing_class": "org/w3c/dom/Element",
             "name": "appendChild",
             "owner": "org/w3c/dom/Element",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
+            "descriptor": "(Lorg/w3c/dom/Node;)Z",
+            "missing_class": "org/w3c/dom/Node",
+            "name": "isSameNode",
+            "owner": "org/w3c/dom/Node",
             "type": "UnresolvedMethod"
           }
         },
@@ -16840,9 +17995,9 @@
           "kind": {
             "call_kind": "special",
             "descriptor": "()V",
-            "missing_class": "net/sf/saxon/Configuration",
+            "missing_class": "org/xml/sax/ext/DefaultHandler2",
             "name": "<init>",
-            "owner": "net/sf/saxon/Configuration",
+            "owner": "org/xml/sax/ext/DefaultHandler2",
             "type": "UnresolvedMethod"
           }
         },
@@ -17107,28 +18262,6 @@
             "missing_class": null,
             "name": "<init>",
             "owner": "java/io/File",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Lnet/sf/saxon/Configuration;)V",
-            "missing_class": "net/sf/saxon/sxpath/IndependentContext",
-            "name": "<init>",
-            "owner": "net/sf/saxon/sxpath/IndependentContext",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Lnet/sf/saxon/Configuration;)V",
-            "missing_class": "net/sf/saxon/sxpath/XPathEvaluator",
-            "name": "<init>",
-            "owner": "net/sf/saxon/sxpath/XPathEvaluator",
             "type": "UnresolvedMethod"
           }
         },
@@ -17415,17 +18548,6 @@
             "missing_class": "java/security/Security",
             "name": "addProvider",
             "owner": "java/security/Security",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "(Lnet/sf/saxon/om/Item;)Ljava/lang/Object;",
-            "missing_class": "net/sf/saxon/om/SequenceTool",
-            "name": "convertToJava",
-            "owner": "net/sf/saxon/om/SequenceTool",
             "type": "UnresolvedMethod"
           }
         },
@@ -18159,6 +19281,17 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
+            "descriptor": "()Lorg/w3c/dom/Node;",
+            "missing_class": "javax/xml/transform/dom/DOMSource",
+            "name": "getNode",
+            "owner": "javax/xml/transform/dom/DOMSource",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
             "descriptor": "()Lorg/xml/sax/XMLReader;",
             "missing_class": "javax/xml/parsers/SAXParser",
             "name": "getXMLReader",
@@ -18456,28 +19589,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Lnet/sf/saxon/sxpath/XPathExpression;",
-            "missing_class": "net/sf/saxon/sxpath/XPathEvaluator",
-            "name": "createExpression",
-            "owner": "net/sf/saxon/sxpath/XPathEvaluator",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "net/sf/saxon/sxpath/IndependentContext",
-            "name": "setDefaultElementNamespace",
-            "owner": "net/sf/saxon/sxpath/IndependentContext",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;)V",
             "missing_class": "org/xml/sax/InputSource",
             "name": "setSystemId",
@@ -18511,32 +19622,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;Ljava/lang/String;)Lnet/sf/saxon/sxpath/XPathVariable;",
-            "missing_class": "net/sf/saxon/sxpath/IndependentContext",
-            "name": "declareVariable",
-            "owner": "net/sf/saxon/sxpath/IndependentContext",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
             "missing_class": "javax/xml/transform/Transformer",
             "name": "setOutputProperty",
             "owner": "javax/xml/transform/Transformer",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
-            "missing_class": "net/sf/saxon/sxpath/IndependentContext",
-            "name": "declareNamespace",
-            "owner": "net/sf/saxon/sxpath/IndependentContext",
             "type": "UnresolvedMethod"
           }
         },
@@ -18643,76 +19732,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljavax/xml/transform/Source;)Lnet/sf/saxon/om/NodeInfo;",
-            "missing_class": "net/sf/saxon/Configuration",
-            "name": "unravel",
-            "owner": "net/sf/saxon/Configuration",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljavax/xml/transform/Source;Ljavax/xml/transform/Result;)V",
             "missing_class": "javax/xml/transform/Transformer",
             "name": "transform",
             "owner": "javax/xml/transform/Transformer",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Lnet/sf/saxon/om/Item;)Lnet/sf/saxon/sxpath/XPathDynamicContext;",
-            "missing_class": "net/sf/saxon/sxpath/XPathExpression",
-            "name": "createDynamicContext",
-            "owner": "net/sf/saxon/sxpath/XPathExpression",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Lnet/sf/saxon/om/Item;)V",
-            "missing_class": "net/sf/saxon/sxpath/XPathDynamicContext",
-            "name": "setContextItem",
-            "owner": "net/sf/saxon/sxpath/XPathDynamicContext",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Lnet/sf/saxon/sxpath/XPathDynamicContext;)Ljava/util/List;",
-            "missing_class": "net/sf/saxon/sxpath/XPathExpression",
-            "name": "evaluate",
-            "owner": "net/sf/saxon/sxpath/XPathExpression",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Lnet/sf/saxon/sxpath/XPathStaticContext;)V",
-            "missing_class": "net/sf/saxon/sxpath/XPathEvaluator",
-            "name": "setStaticContext",
-            "owner": "net/sf/saxon/sxpath/XPathEvaluator",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Lnet/sf/saxon/sxpath/XPathVariable;Lnet/sf/saxon/om/Sequence;)V",
-            "missing_class": "net/sf/saxon/sxpath/XPathDynamicContext",
-            "name": "setVariable",
-            "owner": "net/sf/saxon/sxpath/XPathDynamicContext",
             "type": "UnresolvedMethod"
           }
         },
@@ -19228,50 +20251,10 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "net/sf/saxon/Configuration",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "net/sf/saxon/dom/DOMNodeWrapper",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "net/sf/saxon/om/Item",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "net/sf/saxon/om/NodeInfo",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "net/sf/saxon/sxpath/IndependentContext",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "net/sf/saxon/sxpath/XPathEvaluator",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "net/sf/saxon/tree/wrapper/VirtualNode",
-            "type": "UnresolvedClass"
+            "class": "net/sf/saxon/trans/XPathException",
+            "edge": "Superclass",
+            "supertype": "javax/xml/transform/TransformerException",
+            "type": "MissingSupertype"
           }
         },
         {
@@ -19320,6 +20303,13 @@
         {
           "category": "Unsupported",
           "kind": {
+            "class": "org/w3c/dom/Document",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
             "class": "org/w3c/dom/Element",
             "type": "UnresolvedClass"
           }
@@ -19328,6 +20318,13 @@
           "category": "Unsupported",
           "kind": {
             "class": "org/w3c/dom/Node",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "org/w3c/dom/NodeList",
             "type": "UnresolvedClass"
           }
         },
@@ -19370,6 +20367,13 @@
           "category": "Unsupported",
           "kind": {
             "class": "org/xml/sax/XMLReader",
+            "type": "UnresolvedClass"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "class": "org/xml/sax/ext/DefaultHandler2",
             "type": "UnresolvedClass"
           }
         },

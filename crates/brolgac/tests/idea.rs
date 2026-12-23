@@ -20,9 +20,11 @@ fn after<'a>(text: &'a str, start: &str) -> &'a str {
 fn idea_project_matches_the_library_build() {
     let workspace = stdlib::workspace_root();
     let scratch = TempDir::new().expect("a scratch folder");
-    let build_out = scratch.path().join("build");
-    let idea = scratch.path().join("idea");
-    let generated = scratch.path().join("generated");
+    // The script writes the path without links, and the temporary folder of macOS is behind one.
+    let scratch_path = scratch.path().canonicalize().expect("the scratch folder");
+    let build_out = scratch_path.join("build");
+    let idea = scratch_path.join("idea");
+    let generated = scratch_path.join("generated");
 
     // The build's javac run: its flags, and the `--patch-module` value whose last folder holds the
     // generated class.

@@ -945,6 +945,9 @@ impl Drop for ScratchDir {
 #[derive(Clone, Copy)]
 pub(crate) enum IrText {
     Keep,
+    /// Keeps the IR and compiles every function into the optimized build, so a test can read the
+    /// lowered body of a method that is inlined at every call.
+    KeepWithEveryBody,
     Drop,
 }
 
@@ -1042,7 +1045,9 @@ pub(crate) fn assert_class_dir_parity_in(
                     runtime_staticlib(),
                     &exe_path,
                     OptConfig {
-                        keep_ir_text: matches!(ir, IrText::Keep),
+                        keep_ir_text: !matches!(ir, IrText::Drop),
+                        drop_uncalled: opt_config.drop_uncalled
+                            && !matches!(ir, IrText::KeepWithEveryBody),
                         ..opt_config
                     },
                     settings,
@@ -1135,6 +1140,27 @@ pub(crate) fn assert_fixture_parity_release(
 pub(crate) fn assert_fixture_parity_keeping_ir(
     class_name: &str,
 ) -> (CompileArtifacts, CompileArtifacts) {
+    fixture_parity_with_ir(class_name, IrText::Keep)
+}
+
+/// [`assert_fixture_parity_keeping_ir`] with every function compiled into the optimized build,
+/// so a test can read the lowered body of a method that is inlined at every call.
+pub(crate) fn assert_fixture_parity_keeping_every_body(
+    class_name: &str,
+) -> (CompileArtifacts, CompileArtifacts) {
+    fixture_parity_with_ir(class_name, IrText::KeepWithEveryBody)
+}
+
+/// [`OptConfig::all_enabled`] with every function compiled, so a test can read the lowered body
+/// of a method that is inlined at every call.
+pub(crate) fn optimized_with_every_body() -> OptConfig {
+    OptConfig {
+        drop_uncalled: false,
+        ..OptConfig::all_enabled()
+    }
+}
+
+fn fixture_parity_with_ir(class_name: &str, ir: IrText) -> (CompileArtifacts, CompileArtifacts) {
     let workdir = TempDir::new().expect("failed to create temp dir");
     compile_java_stages(
         &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
@@ -1146,7 +1172,7 @@ pub(crate) fn assert_fixture_parity_keeping_ir(
         &[Invocation::default()],
         Default::default(),
         None,
-        IrText::Keep,
+        ir,
     )
 }
 

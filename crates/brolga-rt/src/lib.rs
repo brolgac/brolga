@@ -221,6 +221,14 @@ pub(crate) fn report(line: fmt::Arguments<'_>) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
+/// Takes each lock that a program may first need when memory has run out. On macOS a lock of `std`
+/// allocates when it is first taken, so a report or an exit would abort without a message there.
+#[cfg(target_os = "macos")]
+pub(crate) fn make_locks() {
+    drop(std::io::stderr().lock());
+    shutdown::make_lock();
+}
+
 /// Runs the shutdown hooks and ends the process with the given status, backing
 /// `java.lang.System.exit(int)`.
 #[unsafe(no_mangle)]
@@ -4668,7 +4676,8 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; 337]> = OnceLock::new();
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 338 } else { 337 }]> =
+        OnceLock::new();
     SPECS.get_or_init(|| {
         [
             // `jrt_exit` diverges (`-> !`), so its return type is declared explicitly as void.
@@ -4761,6 +4770,8 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 stdio::jrt_locale_encoding,
                 MayThrow::No,
             ),
+            #[cfg(target_os = "macos")]
+            rt0("jrt_name_encoding", stdio::jrt_name_encoding, MayThrow::No),
             rt0("jrt_nano_time", stdio::jrt_nano_time, MayThrow::No),
             // File calls report failure as a negated errno, which Java turns into the exception. A
             // write that has to wait copies its bytes, and throws when there is no memory for them.
@@ -7712,6 +7723,32 @@ mod tests {
             stderr.contains("java/lang/OutOfMemoryError") || stderr.contains("OutOfMemoryError"),
             "{stderr}"
         );
+    }
+
+    /// A program whose memory has run out still ends with its own status. The test runs itself in a
+    /// child process, since only the first lock of a process can need memory.
+    #[test]
+    #[cfg_attr(miri, ignore = "starts a process")]
+    fn a_program_ends_when_the_allocator_refuses() {
+        const CHILD: &str = "BROLGA_TEST_REFUSED_EXIT";
+        if std::env::var_os(CHILD).is_some() {
+            crate::gc::arm_cushion();
+            crate::rust_heap::refusing(crate::shutdown::complete_deletions);
+            std::process::exit(3);
+        }
+        let exe = std::env::current_exe().expect("the test binary has a path");
+        let out = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "tests::a_program_ends_when_the_allocator_refuses",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("the test binary starts");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{stderr}");
     }
 
     /// Reading the frames of a captured trace, and the text of each frame, takes no memory from

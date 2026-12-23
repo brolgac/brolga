@@ -63,7 +63,7 @@ Linux is unchanged. macOS has no `memfd_create` and no `/proc`, so there the obj
 
 - The object has a name on disk while the link runs. The same user can read or replace it, as they can the linker's staged output.
 - A power failure, or a signal that ends the shell and the compiler together, leaves the folder.
-- Mode 0700 keeps nobody out when the temporary folder passes an access control list on to new folders, when it is shared and not sticky, or on a volume that ignores ownership. The default temporary folder belongs to the user alone. Issue 541 is about the first case.
+- Mode 0700 keeps nobody out when the temporary folder is shared and not sticky, or on a volume that ignores ownership. The folder takes no access control entries from the temporary folder (issue 541). An entry on the temporary folder itself can still let its holder rename the private folder away. The default temporary folder belongs to the user alone.
 - A build needs `/bin/sh`, `/bin/rm` and `/bin/rmdir`, and starts one more process.
 
 ### What would reopen it

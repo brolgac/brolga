@@ -243,7 +243,7 @@ None.
 | Program | Outcome | Check findings | Detail |
 | --- | --- | --- | --- |
 | ParseOptions | pass | 0 |  |
-| TypedOptions | compile-gap | 6 | error[UnresolvedMethod:Reflection]: org.apache.commons.cli.Converter.lambda$static$2, line 69: Class.getConstructor(Class[]) is not available |
+| TypedOptions | compile-gap | 6 | error[UnresolvedMethod:ClassLookup]: org.apache.commons.cli.Converter.<clinit>, line 47: Class.forName(String) is not available |
 
 ## jbock
 

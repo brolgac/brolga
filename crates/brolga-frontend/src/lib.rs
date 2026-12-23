@@ -27,7 +27,6 @@ pub mod subtypes;
 
 use pliron::context::Context;
 use ristretto_classfile::ClassFile;
-use rustc_hash::FxHashSet;
 use thiserror::Error;
 
 use class_version::parse_program_class;
@@ -144,16 +143,16 @@ pub fn lift_program_bytes_for_check<'c>(
     lift_program_for_check(ctx, class_files)
 }
 
-/// Parses program and explicit `jstdlib` `.class` binaries for check mode, and returns the lifted
-/// program alongside the set of class names loaded from `stdlib`. Without `entry_class`, every
-/// concrete method is lifted. With it, that class must define `main`, and no body is lifted:
-/// reachability analysis lifts each method it reaches, as a compile does.
+/// Parses program and explicit `jstdlib` `.class` binaries for check mode and lifts them.
+/// Without `entry_class`, every concrete method is lifted. With it, that class must define
+/// `main`, and no body is lifted: reachability analysis lifts each method it reaches, as a
+/// compile does.
 pub fn lift_program_bytes_for_check_with_stdlib<'c>(
     ctx: &mut Context,
     program_binaries: &'c [Vec<u8>],
     stdlib_binaries: &'c [Vec<u8>],
     entry_class: Option<&str>,
-) -> Result<(LiftedProgram<'c>, FxHashSet<String>), FrontendError> {
+) -> Result<LiftedProgram<'c>, FrontendError> {
     let mut program = Vec::with_capacity(program_binaries.len());
     for bytes in program_binaries {
         program.push(parse_program_class(bytes)?);
@@ -164,23 +163,21 @@ pub fn lift_program_bytes_for_check_with_stdlib<'c>(
         replaced |= cf.class_name()?.to_rust_string() == services::CLASS_PATH_PROVIDERS;
     }
     let mut class_files = Vec::with_capacity(program_binaries.len() + stdlib_binaries.len());
-    let mut stdlib_names =
-        FxHashSet::with_capacity_and_hasher(stdlib_binaries.len(), Default::default());
     for bytes in stdlib_binaries {
         let cf = ClassFile::from_slice(bytes)?;
-        let name = cf.class_name()?.to_rust_string();
-        if replaced && name == services::CLASS_PATH_PROVIDERS {
+        if replaced && cf.class_name()?.to_rust_string() == services::CLASS_PATH_PROVIDERS {
             continue;
         }
-        stdlib_names.insert(name);
         class_files.push(cf);
     }
+    let passed_library = class_files.len();
     class_files.extend(program);
-    let lifted = match entry_class {
+    let mut lifted = match entry_class {
         Some(entry_class) => lift_program_lazily(ctx, None, class_files, entry_class)?,
         None => lift_program_for_check(ctx, class_files)?,
     };
-    Ok((lifted, stdlib_names))
+    lifted.passed_library = passed_library;
+    Ok(lifted)
 }
 
 /// Produces a deterministic ASCII symbol name for a JVM method.

@@ -6,7 +6,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::mem::{offset_of, size_of};
 
 use brolga_frontend::{
-    BytecodeSite, ChainId, Finding, FindingKind, FindingLocation, MethodId, ProgramMetadata,
+    BytecodeSite, ChainId, Finding, FindingKind, MethodId, ProgramMetadata,
     java_dialect::{
         ElemKind, JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaBinOp, JavaBrOp,
         JavaCastProofCheckOp, JavaCatchExceptionOp, JavaCheckCastOp, JavaCheckExceptionOp,
@@ -35,7 +35,7 @@ use pliron::{
     linked_list::LinkedList,
     op::Op,
     operation::Operation,
-    r#type::Typed,
+    r#type::{TypeHandle, Typed},
     value::Value,
 };
 
@@ -45,7 +45,10 @@ use super::{
         CallTarget, CallableFuncs, InlineStringCall, SymbolSet, classify_interface,
         classify_special, classify_static, classify_virtual,
     },
-    first_result_type, lower_type, resolve_field_layout, resolve_static_field_global,
+    class_words::ClassWords,
+    first_result_type,
+    gaps::{Names, finding_at, missing_type},
+    instance_field, lower_type, resolve_field_layout, resolve_static_field_global,
 };
 use crate::{
     CompilerError,
@@ -54,18 +57,18 @@ use crate::{
         JrtAllocArrayOp, JrtAllocObjectOp, JrtArrayLengthOp, JrtArrayLoadOp, JrtArrayStoreOp,
         JrtBinOp, JrtBrOp, JrtCallOp, JrtCallRuntimeOp, JrtCastProofCheckOp, JrtCatchExceptionOp,
         JrtCheckCastArrayOp, JrtCheckCastClassOp, JrtCheckCastInterfaceOp, JrtCheckExceptionOp,
-        JrtCheckReceiverOp, JrtClearExceptionOp, JrtCondBrOp, JrtConstClassOp, JrtConstF32Op,
-        JrtConstF64Op, JrtConstI32Op, JrtConstI64Op, JrtConstNullOp, JrtConstStringOp,
-        JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp, JrtICmpOp, JrtITableCallOp,
-        JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp, JrtInstanceOfClassOp,
-        JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadFieldOp, JrtLoadGlobalOp,
-        JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
-        JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp,
+        JrtCheckReceiverOp, JrtClassWordOp, JrtClearExceptionOp, JrtCondBrOp, JrtConstClassOp,
+        JrtConstF32Op, JrtConstF64Op, JrtConstI32Op, JrtConstI64Op, JrtConstNullOp,
+        JrtConstStringOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp, JrtICmpOp,
+        JrtITableCallOp, JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp,
+        JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadFieldOp,
+        JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp,
+        JrtMultiNewArrayOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp,
         JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp, JrtPtrCmpOp, JrtPtrType,
         JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp,
         JrtUnwindReturnOp, JrtVTableCallOp, TypeTestTarget,
     },
-    layout::{Layouts, ProgramLayout},
+    layout::{ArrayMetaLayout, Layouts},
     opt::{
         null_check::{CallTargets, Callee, with_call},
         unwrap_upcast,
@@ -101,7 +104,7 @@ pub(super) struct LowerCx<'a> {
     /// What a receiver check tests inline, by interface id.
     pub implementers: &'a InterfaceClasses,
     pub java_threads: JavaThreads,
-    pub class_compare_calls: FxHashSet<Ptr<Operation>>,
+    pub class_words: ClassWords,
 }
 
 impl<'a> LowerCx<'a> {
@@ -114,6 +117,12 @@ impl<'a> LowerCx<'a> {
             .expect("an interface in a call or check has a class layout")
             .meta_symbol
             .clone()
+    }
+
+    /// Whether `check`, a check that its operand is not null, reads a class word. What a word
+    /// stands for is never null, and a primitive type's word is zero.
+    fn checks_class_word(&self, check: Ptr<Operation>) -> bool {
+        self.class_words.holds(check.deref(self.ctx).get_operand(0))
     }
 
     /// Whether the op after `check` is an interface call on the same receiver that dispatches
@@ -195,20 +204,33 @@ impl<'a> LowerCx<'a> {
         );
     }
 
-    pub fn report_finding(
-        &mut self,
-        src_op: Ptr<Operation>,
-        kind: FindingKind,
-    ) -> Result<(), CompilerError> {
-        let site = self.op_locations.get(&src_op).copied();
-        let method = self.op_methods.get(&src_op).unwrap_or(self.current_method);
-        let finding = Finding::unsupported(kind, FindingLocation::from_method_site(method, site));
-        if self.fail_fast {
-            return Err(CompilerError::Unsupported(Box::new(finding)));
+    pub fn names(&self) -> Names<'_> {
+        Names {
+            metadata: self.metadata,
+            layout: self.layout,
+            funcs: self.callable_funcs(),
+            globals: self.defined_globals,
         }
-        self.findings.push(finding);
+    }
+
+    fn array_layout(&self, descriptor: &str) -> &ArrayMetaLayout {
+        self.layout
+            .array(descriptor)
+            .expect("an array type gap() found no gap in has a layout")
+    }
+
+    /// Records a gap in place of lowering `src_op`, with a stand-in for its result. Only `--check`
+    /// lowers an op with a gap, because a build stops at the walk that comes first.
+    pub fn report_gap(&mut self, src_op: Ptr<Operation>, kind: FindingKind) {
+        assert!(!self.fail_fast, "a build lowers an op with a gap: {kind:?}");
+        self.findings.push(finding_at(
+            kind,
+            src_op,
+            self.op_methods,
+            self.op_locations,
+            self.current_method,
+        ));
         self.emit_placeholder_result(src_op);
-        Ok(())
     }
 
     fn emit_placeholder_result(&mut self, src_op: Ptr<Operation>) {
@@ -280,6 +302,12 @@ impl<'a> LowerCx<'a> {
 #[op_interface]
 pub(super) trait LowerToJrt {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError>;
+
+    /// Why lowering cannot compile this op, if it cannot. An op that can have a reason resolves
+    /// what it names the same way in `lower`, which expects there to be none.
+    fn gap(&self, _ctx: &Context, _names: &Names<'_>) -> Option<FindingKind> {
+        None
+    }
 
     fn verify(_op: &dyn Op, _ctx: &Context) -> pliron::result::Result<()>
     where
@@ -362,28 +390,39 @@ impl LowerToJrt for JavaConstClassOp {
         let cls_name = self.class_name(cx.ctx);
         cx.assert_loadable(&cls_name);
         let meta_sym = if cls_name.starts_with('[') {
-            match cx.layout.array(&cls_name) {
-                Some(arr) => arr.meta_symbol.clone(),
-                None => return report_missing_array_class(cx, self.get_operation(), &cls_name),
-            }
-        } else if let Some(cls) = cx.layout.class(&cls_name) {
-            cls.meta_symbol.clone()
+            cx.array_layout(&cls_name).meta_symbol.clone()
         } else {
-            return cx.report_finding(
-                self.get_operation(),
-                FindingKind::UnresolvedClass { class: cls_name },
-            );
+            cx.layout
+                .class(&cls_name)
+                .expect("a class gap() found no gap in has a layout")
+                .meta_symbol
+                .clone()
         };
         let src_res = self.get_result(cx.ctx);
-        let lowered = JrtConstClassOp::new(cx.ctx, meta_sym);
-        cx.emit_and_bind(src_res, lowered);
+        if cx.class_words.ops.contains(&self.get_operation()) {
+            let word = JrtClassWordOp::new(cx.ctx, Some(meta_sym));
+            cx.emit_and_bind(src_res, word);
+        } else {
+            let lowered = JrtConstClassOp::new(cx.ctx, meta_sym);
+            cx.emit_and_bind(src_res, lowered);
+        }
         Ok(())
+    }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        missing_type(names.metadata, &self.class_name(ctx))
     }
 }
 
 #[op_interface_impl]
 impl LowerToJrt for JavaConstPrimitiveClassOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        if cx.class_words.ops.contains(&self.get_operation()) {
+            let src_res = self.get_result(cx.ctx);
+            let word = JrtClassWordOp::new(cx.ctx, None);
+            cx.emit_and_bind(src_res, word);
+            return Ok(());
+        }
         let descriptor = JrtConstI32Op::new(cx.ctx, self.descriptor(cx.ctx) as i32);
         let descriptor_val = descriptor.get_result(cx.ctx);
         cx.emit(descriptor);
@@ -480,17 +519,12 @@ impl LowerToJrt for JavaICmpOp {
 impl LowerToJrt for JavaRefCmpOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
         let src = self.get_operation();
-        let class_pair = (0..2).all(|i| {
-            src.deref(cx.ctx)
-                .get_operand(i)
-                .defining_op()
-                .is_some_and(|op| cx.class_compare_calls.contains(&op))
-        });
+        let words = (0..2).all(|i| cx.class_words.holds(src.deref(cx.ctx).get_operand(i)));
         let lhs = cx.operand(self, 0);
         let rhs = cx.operand(self, 1);
         let pred = self.pred(cx.ctx);
         let src_res = self.get_result(cx.ctx);
-        if class_pair {
+        if words {
             let lowered = JrtICmpOp::new(cx.ctx, pred, lhs, rhs);
             cx.emit_and_bind(src_res, lowered);
         } else {
@@ -518,20 +552,29 @@ impl LowerToJrt for JavaEnumLabelOp {
         let class = self.class_name(cx.ctx);
         let name = self.name(cx.ctx);
         let src_res = self.get_result(cx.ctx);
-        let sym = match resolve_static_field_global(
+        let sym = resolve_static_field_global(
             cx.metadata,
             cx.defined_globals,
             &class,
             &name,
             &self.descriptor(cx.ctx),
-        ) {
-            Ok(sym) => sym,
-            Err(kind) => return cx.report_finding(self.get_operation(), kind),
-        };
+        )
+        .expect("a field gap() found no gap in resolves");
         let ty = lower_type(cx.ctx, src_res.get_type(cx.ctx));
         let label = JrtEnumLabelOp::new(cx.ctx, class, name, sym, ty);
         cx.emit_and_bind(src_res, label);
         Ok(())
+    }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        resolve_static_field_global(
+            names.metadata,
+            names.globals,
+            &self.class_name(ctx),
+            &self.name(ctx),
+            &self.descriptor(ctx),
+        )
+        .err()
     }
 }
 
@@ -540,18 +583,20 @@ impl LowerToJrt for JavaNewOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
         let class_name = self.class_name(cx.ctx);
         cx.assert_loadable(&class_name);
-        let Some(cls) = cx.layout.class(&class_name) else {
-            return cx.report_finding(
-                self.get_operation(),
-                FindingKind::UnresolvedClass { class: class_name },
-            );
-        };
+        let cls = cx
+            .layout
+            .class(&class_name)
+            .expect("a class gap() found no gap in has a layout");
         let meta_sym = cls.meta_symbol.clone();
         let instance_size = cls.instance_size;
         let src_res = self.get_result(cx.ctx);
         let alloc = JrtAllocObjectOp::new(cx.ctx, meta_sym, instance_size);
         cx.emit_and_bind(src_res, alloc);
         Ok(())
+    }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        missing_type(names.metadata, &self.class_name(ctx))
     }
 }
 
@@ -562,11 +607,8 @@ impl LowerToJrt for JavaGetFieldOp {
         let name = self.name(cx.ctx);
         let descriptor = self.descriptor(cx.ctx);
         let nonnull = self.is_nonnull(cx.ctx);
-        let field_layout =
-            match resolve_field_layout(cx.metadata, cx.layout, &owner, &name, &descriptor) {
-                Ok(layout) => layout,
-                Err(kind) => return cx.report_finding(self.get_operation(), kind),
-            };
+        let field_layout = resolve_field_layout(cx.metadata, cx.layout, &owner, &name, &descriptor)
+            .expect("a field gap() found no gap in resolves");
         let obj = cx.operand(self, 0);
         let src_res = self.get_result(cx.ctx);
         let ty = lower_type(cx.ctx, src_res.get_type(cx.ctx));
@@ -585,6 +627,16 @@ impl LowerToJrt for JavaGetFieldOp {
         }
         Ok(())
     }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        instance_field(
+            names.metadata,
+            &self.owner(ctx),
+            &self.name(ctx),
+            &self.descriptor(ctx),
+        )
+        .err()
+    }
 }
 
 #[op_interface_impl]
@@ -594,11 +646,8 @@ impl LowerToJrt for JavaPutFieldOp {
         let name = self.name(cx.ctx);
         let descriptor = self.descriptor(cx.ctx);
         let nonnull = self.is_nonnull(cx.ctx);
-        let field_layout =
-            match resolve_field_layout(cx.metadata, cx.layout, &owner, &name, &descriptor) {
-                Ok(layout) => layout,
-                Err(kind) => return cx.report_finding(self.get_operation(), kind),
-            };
+        let field_layout = resolve_field_layout(cx.metadata, cx.layout, &owner, &name, &descriptor)
+            .expect("a field gap() found no gap in resolves");
         let obj = cx.operand(self, 0);
         let val = cx.operand(self, 1);
         let store = JrtStoreFieldOp::new(cx.ctx, obj, val, field_layout.offset, field_layout.kind);
@@ -607,6 +656,16 @@ impl LowerToJrt for JavaPutFieldOp {
         }
         cx.emit(store);
         Ok(())
+    }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        instance_field(
+            names.metadata,
+            &self.owner(ctx),
+            &self.name(ctx),
+            &self.descriptor(ctx),
+        )
+        .err()
     }
 }
 
@@ -698,20 +757,6 @@ impl LowerToJrt for JavaCheckCastOp {
 
 // --- Arrays ---
 
-/// Reports an array type whose innermost class is missing from the program. Every other array
-/// type the module names has a layout, by `layout::array_types_in`.
-fn report_missing_array_class(
-    cx: &mut LowerCx<'_>,
-    op: Ptr<Operation>,
-    desc: &str,
-) -> Result<(), CompilerError> {
-    let class = ProgramLayout::innermost_class(desc)
-        .filter(|class| cx.layout.class(class).is_none())
-        .unwrap_or_else(|| panic!("array type {desc} has no layout"))
-        .to_owned();
-    cx.report_finding(op, FindingKind::UnresolvedClass { class })
-}
-
 #[op_interface_impl]
 impl LowerToJrt for JavaNewArrayOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
@@ -726,12 +771,19 @@ impl LowerToJrt for JavaNewArrayOp {
             .descriptor()
             .to_owned();
         cx.assert_loadable(&desc);
-        let Some(arr) = cx.layout.array(&desc) else {
-            return report_missing_array_class(cx, self.get_operation(), &desc);
-        };
+        let arr = cx.array_layout(&desc);
         let alloc = JrtAllocArrayOp::new(cx.ctx, arr.meta_symbol.clone(), len, kind.byte_size());
         cx.emit_and_bind(src_res, alloc);
         Ok(())
+    }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        let ty = self.get_result(ctx).get_type(ctx);
+        let ty = ty.deref(ctx);
+        let array = ty
+            .downcast_ref::<JavaRefType>()
+            .expect("java.new_array yields a reference");
+        missing_type(names.metadata, array.descriptor())
     }
 }
 
@@ -741,14 +793,15 @@ impl LowerToJrt for JavaMultiNewArrayOp {
         let counts = cx.operands(self);
         let desc = self.descriptor(cx.ctx);
         cx.assert_loadable(&desc);
-        let Some(arr) = cx.layout.array(&desc) else {
-            return report_missing_array_class(cx, self.get_operation(), &desc);
-        };
-        let meta = arr.meta_symbol.clone();
+        let meta = cx.array_layout(&desc).meta_symbol.clone();
         let src_res = self.get_result(cx.ctx);
         let alloc = JrtMultiNewArrayOp::new(cx.ctx, meta, counts);
         cx.emit_and_bind(src_res, alloc);
         Ok(())
+    }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        missing_type(names.metadata, &self.descriptor(ctx))
     }
 }
 
@@ -833,16 +886,14 @@ impl LowerToJrt for JavaGetStaticOp {
         let name = self.name(cx.ctx);
         let descriptor = self.descriptor(cx.ctx);
         let src_res = self.get_result(cx.ctx);
-        let sym = match resolve_static_field_global(
+        let sym = resolve_static_field_global(
             cx.metadata,
             cx.defined_globals,
             &owner,
             &name,
             &descriptor,
-        ) {
-            Ok(sym) => sym,
-            Err(kind) => return cx.report_finding(self.get_operation(), kind),
-        };
+        )
+        .expect("a field gap() found no gap in resolves");
         let ty = lower_type(cx.ctx, src_res.get_type(cx.ctx));
         let nonnull = self.is_nonnull(cx.ctx);
         let load = JrtLoadGlobalOp::new(cx.ctx, sym.clone(), ty);
@@ -855,6 +906,17 @@ impl LowerToJrt for JavaGetStaticOp {
         }
         Ok(())
     }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        resolve_static_field_global(
+            names.metadata,
+            names.globals,
+            &self.owner(ctx),
+            &self.name(ctx),
+            &self.descriptor(ctx),
+        )
+        .err()
+    }
 }
 
 #[op_interface_impl]
@@ -863,20 +925,29 @@ impl LowerToJrt for JavaPutStaticOp {
         let owner = self.owner(cx.ctx);
         let name = self.name(cx.ctx);
         let descriptor = self.descriptor(cx.ctx);
-        let sym = match resolve_static_field_global(
+        let sym = resolve_static_field_global(
             cx.metadata,
             cx.defined_globals,
             &owner,
             &name,
             &descriptor,
-        ) {
-            Ok(sym) => sym,
-            Err(kind) => return cx.report_finding(self.get_operation(), kind),
-        };
+        )
+        .expect("a field gap() found no gap in resolves");
         let val = cx.operand(self, 0);
         let store = JrtStoreGlobalOp::new(cx.ctx, sym, val);
         cx.emit(store);
         Ok(())
+    }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        resolve_static_field_global(
+            names.metadata,
+            names.globals,
+            &self.owner(ctx),
+            &self.name(ctx),
+            &self.descriptor(ctx),
+        )
+        .err()
     }
 }
 
@@ -958,7 +1029,9 @@ impl LowerCx<'_> {
                 }
                 self.emit_call_result(src_op, call, has_res);
             }
-            CallTarget::Unresolved(kind) => return self.report_finding(src_op, kind),
+            CallTarget::Unresolved(kind) => {
+                panic!("lowering a call gap() found no gap in: {kind:?}")
+            }
         }
         Ok(())
     }
@@ -1017,30 +1090,51 @@ impl LowerCx<'_> {
     }
 }
 
+/// A `java` call op, which names the method it calls.
+trait CallOp {
+    fn target(&self, ctx: &Context, names: &Names<'_>) -> CallTarget;
+}
+
+impl CallOp for JavaInvokeStaticOp {
+    fn target(&self, ctx: &Context, names: &Names<'_>) -> CallTarget {
+        classify_static(
+            names.metadata,
+            &names.funcs,
+            &self.owner(ctx),
+            &self.name(ctx),
+            &self.descriptor(ctx),
+        )
+    }
+}
+
 #[op_interface_impl]
 impl LowerToJrt for JavaInvokeStaticOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
-        let target = classify_static(
-            cx.metadata,
-            &cx.callable_funcs(),
-            &self.owner(cx.ctx),
-            &self.name(cx.ctx),
-            &self.descriptor(cx.ctx),
-        );
+        let target = self.target(cx.ctx, &cx.names());
         cx.emit_call(self.get_operation(), target, false, false)
+    }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        self.target(ctx, names).into_gap()
+    }
+}
+
+impl CallOp for JavaInvokeSpecialOp {
+    fn target(&self, ctx: &Context, names: &Names<'_>) -> CallTarget {
+        classify_special(
+            names.metadata,
+            &names.funcs,
+            &self.owner(ctx),
+            &self.name(ctx),
+            &self.descriptor(ctx),
+        )
     }
 }
 
 #[op_interface_impl]
 impl LowerToJrt for JavaInvokeSpecialOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
-        let target = classify_special(
-            cx.metadata,
-            &cx.callable_funcs(),
-            &self.owner(cx.ctx),
-            &self.name(cx.ctx),
-            &self.descriptor(cx.ctx),
-        );
+        let target = self.target(cx.ctx, &cx.names());
         let check_null = self.checks_receiver_null(cx.ctx);
         if self.receiver_proven_nonnull(cx.ctx) {
             let receiver = cx.operand(self, 0);
@@ -1048,6 +1142,10 @@ impl LowerToJrt for JavaInvokeSpecialOp {
             cx.emit(check);
         }
         cx.emit_call(self.get_operation(), target, check_null, false)
+    }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        self.target(ctx, names).into_gap()
     }
 }
 
@@ -1064,6 +1162,9 @@ impl LowerToJrt for JavaDispatchCheckOp {
 #[op_interface_impl]
 impl LowerToJrt for JavaNonnullFoldCheckOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        if cx.checks_class_word(self.get_operation()) {
+            return Ok(());
+        }
         let value = cx.operand(self, 0);
         let check = if self.checks_receiver(cx.ctx) {
             JrtNonnullFoldCheckOp::for_receiver(cx.ctx, value)
@@ -1133,6 +1234,9 @@ impl LowerToJrt for JavaInstanceOfFoldCheckOp {
 #[op_interface_impl]
 impl LowerToJrt for JavaParamFactCheckOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        if cx.checks_class_word(self.get_operation()) {
+            return Ok(());
+        }
         let value = cx.operand(self, 0);
         let check = JrtNonnullParamCheckOp::new(cx.ctx, value, self.param(cx.ctx));
         cx.emit(check);
@@ -1160,6 +1264,9 @@ impl LowerToJrt for JavaFieldFactCheckOp {
 #[op_interface_impl]
 impl LowerToJrt for JavaFieldValueFactCheckOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        if cx.checks_class_word(self.get_operation()) {
+            return Ok(());
+        }
         let value = cx.operand(self, 0);
         let check = JrtNonnullFieldCheckOp::new(cx.ctx, value, self.field(cx.ctx));
         cx.emit(check);
@@ -1170,6 +1277,9 @@ impl LowerToJrt for JavaFieldValueFactCheckOp {
 #[op_interface_impl]
 impl LowerToJrt for JavaNonnullReturnCheckOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        if cx.checks_class_word(self.get_operation()) {
+            return Ok(());
+        }
         let value = cx.operand(self, 0);
         let check = JrtNonnullResultCheckOp::new(cx.ctx, value, self.method(cx.ctx));
         cx.emit(check);
@@ -1177,62 +1287,96 @@ impl LowerToJrt for JavaNonnullReturnCheckOp {
     }
 }
 
+impl CallOp for JavaInvokeVirtualOp {
+    fn target(&self, ctx: &Context, names: &Names<'_>) -> CallTarget {
+        classify_virtual(
+            names.metadata,
+            names.layout,
+            &names.funcs,
+            &self.owner(ctx),
+            &self.name(ctx),
+            &self.descriptor(ctx),
+        )
+    }
+}
+
 #[op_interface_impl]
 impl LowerToJrt for JavaInvokeVirtualOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
-        if cx.class_compare_calls.contains(&self.get_operation()) {
-            assert_eq!(
-                size_of::<usize>(),
-                size_of::<u64>(),
-                "class metadata load needs 64-bit pointers"
-            );
-            let receiver = cx.operand(self, 0);
-            let result = self.get_operation().deref(cx.ctx).get_result(0);
-            // The metadata address is an integer so GC does not treat it as a heap root
-            // while the second receiver is checked for null.
-            let word_ty = IntegerType::get(cx.ctx, 64, Signedness::Unsigned).into();
-            let load = JrtLoadFieldOp::new(
-                cx.ctx,
-                receiver,
-                u32::try_from(offset_of!(JrtObjectHeader, class_meta))
-                    .expect("object header offset fits in u32"),
-                ElemKind::Long,
-                word_ty,
-            );
-            cx.emit_and_bind(result, load);
+        if cx.class_words.ops.contains(&self.get_operation()) {
+            lower_class_word_call(cx, self.get_operation());
             return Ok(());
         }
         let owner = self.owner(cx.ctx);
         cx.assert_loadable(&owner);
-        let target = classify_virtual(
-            cx.metadata,
-            cx.layout,
-            &cx.callable_funcs(),
-            &owner,
-            &self.name(cx.ctx),
-            &self.descriptor(cx.ctx),
-        );
+        let target = self.target(cx.ctx, &cx.names());
         let nonnull = self.is_nonnull(cx.ctx);
         cx.emit_call(self.get_operation(), target, !nonnull, nonnull)
+    }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        self.target(ctx, names).into_gap()
+    }
+}
+
+impl CallOp for JavaInvokeInterfaceOp {
+    fn target(&self, ctx: &Context, names: &Names<'_>) -> CallTarget {
+        classify_interface(
+            names.metadata,
+            names.layout,
+            &names.funcs,
+            &self.owner(ctx),
+            &self.name(ctx),
+            &self.descriptor(ctx),
+        )
     }
 }
 
 #[op_interface_impl]
 impl LowerToJrt for JavaInvokeInterfaceOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        if cx.class_words.ops.contains(&self.get_operation()) {
+            lower_class_word_call(cx, self.get_operation());
+            return Ok(());
+        }
         let owner = self.owner(cx.ctx);
         cx.assert_loadable(&owner);
-        let target = classify_interface(
-            cx.metadata,
-            cx.layout,
-            &cx.callable_funcs(),
-            &owner,
-            &self.name(cx.ctx),
-            &self.descriptor(cx.ctx),
-        );
+        let target = self.target(cx.ctx, &cx.names());
         let nonnull = self.is_nonnull(cx.ctx);
         cx.emit_call(self.get_operation(), target, !nonnull, nonnull)
     }
+
+    fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        self.target(ctx, names).into_gap()
+    }
+}
+
+/// The type of a class word. It is an integer, so the collector does not treat a word as a heap
+/// root.
+pub(super) fn class_word_type(ctx: &mut Context) -> TypeHandle {
+    IntegerType::get(ctx, 64, Signedness::Unsigned).into()
+}
+
+/// Lowers a `getClass()` call that yields a class word: a load of the receiver's header, which
+/// throws as the call does when the receiver is null.
+fn lower_class_word_call(cx: &mut LowerCx<'_>, call: Ptr<Operation>) {
+    assert_eq!(
+        size_of::<usize>(),
+        size_of::<u64>(),
+        "class metadata load needs 64-bit pointers"
+    );
+    let receiver = cx.value_map[&call.deref(cx.ctx).get_operand(0)];
+    let result = call.deref(cx.ctx).get_result(0);
+    let word_ty = class_word_type(cx.ctx);
+    let load = JrtLoadFieldOp::new(
+        cx.ctx,
+        receiver,
+        u32::try_from(offset_of!(JrtObjectHeader, class_meta))
+            .expect("object header offset fits in u32"),
+        ElemKind::Long,
+        word_ty,
+    );
+    cx.emit_and_bind(result, load);
 }
 
 #[op_interface_impl]

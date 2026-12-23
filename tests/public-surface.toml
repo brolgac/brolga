@@ -124,6 +124,14 @@ names = [
 
 [[approved]]
 sort = "environment"
+by = "#597"
+why = "A privileged program on macOS removes it when it names a file. Any program already obeys it as the default time zone."
+names = [
+    "TZ",
+]
+
+[[approved]]
+sort = "environment"
 by = "0032"
 names = [
     "JAVA_HOME", "PATH",
@@ -503,6 +511,17 @@ names = ["CompletionService", "StampedReferences"]
 sort = "explanation"
 by = "#498"
 names = ["ClassLookup"]
+
+[[approved]]
+sort = "option"
+by = "#574"
+names = ["--agents.md"]
+
+[[approved]]
+sort = "explanation"
+by = "pending"
+why = "the two lists --agents.md points to; the implementer of #574 proposed the names"
+names = ["Differences", "LeftOut"]
 
 [[approved]]
 sort = "explanation"

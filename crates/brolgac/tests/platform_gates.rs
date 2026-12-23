@@ -14,11 +14,14 @@
 //! - a condition that a macro or a build script builds, or one on `target_arch`
 //! - which of two functions of one name a call reaches, since it follows a step's mark to its
 //!   tests by function names
+//!
+//! One more check is about the files themselves: no two may have names that differ only in case.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    process::Command,
 };
 
 const KINDS: [&str; 3] = [
@@ -562,6 +565,70 @@ fn every_platform_mark_gives_a_reason() {
         !found.ignored.is_empty() && !found.stepped.is_empty(),
         "the check read no marks"
     );
+}
+
+/// The groups of files or folders whose paths differ only in case, each in order.
+fn case_clashes<'a>(files: impl IntoIterator<Item = &'a str>) -> Vec<Vec<&'a str>> {
+    let mut spellings: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    for file in files {
+        let ends = file.match_indices('/').map(|(at, _)| at);
+        for end in ends.chain([file.len()]) {
+            let path = &file[..end];
+            spellings
+                .entry(path.to_lowercase())
+                .or_default()
+                .insert(path);
+        }
+    }
+    spellings
+        .into_values()
+        .filter(|paths| paths.len() > 1)
+        .map(|paths| paths.into_iter().collect())
+        .collect()
+}
+
+/// The usual volume of a Mac holds only one of two such files, so a checkout there lacks the
+/// other. Git knows both on every system. A copy of the sources without Git's folder is not
+/// checked.
+#[test]
+fn no_two_tracked_files_differ_only_in_case() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    if !root.join(".git").exists() {
+        println!("no .git folder, so the tracked files are unknown");
+        return;
+    }
+    let listed = Command::new("git")
+        // A container can hold the checkout under another user, which Git refuses by itself.
+        .args(["-c", "safe.directory=*", "ls-files", "-z"])
+        .current_dir(&root)
+        .output()
+        .expect("run git");
+    assert!(
+        listed.status.success(),
+        "git ls-files: {}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let files = String::from_utf8(listed.stdout).expect("tracked names are UTF-8");
+    let clashes = case_clashes(files.split_terminator('\0'));
+    assert!(!files.is_empty(), "git lists the tracked files");
+    assert!(
+        clashes.is_empty(),
+        "these names differ only in case: {clashes:?}"
+    );
+}
+
+#[test]
+fn a_name_that_differs_only_in_case_is_found() {
+    assert_eq!(
+        case_clashes(["a/One.java", "a/Two.java", "a/one.java"]),
+        [["a/One.java", "a/one.java"]]
+    );
+    assert_eq!(
+        case_clashes(["Tests/a", "tests/b"]),
+        [["Tests", "tests"]],
+        "a folder clashes too"
+    );
+    assert!(case_clashes(["a/b", "a/c", "b/a"]).is_empty());
 }
 
 fn scan_text(text: &str) -> Found {

@@ -62,9 +62,23 @@ pub unsafe extern "C" fn jrt_system_host_properties(buf: *mut JrtObjectHeader) -
         block.push(0);
     };
 
+    #[cfg(target_os = "macos")]
+    {
+        // The JVM kept the system's name of before 2016.
+        put("os.name", b"Mac OS X");
+        if let Some(version) = crate::platform::product_version() {
+            put("os.version", &version);
+        }
+        if let Some(folder) = crate::platform::temporary_folder() {
+            put("java.io.tmpdir", &folder);
+        }
+        put("sun.jnu.encoding", b"UTF-8");
+    }
     // SAFETY: `uname` fills the whole struct when it succeeds.
+    #[cfg(target_os = "linux")]
     let mut uts = unsafe { MaybeUninit::<libc::utsname>::zeroed().assume_init() };
     // SAFETY: `uts` is a writable `utsname`.
+    #[cfg(target_os = "linux")]
     if unsafe { libc::uname(&mut uts) } == 0 {
         // SAFETY: On success both fields hold NUL-terminated strings.
         let (sysname, release) = unsafe {

@@ -48,7 +48,7 @@ use crate::{
         SynthesizedLambda, emit_lambda_clinit, emit_lambda_init, emit_lambda_sam,
         jvm_type_descriptor, name_lambdas, resolve_dynamic_bootstrap, resolve_indy,
     },
-    is_library_class,
+    is_jdk_class, is_library_class,
     java_dialect::{
         ElemKind, JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaBinOp, JavaBinOpKind,
         JavaBrOp, JavaCatchExceptionOp, JavaCheckCastOp, JavaCheckExceptionOp, JavaCheckReceiverOp,
@@ -100,6 +100,10 @@ pub struct LiftedProgram<'c> {
     /// Every concrete method, where its body comes from, and the class file order of methods
     /// and static fields.
     bodies: MethodBodies<'c>,
+    /// The input classes, in class path order.
+    class_names: Vec<String>,
+    /// How many of the first `class_names` were passed as the standard library.
+    pub(crate) passed_library: usize,
 }
 
 /// One typed `catch` handler declared in a method's JVM `Code` exception table.
@@ -232,6 +236,16 @@ impl<'c> LiftedProgram<'c> {
     /// Every concrete method, lifted or not.
     pub fn concrete_methods(&self) -> &ConcreteMethods {
         &self.bodies.sources
+    }
+
+    /// Which classes the reports list with the library's issues. These are the classes passed
+    /// as the standard library, and those with a name that only the library or the JDK has.
+    pub fn library_classes(&self) -> impl Fn(&str) -> bool + '_ {
+        let passed: FxHashSet<&str> = self.class_names[..self.passed_library]
+            .iter()
+            .map(String::as_str)
+            .collect();
+        move |class| passed.contains(class) || is_library_class(class) || is_jdk_class(class)
     }
 
     /// Finalizers declared by classes that can have instances. An inherited finalizer is
@@ -992,6 +1006,8 @@ fn load_program<'c>(
             sources: ConcreteMethods(sources),
             order,
         },
+        class_names,
+        passed_library: library_len,
     })
 }
 

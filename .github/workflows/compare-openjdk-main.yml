@@ -33,6 +33,7 @@ jobs:
         run: python3 scripts/corpus_fetch.py --only teavm-classlib
       - name: Compare first-parent steps
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
           AFTER_SHA: ${{ github.sha }}

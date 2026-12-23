@@ -258,7 +258,15 @@ pub unsafe extern "C" fn jrt_fs_remove_at(
     };
     // SAFETY: The handle owns an open folder and `name` is NUL terminated.
     if unsafe { crate::platform::unlinkat(directory_fd(handle), name.as_ptr(), flags) } < 0 {
-        -errno()
+        let error = errno();
+        // The JVM shows what the system answers to the removal of a folder as a file.
+        #[cfg(target_os = "macos")]
+        let error = if error == libc::EISDIR {
+            libc::EPERM
+        } else {
+            error
+        };
+        -error
     } else {
         0
     }
@@ -350,6 +358,30 @@ pub unsafe extern "C" fn jrt_fs_chmod_at(
         let rc = unsafe { libc::fchmodat(dirfd, name.as_ptr(), mode as libc::mode_t, 0) };
         return if rc < 0 { -errno() } else { 0 };
     }
+    chmod_entry(dirfd, name, mode)
+}
+
+/// Changes the permissions of the entry `name` in `dirfd` itself, a link too, whether or not this
+/// user can open it, as the JVM does on macOS.
+#[cfg(target_os = "macos")]
+fn chmod_entry(dirfd: libc::c_int, name: &CStr, mode: i32) -> i32 {
+    let mode = mode as libc::mode_t;
+    // An empty name is the folder itself for this change alone.
+    // SAFETY: The directory descriptor is open and `name` is a C string.
+    let rc = unsafe {
+        if name.is_empty() {
+            libc::fchmod(dirfd, mode)
+        } else {
+            libc::fchmodat(dirfd, name.as_ptr(), mode, libc::AT_SYMLINK_NOFOLLOW)
+        }
+    };
+    if rc < 0 { -errno() } else { 0 }
+}
+
+/// Changes the permissions of the entry `name` in `dirfd` through a descriptor. A link is refused.
+#[cfg(target_os = "linux")]
+#[inline(always)]
+fn chmod_entry(dirfd: libc::c_int, name: &CStr, mode: i32) -> i32 {
     let flags =
         libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_NOFOLLOW;
     // SAFETY: The handle owns an open directory and `name` is a C string.
@@ -471,15 +503,12 @@ fn host_errno() -> i32 {
 pub unsafe extern "C" fn jrt_fs_usable_space(path: *const JrtObjectHeader) -> i64 {
     // SAFETY: The caller guarantees a live NUL-terminated array.
     let path = unsafe { c_path(path) };
-    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: `path` is a C string and `stat` points to writable storage.
-    if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } < 0 {
-        return -i64::from(errno());
+    match crate::platform::available_blocks(path) {
+        Some((blocks, size)) => {
+            (u128::from(blocks) * u128::from(size)).min(i64::MAX as u128) as i64
+        }
+        None => -i64::from(errno()),
     }
-    // SAFETY: `statvfs` succeeded and initialized the structure.
-    let stat = unsafe { stat.assume_init() };
-    let bytes = u128::from(stat.f_bavail) * u128::from(stat.f_frsize);
-    bytes.min(i64::MAX as u128) as i64
 }
 
 /// The path bytes of a NUL-terminated `byte[]`.
@@ -1213,6 +1242,20 @@ pub unsafe extern "C" fn jrt_fs_copy_metadata(
     let user = attributes[ATTR_USER] as libc::uid_t;
     let group = attributes[ATTR_GROUP] as libc::gid_t;
     let source = attributes[ATTR_MODE] as libc::mode_t;
+    #[cfg(target_os = "macos")]
+    let clone = is_clone(from, to, attributes);
+    // The mode may forbid every attribute, so these come while the copy is still private. Outside
+    // a clone the JVM's copy of a read-only file loses the attributes, but the fork is contents.
+    #[cfg(target_os = "macos")]
+    if let Err(error) = copy_resource_fork(from, to) {
+        return -error;
+    }
+    #[cfg(target_os = "macos")]
+    if clone {
+        copy_extended_attributes(from, to);
+    }
+    #[cfg(target_os = "macos")]
+    let source = if clone { source & 0o1777 } else { source };
     // SAFETY: `fchown` reads no memory.
     let owned = unsafe { libc::fchown(to, user, group) } == 0;
     let mode = if owned {
@@ -1229,7 +1272,12 @@ pub unsafe extern "C" fn jrt_fs_copy_metadata(
     if unsafe { libc::fchmod(to, mode) } < 0 {
         return -errno();
     }
+    #[cfg(target_os = "linux")]
     copy_extended_attributes(from, to);
+    #[cfg(target_os = "macos")]
+    if !clone {
+        copy_extended_attributes(from, to);
+    }
     let times = [
         libc::timespec {
             tv_sec: attributes[ATTR_ACCESSED_SECONDS],
@@ -1242,10 +1290,13 @@ pub unsafe extern "C" fn jrt_fs_copy_metadata(
     ];
     // SAFETY: `times` holds the two entries `futimens` reads.
     if unsafe { libc::futimens(to, times.as_ptr()) } < 0 {
-        -errno()
-    } else {
-        0
+        return -errno();
     }
+    #[cfg(target_os = "macos")]
+    if clone {
+        finish_clone(from, to);
+    }
+    0
 }
 
 /// Gives the symbolic link `path` the owner and group in `attributes`, as far as the caller may.
@@ -1293,7 +1344,7 @@ pub unsafe extern "C" fn jrt_fs_readlink(
 ) -> i32 {
     // SAFETY: The caller guarantees a live NUL-terminated array.
     let path = unsafe { c_path(path) };
-    // Linux stores no link target longer than PATH_MAX.
+    // Neither system stores a link target longer than PATH_MAX.
     let mut target = vec![0u8; libc::PATH_MAX as usize];
     // SAFETY: `path` is a C string and `target` holds `target.len()` writable bytes.
     let n = unsafe { libc::readlink(path.as_ptr(), target.as_mut_ptr().cast(), target.len()) };
@@ -1753,7 +1804,7 @@ pub unsafe extern "C" fn jrt_fs_remove_in(
     }
 }
 
-/// The target of the symbolic link that `fd` holds open with `O_PATH | O_NOFOLLOW`, as the link
+/// The target of the symbolic link that `fd` holds open with `OPEN_PATH_FLAGS`, as the link
 /// stores it, with the call and the full length returned as for [`jrt_fs_readlink`]. Reads the
 /// link the descriptor holds, whatever the name it was opened by now means.
 ///
@@ -1761,11 +1812,11 @@ pub unsafe extern "C" fn jrt_fs_remove_in(
 /// `buf` must be a live `byte[]`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_fs_descriptor_readlink(fd: i32, buf: *mut JrtObjectHeader) -> i32 {
-    // Linux stores no link target longer than PATH_MAX.
+    // Neither system stores a link target longer than PATH_MAX.
     let mut target = vec![0u8; libc::PATH_MAX as usize];
-    // SAFETY: The empty path names the descriptor's own link, and `target` holds
-    // `target.len()` writable bytes.
-    let n = unsafe { libc::readlinkat(fd, c"".as_ptr(), target.as_mut_ptr().cast(), target.len()) };
+    // SAFETY: `target` holds `target.len()` writable bytes.
+    let n =
+        unsafe { crate::platform::read_open_link(fd, target.as_mut_ptr().cast(), target.len()) };
     if n < 0 {
         return -errno();
     }
@@ -1884,45 +1935,247 @@ pub unsafe extern "C" fn jrt_fs_write_hooked(
     0
 }
 
+/// Fills `out` with what `fstatat` reports about `path`, relative to `dirfd` as `flags` say, or
+/// about `dirfd` itself with `EMPTY_PATH`. Neither call opens the file, so its own mode does not
+/// matter.
 #[cfg(target_os = "macos")]
 fn read_attributes(
-    _dirfd: libc::c_int,
-    _path: &CStr,
-    _flags: libc::c_int,
-    _out: &mut [i64; ATTR_SLOTS],
+    dirfd: libc::c_int,
+    path: &CStr,
+    flags: libc::c_int,
+    out: &mut [i64; ATTR_SLOTS],
 ) -> i32 {
-    panic!("macOS file attributes need a birth-time availability check")
+    let itself = flags & crate::platform::EMPTY_PATH != 0;
+    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `path` is a C string and `st` is writable.
+    let rc = unsafe {
+        if itself {
+            libc::fstat(dirfd, st.as_mut_ptr())
+        } else {
+            libc::fstatat(dirfd, path.as_ptr(), st.as_mut_ptr(), flags)
+        }
+    };
+    if rc < 0 {
+        return -errno();
+    }
+    // SAFETY: The call filled `st` when it returned 0.
+    let st = unsafe { st.assume_init() };
+    out[ATTR_KIND] = kind_of(st.st_mode);
+    out[ATTR_SIZE] = st.st_size;
+    out[ATTR_DEVICE] = i64::from(st.st_dev);
+    out[ATTR_INODE] = st.st_ino as i64;
+    out[ATTR_MODE] = i64::from(st.st_mode & 0o7777);
+    out[ATTR_TYPE] = i64::from(st.st_mode & libc::S_IFMT);
+    out[ATTR_USER] = i64::from(st.st_uid);
+    out[ATTR_GROUP] = i64::from(st.st_gid);
+    out[ATTR_MODIFIED_SECONDS] = st.st_mtime;
+    out[ATTR_MODIFIED_NANOS] = st.st_mtime_nsec;
+    out[ATTR_ACCESSED_SECONDS] = st.st_atime;
+    out[ATTR_ACCESSED_NANOS] = st.st_atime_nsec;
+    out[ATTR_CHANGED_SECONDS] = st.st_ctime;
+    out[ATTR_CHANGED_NANOS] = st.st_ctime_nsec;
+    out[ATTR_LINKS] = i64::from(st.st_nlink);
+    out[ATTR_RDEV] = i64::from(st.st_rdev);
+    // The JVM reports whole seconds, and the start of 1970 where the file system keeps no such
+    // time, as in `/dev`. `stat` gives one there too.
+    let kept = keeps_birth_time(dirfd, path, flags, itself);
+    out[ATTR_HAS_BIRTH] = 1;
+    out[ATTR_BIRTH_SECONDS] = if kept { st.st_birthtime } else { 0 };
+    out[ATTR_BIRTH_NANOS] = 0;
+    0
 }
 
+/// Whether the file system keeps a creation time for the file that [`read_attributes`] reads.
+#[cfg(target_os = "macos")]
+fn keeps_birth_time(dirfd: libc::c_int, path: &CStr, flags: libc::c_int, itself: bool) -> bool {
+    /// What `getattrlist` writes for the two attributes asked for, packed to 4 bytes.
+    #[repr(C, packed(4))]
+    struct Answer {
+        length: u32,
+        returned: libc::attribute_set_t,
+        created: libc::timespec,
+    }
+    // SAFETY: Both hold only integers, for which zero is a value.
+    let (mut wanted, mut answer): (libc::attrlist, Answer) = unsafe { std::mem::zeroed() };
+    wanted.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    wanted.commonattr = libc::ATTR_CMN_RETURNED_ATTRS | libc::ATTR_CMN_CRTIME;
+    let options = if flags & libc::AT_SYMLINK_NOFOLLOW != 0 {
+        libc::FSOPT_NOFOLLOW
+    } else {
+        0
+    };
+    let (list, buffer, size) = (
+        (&raw mut wanted).cast(),
+        (&raw mut answer).cast(),
+        size_of::<Answer>(),
+    );
+    // SAFETY: `path` is a C string, `wanted` is a filled list and `answer` has `size` bytes.
+    let rc = unsafe {
+        if itself {
+            libc::fgetattrlist(dirfd, list, buffer, size, options)
+        } else {
+            libc::getattrlistat(dirfd, path.as_ptr(), list, buffer, size, options.into())
+        }
+    };
+    let returned = answer.returned;
+    rc == 0 && returned.commonattr & libc::ATTR_CMN_CRTIME != 0
+}
+
+/// As on Linux. ExFAT and FAT are the file systems that cannot refuse to replace.
 #[cfg(target_os = "macos")]
 fn rename_noreplace(dirfd: libc::c_int, from: &CStr, to: &CStr) -> i32 {
     // SAFETY: Both paths are NUL-terminated strings and dirfd names the directory.
     let rc =
         unsafe { libc::renameatx_np(dirfd, from.as_ptr(), dirfd, to.as_ptr(), libc::RENAME_EXCL) };
-    if rc == 0 { 0 } else { -errno() }
+    if rc == 0 {
+        return 0;
+    }
+    if host_errno() != libc::ENOTSUP {
+        return -errno();
+    }
+    // SAFETY: Both are C strings.
+    if unsafe { libc::renameat(dirfd, from.as_ptr(), dirfd, to.as_ptr()) } < 0 {
+        -errno()
+    } else {
+        0
+    }
 }
 
+/// A part of a file's contents that macOS keeps as an extended attribute.
 #[cfg(target_os = "macos")]
-fn copy_extended_attributes(_from: i32, _to: i32) {
-    panic!("macOS extended attribute and ACL copying is not implemented");
+const RESOURCE_FORK: &CStr = c"com.apple.ResourceFork";
+
+/// Copies the extended attributes of `from` as far as the target file system and the caller's
+/// privileges allow. The access control list is not among them, as in a copy the JVM makes, and
+/// [`copy_resource_fork`] copies the resource fork.
+#[cfg(target_os = "macos")]
+fn copy_extended_attributes(from: i32, to: i32) {
+    // SAFETY: A null list of no length asks for the size.
+    let size = unsafe { libc::flistxattr(from, std::ptr::null_mut(), 0, 0) };
+    if size <= 0 {
+        return;
+    }
+    let mut names = vec![0_u8; size as usize];
+    // SAFETY: `names` holds that many writable bytes.
+    let n = unsafe { libc::flistxattr(from, names.as_mut_ptr().cast(), names.len(), 0) };
+    let mut value = Vec::new();
+    for name in names[..n.max(0) as usize].split_inclusive(|&b| b == 0) {
+        let name = CStr::from_bytes_with_nul(name).expect("the kernel ends each name with a NUL");
+        if name == RESOURCE_FORK {
+            continue;
+        }
+        let name = name.as_ptr();
+        // SAFETY: `name` is a C string, and a null value of no length asks for the size.
+        let size = unsafe { libc::fgetxattr(from, name, std::ptr::null_mut(), 0, 0, 0) };
+        if size < 0 {
+            continue;
+        }
+        value.resize(size as usize, 0_u8);
+        // SAFETY: `name` is a C string and `value` holds `value.len()` writable bytes.
+        let len =
+            unsafe { libc::fgetxattr(from, name, value.as_mut_ptr().cast(), value.len(), 0, 0) };
+        if len >= 0 {
+            // SAFETY: `name` is a C string and the first `len` bytes of `value` are filled.
+            unsafe { libc::fsetxattr(to, name, value.as_ptr().cast(), len as usize, 0, 0) };
+        }
+    }
 }
 
-// Keep the shared attribute layout declared while macOS attributes stop at the #526 boundary.
+/// Copies the resource fork, if `from` has one. A fork that does not arrive whole is an error,
+/// because a move deletes its source afterwards. It is asked for by name, so that a list of
+/// attributes that cannot be read does not pass for a file without a fork.
+///
+/// It can be as large as a file and goes in parts. No other attribute takes a position.
 #[cfg(target_os = "macos")]
-const _: [usize; 12] = [
-    ATTR_SIZE,
-    ATTR_DEVICE,
-    ATTR_INODE,
-    ATTR_CHANGED_SECONDS,
-    ATTR_CHANGED_NANOS,
-    ATTR_LINKS,
-    ATTR_RDEV,
-    ATTR_BIRTH_SECONDS,
-    ATTR_BIRTH_NANOS,
-    ATTR_HAS_BIRTH,
-    ATTR_TYPE,
-    ATTR_KIND,
-];
+fn copy_resource_fork(from: i32, to: i32) -> Result<(), i32> {
+    let name = RESOURCE_FORK.as_ptr();
+    let mut part = vec![0_u8; 1 << 20];
+    let mut at = 0_u32;
+    loop {
+        // SAFETY: `name` is a C string and `part` holds `part.len()` writable bytes.
+        let n = unsafe { libc::fgetxattr(from, name, part.as_mut_ptr().cast(), part.len(), at, 0) };
+        if n < 0 {
+            let none = at == 0 && matches!(host_errno(), libc::ENOATTR | libc::ENOTSUP);
+            return if none { Ok(()) } else { Err(errno()) };
+        }
+        if n == 0 {
+            return Ok(());
+        }
+        // SAFETY: `name` is a C string and the first `n` bytes of `part` are filled.
+        if unsafe { libc::fsetxattr(to, name, part.as_ptr().cast(), n as usize, at, 0) } < 0 {
+            return Err(errno());
+        }
+        at = at.checked_add(n as u32).ok_or(libc::EFBIG)?;
+        // A full HFS+ volume reports success for a part it did not store. The size shows that only
+        // until a later part is stored, which leaves a hole before it.
+        // SAFETY: `name` is a C string, and a null value of no length asks for the size.
+        let stored = unsafe { libc::fgetxattr(to, name, std::ptr::null_mut(), 0, 0, 0) };
+        if i64::from(at) != stored as i64 {
+            return Err(libc::ENOSPC);
+        }
+    }
+}
+
+/// Whether the JVM's copy of the file `from` to `to` is a clone, which macOS makes within an APFS
+/// volume. A clone keeps more than another copy: the attributes of a file nobody may write, the
+/// flags and the creation time. It loses the set-id bits.
+#[cfg(target_os = "macos")]
+fn is_clone(from: i32, to: i32, attributes: &[i64; ATTR_SLOTS]) -> bool {
+    let volume = |fd| {
+        let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+        // SAFETY: `stat` is writable.
+        if unsafe { libc::fstatfs(fd, stat.as_mut_ptr()) } < 0 {
+            return None;
+        }
+        // SAFETY: `fstatfs` succeeded and initialized the structure.
+        let stat = unsafe { stat.assume_init() };
+        // SAFETY: The kernel ends the type's name with a NUL.
+        let apfs = unsafe { CStr::from_ptr(stat.f_fstypename.as_ptr()) } == c"apfs";
+        // SAFETY: A zeroed `stat` is a valid value for `fstat` to overwrite.
+        let mut file: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: `file` is writable.
+        let read = unsafe { libc::fstat(fd, &mut file) } == 0;
+        (apfs && read).then_some(file.st_dev)
+    };
+    attributes[ATTR_KIND] == KIND_FILE && volume(from).is_some_and(|v| volume(to) == Some(v))
+}
+
+/// Gives `to` the flags and the creation time of `from`, as far as the caller may. This comes last,
+/// because an older modification time moves the creation time back.
+///
+/// The flags that lock a file are left out: a locked file cannot be renamed, and a copy that
+/// replaces a file is renamed after this.
+#[cfg(target_os = "macos")]
+fn finish_clone(from: i32, to: i32) {
+    // SAFETY: A zeroed `stat` is a valid value for `fstat` to overwrite.
+    let mut source: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `source` is writable.
+    if unsafe { libc::fstat(from, &mut source) } < 0 {
+        return;
+    }
+    let mut created = libc::timespec {
+        tv_sec: source.st_birthtime,
+        tv_nsec: source.st_birthtime_nsec,
+    };
+    // SAFETY: The list holds only integers, for which zero is a value.
+    let mut wanted: libc::attrlist = unsafe { std::mem::zeroed() };
+    wanted.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    wanted.commonattr = libc::ATTR_CMN_CRTIME;
+    let flags = source.st_flags & (libc::UF_NODUMP | libc::UF_OPAQUE | libc::UF_HIDDEN);
+    // SAFETY: `wanted` is a filled list, and `created` holds the one attribute it names.
+    unsafe {
+        libc::fsetattrlist(
+            to,
+            (&raw mut wanted).cast(),
+            (&raw mut created).cast(),
+            size_of::<libc::timespec>(),
+            0,
+        );
+        if flags != 0 {
+            libc::fchflags(to, flags);
+        }
+    }
+}
 
 /// The last call's error number as Java code knows it. Compare [`host_errno`] with `libc`'s
 /// constants.
@@ -1978,6 +2231,186 @@ mod tests {
         fs::create_dir(folder.join("folder")).expect("a folder");
         symlink("file", folder.join("link")).expect("a link");
         symlink("nowhere", folder.join("dangling")).expect("a dangling link");
+    }
+
+    /// What [`read_attributes`] stores, or its error.
+    fn attributes(dirfd: i32, path: &Path, flags: i32) -> Result<[i64; ATTR_SLOTS], i32> {
+        let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).expect("no NUL");
+        let mut out = [0; ATTR_SLOTS];
+        match read_attributes(dirfd, &path, flags, &mut out) {
+            0 => Ok(out),
+            error => Err(-error),
+        }
+    }
+
+    /// A file's attributes do not depend on whether this user can open it, or on opening it.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no such files")]
+    fn attributes_are_read_without_opening_the_file() {
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+
+        // A socket's name has room for about 100 bytes.
+        let base = PathBuf::from(format!("/tmp/brolga-attr-{}", std::process::id()));
+        files(&base);
+        let _listener = UnixListener::bind(base.join("socket")).expect("a socket");
+        let fifo = std::ffi::CString::new(base.join("fifo").as_os_str().as_encoded_bytes())
+            .expect("no NUL in the name");
+        // SAFETY: `fifo` is a C string.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "a FIFO");
+        fs::set_permissions(base.join("file"), fs::Permissions::from_mode(0o0)).expect("mode 000");
+
+        for name in ["file", "folder", "link", "dangling", "socket", "fifo"] {
+            let real = fs::symlink_metadata(base.join(name)).expect("its metadata");
+            let got = attributes(libc::AT_FDCWD, &base.join(name), libc::AT_SYMLINK_NOFOLLOW)
+                .unwrap_or_else(|error| panic!("{name}: error {error}"));
+            assert_eq!(got[ATTR_SIZE], real.len() as i64, "size of {name}");
+            assert_eq!(got[ATTR_INODE], real.ino() as i64, "inode of {name}");
+            assert_eq!(got[ATTR_MODIFIED_SECONDS], real.mtime(), "time of {name}");
+            assert_eq!(
+                got[ATTR_MODIFIED_NANOS],
+                real.mtime_nsec(),
+                "time of {name}"
+            );
+        }
+
+        // Nobody writes to the FIFO, and the JVM on macOS waits for a writer here.
+        let mut times = vec![0_u64; ARRAY_PAYLOAD_OFFSET.div_ceil(8) + 4];
+        times[ARRAY_PAYLOAD_OFFSET.div_ceil(8)] = 1_500_000_000;
+        let path = java_path(&base.join("fifo"));
+        // SAFETY: `path` is a live NUL-terminated `byte[]`, and `times` has room for four longs.
+        let rc = unsafe {
+            jrt_fs_set_times(path.as_ptr().cast(), TIMES_MODIFIED, times.as_ptr().cast())
+        };
+        assert_eq!(rc, 0, "the FIFO's time is set");
+        let fifo = fs::symlink_metadata(base.join("fifo")).expect("its metadata");
+        assert_eq!(fifo.mtime(), 1_500_000_000);
+
+        // An empty name is no file, and the open folder is read when no name is given.
+        let folder = fs::File::open(&base).expect("the folder opens");
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&folder);
+        let empty = attributes(fd, Path::new(""), 0);
+        assert_eq!(empty.expect_err("an empty name"), libc::ENOENT);
+        let open = attributes(fd, Path::new(""), crate::platform::EMPTY_PATH)
+            .expect("the open folder reads");
+        let real = folder.metadata().expect("its metadata");
+        assert_eq!(open[ATTR_INODE], real.ino() as i64);
+        fs::remove_dir_all(&base).expect("the folder goes");
+    }
+
+    /// The JVM's copy within an APFS volume is a clone. The temporary folder is on one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_copy_within_a_volume_keeps_what_a_clone_keeps() {
+        use std::os::{darwin::fs::MetadataExt as _, fd::AsRawFd, unix::fs::PermissionsExt};
+
+        let base = std::env::temp_dir().join(format!("brolga-clone-{}", std::process::id()));
+        files(&base);
+        let from = fs::File::open(base.join("file")).expect("the source opens");
+        // Longer than one part, so that a second one has to land at its place.
+        let fork: Vec<u8> = (0..(1_u32 << 20) + 5).map(|i| (i % 251) as u8).collect();
+        let fork_name = c"com.apple.ResourceFork";
+        for (name, value) in [(c"org.example.note", &b"kept"[..]), (fork_name, &fork)] {
+            // SAFETY: `name` is a C string and `value` holds `value.len()` bytes.
+            let rc = unsafe {
+                libc::fsetxattr(
+                    from.as_raw_fd(),
+                    name.as_ptr(),
+                    value.as_ptr().cast(),
+                    value.len(),
+                    0,
+                    0,
+                )
+            };
+            assert_eq!(rc, 0, "{name:?} is set");
+        }
+        from.set_permissions(fs::Permissions::from_mode(0o4444))
+            .expect("a read-only source");
+        // SAFETY: `fchflags` reads no memory.
+        let rc = unsafe { libc::fchflags(from.as_raw_fd(), libc::UF_HIDDEN | libc::UF_IMMUTABLE) };
+        assert_eq!(rc, 0, "the flags are set");
+
+        let to = fs::File::create_new(base.join("copy")).expect("the copy is made");
+        let mut words = vec![0_u64; ARRAY_PAYLOAD_OFFSET.div_ceil(8) + ATTR_SLOTS];
+        let array: *mut JrtObjectHeader = words.as_mut_ptr().cast();
+        // SAFETY: The words hold a header and the slots, and both descriptors are open.
+        let rc = unsafe {
+            read_attributes(
+                from.as_raw_fd(),
+                c"",
+                crate::platform::EMPTY_PATH,
+                attribute_slots(array),
+            );
+            jrt_fs_copy_metadata(from.as_raw_fd(), to.as_raw_fd(), array, 0o444)
+        };
+        assert_eq!(rc, 0, "the attributes are copied");
+
+        let (old, new) = (
+            from.metadata().expect("metadata"),
+            to.metadata().expect("metadata"),
+        );
+        // SAFETY: `fchflags` reads no memory.
+        unsafe { libc::fchflags(from.as_raw_fd(), 0) };
+        let mut arrived = vec![0_u8; fork.len() + 1];
+        // SAFETY: The name is a C string and `arrived` holds that many writable bytes.
+        let n = unsafe {
+            let room = arrived.as_mut_ptr().cast();
+            libc::fgetxattr(
+                to.as_raw_fd(),
+                fork_name.as_ptr(),
+                room,
+                arrived.len(),
+                0,
+                0,
+            )
+        };
+        fs::remove_dir_all(&base).expect("the folder goes");
+        assert_eq!(new.mode() & 0o7777, 0o444, "a clone has no set-user-ID bit");
+        assert_eq!(
+            new.st_flags(),
+            libc::UF_HIDDEN,
+            "a locking flag is left to the caller"
+        );
+        assert_eq!(
+            (
+                new.st_birthtime(),
+                new.st_birthtime_nsec(),
+                new.mtime(),
+                new.mtime_nsec()
+            ),
+            (
+                old.st_birthtime(),
+                old.st_birthtime_nsec(),
+                old.mtime(),
+                old.mtime_nsec()
+            )
+        );
+        assert_eq!(usize::try_from(n).expect("the fork reads"), fork.len());
+        assert!(arrived[..fork.len()] == fork[..], "the whole fork arrives");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no such files")]
+    fn a_held_link_reads_as_the_link_it_was() {
+        let base = std::env::temp_dir().join(format!("brolga-held-{}", std::process::id()));
+        files(&base);
+        let name = std::ffi::CString::new(base.join("dangling").as_os_str().as_encoded_bytes())
+            .expect("no NUL in the name");
+        // SAFETY: `name` is a C string.
+        let fd = unsafe { libc::open(name.as_ptr(), crate::platform::OPEN_PATH_FLAGS) };
+        assert!(fd >= 0, "the link opens");
+        fs::remove_file(base.join("dangling")).expect("the link goes");
+        symlink("another", base.join("dangling")).expect("another link");
+        let mut text = [0_u8; 32];
+        // SAFETY: `text` holds that many writable bytes.
+        let n =
+            unsafe { crate::platform::read_open_link(fd, text.as_mut_ptr().cast(), text.len()) };
+        // SAFETY: `fd` is open and owned here.
+        unsafe { libc::close(fd) };
+        fs::remove_dir_all(&base).expect("the folder goes");
+        assert_eq!(
+            &text[..usize::try_from(n).expect("the link reads")],
+            b"nowhere"
+        );
     }
 
     /// The descriptor's flags or the error of an open, and what is in the folder afterwards.

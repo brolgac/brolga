@@ -56,6 +56,11 @@ impl Cfg {
         }
         Self { entry, blocks }
     }
+
+    /// The reachable blocks in reverse postorder, which is the order lowering visits them in.
+    pub fn rpo(&self) -> impl Iterator<Item = Ptr<BasicBlock>> + '_ {
+        self.blocks.iter().rev().map(|&(bb, _)| bb)
+    }
 }
 
 /// The last tree built for each function, by entry block, with the snapshot it came from.
@@ -119,7 +124,7 @@ impl DomTree {
     /// The tree of `cfg`. It reads nothing else, which is what makes the cache exact.
     fn from_cfg(cfg: &Cfg) -> Self {
         let entry = cfg.entry;
-        let rpo: Vec<Ptr<BasicBlock>> = cfg.blocks.iter().rev().map(|&(bb, _)| bb).collect();
+        let rpo: Vec<Ptr<BasicBlock>> = cfg.rpo().collect();
 
         let mut rpo_num = FxHashMap::with_capacity_and_hasher(rpo.len(), Default::default());
         for (idx, &bb) in rpo.iter().enumerate() {

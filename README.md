@@ -22,7 +22,7 @@ If you're interested in _running_ brolgac (vs building from source), you need:
 * **Platform**: Linux on x86-64 or aarch64. [macOS](https://github.com/brolgac/brolga/issues/485) and [Windows](https://github.com/brolgac/brolga/issues/486) are planned.
 * **Modern(ish) CPU**:
     * **x86-64**: Intel [Nehalem](https://en.wikipedia.org/wiki/Nehalem_(microarchitecture)) (2008) or AMD [Bulldozer](https://en.wikipedia.org/wiki/Bulldozer_(microarchitecture)) (2011) or later.
-    * **aarch64**: a CPU with the same features as the machine you build on, because there's no fixed minimum yet ([#483](https://github.com/brolgac/brolga/issues/483)). There's also no aarch64 download yet, so you'd build brolga from source.
+    * **aarch64**: any CPU (ARMv8.0 or later). There's no aarch64 download yet, so you'd build brolga from source.
 * **JDK 8 or later**, to compile your application: brolgac reads the `.class` files `javac` writes for Java 8 through 25. (With a newer JDK, use `javac --release 25`.) brolgac itself doesn't need a JDK.
 * **glibc**: 2.39 or newer to run `brolgac`. The programs it builds need glibc 2.34 or newer.
 * **C compiler**: `cc` with GNU ld links each binary. Dynamically linked against glibc and `libgcc_s`. (on Ubuntu, preferably install `build-essential`)

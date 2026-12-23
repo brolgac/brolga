@@ -624,7 +624,8 @@ def explain_page_problems(features):
     kinds -= {"UnresolvedClass", "UnresolvedMethod", "UnresolvedField", "MissingSupertype"}
     rows = [row for section in features.values() for row in section if row.get("explain_name")]
     expected = kinds | {row["explain_name"] for row in rows} | \
-        {"MissingFromLibrary", "MissingDependency", "VersionMismatch"}
+        {"MissingFromLibrary", "MissingDependency", "VersionMismatch"} | \
+        {"Differences", "LeftOut"}  # their lists come from the feature table
     pages = {path.stem: path for path in (REPO / "docs/explain").glob("*.md")}
     problems = [f"explanation page missing: {name}" for name in sorted(expected - pages.keys())]
     problems += [f"explanation page has no kind or feature: {name}" for name in sorted(pages.keys() - expected)]

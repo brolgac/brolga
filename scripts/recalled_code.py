@@ -22,6 +22,7 @@ Usage: recalled_code.py scan [--base REV] [--ours-rev REV] [--out FILE]
 """
 
 import argparse
+import base64
 import contextlib
 import difflib
 import fcntl
@@ -53,6 +54,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 COMMIT = "6c48f4ed707bf0b15f9b6098de30db8aae6fa40f"
 ARCHIVE_SHA256 = "829e6bae36579c46a3f9222355abe0b0ca7d66b3bfc8659eaf784fa002529692"
 URL = f"https://codeload.github.com/openjdk/jdk/tar.gz/{COMMIT}"
+REPOSITORY = "https://github.com/openjdk/jdk"
+# The SHA-256 of the names of the commit's library files, each after the name of its content.
+FILES_SHA256 = "ab78632a5e89683d5b83696d221367df8dde295ac59b72debd2f8c4cdb911288"
 KEPT = 'openjdk-unread'
 REFUSED = ('GitHub refused the OpenJDK source download with HTTP 429, too many requests. Wait, then '
            'run again. One successful download serves later runs when the corpus cache folder '
@@ -1149,7 +1153,7 @@ def archive_index(scratch, extra_paths=()):
     archive = scratch / 'jdk.tar.gz'
     if not archive.exists():
         fetch_archive(archive)
-    if not has_pinned_hash(archive):
+    if not is_checked(archive):
         raise ValueError('archive hash mismatch')
     result = ArchiveIndex()
     # Gather API names first so both sides use the same normalization.
@@ -1871,9 +1875,93 @@ def download(target):
             time.sleep(5 * (attempt + 1))
 
 
-def has_pinned_hash(path):
+# The hashes of archives that this process built from git's objects.
+BUILT = set()
+
+
+def file_hash(path):
     with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest() == ARCHIVE_SHA256
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def is_checked(path):
+    """Whether the archive is the pinned one, or built here from the pinned commit."""
+    return file_hash(path) in BUILT | {ARCHIVE_SHA256}
+
+
+def has_pinned_hash(path):
+    return file_hash(path) == ARCHIVE_SHA256
+
+
+def signed_in(token):
+    """The environment for git: no settings of this computer, and the token for GitHub alone."""
+    basic = base64.b64encode(f'x-access-token:{token}'.encode()).decode()
+    # An environment variable keeps the token off the command line.
+    return {'PATH': os.environ['PATH'], 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1',
+            'GIT_TERMINAL_PROMPT': '0', 'GIT_CONFIG_COUNT': '2',
+            'GIT_CONFIG_KEY_0': 'http.https://github.com/.extraheader',
+            'GIT_CONFIG_VALUE_0': f'AUTHORIZATION: basic {basic}',
+            # Git would carry the token to the place that a redirect names.
+            'GIT_CONFIG_KEY_1': 'http.followRedirects', 'GIT_CONFIG_VALUE_1': 'false'}
+
+
+def fetch_objects(target, repository, commit, env):
+    """Writes the library sources of a commit to `target`, a tar file with the names of GitHub's archive.
+
+    The commit's name fixes the names of its folders and files, and git names each object by its
+    content. So it makes no difference who sends them.
+    """
+    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+        def git(*args, given=None):
+            return subprocess.run(['git', '-C', folder, *args], input=given, env=env, check=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=600).stdout
+        git('init', '--quiet', '--bare', '--object-format=sha1')
+        # It would go on in the background while the folder is deleted.
+        git('config', 'maintenance.auto', 'false')
+        git('remote', 'add', 'origin', repository)
+        git('config', 'remote.origin.promisor', 'true')
+        git('config', 'remote.origin.partialclonefilter', 'blob:none')
+        fetch = ('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--filter=blob:none')
+        git(*fetch, '--depth=1', 'origin', commit)
+        wanted = []
+        for row in git('ls-tree', '-r', '-z', commit, '--', 'src').decode().split('\0')[:-1]:
+            (mode, _, name), path = row.split('\t', 1)[0].split(' '), row.split('\t', 1)[1]
+            # The other kinds are links and modules of git.
+            if mode in ('100644', '100755') and library_member(f'jdk-{COMMIT}/{path}'):
+                wanted.append((name, path))
+        listed = '\0'.join(f'{name} {path}' for name, path in sorted(wanted))
+        if hashlib.sha256(listed.encode()).hexdigest() != FILES_SHA256:
+            raise ValueError('the list of files is not the pinned one')
+        names = '\n'.join(sorted({name for name, _ in wanted})) + '\n'
+        # One request brings all files. Without it git would ask for each one when it is read.
+        git('-c', 'fetch.negotiationAlgorithm=noop', *fetch, '--stdin', 'origin', given=names.encode())
+        reader = subprocess.Popen(['git', '-C', folder, 'cat-file', '--batch'], env=env | {'GIT_NO_LAZY_FETCH': '1'},
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        with reader, tarfile.open(target, 'w') as package:
+            for name, path in wanted:
+                reader.stdin.write(name.encode() + b'\n')
+                reader.stdin.flush()
+                found, kind, size = reader.stdout.readline().decode().split()
+                if (found, kind) != (name, 'blob'):
+                    raise ValueError('git sent another object')
+                member = tarfile.TarInfo(f'jdk-{COMMIT}/{path}')
+                member.size = int(size)
+                package.addfile(member, reader.stdout)
+                assert reader.stdout.read(1) == b'\n'
+            reader.stdin.close()
+
+
+def obtain(target):
+    """Gets the sources through git when GitHub's token is there, as it is in a workflow, and as an archive otherwise."""
+    if token := os.environ.get('GITHUB_TOKEN'):
+        try:
+            fetch_objects(target, REPOSITORY, COMMIT, signed_in(token))
+            BUILT.add(file_hash(target))
+            return
+        except (subprocess.SubprocessError, OSError, ValueError) as error:
+            print(f'recalled comparison: git did not bring the sources ({type(error).__name__}), downloading the archive')
+            target.unlink(missing_ok=True)
+    download(target)
 
 
 def fetch_archive(target):
@@ -1881,7 +1969,7 @@ def fetch_archive(target):
     import corpus_lib
     cache = corpus_lib.default_cache()
     if 'JCL_CORPUS_CACHE' not in os.environ or not cache.is_dir():
-        download(target)
+        obtain(target)
         return
     folder = cache / KEPT
     folder.mkdir(mode=0o700, exist_ok=True)
@@ -1912,7 +2000,7 @@ def archive_pairs(rev, own, scratch, unpaired=None):
     archive = scratch / 'jdk.tar.gz'
     if not archive.exists():
         fetch_archive(archive)
-    if not has_pinned_hash(archive):
+    if not is_checked(archive):
         raise ValueError('archive hash mismatch')
     with tarfile.open(archive) as package:
         index = {}
@@ -1927,6 +2015,9 @@ def archive_pairs(rev, own, scratch, unpaired=None):
             # standard library and the Java renamer already shipped with the repo.
             import classlib_import
             import corpus_lib
+            for cls, entry in entries.items():
+                if entry.get('upstream') != classlib_import.upstream_path(cls):
+                    raise ValueError('TeaVM import path differs from pinned class')
             imports = classlib_import.regenerate(corpus_lib.default_cache(), entries)
         for path, ours, entry in own:
             relative = path.split('/', 1)[1] if path.startswith('jstdlib/') else path.removeprefix('classlib/src/')
@@ -1951,6 +2042,86 @@ def archive_pairs(rev, own, scratch, unpaired=None):
                 continue
             theirs = stream.read().decode('utf-8', errors='replace')
             yield path, ours, theirs, eligible
+
+
+def objects_selftest():
+    """The sources come through git from a repository made here, and only library files do."""
+    own = {'PATH': os.environ['PATH'], 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        served = root / 'served'
+        def git(*args):
+            return subprocess.run(['git', '-C', served, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args],
+                                  env=own, check=True, capture_output=True, text=True).stdout.strip()
+        library = 'src/java.base/share/classes/java/io/Pebble.java'
+        files = {library: 'class Pebble { }', 'src/java.base/linux/classes/java/io/Pebble.java': 'class Pebble { }',
+                 'src/java.base/share/classes/java/io/Grit.java.template': 'class Grit { }\n\n',
+                 'src/java.base/share/classes/java/io/Empty.java': '',
+                 'src/java.base/share/native/pebble.c': 'int pebble;', 'test/jdk/java/io/PebbleTest.java': 'class Test { }'}
+        for path, text in files.items():
+            (served / path).parent.mkdir(parents=True, exist_ok=True)
+            (served / path).write_text(text)
+        (served / 'src/java.base/share/classes/java/io/Link.java').symlink_to('/etc/hostname')
+        git('init', '--quiet')
+        git('config', 'uploadpack.allowFilter', 'true')
+        git('config', 'uploadpack.allowAnySHA1InWant', 'true')
+        git('add', '.')
+        git('commit', '--quiet', '-m', 'sources')
+        commit = git('rev-parse', 'HEAD')
+        rows = sorted((git('rev-parse', f'HEAD:{path}'), path) for path in files if '/classes/' in path)
+        listed = hashlib.sha256('\0'.join(f'{name} {path}' for name, path in rows).encode()).hexdigest()
+        target = root / 'fetched'
+        called = []
+        real_run = subprocess.run
+        def watch(command, **more):
+            called.append((command, more['env']))
+            return real_run(command, **more)
+        asked = []
+        def archive(place):
+            asked.append(place)
+            place.write_bytes(b'another archive')
+        with mock.patch.dict(globals(), COMMIT=commit, REPOSITORY=served.as_uri(), download=archive, BUILT=set(),
+                             FILES_SHA256=listed), \
+                mock.patch.dict(os.environ, GITHUB_TOKEN='a-token'):
+            os.environ.pop('JCL_CORPUS_CACHE', None)
+            with mock.patch.object(subprocess, 'run', watch):
+                fetch_archive(target)
+            assert not asked and is_checked(target) and not has_pinned_hash(target)
+            with tarfile.open(target) as package:
+                got = {member.name: package.extractfile(member).read().decode() for member in package}
+            assert got == {f'jdk-{commit}/{path}': text for path, text in files.items() if '/classes/' in path}
+            assert not any('a-token' in str(command) for command, _ in called), 'the token is on a command line'
+            assert all('HOME' not in env for _, env in called), 'git reads settings of this computer'
+            assert [path.name for path in root.iterdir() if path.name not in ('served', 'fetched')] == []
+
+            target.write_bytes(target.read_bytes() + b'more')
+            assert not is_checked(target), 'a changed file passed'
+
+            with mock.patch.dict(globals(), COMMIT='f' * 40), contextlib.redirect_stdout(io.StringIO()) as said:
+                fetch_archive(target)
+            assert len(asked) == 1 and target.read_bytes() == b'another archive' and not is_checked(target)
+            assert 'CalledProcessError' in said.getvalue() and 'a-token' not in said.getvalue()
+
+            def cut_short(command, **more):
+                done = real_run(command, **more)
+                if 'ls-tree' in command:
+                    done.stdout = done.stdout[:done.stdout.index(b'\0') + 1]
+                return done
+            with mock.patch.object(subprocess, 'run', cut_short), contextlib.redirect_stdout(io.StringIO()) as said:
+                fetch_archive(target)
+            assert len(asked) == 2 and 'ValueError' in said.getvalue(), 'a list without some files passed'
+
+            blob = git('rev-parse', f'HEAD:{library}')
+            loose = served / '.git/objects' / blob[:2] / blob[2:]
+            loose.chmod(0o600)
+            loose.write_bytes((served / '.git/objects' / commit[:2] / commit[2:]).read_bytes())
+            with contextlib.redirect_stdout(io.StringIO()):
+                fetch_archive(target)
+            assert len(asked) == 3, 'a repository with a damaged file served'
+
+            os.environ.pop('GITHUB_TOKEN')
+            fetch_archive(target)
+            assert len(asked) == 4, 'git was used without a token'
 
 
 def archive_selftest():
@@ -2061,6 +2232,7 @@ def selftest():
             mock.patch.object(urllib.request, 'urlopen',
                               side_effect=AssertionError('selftest reached the network')):
         comparison_selftest()
+        objects_selftest()
         archive_selftest()
         index_selftest()
         old_text_selftest()
