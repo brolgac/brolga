@@ -35,10 +35,13 @@ static int slow_unlinkat(int folder, const char *name, int flags) {
 static int slow_unlink(const char *path) { return slow_unlinkat(AT_FDCWD, path, 0); }
 
 static struct dirent *failing_readdir(DIR *folder) {
-    char path[MAXPATHLEN];
     struct dirent *entry = readdir(folder);
-    if (entry == NULL && fcntl(dirfd(folder), F_GETPATH, path) == 0 && is("PROBE_FAIL_LISTING", path))
-        errno = EIO;
+    if (entry == NULL && getenv("PROBE_FAIL_LISTING") != NULL) {
+        char path[MAXPATHLEN];
+        int error = errno;
+        int found = fcntl(dirfd(folder), F_GETPATH, path) == 0 && is("PROBE_FAIL_LISTING", path);
+        errno = found ? EIO : error;
+    }
     return entry;
 }
 

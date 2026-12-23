@@ -685,19 +685,27 @@ def other_file_system():
         with tempfile.TemporaryDirectory(prefix="release-probe-", dir="/dev/shm") as folder:
             yield folder
         return
-    with tempfile.TemporaryDirectory(prefix="release-probe-") as home:
-        image, mounted = f"{home}/volume.dmg", f"{home}/mounted"
-        os.mkdir(mounted)
+    home = tempfile.mkdtemp(prefix="release-probe-")
+    image, mounted = f"{home}/volume.dmg", f"{home}/mounted"
+    os.mkdir(mounted)
+    try:
+        hdiutil("create", "-quiet", "-size", "5m", "-volname", "probe", "-fs", "APFS", image)
+        hdiutil("attach", "-quiet", "-nobrowse", "-noautoopen", "-mountpoint", mounted, image)
         try:
-            for step in (["create", "-quiet", "-size", "5m", "-volname", "probe", "-fs", "APFS", image],
-                         ["attach", "-quiet", "-nobrowse", "-noautoopen", "-mountpoint", mounted, image]):
-                done = subprocess.run(["/usr/bin/hdiutil", *step], capture_output=True, text=True)
-                if done.returncode != 0:
-                    raise ProbeError(f"hdiutil {step[0]} failed: {done.stderr[:300]}")
             yield mounted
         finally:
-            # Nothing is mounted when a step above failed.
-            subprocess.run(["/usr/bin/hdiutil", "detach", "-quiet", "-force", mounted], capture_output=True)
+            hdiutil("detach", "-quiet", "-force", mounted)
+    finally:
+        # Removing the folder would empty a volume that is still mounted there.
+        if os.path.ismount(mounted):
+            raise ProbeError(f"a volume is still mounted on {mounted}; detach it and remove {home}")
+        shutil.rmtree(home)
+
+
+def hdiutil(verb, *args):
+    done = subprocess.run(["/usr/bin/hdiutil", verb, *args], capture_output=True, text=True)
+    if done.returncode != 0:
+        raise ProbeError(f"hdiutil {verb} {args[-1]} failed: {done.stderr[:300]}")
 
 
 LISTING = own("ListingFails")
@@ -939,7 +947,8 @@ def write_window(ctx, folder, problems):
 
 def move_source_race(ctx, folder, problems):
     """A save over a copied source survives the later move cleanup. The move gives the source a name
-    of its own before it removes it, so the delay is on every removal and not on the source's name."""
+    of its own before it removes it, so the delay is on every removal and not on the source's name.
+    That name is there before and after the save, or the save came at another time."""
     program = ctx.program(MOVE_RACES)
     source = folder.resolve() / "source"
     source.write_text("first\n")
@@ -964,10 +973,10 @@ def move_source_race(ctx, folder, problems):
             time.sleep(0.5)
             saved = folder / "saved"
             saved.write_text("second\n")
+            before = list(source.parent.glob(".brolga-tmp-*"))
             saved.rename(source)
-            # Without the delay the save comes too late to be lost, and the probe shows nothing.
-            if child.poll() is not None:
-                problems.append("the move had ended before the save")
+            if not before or list(source.parent.glob(".brolga-tmp-*")) != before:
+                raise ProbeError("the save did not come while the move was removing the source")
             out, err = child.communicate(timeout=TIMEOUT)
         ran = Ran(child.returncode, out, err)
         (folder / "native.out").write_bytes(out)
@@ -1059,13 +1068,15 @@ def add_macos_locales(add):
             ("en-US", "en_US", "en_US"), ("en-GB", "en_US", "en_GB"), ("de-DE", "en_US", "de_DE"),
             ("fr-FR", "en_US", "fr_FR"), ("tr-TR", "en_US", "tr_TR"), ("en-CA", "en_US", "en_CA"),
             ("de", "fr_CA", "de_CA"), ("zh-Hant-TW", "en_US", "zh_TW_#Hant")):
-        # The JVM ignores the variable, and so must the built program.
-        add(Same(f"DefaultLocale[{tag} {formats}]", fixture("DefaultLocale"), env={"LC_ALL": "fr_FR.UTF-8"},
+        # The JVM ignores the variable, which names another locale, and so must the built program.
+        other = "de_DE.UTF-8" if tag == "fr-FR" else "fr_FR.UTF-8"
+        add(Same(f"DefaultLocale[{tag} {formats}]", fixture("DefaultLocale"), env={"LC_ALL": other},
                  **language(tag, formats), jvm_shows=(f"[{shown}] language=",)))
     for tag, shown in (("de-DE", "de_DE"), ("en-GB", "en_GB")):
         add(NativeOnly(f"DefaultLocaleMessage[{tag}]", fixture("DefaultLocaleMessage"),
                        args=language(tag)["native_args"], shows=(
-                           f"The locale {shown} comes from the environment (AppleLanguages={tag})", "US | 3")))
+                           f"format | number formatting data for locale {shown}. The locale {shown} comes from "
+                           f"the environment (AppleLanguages={tag})", "US | 3")))
     add(NativeOnly("DefaultLocaleMessage[en-US]", fixture("DefaultLocaleMessage"),
                    args=language("en-US")["native_args"], shows=("format | 3\n", "US | 3")))
 
@@ -1337,11 +1348,11 @@ def probes():
     add(Same("FilePathResolution", fixture("FilePathResolution"), setup=link_tree))
     if MACOS:
         add(NotOnMacos("SystemMemoryBuffers", fixture("SystemMemoryBuffers"),
-                       "macOS refuses an address-space limit below the hundreds of gigabytes that every "
-                       "process maps, so the program can't be made to run out of it"))
+                       "macOS 27.2 refuses the address-space limit (ulimit -v 64000), because a process "
+                       "maps more than that when it starts"))
         for limit in ("unlimited", "274877906944"):
             add(NotOnMacos(f"StackLimit[{limit}]", HELLO,
-                           "macOS allows no stack limit above 65520 KB, which StackLimit[65520] covers"))
+                           "macOS 27.2 allows no stack limit above 65520 KB, which StackLimit[65520] covers"))
     else:
         add(Same("SystemMemoryBuffers", fixture("SystemMemoryBuffers"), jvm_flags=("-Xmx16m", "-XX:+UseSerialGC"),
                  native_limit="-v 64000"))
@@ -1742,6 +1753,8 @@ def release_probes(args):
         sys.exit(f"no probe is named {', '.join(args.only)}")
     if args.out:
         out = pathlib.Path(args.out).resolve()
+        if ":" in str(out):
+            sys.exit(f"{out} has a colon, which splits a class path and a list of libraries")
         out.mkdir(parents=True)
     else:
         out = pathlib.Path(tempfile.mkdtemp(prefix="release-probes-"))
