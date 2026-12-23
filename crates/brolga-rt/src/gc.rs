@@ -4595,7 +4595,10 @@ mod tests {
         with_gc(|s| s.stress_interval = Some(0));
         let held = system_bytes_held();
 
-        // The block list is the one allocation arming makes before it sizes the slab list.
+        // The block list is the one allocation arming makes before it sizes the slab list. On
+        // macOS arming also makes the locks, once in a process, and those allocate.
+        #[cfg(target_os = "macos")]
+        crate::make_locks();
         crate::rust_heap::refusing_after(1, arm_cushion);
 
         assert_eq!(cushion_blocks(), 0);
