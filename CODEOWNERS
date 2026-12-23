@@ -13,6 +13,7 @@
 /scripts/ @nanodeath
 /scripts/github_wait.py @nanodeath
 /scripts/outside_items.py @nanodeath
+/crates/brolgac/src/stdlib.rs @nanodeath
 /tests/budget/ @nanodeath
 /tests/corpus/drivers/ @nanodeath
 /tests/corpus/manifest.toml @nanodeath
@@ -20,3 +21,4 @@
 /tests/jtreg/ @nanodeath
 /tests/public-surface.toml @nanodeath
 /tests/status/recalled-verdicts.toml @nanodeath
+/tests/status/recalled-weights.json @nanodeath

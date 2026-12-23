@@ -4,10 +4,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/time.h>
 #include <unistd.h>
+
+#include "../platform/launcher.h"
 
 enum { LAUNCH_FAILED = 125 };
 
@@ -35,15 +36,16 @@ int main(int argc, char **argv) {
     }
 
     // The program leads its own process group, so a signal to the test run's group misses it.
-    // The kernel ends it instead when the supervising thread goes.
-    if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0) {
-        return fail("prctl");
+    // This has it end anyway when the test goes.
+    if (end_with_supervisor() != 0) {
+        return fail("end_with_supervisor");
     }
 
     // A program starts with the default action for the signals a test sends, whatever started
     // the test run. A run started in the background by a shell without job control inherits
     // SIGINT and SIGQUIT as ignored, which a program would keep through the exec below.
-    const int stopping[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM };
+    // A test of the file size limit needs SIGXFSZ the same way.
+    const int stopping[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGXFSZ };
     for (size_t i = 0; i < sizeof stopping / sizeof stopping[0]; i++) {
         if (signal(stopping[i], SIG_DFL) == SIG_ERR) {
             return fail("signal");

@@ -148,6 +148,8 @@ def body(work, target_dir, version):
         for f in (release, lib / "libbrolga_rt.a"):
             check(str(path).encode() not in f.read_bytes(), f"no {label} path in {f.name}")
     check(b"BROLGAC_TEST_JIT_CACHE" not in release.read_bytes(), "no test JIT cache in the release compiler")
+    check(b"JRT_TEST_MACOS_WAITS" not in (lib / "libbrolga_rt.a").read_bytes(),
+          "the release runtime has its own system's waits, not the test build's")
 
     third_party = (prefix / "share" / "doc" / "brolgac" / "THIRD-PARTY").read_text()
     toolchain = run(["rustc", "-V"], capture_output=True, text=True, check=True).stdout.strip()

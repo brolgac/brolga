@@ -21,6 +21,7 @@ usage: public_surface.py compiler [--release]   every sort but the library, from
 
 import argparse
 import collections
+import dataclasses
 import fnmatch
 import pathlib
 import re
@@ -31,7 +32,7 @@ import tomllib
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import stdlib_api  # noqa: E402
-from weaker_check import Unparsed, group_ends, tokens  # noqa: E402
+from weaker_check import Unparsed, declarations, group_ends, tokens  # noqa: E402
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 LIST = "tests/public-surface.toml"
@@ -110,22 +111,41 @@ class Source:
         return i + 1, self.ends[i] - 1
 
     def constants(self):
-        """The strings each constant holds, by its name."""
+        """The strings each constant holds, by its name. A `static mut` holds none, because a
+        write can change it."""
         found = {}
-        for i, word in enumerate(self.words):
-            if word in ("const", "static") and self.words[i + 2:i + 3] == [":"]:
-                j = i + 3
-                while self.words[j] not in ("=", ";"):
-                    j = self.ends[j] if self.words[j] in ("(", "[") else j + 1
-                end = j
-                while self.words[end] != ";":
-                    end = self.ends[end] if self.words[end] in ("(", "[", "{") else end + 1
-                found[self.words[i + 1]] = [string(w) for w in self.words[j:end] if w.startswith('"')]
+        for name, value in declarations(self.words, self.ends).values():
+            mutable = self.words[name - 1] == "mut"
+            found[self.words[name]] = [] if mutable else strings(self.words[value])
         return found
 
 
+@dataclasses.dataclass(frozen=True)
+class Escaped:
+    """An ordinary string literal with an escape. What it holds is not read."""
+    word: str
+
+
 def string(word):
-    return word[1:-1]
+    """What a string literal holds, however it is spelled, or None for another token."""
+    match = re.fullmatch(r'c?(?:"(.*)"|r(#*)"(.*)"\2)', word, re.S)
+    if match is None:
+        return None
+    if match[1] is None:
+        return match[3]
+    return Escaped(word) if "\\" in match[1] else match[1]
+
+
+def strings(words):
+    return [held for held in map(string, words) if held is not None]
+
+
+def public(held, where):
+    """The strings, which are to be public names."""
+    for name in held:
+        if isinstance(name, Escaped):
+            raise CannotTell(f"{where}: {name.word} has an escape, so the name is not read")
+    return held
 
 
 def sources(repo):
@@ -176,16 +196,16 @@ def options(files, constants):
     if set(names) != expected or set(values) != expected:
         raise CannotTell(f"{CLI}: spellings and value_kind do not name each option once")
     for variant, words in names.items():
-        spelled = [string(w) for w in words if w.startswith('"')]
+        spelled = strings(words)
         for word in words:
             if re.fullmatch(r"[A-Z][A-Z_]+", word):
                 spelled += constant(constants, word, source, 0)
         if not spelled:
             raise CannotTell(f"{CLI}: no name for {variant}")
-        choices = [string(w) for w in values[variant] if w.startswith('"')]
+        choices = public(strings(values[variant]), f"{CLI}: {variant}")
         if ("OneOf" in values[variant]) != bool(choices):
             raise CannotTell(f"{CLI}: the values of {variant} are not written in its arm")
-        for name in spelled:
+        for name in public(spelled, f"{CLI}: {variant}"):
             yield name
             yield from (f"{name}={choice}" for choice in choices)
 
@@ -195,7 +215,7 @@ def project_keys(files):
     keys = arms(source, "ProjectSetting", "key")
     if set(keys) != set(variants(source, "ProjectSetting")):
         raise CannotTell(f"{PROJECT}: key does not name each setting once")
-    return [f"program.{string(next(w for w in words if w.startswith('"')))}" for words in keys.values()]
+    return [f"program.{public(strings(words), PROJECT)[0]}" for words in keys.values()]
 
 
 # ---- environment variables --------------------------------------------------------------------
@@ -221,13 +241,13 @@ def read(files, source, at, constants, seen):
     while word in ("&", "*"):
         at += 1
         word = source.words[at]
-    if word.startswith(("c\"", '"')):
-        return {word[word.index('"') + 1:-1]}
+    if (name := string(word)) is not None:
+        return set(public([name], source.at(at)))
     while source.words[at + 1:at + 3] == [":", ":"]:
         at += 3
         word = source.words[at]
     if re.fullmatch(r"[A-Z][A-Z_0-9]+", word):
-        return set(constant(constants, word, source, at))
+        return set(public(constant(constants, word, source, at), source.at(at)))
     if (source.path, word, at) in seen:
         return set()
     seen = seen | {(source.path, word, at)}
@@ -377,6 +397,8 @@ def serde(attributes, where):
             if key not in SERDE_KNOWN:
                 raise CannotTell(f"{where}: serde({key})")
             found[key] = string(words[i + 2]) if words[i + 1] == "=" else True
+            if key in ("rename", "tag"):
+                public([found[key]], where)
             i += 4 if words[i + 1] == "=" else 2
     return found
 
@@ -459,13 +481,14 @@ def by_hand(source, at):
     """The type whose `impl Serialize` starts at `at` and writes each field under a literal name."""
     name, end = source.words[at + 2], block_end(source, at)
     calls = source.find("serialize_field", "(", start=at, end=end)
-    written = [source.words[i + 2] for i in calls]
+    written = [string(source.words[i + 2]) for i in calls]
     others = [w for w in source.words[at:end] if re.match(r"serialize_(?!struct$|field$)", w)]
     definitions = source.find("struct", name)
-    if not written or others or len(definitions) != 1 or not all(w.startswith('"') for w in written):
+    if not written or others or len(definitions) != 1 or None in written:
         raise CannotTell(f"{source.at(at)}: {name} is in a report and the fields it writes are not literals")
+    public(written, source.at(at))
     found = JsonType(source, definitions[0], [])
-    found.items = [string(w) for w in written]
+    found.items = written
     return found
 
 
@@ -730,18 +753,45 @@ def selftest():
             assert len(problems) == 1 and f": {item} is not in" in problems[0], (item, problems)
         (repo / "docs/explain/NewCause.md").unlink()
         write(whole)
+        # A constant that a macro is handed after a comma is this file's own.
+        macro = Source("a.rs", 'macro_rules! declare { ($tag:ident, $i:item) => { $i }; } '
+                               'declare!(env, const KEY: &str = "NEW";); fn f() { std::env::var(KEY); }')
+        files = [macro, Source("b.rs", 'const KEY: &str = "OLD";')]
+        assert environment(files, all_constants(files)) == {"NEW"}
+
+        # A macro may spell the type, with any of its delimiters.
+        for group in ("{}", "()", "[]"):
+            files = [Source("a.rs", f'const KEY: text!{group} = "NEW"; fn f() {{ std::env::var(KEY); }}'),
+                     Source("b.rs", 'const KEY: &str = "OLD";')]
+            assert environment(files, all_constants(files)) == {"NEW"}, group
+
+        # A raw string holds what it shows. An ordinary one with an escape is no public name.
+        files = [Source("a.rs", 'fn f() { std::env::var(r"A\\x42"); }')]
+        assert environment(files, all_constants(files)) == {"A\\x42"}
+
         # What the script cannot read is an error and not silence.
         for path, text in [("crates/brolga-rt/src/lib.rs", runtime + "fn odd() { let name = pick(); own_variable(name); }"),
                            ("crates/brolgac/src/report.rs", report.replace('"message", &text', "name, &text")),
                            ("crates/brolgac/src/report.rs", report + "fn other(x: &X) { serde_json::to_string(x); }"),
                            ("crates/brolgac/src/report.rs", report.replace("#[serde(flatten)]", "#[serde(untagged)]")),
-                           (CLI, cli.replace("pub enum CliOption { Main,", "pub enum CliOption { Main, Added,"))]:
+                           (CLI, cli.replace("pub enum CliOption { Main,", "pub enum CliOption { Main, Added,")),
+                           (CLI, cli.replace('"--main"', '"--\\x6dain"')),
+                           (CLI, cli.replace('("json",', '("\\x6ason",')),
+                           (PROJECT, project.replace('"max-heap"', '"max\\x2dheap"')),
+                           ("crates/brolga-rt/src/lib.rs", runtime.replace('var("DIRECT")', 'var("DIR\\x45CT")')),
+                           ("crates/brolga-rt/src/lib.rs", runtime.replace('"B_HEAP"', '"B_\\x48EAP"')),
+                           ("crates/brolgac/src/report.rs", report.replace('rename = "use"', 'rename = "\\x75se"')),
+                           ("crates/brolgac/src/report.rs", report.replace('tag = "kind"', 'tag = "k\\x69nd"')),
+                           ("crates/brolgac/src/report.rs", report.replace('"message"', '"mess\\x61ge"'))]:
             write(whole | {path: text})
             try:
                 compiler(repo)
             except CannotTell:
                 continue
             raise AssertionError(f"read without complaint: {text[-200:]}")
+        # Every literal spelled raw holds what it held.
+        write({path: re.sub(r'"([^"\n]*)"', r'r#"\1"#', text) for path, text in whole.items()})
+        assert compiler(repo) == found, compiler(repo)
         write(whole)
 
         stale = {**expected, "option": [*expected["option"], "--gone"]}
@@ -753,6 +803,30 @@ def selftest():
                     toml({"option": ["--main", "--main"]}), toml({"option": ["--*"]}), toml({"other": ["x"]})):
             write({LIST: bad})
             assert load(repo)[1], bad
+
+    for text, constants in [
+        # `const` in a pointer's type.
+        ("fn f(a: *const libc::c_char) {}", {}),
+        ('fn f(a: *const libc::c_char) { g("s"); }', {}),
+        ('fn f(a: *const ::libc::c_char) { g("s"); }', {}),
+        ('fn f<T>() where *const T: Send { g("s"); }', {}),
+        # `const` that opens no item.
+        ('fn f() { g(&raw const a::B, "s"); }', {}),
+        ('fn f() { const { ::a::check() }; g("s"); }', {}),
+        ('fn f() { g(r#static::B, "s"); }', {}),
+        ("fn f() { let p = &raw const a::B; }", {}),
+        ("fn f() { let p = r#static::B; }", {}),
+        # A generic parameter, which must not replace a constant of the same name.
+        ('struct S<const N: usize>(u8); fn f() { g("s"); }', {}),
+        ('const N: &str = "n"; fn f<T, #[a] const N: usize>() { let x = "s"; }', {"N": ["n"]}),
+        ("fn f<T, const M: usize>() {}", {}),
+        # Declarations.
+        ('const A: &str = r#"a"#; const B: [&str; 2] = [r"b", cr"c"];', {"A": ["a"], "B": ["b", "c"]}),
+        ('static mut C: &str = "c";', {"C": []}),
+        ('const D: ::a::Name = "d";', {"D": ["d"]}),
+        ('($(#[$m:meta])* const E: &str = "e";) => { $(x),* const F: &str = "f"; }', {"E": ["e"], "F": ["f"]}),
+    ]:
+        assert Source("x.rs", text).own == constants, (text, Source("x.rs", text).own)
 
     public = "public class "
     jdk = {"java.lang.Object": (public + "java.lang.Object", {("equals", "(Ljava/lang/Object;)Z"): "public"}),

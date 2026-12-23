@@ -7,23 +7,23 @@
 //! does not cross file systems, and renamed over it.
 //!
 //! Anyone who can write the output's folder can change what a name there leads to at any moment.
-//! So the build writes only through descriptors it has opened and looked at, never by name.
-//!
-//! `cp` makes the copy beside the output, so this process never holds the executable open for
-//! writing. A thread that starts another process meanwhile would pass the descriptor on to it,
-//! and until that child ran its own program, running the executable would fail with `ETXTBSY`.
+//! So the build writes only through descriptors it has opened and looked at, never by name. How
+//! it holds and fills one differs between systems, and [`Host`] does it.
 
 use std::{
-    fs::{self, File, Metadata, OpenOptions, Permissions},
+    fs::{self, File, Metadata, Permissions},
     io,
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    marker::PhantomData,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use tempfile::TempDir;
 
-use crate::{CompilerError, object_file};
+use crate::{
+    CompilerError,
+    host::{Current, Host},
+};
 
 /// A folder only this user can enter, where the linker writes the executable. Dropping it removes
 /// the folder and whatever the linker left in it.
@@ -40,7 +40,8 @@ impl Staging {
         let owner_only = Permissions::from_mode(0o700);
         tempfile::Builder::new()
             .prefix("brolgac-link-")
-            // Nobody else may swap the executable before it is installed.
+            // Nobody without write access to the temporary folder can swap the executable
+            // before it is installed.
             .permissions(owner_only.clone())
             .tempdir_in(&under)
             .and_then(|folder| {
@@ -60,6 +61,11 @@ impl Staging {
     pub(crate) fn object(&self) -> PathBuf {
         self.folder.path().join("object.o")
     }
+
+    /// Where a linker that writes a list of what it dropped writes it.
+    pub(crate) fn listing(&self) -> PathBuf {
+        self.folder.path().join("listing")
+    }
 }
 
 /// Puts a copy of the executable `linked` at `output`.
@@ -68,55 +74,47 @@ impl Staging {
 /// pipe, reached directly or through a symlink, receives the bytes and stays what it is. On an
 /// error a file, symlink or directory at `output` is unchanged.
 pub(crate) fn install(linked: &Path, output: &Path) -> io::Result<()> {
+    install_on::<Current>(linked, output)
+}
+
+fn install_on<H: Host>(linked: &Path, output: &Path) -> io::Result<()> {
     // The umask may have left the linker's output unreadable.
     fs::set_permissions(linked, Permissions::from_mode(0o700))?;
-    Destination::of(output).receive(linked, output)
+    Destination::<H>::of(output).receive(linked, output)
 }
 
 /// What the output path leads to.
-enum Destination {
-    /// A device or pipe, held by a descriptor that names it without opening it. Renaming over
-    /// `/dev/null` would replace the device with a file.
-    Device(File),
+enum Destination<H: Host> {
+    Device(H::Device),
     /// Anything else, or nothing. A new file is renamed over the path.
     Replaceable,
 }
 
-impl Destination {
+impl<H: Host> Destination<H> {
     fn of(output: &Path) -> Self {
-        let found = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_PATH)
-            .open(output);
-        match found {
-            Ok(found) if found.metadata().is_ok_and(|m| !m.is_file() && !m.is_dir()) => {
-                Self::Device(found)
-            }
-            _ => Self::Replaceable,
+        match H::device(output) {
+            Some(device) => Self::Device(device),
+            None => Self::Replaceable,
         }
     }
 
     fn receive(self, linked: &Path, output: &Path) -> io::Result<()> {
         match self {
-            Self::Device(device) => {
-                let mut device = OpenOptions::new().write(true).open(held_path(&device)?)?;
-                io::copy(&mut File::open(linked)?, &mut device)?;
-                Ok(())
-            }
-            Self::Replaceable => Reservation::beside(output)?.replace(linked, output),
+            Self::Device(device) => H::write_device(device, linked),
+            Self::Replaceable => Reservation::<H>::beside(output)?.replace(linked, output),
         }
     }
 }
 
 /// A new file beside the output, under a name nothing else had. Dropping it removes the file,
 /// unless it was renamed or the name has since been given to something else.
-struct Reservation {
-    /// Open for reading only, for the reason in the module comment.
+struct Reservation<H: Host> {
     file: File,
     name: PathBuf,
+    host: PhantomData<H>,
 }
 
-impl Reservation {
+impl<H: Host> Reservation<H> {
     fn beside(output: &Path) -> io::Result<Self> {
         let folder = match output.parent() {
             Some(parent) if !parent.as_os_str().is_empty() => parent,
@@ -124,39 +122,23 @@ impl Reservation {
         };
         let (file, name) = tempfile::Builder::new()
             .prefix(".brolgac-")
-            .make_in(folder, |path| {
-                OpenOptions::new()
-                    .read(true)
-                    // `create_new` would need write access.
-                    .custom_flags(libc::O_CREAT | libc::O_EXCL)
-                    // The mode a linker gives an executable, before the umask takes its share.
-                    .mode(0o777)
-                    .open(path)
-            })?
+            .make_in(folder, H::create)?
             .into_parts();
         // `Drop` removes the file, after making sure the name still leads to it.
         let name = name.keep().map_err(|failed| failed.error)?;
-        Ok(Self { file, name })
+        Ok(Self {
+            file,
+            name,
+            host: PhantomData,
+        })
     }
 
     /// Copies `linked` into the reserved file and renames it to `output`.
     fn replace(self, linked: &Path, output: &Path) -> io::Result<()> {
         let mode = self.file.metadata()?.permissions();
-        // `cp` has to open the file for writing, whatever the umask left of its mode.
+        // The copy may open the file for writing, whatever the umask left of its mode.
         self.file.set_permissions(Permissions::from_mode(0o600))?;
-        let copy = Command::new("cp")
-            .arg("--")
-            .args([linked, &held_path(&self.file)?])
-            .output()
-            .map_err(|e| io::Error::new(e.kind(), format!("cannot run `cp`: {e}")))?;
-        if !copy.status.success() {
-            let stderr = String::from_utf8_lossy(&copy.stderr);
-            return Err(io::Error::other(format!(
-                "`cp` failed ({}): {}",
-                copy.status,
-                stderr.trim()
-            )));
-        }
+        H::fill(&self.file, linked)?;
         self.file.set_permissions(mode)?;
         if !self.holds_its_name() {
             return Err(io::Error::other(format!(
@@ -176,26 +158,13 @@ impl Reservation {
     }
 }
 
-impl Drop for Reservation {
+impl<H: Host> Drop for Reservation<H> {
     fn drop(&mut self) {
         if self.holds_its_name() {
             // The build has already failed, and that is the error to report.
             let _ = fs::remove_file(&self.name);
         }
     }
-}
-
-/// A path that opens `file` itself, for this process and its children, whatever its names lead
-/// to by now.
-fn held_path(file: &File) -> io::Result<PathBuf> {
-    let path = object_file::proc_path(file)?;
-    if identity(&fs::metadata(&path)?) != identity(&file.metadata()?) {
-        return Err(io::Error::other(format!(
-            "{} does not lead to the file brolgac opened, so /proc is not the kernel's own",
-            path.display()
-        )));
-    }
-    Ok(path)
 }
 
 fn identity(metadata: &Metadata) -> (u64, u64) {
@@ -205,12 +174,22 @@ fn identity(metadata: &Metadata) -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Read, os::unix::fs::symlink};
+    use crate::host::macos::MacOs;
+    use std::{fs::OpenOptions, io::Read, os::unix::fs::symlink, process::Command};
 
     /// Another writer of the folder takes the reserved name for a symlink to a file, or for a
     /// file of their own, before the copy.
     #[test]
     fn a_name_that_is_swapped_before_the_copy_receives_nothing() {
+        swap_the_reserved_name::<Current>();
+    }
+
+    #[test]
+    fn a_swapped_name_receives_nothing_from_the_macos_copy_either() {
+        swap_the_reserved_name::<MacOs>();
+    }
+
+    fn swap_the_reserved_name<H: Host>() {
         for takes_a_symlink in [true, false] {
             let folder = tempfile::tempdir().expect("temp dir");
             let [linked, output, victim, aside] =
@@ -219,7 +198,7 @@ mod tests {
             fs::write(&output, "the previous build").expect("write");
             fs::write(&victim, "kept").expect("write");
 
-            let reservation = Reservation::beside(&output).expect("reserve");
+            let reservation = Reservation::<H>::beside(&output).expect("reserve");
             let name = reservation.name.clone();
             fs::rename(&name, &aside).expect("rename");
             if takes_a_symlink {
@@ -247,6 +226,8 @@ mod tests {
     }
 
     /// The output is a symlink to a pipe when the build looks, and to a file when it writes.
+    /// Linux holds the device it found.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_device_path_that_changes_after_the_check_still_writes_to_the_device() {
         let folder = tempfile::tempdir().expect("temp dir");
@@ -254,13 +235,7 @@ mod tests {
             ["linked", "app", "victim", "pipe"].map(|name| folder.path().join(name));
         fs::write(&linked, "the executable").expect("write");
         fs::write(&victim, "a file that is longer than the executable").expect("write");
-        assert!(
-            Command::new("mkfifo")
-                .arg(&pipe)
-                .status()
-                .expect("mkfifo")
-                .success()
-        );
+        make_pipe(&pipe);
         // Holding both ends keeps either side from waiting for the other.
         let mut reader = OpenOptions::new()
             .read(true)
@@ -269,7 +244,7 @@ mod tests {
             .expect("open the pipe");
         symlink(&pipe, &output).expect("symlink");
 
-        let destination = Destination::of(&output);
+        let destination = Destination::<Current>::of(&output);
         fs::remove_file(&output).expect("remove");
         symlink(&victim, &output).expect("symlink");
         destination.receive(&linked, &output).expect("write");
@@ -281,6 +256,62 @@ mod tests {
         let mut received = [0; "the executable".len()];
         reader.read_exact(&mut received).expect("read the pipe");
         assert_eq!(&received, b"the executable");
+    }
+
+    /// macOS cannot hold a device without opening it, so it looks again at what it opened.
+    #[test]
+    fn a_device_path_that_becomes_a_file_is_not_written_on_macos() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let [linked, output, victim, pipe] =
+            ["linked", "app", "victim", "pipe"].map(|name| folder.path().join(name));
+        fs::write(&linked, "the executable").expect("write");
+        fs::write(&victim, "a file that is longer than the executable").expect("write");
+        make_pipe(&pipe);
+        symlink(&pipe, &output).expect("symlink");
+
+        let destination = Destination::<MacOs>::of(&output);
+        fs::remove_file(&output).expect("remove");
+        symlink(&victim, &output).expect("symlink");
+        let refused = destination
+            .receive(&linked, &output)
+            .expect_err("the path leads to a file now");
+
+        assert!(refused.to_string().contains("something else"), "{refused}");
+        assert_eq!(
+            fs::read_to_string(&victim).expect("read"),
+            "a file that is longer than the executable"
+        );
+    }
+
+    #[test]
+    fn the_macos_copy_replaces_a_file_and_writes_to_a_pipe() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let [linked, output, pipe] = ["linked", "app", "pipe"].map(|name| folder.path().join(name));
+        fs::write(&linked, "the executable").expect("write");
+        fs::write(&output, "the previous build, which is longer").expect("write");
+        install_on::<MacOs>(&linked, &output).expect("install");
+        assert_eq!(fs::read(&output).expect("read"), b"the executable");
+        let mode = fs::metadata(&output)
+            .expect("metadata")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o100, 0o100, "{mode:o}");
+
+        make_pipe(&pipe);
+        let mut reader = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&pipe)
+            .expect("open the pipe");
+        install_on::<MacOs>(&linked, &pipe).expect("write to the pipe");
+        let mut received = [0; "the executable".len()];
+        reader.read_exact(&mut received).expect("read the pipe");
+        assert_eq!(&received, b"the executable");
+    }
+
+    fn make_pipe(path: &Path) {
+        let made = Command::new("mkfifo").arg(path).status().expect("mkfifo");
+        assert!(made.success());
     }
 
     /// A process that starts others on many threads can run an executable as soon as it has

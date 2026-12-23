@@ -21,6 +21,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::platform;
+
 /// Keeps a JVM off `/tmp/hsperfdata_<user>`. A starting JVM locks the files there to find stale
 /// ones, so another that starts at the same moment can find its own new file locked, and then
 /// warns on stdout.
@@ -508,64 +510,166 @@ pub struct Stopped {
     pub report: String,
 }
 
-/// Stops the process `root`, which must not have been reaped, and everything under it, after
-/// asking each JVM among them for a thread dump. `output` returns what the run's standard output
-/// holds so far, or `None` when the caller reads that stream itself. With it the dump comes from
-/// SIGQUIT, which prints it there. Without it, the dump comes from `jcmd`, which does not use the
-/// JVM's streams.
+/// A process and the ones below it, each held where its pid can be, so that a signal reaches no
+/// process that took over a pid.
+pub struct Tree {
+    /// The root and each descendant held, in the order a walk from the root meets them.
+    held: Vec<(u32, platform::ProcessHandle)>,
+    /// Listed descendants that nothing holds, which get no signal of their own.
+    unheld: Vec<u32>,
+    /// The group that ends them, decided while the root runs.
+    group: Option<libc::pid_t>,
+}
+
+impl Tree {
+    /// Holds `root`, an unreaped child of this process, and what `list`, pairs of a pid and its
+    /// parent's, puts under it.
+    pub fn hold(root: u32, list: &[(u32, u32)]) -> Self {
+        let handle = platform::ProcessHandle::open(root)
+            .unwrap_or_else(|err| panic!("hold process {root}: {err}"));
+        let mut tree = Self {
+            held: vec![(root, handle)],
+            unheld: Vec::new(),
+            group: platform::unheld_group(root),
+        };
+        let mut pids = vec![root];
+        let mut next = 0;
+        while next < pids.len() {
+            let parent = pids[next];
+            next += 1;
+            for &(pid, _) in list.iter().filter(|&&(_, p)| p == parent) {
+                pids.push(pid);
+                let child = tree
+                    .handle(parent)
+                    .and_then(|held| platform::hold_child(pid, parent, held));
+                match child {
+                    Some(child) => tree.held.push((pid, child)),
+                    None => tree.unheld.push(pid),
+                }
+            }
+        }
+        tree
+    }
+
+    fn handle(&self, pid: u32) -> Option<&platform::ProcessHandle> {
+        self.held
+            .iter()
+            .find(|&&(held, _)| held == pid)
+            .map(|(_, handle)| handle)
+    }
+
+    pub fn holds(&self, pid: u32) -> bool {
+        self.handle(pid).is_some()
+    }
+
+    /// Sends `signal` to each process held. One that has been reaped gets none.
+    pub fn signal(&self, signal: libc::c_int) {
+        self.held
+            .iter()
+            .for_each(|(_, handle)| handle.signal(signal));
+    }
+
+    /// Kills each process held, then the group of the rest. The root must still be unreaped.
+    pub fn kill(&self) {
+        self.signal(libc::SIGKILL);
+        if let Some(group) = self.group {
+            // It fails on a group that holds only ended processes, which need no signal.
+            // SAFETY: `killpg` takes both arguments by value.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
+    }
+}
+
+/// Stops the process `root`, which must not have been reaped, and what is under it, after asking
+/// each JVM among them for a thread dump. `output` returns what the run's standard output holds so
+/// far, or `None` when the caller reads that stream itself. With it the dump comes from SIGQUIT,
+/// which prints it there. Without it, the dump of `root` comes from `jcmd`, which does not use the
+/// JVM's streams. A process that cannot be held gets no signal and no dump.
 pub fn stop(root: u32, output: impl Fn() -> Option<Vec<u8>>) -> Stopped {
-    let tree = process_tree(root);
-    let jvms: Vec<u32> = tree
+    // Without a process list the next lines panic, so the process the caller waits for ends first.
+    if !platform::LISTS_PROCESSES {
+        send(root, libc::SIGKILL);
+    }
+    let tree = Tree::hold(root, &platform::processes());
+    let is_jvm = |pid: u32| platform::process_name(pid).is_some_and(|name| name == "java");
+    let held: Vec<(u32, &platform::ProcessHandle)> = tree
+        .held
         .iter()
-        .copied()
-        .filter(|pid| {
-            fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| name.trim() == "java")
-        })
+        .filter(|&&(pid, _)| is_jvm(pid))
+        .map(|(pid, handle)| (*pid, handle))
         .collect();
-    let report = if jvms.is_empty() {
-        "no JVM process was running under it, so there is no thread dump".to_owned()
-    } else if output().is_some() {
-        jvms.iter().for_each(|&pid| send(pid, libc::SIGQUIT));
-        await_dumps(jvms.len(), &output)
+    let unheld: Vec<u32> = tree.unheld.iter().copied().filter(|&p| is_jvm(p)).collect();
+    let mut report = Vec::new();
+    if !held.is_empty() && output().is_some() {
+        held.iter().for_each(|(_, jvm)| jvm.signal(libc::SIGQUIT));
+        report.push(await_dumps(held.len(), &output));
     } else {
-        jvms.iter()
-            .map(|&pid| match jcmd_thread_dump(pid) {
+        report.extend(held.iter().map(|&(pid, _)| {
+            // `jcmd` signals by pid, which only `root` is sure to keep.
+            let dump = if pid == root {
+                jcmd_thread_dump(pid)
+            } else {
+                Err("it is not the process the test started".to_owned())
+            };
+            match dump {
                 Ok(dump) => format!("--- thread dump of pid {pid} ---\n{dump}"),
                 Err(why) => format!("no thread dump of pid {pid}: {why}"),
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    for &pid in &tree {
-        send(pid, libc::SIGKILL);
+            }
+        }));
     }
+    report.extend(unheld.iter().map(|pid| {
+        format!("no thread dump of pid {pid}: nothing holds it, so no signal goes to it")
+    }));
+    tree.kill();
+    let jvms = held.len() + unheld.len();
     Stopped {
-        jvms: jvms.len(),
-        report,
+        jvms,
+        report: if jvms == 0 {
+            "no JVM process was running under it, so there is no thread dump".to_owned()
+        } else {
+            report.join("\n")
+        },
     }
 }
 
 /// The thread dump of the JVM `pid`, from the `jcmd` that sits beside its own `java`.
 fn jcmd_thread_dump(pid: u32) -> Result<String, String> {
-    let java =
-        fs::read_link(format!("/proc/{pid}/exe")).map_err(|e| format!("its program: {e}"))?;
+    let java = platform::executable(pid).map_err(|e| format!("its program: {e}"))?;
     let jcmd = java.with_file_name("jcmd");
-    let out = Command::new("timeout")
-        .arg(format!("{}", DUMP_WAIT.as_secs()))
-        .arg(&jcmd)
+    let run = |e: io::Error| format!("could not run {}: {e}", jcmd.display());
+    // Files, so that a dump longer than a pipe holds cannot stop `jcmd`.
+    let stdout = tempfile::tempfile().map_err(run)?;
+    let stderr = tempfile::tempfile().map_err(run)?;
+    let mut child = Command::new(&jcmd)
         .arg(pid.to_string())
         .arg("Thread.print")
         .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("could not run {}: {e}", jcmd.display()))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        .stdout(stdout.try_clone().map_err(run)?)
+        .stderr(stderr.try_clone().map_err(run)?)
+        .spawn()
+        .map_err(run)?;
+    let deadline = Instant::now() + DUMP_WAIT;
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(run)? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            child.kill().map_err(run)?;
+            child.wait().map_err(run)?;
+            return Err(format!(
+                "{} did not answer in {DUMP_WAIT:?}",
+                jcmd.display()
+            ));
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    if status.success() {
+        Ok(String::from_utf8_lossy(&read_written(&stdout)).into_owned())
     } else {
         Err(format!(
-            "{} {}: {}",
+            "{} {status}: {}",
             jcmd.display(),
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
+            String::from_utf8_lossy(&read_written(&stderr)).trim()
         ))
     }
 }
@@ -612,44 +716,6 @@ fn send(pid: u32, signal: libc::c_int) {
     // SAFETY: `kill` takes both arguments by value. A process that has just ended is not an
     // error here.
     unsafe { libc::kill(pid, signal) };
-}
-
-/// `root` and every process below it, from `/proc`.
-fn process_tree(root: u32) -> Vec<u32> {
-    let mut parents = Vec::new();
-    for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Ok(stat) = fs::read_to_string(entry.path().join("stat")) else {
-            continue;
-        };
-        // The command name sits in parentheses and can hold anything, so read from the last one.
-        let parent = stat
-            .rfind(')')
-            .and_then(|end| stat[end + 1..].split_whitespace().nth(1))
-            .and_then(|field| field.parse::<u32>().ok());
-        if let Some(parent) = parent {
-            parents.push((pid, parent));
-        }
-    }
-    let mut tree = vec![root];
-    let mut next = 0;
-    while next < tree.len() {
-        let parent = tree[next];
-        next += 1;
-        tree.extend(
-            parents
-                .iter()
-                .filter(|&&(_, p)| p == parent)
-                .map(|&(pid, _)| pid),
-        );
-    }
-    tree
 }
 
 /// What `file` holds now, read without moving the offset a program writes at.

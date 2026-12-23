@@ -17,7 +17,7 @@ cranelift-object = "0.138.1"
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 libc = "0.2.191"
 memchr = "2.8.4"
-object = { version = "0.40", default-features = false, features = ["read_core", "elf", "std"] }
+object = { version = "0.40", default-features = false, features = ["read_core", "elf", "std", "macho"] }
 pliron = "0.20.0"
 postcard = { version = "1.2.0", default-features = false, features = ["alloc"], optional = true }
 ristretto_classfile = "0.36.0"
@@ -43,6 +43,7 @@ test-jit-cache = ["dep:postcard", "cranelift-codegen/enable-serde", "cranelift-m
 
 [dev-dependencies]
 brolga-fuzz = { path = "../brolga-fuzz" }
+cranelift-codegen = { version = "0.138.1", features = ["arm64"] }
 iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "decoder", "intel", "instr_info"] }
 object = { version = "0.40", default-features = false, features = ["archive"] }
 ristretto_classfile = "0.36.0"

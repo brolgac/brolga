@@ -18,6 +18,7 @@ use tempfile::TempDir;
 
 use crate::{
     compile_cache, javac_cache, oracle,
+    platform::on_linux,
     test_program::{self, TestProgram},
     test_stdlib,
 };
@@ -237,11 +238,12 @@ pub(crate) const ISO_8859_15_LOCALE: &str = "en_US.ISO-8859-15";
 
 /// Whether [`ISO_8859_15_LOCALE`] is installed, as `locale -a` lists it.
 pub(crate) fn iso_8859_15_locale_is_installed() -> bool {
-    Command::new("locale").arg("-a").output().is_ok_and(|out| {
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .any(|name| name.eq_ignore_ascii_case("en_US.iso885915"))
-    })
+    on_linux("needs a macOS port: the locale is looked up and named as glibc spells it")
+        && Command::new("locale").arg("-a").output().is_ok_and(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .any(|name| name.eq_ignore_ascii_case("en_US.iso885915"))
+        })
 }
 
 pub(crate) fn runtime_staticlib() -> &'static Path {
@@ -256,21 +258,53 @@ pub(crate) fn runtime_staticlib() -> &'static Path {
             );
             return lib;
         }
-        let root = workspace_root();
-        let status = Command::new("cargo")
-            .args(["build", "--profile", "test-runtime", "-p", "brolga-rt"])
-            .current_dir(&root)
-            .status()
-            .expect("failed to invoke cargo build -p brolga-rt");
-        assert!(status.success(), "building brolga-rt staticlib failed");
+        build_runtime(None)
+    })
+}
 
-        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("target"));
-        let lib = target_dir.join("test-runtime").join("libbrolga_rt.a");
-        assert!(lib.is_file(), "expected staticlib at {}", lib.display());
+/// The runtime under its `test-macos-waits` feature, which runs the waits and writes of macOS on
+/// Linux. `JRT_MACOS_WAITS_LIB` names one already built, as a sanitizer build is.
+pub(crate) fn macos_waits_staticlib() -> &'static Path {
+    static LIB_PATH: OnceLock<PathBuf> = OnceLock::new();
+    LIB_PATH.get_or_init(|| {
+        let lib = std::env::var_os("JRT_MACOS_WAITS_LIB")
+            .map_or_else(|| build_runtime(Some("test-macos-waits")), PathBuf::from);
+        let marker = b"JRT_TEST_MACOS_WAITS";
+        let bytes = fs::read(&lib).expect("failed to read the runtime with the macOS waits");
+        assert!(
+            bytes.windows(marker.len()).any(|window| window == marker),
+            "{} is not built with the macOS waits",
+            lib.display()
+        );
         lib
     })
+}
+
+/// Builds the runtime the differential tests link. A build with a feature has a target folder of
+/// its own, named for the feature, so that neither build replaces the other's library.
+fn build_runtime(feature: Option<&str>) -> PathBuf {
+    let root = workspace_root();
+    let mut target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"));
+    let mut cargo = Command::new("cargo");
+    cargo
+        .args(["build", "--profile", "test-runtime", "-p", "brolga-rt"])
+        .current_dir(&root);
+    if let Some(feature) = feature {
+        target_dir.push(feature.trim_start_matches("test-"));
+        cargo
+            .args(["--features", feature, "--target-dir"])
+            .arg(&target_dir);
+    }
+    let status = cargo
+        .status()
+        .expect("failed to invoke cargo build -p brolga-rt");
+    assert!(status.success(), "building brolga-rt staticlib failed");
+
+    let lib = target_dir.join("test-runtime").join("libbrolga_rt.a");
+    assert!(lib.is_file(), "expected staticlib at {}", lib.display());
+    lib
 }
 
 pub(crate) fn collect_files_with_ext(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
@@ -1305,7 +1339,8 @@ pub(crate) fn test_locale_folder() -> &'static Path {
 }
 
 /// The environment for a locale test: every locale variable empty, then the `NAME=value` pairs
-/// of `settings`, and `LOCPATH` at the folder of test locales.
+/// of `settings`, and `LOCPATH` at the folder of test locales. Without that folder a test runs
+/// with the system's own locales, still against the JVM under the same environment.
 pub(crate) fn locale_environment(settings: &str) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = [
         "LANG",
@@ -1326,16 +1361,68 @@ pub(crate) fn locale_environment(settings: &str) -> Vec<(String, String)> {
     ]
     .map(|name| (name.to_owned(), String::new()))
     .to_vec();
-    env.push((
-        "LOCPATH".to_owned(),
-        test_locale_folder().display().to_string(),
-    ));
+    if on_linux("needs a macOS port: test locales are built by `localedef`, found by `LOCPATH`") {
+        env.push((
+            "LOCPATH".to_owned(),
+            test_locale_folder().display().to_string(),
+        ));
+    }
     for pair in settings.split_whitespace() {
         let (name, value) = pair.split_once('=').expect("a NAME=value pair");
         env.retain(|(n, _)| n != name);
         env.push((name.to_owned(), value.to_owned()));
     }
     env
+}
+
+/// Whether each locale that `settings` names is there or missing as the test expects. Linux has
+/// the test locales in `LOCPATH`. Elsewhere the system's own decide, and a locale that is missing
+/// makes the program and the JVM fall back alike, so a comparison would pass without it. A case
+/// that cannot run prints why, straight to standard error so that the line shows when the test
+/// harness captures output.
+pub(crate) fn locales_take_effect(settings: &str) -> bool {
+    if on_linux("needs a macOS port: test locales are built by `localedef`, found by `LOCPATH`") {
+        return true;
+    }
+    for pair in settings.split_whitespace() {
+        let (name, value) = pair.split_once('=').expect("a NAME=value pair");
+        // An empty variable names no locale.
+        if name != "LANG" && !name.starts_with("LC_") || value.is_empty() {
+            continue;
+        }
+        let language = value.split(['.', '@']).next().expect("a first part");
+        let expected = matches!(language, "C" | "POSIX")
+            || TEST_LOCALES
+                .iter()
+                .any(|&(_, installed)| installed == value);
+        if system_has_locale(value) != expected {
+            let state = if expected {
+                "not installed"
+            } else {
+                "installed"
+            };
+            writeln!(
+                std::io::stderr(),
+                "SKIP locale: [{settings}]: {value} is {state}"
+            )
+            .expect("write to stderr");
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether the C library accepts the locale `name`, as `setlocale` would.
+fn system_has_locale(name: &str) -> bool {
+    let name = std::ffi::CString::new(name).expect("no NUL in a locale name");
+    // SAFETY: `name` is NUL-terminated, and a null base asks for a new object.
+    let locale = unsafe { libc::newlocale(libc::LC_ALL_MASK, name.as_ptr(), std::ptr::null_mut()) };
+    if locale.is_null() {
+        return false;
+    }
+    // SAFETY: `newlocale` returned this object and nothing else holds it.
+    unsafe { libc::freelocale(locale) };
+    true
 }
 
 /// Compiles Java `sources` with `javac` into a fresh directory and returns it with the class
@@ -1639,21 +1726,6 @@ pub(crate) fn replace_first_instruction(
 /// the test stops. The kernel watches the starting thread, so that thread must wait for the
 /// program.
 pub(crate) fn dies_with_test(cmd: &mut Command) -> &mut Command {
-    use std::os::unix::process::CommandExt;
-
-    let test = std::process::id();
-    // SAFETY: The closure calls only `prctl`, `getppid` and `_exit`, which are async-signal-safe.
-    unsafe {
-        cmd.pre_exec(move || {
-            let signal = libc::c_ulong::try_from(libc::SIGKILL).expect("a signal number fits");
-            if libc::prctl(libc::PR_SET_PDEATHSIG, signal) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            // The test may have ended before the call took effect.
-            if u32::try_from(libc::getppid()).ok() != Some(test) {
-                libc::_exit(1);
-            }
-            Ok(())
-        })
-    }
+    crate::platform::end_with_starting_thread(cmd);
+    cmd
 }

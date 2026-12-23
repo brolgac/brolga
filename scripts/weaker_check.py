@@ -73,10 +73,12 @@ PROTECTED = {
     "tests/jtreg/": "which OpenJDK tests run",
     "tests/public-surface.toml": "which public surface is approved",
     "tests/status/recalled-verdicts.toml": "which OpenJDK comparison verdicts are approved",
+    "tests/status/recalled-weights.json": "the independent Java run frequencies used by the OpenJDK comparison",
     "tests/corpus/manifest.toml": "which programs the corpus holds",
     "tests/corpus/drivers/": "how corpus programs are run",
     "tests/corpus/stubs/": "what corpus programs compile against",
     "scripts/": "what a check runs or compares",
+    "crates/brolgac/src/stdlib.rs": "which Java source folders are compiled",
     "scripts/github_wait.py": "what outside text reaches an agent",
     "scripts/outside_items.py": "what outside text reaches an agent",
     # These judge nothing.
@@ -189,6 +191,85 @@ def group_ends(toks):
     return ends
 
 
+def declarations(words, ends):
+    """{index of a `const` or `static` that declares an item: (index of its name, slice of its
+    value)}. public_surface.py reads by this rule too."""
+    openers = {end: start for start, end in ends.items()}
+    found = {}
+    for i, word in enumerate(words):
+        if word not in ("const", "static"):
+            continue
+        at = i + 2 if words[i:i + 2] == ["static", "mut"] else i + 1
+        # An item starts with a name and one `:`, which the `::` of a global type may follow.
+        name, *after = words[at:at + 4]
+        if re.fullmatch(r"\w+", name) and after[:1] == [":"] and (after[1:2] != [":"] or after[2:3] == [":"]):
+            value = item_value(words, ends, openers, i, at + 2)
+            if value is not None:
+                found[i] = at, value
+    return found
+
+
+def item_value(words, ends, openers, i, at):
+    """The slice of the value of the item that the `const` or `static` at `i` declares, or None for
+    a generic parameter or a pointer. `at` is where its type starts. An item's type runs to `=` or
+    `;` on its own level, and that of `<const N: usize>` ends another way. No item follows a `*`,
+    as in `*const T: Send`, outside a macro's repetition."""
+    if words[i - 1:i] == ["*"] and not ends_repetition(words, openers, i - 1):
+        return None
+    angles, j = 0, at
+    while angles or words[j] not in ("=", ";"):
+        if words[j] == "<":
+            angles += 1
+        elif words[j] == ">" and words[j - 1] != "-":
+            if not angles:
+                return None
+            angles -= 1
+        elif not angles and words[j] in (",", "{", ")", "]", "}") and words[j - 1:j + 1] != ["!", "{"]:
+            # A `{` after `!` holds a macro's arguments and is part of the type.
+            return None
+        j = ends[j] if words[j] in CLOSERS else j + 1
+    if words[j] == ";":
+        return slice(j, j)
+    # A generic parameter's default, `<const N: usize = 4>`, reaches `=` too.
+    after = j + 2 if words[j + 1] == "-" else j + 1
+    after = ends[after] if words[after] == "{" else after + 1
+    if words[after] in (",", ">") and in_angles(words, openers, i):
+        return None
+    end = j + 1
+    while words[end] not in (";", ")", "]", "}"):
+        end = ends[end] if words[end] in CLOSERS else end + 1
+    return slice(j + 1, end)
+
+
+def ends_repetition(words, openers, star):
+    """Whether the `*` at `star` ends a macro's repetition, `$(…)*` or `$(…) sep *`."""
+    def mark(word):
+        return re.fullmatch(r"[^\w()\[\]{}*+?]", word) is not None
+
+    end = star - 1
+    if mark(words[end]):
+        # A separator of several marks, such as `=>`, is one token of Rust.
+        while mark(words[end]):
+            end -= 1
+    elif words[end] not in (")", "]", "}", "*", "+", "?"):
+        end -= 1
+    return words[end] == ")" and words[openers[end + 1] - 1] == "$"
+
+
+def in_angles(words, openers, i):
+    """Whether a `<` before `i` on its level is still open."""
+    angles, j = 0, i - 1
+    while j >= 0 and words[j] not in (";", "(", "[", "{"):
+        if words[j] in (")", "]", "}"):
+            j = openers[j + 1]
+        elif words[j] == "<":
+            angles += 1
+        elif words[j] == ">" and words[j - 1] not in ("-", "="):
+            angles -= 1
+        j -= 1
+    return angles > 0
+
+
 CFG_TEST = ("cfg", "(", "test", ")")
 
 
@@ -279,6 +360,7 @@ def parse_rust(text):
     toks = tokens(text)
     words = [t for t, _ in toks]
     ends = group_ends(toks)
+    declared = declarations(words, ends)
     functions, modules, constants, uses, aliases, allowed = [], [], {}, {}, set(), []
     checks = collections.Counter()
     file = Around(len(toks), "", [])
@@ -340,15 +422,11 @@ def parse_rust(text):
                     tuple(words[i + 2:ends[j]])))
             # A nested function is found too, because the scan goes on inside the body.
             attributes, i = [], j + 1
-        elif word in ("const", "static") and words[i + 2:i + 3] == [":"]:
-            j = i + 3
-            while words[j] not in ("=", ";"):
-                j = ends[j] if words[j] in CLOSERS else j + 1
-            end = j
-            while words[end] != ";":
-                end = ends[end] if words[end] in CLOSERS else end + 1
-            constants[after] = (line, tuple(words[j + 1:end]))
-            attributes, i = [], end + 1
+        elif i in declared:
+            name, value = declared[i]
+            constants[words[name]] = (line, tuple(words[value]))
+            # The scan goes on through the value, so that nothing after it can be skipped.
+            i = name + 1
         else:
             if after == "(" and IR_CHECK.fullmatch(word) and words[i - 1:i] != ["fn"]:
                 checks[word] += 1
@@ -780,6 +858,17 @@ def selftest():
             "crates/c/Cargo.toml": '[package]\nname = "c"\nversion = "1"\n[dependencies]\nlibc = "0.2"\n',
             BUDGET: "[machine]\nhello = 100\n",
             APPS: '{"apps": {"a": {"gaps": [{"k": 1}]}}}\n',
+            "crates/c/tests/pointer.rs": ("struct S { p: *const libc::c_char }\n"
+                                          "#[test]\nfn after_a_pointer() { assert!(1 < 2); }\nstatic LAST: u8 = 1;\n"
+                                          "macro_rules! m { ($($a:ty),*) => { impl<T> M for W<T> "
+                                          "where $( $a: Send, )* *const T: Send {} } }\n"
+                                          "#[test]\nfn after_a_repetition() { assert!(2 < 3); }\n"
+                                          "declare!(limit, const MAX_ROWS: usize = 1;);\n"
+                                          "const MAX_BRACED: count!{} = 1;\n"
+                                          "const MAX_ROUND: count!() = 1;\n"
+                                          "const MAX_SQUARE: count![] = 1;\n"
+                                          "const LIMIT: usize = 1;\n"
+                                          "type Alias<LIMIT> where *const LIMIT: Copy = *const LIMIT;\n"),
         }
 
         def commit(changes):
@@ -824,6 +913,20 @@ def selftest():
             ({tests: None, "crates/c/tests/old/t.rs": files[tests]}, ("ignored", "crates/c/tests/old/t.rs")),
             (edit(lib, "mod inner;\n", ""), ("ignored", "crates/c/src/inner.rs")),
             (edit(lib, "#[test] fn unit() { assert!(true); }", ""), ("removed", lib)),
+            (edit("crates/c/tests/pointer.rs", "#[test]\nfn after_a_pointer() { assert!(1 < 2); }\n", ""),
+             ("removed", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "#[test]\nfn after_a_repetition() { assert!(2 < 3); }\n", ""),
+             ("removed", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "assert!(2 < 3); ", ""), ("edited", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "#[test]\nfn after_a_repetition", "#[test]\n#[ignore]\nfn after_a_repetition"),
+             ("ignored", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "2 < 3", "2 <= 3"), ("edited", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "MAX_ROWS: usize = 1;", "MAX_ROWS: usize = 2;"),
+             ("raised", "crates/c/tests/pointer.rs")),
+            (edit("crates/c/tests/pointer.rs", "const LIMIT: usize = 1;", "const LIMIT: usize = 2;"),
+             ("raised", "crates/c/tests/pointer.rs")),
+            *((edit("crates/c/tests/pointer.rs", f"count!{group} = 1", f"count!{group} = 2"),
+               ("raised", "crates/c/tests/pointer.rs")) for group in ("{}", "()", "[]")),
             # A test that checks less.
             (edit(tests, "assert_eq!(x, 1);", "let _ = x;"), ("edited", tests)),
             (edit(tests, "s.starts_with('a')", "true"), ("edited", tests)),
@@ -887,6 +990,48 @@ def selftest():
             except Unparsed:
                 continue
             raise AssertionError(f"a file that does not parse passed: {broken}")
+
+        # What follows each of these is seen, and only a declaration gives a constant.
+        rest = "\n#[test]\nfn seen() {}\nconst LAST: u8 = 1;\n"
+        for text, constants in [
+            ("struct S { p: *const libc::c_char }", []),
+            ("type P = *const ::libc::c_char;", []),
+            ("impl<T> Named for T where *const T: Send {}", []),
+            ("fn f() { g(&raw const a::B) }", []),
+            ("fn f() { const { ::a::check() }; }", []),
+            ("fn f() { g(r#static::B) }", []),
+            # A path that ends its statement, where the type of an item would end.
+            ("fn f() { let p = &raw const a::B; }", []),
+            ("fn f() { let p = r#static::B; }", []),
+            ("struct S<const N: usize>(u8);", []),
+            ("struct S<T, #[a] const M: usize>(T);", []),
+            ("impl<const N: usize> Named for S<N> {}", []),
+            ("static mut COUNT: usize = 0;", ["COUNT"]),
+            ("const D: ::a::Name = 0;", ["D"]),
+            ("macro_rules! m { ($(#[$m:meta])* const E: u8 = 0;) => { $(x),* const F: u8 = 0; } }", ["E", "F"]),
+            ("macro_rules! m { ($($a:ty),*) => { impl<T> M for T where $( $a: Send, )* *const T: Send {} } }", []),
+            ('declare!(env, const KEY: &str = "NEW";);', ["KEY"]),
+            ("declare!(limit, const MAX_ROWS: usize = 1);", ["MAX_ROWS"]),
+            ("struct S<const N: usize = 4>(u8);", []),
+            ("struct S<const N: usize = 4> where u8: Copy;", []),
+            ("trait T<const A: i8 = -1, const B: usize = { 2 }> {}", []),
+            ("const X: bool = A > B;", ["X"]),
+            ("const F: fn(u8) -> HashMap<u8, [u8; 2]> = f;", ["F"]),
+            ('const A: text!{} = "a"; const B: text!() = "b"; const C: text![] = "c";', ["A", "B", "C"]),
+            # A `*` ends a repetition only after `$(…)` and at most a separator.
+            ("type Alias<T> where *const T: Copy = *const T;", []),
+            ("struct S<T>(T) where *const T: Copy;", []),
+            ("macro_rules! m { ($($a:ty)+) => { type A<T> where $( $a: Send, )+ *const T: Send = T; } }", []),
+            ("macro_rules! m { () => { $(x)* const A: u8; $(x) => * const B: u8; $(x) or * const C: u8; } }",
+             ["A", "B", "C"]),
+        ]:
+            rust = parse_rust(text + rest)
+            tests = [f.name for f in rust.functions if f.test]
+            assert (tests, list(rust.constants)) == (["seen"], [*constants, "LAST"]), (text, tests, rust.constants)
+
+        # A value with no `;` of its own, as a macro may take it, hides nothing after it.
+        rust = parse_rust("cases! { const N: u8 = 1, #[test] fn inside() {} }")
+        assert [f.name for f in rust.functions] == ["inside"], rust.functions
 
         # A copy that differs from the base's hands over to the base's.
         git("checkout", "-q", "--detach", base, repo=repo)

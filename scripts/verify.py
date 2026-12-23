@@ -129,6 +129,8 @@ ASAN_RUSTFLAGS = "-Z sanitizer=address -C force-frame-pointers=yes --cfg jrt_fra
 
 # The sanitizer build names its target explicitly.
 ASAN_TARGET = nightly.host_triple()
+# The runtime feature that runs the macOS waits on Linux, for the differential tests of that path.
+MACOS_WAITS = ["--features", "test-macos-waits"]
 PR_SET_CHILD_SUBREAPER = 36
 
 # Set when a signal stops the run. No new command starts after it.
@@ -619,6 +621,9 @@ def build_tests(part):
     # The differential tests link against this; building it here keeps the test processes
     # from running cargo against each other.
     part.run(["cargo", "build", "--profile", "test-runtime", "-p", "brolga-rt"])
+    target = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", REPO / "target"))
+    part.run(["cargo", "build", "--profile", "test-runtime", "-p", "brolga-rt", *MACOS_WAITS,
+              "--target-dir", str(target / "macos-waits")])
     return binaries
 
 
@@ -670,6 +675,7 @@ def check_sample_compiles(part, names, log):
 def check_static(part):
     part.run(["cargo", "fmt", "--all", "--", "--check"])
     part.run(["cargo", "clippy", "--workspace", "--all-targets", *TEST_FEATURES, "--", "-D", "warnings"])
+    part.run(["cargo", "clippy", "-p", "brolga-rt", "--all-targets", *MACOS_WAITS, "--", "-D", "warnings"])
     part.run([sys.executable, "scripts/classlib_import.py", "lint"])
     part.run([sys.executable, "scripts/classlib_import.py", "selftest"])
     part.run([sys.executable, "scripts/corpus_run.py", "selftest"])
@@ -693,6 +699,7 @@ def check_static(part):
     part.run([sys.executable, "scripts/agent_signal.py", "selftest"])
     part.run([sys.executable, "scripts/bot_endorsement.py", "selftest"])
     part.run([sys.executable, "scripts/native_image_compare.py", "selftest"])
+    part.run([sys.executable, "scripts/compare_builds.py", "selftest"])
     part.run([sys.executable, "scripts/weaker_check.py", "selftest"])
     part.run([sys.executable, "scripts/github_checks.py", "selftest"])
     part.run([sys.executable, "scripts/public_surface.py", "selftest"])
@@ -731,10 +738,11 @@ def table_check(part, check):
 def asan_runtime(part, test):
     env = {"RUSTFLAGS": ASAN_RUSTFLAGS}
     cargo = ["cargo", f"+{nightly.pin().channel}"]
-    common = ["-p", "brolga-rt", "--target", ASAN_TARGET, "--target-dir", "target/asan"]
-    part.run([*cargo, "build", *common], env=env)
+    common = ["-p", "brolga-rt", "--target", ASAN_TARGET, "--target-dir"]
+    part.run([*cargo, "build", *common, "target/asan"], env=env)
+    part.run([*cargo, "build", *common, "target/asan-macos-waits", *MACOS_WAITS], env=env)
     if test:
-        part.run([*cargo, "test", *common], env=env)
+        part.run([*cargo, "test", *common, "target/asan"], env=env)
 
 
 MIRI_FLAGS = ["-Zmiri-strict-provenance", "-Zmiri-strict-provenance -Zmiri-tree-borrows"]
@@ -978,6 +986,7 @@ def run_parts(args, chosen, out, compile_cache):
     left_out = SUITES_ONLY_LEAVES_OUT & set(args.parts or PARTS) if args.suites_only else set()
     parts = {name: Part(name, out) for name in PARTS if name in chosen | left_out}
     asan_lib = REPO / "target" / "asan" / ASAN_TARGET / "debug" / "libbrolga_rt.a"
+    asan_macos_lib = REPO / "target" / "asan-macos-waits" / ASAN_TARGET / "debug" / "libbrolga_rt.a"
     built = threading.Event()
     binaries = []
 
@@ -1028,7 +1037,8 @@ def run_parts(args, chosen, out, compile_cache):
         focused = part.name in args.focus
         asan_runtime(part, test=not focused)
         if part.ok:
-            env = {"JRT_RUNTIME_LIB": str(asan_lib), "JRT_LINK_ASAN": "1", **cache_env}
+            env = {"JRT_RUNTIME_LIB": str(asan_lib), "JRT_MACOS_WAITS_LIB": str(asan_macos_lib),
+                   "JRT_LINK_ASAN": "1", **cache_env}
             after_build(part, lambda p: run_focused(p, env) if focused else run_tests(p, [differential()], env))
 
     def build_config(name, sample):

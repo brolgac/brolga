@@ -226,6 +226,10 @@ mod tests {
     }
 
     /// A function that loads the address of a local datum, `offset` bytes past its start.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test sets an offset on the reference it declares"
+    )]
     fn address_load(module: &mut JitModule, offset: i64) -> (FuncId, Context) {
         let data = module
             .declare_data("datum", Linkage::Local, false, false)

@@ -7,7 +7,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io::{self, Read, Seek},
     os::{
-        fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
+        fd::{AsFd, BorrowedFd, OwnedFd},
         unix::{
             fs::PermissionsExt,
             process::{CommandExt, ExitStatusExt},
@@ -22,6 +22,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+use crate::platform::{self, ProcessHandle};
 
 const KIB_PER_MIB: u64 = 1024;
 const BYTES_PER_MIB: u64 = 1024 * KIB_PER_MIB;
@@ -273,13 +275,13 @@ fn driven_output<T: Send>(
         pipe: output.into(),
         read: Arc::clone(&read),
     };
-    let (started, running) = mpsc::channel::<OwnedFd>();
+    let (started, running) = mpsc::channel::<ProcessHandle>();
     std::thread::scope(|scope| {
         let driver = scope.spawn(move || {
             let program = OnceCell::new();
             let signal = |signal| {
                 let program = program.get_or_init(|| running.recv().expect("the program started"));
-                send_signal(program, signal);
+                program.signal(signal);
             };
             drive(output, &|| stop.store(true, Ordering::Relaxed), &signal)
         });
@@ -310,13 +312,13 @@ fn driven_output<T: Send>(
 
 enum Capture<'a> {
     Separate(Stdio),
-    /// The last field receives the program's pidfd once it has started.
+    /// The last field receives a handle on the program once it has started.
     Interactive(
         Stdio,
         Stdio,
         &'a AtomicBool,
         &'a AtomicU64,
-        mpsc::Sender<OwnedFd>,
+        mpsc::Sender<ProcessHandle>,
     ),
     Merged,
     CleanEnvironment,
@@ -328,11 +330,11 @@ fn run(
     limits: RunLimits,
     capture: Capture<'_>,
 ) -> Result<Output, LimitExceeded> {
-    static PROC_READY: OnceLock<()> = OnceLock::new();
-    PROC_READY.get_or_init(|| {
+    static PEAKS_READABLE: OnceLock<()> = OnceLock::new();
+    PEAKS_READABLE.get_or_init(|| {
         assert!(
-            memory_peaks(Path::new("/proc/self/status")).is_some(),
-            "test supervision requires VmHWM and VmPeak in procfs"
+            platform::memory_peaks(std::process::id()).is_some(),
+            "test supervision requires a process's peak memory"
         );
     });
 
@@ -361,9 +363,11 @@ fn run(
     };
 
     let cgroup = MemoryCgroup::new(limits.memory_mib);
-    let address_space = std::env::var_os("JRT_LINK_ASAN")
+    // AddressSanitizer reserves far more than any program's bound.
+    let bound = std::env::var_os("JRT_LINK_ASAN")
         .is_none()
         .then_some(limits.address_space_mib);
+    let address_space = bound.and_then(platform::address_space_limit);
     let mut launch = launch_command(
         cmd,
         limits.cpu_time,
@@ -371,6 +375,7 @@ fn run(
         cgroup.as_ref(),
         clear_env,
     );
+    platform::supervise_launch(&mut launch, bound);
     // A group of its own, so that ending the program also ends what it started.
     launch
         .process_group(0)
@@ -383,51 +388,41 @@ fn run(
         .spawn()
         .unwrap_or_else(|err| panic!("could not start {fixture}: {err}"));
     drop(launch);
-    let mut child = RunningChild(Some(child));
-    let pid = child.0.as_ref().expect("live child").id();
-    let proc_status = Path::new("/proc").join(pid.to_string()).join("status");
-    // SAFETY: The kernel takes a PID and flags by value. We own and have not reaped this child.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, libc::c_long::from(pid), 0) };
-    assert!(
-        fd >= 0,
-        "could not open pidfd for {fixture}: {}",
-        io::Error::last_os_error()
-    );
-    // SAFETY: A successful pidfd_open returns a new owned file descriptor.
-    let pidfd = unsafe { OwnedFd::from_raw_fd(fd.try_into().expect("fd fits in int")) };
+    let mut child = RunningChild::new(child);
+    let pid = child.id();
+    let handle = child
+        .watch()
+        .unwrap_or_else(|err| panic!("could not watch {fixture}: {err}"));
     if let Some(sender) = started_sender {
         // A driver that sends no signal has already dropped the other end, or never reads it.
-        let _ = sender.send(pidfd.try_clone().expect("duplicate the program's pidfd"));
+        let _ = sender.send(handle.try_clone().expect("share the program's handle"));
     }
-    let mut event = libc::pollfd {
-        fd: pidfd.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
 
     let memory_kib = limits.memory_mib * KIB_PER_MIB;
-    let proc_stat = Path::new("/proc").join(pid.to_string()).join("stat");
     let mut cpu_ticks = 0;
     let mut last_cpu_use = started;
     let mut rss = 0;
     let mut virtual_kib = 0;
+    let memory_exceeded = || LimitExceeded::Memory {
+        fixture: fixture.to_owned(),
+        mib: limits.memory_mib,
+    };
     let mut launched = false;
     let exceeded = loop {
         launched = launched || output_len(&stderr) != 0;
         let sample = if launched {
-            memory_peaks(&proc_status)
+            platform::memory_peaks(pid)
         } else {
             None
         };
         if let Some((sample_rss, sample_virtual)) = sample {
             rss = rss.max(sample_rss);
-            virtual_kib = virtual_kib.max(sample_virtual);
+            if let Some(sample_virtual) = sample_virtual {
+                virtual_kib = virtual_kib.max(sample_virtual);
+            }
         }
         let exceeded = if sample.is_some_and(|(sample_rss, _)| sample_rss > memory_kib) {
-            Some(LimitExceeded::Memory {
-                fixture: fixture.to_owned(),
-                mib: limits.memory_mib,
-            })
+            Some(memory_exceeded())
         } else if too_much_output() {
             Some(LimitExceeded::Output {
                 fixture: fixture.to_owned(),
@@ -439,15 +434,23 @@ fn run(
             child.kill();
             break exceeded;
         }
-        if exited(&mut event) {
-            break None;
+        if handle.exited_within(SAMPLE_INTERVAL) {
+            // Some systems still give the peak of a program that has ended, which counts what it
+            // took after the last sample.
+            let last = (output_len(&stderr) != 0)
+                .then(|| platform::memory_peaks(pid))
+                .flatten();
+            if let Some((last_rss, _)) = last {
+                rss = rss.max(last_rss);
+            }
+            break (rss > memory_kib).then(memory_exceeded);
         }
         if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
             child.kill();
             break None;
         }
         if launched
-            && let Some(ticks) = cpu_ticks_used(&proc_stat)
+            && let Some(ticks) = platform::cpu_ticks(pid)
             && ticks != cpu_ticks
         {
             cpu_ticks = ticks;
@@ -462,7 +465,7 @@ fn run(
         };
         if let Some((limit, duration)) = time_limit {
             if limit == TimeLimit::Idle {
-                eprintln!("{fixture} is idle: {}", describe_waiting(pid));
+                eprintln!("{fixture} is idle: {}", platform::waiting_report(pid));
             }
             child.kill();
             break Some(LimitExceeded::Time {
@@ -476,10 +479,7 @@ fn run(
     let elapsed = started.elapsed();
     let exceeded = exceeded.or_else(|| {
         if cgroup.as_ref().is_some_and(MemoryCgroup::limit_hit) {
-            Some(LimitExceeded::Memory {
-                fixture: fixture.to_owned(),
-                mib: limits.memory_mib,
-            })
+            Some(memory_exceeded())
         } else if status.signal() == Some(libc::SIGPROF) {
             Some(LimitExceeded::Time {
                 fixture: fixture.to_owned(),
@@ -533,29 +533,6 @@ fn run(
     })
 }
 
-/// Sends `signal` to the process `pidfd` names, which cannot be another process that took its
-/// pid.
-fn send_signal(pidfd: &OwnedFd, signal: libc::c_int) {
-    // SAFETY: The call takes a descriptor and a signal by value, with no signal information.
-    let sent = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            pidfd.as_raw_fd(),
-            signal,
-            std::ptr::null::<libc::siginfo_t>(),
-            0,
-        )
-    };
-    if sent != 0 {
-        let err = io::Error::last_os_error();
-        assert_eq!(
-            err.raw_os_error(),
-            Some(libc::ESRCH),
-            "signal a test program: {err}"
-        );
-    }
-}
-
 /// The small launcher installs the limits and execs the fixture. Spawning it needs no
 /// pre-exec closure, so Rust can use posix_spawn without forking the large test process.
 fn launch_command(
@@ -596,6 +573,7 @@ const LAUNCHER_FLAGS: &[&str] = &["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Wer
 fn launcher_key(flags: &[&str]) -> u64 {
     let mut key = DefaultHasher::new();
     include_bytes!("launcher.c").hash(&mut key);
+    include_bytes!("../platform/launcher.h").hash(&mut key);
     std::env::consts::ARCH.hash(&mut key);
     flags.hash(&mut key);
     key.finish()
@@ -715,92 +693,6 @@ impl Drop for MemoryCgroup {
     }
 }
 
-/// A pidfd wakes on exit. The poll timeout is only the interval between live memory checks.
-fn exited(event: &mut libc::pollfd) -> bool {
-    // SAFETY: poll receives one valid pollfd, and writes only to its revents field.
-    let result = unsafe {
-        libc::poll(
-            event,
-            1,
-            SAMPLE_INTERVAL
-                .as_millis()
-                .try_into()
-                .expect("millisecond interval fits in int"),
-        )
-    };
-    if result == -1 {
-        let err = io::Error::last_os_error();
-        assert_eq!(err.kind(), io::ErrorKind::Interrupted, "poll child: {err}");
-    }
-    result == 1
-}
-
-/// What a process and each of its threads are doing, from procfs, for a report that the
-/// process has stopped making progress.
-fn describe_waiting(pid: u32) -> String {
-    let read = |path: PathBuf| {
-        fs::read_to_string(path)
-            .unwrap_or_default()
-            .trim()
-            .to_owned()
-    };
-    let task_dir = Path::new("/proc").join(pid.to_string()).join("task");
-    let mut threads = Vec::new();
-    for entry in fs::read_dir(&task_dir).into_iter().flatten().flatten() {
-        let task = entry.path();
-        let stat = read(task.join("stat"));
-        let state = stat
-            .rfind(')')
-            .and_then(|end| stat[end + 1..].split_whitespace().next())
-            .unwrap_or("?")
-            .to_owned();
-        threads.push(format!(
-            "{} {state} in {}",
-            entry.file_name().to_string_lossy(),
-            read(task.join("wchan"))
-        ));
-    }
-    threads.join("; ")
-}
-
-/// CPU time the process has used, in clock ticks, with that of the children it has waited for.
-/// None when the process is gone. Exec and exit can briefly leave the file unreadable.
-fn cpu_ticks_used(stat: &Path) -> Option<u64> {
-    let text = fs::read_to_string(stat).ok()?;
-    // The command name in field 2 may hold spaces and parentheses, so count from its end.
-    let fields: Vec<&str> = text[text.rfind(')')? + 1..].split_whitespace().collect();
-    // After the name, the state is field 3, and user, system, and the children's two follow
-    // from field 14.
-    let at = |field: usize| fields.get(field - 3)?.parse::<u64>().ok();
-    Some(at(14)? + at(15)? + at(16)? + at(17)?)
-}
-
-fn memory_peaks(path: &Path) -> Option<(u64, u64)> {
-    // Exec and exit can briefly leave the task without a memory map. A status
-    // with memory fields must have both peaks. Do not use wait4, whose RSS can
-    // include pages inherited from the test harness before exec.
-    let status = fs::read_to_string(path).expect("read child status");
-    let peak = |key: &str| {
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix(key))
-            .map(|field| {
-                field
-                    .split_whitespace()
-                    .next()
-                    .expect("memory count")
-                    .parse()
-                    .expect("memory count is in KiB")
-            })
-    };
-    peak("VmSize:").map(|_| {
-        (
-            peak("VmHWM:").expect("peak resident memory"),
-            peak("VmPeak:").expect("peak address space"),
-        )
-    })
-}
-
 fn output_exceeded(stdout: &File, stderr: &File, merge: bool) -> bool {
     if merge {
         output_len(stdout) > OUTPUT_LIMIT + 1
@@ -854,46 +746,67 @@ fn log_run(
 /// Owns the child until it has been reaped, including if supervision panics. The child leads a
 /// process group, which is only signalled while the child is unreaped: until then its pid, and so
 /// the group's id, cannot belong to anything else.
-struct RunningChild(Option<Child>);
+struct RunningChild {
+    child: Option<Child>,
+    /// Reaps the child once it watches it, so that no handle signals the pid after that.
+    handle: Option<ProcessHandle>,
+}
 
 impl RunningChild {
+    fn new(child: Child) -> Self {
+        Self {
+            child: Some(child),
+            handle: None,
+        }
+    }
+
+    fn id(&self) -> u32 {
+        self.child.as_ref().expect("live child").id()
+    }
+
+    /// A handle on the child, to wait for it and signal it.
+    fn watch(&mut self) -> io::Result<ProcessHandle> {
+        let handle = ProcessHandle::open(self.id())?;
+        self.handle = Some(handle.try_clone()?);
+        Ok(handle)
+    }
+
     fn kill(&mut self) {
-        kill_group(self.0.as_ref().expect("live child")).expect("kill test program");
+        let child = self.child.as_ref().expect("live child");
+        platform::kill_group(child).expect("kill test program");
+    }
+
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        let child = self.child.as_mut().expect("live child");
+        let status = match &self.handle {
+            Some(handle) => handle.reap(child),
+            None => child.wait(),
+        };
+        self.child = None;
+        status
     }
 
     /// Ends whatever the program left running, then collects its status.
     fn reap(&mut self) -> ExitStatus {
         self.kill();
-        let status = self
-            .0
-            .as_mut()
-            .expect("live child")
-            .wait()
-            .expect("reap test program");
-        self.0 = None;
-        status
+        self.wait().expect("reap test program")
     }
 }
 
 impl Drop for RunningChild {
     fn drop(&mut self) {
-        if let Some(child) = &mut self.0 {
-            let _ = kill_group(child);
-            let _ = child.wait();
+        if let Some(child) = &self.child {
+            let _ = platform::kill_group(child);
+            let _ = self.wait();
         }
     }
 }
 
-fn kill_group(child: &Child) -> io::Result<()> {
-    let group = libc::pid_t::try_from(child.id()).expect("a pid fits in pid_t");
-    // SAFETY: killpg takes both arguments by value.
-    match unsafe { libc::killpg(group, libc::SIGKILL) } {
-        0 => Ok(()),
-        _ => Err(io::Error::last_os_error()),
-    }
-}
-
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS expectation: no address-space limit is set there to run out of"
+)]
 fn merged_capture_reports_allocation_refusal() {
     if std::env::var_os("JRT_LINK_ASAN").is_some() {
         return;
@@ -921,6 +834,10 @@ fn interactive_stop_kills_the_child() {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: cgroups hold each program's processes"
+)]
 fn fixture_cgroup_kills_background_child() {
     if std::env::var_os("BROLGAC_TEST_CGROUP")
         .is_some_and(|root| Path::new(&root).join("cgroup.kill").exists())
@@ -942,9 +859,63 @@ fn a_background_child_ends_with_its_program() {
         .parse()
         .expect("the background child's pid");
     // The orphan stays a zombie until its new parent collects it.
-    let stat = format!("/proc/{pid}/stat");
     let deadline = Instant::now() + Duration::from_secs(2);
-    while fs::read_to_string(&stat).is_ok_and(|stat| !stat.contains(") Z ")) {
+    while platform::process_state(pid).is_some_and(|state| state != 'Z') {
+        assert!(Instant::now() < deadline, "process {pid} outlived the run");
+        std::thread::sleep(SAMPLE_INTERVAL);
+    }
+}
+
+/// The test runs this binary again for itself, lets that run start a program under supervision,
+/// and kills the run.
+#[test]
+fn a_supervised_program_ends_with_the_test_process() {
+    const PID_FILE: &str = "BROLGA_SUPERVISED_PID_FILE";
+    if let Some(file) = std::env::var_os(PID_FILE) {
+        Command::new("sh")
+            .args(["-c", "echo $$ >\"$0\"; exec sleep 60"])
+            .arg(file)
+            .test_output("orphaned program");
+        return;
+    }
+    // Built here, so that the inner run finds it closed.
+    launcher_path();
+    let dir = tempfile::tempdir().expect("a folder for the pid");
+    let file = dir.path().join("pid");
+    let (_, module) = module_path!().split_once("::").expect("a module of a test");
+    let mut inner = Command::new(std::env::current_exe().expect("the test binary"));
+    inner
+        .args(["--exact"])
+        .arg(format!(
+            "{module}::a_supervised_program_ends_with_the_test_process"
+        ))
+        .env(PID_FILE, &file)
+        // A killed run leaves its cgroup behind.
+        .env_remove("BROLGAC_TEST_CGROUP")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    platform::end_with_starting_thread(&mut inner);
+    let mut inner = inner.spawn().expect("run the test binary again");
+    let handle = ProcessHandle::open(inner.id()).expect("watch the inner run");
+
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let pid: u32 = loop {
+        let written = fs::read_to_string(&file).unwrap_or_default();
+        if let Some(pid) = written.strip_suffix('\n') {
+            break pid.parse().expect("the program's pid");
+        }
+        assert!(Instant::now() < deadline, "the program never started");
+        std::thread::sleep(SAMPLE_INTERVAL);
+    };
+    let running = || platform::process_state(pid).is_some_and(|state| state != 'Z');
+    assert!(
+        running(),
+        "the program {pid} ended before the run was killed"
+    );
+    handle.signal(libc::SIGKILL);
+    handle.reap(&mut inner).expect("reap the inner run");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while running() {
         assert!(Instant::now() < deadline, "process {pid} outlived the run");
         std::thread::sleep(SAMPLE_INTERVAL);
     }

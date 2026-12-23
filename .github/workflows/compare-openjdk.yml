@@ -13,7 +13,6 @@ concurrency:
 
 jobs:
   compare:
-    if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -27,8 +26,7 @@ jobs:
         run: |
           test -n "$JAVA_HOME_25_X64"
           echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
-      # A change to a file of classlib/src is compared with the TeaVM file it was imported from.
-      - name: Fetch the pinned TeaVM source
+      - name: Fetch pinned TeaVM imports
         run: python3 scripts/corpus_fetch.py --only teavm-classlib
       - name: Compare pull request data
         env:
@@ -45,5 +43,4 @@ jobs:
           git update-ref refs/heads/main "$BASE_SHA" >/dev/null 2>&1 || fail
           git fetch --quiet --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/origin/checked-pr" 2>/dev/null || fail
           test "$(git rev-parse refs/remotes/origin/checked-pr 2>/dev/null)" = "$PR_HEAD" || fail
-          : > "$RUNNER_TEMP/empty-verdicts.toml"
-          python3 scripts/recalled_merge.py check "$PR_HEAD" --base "$BASE_SHA" --verdicts "$RUNNER_TEMP/empty-verdicts.toml"
+          python3 scripts/recalled_merge.py check "$PR_HEAD" --base "$BASE_SHA"

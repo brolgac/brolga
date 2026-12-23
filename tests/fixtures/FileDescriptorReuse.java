@@ -92,11 +92,14 @@ public class FileDescriptorReuse {
             Files.createFile(copy);
             total += Files.getLastModifiedTime(copy).toMillis() > 0 ? 1 : 0;
             Files.delete(copy);
-            // A copy that fails after opening both files.
-            try {
-                Files.copy(Path.of("/proc/self/mem"), copy);
-            } catch (FileSystemException e) {
-                failures++;
+            // A copy that fails after opening both files. NO_SELF_MEM is set where there is no
+            // /proc/self/mem to fail it.
+            if (System.getenv("NO_SELF_MEM") == null) {
+                try {
+                    Files.copy(Path.of("/proc/self/mem"), copy);
+                } catch (FileSystemException e) {
+                    failures++;
+                }
             }
             Files.delete(moved);
         }

@@ -1,5 +1,5 @@
 //! The maximum heap and the stack limit: their settings, arming at startup, and the error a
-//! call past the stack limit throws.
+//! call past the stack limit throws. Startup also raises the limit for open files.
 //!
 //! Each limit has a value compiled into the program and an environment variable that
 //! overrides it, `BROLGA_MAX_HEAP` and `BROLGA_STACK_SIZE`. `-Xmx` and `-Xss` in
@@ -137,14 +137,16 @@ fn invalid(var: &str, what: &str, raw: &OsString) -> ! {
     std::process::exit(1);
 }
 
-/// Arms both limits. `max_heap` and `stack_size` are the compiled-in sizes, 0 for none. The
-/// order is the environment variables, then the compiled-in size, then `JAVA_TOOL_OPTIONS`.
+/// Raises the open-file limit and arms both limits. `max_heap` and `stack_size` are the
+/// compiled-in sizes, 0 for none. The order is the environment variables, then the compiled-in
+/// size, then `JAVA_TOOL_OPTIONS`.
 /// The variables are this program's own settings for one run. The compiled-in size is what
 /// `java -Xmx` is for a JVM, and the JVM lets that win over the tool variable, which a host
 /// sets for every JVM on it. The synthesized `main` calls this after the pure initializers, and
 /// it is where `JAVA_TOOL_OPTIONS` is first read.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_arm_limits(max_heap: usize, stack_size: usize) {
+    raise_open_file_limit();
     let launcher = launcher_options::options();
     let heap = setting(
         MAX_HEAP_VAR,
@@ -178,13 +180,37 @@ pub extern "C" fn jrt_arm_limits(max_heap: usize, stack_size: usize) {
     high_water::arm(low, limit, reserve);
 }
 
+/// Raises the soft limit for open files as far as the hard limit allows, as the JVM does when it
+/// starts. It never lowers the limit. When the system refuses, the limit stays as it was and
+/// nothing is printed.
+#[cfg(not(miri))]
+fn raise_open_file_limit() {
+    let mut files = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `files` is a valid out-pointer.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut files) } != 0 {
+        return;
+    }
+    let wanted = crate::platform::open_file_ceiling(files.rlim_max);
+    if wanted > files.rlim_cur {
+        files.rlim_cur = wanted;
+        // SAFETY: `files` is a valid `rlimit`.
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &files) };
+    }
+}
+
+#[cfg(miri)]
+fn raise_open_file_limit() {}
+
 /// Maps the main thread's stack down to `lowest`. The kernel maps that stack as calls reach it, and
 /// ends the process with `SIGSEGV` when the address space is used up by then. Mapped now, a deep
 /// call finds its stack whatever the heap has taken. Only the page at `lowest` takes memory.
 ///
 /// With no address-space limit, it leaves the stack to grow on demand. With a limit, a process
 /// that cannot map the stack ends here with a message.
-#[cfg(not(miri))]
+#[cfg(all(not(miri), target_os = "linux"))]
 fn grow_stack(lowest: usize) {
     let mut space = libc::rlimit {
         rlim_cur: 0,
@@ -253,7 +279,7 @@ fn grow_stack(_lowest: usize) {}
 
 /// Whether `bytes` of virtual address space fit under the current limit now, tested by a
 /// temporary mapping. This does not establish that the stack's particular address can grow.
-#[cfg(not(miri))]
+#[cfg(all(not(miri), target_os = "linux"))]
 fn has_address_space(bytes: usize) -> bool {
     // SAFETY: A new anonymous mapping overlaps nothing, and only it is unmapped.
     unsafe {
@@ -271,8 +297,8 @@ fn has_address_space(bytes: usize) -> bool {
 
 #[cfg(not(miri))]
 fn is_main_thread() -> bool {
-    // SAFETY: Neither call has preconditions.
-    unsafe { libc::gettid() == libc::getpid() }
+    // The platform identifies the main thread for its stack bounds.
+    crate::platform::is_main_thread()
 }
 
 #[cfg(miri)]
@@ -317,7 +343,7 @@ fn stack_limits(low: usize, reserve: usize, size: usize) -> (usize, usize) {
 /// read from the thread's mappings through `pthread_getattr_np`, which costs more than the
 /// rest of startup. The kernel copies the program's file name (`AT_EXECFN`) into the stack's
 /// top page, so the page after that string ends the stack.
-#[cfg(not(miri))]
+#[cfg(all(not(miri), target_os = "linux"))]
 fn thread_stack_low(main_thread: bool) -> usize {
     if main_thread {
         let mut limit = libc::rlimit {
@@ -463,6 +489,16 @@ mod high_water {
         std::fs::write(path, format!("{} {reserve}", limit - lowest))
             .expect("high-water file is writable");
     }
+}
+
+#[cfg(all(not(miri), target_os = "macos"))]
+fn thread_stack_low(main_thread: bool) -> usize {
+    crate::platform::thread_stack_low(main_thread)
+}
+
+#[cfg(all(not(miri), target_os = "macos"))]
+fn grow_stack(_lowest: usize) {
+    // macOS thread stacks have a fixed mapping reported by pthread_get_stacksize_np.
 }
 
 #[cfg(test)]

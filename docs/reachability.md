@@ -66,7 +66,7 @@ A direct call is always followed, so the feature has to sit behind a method that
 Code behind a virtual or interface call links only when some reached code instantiates an implementing class.
 
 - `java.time` zone names hang off the `NamedZone` interface. The formatter calls it, and `ZoneRegion` implements it. A program that makes no region zone links no names. (`jstdlib/brolga/internal/NamedZone.java`; `classlib/src/java/time/ZoneRegion.java`, `__jrtZoneName`; `classlib/src/java/time/format/DateTimeFormatterBuilder.java`)
-- `Scanner` calls `delimiter.matcher(…)` on a path that token reads can reach. That virtual call reaches nothing unless some reached code creates a `Pattern`, so a program that sets no delimiter links no regex engine. (`jstdlib/java/util/Scanner.java`, `findDelimitedToken`; `docs/decisions/0052`)
+- `Scanner` calls `delimiter.matcher(…)` on a path that token reads can reach. That virtual call reaches nothing unless some reached code creates a `Pattern`, so a program that sets no delimiter and searches for no pattern links no regex engine. (`jstdlib/java/util/Scanner.java`, `findDelimitedToken`; `docs/decisions/0052`)
 - The limit is that one instantiation anywhere counts. `LocalDate.now()` creates a region zone, so a program with a pattern formatter links the names even if it prints none. (`docs/decisions/0086`)
 
 ### Rewrite a call with a constant argument
