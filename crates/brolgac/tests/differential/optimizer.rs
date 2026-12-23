@@ -93,7 +93,7 @@ fn class_comparisons_use_header_metadata_and_match_openjdk() {
 
 #[test]
 fn class_literal_comparisons_use_header_metadata_and_match_openjdk() {
-    let (unopt, opt) = assert_fixture_parity_keeping_ir("ClassLiteralCompare");
+    let (unopt, opt) = assert_fixture_parity_keeping_every_body("ClassLiteralCompare");
     let ir_of = |artifacts: &CompileArtifacts, method: &str, descriptor: &str| {
         let symbol =
             brolga_frontend::mangle_method_symbol("ClassLiteralCompare", method, descriptor);
