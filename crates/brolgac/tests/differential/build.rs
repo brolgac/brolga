@@ -7,7 +7,9 @@ use std::{
     process::{Command, Stdio},
 };
 
-use brolgac::{Assertions, Limits, OptConfig, ProgramSettings, Symbols, VerifyCodegen};
+use brolgac::{
+    Assertions, Limits, OptConfig, ProgramSettings, Symbols, VerifyCodegen, project::ProjectSetting,
+};
 use tempfile::TempDir;
 
 use super::common::{
@@ -3245,6 +3247,7 @@ fn an_unwritable_standard_stream_never_ends_the_run_with_a_panic() {
     let cases: Vec<(Vec<String>, i32, Option<&str>)> = vec![
         (alone(&["--help"]), 0, Some("the help")),
         (alone(&["--explain"]), 0, Some("the explanation")),
+        (alone(&["--agents.md"]), 0, Some("the guide")),
         (alone(&["--version"]), 0, Some("the version")),
         (alone(&["--builtin-classes"]), 0, Some("the class list")),
         (alone(&["--builtin-calls"]), 0, Some("the answers")),
@@ -3738,4 +3741,209 @@ fn referrers(path: &Path, prefix: &str, empty: &BTreeSet<String>) -> BTreeMap<St
         referrer.references.sort();
     }
     found
+}
+
+/// The commands of `text`: each code span that runs `brolgac` or `javac`.
+fn named_commands(text: &str) -> Vec<Vec<String>> {
+    text.lines()
+        .flat_map(|line| line.split('`').skip(1).step_by(2))
+        .filter(|span| span.starts_with("brolgac ") || span.starts_with("javac "))
+        .map(|span| span.split_whitespace().map(str::to_owned).collect())
+        .collect()
+}
+
+/// Runs a command as the `--agents.md` guide writes it, in `dir`. A command that builds, checks
+/// or runs a program also gets the tests' library and runtime.
+fn run_as_written(dir: &Path, command: &[String]) -> std::process::Output {
+    let (tool, args) = command.split_first().expect("a command has a name");
+    let mut run = if tool == "javac" {
+        javac_command()
+    } else {
+        Command::new(env!("CARGO_BIN_EXE_brolgac"))
+    };
+    run.current_dir(dir).args(args);
+    if tool == "brolgac" && !["--help", "--explain"].contains(&args[0].as_str()) {
+        run.arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib());
+    }
+    run.output().expect("the command runs")
+}
+
+fn printed(args: &[&str]) -> String {
+    let empty = TempDir::new().expect("an empty folder");
+    let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .env_clear()
+        .current_dir(empty.path())
+        .args(args)
+        .output()
+        .expect("brolgac runs");
+    assert!(
+        out.status.success() && out.stderr.is_empty(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).expect("UTF-8 text")
+}
+
+/// A project in an empty folder: `src/App.java` holds `app`, and `lib.jar` a class it may call.
+fn guide_project(app: &str) -> TempDir {
+    let work = TempDir::new().expect("a project folder");
+    let dir = work.path();
+    for folder in ["src", "lib"] {
+        fs::create_dir(dir.join(folder)).expect("a source folder");
+    }
+    fs::write(dir.join("src/App.java"), app).expect("the program writes");
+    fs::write(
+        dir.join("lib/Lib.java"),
+        "public class Lib { public static int one() { return 1; } }\n",
+    )
+    .expect("the library writes");
+    run_tool(dir, "javac", &["-d", "lib/classes", "lib/Lib.java"]);
+    run_tool(
+        dir,
+        "jar",
+        &["--create", "--file", "lib.jar", "-C", "lib/classes", "."],
+    );
+    work
+}
+
+#[test]
+fn the_agents_guide_and_the_lists_it_names_need_no_project_and_no_tools() {
+    let guide = printed(&["--agents.md"]);
+    assert!(guide.starts_with("# brolgac "), "{guide}");
+    let (_, after) = guide
+        .split_once("source checkout, `")
+        .expect("a development build says where its documents are");
+    let root = Path::new(after.split_once('`').expect("the path closes").0);
+    assert!(root.join("docs/findings-json.md").is_file(), "{root:?}");
+    for name in ["LeftOut", "Differences"] {
+        let page = printed(&["--explain", name]);
+        assert!(page.starts_with(&format!("# {name}\n")), "{page}");
+    }
+}
+
+#[test]
+fn every_entry_of_the_agents_guide_has_a_command_or_a_document() {
+    let guide = printed(&["--agents.md"]);
+    let entries: Vec<&str> = guide
+        .lines()
+        .filter(|line| line.starts_with("- "))
+        .collect();
+    assert!(!entries.is_empty(), "{guide}");
+    for entry in entries {
+        let document = ["`docs/", "`tests/", "`INSTALL.md"]
+            .iter()
+            .any(|start| entry.contains(start));
+        assert!(document || !named_commands(entry).is_empty(), "{entry}");
+    }
+}
+
+#[test]
+fn every_command_the_agents_guide_names_runs() {
+    let commands = named_commands(&printed(&["--agents.md"]));
+    let work = guide_project(
+        "public class App { public static void main(String[] args) { \
+         System.out.println(\"hello\"); } }\n",
+    );
+    let dir = work.path();
+    // The project file that `--help` shows, which the guide says is enough for a bare check.
+    let help = printed(&["--help"]);
+    let project: Vec<&str> = help
+        .lines()
+        .skip_while(|line| line.trim() != "[program]")
+        .take_while(|line| line.trim() == "[program]" || line.contains(" = "))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        project.len(),
+        1 + ProjectSetting::ALL.len(),
+        "a header and every key: {project:?}"
+    );
+    fs::write(dir.join("brolga.toml"), project.join("\n")).expect("the project file writes");
+
+    let mut ran = 0;
+    for command in &commands {
+        // `a_refused_build_is_answered_as_the_agents_guide_says` gives the name.
+        if command.iter().any(|word| word == "<name>") {
+            continue;
+        }
+        let out = run_as_written(dir, command);
+        assert!(
+            out.status.success(),
+            "{command:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        ran += 1;
+        if command.iter().any(|word| word == "--run") {
+            assert_eq!(out.stdout, b"hello\n", "{command:?}");
+        }
+        if command.iter().any(|word| word == "--format=json") {
+            let report: serde_json::Value =
+                serde_json::from_slice(&out.stdout).expect("one JSON document");
+            assert_eq!(report["summary"]["program_findings"], 0, "{report}");
+        }
+    }
+    assert!(ran >= 10, "{commands:?}");
+    let binary = Command::new(dir.join("app"))
+        .output()
+        .expect("the program runs");
+    let jvm = Command::new("java")
+        .current_dir(dir)
+        .args(["-cp", "classes", "App"])
+        .output()
+        .expect("java runs");
+    assert_same_output("the built program", &binary, &jvm);
+}
+
+#[test]
+fn a_refused_build_is_answered_as_the_agents_guide_says() {
+    let commands = named_commands(&printed(&["--agents.md"]));
+    let work = guide_project(
+        "public class App { public static void main(String[] args) throws Exception { \
+         System.out.println(String.class.getMethod(\"length\").invoke(\"abc\")); } }\n",
+    );
+    let dir = work.path();
+    let has = |command: &[String], word: &str| command.iter().any(|w| w == word);
+    let javac = commands.first().expect("the guide compiles first");
+    assert!(run_as_written(dir, javac).status.success(), "{javac:?}");
+
+    let check = commands
+        .iter()
+        .find(|c| has(c, "--check") && !has(c, "--format=json") && has(c, "classes"))
+        .expect("the guide checks a program");
+    let out = run_as_written(dir, check);
+    assert_eq!(out.status.code(), Some(3), "{check:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (_, after) = text.split_once("error[").expect("a refusal has a name");
+    let name = after.split_once(']').expect("the name closes").0;
+
+    let explain: Vec<String> = commands
+        .iter()
+        .find(|c| has(c, "<name>"))
+        .expect("the guide explains a name")
+        .iter()
+        .map(|word| word.replace("<name>", name))
+        .collect();
+    let out = run_as_written(dir, &explain);
+    assert!(out.status.success(), "{explain:?}");
+    assert!(out.stdout.starts_with(b"# Reflection\n"), "{explain:?}");
+
+    let json = commands
+        .iter()
+        .find(|c| has(c, "--format=json"))
+        .expect("the guide prints JSON");
+    let out = run_as_written(dir, json);
+    assert_eq!(out.status.code(), Some(3), "{json:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).expect("one JSON document");
+    assert_eq!(report["ranked_gaps"][0]["cause"], "Reflection", "{report}");
+
+    // Without a main class the check lists the gaps and ends with status 0, as the guide warns.
+    let all: Vec<String> = ["brolgac", "-cp", "classes", "--check"]
+        .map(str::to_owned)
+        .into();
+    let out = run_as_written(dir, &all);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("error["));
 }

@@ -170,6 +170,13 @@ def body(work, target_dir, version):
     check("written by another build of brolgac" in shown,
           f"--version refuses an index with another compiler key: {shown.strip()}")
     index.write_bytes(original)
+    guide = run([release, "--agents.md"], cwd=work, env={}, capture_output=True, text=True)
+    at_commit = f"https://github.com/brolgac/brolga/blob/{COMMIT}/"
+    links = [word for word in guide.stdout.split() if "://" in word]
+    check(guide.returncode == 0 and guide.stdout.startswith(f"# brolgac {version}+{COMMIT}:")
+          and links and all(link.startswith(at_commit) for link in links)
+          and "development build" not in guide.stdout,
+          f"--agents.md of a release links its own commit: {links}")
     probe = work / "probe"
     probe.mkdir()
     (probe / "Version.java").write_text(

@@ -1,5 +1,6 @@
 //! Multi-level Java compiler: `java` dialect -> `jrt` dialect -> Cranelift native code.
 
+pub mod agents;
 pub mod builtins;
 pub mod bundles;
 pub mod check;

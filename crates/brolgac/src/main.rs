@@ -94,7 +94,7 @@ enum ProjectChoice {
 const EXIT_UNSUPPORTED: i32 = 3;
 
 fn usage() -> &'static str {
-    "Usage: brolgac [-cp <classpath>] [--main=<class>] [-o <output>] [options]\n       brolgac <class file|dir> ... [--main=<class>] [-o <output>] [options]\n       brolgac --explain [name] | --settings=<binary> | --build-stdlib=<dir> | --builtin-classes | --builtin-calls | --notices | --help | --version"
+    "Usage: brolgac [-cp <classpath>] [--main=<class>] [-o <output>] [options]\n       brolgac <class file|dir> ... [--main=<class>] [-o <output>] [options]\n       brolgac --explain [name] | --agents.md | --settings=<binary> | --build-stdlib=<dir> | --builtin-classes | --builtin-calls | --notices | --help | --version"
 }
 
 fn help() -> String {
@@ -109,7 +109,14 @@ Project file:
   directory that holds .git. Paths in it are relative to its folder. Each of those options
   overrides the file. A build that writes a binary prints every override on stderr, and the
   binary records the settings it was built with; --check lists overrides in its JSON, and --run
-  prints nothing about settings, since its output is the program's.
+  prints nothing about settings, since its output is the program's. Each key may be left out:
+      [program]
+      main = \"App\"
+      classpath = [\"classes\", \"lib.jar\"]
+      resources = \"referenced\"
+      assertions = false
+      max-heap = \"512m\"
+      stack-size = \"2m\"
   --project=<file>     read this project file instead.
   --no-project         read no project file and print nothing about settings.
 
@@ -151,7 +158,8 @@ Output:
                        The exit status is the program's. When -o would refuse the program,
                        nothing runs and the status is 3. A program can exit 3 itself, so read
                        stderr to tell the two apart.
-  --explain [name]     explain a finding or feature; without a name, list names.
+  --explain [name]     explain a finding or feature; without a name, list names. LeftOut and
+                       Differences list what is left out and what differs from a JVM.
   --check              report what would not compile, without compiling. With --main, the
                        exit status is 3 when -o would refuse the program, and 0 when it would
                        not, including when the only gaps are in code that cannot run. Without
@@ -230,6 +238,8 @@ Diagnostics:
                        On by default in a compiler built with debug assertions.
   -h, --help, --version
 \nTools:
+  --agents.md            print, in Markdown, where a coding agent finds each answer about this
+                         version. A project's own AGENTS.md names the command.
   --settings=<binary>    print the project settings a binary was built with.
   --notices              print the licence notices every built program carries: this
                          project's own and those of the code from other projects linked in.
@@ -498,6 +508,16 @@ fn main() {
         }
         return;
     }
+    if first_option == Some(CliOption::AgentsGuide) {
+        if first_arg.next().is_some() {
+            usage_error("--agents.md takes no other argument");
+        }
+        write_to(
+            Stream::Out("the guide"),
+            &brolgac::agents::installed_guide(),
+        );
+        return;
+    }
     if first_option == Some(CliOption::Version) {
         say!(
             "the version",
@@ -719,6 +739,7 @@ fn main() {
                 }
             },
             CliOption::Explain
+            | CliOption::AgentsGuide
             | CliOption::Help
             | CliOption::Version
             | CliOption::Notices
@@ -1469,6 +1490,7 @@ mod tests {
             | CliOption::Project
             | CliOption::NoProject
             | CliOption::Explain
+            | CliOption::AgentsGuide
             | CliOption::Help
             | CliOption::Version
             | CliOption::Notices

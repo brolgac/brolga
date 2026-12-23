@@ -51,6 +51,9 @@ pub fn explain(name: Option<&str>) -> Result<String, String> {
         .iter()
         .find(|(candidate, _)| *candidate == page_name && valid_prefix)
     {
+        if let Some(lists) = feature_lists(page_name) {
+            return Ok(format!("{}\n\n{lists}", page.trim_end()));
+        }
         if let Some(entry) = catalog().iter().find(|entry| entry.short == page_name) {
             let line = render_feature_line(entry, page_name == "NativeMethod", None, None);
             if let Some((body, url)) = page.trim_end().rsplit_once('\n')
@@ -81,6 +84,126 @@ pub fn explain(name: Option<&str>) -> Result<String, String> {
     Err(format!(
         "Unknown explanation `{name}`. Closest names: {closest}"
     ))
+}
+
+/// The lists of the pages that show the feature table, which follow the page's own text.
+fn feature_lists(page: &str) -> Option<String> {
+    match page {
+        "Differences" => Some(differences(&feature_table())),
+        "LeftOut" => Some(left_out(&feature_table())),
+        _ => None,
+    }
+}
+
+fn feature_table() -> toml::Value {
+    toml::from_str(FEATURES).expect("embedded feature table parses")
+}
+
+fn table_entries<'a>(data: &'a toml::Value, key: &str) -> impl Iterator<Item = &'a toml::Value> {
+    data.get(key)
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+fn text_of<'a>(entry: &'a toml::Value, key: &str) -> &'a str {
+    entry
+        .get(key)
+        .and_then(toml::Value::as_str)
+        .unwrap_or_else(|| panic!("feature table entry lacks {key}"))
+}
+
+/// The issues that track a row's missing library area, as `#1, #2`.
+fn library_issues(row: &toml::Value) -> Option<String> {
+    let issues = row.get("library_issues")?.as_array()?;
+    let issues: Vec<String> = issues
+        .iter()
+        .map(|number| format!("#{}", number.as_integer().expect("an issue is an integer")))
+        .collect();
+    Some(issues.join(", "))
+}
+
+/// What to use in place of a feature that is not planned, in the words of the left-out table of
+/// docs/jdk-differences.md.
+fn replacement(data: &toml::Value, row: &toml::Value) -> String {
+    let is_set = |key| row.get(key).and_then(toml::Value::as_bool) == Some(true);
+    if is_set("use_jvm") {
+        return "A JVM".to_owned();
+    }
+    if is_set("gone_from_jdk") {
+        return "Nothing. The JDK has disabled or removed it too".to_owned();
+    }
+    let instead = row
+        .get("use_instead")
+        .expect("a not planned row says what to use");
+    let text = text_of(instead, "text");
+    let label = text.strip_suffix('.').unwrap_or(text);
+    if instead.get("corpus").is_some() {
+        return label.to_owned();
+    }
+    let name = text_of(instead, "row");
+    let target = ["language", "runtime"]
+        .into_iter()
+        .flat_map(|section| table_entries(data, section))
+        .find(|target| text_of(target, "name") == name)
+        .expect("a replacement names a row");
+    if text_of(target, "status") != "missing" {
+        return label.to_owned();
+    }
+    match library_issues(target) {
+        Some(issues) => format!("{label} (planned, {issues})"),
+        None => format!("{label} (planned)"),
+    }
+}
+
+fn left_out(data: &toml::Value) -> String {
+    let mut never = "## Not planned, and what to use instead\n\n".to_owned();
+    let mut planned = "## Planned, not there yet\n\n".to_owned();
+    for row in table_entries(data, "runtime") {
+        let name = text_of(row, "name");
+        match text_of(row, "status") {
+            "not planned" => never.push_str(&format!(
+                "- {name}: {}. More: `brolgac --explain {}`\n",
+                replacement(data, row),
+                text_of(row, "explain_name"),
+            )),
+            "missing" => {
+                if let Some(issues) = library_issues(row) {
+                    planned.push_str(&format!("- {name}: {issues}\n"));
+                }
+            }
+            _ => {}
+        }
+    }
+    format!("{never}\n{planned}")
+}
+
+fn differences(data: &toml::Value) -> String {
+    let mut out = String::new();
+    for entry in table_entries(data, "difference") {
+        let (row, text) = (text_of(entry, "row"), text_of(entry, "text"));
+        out.push_str(&format!("- {row}: {text}"));
+        if text_of(entry, "category") == "defect" {
+            let issue = entry
+                .get("issue")
+                .and_then(toml::Value::as_integer)
+                .expect("a defect names its issue");
+            out.push_str(&format!(" (a defect: #{issue})"));
+        }
+        out.push('\n');
+    }
+    let partly: Vec<&str> = ["language", "runtime"]
+        .into_iter()
+        .flat_map(|section| table_entries(data, section))
+        .filter(|row| text_of(row, "status") == "partial")
+        .map(|row| text_of(row, "name"))
+        .collect();
+    out.push_str(&format!(
+        "\n## Partly supported\n\nThese have limits of their own, which a program that builds can \
+         still meet: {}.\n",
+        partly.join("; ")
+    ));
+    out
 }
 
 fn distance(a: &str, b: &str) -> usize {
@@ -821,6 +944,82 @@ mod tests {
             descriptor: "()V".to_owned(),
             missing_class: missing_class.map(str::to_owned),
         }
+    }
+
+    /// The rows of the generated table in docs/jdk-differences.md that starts with `header`,
+    /// with each link shown as its text. `just status` writes those tables from the same
+    /// feature table, and `status.py --check-evidence` fails when they differ from it.
+    fn documented_rows(header: &str) -> Vec<Vec<String>> {
+        let page = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/jdk-differences.md"),
+        )
+        .expect("the differences page reads");
+        let mut rows = Vec::new();
+        for line in page
+            .lines()
+            .skip_while(|line| *line != header)
+            .skip(2)
+            .take_while(|line| line.starts_with('|'))
+        {
+            let mut plain = String::new();
+            let mut rest = line;
+            while let Some((before, link)) = rest.split_once("[#") {
+                let (number, after) = link.split_once("](").expect("a link has a target");
+                plain.push_str(before);
+                plain.push('#');
+                plain.push_str(number);
+                rest = after.split_once(')').expect("a link closes").1;
+            }
+            plain.push_str(rest);
+            let cells = plain.trim_matches('|').split(" | ");
+            rows.push(cells.map(|cell| cell.trim().to_owned()).collect());
+        }
+        assert!(!rows.is_empty(), "no table starts with {header}");
+        rows
+    }
+
+    #[test]
+    fn left_out_lists_what_the_differences_page_lists() {
+        let text = explain(Some("LeftOut")).expect("the page");
+        let never = documented_rows("| Not planned | Use instead |");
+        let planned = documented_rows("| Planned | Issue |");
+        for row in never.iter().chain(&planned) {
+            let entry = format!("- {}: {}", row[0], row[1]);
+            assert!(
+                text.lines()
+                    .any(|line| line == entry || line.starts_with(&format!("{entry}. More: "))),
+                "{entry}\n{text}"
+            );
+        }
+        let listed = text.lines().filter(|line| line.starts_with("- ")).count();
+        assert_eq!(listed, never.len() + planned.len(), "{text}");
+    }
+
+    #[test]
+    fn every_page_left_out_names_exists() {
+        let text = explain(Some("LeftOut")).expect("the page");
+        let mut named = 0;
+        for after in text.split("`brolgac --explain ").skip(1) {
+            let name = after.split_once('`').expect("the command closes").0;
+            explain(Some(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            named += 1;
+        }
+        assert!(named > 0, "{text}");
+    }
+
+    #[test]
+    fn differences_lists_what_the_differences_page_lists() {
+        let text = explain(Some("Differences")).expect("the page");
+        let rows = documented_rows("| Feature | Difference | Decision | JDK page |");
+        for row in &rows {
+            let entry = format!("- {}: {}", row[0], row[1]);
+            assert!(
+                text.lines().any(|line| line.starts_with(&entry)),
+                "{entry}\n{text}"
+            );
+        }
+        let listed = text.lines().filter(|line| line.starts_with("- ")).count();
+        assert_eq!(listed, rows.len(), "{text}");
     }
 
     #[test]

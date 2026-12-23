@@ -31,6 +31,7 @@ pub enum CliOption {
     Run,
     Check,
     Explain,
+    AgentsGuide,
     Perf,
     CheckExceptions,
     Throws,
@@ -110,7 +111,7 @@ impl ValueKind {
 }
 
 impl CliOption {
-    pub const ALL: [CliOption; 37] = [
+    pub const ALL: [CliOption; 38] = [
         CliOption::Classpath,
         CliOption::Main,
         CliOption::Stdlib,
@@ -120,6 +121,7 @@ impl CliOption {
         CliOption::Run,
         CliOption::Check,
         CliOption::Explain,
+        CliOption::AgentsGuide,
         CliOption::Perf,
         CliOption::CheckExceptions,
         CliOption::Throws,
@@ -162,6 +164,7 @@ impl CliOption {
             CliOption::Run => &["--run"],
             CliOption::Check => &["--check"],
             CliOption::Explain => &["--explain"],
+            CliOption::AgentsGuide => &["--agents.md"],
             CliOption::Perf => &["--perf"],
             CliOption::CheckExceptions => &["--check-exceptions"],
             CliOption::Throws => &["--throws"],
@@ -230,6 +233,7 @@ impl CliOption {
             CliOption::Run
             | CliOption::Check
             | CliOption::Explain
+            | CliOption::AgentsGuide
             | CliOption::Perf
             | CliOption::ThrowsAll
             | CliOption::EnableAssertions
