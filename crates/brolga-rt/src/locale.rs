@@ -184,7 +184,7 @@ pub(crate) fn environment_locale_is_installed() -> bool {
 #[cfg(target_os = "macos")]
 pub(crate) fn selects_a_codeset() -> bool {
     ["LC_ALL", "LC_CTYPE", "LANG"]
-        .iter()
+        .into_iter()
         .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
