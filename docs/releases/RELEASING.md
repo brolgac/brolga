@@ -63,7 +63,7 @@ Before cutting the release base, wait for all reviews in flight and all four rep
 - The privileged probes run a set-group-ID copy, which anyone in a second group can make. `--sudo` runs them with a set-user-ID copy instead. Which passes a release needs depends on the system:
   - **Linux: the one without `--sudo`.** The runtime reads one kernel flag, `AT_SECURE`, and both copies set it.
   - **macOS: both.** The runtime reads `issetugid()` and also compares the real and effective ids. macOS leaves the flag at 0 when the caller is already in the file's group, so the copies made without root test only the comparison. The `--sudo` pass has the copies that set the flag, one of them for a group the caller isn't in, and a program that a set-user-ID wrapper starts with its raised id.
-- On macOS some probes stop on something that only Linux has, so a run there doesn't pass as a whole yet ([#613](https://github.com/brolgac/brolga/issues/613)).
+- On macOS a few probes can't run. The script prints them as `NOT ON MACOS` with the reason, which the notes can quote, and that doesn't hold a release. The Mac's first language must be US English, and `java` must not be the one in `/usr/bin`, which drops the variable that two probes need.
 - To show that a fix also applies to the previous release, run the script against that release's archive.
 
 **What `--sudo` does as root.** The script calls `sudo -k` once, so `sudo` always asks for the password and keeps no ticket. `sudo` runs the checkout's copy of the script as root, which then does this and nothing else on Linux:

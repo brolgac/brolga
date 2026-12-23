@@ -34,7 +34,12 @@ exist; otherwise they go to a temporary folder that is removed when every probe 
 To see what a fix changed, run the script against the previous release's archive too.
 
 Needs java and javac 25, a C compiler, localedef for the locale probes, and strace for the probe
-that fails one system call."""
+that fails one system call.
+
+On macOS it needs neither localedef nor strace. The language settings choose the default locale
+there, so the locale probes pass a language in the program's arguments, and the rest expects a Mac
+whose first language is US English. A probe that can't run there is printed as NOT ON MACOS with its
+reason, and counts neither as passed nor as failed."""
 
 # macOS has Python 3.9, which can't evaluate the annotations below.
 from __future__ import annotations
@@ -69,6 +74,7 @@ OWN = "tests/release-probes"
 TIMEOUT = 600
 # How long a program that printed `ready` gets to reach its wait before the signal arrives.
 SETTLE = 0.3
+MACOS = sys.platform == "darwin"
 
 
 def own(name):
@@ -374,8 +380,11 @@ def judge_differs(jvm, native, shows, jvm_status, native_status, jvm_shows=()):
         outcome.problems.append("the two agree, so the difference this probe records is gone")
     if jvm.status != jvm_status:
         outcome.problems.append(f"the JVM ended with status {jvm.status}, not {jvm_status}")
-    if native.status != native_status:
-        outcome.problems.append(f"the built program ended with status {native.status}, not {native_status}")
+    # More than one status, where the system chooses between them.
+    allowed = native_status if isinstance(native_status, tuple) else (native_status,)
+    if native.status not in allowed:
+        outcome.problems.append(f"the built program ended with status {native.status}, "
+                                f"not {' or '.join(map(str, allowed))}")
     outcome.problems += missing(shows, native, "native") + missing(jvm_shows, jvm, "JVM's")
     return outcome
 
@@ -386,10 +395,11 @@ class NativeOnly(Probe):
     env: dict = field(default_factory=dict)
     locales: bool = False
     status: int = 0
+    args: tuple = ()
 
     def run(self, ctx):
         program = ctx.program(self.source)
-        ran = run([str(program)], ctx.folder(f"run/{self.name}"), ctx.env(self.env, self.locales))
+        ran = run([str(program), *self.args], ctx.folder(f"run/{self.name}"), ctx.env(self.env, self.locales))
         outcome = Outcome("NATIVE ONLY", "NATIVE ONLY", missing(self.shows, ran, "native"))
         if ran.status != self.status:
             outcome.problems.append(f"ended with status {ran.status}, not {self.status}: {excerpt(ran, 4)}")
@@ -414,6 +424,13 @@ class Refused(Probe):
         expected = [self.names] if isinstance(self.names, str) else self.names
         outcome.problems += missing(expected, done, "compiler's")
         return outcome
+
+
+@dataclass
+class NotOnMacos(Probe):
+    """A probe that can't run on macOS, and why. The table holds it only there."""
+
+    reason: str
 
 
 @dataclass
@@ -649,6 +666,40 @@ def strace(*options):
     return ["strace", "-f", "-qq", "-o", "/dev/null", *options]
 
 
+def with_calls(ctx, variables):
+    """The environment in which macOS loads tests/release-probes/calls.c into a program, which
+    makes the system calls that `variables` name slow or fail, as strace does on Linux. macOS
+    drops the variable for its own programs, so `java` can't be the one in /usr/bin."""
+    library = ctx.out / "calls.dylib"
+    if not library.exists():
+        done = run(["cc", "-dynamiclib", "-o", str(library), str(ROOT / OWN / "calls.c")], ctx.out, ctx.env({}))
+        if done.status != 0:
+            raise ProbeError(f"cc did not build calls.c: {done.text()[:300]}")
+    return ctx.env({"DYLD_INSERT_LIBRARIES": str(library), **variables})
+
+
+@contextlib.contextmanager
+def other_file_system():
+    """A folder on another file system than the output folder's."""
+    if not MACOS:
+        with tempfile.TemporaryDirectory(prefix="release-probe-", dir="/dev/shm") as folder:
+            yield folder
+        return
+    with tempfile.TemporaryDirectory(prefix="release-probe-") as home:
+        image, mounted = f"{home}/volume.dmg", f"{home}/mounted"
+        os.mkdir(mounted)
+        try:
+            for step in (["create", "-quiet", "-size", "5m", "-volname", "probe", "-fs", "APFS", image],
+                         ["attach", "-quiet", "-nobrowse", "-noautoopen", "-mountpoint", mounted, image]):
+                done = subprocess.run(["/usr/bin/hdiutil", *step], capture_output=True, text=True)
+                if done.returncode != 0:
+                    raise ProbeError(f"hdiutil {step[0]} failed: {done.stderr[:300]}")
+            yield mounted
+        finally:
+            # Nothing is mounted when a step above failed.
+            subprocess.run(["/usr/bin/hdiutil", "detach", "-quiet", "-force", mounted], capture_output=True)
+
+
 LISTING = own("ListingFails")
 
 
@@ -660,8 +711,11 @@ def listing_failure(ctx, folder, problems):
     listed.mkdir()
     (listed / "a").write_text("x")
     fail = ("-P", str(listed), "-e", "inject=getdents64:error=EIO:when=2")
-    jvm = run([*strace(*fail), "java", "-cp", str(classes), "ListingFails", str(listed)], folder, ctx.env({}))
-    native = run([*strace(*fail), str(program), str(listed)], folder, ctx.env({}))
+    start, env = strace(*fail) if not MACOS else [], ctx.env({})
+    if MACOS:
+        env = with_calls(ctx, {"PROBE_FAIL_LISTING": str(listed)})
+    jvm = run([*start, "java", "-cp", str(classes), "ListingFails", str(listed)], folder, env)
+    native = run([*start, str(program), str(listed)], folder, env)
     expect(problems, jvm, 0, "file a\n", "postVisitDirectory with the failure")
     expect(problems, native, 0, "visitFileFailed listed")
     if "file a" in native.text() or "postVisitDirectory" in native.text():
@@ -850,13 +904,22 @@ def unseeded_random(ctx, folder, problems):
 
 
 def install_host(ctx, folder, problems):
-    """The unpacked archive runs on the documented Linux and glibc baseline."""
+    """The unpacked archive runs on the documented Linux and glibc baseline, or on macOS 15 or newer."""
+    if MACOS:
+        version = platform.mac_ver()[0]
+        if platform.machine() != "arm64" or int(version.partition(".")[0]) < 15:
+            problems.append(f"host is macOS {version} on {platform.machine()}, not 15 or newer on arm64")
+        return starts(ctx, folder, problems)
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         problems.append(f"host is {platform.system()} {platform.machine()}, not Linux x86_64")
     libc, version = platform.libc_ver()
     numbers = tuple(int(part) for part in version.split(".") if part.isdecimal())
     if libc != "glibc" or numbers < (2, 39):
         problems.append(f"host libc is {libc} {version}, below glibc 2.39")
+    starts(ctx, folder, problems)
+
+
+def starts(ctx, folder, problems):
     shown = run([ctx.brolgac, "--version"], folder, ctx.env({}))
     if shown.status != 0 or "brolgac 0.2.0" not in shown.text():
         problems.append(f"the unpacked compiler did not start: {excerpt(shown)}")
@@ -875,17 +938,22 @@ def write_window(ctx, folder, problems):
 
 
 def move_source_race(ctx, folder, problems):
-    """A save over a copied source survives the later move cleanup."""
+    """A save over a copied source survives the later move cleanup. The move gives the source a name
+    of its own before it removes it, so the delay is on every removal and not on the source's name."""
     program = ctx.program(MOVE_RACES)
     source = folder.resolve() / "source"
     source.write_text("first\n")
-    with tempfile.TemporaryDirectory(prefix="release-probe-", dir="/dev/shm") as other:
+    with other_file_system() as other:
         if os.stat(other).st_dev == os.stat(folder).st_dev:
-            raise ProbeError("/dev/shm and the output folder are one file system")
+            raise ProbeError(f"{other if MACOS else '/dev/shm'} and the output folder are one file system")
         target = pathlib.Path(other) / "target"
-        cmd = [*strace("-P", str(source), "-e", "inject=unlink,unlinkat:delay_enter=3000000"),
-               str(program), "across", str(source), str(target)]
-        with subprocess.Popen(cmd, cwd=folder, env=ctx.env({}), stdin=subprocess.DEVNULL,
+        slow, env = [], ctx.env({})
+        if MACOS:
+            env = with_calls(ctx, {"PROBE_SLOW_UNLINK": str(source.parent)})
+        else:
+            slow = strace("-e", "inject=unlink,unlinkat:delay_enter=3000000")
+        cmd = [*slow, str(program), "across", str(source), str(target)]
+        with subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
             deadline = time.monotonic() + 60
             while not (target.exists() and target.read_text() == "first\n"):
@@ -897,6 +965,9 @@ def move_source_race(ctx, folder, problems):
             saved = folder / "saved"
             saved.write_text("second\n")
             saved.rename(source)
+            # Without the delay the save comes too late to be lost, and the probe shows nothing.
+            if child.poll() is not None:
+                problems.append("the move had ended before the save")
             out, err = child.communicate(timeout=TIMEOUT)
         ran = Ran(child.returncode, out, err)
         (folder / "native.out").write_bytes(out)
@@ -970,6 +1041,62 @@ def regex_signal_delay(ctx, folder, problems):
         problems.append("the hook was not printed after the bounded match finished")
 
 
+def language(tag, formats="en_US"):
+    """The arguments with which macOS takes `tag` for the first preferred language, on both sides."""
+    args = ("-AppleLanguages", f"({tag})", "-AppleLocale", formats)
+    return {"jvm_args": args, "native_args": args}
+
+
+def default_locale(variable, value):
+    """Makes `value`, such as en_GB.UTF-8, the default locale of both sides."""
+    if MACOS:
+        return language(value.partition(".")[0].replace("_", "-"))
+    return {"env": {variable: value}, "locales": True}
+
+
+def add_macos_locales(add):
+    for tag, formats, shown in (
+            ("en-US", "en_US", "en_US"), ("en-GB", "en_US", "en_GB"), ("de-DE", "en_US", "de_DE"),
+            ("fr-FR", "en_US", "fr_FR"), ("tr-TR", "en_US", "tr_TR"), ("en-CA", "en_US", "en_CA"),
+            ("de", "fr_CA", "de_CA"), ("zh-Hant-TW", "en_US", "zh_TW_#Hant")):
+        # The JVM ignores the variable, and so must the built program.
+        add(Same(f"DefaultLocale[{tag} {formats}]", fixture("DefaultLocale"), env={"LC_ALL": "fr_FR.UTF-8"},
+                 **language(tag, formats), jvm_shows=(f"[{shown}] language=",)))
+    for tag, shown in (("de-DE", "de_DE"), ("en-GB", "en_GB")):
+        add(NativeOnly(f"DefaultLocaleMessage[{tag}]", fixture("DefaultLocaleMessage"),
+                       args=language(tag)["native_args"], shows=(
+                           f"The locale {shown} comes from the environment (AppleLanguages={tag})", "US | 3")))
+    add(NativeOnly("DefaultLocaleMessage[en-US]", fixture("DefaultLocaleMessage"),
+                   args=language("en-US")["native_args"], shows=("format | 3\n", "US | 3")))
+
+
+def add_linux_locales(add):
+    for label, env, shown in (
+            ("nothing set", {}, "en_US"),
+            ("LC_ALL=C", {"LC_ALL": "C"}, "en_US"),
+            ("LC_ALL=C.UTF-8", {"LC_ALL": "C.UTF-8"}, "en"),
+            ("LC_ALL=en_US.UTF-8", {"LC_ALL": "en_US.UTF-8"}, "en_US"),
+            ("LC_ALL=en_GB.UTF-8", {"LC_ALL": "en_GB.UTF-8"}, "en_GB"),
+            ("LANG=de_DE.UTF-8", {"LANG": "de_DE.UTF-8"}, "de_DE"),
+            ("LANG=fr_FR.UTF-8", {"LANG": "fr_FR.UTF-8"}, "fr_FR"),
+            ("LANG=tr_TR.UTF-8", {"LANG": "tr_TR.UTF-8"}, "tr_TR"),
+            ("LANG=en_CA.UTF-8", {"LANG": "en_CA.UTF-8"}, "en_CA"),
+            ("LANG=xx_XX.UTF-8", {"LANG": "xx_XX.UTF-8"}, "en_US")):
+        add(Same(f"DefaultLocale[{label}]", fixture("DefaultLocale"), env=env, locales=True,
+                 jvm_shows=(f"[{shown}] language=",)))
+    for variable in ("LANG", "LC_ALL", "LC_CTYPE"):
+        add(NativeOnly(f"DefaultLocaleMessage[{variable}=de_DE.UTF-8]", fixture("DefaultLocaleMessage"),
+                       env={variable: "de_DE.UTF-8"}, locales=True, shows=(
+                           "format | number formatting data for locale de_DE. The locale de_DE comes from "
+                           f"the environment ({variable}=de_DE.UTF-8). Run the program with LC_ALL=C.UTF-8, "
+                           "or call Locale.setDefault(Locale.US) in it.", "US | 3")))
+    add(NativeOnly("DefaultLocaleMessage[LC_ALL=en_GB.UTF-8]", fixture("DefaultLocaleMessage"),
+                   env={"LC_ALL": "en_GB.UTF-8"}, locales=True, shows=(
+                       "The locale en_GB comes from the environment (LC_ALL=en_GB.UTF-8)", "US | 3")))
+    add(NativeOnly("DefaultLocaleMessage[LC_ALL=C.UTF-8]", fixture("DefaultLocaleMessage"),
+                   env={"LC_ALL": "C.UTF-8"}, locales=True, shows=("format | 3\n", "US | 3")))
+
+
 def probes():
     every = []
     add = every.append
@@ -993,12 +1120,15 @@ def probes():
     # Builds, then differs.
     add(Differs("BritishNumberAndDate", own("BritishNumberAndDate"),
                 shows=("number formatting data for locale en_GB",)))
-    add(Differs("BritishMessageDate", own("BritishMessageDate"), env={"LC_ALL": "en_GB.UTF-8"}, locales=True,
+    add(Differs("BritishMessageDate", own("BritishMessageDate"), **default_locale("LC_ALL", "en_GB.UTF-8"),
                 shows=("date formatting data for locale en_GB",)))
     add(Differs("MessageDateLocale", "tests/status/MessageDateLocale.java", native_status=0,
                 shows=("date formatting data for locale en_GB",)))
     add(Differs("CurrencyNames", own("CurrencyNames"), native_status=0, shows=("USD\n",), native_out=b"USD\nUSD\n"))
-    add(Same("DefaultLocaleDate", own("DefaultLocaleDate"), jvm_shows=("en 12/11/26",)))
+    if MACOS:
+        add(Same("DefaultLocaleDate", own("DefaultLocaleDate"), **language("en-US"), jvm_shows=("en_US 12/11/26",)))
+    else:
+        add(Same("DefaultLocaleDate", own("DefaultLocaleDate"), jvm_shows=("en 12/11/26",)))
     add(Differs("FrenchDate", own("FrenchDate"), shows=("Date-time text for locale fr_FR",)))
     add(Differs("FrenchNumber", own("FrenchNumber"), shows=("number formatting data for locale fr_FR",)))
     add(Differs("LocaleExtension", own("LocaleExtension"),
@@ -1077,7 +1207,8 @@ def probes():
         add(Differs(name, own(name), shows=shows, jvm_shows=jvm_shows, native_status=native_status, **kw))
 
     differs("ThreadsTakeTurns", ("while main computed: false",), ("while main computed: true",))
-    differs("SpinOnFlag", (), ("seen",), native_status=-9, native_limit="-t 2", absent=("seen",))
+    # At the limit of CPU time Linux sends SIGKILL, and macOS sends SIGXCPU first.
+    differs("SpinOnFlag", (), ("seen",), native_status=(-9, -signal.SIGXCPU) if MACOS else -9, native_limit="-t 2", absent=("seen",))
     add(NativeOnly("WaiterOrder", own("WaiterOrder"), shows=("lock 1 2 3\n", "monitor 1 2 3\n")))
     differs("ThreadIds", ("main 1\n", "first 2\n", "Thread[#2,Thread-0,5,main]"))
     differs("LockBlocker", ("await java.util.concurrent.locks.", "lock java.util.concurrent.locks.ReentrantLock\n"),
@@ -1204,9 +1335,17 @@ def probes():
         add(Same(name, fixture(name), javac_flags=("--release", "8")))
     add(Same("FileRandomAccess", fixture("FileRandomAccess"), setup=random_access_folder))
     add(Same("FilePathResolution", fixture("FilePathResolution"), setup=link_tree))
-    add(Same("SystemMemoryBuffers", fixture("SystemMemoryBuffers"), jvm_flags=("-Xmx16m", "-XX:+UseSerialGC"),
-             native_limit="-v 64000"))
-    for limit in ("8192", "unlimited", "274877906944"):
+    if MACOS:
+        add(NotOnMacos("SystemMemoryBuffers", fixture("SystemMemoryBuffers"),
+                       "macOS refuses an address-space limit below the hundreds of gigabytes that every "
+                       "process maps, so the program can't be made to run out of it"))
+        for limit in ("unlimited", "274877906944"):
+            add(NotOnMacos(f"StackLimit[{limit}]", HELLO,
+                           "macOS allows no stack limit above 65520 KB, which StackLimit[65520] covers"))
+    else:
+        add(Same("SystemMemoryBuffers", fixture("SystemMemoryBuffers"), jvm_flags=("-Xmx16m", "-XX:+UseSerialGC"),
+                 native_limit="-v 64000"))
+    for limit in ("8192", "65520") if MACOS else ("8192", "unlimited", "274877906944"):
         add(Same(f"StackLimit[{limit}]", HELLO, jvm_limit=f"-s {limit}", native_limit=f"-s {limit}"))
 
     # Programs that wait to be signalled.
@@ -1222,38 +1361,21 @@ def probes():
         f"await: java.lang.Error: Condition.await {waits}",
         f"write lock while reading: java.lang.Error: ReentrantReadWriteLock.WriteLock.lock {waits}")))
 
-    # The default locale and the encoding the environment sets.
-    for label, env, shown in (
-            ("nothing set", {}, "en_US"),
-            ("LC_ALL=C", {"LC_ALL": "C"}, "en_US"),
-            ("LC_ALL=C.UTF-8", {"LC_ALL": "C.UTF-8"}, "en"),
-            ("LC_ALL=en_US.UTF-8", {"LC_ALL": "en_US.UTF-8"}, "en_US"),
-            ("LC_ALL=en_GB.UTF-8", {"LC_ALL": "en_GB.UTF-8"}, "en_GB"),
-            ("LANG=de_DE.UTF-8", {"LANG": "de_DE.UTF-8"}, "de_DE"),
-            ("LANG=fr_FR.UTF-8", {"LANG": "fr_FR.UTF-8"}, "fr_FR"),
-            ("LANG=tr_TR.UTF-8", {"LANG": "tr_TR.UTF-8"}, "tr_TR"),
-            ("LANG=en_CA.UTF-8", {"LANG": "en_CA.UTF-8"}, "en_CA"),
-            ("LANG=xx_XX.UTF-8", {"LANG": "xx_XX.UTF-8"}, "en_US")):
-        add(Same(f"DefaultLocale[{label}]", fixture("DefaultLocale"), env=env, locales=True,
-                 jvm_shows=(f"[{shown}] language=",)))
-    for variable in ("LANG", "LC_ALL", "LC_CTYPE"):
-        add(NativeOnly(f"DefaultLocaleMessage[{variable}=de_DE.UTF-8]", fixture("DefaultLocaleMessage"),
-                       env={variable: "de_DE.UTF-8"}, locales=True, shows=(
-                           "format | number formatting data for locale de_DE. The locale de_DE comes from "
-                           f"the environment ({variable}=de_DE.UTF-8). Run the program with LC_ALL=C.UTF-8, "
-                           "or call Locale.setDefault(Locale.US) in it.", "US | 3")))
-    add(NativeOnly("DefaultLocaleMessage[LC_ALL=en_GB.UTF-8]", fixture("DefaultLocaleMessage"),
-                   env={"LC_ALL": "en_GB.UTF-8"}, locales=True, shows=(
-                       "The locale en_GB comes from the environment (LC_ALL=en_GB.UTF-8)", "US | 3")))
-    add(NativeOnly("DefaultLocaleMessage[LC_ALL=C.UTF-8]", fixture("DefaultLocaleMessage"),
-                   env={"LC_ALL": "C.UTF-8"}, locales=True, shows=("format | 3\n", "US | 3")))
+    # The default locale that the environment sets, or on macOS the language settings.
+    add_macos_locales(add) if MACOS else add_linux_locales(add)
+
     # The line holds the encoding of standard output, then the default charset, which stays UTF-8.
-    for value, charset in (("C.UTF-8", "UTF-8"), ("C", "ANSI_X3.4-1968")):
+    for value, charset in (("C.UTF-8", "UTF-8"), ("C", "US-ASCII" if MACOS else "ANSI_X3.4-1968")):
         add(Same(f"Encoding[LC_ALL={value}]", own("Encoding"), env={"LC_ALL": value},
                  jvm_shows=(f"{charset} UTF-8",)))
-    add(Same("Latin9Locale", fixture("Latin9Locale"), env={"LC_ALL": "en_US.ISO-8859-15"}, locales=True,
-             jvm_shows=("native.encoding=ISO-8859-15",)))
-    add(Same("LocaleCaseMapping", fixture("LocaleCaseMapping"), env={"LANG": "tr_TR.UTF-8"}, locales=True))
+    if MACOS:
+        # The system has this locale, under a name of its own.
+        add(Same("Latin9Locale", fixture("Latin9Locale"), env={"LC_ALL": "en_US.ISO8859-15"},
+                 jvm_shows=("native.encoding=ISO8859-15",)))
+    else:
+        add(Same("Latin9Locale", fixture("Latin9Locale"), env={"LC_ALL": "en_US.ISO-8859-15"}, locales=True,
+                 jvm_shows=("native.encoding=ISO-8859-15",)))
+    add(Same("LocaleCaseMapping", fixture("LocaleCaseMapping"), **default_locale("LANG", "tr_TR.UTF-8")))
     return every
 
 
@@ -1264,7 +1386,6 @@ PRIVILEGED = own("Privileged")
 RUNTIME_VARIABLES = ("BROLGA_MAX_HEAP", "BROLGA_STACK_SIZE", "JRT_GC_STRESS", "JAVA_TOOL_OPTIONS")
 LINUX_PRIVILEGED = ("PrivilegedVariables", "PrivilegedBacktrace")
 MACOS_PRIVILEGED = ("PrivilegedVariables", "PrivilegedRemoved")
-MACOS = sys.platform == "darwin"
 PRIVILEGED_PROBES = MACOS_PRIVILEGED if MACOS else LINUX_PRIVILEGED
 BACKTRACE = {"RUST_BACKTRACE": "full"}
 # What a privileged program on macOS removes from its environment. No address space limit makes the
@@ -1628,7 +1749,7 @@ def release_probes(args):
     for cmd in ([str(brolgac), "--version"], ["java", "-version"]):
         print(run(cmd, out, ctx.env({})).text().strip())
 
-    failed, passed, skipped = [], 0, []
+    failed, passed, skipped, not_here = [], 0, [], []
 
     def record(name, outcome):
         nonlocal passed
@@ -1650,13 +1771,18 @@ def release_probes(args):
             else:
                 record(name, outcomes[name])
     for probe in every:
+        if isinstance(probe, NotOnMacos):
+            not_here.append(probe.name)
+            print(f"NOT ON MACOS {probe.name}: {probe.reason}")
+            continue
         try:
             outcome = probe.run(ctx)
         except ProbeError as error:
             outcome = Outcome("NO RESULT", "a result", [str(error)])
         record(probe.name, outcome)
 
-    print(f"\n{passed} passed, {len(failed)} failed, {len(skipped)} skipped")
+    print(f"\n{passed} passed, {len(failed)} failed, {len(skipped)} skipped"
+          + (f", {len(not_here)} not on macOS" if not_here else ""))
     if failed:
         print("FAILED: " + " ".join(failed))
     if skipped:
