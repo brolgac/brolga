@@ -1254,7 +1254,7 @@ def trusted_merged_parents(base, rev, main_rev):
     return tuple(inherited)
 
 
-def changed_java(base, rev, main_rev=None):
+def changed_java(base, rev, main_rev=None, *, trust_older_main=True):
     args = ['diff', '--no-renames', '--name-only', '-z', base]
     if rev:
         args.append(rev)
@@ -1263,8 +1263,9 @@ def changed_java(base, rev, main_rev=None):
                     base, *([rev] if rev else []), '--').split(b'\0'))
     deleted = set(git('diff', '--no-renames', '--diff-filter=D', '--name-only', '-z',
                       base, *([rev] if rev else []), '--').split(b'\0'))
-    trusted_revs = (*trusted_merged_parents(base, rev, main_rev),
-                    *((main_rev,) if main_rev else ()))
+    older_main = (trusted_merged_parents(base, rev, main_rev)
+                  if trust_older_main and base != main_rev else ())
+    trusted_revs = (*older_main, *((main_rev,) if main_rev else ()))
     result = {}
     for raw in names:
         if not raw or not raw.endswith(b'.java') or raw in deleted:
@@ -2062,6 +2063,7 @@ def selftest():
         comparison_selftest()
         archive_selftest()
         index_selftest()
+        old_text_selftest()
     print('recalled_code selftest: ok')
 
 
@@ -2149,7 +2151,7 @@ def index_selftest():
     assert class_score(changed_rows) < max(scores) + 0.1
     assert class_score(whole_rows) >= max(scores) + 0.1
     scan_fakes = {'revision_pairs': lambda *_args: [('base', 'tip')],
-                  'changed_java': lambda *_args: class_changed,
+                  'changed_java': lambda *_args, **_kwargs: class_changed,
                   'archive_index': lambda *_args: class_index,
                   'verify_archive_index': lambda *_args: None,
                   'load_weights': lambda: class_index.weights,
@@ -2397,6 +2399,65 @@ def index_selftest():
             run('add', '-A')
             run('commit', '-qm', 'delete library Java')
             assert branch_lines(library_tip, run('rev-parse', 'HEAD'))['jstdlib/Hidden.java'] is None
+
+
+def old_text_selftest():
+    old = ('class Main {\n int value(int n) { int a = n * 31; '
+           'a ^= a >>> 7; return a; }\n}\n')
+    new = 'class Main {\n int value(int n) { return Integer.reverse(n); }\n}\n'
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        (root / 'jstdlib').mkdir()
+        def repo(*arguments):
+            result = subprocess.run(['git', '-c', 'user.name=Test',
+                                     '-c', 'user.email=test@example.invalid',
+                                     '-c', 'commit.gpgsign=false', *arguments], cwd=root,
+                                    check=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL)
+            return result.stdout.decode().strip()
+        def commit(message):
+            repo('add', '-A')
+            repo('commit', '-qm', message)
+            return repo('rev-parse', 'HEAD')
+        path = root / 'jstdlib/Main.java'
+        repo('init', '-qb', 'main')
+        (root / 'jstdlib/Other.java').write_text('class Other {}\n')
+        commit('base')
+        repo('checkout', '-qb', 'work')
+        (root / 'jstdlib/Mine.java').write_text('class Mine { int one() { return 1; } }\n')
+        commit('branch work')
+        repo('checkout', '-q', 'main')
+        path.write_text(old)
+        old_main = commit('old main text')
+        repo('checkout', '-q', 'work')
+        repo('merge', '-q', '--no-edit', 'main')
+        first_merge = repo('rev-parse', 'HEAD')
+        repo('checkout', '-q', 'main')
+        path.write_text(new)
+        new_main = commit('main rewrites method')
+        repo('checkout', '-q', 'work')
+        repo('merge', '-q', '--no-commit', 'main')
+        path.write_text(old)
+        tip = commit('branch keeps old text')
+        digest = next(digest for _name, _signature, digest, *_rest in executable_regions(old))
+        with mock.patch.dict(globals(), ROOT=root):
+            honest = changed_java(old_main, first_merge, new_main,
+                                  trust_older_main=False)
+            assert 'jstdlib/Main.java' not in honest
+            pairs = revision_pairs(new_main, tip, True)
+            assert digest in changed_java(*pairs[0], new_main,
+                                          trust_older_main=False)['jstdlib/Main.java'][2]
+            for parent, commit_id in pairs[1:]:
+                step = changed_java(parent, commit_id, new_main)
+                assert digest not in step.get('jstdlib/Main.java', ('', set(), set()))[2]
+        repo('checkout', '-q', 'main')
+        repo('merge', '-q', '--no-ff', '--no-commit', 'work')
+        path.write_text(old)
+        audit_tip = commit('main merge keeps old text')
+        with mock.patch.dict(globals(), ROOT=root):
+            audit = changed_java(new_main, audit_tip, new_main,
+                                 trust_older_main=False)
+            assert digest in audit['jstdlib/Main.java'][2]
 
 
 def comparison_selftest():
@@ -2793,10 +2854,11 @@ def main():
         if args.command in ('scan', 'legacy-scan', 'measure', 'archive-audit', 'history-test',
                             'legacy-history-test'):
             pairs = revision_pairs(args.base, args.ours_rev, args.history) if args.command == 'scan' else []
-            changes = [(base, rev, changed_java(base, rev, args.main_rev) if base else {
+            changes = [(base, rev, changed_java(base, rev, args.main_rev,
+                                                trust_older_main=number > 0) if base else {
                 path: (source, set(range(1, len(source.splitlines()) + 1)))
                 for path, source, _entry in own_files(rev)})
-                for base, rev in pairs]
+                for number, (base, rev) in enumerate(pairs)]
             extra = {path: source for _base, _rev, changed in changes
                      for path, (source, _lines, *_marked) in changed.items()}
             index = archive_index(scratch, extra)
