@@ -124,6 +124,14 @@ names = [
 
 [[approved]]
 sort = "environment"
+by = "#597"
+why = "A privileged program on macOS removes it when it names a file. Any program already obeys it as the default time zone."
+names = [
+    "TZ",
+]
+
+[[approved]]
+sort = "environment"
 by = "0032"
 names = [
     "JAVA_HOME", "PATH",
