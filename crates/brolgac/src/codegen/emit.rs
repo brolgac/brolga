@@ -53,16 +53,17 @@ use crate::{
         DispatchSlot, JrtAllocArrayOp, JrtAllocObjectOp, JrtArrayLengthOp, JrtArrayLoadOp,
         JrtArrayStoreOp, JrtBinOp, JrtBrOp, JrtCallOp, JrtCallRuntimeOp, JrtCastProofCheckOp,
         JrtCatchExceptionOp, JrtCheckCastArrayOp, JrtCheckCastClassOp, JrtCheckCastInterfaceOp,
-        JrtCheckExceptionOp, JrtCheckReceiverOp, JrtClearExceptionOp, JrtCondBrOp, JrtConstClassOp,
-        JrtConstF32Op, JrtConstF64Op, JrtConstI32Op, JrtConstI64Op, JrtConstNullOp,
-        JrtConstStringOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp, JrtGlobalAddrOp,
-        JrtICmpOp, JrtITableCallOp, JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp,
-        JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadFieldOp,
-        JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp, JrtMainArgsOp, JrtMonitorEnterOp,
-        JrtMonitorExitOp, JrtMultiNewArrayOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp,
-        JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp,
-        JrtPtrCmpOp, JrtRegisterGlobalRootOp, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
-        JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp, JrtVTableCallOp, TypeTestTarget,
+        JrtCheckExceptionOp, JrtCheckReceiverOp, JrtClassWordOp, JrtClearExceptionOp, JrtCondBrOp,
+        JrtConstClassOp, JrtConstF32Op, JrtConstF64Op, JrtConstI32Op, JrtConstI64Op,
+        JrtConstNullOp, JrtConstStringOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp,
+        JrtGlobalAddrOp, JrtICmpOp, JrtITableCallOp, JrtInitClassCheckOp, JrtInitClassOp,
+        JrtInstanceOfArrayOp, JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp,
+        JrtInstanceOfInterfaceOp, JrtLoadFieldOp, JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp,
+        JrtMainArgsOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
+        JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp,
+        JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp, JrtPtrCmpOp,
+        JrtRegisterGlobalRootOp, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp, JrtSwitchOp,
+        JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp, JrtVTableCallOp, TypeTestTarget,
     },
     layout::{ProgramLayout, offset_i32},
     lowering::JrtFrames,
@@ -1039,6 +1040,18 @@ impl EmitCranelift for JrtConstStringOp {
                 .load(ptr_ty, MemFlagsData::trusted(), slot_addr, 0)
         };
         cx.bind(self.get_result(cx.ctx), obj);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
+impl EmitCranelift for JrtClassWordOp {
+    fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        let word = match self.meta_symbol(cx.ctx) {
+            Some(sym) => cx.meta_addr(&sym, "ClassMeta")?,
+            None => cx.builder.ins().iconst(types::I64, 0),
+        };
+        cx.bind(self.get_result(cx.ctx), word);
         Ok(())
     }
 }
@@ -2988,6 +3001,7 @@ mod tests {
         assert!(op_impls_static::<JrtConstF64Op, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtConstNullOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtConstStringOp, dyn EmitCranelift>());
+        assert!(op_impls_static::<JrtClassWordOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtConstClassOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtLocalLoadOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtLocalStoreOp, dyn EmitCranelift>());
