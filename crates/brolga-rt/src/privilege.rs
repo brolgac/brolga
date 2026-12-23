@@ -289,6 +289,8 @@ mod tests {
 
         let copy = folder.join("program");
         let exe = std::env::current_exe().expect("the test binary has a path");
+        // A new file each time: macOS kills a program that was written over one it has run.
+        let _ = fs::remove_file(&copy);
         fs::copy(exe, &copy).expect("a copy of this program");
         std::os::unix::fs::chown(&copy, None, Some(other)).expect("a group of the caller's");
         [0o755, 0o2755].map(|mode| {
@@ -392,19 +394,24 @@ mod tests {
         let file = file.to_str().expect("a UTF-8 path");
         let up = "../".repeat(30);
         let theirs = format!("offset {OFFSET}.");
-        for (tz, is_path) in [
+        let said = [
             (file.to_owned(), true),
             (format!(":{file}"), true),
             (format!("{up}{}", &file[1..]), true),
             (format!(":Europe/{up}{}", &file[1..]), true),
             ("Europe/Berlin".to_owned(), false),
             (":Europe/Berlin".to_owned(), false),
-        ] {
-            let [plain, privileged] = plain_and_set_group_id(
+        ]
+        .map(|(tz, is_path)| {
+            let copies = plain_and_set_group_id(
                 &folder,
                 "a_privileged_process_reads_no_zone_file_of_its_callers",
                 &[("TZ", tz.as_ref())],
             );
+            (tz, is_path, copies)
+        });
+        std::fs::remove_dir_all(&folder).expect("the folder goes");
+        for (tz, is_path, [plain, privileged]) in said {
             let offset = if is_path { &theirs } else { "offset 3600." };
             let expected = format!("privileged false, kept true, {offset}");
             assert!(plain.contains(&expected), "{tz}: not {expected:?}: {plain}");
@@ -417,7 +424,6 @@ mod tests {
                 assert!(privileged.contains(expected), "{tz}: {privileged}");
             }
         }
-        std::fs::remove_dir_all(&folder).expect("the folder goes");
     }
 
     /// An allocation failure goes to std's allocation error hook, not the panic hook, and that
