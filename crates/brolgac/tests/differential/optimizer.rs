@@ -275,7 +275,7 @@ fn interface_class_comparisons_of_null_and_skewed_receivers_match_openjdk() {
         &[Invocation::default()],
         Default::default(),
         None,
-        IrText::Keep,
+        IrText::KeepWithEveryBody,
     );
     let kind = "LKind;";
     let object = "Ljava/lang/Object;";
