@@ -23,7 +23,7 @@ If you're interested in _running_ brolgac (vs building from source), you need:
 * **Modern(ish) CPU**:
     * **x86-64**: Intel [Nehalem](https://en.wikipedia.org/wiki/Nehalem_(microarchitecture)) (2008) or AMD [Bulldozer](https://en.wikipedia.org/wiki/Bulldozer_(microarchitecture)) (2011) or later.
     * **aarch64**: any CPU (ARMv8.0 or later). There's no aarch64 download yet, so you'd build brolga from source.
-* **JDK 25 or later**: you compile your application with `javac`, and brolgac reads the `.class` files. brolgac also runs the `javac` on your path itself, to build its class library on first use.
+* **JDK 8 or later**, to compile your application: brolgac reads the `.class` files `javac` writes for Java 8 through 25. (With a newer JDK, use `javac --release 25`.) brolgac itself doesn't need a JDK.
 * **glibc**: 2.39 or newer to run `brolgac`. The programs it builds need glibc 2.34 or newer.
 * **C compiler**: `cc` with GNU ld links each binary. Dynamically linked against glibc and `libgcc_s`. (on Ubuntu, preferably install `build-essential`)
 
@@ -31,6 +31,7 @@ If you're interested in _running_ brolgac (vs building from source), you need:
 
 If you're building brolga from source, you'll also need:
 * **Rust**: the toolchain pinned in `rust-toolchain.toml`.
+* **JDK 25 or later**: its `javac` builds brolga's class library on first use.
 
 #### Tests
 If you're planning on contributing, you'll also need test dependencies:

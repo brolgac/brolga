@@ -5,7 +5,7 @@ brolgac compiles Java 25 command-line programs to native Linux binaries. A binar
 ## What you need
 
 - The compiler archive needs Linux x86-64 with glibc 2.39 or later. By default an executable you build needs Linux, an x86-64-v2 or newer CPU and a compatible glibc. Building on the oldest system you support helps keep it portable. With `--target-cpu=native`, the destination CPU also needs the features used from the build machine.
-- A JDK 25 or later. Its `javac` turns your source into the class files that brolgac reads. With a JDK later than 25, compile with `javac --release 25`.
+- A JDK 8 or later, to compile your application. brolgac reads the class files `javac` writes for Java 8 through 25. With a JDK later than 25, compile with `javac --release 25`. brolgac itself doesn't need a JDK.
 - A C compiler and the C library's development files, which brolgac uses to link.
 
 On Ubuntu run the following commands.
