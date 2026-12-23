@@ -39,6 +39,31 @@ pub fn own_variable(name: &str) -> Option<OsString> {
     std::env::var_os(name)
 }
 
+/// Removes the variables that let the caller name a file for the C library to read. Apple's library
+/// ignores them only when `issetugid` is set, which misses a program that a set-user-ID wrapper
+/// starts and a set-group-ID program whose caller is in the group.
+///
+/// `setlocale` reads locale files from the folder in `PATH_LOCALE`. `localtime_r` reads the file that
+/// `TZ` names when that is a path. A zone's name stays, since the zone is the caller's choice.
+///
+/// # Safety
+/// Nothing else may touch the environment at the same time.
+#[cfg(target_os = "macos")]
+pub(crate) unsafe fn remove_the_callers_files() {
+    use std::os::unix::ffi::OsStrExt;
+
+    // SAFETY: The caller's promise.
+    unsafe { std::env::remove_var("PATH_LOCALE") };
+    if let Some(zone) = std::env::var_os("TZ") {
+        let zone = zone.as_bytes();
+        let zone = zone.strip_prefix(b":").unwrap_or(zone);
+        if zone.starts_with(b"/") || zone.split(|&byte| byte == b'/').any(|part| part == b"..") {
+            // SAFETY: The caller's promise.
+            unsafe { std::env::remove_var("TZ") };
+        }
+    }
+}
+
 /// Replaces the predicate for the calling thread, so tests can run both answers in one process.
 #[cfg(test)]
 pub(crate) mod faked {
@@ -244,14 +269,49 @@ mod tests {
         }
     }
 
-    /// `setlocale` reads its files from the folder in `PATH_LOCALE`. A copy of this program that is
-    /// set-group-ID for another group of the caller's must not, though `issetugid` is 0 in it. The
-    /// folder holds a locale that the system doesn't have, so `setlocale` shows where it looked. The
-    /// plain copy finds it, which shows that the variable works.
+    /// Copies this program into `folder` and runs its test `name` as a child with `env`, plain and
+    /// then set-group-ID for another group of the caller's. `issetugid` is 0 in both. Returns what
+    /// each printed.
+    #[cfg(target_os = "macos")]
+    fn plain_and_set_group_id(
+        folder: &std::path::Path,
+        name: &str,
+        env: &[(&str, &std::ffi::OsStr)],
+    ) -> [String; 2] {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let mut groups = [0; 64];
+        // SAFETY: `groups` holds as many ids as the call is told, and `getgid` has no conditions.
+        let (count, own) = unsafe { (libc::getgroups(64, groups.as_mut_ptr()), libc::getgid()) };
+        let count = usize::try_from(count).expect("the caller's groups");
+        let other = groups[..count].iter().find(|&&group| group != own);
+        let other = *other.expect("every macOS user is in a second group");
+
+        let copy = folder.join("program");
+        let exe = std::env::current_exe().expect("the test binary has a path");
+        fs::copy(exe, &copy).expect("a copy of this program");
+        std::os::unix::fs::chown(&copy, None, Some(other)).expect("a group of the caller's");
+        [0o755, 0o2755].map(|mode| {
+            // After `chown`, which clears the set-group-ID bit.
+            fs::set_permissions(&copy, fs::Permissions::from_mode(mode)).expect("the mode");
+            let name = format!("privilege::tests::{name}");
+            let out = std::process::Command::new(&copy)
+                .args(["--exact", &name, "--nocapture", "--test-threads=1"])
+                .env(CHILD, "copy")
+                .envs(env.iter().copied())
+                .output()
+                .expect("the copy starts");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        })
+    }
+
+    /// `setlocale` reads its files from the folder in `PATH_LOCALE`, which a privileged process must
+    /// not. The folder holds a locale that the system doesn't have, so `setlocale` shows where it
+    /// looked. The plain copy finds it, which shows that the variable works.
     #[cfg(target_os = "macos")]
     #[test]
     fn a_privileged_process_reads_no_locale_files_of_its_callers() {
-        use std::{fs, os::unix::fs::PermissionsExt};
+        use std::fs;
 
         const LOCALE: &str = "xx_XX.UTF-8";
         if std::env::var_os(CHILD).is_some() {
@@ -262,13 +322,6 @@ mod tests {
             println!("privileged {}, kept {kept}, found {found}", is_privileged());
             std::process::exit(0);
         }
-        let mut groups = [0; 64];
-        // SAFETY: `groups` holds as many ids as the call is told, and `getgid` has no conditions.
-        let (count, own) = unsafe { (libc::getgroups(64, groups.as_mut_ptr()), libc::getgid()) };
-        let count = usize::try_from(count).expect("the caller's groups");
-        let other = groups[..count].iter().find(|&&group| group != own);
-        let other = *other.expect("every macOS user is in a second group");
-
         let folder = std::env::temp_dir().join(format!("brolga-locale-{}", std::process::id()));
         let locale = folder.join(LOCALE);
         fs::create_dir_all(&locale).expect("a folder for the locale");
@@ -287,28 +340,14 @@ mod tests {
         )
         .expect("a copy");
 
-        let exe = std::env::current_exe().expect("the test binary has a path");
-        let copy = folder.join("program");
-        fs::copy(exe, &copy).expect("a copy of this program");
-        std::os::unix::fs::chown(&copy, None, Some(other)).expect("a group of the caller's");
-        let mut said = Vec::new();
-        for mode in [0o755, 0o2755] {
-            // After `chown`, which clears the set-group-ID bit.
-            fs::set_permissions(&copy, fs::Permissions::from_mode(mode)).expect("the mode");
-            let out = std::process::Command::new(&copy)
-                .args([
-                    "--exact",
-                    "privilege::tests::a_privileged_process_reads_no_locale_files_of_its_callers",
-                    "--nocapture",
-                    "--test-threads=1",
-                ])
-                .env(CHILD, "locale")
-                .env("LC_ALL", LOCALE)
-                .env("PATH_LOCALE", &folder)
-                .output()
-                .expect("the copy starts");
-            said.push(String::from_utf8_lossy(&out.stdout).into_owned());
-        }
+        let said = plain_and_set_group_id(
+            &folder,
+            "a_privileged_process_reads_no_locale_files_of_its_callers",
+            &[
+                ("LC_ALL", LOCALE.as_ref()),
+                ("PATH_LOCALE", folder.as_os_str()),
+            ],
+        );
         fs::remove_dir_all(&folder).expect("the folder goes");
         let expected = [
             "privileged false, kept true, found true",
@@ -317,6 +356,68 @@ mod tests {
         for (said, expected) in said.iter().zip(expected) {
             assert!(said.contains(expected), "not {expected:?}: {said}");
         }
+    }
+
+    /// `localtime_r` reads the file that a path in `TZ` names, which a privileged process must not.
+    /// The file holds a zone of its own, 5 hours and 37 minutes ahead. The name of a zone works in
+    /// both copies, since that choice is the caller's.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_privileged_process_reads_no_zone_file_of_its_callers() {
+        const OFFSET: i32 = (5 * 60 + 37) * 60;
+        if std::env::var_os(CHILD).is_some() {
+            crate::shutdown::jrt_install_panic_hook();
+            let kept = std::env::var_os("TZ").is_some();
+            // In November 2023, when Berlin is one hour ahead.
+            let offset = crate::host::jrt_local_utc_offset(1_700_000_000);
+            println!(
+                "privileged {}, kept {kept}, offset {offset}.",
+                is_privileged()
+            );
+            std::process::exit(0);
+        }
+        let folder = std::env::temp_dir().join(format!("brolga-zone-{}", std::process::id()));
+        std::fs::create_dir(&folder).expect("a folder for the zone");
+        // One type and no changes, in the first version of the format (tzfile(5)).
+        let mut zone = b"TZif".to_vec();
+        zone.resize(20, 0);
+        for count in [0i32, 0, 0, 0, 1, 5] {
+            zone.extend(count.to_be_bytes());
+        }
+        zone.extend(OFFSET.to_be_bytes());
+        zone.extend(b"\0\0MINE\0");
+        let file = folder.join("Mine");
+        std::fs::write(&file, zone).expect("the zone");
+
+        let file = file.to_str().expect("a UTF-8 path");
+        let up = "../".repeat(30);
+        let theirs = format!("offset {OFFSET}.");
+        for (tz, is_path) in [
+            (file.to_owned(), true),
+            (format!(":{file}"), true),
+            (format!("{up}{}", &file[1..]), true),
+            (format!(":Europe/{up}{}", &file[1..]), true),
+            ("Europe/Berlin".to_owned(), false),
+            (":Europe/Berlin".to_owned(), false),
+        ] {
+            let [plain, privileged] = plain_and_set_group_id(
+                &folder,
+                "a_privileged_process_reads_no_zone_file_of_its_callers",
+                &[("TZ", tz.as_ref())],
+            );
+            let offset = if is_path { &theirs } else { "offset 3600." };
+            let expected = format!("privileged false, kept true, {offset}");
+            assert!(plain.contains(&expected), "{tz}: not {expected:?}: {plain}");
+            if is_path {
+                let expected = "privileged true, kept false, ";
+                assert!(privileged.contains(expected), "{tz}: {privileged}");
+                assert!(!privileged.contains(&theirs), "{tz}: {privileged}");
+            } else {
+                let expected = "privileged true, kept true, offset 3600.";
+                assert!(privileged.contains(expected), "{tz}: {privileged}");
+            }
+        }
+        std::fs::remove_dir_all(&folder).expect("the folder goes");
     }
 
     /// An allocation failure goes to std's allocation error hook, not the panic hook, and that

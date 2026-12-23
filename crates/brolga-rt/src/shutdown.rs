@@ -126,9 +126,7 @@ extern "C" fn on_signal(signal: c_int) {
 /// hook prints its one line and a note and no frames. An unprivileged process keeps the variable,
 /// because its caller owns the process and `System.getenv` must read what the JVM's reads.
 ///
-/// On macOS `PATH_LOCALE` goes too. It names the folder that `setlocale` reads locale files from,
-/// and Apple's C library ignores it only when `issetugid` is set, which misses a program that a
-/// set-user-ID wrapper starts.
+/// On macOS the variables that name files for the C library go too.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_install_panic_hook() {
     if crate::privilege::is_privileged() {
@@ -138,7 +136,7 @@ pub extern "C" fn jrt_install_panic_hook() {
         // SAFETY: As above.
         #[cfg(target_os = "macos")]
         unsafe {
-            std::env::remove_var("PATH_LOCALE")
+            crate::privilege::remove_the_callers_files()
         };
     }
     std::panic::set_hook(Box::new(|info| {
