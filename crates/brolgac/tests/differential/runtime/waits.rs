@@ -17,14 +17,12 @@ use std::{
 use tempfile::TempDir;
 
 use super::{
-    Log, ModalFixture, OpenWindow, Seen, Step, Waits, allow_preload, assert_same_lines,
-    await_end_of_writers, follow_steps, make_fifo, signalled_process, signalled_process_over,
+    Log, ModalFixture, OpenWindow, Seen, Step, Waits, assert_same_lines, await_end_of_writers,
+    build_library, follow_steps, make_fifo, signalled_process, signalled_process_over,
     sorted_lines,
 };
 use crate::{
-    common::{
-        Compiled, assert_same_output, dies_with_test, join_rethrowing, run_tool, spawn_in_test,
-    },
+    common::{Compiled, assert_same_output, dies_with_test, join_rethrowing, spawn_in_test},
     oracle,
     platform::{self, on_linux},
     terminal::{Screen, open_terminal},
@@ -60,26 +58,7 @@ impl WaitWindow {
 
     fn with(class: &'static str, waits: Waits) -> Self {
         let work = TempDir::new().expect("scratch dir");
-        fs::write(
-            work.path().join("wait_window.c"),
-            include_str!("../wait_window.c"),
-        )
-        .expect("write the shim");
-        run_tool(
-            work.path(),
-            "cc",
-            &[
-                "-shared",
-                "-fPIC",
-                "-O1",
-                "-o",
-                "wait_window.so",
-                "wait_window.c",
-                "-ldl",
-                "-lpthread",
-            ],
-        );
-        let shim = work.path().join("wait_window.so");
+        let shim = build_library(work.path(), "wait_window", include_str!("../wait_window.c"));
         Self {
             fixture: ModalFixture::on(class, waits),
             _work: work,
@@ -95,11 +74,10 @@ impl WaitWindow {
         setup: &[&str],
         env: &[(&str, &str)],
     ) -> Command {
-        let mut cmd = self.fixture.command(Some(how), mode, setup);
-        cmd.env("LD_PRELOAD", &self.shim)
-            .env("WAIT_WINDOW_LOG", "1")
-            .envs(env.iter().copied());
-        allow_preload(&mut cmd);
+        let mut cmd = self
+            .fixture
+            .command_with(&self.shim, Some(how), mode, setup);
+        cmd.env("WAIT_WINDOW_LOG", "1").envs(env.iter().copied());
         cmd
     }
 
@@ -212,7 +190,7 @@ fn assert_wait_parity(mode: &str, what: &str, mut native: Output, jvm: &Output) 
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal before `ppoll`"
+    ignore = "Linux only: macOS has other waits, which `macos_waits.rs` tests there"
 )]
 fn a_signal_just_before_a_wait_runs_the_hook() {
     signal_just_before_waits(
@@ -287,7 +265,7 @@ fn signal_just_before_waits(program: &WaitWindow, waits: &[(&str, &str)]) {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal after `ppoll`"
+    ignore = "Linux only: macOS has other waits, which `macos_waits.rs` tests there"
 )]
 fn a_signal_as_a_wait_ends_is_not_lost() {
     signal_as_waits_end(&WaitWindow::new());
@@ -346,7 +324,7 @@ fn signal_as_waits_end(program: &WaitWindow) {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library ends a wait that spins"
+    ignore = "Linux only: macOS has other waits, which `macos_waits.rs` tests there"
 )]
 fn a_read_of_a_closed_descriptor_reports_its_error() {
     read_of_a_closed_descriptor(&WaitWindow::new());
@@ -377,7 +355,7 @@ fn read_of_a_closed_descriptor(program: &WaitWindow) {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal inside `open`"
+    ignore = "Linux only: macOS has other waits, which `macos_waits.rs` tests there"
 )]
 fn a_signal_handler_keeps_errno() {
     let program = OpenWindow::new();
@@ -416,7 +394,8 @@ fn await_hang_up(controller: &impl AsFd) {
 
 /// Reads the terminal up to the line `ready`, sends `signal` if one is given once the program has
 /// had time to fill the terminal, and reads no more. A signal that comes sooner gives the same
-/// result.
+/// result. With no signal to send, it reads the whole first block, since the terminal of macOS has
+/// no room for one and the program would not reach its marked write.
 fn drive_unread(
     controller: impl Read + AsFd,
     signal: Option<libc::c_int>,
@@ -427,6 +406,8 @@ fn drive_unread(
     if let Some(signal) = signal {
         std::thread::sleep(Duration::from_millis(300));
         send(signal);
+    } else {
+        screen.wait_for(&".".repeat(4096 - "ready\n".len()));
     }
     await_hang_up(screen.output());
 }
@@ -468,7 +449,7 @@ fn jvm_on_unread_terminal(program: &WaitWindow, signal: libc::c_int) -> (Option<
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal before `write`"
+    ignore = "Linux only: macOS has other waits, which `macos_waits.rs` tests there"
 )]
 fn a_signal_stops_a_program_writing_to_a_full_terminal_as_on_openjdk() {
     signals_stop_a_writer_to_a_full_terminal(&WaitWindow::new());
@@ -723,7 +704,7 @@ fn await_full(read: &(impl AsRawFd + AsFd)) {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library switches the flag before `ppoll`"
+    ignore = "Linux only: macOS has other waits, which `macos_waits.rs` tests there"
 )]
 fn a_descriptor_switched_while_a_write_waits_fails_at_the_next_wait() {
     let program = WaitWindow::of("WriteWithoutRoom");
@@ -988,10 +969,6 @@ fn a_read_of_a_terminal_that_cannot_block_fails_as_on_openjdk() {
 /// Another process can make a descriptor non-blocking while a read waits. The read returns what
 /// comes next, and the read after it fails, as on the JVM.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library switches the flag before `ppoll`"
-)]
 fn a_descriptor_switched_while_a_read_waits_fails_at_the_next_read() {
     let program = WaitWindow::of("NonBlockingRead");
     let what = "the flag switched while a read waits";
@@ -1057,10 +1034,6 @@ fn a_descriptor_switched_while_a_read_waits_fails_at_the_next_read() {
 /// begins the shutdown there, with the outcome the JVM has: the signal's status once the hooks
 /// have ended, and the halt's own while one of them cannot end.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal inside `access`"
-)]
 fn a_pending_signal_at_exit_or_halt_ends_the_program_as_on_openjdk() {
     let program = WaitWindow::of("EndWithSignal");
     let term = libc::SIGTERM;

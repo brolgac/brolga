@@ -18,19 +18,21 @@ use crate::{
     common::{assert_same_output, join_rethrowing, spawn_in_test},
     platform::on_linux,
     runtime::{
-        Log, ModalFixture, OpenWindow, Seen, Step, Waits, WriteRun, WriteWindow, allow_preload,
-        assert_same_lines, follow_steps, hooked_programs_write_to_an_inherited_file,
-        signalled_process, signalled_process_over, signals_stop_a_writer_to_a_full_socket,
+        Log, ModalFixture, OpenWindow, Seen, Step, Waits, WriteRun, WriteWindow, assert_same_lines,
+        follow_steps, hooked_programs_write_to_an_inherited_file, signalled_process,
+        signalled_process_over, signals_stop_a_writer_to_a_full_socket,
         signals_stop_hooked_programs, sorted_lines, without_the_large_write,
     },
     test_program,
 };
 
+/// Whether `env` can start a program with these settings of its signals.
+fn env_can_set(signals: &[&str]) -> bool {
+    signals.is_empty()
+        || on_linux("needs a macOS port: GNU `env` ignores or blocks a signal for the program")
+}
+
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal before `pselect`"
-)]
 fn a_signal_just_before_a_wait_runs_the_hook() {
     // A write that fills a pipe waits inside `write` here, and has tests of its own.
     signal_just_before_waits(
@@ -44,29 +46,17 @@ fn a_signal_just_before_a_wait_runs_the_hook() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal after `pselect`"
-)]
 fn a_signal_as_a_wait_ends_is_not_lost() {
     signal_as_waits_end(&WaitWindow::on(Waits::Macos));
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library ends a wait that spins"
-)]
 fn a_read_of_a_closed_descriptor_reports_its_error() {
     read_of_a_closed_descriptor(&WaitWindow::on(Waits::Macos));
 }
 
 /// The handler wakes the alarm's helper with a `write`, which the shim has leave `errno` set.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal inside `open`"
-)]
 fn a_signal_handler_keeps_errno() {
     let program = OpenWindow::on(Waits::Macos);
     let missing = program.work.path().join("missing");
@@ -92,10 +82,6 @@ fn a_signal_handler_keeps_errno() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal before `write`"
-)]
 fn a_signal_stops_a_program_writing_to_a_full_terminal_as_on_openjdk() {
     signals_stop_a_writer_to_a_full_terminal(&WaitWindow::on(Waits::Macos));
 }
@@ -103,10 +89,6 @@ fn a_signal_stops_a_program_writing_to_a_full_terminal_as_on_openjdk() {
 /// The ticks the shim sleeps through come before the `open` of a FIFO, so only a later one ends
 /// it. A program that starts with the tick's signal blocked unblocks it.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal inside `open`"
-)]
 fn a_signal_just_before_an_open_ends_its_wait() {
     let program = OpenWindow::on(Waits::Macos);
     let missing = program.work.path().join("missing");
@@ -124,6 +106,9 @@ fn a_signal_just_before_an_open_ends_its_wait() {
             let jvm =
                 (mode == "window").then(|| Log::read(program.run(None, path, &env, &steps)).output);
             for blocked in [&[][..], &["--block-signal=URG"]] {
+                if !env_can_set(blocked) {
+                    continue;
+                }
                 for how in program.fixture.compiled(false) {
                     let what = format!(
                         "{} {blocked:?} signal {signal}",
@@ -181,10 +166,6 @@ fn a_program_with_a_hook_writes_to_an_inherited_file() {
 /// A signal that lands between a write's look for one and the `write` that waits runs the hook
 /// with no second signal.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal before `write`"
-)]
 fn a_signal_just_before_a_blocking_write_runs_the_hook() {
     let program = WriteWindow::on(Waits::Macos);
     for signal in STOP_SIGNALS {
@@ -213,10 +194,6 @@ fn a_signal_just_before_a_blocking_write_runs_the_hook() {
 /// A write that waits is ended during every shutdown, whether a signal, `System.exit` or the end
 /// of the last thread began it, and whether a hook or a daemon writes.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library raises the signal before `write`"
-)]
 fn every_blocked_write_of_a_shutdown_is_ended() {
     let program = WriteWindow::on(Waits::Macos);
     let term = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
@@ -228,6 +205,9 @@ fn every_blocked_write_of_a_shutdown_is_ended() {
         ("natural", &[], &[]),
         ("hookwriter", &[], &term),
     ] {
+        if !env_can_set(setup) {
+            continue;
+        }
         let jvm = program.jvm(mode, "out", steps);
         let env = [("WRITE_WINDOW_HOLD", "1")];
         for how in program.fixture.compiled(false) {
@@ -287,10 +267,6 @@ fn large_write_with_a_signal_pending(
 /// A pending signal cuts nothing while the pipe has room: the whole write goes before the hook
 /// runs, though the hook prints to the same pipe.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library stands in for `write`"
-)]
 fn a_write_with_room_goes_on_while_a_signal_is_pending() {
     let program = WriteWindow::on(Waits::Macos);
     large_write_with_a_signal_pending(&program, "file", &[], |what, run| {
@@ -301,10 +277,6 @@ fn a_write_with_room_goes_on_while_a_signal_is_pending() {
 /// A write that moves less than it was offered goes on from the count it returned. Standard
 /// output's monitor keeps the hook's line behind the write.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library stands in for `write`"
-)]
 fn a_write_goes_on_from_the_count_the_call_returned() {
     let program = WriteWindow::on(Waits::Macos);
     let short = [("WRITE_WINDOW_SHORT", "100")];
@@ -319,7 +291,7 @@ fn a_write_goes_on_from_the_count_the_call_returned() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library stands in for `write`"
+    ignore = "Linux only: a write to a full datagram socket fails on macOS and never waits"
 )]
 fn a_tick_does_not_split_a_datagram() {
     let program = WriteWindow::on(Waits::Macos);
@@ -345,7 +317,7 @@ fn a_tick_does_not_split_a_datagram() {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library stands in for `write`"
+    ignore = "Linux only: a write to a full datagram socket fails on macOS and never waits"
 )]
 fn a_signal_does_not_split_a_datagram() {
     let program = WriteWindow::on(Waits::Macos);
@@ -433,19 +405,15 @@ fn a_nonblocking_pipe_fails_a_write_that_has_no_room() {
 
 /// A program that cannot have its alarm says which call failed, and does not start.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library refuses `pipe` and `pthread_create`"
-)]
 fn a_refused_pipe_or_thread_stops_the_program_before_it_starts() {
     let program = WaitWindow::on(Waits::Macos);
     for (refused, call) in [("pipe", "pipe"), ("thread", "pthread_create")] {
         for how in program.fixture.compiled(false) {
             let what = program.fixture.what(how, refused);
-            let mut cmd = program.fixture.command(Some(how), "sleep", &[]);
-            cmd.env("LD_PRELOAD", &program.shim)
-                .env("WAIT_WINDOW_REFUSE", refused);
-            allow_preload(&mut cmd);
+            let mut cmd = program
+                .fixture
+                .command_with(&program.shim, Some(how), "sleep", &[]);
+            cmd.env("WAIT_WINDOW_REFUSE", refused);
             let output = signalled_process(cmd, &[], &what);
             let stderr = String::from_utf8_lossy(&output.stderr);
             let line = format!(
@@ -510,12 +478,7 @@ fn a_hooks_write_that_another_hook_drains_ends() {
             ("signal", "main", &[]),
         ]
         .into_iter()
-        .filter(|(_, _, setup)| {
-            setup.is_empty()
-                || on_linux(
-                    "needs a macOS port: GNU `env` ignores or blocks a signal for the program",
-                )
-        })
+        .filter(|(_, _, setup)| env_can_set(setup))
         .map(|(mode, writer, setup)| {
             spawn_in_test(scope, move || {
                 let what = format!("{mode} {writer} {setup:?}");
@@ -549,10 +512,6 @@ fn a_hooks_line_that_has_room_is_not_split() {
 
 /// A write cut by a signal that stops nothing keeps the turn, as a waiting write does on Linux.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library stands in for `write`"
-)]
 fn a_write_cut_before_a_shutdown_keeps_the_turn() {
     let program = WriteWindow::on(Waits::Macos);
     let fixture = ModalFixture::on("LineBesideThread", Waits::Macos);
@@ -564,14 +523,12 @@ fn a_write_cut_before_a_shutdown_keeps_the_turn() {
     );
     for how in fixture.compiled(false) {
         let what = fixture.what(how, "natural");
-        let mut cmd = fixture.command(Some(how), "natural", &[]);
-        cmd.env("LD_PRELOAD", &program.shim)
-            .env("WRITE_WINDOW_LOG", "1")
+        let mut cmd = fixture.command_with(&program.shim, Some(how), "natural", &[]);
+        cmd.env("WRITE_WINDOW_LOG", "1")
             .env("WRITE_WINDOW_SIGNAL", &urgent)
             .env("WRITE_WINDOW_RAISE", "write")
             .env("WRITE_WINDOW_EINTR", "1")
             .env("WRITE_WINDOW_SHORT", "100");
-        allow_preload(&mut cmd);
         let run = signalled_process(cmd, &[], &what);
         let events = String::from_utf8_lossy(&run.stderr);
         assert!(events.contains("shim: faked-eintr"), "{what}: {events}");
@@ -583,10 +540,6 @@ fn a_write_cut_before_a_shutdown_keeps_the_turn() {
 /// A hook's write waits for room, and another process makes the descriptor non-blocking. The write
 /// goes on as far as the next room takes it and then fails, as on the JVM.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library switches the flag before `pselect`"
-)]
 fn a_descriptor_switched_while_a_hooks_write_waits_fails_at_the_next_wait() {
     let program = WaitWindow::with("WriteWithoutRoom", Waits::Macos);
     for (what, events) in switch_while_a_write_waits(&program, "inHook", 5) {
@@ -600,10 +553,6 @@ fn a_descriptor_switched_while_a_hooks_write_waits_fails_at_the_next_wait() {
 
 /// A write that finds no room waits for it before it writes, so no `write` has to be ended.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: an `LD_PRELOAD` library stands in for `write`"
-)]
 fn a_write_with_no_room_waits_before_it_writes() {
     let program = WriteWindow::on(Waits::Macos);
     let fixture = ModalFixture::on("DrainedWrite", Waits::Macos);
@@ -612,12 +561,10 @@ fn a_write_with_no_room_waits_before_it_writes() {
         let work = TempDir::new().expect("scratch dir");
         let fifo = work.path().join("fifo");
         make_fifo(&fifo);
-        let mut cmd = fixture.command(Some(how), "exit", &[]);
+        let mut cmd = fixture.command_with(&program.shim, Some(how), "exit", &[]);
         cmd.env("WRITER", "hook")
             .env("FIFO", &fifo)
-            .env("LD_PRELOAD", &program.shim)
             .env("WRITE_WINDOW_LOG", "1");
-        allow_preload(&mut cmd);
         let output = signalled_process(cmd, &[], &what);
         let events = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(0), "{what}: {events}");

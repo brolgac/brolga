@@ -101,6 +101,10 @@ pub fn pipe_capacity(_fd: BorrowedFd<'_>) -> usize {
     unported("pipe_capacity")
 }
 
+pub fn preload(_cmd: &mut Command, _library: &Path) {
+    unported("preload")
+}
+
 /// macOS alone can make a volume in a file without being the administrator.
 pub enum Volume {}
 

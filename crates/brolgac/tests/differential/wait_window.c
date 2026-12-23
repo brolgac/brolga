@@ -26,8 +26,9 @@
    WAIT_WINDOW_REFUSE=pipe or thread makes every new pipe or thread fail.
 
    WAIT_WINDOW_STOP stops a terminal's output before the first write to it of bytes that start
-   with MARK, and then raises the signal, so that the write waits with nothing written. After
-   10 s the output is started again, which is recorded as stalled.
+   with MARK, and then raises the signal, so that the write waits with nothing written. A stopped
+   terminal of macOS still takes some bytes, so it is filled first. After 10 s the output is
+   started again, which is recorded as stalled.
 
    The first descriptor found closed is recorded, as ppoll reports it or as fcntl(F_GETFD) does
    before a pselect. One found closed a hundred times ends the process.
@@ -36,6 +37,8 @@
    line after "shim: ". With "before" it also prints, after "shim-site: ", the call that blocked
    the signals for the wait. */
 #define _GNU_SOURCE
+/* On macOS `pselect` then means `pselect$DARWIN_EXTSN`, the one the runtime calls. */
+#define _DARWIN_UNLIMITED_SELECT
 #include <dlfcn.h>
 #include <errno.h>
 #include <execinfo.h>
@@ -53,6 +56,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "replace.h"
+
 #define EVENTS 64
 #define LINE 64
 static char events[EVENTS][LINE];
@@ -69,7 +74,9 @@ __attribute__((format(printf, 1, 2))) static void record(const char *format, ...
     va_end(args);
 }
 
+#ifdef __linux__
 static int (*real_ppoll)(struct pollfd *, nfds_t, const struct timespec *, const sigset_t *);
+#endif
 static int (*real_pselect)(int, fd_set *, fd_set *, fd_set *, const struct timespec *,
                            const sigset_t *);
 static int (*real_fcntl)(int, int, ...);
@@ -126,12 +133,14 @@ __attribute__((constructor)) static void prepare(void) {
     if (__atomic_exchange_n(&prepared, 1, __ATOMIC_SEQ_CST)) {
         return;
     }
+#ifdef __linux__
     real_ppoll = (int (*)(struct pollfd *, nfds_t, const struct timespec *,
-                          const sigset_t *))dlsym(RTLD_NEXT, "ppoll");
+                          const sigset_t *))SYSTEMS(ppoll);
+#endif
     real_pselect = (int (*)(int, fd_set *, fd_set *, fd_set *, const struct timespec *,
-                            const sigset_t *))dlsym(RTLD_NEXT, "pselect");
-    real_fcntl = (int (*)(int, int, ...))dlsym(RTLD_NEXT, "fcntl");
-    real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, "write");
+                            const sigset_t *))SYSTEMS(pselect);
+    real_fcntl = (int (*)(int, int, ...))SYSTEMS(fcntl);
+    real_write = (ssize_t (*)(int, const void *, size_t))SYSTEMS(write);
     const char *signo = getenv("WAIT_WINDOW_SIGNAL");
     const char *site = getenv("WAIT_WINDOW_SITE");
     const char *late = getenv("WAIT_WINDOW_LATE");
@@ -202,10 +211,10 @@ static int same_stop_signals(const sigset_t *set, const sigset_t *other) {
            sigismember(set, SIGTERM) == sigismember(other, SIGTERM);
 }
 
-int pthread_sigmask(int how, const sigset_t *set, sigset_t *old) {
+int REPLACEMENT(pthread_sigmask)(int how, const sigset_t *set, sigset_t *old) {
     if (!real_sigmask) {
         real_sigmask =
-            (int (*)(int, const sigset_t *, sigset_t *))dlsym(RTLD_NEXT, "pthread_sigmask");
+            (int (*)(int, const sigset_t *, sigset_t *))SYSTEMS(pthread_sigmask);
     }
     if (how == SIG_BLOCK && set && sigismember(set, SIGHUP) == 1 &&
         sigismember(set, SIGINT) == 1 && sigismember(set, SIGTERM) == 1) {
@@ -235,6 +244,7 @@ int pthread_sigmask(int how, const sigset_t *set, sigset_t *old) {
     }
     return result;
 }
+REPLACE(pthread_sigmask);
 
 static const char *named(short events) {
     static const struct {
@@ -269,6 +279,7 @@ struct waiting {
     int (*make)(struct waiting *, const struct timespec *limit);
 };
 
+#ifdef __linux__
 static int make_ppoll(struct waiting *wait, const struct timespec *limit) {
     int result = real_ppoll(wait->polled, wait->count, limit, wait->mask);
     if (result > 0 && wait->count) {
@@ -276,6 +287,7 @@ static int make_ppoll(struct waiting *wait, const struct timespec *limit) {
     }
     return result;
 }
+#endif
 
 static int make_pselect(struct waiting *wait, const struct timespec *limit) {
     int result = real_pselect(wait->bound, wait->reads, wait->writes, wait->errors, limit,
@@ -299,7 +311,7 @@ static void record_wait(const struct waiting *wait, const struct timespec *limit
 
 static void put_input_on(int fd) {
     int ends[2];
-    if (pipe2(ends, O_CLOEXEC) != 0 || real_write(ends[1], "g", 1) != 1 ||
+    if (private_pipe(ends) != 0 || real_write(ends[1], "g", 1) != 1 ||
         dup2(ends[0], fd) != fd) {
         _exit(97);
     }
@@ -317,7 +329,8 @@ static int chosen_wait(struct waiting *wait, const struct timespec *limit) {
         put_input_on(wait->fd);
     }
     if (wanted.nonblock &&
-        (wait->count != 1 || fcntl(wait->fd, F_SETFL, fcntl(wait->fd, F_GETFL) | O_NONBLOCK) != 0)) {
+        (wait->count != 1 ||
+         fcntl(wait->fd, F_SETFL, fcntl(wait->fd, F_GETFL) | O_NONBLOCK) != 0)) {
         _exit(97);
     }
     int after = raise_is("after");
@@ -366,7 +379,9 @@ static void found_closed(int fd) {
     }
 }
 
-int ppoll(struct pollfd *fds, nfds_t count, const struct timespec *limit, const sigset_t *mask) {
+#ifdef __linux__
+int REPLACEMENT(ppoll)(struct pollfd *fds, nfds_t count, const struct timespec *limit,
+                       const sigset_t *mask) {
     prepare();
     if (count > 1) {
         _exit(97);
@@ -385,9 +400,10 @@ int ppoll(struct pollfd *fds, nfds_t count, const struct timespec *limit, const 
     }
     return result;
 }
+#endif
 
-int pselect(int bound, fd_set *reads, fd_set *writes, fd_set *errors, const struct timespec *limit,
-            const sigset_t *mask) {
+int REPLACEMENT(pselect)(int bound, fd_set *reads, fd_set *writes, fd_set *errors,
+                         const struct timespec *limit, const sigset_t *mask) {
     prepare();
     struct waiting wait = {
         .fd = -1,
@@ -411,8 +427,9 @@ int pselect(int bound, fd_set *reads, fd_set *writes, fd_set *errors, const stru
     }
     return intercept(&wait, limit);
 }
+REPLACE(pselect);
 
-int fcntl(int fd, int command, ...) {
+int REPLACEMENT(fcntl)(int fd, int command, ...) {
     prepare();
     va_list rest;
     va_start(rest, command);
@@ -426,6 +443,7 @@ int fcntl(int fd, int command, ...) {
     }
     return result;
 }
+REPLACE(fcntl);
 
 static int returned;
 static int stopped_terminal;
@@ -446,37 +464,62 @@ static void *rescue(void *unused) {
     return unused;
 }
 
+/* Stops a terminal's output and leaves it no room. */
+static void stop_output(int terminal) {
+#ifdef __APPLE__
+    /* What the terminal still holds would never reach its reader. */
+    if (tcdrain(terminal) != 0 || tcflow(terminal, TCOOFF) != 0) {
+        _exit(97);
+    }
+    int flags = fcntl(terminal, F_GETFL);
+    if (flags < 0 || fcntl(terminal, F_SETFL, flags | O_NONBLOCK) != 0) {
+        _exit(97);
+    }
+    while (real_write(terminal, ".", 1) == 1) {
+    }
+    if (errno != EAGAIN || fcntl(terminal, F_SETFL, flags) != 0) {
+        _exit(97);
+    }
+#else
+    if (tcflow(terminal, TCOOFF) != 0) {
+        _exit(97);
+    }
+#endif
+}
+
 static int refused(const char *what) {
     const char *asked = getenv("WAIT_WINDOW_REFUSE");
     return asked && strcmp(asked, what) == 0;
 }
 
-int pipe(int ends[2]) {
+int REPLACEMENT(pipe)(int ends[2]) {
     static int (*real)(int[2]);
     if (refused("pipe")) {
         errno = EMFILE;
         return -1;
     }
     if (!real) {
-        real = (int (*)(int[2]))dlsym(RTLD_NEXT, "pipe");
+        real = (int (*)(int[2]))SYSTEMS(pipe);
     }
     return real(ends);
 }
+REPLACE(pipe);
 
-int pthread_create(pthread_t *thread, const pthread_attr_t *attributes, void *(*run)(void *),
-                   void *argument) {
+int REPLACEMENT(pthread_create)(pthread_t *thread, const pthread_attr_t *attributes,
+                                void *(*run)(void *), void *argument) {
     static int (*real)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
     if (refused("thread")) {
         return EAGAIN;
     }
     if (!real) {
-        real = (int (*)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *))dlsym(
-            RTLD_NEXT, "pthread_create");
+        real = (int (*)(pthread_t *, const pthread_attr_t *, void *(*)(void *),
+                        void *))SYSTEMS(pthread_create);
     }
     return real(thread, attributes, run, argument);
 }
+REPLACE(pthread_create);
 
-ssize_t write(int fd, const void *bytes, size_t length) {
+ssize_t REPLACEMENT(write)(int fd, const void *bytes, size_t length) {
     prepare();
     static int stopped;
     if (!wanted.stop || length < 4 || memcmp(bytes, "MARK", 4) != 0 || !isatty(fd) ||
@@ -484,9 +527,7 @@ ssize_t write(int fd, const void *bytes, size_t length) {
         return real_write(fd, bytes, length);
     }
     stopped_terminal = fd;
-    if (tcflow(fd, TCOOFF) != 0) {
-        _exit(97);
-    }
+    stop_output(fd);
     record("stopped");
     /* The helper takes no signal meant for the program. */
     sigset_t all, before;
@@ -510,12 +551,13 @@ ssize_t write(int fd, const void *bytes, size_t length) {
     errno = error;
     return result;
 }
+REPLACE(write);
 
-int access(const char *path, int mode) {
+int REPLACEMENT(access)(const char *path, int mode) {
     static int (*real_access)(const char *, int);
     static int raised;
     if (!real_access) {
-        real_access = (int (*)(const char *, int))dlsym(RTLD_NEXT, "access");
+        real_access = (int (*)(const char *, int))SYSTEMS(access);
     }
     prepare();
     if (wanted.mark && strcmp(path, "MARK") == 0 &&
@@ -524,3 +566,4 @@ int access(const char *path, int mode) {
     }
     return real_access(path, mode);
 }
+REPLACE(access);
