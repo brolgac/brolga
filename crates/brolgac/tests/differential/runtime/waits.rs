@@ -810,13 +810,20 @@ fn await_non_blocking(fd: &impl AsRawFd) {
 }
 
 /// Standard input that does not block and holds `text`, and the end that keeps it open, which
-/// `closed` drops.
+/// `closed` drops. A process that another test is starting can hold a copy of that end until it
+/// runs its own program, so a closed input is returned once no copy is left.
 fn non_blocking_input(text: &str, closed: bool) -> (OwnedFd, Option<PipeWriter>) {
     let (read, mut write) = std::io::pipe().expect("a pipe");
     write.write_all(text.as_bytes()).expect("fill the input");
     let read = OwnedFd::from(read);
     stop_blocking(&read);
-    (read, (!closed).then_some(write))
+    if closed {
+        drop(write);
+        let ended = await_end_of_writers(&read, Some(Duration::from_secs(60)));
+        assert!(ended, "another process kept the input open");
+        return (read, None);
+    }
+    (read, Some(write))
 }
 
 /// With a hook registered, a read that finds nothing on a descriptor that does not block fails as
