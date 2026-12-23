@@ -7,7 +7,7 @@
 
 None of `brolgac`, `brolga-frontend` and `brolga-rt` is published to crates.io, and `cargo install brolgac` is not a way to install. This is a "use this instead" decline: install from the release archive or with `mise use github:brolgac/brolga`, both described in `INSTALL.md`.
 
-Whether to reserve the three crate names is the owner's call and is open.
+The name `brolgac` is reserved. The owner published an empty library crate, version 0.0.0, on 2026-12-22, whose page says what the project is and how to install it. `brolga-frontend` and `brolga-rt` are not reserved, because both are internal.
 
 ## Why
 
@@ -23,7 +23,8 @@ Issue 224 asked for the decision. Every crate in the workspace has `publish = fa
 ## What is given up
 
 - Nobody can depend on `brolga-frontend` as a library from crates.io. Its types are not a supported interface.
-- The crate names stay unreserved, so someone else can publish under them. Reserving a name means publishing a placeholder version, which cannot be fully taken back.
+- `brolga-frontend` and `brolga-rt` stay unreserved, so someone else can publish under them.
+- The placeholder has no code. The registry's policy allows removing a crate that only holds a name for long, unless its repository shows real development (read 2026-12-22).
 - A Rust user's habit of `cargo install` does not work.
 
 ## What would reopen this
