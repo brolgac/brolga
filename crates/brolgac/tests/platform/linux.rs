@@ -296,6 +296,17 @@ pub fn pipe_capacity(fd: BorrowedFd<'_>) -> usize {
     usize::try_from(capacity).expect("a positive capacity")
 }
 
+/// Fills the new pipe from `write` to `read` until it has room for `room` more bytes.
+pub fn fill_pipe(_read: BorrowedFd<'_>, write: BorrowedFd<'_>, room: usize) {
+    use std::io::Write;
+
+    let size = pipe_capacity(write);
+    let write = write.try_clone_to_owned().expect("share the pipe");
+    fs::File::from(write)
+        .write_all(&vec![b'.'; size - room])
+        .expect("fill the pipe");
+}
+
 /// A stream that refuses every write.
 pub fn full_stream() -> fs::File {
     fs::File::options()

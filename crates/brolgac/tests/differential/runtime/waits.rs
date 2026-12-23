@@ -549,11 +549,7 @@ impl Sink {
             }
         };
         if let Sink::PipeWithRoom(room) = self {
-            let size = platform::pipe_capacity(write.as_fd());
-            let mut filler = fs::File::from(write.try_clone().expect("share the pipe"));
-            filler
-                .write_all(&vec![b'.'; size - room])
-                .expect("fill the pipe");
+            platform::fill_pipe(read.as_fd(), write.as_fd(), room);
         }
         if !blocks {
             stop_blocking(&write);

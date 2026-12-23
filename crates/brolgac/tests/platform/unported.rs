@@ -99,6 +99,10 @@ pub fn pipe_capacity(_fd: BorrowedFd<'_>) -> usize {
     unported("pipe_capacity")
 }
 
+pub fn fill_pipe(_read: BorrowedFd<'_>, _write: BorrowedFd<'_>, _room: usize) {
+    unported("fill_pipe")
+}
+
 pub fn full_stream() -> fs::File {
     unported("full_stream")
 }

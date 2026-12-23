@@ -781,32 +781,64 @@ fn end_watcher(program: libc::pid_t) {
     unsafe { libc::kill(group, libc::SIGKILL) };
 }
 
-/// macOS cannot be asked how much a pipe holds.
+/// macOS cannot be asked how much a pipe holds, and the program's end alone does not show it.
 pub fn pipe_capacity(_fd: BorrowedFd<'_>) -> usize {
-    65536
+    panic!("tests/platform has no macos form of `pipe_capacity`")
+}
+
+/// Writes to the pipe `write`, which is left not blocking, until it is full.
+fn write_until_full(write: &mut fs::File) {
+    use std::io::Write;
+
+    // SAFETY: `F_SETFL` changes only the flags of a pipe that the caller holds open.
+    let set = unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+    assert_eq!(set, 0, "{}", io::Error::last_os_error());
+    // Single bytes at the end, since a longer write is refused while some room is left.
+    for size in [4096, 1] {
+        let refused = loop {
+            if let Err(refused) = write.write_all(&vec![b'.'; size]) {
+                break refused;
+            }
+        };
+        assert_eq!(refused.kind(), io::ErrorKind::WouldBlock, "{refused}");
+    }
+}
+
+/// Fills the new pipe from `write` to `read` until it has room for `room` more bytes. A pipe
+/// holds 65536 bytes, and only 512 once a few hundred are open, so it is filled and then drained.
+pub fn fill_pipe(read: BorrowedFd<'_>, write: BorrowedFd<'_>, room: usize) {
+    use std::io::Read;
+
+    let mut write = fs::File::from(write.try_clone_to_owned().expect("share the pipe"));
+    write_until_full(&mut write);
+    // SAFETY: As in `write_until_full`. A new pipe has no flags to keep.
+    let set = unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFL, 0) };
+    assert_eq!(set, 0, "{}", io::Error::last_os_error());
+    let mut held: libc::c_int = 0;
+    // SAFETY: `FIONREAD` writes one `int`.
+    let asked = unsafe { libc::ioctl(read.as_raw_fd(), libc::FIONREAD, &raw mut held) };
+    assert_eq!(asked, 0, "{}", io::Error::last_os_error());
+    let held = usize::try_from(held).expect("a byte count");
+    assert!(
+        room <= held,
+        "a pipe of {held} bytes has no room for {room}"
+    );
+    let read = read.try_clone_to_owned().expect("share the pipe");
+    fs::File::from(read)
+        .read_exact(&mut vec![0; room])
+        .expect("drain the pipe");
 }
 
 /// A stream that refuses every write. A pipe that is full and does not block does so here.
 pub fn full_stream() -> fs::File {
-    use std::io::{PipeReader, Write};
+    use std::io::PipeReader;
 
     // The reader stays open, so that the pipe is full and not broken.
     static FULL: OnceLock<(PipeReader, fs::File)> = OnceLock::new();
     let (_, writer) = FULL.get_or_init(|| {
         let (reader, writer) = io::pipe().expect("a pipe");
         let mut writer = fs::File::from(OwnedFd::from(writer));
-        // SAFETY: `F_SETFL` changes only the flags of a pipe this process has just made.
-        let set = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
-        assert_eq!(set, 0, "{}", io::Error::last_os_error());
-        // Single bytes at the end, since a longer write is refused while some room is left.
-        for size in [4096, 1] {
-            let refused = loop {
-                if let Err(refused) = writer.write_all(&vec![0; size]) {
-                    break refused;
-                }
-            };
-            assert_eq!(refused.kind(), io::ErrorKind::WouldBlock, "{refused}");
-        }
+        write_until_full(&mut writer);
         (reader, writer)
     });
     writer.try_clone().expect("share the pipe")
