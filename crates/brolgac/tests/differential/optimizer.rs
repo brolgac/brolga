@@ -302,6 +302,41 @@ fn interface_class_comparisons_of_null_and_skewed_receivers_match_openjdk() {
 }
 
 #[test]
+fn multiply_high_is_one_instruction_and_matches_openjdk() {
+    let (unopt, opt) = assert_fixture_parity_keeping_every_body("MultiplyHigh");
+    let symbol =
+        |class: &str, method: &str| brolga_frontend::mangle_method_symbol(class, method, "(JJ)J");
+    let takes_one = |artifacts: &CompileArtifacts, class: &str, method: &str, kind: &str| {
+        let ir = extract_func_ir(artifacts.jrt_ir(), &symbol(class, method));
+        assert_eq!(ir.matches(kind).count(), 1, "{ir}");
+        assert_eq!(ir.matches("jrt.binop").count(), 1, "{ir}");
+        assert!(!ir.contains("jrt.call"), "{ir}");
+    };
+    for artifacts in [&unopt, &opt] {
+        takes_one(artifacts, "MultiplyHigh", "signed", "\"mulhi\"");
+        takes_one(artifacts, "MultiplyHigh", "unsigned", "\"umulhi\"");
+        // Method references take the instruction too, so nothing reaches `Math`'s own bodies.
+        for method in ["multiplyHigh", "unsignedMultiplyHigh"] {
+            let body = symbol("java/lang/Math", method);
+            assert!(!artifacts.jrt_ir().contains(&body), "{body}");
+        }
+    }
+    // `StrictMath` calls `Math`, so its methods take the one instruction, and so does a caller
+    // they are inlined into.
+    takes_one(&unopt, "java/lang/StrictMath", "multiplyHigh", "\"mulhi\"");
+    takes_one(
+        &unopt,
+        "java/lang/StrictMath",
+        "unsignedMultiplyHigh",
+        "\"umulhi\"",
+    );
+    if optimizer_runs() {
+        takes_one(&opt, "MultiplyHigh", "strictSigned", "\"mulhi\"");
+        takes_one(&opt, "MultiplyHigh", "strictUnsigned", "\"umulhi\"");
+    }
+}
+
+#[test]
 fn inline_call_exceptions_match_openjdk() {
     let artifacts = assert_differential_parity("InlineCallExceptions");
     if optimizer_runs() {
