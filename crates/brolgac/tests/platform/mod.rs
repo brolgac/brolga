@@ -42,8 +42,8 @@ use unported as os;
 
 pub use os::{
     LISTS_PROCESSES, ProcessHandle, SLEEPING_THREAD, Volume, address_space_limit, cpu_ticks,
-    end_with_starting_thread, executable, fill_pipe, full_stream, has_attribute, hold_child,
-    kill_group, memory_peaks, pipe_capacity, process_name, process_state, processes,
+    end_connection, end_with_starting_thread, executable, fill_pipe, full_stream, has_attribute,
+    hold_child, kill_group, memory_peaks, pipe_capacity, process_name, process_state, processes,
     release_unused_heap, seqpacket_pair, set_attribute, supervise_launch, unheld_group,
     waiting_report,
 };

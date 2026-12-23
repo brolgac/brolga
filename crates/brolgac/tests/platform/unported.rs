@@ -116,6 +116,10 @@ impl Volume {
     }
 }
 
+pub fn end_connection(_fd: BorrowedFd<'_>) -> bool {
+    unported("end_connection")
+}
+
 pub fn fill_pipe(_read: BorrowedFd<'_>, _write: BorrowedFd<'_>, _room: usize) {
     unported("fill_pipe")
 }
