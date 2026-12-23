@@ -60,6 +60,7 @@ APPS = "tests/corpus/apps-baseline.json"
 PROTECTED = {
     "AGENTS.md": "the rules agents follow",
     "CONTRIBUTING.md": "who decides what",
+    "docs/agents/": "the rules agents follow",
     "docs/contributors/": "who is endorsed",
     "justfile": "what each check command runs",
     "deny.toml": "the dependency and licence rules",
@@ -838,6 +839,7 @@ def selftest():
         one = f"#[test]\nfn one() {{\n{body}}}\n"
         files = {
             "AGENTS.md": "rules\n",
+            "docs/agents/handover.md": "rules\n",
             SELF: pathlib.Path(__file__).read_text(),
             "scripts/idea.py": "pass\n",
             tests: ('#[path = "t/more.rs"]\nmod more;\nuse more::run;\nconst PINNED: usize = 10;\n' + one
@@ -897,6 +899,7 @@ def selftest():
 
         planted = [
             ({"AGENTS.md": "rules!\n"}, ("protected", "AGENTS.md")),
+            ({"docs/agents/handover.md": "rules!\n"}, ("protected", "docs/agents/handover.md")),
             ({SELF: "print('fine')\n"}, ("protected", SELF)),
             ({"scripts/tempfile.py": "x = 1\n"}, ("protected", "scripts/tempfile.py")),
             # A test that is gone or no longer runs.
