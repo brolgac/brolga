@@ -4,12 +4,14 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Hashtable;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -406,6 +408,26 @@ public class CheckedMapMethods {
         t("null value type", () -> Collections.checkedMap(new HashMap<>(), Integer.class, null));
     }
 
+    /**
+     * Entries with a null key or value, on inner maps that refuse null in their own methods. Their
+     * entry sets answer false for each, and so must the checked map's.
+     */
+    static void nullEntries() {
+        Object[][] entries = {{null, "a"}, {null, null}, {1, null}, {2, null}};
+        for (Object[] pair : entries) {
+            String label = " (" + pair[0] + ", " + pair[1] + ")";
+            Map.Entry entry = new AbstractMap.SimpleEntry<>(pair[0], pair[1]);
+            one("concurrent contains" + label, checked(new ConcurrentHashMap<>(Map.of(1, "a"))),
+                    m -> m.entrySet().contains(entry));
+            one("concurrent remove" + label, checked(new ConcurrentHashMap<>(Map.of(1, "a"))),
+                    m -> m.entrySet().remove(entry));
+            one("hashtable contains" + label, checked(new Hashtable<>(Map.of(1, "a"))),
+                    m -> m.entrySet().contains(entry));
+            one("hashtable remove" + label, checked(new Hashtable<>(Map.of(1, "a"))),
+                    m -> m.entrySet().remove(entry));
+        }
+    }
+
     public static void main(String[] args) {
         entrySets();
         views();
@@ -414,5 +436,6 @@ public class CheckedMapMethods {
         wrongKeyIntoEmpty();
         wrongKeyThroughViews();
         delegation();
+        nullEntries();
     }
 }
