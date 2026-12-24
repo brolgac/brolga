@@ -4851,7 +4851,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 376 } else { 375 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 379 } else { 378 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -5018,9 +5018,20 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 fs::jrt_fs_create_private,
                 MayThrow::No,
             ),
-            rt4(
+            rt5(
                 "jrt_fs_copy_metadata",
                 fs::jrt_fs_copy_metadata,
+                MayThrow::No,
+            ),
+            rt2("jrt_fs_lock_file", fs::jrt_fs_lock_file, MayThrow::No),
+            rt2(
+                "jrt_fs_copy_quarantine",
+                fs::jrt_fs_copy_quarantine,
+                MayThrow::No,
+            ),
+            rt2(
+                "jrt_fs_clone_names_both",
+                fs::jrt_fs_clone_names_both,
                 MayThrow::No,
             ),
             rt3(

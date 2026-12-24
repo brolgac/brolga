@@ -92,6 +92,12 @@ public class FilesCopyMove {
                 case "stream":
                     InputStream bytes = new ByteArrayInputStream(new byte[] {'s', 't', 'r'});
                     return "copied " + Files.copy(bytes, target, options);
+                case "delete":
+                    Files.delete(target);
+                    return "deleted";
+                case "write":
+                    Files.writeString(target, "new");
+                    return "written";
                 case "failing-stream":
                 case "throwing-stream":
                 case "error-stream":
