@@ -25,6 +25,7 @@ pub mod proof_checks;
 pub mod resources;
 pub mod runtime_writes;
 mod sched;
+mod search;
 pub mod shutdown;
 mod stack_text;
 pub mod stack_trace;
@@ -2312,6 +2313,42 @@ pub unsafe extern "C" fn jrt_class_to_string(cls: *mut JrtObjectHeader) -> *mut 
     }
 }
 
+/// Stores the low bytes of `bits`, as many as an element of `array` has, into the elements
+/// from `from` up to `to`: `Arrays.fill` of a primitive array, after its range check. It makes
+/// no safepoint, as `System.arraycopy` makes none.
+///
+/// # Safety
+/// `array` must point to a valid primitive array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_array_fill(
+    array: *mut JrtObjectHeader,
+    from: i32,
+    to: i32,
+    bits: i64,
+) {
+    // SAFETY: `array` is a valid array, whose header and class record can be read.
+    let (length, size) = unsafe {
+        let header = array as *const JrtArrayHeader;
+        ((*header).length, (*(*header).class_meta).elem_size)
+    };
+    // A range outside the array is a defect of the caller, and must not be written.
+    assert!(0 <= from && from <= to && to <= length);
+    let (from, count) = (from as usize, (to - from) as usize);
+    // SAFETY: The payload holds `length` elements of `size` bytes and is aligned for each of
+    // these sizes, and the range lies inside it. No reference to the payload exists.
+    unsafe {
+        let payload = (array as *mut u8).add(ARRAY_PAYLOAD_OFFSET);
+        let first = payload.add(from * size as usize);
+        match size {
+            1 => slice::from_raw_parts_mut(first, count).fill(bits as u8),
+            2 => slice::from_raw_parts_mut(first.cast::<u16>(), count).fill(bits as u16),
+            4 => slice::from_raw_parts_mut(first.cast::<u32>(), count).fill(bits as u32),
+            8 => slice::from_raw_parts_mut(first.cast::<u64>(), count).fill(bits as u64),
+            _ => unreachable!("a primitive element has 1, 2, 4 or 8 bytes"),
+        }
+    }
+}
+
 /// The name HotSpot gives an array type in `System.arraycopy` messages: the primitive element
 /// name, or `object array` for any reference array.
 ///
@@ -3209,6 +3246,15 @@ fn code_point_units(ch: i32) -> Option<([u16; 2], usize)> {
     }
 }
 
+/// The first position in `text` of a code point's one or two units.
+#[inline]
+fn find_code_point(text: &[u16], target: &[u16]) -> Option<usize> {
+    match *target {
+        [unit] => search::find_unit(text, unit),
+        _ => search::find(text, target),
+    }
+}
+
 /// Returns `String.indexOf(int)`.
 ///
 /// # Safety
@@ -3224,12 +3270,7 @@ pub unsafe extern "C" fn jrt_string_index_of_char(this: *const JrtObjectHeader, 
     };
     // SAFETY: `this` is a non-null `JrtStringHeader`.
     let units = unsafe { string_utf16_slice(this) };
-    let found = if n == 1 {
-        units.iter().position(|&u| u == target[0])
-    } else {
-        units.windows(2).position(|w| w == target)
-    };
-    found.map_or(-1, |idx| idx as i32)
+    find_code_point(units, &target[..n]).map_or(-1, |idx| idx as i32)
 }
 
 /// Returns `String.indexOf(String)`.
@@ -3249,15 +3290,44 @@ pub unsafe extern "C" fn jrt_string_index_of_str(
     let hay = unsafe { string_utf16_slice(this) };
     // SAFETY: `needle` is a non-null `JrtStringHeader`.
     let sub = unsafe { string_utf16_slice(needle) };
-    if sub.is_empty() {
-        return 0;
-    }
-    if sub.len() > hay.len() {
+    search::find(hay, sub).map_or(-1, |idx| idx as i32)
+}
+
+/// Returns the first index of the code point `ch` that lies whole from `from` up to `to`, or -1:
+/// the search behind the `String.indexOf` overloads that take a range.
+///
+/// # Safety
+/// `this` must point to a valid `JrtStringHeader`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_string_search_code_point(
+    this: *const JrtObjectHeader,
+    ch: i32,
+    from: i32,
+    to: i32,
+) -> i32 {
+    let Some((target, n)) = code_point_units(ch) else {
         return -1;
-    }
-    hay.windows(sub.len())
-        .position(|w| w == sub)
-        .map_or(-1, |idx| idx as i32)
+    };
+    // SAFETY: `this` is a valid `JrtStringHeader`.
+    let units = unsafe { string_utf16_slice(this) };
+    find_code_point(&units[from as usize..to as usize], &target[..n])
+        .map_or(-1, |at| from + at as i32)
+}
+
+/// Returns the first index at which `needle` lies whole from `from` up to `to`, or -1.
+///
+/// # Safety
+/// `this` and `needle` must point to valid `JrtStringHeader`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_string_search_string(
+    this: *const JrtObjectHeader,
+    needle: *const JrtObjectHeader,
+    from: i32,
+    to: i32,
+) -> i32 {
+    // SAFETY: Both are valid `JrtStringHeader`s.
+    let (units, needle) = unsafe { (string_utf16_slice(this), string_utf16_slice(needle)) };
+    search::find(&units[from as usize..to as usize], needle).map_or(-1, |at| from + at as i32)
 }
 
 fn is_java_whitespace(cp: u32) -> bool {
@@ -4676,7 +4746,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 345 } else { 344 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 348 } else { 347 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -5233,6 +5303,17 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             rt0("jrt_enable_assertions", jrt_enable_assertions, MayThrow::No),
             rt2("jrt_arrays_new_array", jrt_arrays_new_array, MayThrow::Yes).with_throws(
                 RuntimeThrows::exact(&["java/lang/NegativeArraySizeException"]).with_arg_npe(),
+            ),
+            rt4("jrt_array_fill", jrt_array_fill, MayThrow::No),
+            rt4(
+                "jrt_string_search_code_point",
+                jrt_string_search_code_point,
+                MayThrow::No,
+            ),
+            rt4(
+                "jrt_string_search_string",
+                jrt_string_search_string,
+                MayThrow::No,
             ),
             rt5("jrt_system_arraycopy", jrt_system_arraycopy, MayThrow::Yes).with_throws(
                 RuntimeThrows::exact(&[
@@ -6752,6 +6833,63 @@ mod tests {
         assert_eq!(sb_new_spec.ret, Some(RuntimeAbiType::I64));
 
         reset_runtime();
+    }
+
+    /// Every length up to 70 at every offset within 16 bytes, in a buffer that ends where the
+    /// array's payload ends, so that a sanitizer sees a write past it.
+    #[test]
+    fn array_fill_writes_its_range_and_nothing_else() {
+        for size in [1, 2, 4, 8] {
+            let meta = ClassMeta {
+                name_ptr: b"[x".as_ptr(),
+                name_len: 2,
+                instance_size: 0,
+                flags: 0,
+                elem_size: size,
+                ref_field_count: 0,
+                ref_offsets: ptr::null(),
+                super_meta: ptr::null(),
+                vtable_len: 0,
+                itable_len: 0,
+                vtable: ptr::null(),
+                itable: ptr::null(),
+                euler_in: 0,
+                euler_out: 0,
+                component_meta: ptr::null(),
+                elem_euler_in: 0,
+                elem_euler_out: 0,
+            };
+            let size = size as usize;
+            for length in 0..=70_usize {
+                let bytes = ARRAY_PAYLOAD_OFFSET + length * size;
+                let mut buffer = vec![0_u64; bytes.div_ceil(8)];
+                // Miri is too slow for every start and end.
+                let step = if cfg!(miri) { 23 } else { 1 };
+                for from in (0..=length.min(16 / size)).chain([length]) {
+                    for to in (from..=length).rev().step_by(step) {
+                        buffer.fill(0);
+                        let array = buffer.as_mut_ptr().cast::<JrtArrayHeader>();
+                        // SAFETY: The buffer holds the header and the payload, and `meta`
+                        // outlives the call.
+                        unsafe {
+                            (*array).class_meta = &raw const meta;
+                            (*array).length = length as i32;
+                            jrt_array_fill(array.cast(), from as i32, to as i32, -1);
+                        }
+                        // SAFETY: The words of `buffer` are initialized, and any byte is a `u8`.
+                        let written = unsafe {
+                            std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), bytes)
+                        };
+                        let mut expected = vec![0_u8; length * size];
+                        expected[from * size..to * size].fill(0xFF);
+                        assert!(
+                            written[ARRAY_PAYLOAD_OFFSET..] == expected[..],
+                            "{size} {length} {from} {to}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
