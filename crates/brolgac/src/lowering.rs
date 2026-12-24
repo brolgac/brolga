@@ -593,7 +593,9 @@ fn lower_java_to_jrt_impl(
     if fail_fast {
         uncalled::verify(ctx, jrt_module, metadata, layout.view(metadata));
     }
-    if let LowerMode::Compile(reach, ..) = mode {
+    if let LowerMode::Compile(reach, ..) = mode
+        && !reach.unchecked_tables
+    {
         verify_table_calls(
             &call_graph,
             metadata,
@@ -1038,7 +1040,8 @@ fn helper_methods(metadata: &ProgramMetadata) -> FxHashMap<String, (String, Stri
 }
 
 /// Panics unless each call through a table, by compiled code or by a runtime function, finds a
-/// method in the table of every instantiated class it can dispatch on, and no stand-in.
+/// method in the table of every instantiated class it can dispatch on, and no stand-in. The
+/// same goes for each enum's `values()` when a runtime function calls them.
 fn verify_table_calls(
     call_graph: &FxHashMap<String, Vec<CallTarget>>,
     metadata: &ProgramMetadata,
@@ -1080,6 +1083,20 @@ fn verify_table_calls(
         if runtime.contains(callback.caller) {
             let key = (None, callback.slot);
             calls.entry(key).or_default().insert(callback.receiver);
+        }
+    }
+
+    if let Some(caller) = brolga_rt::ENUM_VALUES_CALLERS
+        .iter()
+        .find(|caller| runtime.contains(**caller))
+    {
+        for class in &metadata.classes {
+            let values =
+                mangle_method_symbol(&class.name, "values", &format!("()[L{};", class.name));
+            assert!(
+                !stand_ins.contains(&values),
+                "`{caller}` reaches `{values}`"
+            );
         }
     }
 

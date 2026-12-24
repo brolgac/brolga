@@ -640,6 +640,7 @@ fn prune_to_reachable(
             "`{class}` is not instantiated, so removing it tests nothing"
         );
     }
+    reach.unchecked_tables = wrong_analysis.unchecked_tables;
     reach::prune(ctx, lifted, &reach);
     findings.extend(lowering::gaps::find(
         ctx,
@@ -1360,6 +1361,9 @@ pub struct WrongAnalysis<'a> {
     pub keep_unreached_sync_handlers: bool,
     /// Functions that are not compiled although something refers to them.
     pub left_out: &'a [&'a str],
+    /// The compiler does not check that every call through a dispatch table finds a method, so
+    /// the program meets the entry of a removed one.
+    pub unchecked_tables: bool,
 }
 
 /// Marks the functions named `symbols` as proven non-null-returning, as a wrong null-check pass

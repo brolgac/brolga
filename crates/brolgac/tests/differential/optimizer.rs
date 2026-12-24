@@ -2315,6 +2315,7 @@ fn run_with_wrong_analysis(
         brolgac::testing::WrongAnalysis {
             removed_methods: removed,
             uninstantiated_classes,
+            unchecked_tables: true,
             ..Default::default()
         },
         brolgac::ProofChecks::for_build(),
@@ -2705,6 +2706,36 @@ fn dispatch_to_removed_method_aborts_and_names_it() {
     }
 }
 
+/// The compiler finds the same mistakes itself, before there is a program to run.
+#[test]
+fn a_call_that_reaches_a_removed_method_stops_the_build() {
+    use brolga_frontend::mangle_method_symbol;
+
+    for (source, entry, class, name, desc) in REMOVED_DISPATCHES {
+        let symbol = mangle_method_symbol(class, name, desc);
+        let failure = std::panic::catch_unwind(|| {
+            run_wrong(
+                source,
+                entry,
+                brolgac::testing::WrongAnalysis {
+                    removed_methods: &[&symbol],
+                    ..Default::default()
+                },
+                brolgac::ProofChecks::for_build(),
+                &[],
+            )
+        })
+        .expect_err("the build stops");
+        let message = failure
+            .downcast_ref::<String>()
+            .expect("the check formats its message");
+        assert!(
+            message.contains(&format!("reaches `{symbol}`")),
+            "{class}.{name}: {message}"
+        );
+    }
+}
+
 /// The same dispatches under the JIT. Each case runs in a child copy of this test binary, since
 /// the abort ends the process.
 #[test]
@@ -2727,6 +2758,7 @@ fn jit_dispatch_to_removed_method_aborts_and_names_it() {
             OptConfig::all_enabled(),
             brolgac::testing::WrongAnalysis {
                 removed_methods: &[&symbol],
+                unchecked_tables: true,
                 ..Default::default()
             },
         );

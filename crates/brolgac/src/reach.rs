@@ -83,6 +83,9 @@ pub struct Reachability {
     /// Runtime functions that a reachable call selects from a vtable or itable entry. A table
     /// entry naming any other is never called through.
     pub dispatched_natives: FxHashSet<String>,
+    /// Lowering does not check that a call through a table finds a method. Only a test sets this,
+    /// when it breaks the analysis to see what the program does.
+    pub unchecked_tables: bool,
     /// Static fields that can be read or written, by symbol. Every other static field is
     /// removed.
     pub static_fields: FxHashSet<String>,
