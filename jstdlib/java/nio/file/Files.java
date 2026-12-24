@@ -884,7 +884,15 @@ public final class Files {
         }
         String extension = text.substring(dot + 1);
         String type = HostContentTypes.of(extension);
-        return type != null ? type : CommonContentTypes.of(extension.toLowerCase(Locale.ROOT));
+        if (type != null) {
+            return type;
+        }
+        extension = extension.toLowerCase(Locale.ROOT);
+        // On macOS the JVM asks the system about a name with one dot only.
+        if (text.indexOf('.') == dot) {
+            type = CommonContentTypes.ofMacOS(extension);
+        }
+        return type != null ? type : CommonContentTypes.of(extension);
     }
 
     public static FileStore getFileStore(Path path) throws IOException {

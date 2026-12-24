@@ -189,6 +189,13 @@ pub unsafe extern "C" fn jrt_random_bytes(buf: *mut JrtObjectHeader) {
     }
 }
 
+/// Whether the program is built for macOS, for library code that answers differently there. The
+/// `os.name` property can't tell, because a program can set it.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_on_macos() -> i32 {
+    i32::from(cfg!(target_os = "macos"))
+}
+
 /// The offset from UTC, in seconds, of the local time zone at `epoch_second`, from the zone the
 /// `TZ` variable or `/etc/localtime` selects. `0` when the C library cannot convert the time.
 #[unsafe(no_mangle)]
