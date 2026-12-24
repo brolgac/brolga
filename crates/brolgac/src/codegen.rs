@@ -2,6 +2,7 @@
 //! modules, `ClassMeta` tables (with Euler-tour subtype intervals and itables placed by slot),
 //! Cranelift GC stack-map safepoint tables, and GC-safe exception unwinding.
 
+mod compilers;
 mod emit;
 mod frame_table;
 mod itable_slots;
@@ -13,10 +14,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     any::Any,
     cell::Cell,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     ffi::{CString, OsString, c_char},
     fs,
     mem::{offset_of, size_of},
+    num::NonZeroUsize,
     os::unix::ffi::OsStringExt,
     path::Path,
     sync::{Arc, Mutex, atomic::AtomicPtr},
@@ -31,8 +33,8 @@ use cranelift_codegen::{
     CodegenError, Context as ClifContext,
     control::ControlPlane,
     ir::{
-        AbiParam, Block as ClifBlock, BlockArg, InstBuilder, InstructionData, MemFlagsData, Opcode,
-        Signature, SourceLoc, Type as ClifType, Value as ClifValue,
+        AbiParam, Block as ClifBlock, BlockArg, Function, InstBuilder, InstructionData,
+        MemFlagsData, Opcode, Signature, SourceLoc, Type as ClifType, Value as ClifValue,
         condcodes::{FloatCC, IntCC},
         types,
     },
@@ -166,14 +168,15 @@ impl Profiler for VerifierWatch {
     }
 }
 
-/// Starts watching the code generation this thread does from now on, for
+/// Starts watching the code generation this thread does or asks for from now on, for
 /// [`codegen_was_verified`].
 pub fn watch_codegen_verification() {
     VERIFIER_RAN.set(false);
+    compilers::WATCHING.set(true);
     timing::set_thread_profiler(Box::new(VerifierWatch));
 }
 
-/// Whether the verifier ran on this thread since [`watch_codegen_verification`].
+/// Whether the verifier ran for this thread since [`watch_codegen_verification`].
 pub fn codegen_was_verified() -> bool {
     VERIFIER_RAN.get()
 }
@@ -393,6 +396,7 @@ pub(crate) fn emit_object_file(
     settings_record: &[u8],
     proof_checks: ProofChecks,
     target: ObjectTarget,
+    threads: Option<NonZeroUsize>,
     metadata: &ProgramMetadata,
     output_path: &Path,
     code_sizes: Option<&mut BTreeMap<String, u64>>,
@@ -406,9 +410,12 @@ pub(crate) fn emit_object_file(
     );
 
     let mod_name = jrt_module.get_symbol_name(ctx).to_string();
-    let mut obj_builder =
-        ObjectBuilder::new(isa, mod_name, cranelift_module::default_libcall_names())
-            .map_err(|e| CompilerError::Codegen(e.to_string()))?;
+    let mut obj_builder = ObjectBuilder::new(
+        isa.clone(),
+        mod_name,
+        cranelift_module::default_libcall_names(),
+    )
+    .map_err(|e| CompilerError::Codegen(e.to_string()))?;
 
     // One section per function and data object, so the linker drops what nothing references.
     // Mach-O has one section of code, which the linker divides at each symbol instead. Every
@@ -431,6 +438,8 @@ pub(crate) fn emit_object_file(
         metadata,
         Host::Executable,
         &mut module,
+        &*isa,
+        threads,
         code_sizes,
     )?;
     if !settings_record.is_empty() {
@@ -478,12 +487,15 @@ pub struct JitEmission<'a> {
     pub resources: &'a [EmbeddedResource],
     pub proof_checks: ProofChecks,
     pub verify_codegen: VerifyCodegen,
+    /// The most jobs to run at once, or `None` for the default.
+    pub jobs: Option<NonZeroUsize>,
     pub metadata: &'a ProgramMetadata,
 }
 
 impl JitEmission<'_> {
     /// Defines every function and data object in `module` and returns the id of `main`.
     pub fn emit_into<M: Module>(self, module: &mut M) -> Result<FuncId, CompilerError> {
+        let isa = build_jit_isa(self.verify_codegen)?;
         emit_to_module(
             self.ctx,
             self.jrt_module,
@@ -496,6 +508,8 @@ impl JitEmission<'_> {
             self.metadata,
             Host::Compiler,
             module,
+            &*isa,
+            self.jobs,
             None,
         )
     }
@@ -619,6 +633,8 @@ fn emit_to_module<M: Module>(
     metadata: &ProgramMetadata,
     host: Host,
     module: &mut M,
+    isa: &dyn TargetIsa,
+    threads: Option<NonZeroUsize>,
     mut code_sizes: Option<&mut BTreeMap<String, u64>>,
 ) -> Result<FuncId, CompilerError> {
     let ptr_ty = module.isa().pointer_type();
@@ -866,78 +882,141 @@ fn emit_to_module<M: Module>(
 
     // Pass 3: lower every Java function first and collect Cranelift safepoint stack maps, then
     // emit the read-only safepoint tables and lower C-ABI `main` last so it registers them.
-    let mut clif_ctx = module.make_context();
-    let mut fn_builder_ctx = FunctionBuilderContext::new();
-    let mut safepoints: Vec<EmittedSafepoint> = Vec::new();
-    let mut safepoint_offsets: Vec<u32> = Vec::new();
-    let mut frame_sites: Vec<frame_table::FunctionSites> = Vec::new();
     let mut c_main_func: Option<FuncOp> = None;
-    let mut largest_checked_frame = 0;
-
+    let mut java_funcs = Vec::new();
     for op_ptr in top_ops {
         let Some(jrt_func) = Operation::get_op::<FuncOp>(op_ptr, ctx) else {
             continue;
         };
-        let sym = jrt_func.get_symbol_name(ctx).to_string();
-        if sym == "main" {
+        if &*jrt_func.get_symbol_name(ctx).to_string() == "main" {
             c_main_func = Some(jrt_func);
-            continue;
-        }
-        let (func_id, sig) = state.internal_funcs[&sym].clone();
-        // Functions lowering synthesized are outside the plan and check when they call Java.
-        let mut check = if stack_checks.plans(&sym) {
-            stack_checks.checks(&sym)
         } else {
-            calls_java(ctx, jrt_func)
-        };
-        loop {
-            clif_ctx.func.signature = sig.clone();
-            lower_function_body(
-                ctx,
-                jrt_func,
-                None,
-                StackCheck::from(check),
-                module,
-                &mut state,
-                &mut clif_ctx,
-                &mut fn_builder_ctx,
-            )?;
-            let frame = compile_function(module, &sym, &mut clif_ctx)?;
-            if check {
-                largest_checked_frame = largest_checked_frame.max(frame);
-                break;
-            }
-            if frame <= MAX_UNCHECKED_FRAME {
-                break;
-            }
-            // Only a function that checks may have a frame this large.
-            module.clear_context(&mut clif_ctx);
-            check = true;
+            java_funcs.push(jrt_func);
         }
-
-        if let Some(sizes) = code_sizes.as_deref_mut() {
-            let compiled = clif_ctx
-                .compiled_code()
-                .expect("the function was just compiled");
-            let bytes = u64::try_from(compiled.buffer.data().len()).expect("a size fits in u64");
-            sizes.insert(sym.clone(), bytes);
-        }
-        let sites = define_and_collect_safepoints(
-            module,
-            func_id,
-            &sym,
-            &state.frames,
-            &mut clif_ctx,
-            &mut safepoints,
-            &mut safepoint_offsets,
-        )?;
-        let (sites, to_c) = sites;
-        frame_sites.push(frame_table::FunctionSites {
-            func_id,
-            sites,
-            to_c,
-        });
     }
+
+    let mut fn_builder_ctx = FunctionBuilderContext::new();
+    let mut emitted = EmittedFunctions::default();
+    compilers::with_compilers(
+        isa,
+        compilers::thread_count(threads),
+        java_funcs.len(),
+        |compilers| {
+            let mut clif_ctx = module.make_context();
+            let mut pending: VecDeque<PendingFunction> = VecDeque::new();
+            let mut remaining = java_funcs.into_iter();
+            // A translation error, held until every earlier function is defined, whose own
+            // error comes first.
+            let mut failed = None;
+            loop {
+                let next = if pending.len() < compilers::IN_FLIGHT {
+                    remaining.next()
+                } else {
+                    None
+                };
+                let translated = next.map(|jrt_func| {
+                    let symbol = jrt_func.get_symbol_name(ctx).to_string();
+                    let (func_id, sig) = state.internal_funcs[&symbol].clone();
+                    // Functions lowering synthesized are outside the plan and check when they
+                    // call Java.
+                    let check = if stack_checks.plans(&symbol) {
+                        stack_checks.checks(&symbol)
+                    } else {
+                        calls_java(ctx, jrt_func)
+                    };
+                    clif_ctx.func.signature = sig;
+                    let lowered = lower_function_body(
+                        ctx,
+                        jrt_func,
+                        None,
+                        StackCheck::from(check),
+                        module,
+                        &mut state,
+                        &mut clif_ctx,
+                        &mut fn_builder_ctx,
+                    );
+                    let function = PendingFunction {
+                        jrt_func,
+                        symbol,
+                        func_id,
+                        check,
+                    };
+                    let func = std::mem::replace(&mut clif_ctx.func, Function::new());
+                    (lowered, function, func)
+                });
+                match translated {
+                    Some((Ok(()), function, func)) => {
+                        compilers.submit(function.symbol.clone(), func);
+                        pending.push_back(function);
+                        continue;
+                    }
+                    Some((Err(error), ..)) => {
+                        failed = Some(error);
+                        remaining = Vec::new().into_iter();
+                        continue;
+                    }
+                    None => {}
+                }
+
+                let Some(function) = pending.pop_front() else {
+                    return failed.map_or(Ok(()), Err);
+                };
+                let mut code = compilers.take().finish()?;
+                let PendingFunction {
+                    jrt_func,
+                    symbol,
+                    func_id,
+                    mut check,
+                } = function;
+                // Only a function that checks may have a frame this large.
+                if !check && code.frame > MAX_UNCHECKED_FRAME {
+                    check = true;
+                    clif_ctx.func.signature = code.func.signature.clone();
+                    lower_function_body(
+                        ctx,
+                        jrt_func,
+                        None,
+                        StackCheck::Prologue,
+                        module,
+                        &mut state,
+                        &mut clif_ctx,
+                        &mut fn_builder_ctx,
+                    )?;
+                    let func = std::mem::replace(&mut clif_ctx.func, Function::new());
+                    code = compilers.compile_here(symbol.clone(), func).finish()?;
+                }
+                if check {
+                    emitted.largest_checked_frame = emitted.largest_checked_frame.max(code.frame);
+                }
+
+                if let Some(sizes) = code_sizes.as_deref_mut() {
+                    let bytes = u64::try_from(code.compiled.buffer.data().len())
+                        .expect("a size fits in u64");
+                    sizes.insert(symbol.clone(), bytes);
+                }
+                let (sites, to_c) = define_and_collect_safepoints(
+                    module,
+                    func_id,
+                    &symbol,
+                    &state.frames,
+                    &code,
+                    &mut emitted.safepoints,
+                    &mut emitted.safepoint_offsets,
+                )?;
+                emitted.frame_sites.push(frame_table::FunctionSites {
+                    func_id,
+                    sites,
+                    to_c,
+                });
+            }
+        },
+    )?;
+    let EmittedFunctions {
+        safepoints,
+        safepoint_offsets,
+        frame_sites,
+        largest_checked_frame,
+    } = emitted;
 
     let mut safepoint_tables = emit_safepoint_tables(module, &safepoints, &safepoint_offsets)?;
     safepoint_tables.below_check = crate::stack_check::below_check(largest_checked_frame);
@@ -958,6 +1037,7 @@ fn emit_to_module<M: Module>(
     let jrt_main = c_main_func
         .ok_or_else(|| CompilerError::Codegen("missing synthesized `main` entry".to_owned()))?;
     let (main_id, sig) = state.internal_funcs["main"].clone();
+    let mut clif_ctx = module.make_context();
     clif_ctx.func.signature = sig;
 
     lower_function_body(
@@ -1841,15 +1921,32 @@ impl From<bool> for StackCheck {
     }
 }
 
+/// A translated function waiting for its compile.
+struct PendingFunction {
+    jrt_func: FuncOp,
+    symbol: String,
+    func_id: FuncId,
+    check: bool,
+}
+
+/// What the Java functions' code gives the tables that follow them.
+#[derive(Default)]
+struct EmittedFunctions {
+    safepoints: Vec<EmittedSafepoint>,
+    safepoint_offsets: Vec<u32>,
+    frame_sites: Vec<frame_table::FunctionSites>,
+    largest_checked_frame: u32,
+}
+
 /// Compiles the function in `clif_ctx` and returns its frame size below the frame pointer.
-fn compile_function<M: Module>(
-    module: &M,
+fn compile_function(
+    isa: &dyn TargetIsa,
     symbol: &str,
     clif_ctx: &mut ClifContext,
 ) -> Result<u32, CompilerError> {
     jit_module::assert_symbols_unoffset(&clif_ctx.func);
     clif_ctx
-        .compile(module.isa(), &mut ControlPlane::default())
+        .compile(isa, &mut ControlPlane::default())
         .map_err(|e| match e.inner {
             CodegenError::Verifier(errors) => verifier_rejection(symbol, &errors),
             other => CompilerError::Codegen(format!("{other:?}")),
@@ -2828,7 +2925,7 @@ fn declare_runtime_import<M: ModuleEmitter + ?Sized>(
     Ok(id)
 }
 
-/// Defines the function in `clif_ctx`, collects its stack maps, and returns its call sites with
+/// Defines a compiled function, collects its stack maps, and returns its call sites with
 /// their frame chains.
 #[allow(
     clippy::too_many_arguments,
@@ -2839,18 +2936,16 @@ fn define_and_collect_safepoints<M: Module>(
     func_id: FuncId,
     symbol: &str,
     frames: &JrtFrames,
-    clif_ctx: &mut ClifContext,
+    code: &compilers::Code,
     safepoints: &mut Vec<EmittedSafepoint>,
     safepoint_offsets: &mut Vec<u32>,
 ) -> Result<frame_table::CallSites, CompilerError> {
-    let compiled = clif_ctx
-        .compiled_code()
-        .expect("the function is compiled before it is defined");
+    let compiled = &code.compiled;
     let relocs: Vec<ModuleReloc> = compiled
         .buffer
         .relocs()
         .iter()
-        .map(|reloc| ModuleReloc::from_mach_reloc(reloc, &clif_ctx.func, func_id))
+        .map(|reloc| ModuleReloc::from_mach_reloc(reloc, &code.func, func_id))
         .collect();
     module
         .define_function_bytes(
@@ -2883,7 +2978,6 @@ fn define_and_collect_safepoints<M: Module>(
         }
     }
 
-    module.clear_context(clif_ctx);
     Ok(sites)
 }
 
@@ -2950,7 +3044,7 @@ mod tests {
     /// and the instruction.
     fn assert_refuses_invalid_clif<M: Module>(mut module: M) {
         let (_, mut clif_ctx) = ill_typed_function(&mut module, "compiled");
-        let compiled = compile_function(&module, "compiled", &mut clif_ctx).map(|_| ());
+        let compiled = compile_function(module.isa(), "compiled", &mut clif_ctx).map(|_| ());
         module.clear_context(&mut clif_ctx);
         let (id, mut clif_ctx) = ill_typed_function(&mut module, "defined");
         let defined = define_and_clear(&mut module, id, "defined", &mut clif_ctx);
@@ -3207,7 +3301,12 @@ mod tests {
         )
         .unwrap();
         let clif_ir = format!("{}", clif_ctx.func);
-        compile_function(module, "f", &mut clif_ctx).unwrap();
+        let frame = compile_function(module.isa(), "f", &mut clif_ctx).unwrap();
+        let code = compilers::Code {
+            func: clif_ctx.func.clone(),
+            compiled: clif_ctx.take_compiled_code().expect("just compiled"),
+            frame,
+        };
         let mut safepoints = Vec::new();
         let mut offsets = Vec::new();
         define_and_collect_safepoints(
@@ -3215,7 +3314,7 @@ mod tests {
             func_id,
             &sym,
             &JrtFrames::default(),
-            &mut clif_ctx,
+            &code,
             &mut safepoints,
             &mut offsets,
         )
@@ -3278,7 +3377,7 @@ mod tests {
                 "no item is used twice:\n{}",
                 clif_ctx.func
             );
-            compile_function(&module, "allocates_twice", &mut clif_ctx).unwrap();
+            compile_function(module.isa(), "allocates_twice", &mut clif_ctx).unwrap();
             module.clear_context(&mut clif_ctx);
         }
     }
@@ -3593,6 +3692,7 @@ mod tests {
             &[],
             ProofChecks::Trust,
             ObjectTarget::host(TargetCpu::Baseline, VerifyCodegen::On).unwrap(),
+            None,
             &meta,
             &obj_path,
             None,
@@ -3659,6 +3759,8 @@ mod tests {
             &meta,
             Host::Compiler,
             &mut jit_mod,
+            &*build_jit_isa(VerifyCodegen::On).unwrap(),
+            None,
             None,
         )
         .unwrap();
