@@ -678,7 +678,11 @@ fn prune_to_reachable(
         &lifted.metadata,
         &layout::array_types_in(ctx, lifted.module),
     );
-    layout.retarget_uninstantiated(&reach.instantiated, &reach.methods);
+    layout.retarget_uninstantiated(
+        &reach.instantiated,
+        &reach.methods,
+        &reach.dispatched_natives,
+    );
     lay_out_emitted_classes(&layout, lifted, &reach);
     verify_spliterator_streams(layout.view(&lifted.metadata), &lifted.metadata, &reach);
     Ok((layout, reach))
