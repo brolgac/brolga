@@ -216,8 +216,19 @@ def check_text(source, expected):
         raise ValueError('workflow text differs from its hash in github_checks.py')
 
 
+def only_started_by_hand(source):
+    """Whether a workflow can decide nothing about a merge: someone with write access has to start
+    it, and its token can only read."""
+    return (section(source, 'on').strip() == 'workflow_dispatch:'
+            and section(source, 'permissions').strip() == 'contents: read'
+            and len(re.findall(r'\bpermissions\b', source)) == 1
+            and 'secrets' not in source)
+
+
 def check_scripts(source):
-    """A workflow runs no script that can change without the owner."""
+    """A workflow runs no script that can change without the owner, unless it is only started by hand."""
+    if only_started_by_hand(source):
+        return
     named = {path for path in re.findall(r'\bscripts/[\w./-]*', source) if not re.fullmatch(r'scripts/guards/\w+\.py', path)}
     if named:
         raise ValueError(f'a workflow names {", ".join(sorted(named))}, which is outside scripts/guards/')
@@ -243,7 +254,7 @@ def check(pr, owners):
     check_owners(owners)
 
 
-def selftest(pr, owners, comparison, main_comparison):
+def selftest(pr, owners, comparison, main_comparison, by_hand):
     check(pr, owners)
     check_comparison(comparison)
     check_main_comparison(main_comparison)
@@ -332,7 +343,23 @@ def selftest(pr, owners, comparison, main_comparison):
         except ValueError:
             continue
         raise AssertionError(f'a workflow may run {case}')
-    caught = 3 + len(cases) + len(comparison_cases) + len(main_cases) + len(text_cases)
+    check_scripts(by_hand)
+    hand_cases = [
+        by_hand.replace('  workflow_dispatch:\n', '  workflow_dispatch:\n  pull_request:\n', 1),
+        by_hand.replace('  workflow_dispatch:\n', '  push:\n', 1),
+        by_hand.replace('contents: read', 'contents: write', 1),
+        by_hand.replace('  contents: read\n', '  contents: read\n  checks: write\n', 1),
+        by_hand.replace('    runs-on:', '    permissions: write-all\n    runs-on:', 1),
+        by_hand.replace('    runs-on:', '    env:\n      KEY: ${{ secrets.KEY }}\n    runs-on:', 1),
+    ]
+    for n, case in enumerate(hand_cases, 1):
+        assert case != by_hand
+        try:
+            check_scripts(case)
+        except ValueError:
+            continue
+        raise AssertionError(f'violation {n} in a workflow started by hand passed')
+    caught = 3 + len(hand_cases) + len(cases) + len(comparison_cases) + len(main_cases) + len(text_cases)
     print(f'github_checks selftest: {caught} violations caught')
 
 
@@ -344,7 +371,8 @@ def main():
     comparison = (ROOT / '.github/workflows/compare-openjdk.yml').read_text()
     main_comparison = (ROOT / '.github/workflows/compare-openjdk-main.yml').read_text()
     if sys.argv[1:] == ['selftest']:
-        selftest(pr, owners, comparison, main_comparison)
+        by_hand = (ROOT / '.github/workflows/mac-suite.yml').read_text()
+        selftest(pr, owners, comparison, main_comparison, by_hand)
     elif not sys.argv[1:]:
         check(pr, owners)
         check_comparison(comparison)
