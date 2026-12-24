@@ -202,18 +202,25 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
 
     @Override
     public Spliterator<T> spliterator() {
-        Iterator<T> it = iterator();
+        linkTerminal();
+        Queue<T> queue = new Queue<>();
+        Cursor cursor = cursor(queue);
         Report report = new Report();
-        return new Spliterator<>() {
+        return new Spliterator<T>() {
+            private boolean exhausted;
+
             @Override
             public boolean tryAdvance(Consumer<? super T> action) {
                 Objects.requireNonNull(action);
                 report.start();
-                if (!it.hasNext()) {
-                    return false;
+                while (queue.isEmpty()) {
+                    if (exhausted) {
+                        return false;
+                    }
+                    exhausted = !cursor.step();
                 }
                 report.taken();
-                action.accept(it.next());
+                action.accept(queue.poll());
                 return true;
             }
 

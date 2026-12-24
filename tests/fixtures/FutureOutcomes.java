@@ -86,6 +86,61 @@ public class FutureOutcomes {
         };
     }
 
+    /** A thread that counts the calls of its interrupt. */
+    static final class Interrupted extends Thread {
+        int calls;
+
+        Interrupted(Runnable task) {
+            super(task);
+        }
+
+        @Override
+        public void interrupt() {
+            calls++;
+            super.interrupt();
+        }
+    }
+
+    static Future<String> interruptedOften(int times, Throwable failure) {
+        return new Future<String>() {
+            int left = times;
+
+            public boolean cancel(boolean interrupt) { return false; }
+            public boolean isCancelled() { return false; }
+            public boolean isDone() { return true; }
+            public String get() throws InterruptedException, ExecutionException {
+                if (left > 0) {
+                    left--;
+                    throw new InterruptedException();
+                }
+                if (failure instanceof Error error) {
+                    throw error;
+                }
+                if (failure != null) {
+                    throw new ExecutionException(failure);
+                }
+                return "value";
+            }
+            public String get(long timeout, TimeUnit unit) throws InterruptedException, ExecutionException {
+                return get();
+            }
+        };
+    }
+
+    static void often(String label, Call call) throws InterruptedException {
+        Interrupted thread = new Interrupted(() -> {
+            try {
+                show(label, call);
+            } catch (Error e) {
+                System.out.println(label + " threw " + e.getClass().getName());
+            }
+            System.out.println(label + " left interrupted " + Thread.currentThread().isInterrupted());
+        });
+        thread.start();
+        thread.join();
+        System.out.println(label + " calls of interrupt " + thread.calls);
+    }
+
     /** Prints the hooks {@code FutureTask} calls. */
     static final class Traced extends FutureTask<String> {
         Traced(Runnable task) {
@@ -109,6 +164,12 @@ public class FutureOutcomes {
         System.out.println("retry failure interrupted " + Thread.interrupted());
         show("retry state", interruptedOnce(new Exception("retry"))::state);
         System.out.println("retry state interrupted " + Thread.interrupted());
+        for (int times : new int[] {3, 100_000}) {
+            often("result after " + times, interruptedOften(times, null)::resultNow);
+            often("failure after " + times, () -> interruptedOften(times, new Exception("often")).exceptionNow().getMessage());
+            often("state after " + times, interruptedOften(times, null)::state);
+        }
+        often("error after 3", interruptedOften(3, new AssertionError())::resultNow);
         states("pending custom", custom(false, false, null));
         states("cancelled custom", custom(true, true, null));
         states("failed custom", custom(true, false, new Error("broke")));

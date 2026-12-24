@@ -398,7 +398,8 @@ public abstract class ResourceBundle {
          * pass shortens the variant one {@code _} segment at a time, then tries the country,
          * then neither; the root locale comes last. Chinese and Norwegian follow the documented
          * special cases, checked by probe: a Chinese locale takes its script from the country,
-         * or a country from its script; {@code no} and {@code nb} alternate at each step;
+         * and one with a script and no country has the script's country in the steps without
+         * a script; {@code no} and {@code nb} alternate at each step;
          * {@code nn} (and {@code no_NO_NY}, which is read as {@code nn_NO}) ends with
          * {@code no_NO_NY}, {@code no_NO}, {@code no}.
          */
@@ -412,62 +413,65 @@ public abstract class ResourceBundle {
                 language = "nn";
                 variant = "";
             }
+            // The country a script implies is used only by the candidates that have no script.
             String plainCountry = country;
             if (language.equals("zh")) {
                 if (script.isEmpty()) {
                     script = switch (country) {
-                        case "TW", "HK", "MO" -> "Hant";
                         case "CN", "SG" -> "Hans";
+                        case "HK", "MO", "TW" -> "Hant";
                         default -> "";
                     };
                 } else if (country.isEmpty()) {
                     plainCountry = switch (script) {
-                        case "Hant" -> "TW";
                         case "Hans" -> "CN";
+                        case "Hant" -> "TW";
                         default -> "";
                     };
                 }
             }
-            List<Locale> steps = new ArrayList<>();
+            String[] languages = switch (language) {
+                case "no" -> new String[] {"no", "nb"};
+                case "nb" -> new String[] {"nb", "no"};
+                default -> new String[] {language};
+            };
+            List<Locale> candidates = new ArrayList<>();
             if (!script.isEmpty()) {
-                addSteps(steps, language, script, country, variant);
-                steps.add(new Locale(language, script, "", ""));
+                addSteps(candidates, languages, script, country, variant);
             }
-            addSteps(steps, language, "", plainCountry, variant);
-            if (!language.isEmpty()) {
-                steps.add(Locale.of(language));
+            addSteps(candidates, languages, "", plainCountry, variant);
+            if (language.equals("nn")) {
+                candidates.add(new Locale("no", "", "NO", "NY"));
+                candidates.add(new Locale("no", "", "NO", ""));
+                candidates.add(new Locale("no", "", "", ""));
             }
-            List<Locale> list = new ArrayList<>();
-            if (language.equals("no") || language.equals("nb")) {
-                String other = language.equals("no") ? "nb" : "no";
-                for (Locale step : steps) {
-                    list.add(step);
-                    list.add(new Locale(other, step.getScript(), step.getCountry(), step.getVariant()));
-                }
-            } else {
-                list.addAll(steps);
-                if (language.equals("nn")) {
-                    list.add(Locale.of("no", "NO", "NY"));
-                    list.add(Locale.of("no", "NO"));
-                    list.add(Locale.of("no"));
-                }
-            }
-            list.add(Locale.ROOT);
-            return list;
+            candidates.add(Locale.ROOT);
+            return candidates;
         }
 
-        /** The candidates that name a variant or a country. */
-        private static void addSteps(List<Locale> steps, String language, String script,
+        /**
+         * Adds the candidates that keep this script, longest first: the variant and each shorter
+         * form of it, the country, and the language. Every step is added for each language.
+         */
+        private static void addSteps(List<Locale> candidates, String[] languages, String script,
                 String country, String variant) {
-            if (!variant.isEmpty()) {
-                String[] parts = variant.split("_");
-                for (int n = parts.length; n > 0; n--) {
-                    steps.add(new Locale(language, script, country,
-                            String.join("_", Arrays.copyOf(parts, n))));
+            // The whole variant, then what stands before each '_' from the right, even if empty.
+            for (int end = variant.isEmpty() ? -1 : variant.length(); end >= 0;
+                    end = variant.lastIndexOf('_', end - 1)) {
+                String shortened = variant.substring(0, end);
+                for (String language : languages) {
+                    candidates.add(new Locale(language, script, country, shortened));
                 }
             }
             if (!country.isEmpty()) {
-                steps.add(new Locale(language, script, country, ""));
+                for (String language : languages) {
+                    candidates.add(new Locale(language, script, country, ""));
+                }
+            }
+            for (String language : languages) {
+                if (!language.isEmpty() || !script.isEmpty()) {
+                    candidates.add(new Locale(language, script, "", ""));
+                }
             }
         }
 
@@ -521,26 +525,26 @@ public abstract class ResourceBundle {
 
         /**
          * {@code baseName_language_script_country_variant}, with an empty script and trailing
-         * empty parts left out.
+         * empty parts left out. With no language, country or variant it is the base name.
          */
         public String toBundleName(String baseName, Locale locale) {
-            String language = locale.getLanguage();
-            String script = locale.getScript();
-            String country = locale.getCountry();
-            String variant = locale.getVariant();
-            if (language.isEmpty() && country.isEmpty() && variant.isEmpty()) {
+            String[] parts = {locale.getLanguage(), locale.getScript(), locale.getCountry(), locale.getVariant()};
+            // A script alone names no bundle.
+            if (parts[0].isEmpty() && parts[2].isEmpty() && parts[3].isEmpty()) {
                 return baseName;
             }
-            StringBuilder sb = new StringBuilder(baseName).append('_').append(language);
-            if (!script.isEmpty()) {
-                sb.append('_').append(script);
+            int last = parts.length - 1;
+            while (parts[last].isEmpty()) {
+                last--;
             }
-            if (!variant.isEmpty()) {
-                sb.append('_').append(country).append('_').append(variant);
-            } else if (!country.isEmpty()) {
-                sb.append('_').append(country);
+            StringBuilder name = new StringBuilder(Objects.requireNonNull(baseName));
+            for (int i = 0; i <= last; i++) {
+                // An empty script, the second part, leaves no separator behind.
+                if (i != 1 || !parts[i].isEmpty()) {
+                    name.append('_').append(parts[i]);
+                }
             }
-            return sb.toString();
+            return name.toString();
         }
 
         public final String toResourceName(String bundleName, String suffix) {

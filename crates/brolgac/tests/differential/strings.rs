@@ -395,6 +395,11 @@ fn a_number_parse_ends_and_fails_where_openjdks_does() {
     assert_fixture_parity_all_modes("DecimalFormatPositions", &[]);
 }
 
+#[test]
+fn decimal_formats_are_equal_where_openjdks_are() {
+    assert_fixture_parity_all_modes("DecimalFormatEquals", &[]);
+}
+
 /// A malformed number's message keeps an unpaired surrogate of the input, as the JVM's does.
 #[test]
 fn number_format_messages_keep_unpaired_surrogates() {

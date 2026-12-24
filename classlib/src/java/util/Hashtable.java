@@ -496,9 +496,8 @@ public class Hashtable<K, V> extends Dictionary<K, V> implements Map<K, V>,
     private boolean holds(Object value) {
         for (int i = elementData.length; --i >= 0;) {
             for (Entry<K, V> entry = elementData[i]; entry != null; entry = entry.next) {
-                // A removed entry has no value, and an unlocked walk can resume on one.
-                V held = entry.value;
-                if (held != null && value.equals(held)) {
+                // An entry that holds the argument itself is found without asking equals.
+                if (entry.value == value || value.equals(entry.value)) {
                     return true;
                 }
             }

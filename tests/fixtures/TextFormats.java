@@ -57,6 +57,8 @@ public class TextFormats {
         messages();
         nullMessageArguments();
         iterators();
+        choiceIterators();
+        choiceSlices();
         positions();
         patternEdges();
         affixEdges();
@@ -335,6 +337,15 @@ public class TextFormats {
         show("message bad", () -> new MessageFormat("{0"));
         show("message bad type", () -> new MessageFormat("{0,bogus}"));
         show("message bad index", () -> new MessageFormat("{x}"));
+        for (String index : new String[] {"9999", "10000", "010000", "-1", "-01", "-0", "+1", "2147483648", "", " 1", "-1,bogus"}) {
+            show("message index [" + index + "]", () -> {
+                try {
+                    return new MessageFormat("{" + index + "}").toPattern();
+                } catch (IllegalArgumentException e) {
+                    return e.getMessage() + " | " + e.getCause();
+                }
+            });
+        }
         show("message null arg", () -> MessageFormat.format("{0} {1}", "a", null));
         show("message formats", () -> m.getFormats().length + " " + m.getFormatsByArgumentIndex().length);
         show("message set format", () -> {
@@ -357,6 +368,120 @@ public class TextFormats {
         for (String code : new String[] {"", "U", "US", "USDD", "usd", "Usd", "U$D", "1SD", "US1", "USd", "USÉ", "USD"}) {
             show("currency [" + code + "]", () -> java.util.Currency.getInstance(code));
         }
+    }
+
+    /** A number that answers 0, then 1, and so on, so that each asking shows. */
+    static final class Askings extends Number {
+        int asked;
+
+        @Override
+        public int intValue() {
+            return asked++;
+        }
+
+        @Override
+        public long longValue() {
+            return asked++;
+        }
+
+        @Override
+        public float floatValue() {
+            return asked++;
+        }
+
+        @Override
+        public double doubleValue() {
+            return asked++;
+        }
+    }
+
+    static final class OwnIterator extends ChoiceFormat {
+        OwnIterator() {
+            super("0#zero|1#one");
+        }
+
+        @Override
+        public AttributedCharacterIterator formatToCharacterIterator(Object object) {
+            AttributedString text = new AttributedString("own");
+            text.addAttribute(NumberFormat.Field.SIGN, "mine", 0, 1);
+            return text.getIterator();
+        }
+    }
+
+    /** A choice format whose iterator is the part [from, to) of a marked text, handed over at {@code at}. */
+    static final class Sliced extends ChoiceFormat {
+        private final String whole;
+        private final int[] bounds;
+
+        Sliced(String whole, int from, int to, int markFrom, int markTo, int at) {
+            super("0#x");
+            this.whole = whole;
+            this.bounds = new int[] {from, to, markFrom, markTo, at};
+        }
+
+        @Override
+        public AttributedCharacterIterator formatToCharacterIterator(Object object) {
+            AttributedString text = new AttributedString(whole);
+            text.addAttribute(NumberFormat.Field.SIGN, "mine", bounds[2], bounds[3]);
+            text.addAttribute(MessageFormat.Field.ARGUMENT, 9, bounds[2], bounds[3]);
+            AttributedCharacterIterator part = text.getIterator(null, bounds[0], bounds[1]);
+            part.setIndex(bounds[4]);
+            return part;
+        }
+    }
+
+    static void slice(String label, String pattern, Sliced choice) {
+        MessageFormat message = new MessageFormat(pattern);
+        message.setFormat(0, choice);
+        choiceElement(label, message, 1);
+    }
+
+    static void choiceSlices() {
+        slice("slice", "ab{0}cd", new Sliced("Xyz", 1, 3, 1, 2, 1));
+        slice("slice further right", "ab{0}cd", new Sliced("XYZvw", 3, 5, 4, 5, 3));
+        slice("slice past the message", "{0}", new Sliced("012345vw", 6, 8, 0, 8, 6));
+        slice("run across the slice's start", "ab{0}cd", new Sliced("Xyzw", 2, 4, 0, 3, 2));
+        slice("empty slice", "ab{0}cd", new Sliced("Xyz", 1, 1, 0, 3, 1));
+        slice("handed over at the end", "ab{0}cd", new Sliced("yz", 0, 2, 0, 1, 2));
+        slice("handed over in the middle", "ab{0}cd", new Sliced("wxyz", 0, 4, 0, 1, 3));
+        slice("starts with U+FFFF", "ab{0}cd", new Sliced("\uFFFFyz", 0, 3, 1, 2, 0));
+        for (String text : new String[] {"a\uFFFFb", "xy\uFFFF", "\uFFFFxy", "\uFFFF"}) {
+            choiceElement("U+FFFF in a choice", new MessageFormat("ab{0,choice,0#" + text + "}cd"), 1);
+        }
+    }
+
+    /** The text of a choice element in an iterator, its attributed runs, and how often it asked. */
+    static void choiceElement(String label, MessageFormat message, Object argument) {
+        show(label, () -> {
+            AttributedCharacterIterator it = message.formatToCharacterIterator(new Object[] {argument});
+            StringBuilder out = new StringBuilder();
+            for (int i = it.getBeginIndex(); i < it.getEndIndex(); i = it.getRunLimit()) {
+                it.setIndex(i);
+                out.append(' ').append(i).append("..").append(it.getRunLimit()).append(it.getAttributes().entrySet()
+                        .stream().map(Object::toString).sorted().toList());
+            }
+            out.append(' ');
+            // By index: U+FFFF in the text is the char that next() returns at the end.
+            for (int i = it.getBeginIndex(); i < it.getEndIndex(); i++) {
+                char c = it.setIndex(i);
+                out.append(c == '\uFFFF' ? "<FFFF>" : String.valueOf(c));
+            }
+            if (argument instanceof Askings askings) {
+                out.append(" asked ").append(askings.asked);
+            }
+            return out;
+        });
+    }
+
+    static void choiceIterators() {
+        MessageFormat plain = new MessageFormat("ab{0,choice,0#zero|1#one|2#two}cd");
+        choiceElement("choice iterator", plain, new Askings());
+        choiceElement("choice iterator of 1", plain, 1);
+        choiceElement("choice iterator, empty text", new MessageFormat("ab{0,choice,0#|1#}cd"), new Askings());
+        MessageFormat own = new MessageFormat("ab{0}cd");
+        own.setFormat(0, new OwnIterator());
+        choiceElement("choice subclass iterator", own, 1.0);
+        choiceElement("choice subclass iterator, counted", own, new Askings());
     }
 
     static void iterators() {
