@@ -53,10 +53,10 @@ use brolga_frontend::{
         JavaFieldFactCheckOp, JavaFieldValueFactCheckOp, JavaGetFieldOp, JavaGetStaticOp,
         JavaICmpOp, JavaInitClassCheckOp, JavaInitClassOp, JavaInstanceOfFoldCheckOp,
         JavaInstanceOfOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp,
-        JavaMultiNewArrayOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
-        JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaPollSignalOp,
-        JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaReturnOp,
-        JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp,
+        JavaMultiNewArrayOp, JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp,
+        JavaNonnullFoldCheckOp, JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp,
+        JavaPollSignalOp, JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp,
+        JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp,
     },
 };
 use pliron::{
@@ -1013,6 +1013,9 @@ effect_free_ops!(
     JavaConstPrimitiveClassOp,
     JavaBinOp,
     JavaUnaryOp,
+    // A native location is never one this pass tracks, and a native store writes no tracked one.
+    JavaNativeLoadOp,
+    JavaNativeStoreOp,
     JavaICmpOp,
     JavaRefCmpOp,
     JavaUpcastOp,
@@ -1064,6 +1067,7 @@ mod tests {
         "JavaInvokeSpecialOp",
         "JavaInvokeVirtualOp",
         "JavaInvokeInterfaceOp",
+        "JavaCCallOp",
     ];
 
     /// Ops that appear only at module level, never in a function body.

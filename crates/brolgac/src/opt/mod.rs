@@ -445,7 +445,13 @@ pub fn optimize_java_module(
         let marks_entries = crate::shutdown::polls_for_signals(reach);
         // The second round sees calls exposed by devirtualization after the first.
         // It can also inline checked calls even if the first round did no work.
-        for allow_checked in [false, true] {
+        // The last takes the callees that ask, once their bodies have the shape the others
+        // gave them.
+        for round in [
+            inline::Round::Direct,
+            inline::Round::Checked,
+            inline::Round::Requested,
+        ] {
             let param_facts = (config.proof_checks == ProofChecks::Trap).then_some(&field_facts);
             let n = inline::inline_round(
                 ctx,
@@ -454,7 +460,7 @@ pub fn optimize_java_module(
                 provenance,
                 log,
                 param_facts,
-                allow_checked,
+                round,
                 marks_entries,
             );
             stats.calls_inlined += n;

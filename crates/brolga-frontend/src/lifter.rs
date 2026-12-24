@@ -58,9 +58,10 @@ use crate::{
         JavaGetStaticOp, JavaICmpOp, JavaInitClassOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
         JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLocalLoadOp,
         JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp,
-        JavaNewArrayOp, JavaNewOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType,
-        JavaReturnOp, JavaStaticFieldOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnaryOpKind,
-        JavaUnwindReturnOp, JavaUpcastOp, ReceiverRule, jvm_type_to_pliron,
+        JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaPutFieldOp,
+        JavaPutStaticOp, JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaStaticFieldOp, JavaSwitchOp,
+        JavaThrowOp, JavaUnaryOp, JavaUnaryOpKind, JavaUnwindReturnOp, JavaUpcastOp, NativeAccess,
+        ReceiverRule, jvm_type_to_pliron, request_inline,
     },
     launch::Launch,
     linkage::{EmptySlot, Invoke, Mismatch, emit_empty_slot_stub},
@@ -69,6 +70,8 @@ use crate::{
     null_messages::{self, LocalName, LocalNames, NullAction, NullMessage, Sources},
     services, spliterator_streams,
 };
+
+mod method_handle;
 
 const CLASS_CHANGE_ERROR: &str = "java/lang/IncompatibleClassChangeError";
 const ABSTRACT_METHOD_ERROR: &str = "java/lang/AbstractMethodError";
@@ -1056,6 +1059,22 @@ fn stores_local_zero(instructions: &[Instruction]) -> bool {
     })
 }
 
+/// The annotation by which a library method asks its callers to take it in.
+const INLINE_ANNOTATION: &str = "Lbrolga/internal/Inline;";
+
+fn asks_to_be_inlined(cp: &ConstantPool, method: &Method) -> Result<bool, FrontendError> {
+    for attribute in &method.attributes {
+        if let Attribute::RuntimeInvisibleAnnotations { annotations, .. } = attribute {
+            for annotation in annotations {
+                if cp.try_get_utf8(annotation.type_index)? == INLINE_ANNOTATION {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "A method is lifted from its class, the program's tables and the lists lifting appends to."
@@ -1134,6 +1153,9 @@ fn lift_method(
 
     let func_ty = FunctionType::get(ctx, param_tys, ret_tys);
     let func = FuncOp::new(ctx, make_ident(mangled_sym), func_ty);
+    if is_library_class(class_name) && asks_to_be_inlined(cp, method)? {
+        request_inline(ctx, func);
+    }
     let func_region = func.get_region(ctx);
     let prologue_bb = func.get_entry_block(ctx);
 
@@ -2568,12 +2590,30 @@ impl<'a> MethodLifter<'a> {
                 {
                     return Ok(thrown);
                 }
-                let is_math_op =
-                    JavaUnaryOpKind::for_math_call(&site.owner, &site.name, &site.descriptor)
+                if let Some(access) =
+                    NativeAccess::for_call(&site.owner, &site.name, &site.descriptor)
+                {
+                    match access {
+                        NativeAccess::Load(kind) => {
+                            let ty = site.ret_ty.expect("a native load returns its value");
+                            let op = JavaNativeLoadOp::new(self.ctx, kind, site.args[0], ty);
+                            op.get_operation().insert_at_back(*bb, self.ctx);
+                            stack.push(op.get_result(self.ctx));
+                        }
+                        NativeAccess::Store(kind) => {
+                            let op =
+                                JavaNativeStoreOp::new(self.ctx, kind, site.args[0], site.args[1]);
+                            op.get_operation().insert_at_back(*bb, self.ctx);
+                        }
+                    }
+                    return Ok(StepOutcome::Continue);
+                }
+                let is_instruction =
+                    JavaUnaryOpKind::for_static_call(&site.owner, &site.name, &site.descriptor)
                         .is_some()
                         || JavaBinOpKind::for_math_call(&site.owner, &site.name, &site.descriptor)
                             .is_some();
-                if is_math_op {
+                if is_instruction {
                     self.emit_static_method_guard(
                         bb,
                         &site.owner,
@@ -2583,11 +2623,11 @@ impl<'a> MethodLifter<'a> {
                     )?;
                 }
                 if let Some(kind) =
-                    JavaUnaryOpKind::for_math_call(&site.owner, &site.name, &site.descriptor)
+                    JavaUnaryOpKind::for_static_call(&site.owner, &site.name, &site.descriptor)
                 {
                     let ty = site
                         .ret_ty
-                        .expect("a Math instruction returns its operand type");
+                        .expect("an instruction's method returns a value");
                     let op = JavaUnaryOp::new(self.ctx, kind, site.args[0], ty);
                     op.get_operation().insert_at_back(*bb, self.ctx);
                     stack.push(op.get_result(self.ctx));
@@ -2800,6 +2840,11 @@ impl<'a> MethodLifter<'a> {
                 let (class_idx, nat_idx) = self.cp.try_get_method_ref(*idx)?;
                 let mut site =
                     self.resolve_call_site(*class_idx, *nat_idx, true, "invokevirtual", stack)?;
+                if site.owner == method_handle::METHOD_HANDLE
+                    && site.name == method_handle::INVOKE_EXACT
+                {
+                    return self.lift_invoke_exact(bb, stack, pc, site);
+                }
                 if let Some(thrown) =
                     self.lift_mismatched_call(bb, Invoke::Virtual, false, &site, pc)?
                 {

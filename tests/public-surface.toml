@@ -124,6 +124,14 @@ names = [
 
 [[approved]]
 sort = "environment"
+by = "#605"
+why = "A JVM puts its folders at the front of `java.library.path`, which `System.loadLibrary` searches, so a built program reads it too (#605)."
+names = [
+    "LD_LIBRARY_PATH",
+]
+
+[[approved]]
+sort = "environment"
 by = "#597"
 why = "A privileged program on macOS removes it when it names a file. Any program already obeys it as the default time zone."
 names = [
