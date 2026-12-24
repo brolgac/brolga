@@ -854,6 +854,11 @@ fn checked_collections_match_openjdk() {
 }
 
 #[test]
+fn checked_map_methods_match_openjdk() {
+    assert_fixture_parity_all_modes("CheckedMapMethods", &[]);
+}
+
+#[test]
 fn equals_receiver_matches_openjdk() {
     assert_fixture_parity_all_modes("EqualsReceiver", &[]);
 }
