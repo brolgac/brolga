@@ -632,7 +632,7 @@ public final class Files {
     public static Path setLastModifiedTime(Path path, FileTime time) throws IOException {
         Objects.requireNonNull(time);
         Objects.requireNonNull(path);
-        AttributeViews.setTimes(path, true, time, null);
+        AttributeViews.setTimes(path, true, time, null, null);
         return path;
     }
 
@@ -895,7 +895,18 @@ public final class Files {
         return type != null ? type : CommonContentTypes.of(extension);
     }
 
+    /** On macOS the system names the store of a path. On Linux it is the innermost mount of its real path. */
     public static FileStore getFileStore(Path path) throws IOException {
+        // Room for two paths of 1,024 bytes, the most the system gives, a type and a flag.
+        byte[] store = new byte[2200];
+        int length = NativeFiles.store(UnixPath.of(path).systemPath(), store);
+        if (length < 0) {
+            throw NativeFiles.nioException(-length, path.toString(), null);
+        }
+        if (length > 0) {
+            String[] fields = new String(store, 0, length, NativeFiles.pathCharset()).split("\0");
+            return new UnixFileStore(fields[0], fields[1], fields[2], fields[3].equals("ro"));
+        }
         String real = UnixPath.of(path).toRealPath().toString();
         String selectedMount = null;
         String selectedName = null;

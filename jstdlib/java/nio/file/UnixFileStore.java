@@ -16,6 +16,23 @@ final class UnixFileStore extends FileStore {
         this.readOnly = readOnly;
     }
 
+    /** The mount point, then the device in brackets, as the JVM prints a store. */
+    @Override
+    public String toString() {
+        return mount + " (" + name + ")";
+    }
+
+    /** Two stores are equal with one mount point and one device; a device can be mounted at two places. */
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof UnixFileStore store && mount.equals(store.mount) && name.equals(store.name);
+    }
+
+    @Override
+    public int hashCode() {
+        return 31 * mount.hashCode() + name.hashCode();
+    }
+
     @Override
     public String name() {
         return name;

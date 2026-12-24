@@ -450,10 +450,6 @@ pub unsafe extern "C" fn jrt_fs_set_times_at(
 ) -> i32 {
     // SAFETY: The caller guarantees four `long` elements.
     let given = unsafe { &*((times as *const u8).add(ARRAY_PAYLOAD_OFFSET) as *const [i64; 4]) };
-    let stamp = |wanted: bool, seconds: i64, nanos: i64| libc::timespec {
-        tv_sec: if wanted { seconds } else { 0 },
-        tv_nsec: if wanted { nanos } else { libc::UTIME_OMIT },
-    };
     let spec = [
         stamp(flags & TIMES_ACCESSED != 0, given[2], given[3]),
         stamp(flags & TIMES_MODIFIED != 0, given[0], given[1]),
@@ -1388,6 +1384,157 @@ pub unsafe extern "C" fn jrt_fs_realpath(
     unsafe { fill(buf, &resolved[..len]) }
 }
 
+/// The absolute path `path` with each name as its folder stores it, in case and in Unicode form.
+/// `..` and links stay. Returns the length, or a negated errno with the folder that could not be
+/// listed in `buf`, NUL-terminated. Linux finds a file by its stored name only, and returns 0.
+///
+/// # Safety
+/// `path` must be a live NUL-terminated `byte[]` and `buf` a live `byte[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_fs_stored_names(
+    path: *const JrtObjectHeader,
+    buf: *mut JrtObjectHeader,
+) -> i32 {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (path, buf);
+        0
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: The caller guarantees a live NUL-terminated array.
+        let path = unsafe { c_path(path) };
+        match stored_names(path.to_bytes()) {
+            // SAFETY: The caller guarantees `buf` is a live `byte[]`.
+            Ok(stored) => unsafe { fill(buf, &stored) },
+            Err((mut folder, error)) => {
+                folder.push(0);
+                // SAFETY: The caller guarantees `buf` is a live `byte[]`.
+                unsafe { fill(buf, &folder) };
+                -error
+            }
+        }
+    }
+}
+
+/// [`jrt_fs_stored_names`] on bytes. A failure gives the folder and the errno.
+#[cfg(target_os = "macos")]
+fn stored_names(path: &[u8]) -> Result<Vec<u8>, (Vec<u8>, i32)> {
+    let mut stored = Vec::with_capacity(path.len());
+    for name in path.split(|&b| b == b'/').filter(|name| !name.is_empty()) {
+        let mut entry = name.to_vec();
+        if name != b".." {
+            let folder = if stored.is_empty() { b"/" } else { &stored[..] };
+            match stored_name(folder, name) {
+                Ok(found) => entry = found.unwrap_or(entry),
+                Err(error) => return Err((folder.to_vec(), error)),
+            }
+        }
+        stored.push(b'/');
+        stored.extend_from_slice(&entry);
+    }
+    if stored.is_empty() {
+        stored.push(b'/');
+    }
+    Ok(stored)
+}
+
+/// The name that `folder` stores for the entry found as `name`: that name if it is there, else the
+/// one of the same file. Of a file's several names it is the one that differs in case alone. None
+/// when the entry has gone.
+#[cfg(target_os = "macos")]
+fn stored_name(folder: &[u8], name: &[u8]) -> Result<Option<Vec<u8>>, i32> {
+    let c_name = |name: &[u8]| std::ffi::CString::new(name).expect("a name holds no NUL");
+    // SAFETY: The argument is a C string.
+    let dir = unsafe { libc::opendir(c_name(folder).as_ptr()) };
+    if dir.is_null() {
+        return Err(errno());
+    }
+    let mut names: Vec<Vec<u8>> = Vec::new();
+    let failure = loop {
+        // SAFETY: Clearing errno tells end of directory from a failure, as readdir requires.
+        unsafe { *crate::platform::errno_location() = 0 };
+        // SAFETY: `dir` is an open directory stream.
+        let entry = unsafe { libc::readdir(dir) };
+        if entry.is_null() {
+            break errno_or_zero();
+        }
+        // SAFETY: `readdir` returned an entry whose name is NUL-terminated.
+        names.push(
+            unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }
+                .to_bytes()
+                .to_vec(),
+        );
+    };
+    let found = if failure != 0 {
+        Err(failure)
+    } else if names.iter().any(|stored| stored == name) {
+        Ok(Some(name.to_vec()))
+    } else {
+        // A mount point has another number in the listing than its own, so each name is looked up.
+        let identity = |name: &[u8]| {
+            // SAFETY: `dir` is open until the end of this function.
+            let fd = unsafe { libc::dirfd(dir) };
+            let st = stat_of(fd, &c_name(name), libc::AT_SYMLINK_NOFOLLOW).ok()?;
+            Some((st.st_dev, st.st_ino))
+        };
+        let folded = |name: &[u8]| String::from_utf8_lossy(name).to_lowercase();
+        let wanted = identity(name);
+        // The likely name first, which spares a look at every other one.
+        names.sort_by_cached_key(|stored| folded(stored) != folded(name));
+        Ok(names
+            .into_iter()
+            .filter(|stored| stored != b"." && stored != b"..")
+            .find(|stored| wanted.is_some() && identity(stored) == wanted))
+    };
+    // SAFETY: `dir` is open and closed once.
+    unsafe { libc::closedir(dir) };
+    found
+}
+
+/// The file store that holds `path`: its mount point, its device, its type and `ro` or `rw`, each
+/// followed by a NUL. Returns the length or a negated errno. Linux returns 0, because the mount table
+/// under `/proc` says it there.
+///
+/// # Safety
+/// `path` must be a live NUL-terminated `byte[]` and `buf` a live `byte[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_fs_store(
+    path: *const JrtObjectHeader,
+    buf: *mut JrtObjectHeader,
+) -> i32 {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (path, buf);
+        0
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: The caller guarantees a live NUL-terminated array.
+        let path = unsafe { c_path(path) };
+        let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+        // SAFETY: `path` is a C string and `stat` is writable.
+        if unsafe { libc::statfs(path.as_ptr(), stat.as_mut_ptr()) } < 0 {
+            return -errno();
+        }
+        // SAFETY: `statfs` succeeded and initialized the structure.
+        let stat = unsafe { stat.assume_init() };
+        let mut block = Vec::new();
+        for text in [
+            &stat.f_mntonname[..],
+            &stat.f_mntfromname[..],
+            &stat.f_fstypename[..],
+        ] {
+            // SAFETY: The kernel ends each name with a NUL.
+            block.extend_from_slice(unsafe { CStr::from_ptr(text.as_ptr()) }.to_bytes_with_nul());
+        }
+        let read_only = stat.f_flags & libc::MNT_RDONLY as u32 != 0;
+        block.extend_from_slice(if read_only { b"ro\0" } else { b"rw\0" });
+        // SAFETY: The caller guarantees `buf` is a live `byte[]`.
+        unsafe { fill(buf, &block) }
+    }
+}
+
 /// Sets the length of the file open as `fd` to `length`, as `ftruncate` does. Returns `0`.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_fs_truncate(fd: i32, length: i64) -> i32 {
@@ -1511,16 +1658,60 @@ pub unsafe extern "C" fn jrt_fs_chown(
 const TIMES_NOFOLLOW: i32 = 1;
 const TIMES_MODIFIED: i32 = 2;
 const TIMES_ACCESSED: i32 = 4;
+#[cfg(target_os = "macos")]
+const TIMES_CREATED: i32 = 8;
+
+/// A time to set, or the mark that leaves it as it is. The nanoseconds count from the start of the
+/// second, before 1970 too. On Linux they count back from the next second there, which the system
+/// refuses, as it does for the JVM.
+fn stamp(wanted: bool, seconds: i64, nanos: i64) -> libc::timespec {
+    let (tv_sec, tv_nsec) = if !wanted {
+        (0, libc::UTIME_OMIT)
+    } else if cfg!(target_os = "linux") && seconds < 0 && nanos != 0 {
+        (seconds + 1, nanos - 1_000_000_000)
+    } else {
+        (seconds, nanos)
+    };
+    libc::timespec { tv_sec, tv_nsec }
+}
+
+/// Sets the creation time of the file open as `fd`, or of the link `path` itself when `fd` is
+/// negative, to a whole second, as the JVM does. Returns what the system call does.
+#[cfg(target_os = "macos")]
+fn set_creation_time(fd: i32, path: &CStr, seconds: i64) -> i32 {
+    let mut created = libc::timespec {
+        tv_sec: seconds,
+        tv_nsec: 0,
+    };
+    // SAFETY: The list holds only integers, for which zero is a value.
+    let mut wanted: libc::attrlist = unsafe { std::mem::zeroed() };
+    wanted.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    wanted.commonattr = libc::ATTR_CMN_CRTIME;
+    let (list, value) = ((&raw mut wanted).cast(), (&raw mut created).cast());
+    let size = size_of::<libc::timespec>();
+    // SAFETY: `wanted` is a filled list, `created` holds the one attribute it names, and `path` is a
+    // C string.
+    unsafe {
+        if fd >= 0 {
+            libc::fsetattrlist(fd, list, value, size, 0)
+        } else {
+            libc::setattrlist(path.as_ptr(), list, value, size, libc::FSOPT_NOFOLLOW)
+        }
+    }
+}
 
 /// Sets the modification and access times of `path` from `times`, which holds the modified
-/// seconds and nanoseconds, then the accessed ones. Only the times `flags` names change.
+/// seconds and nanoseconds, then the accessed ones and, with `TIMES_CREATED`, the created ones.
+/// Only the times `flags` names change. Linux ignores `TIMES_CREATED`. The creation time comes last,
+/// because an older modification time moves it back.
 ///
 /// The file is opened first, as for any other change of attributes, so a file the caller may not
 /// open cannot be changed. With `TIMES_NOFOLLOW` a link is not followed, and the link itself is
 /// changed. A nanosecond field below zero, which the kernel refuses, is retried as the epoch.
 ///
 /// # Safety
-/// `path` must be a live NUL-terminated `byte[]` and `times` a live `long[]` of length 4.
+/// `path` must be a live NUL-terminated `byte[]` and `times` a live `long[]` of length 4, or 6 with
+/// `TIMES_CREATED`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_fs_set_times(
     path: *const JrtObjectHeader,
@@ -1531,10 +1722,11 @@ pub unsafe extern "C" fn jrt_fs_set_times(
     let path = unsafe { c_path(path) };
     // SAFETY: The caller guarantees four `long` elements.
     let given = unsafe { &*((times as *const u8).add(ARRAY_PAYLOAD_OFFSET) as *const [i64; 4]) };
-    let stamp = |wanted: bool, seconds: i64, nanos: i64| libc::timespec {
-        tv_sec: if wanted { seconds } else { 0 },
-        tv_nsec: if wanted { nanos } else { libc::UTIME_OMIT },
-    };
+    // Linux keeps no creation time that a program can set.
+    #[cfg(target_os = "linux")]
+    if flags & (TIMES_MODIFIED | TIMES_ACCESSED) == 0 {
+        return 0;
+    }
     let mut spec = [
         stamp(flags & TIMES_ACCESSED != 0, given[2], given[3]),
         stamp(flags & TIMES_MODIFIED != 0, given[0], given[1]),
@@ -1564,6 +1756,20 @@ pub unsafe extern "C" fn jrt_fs_set_times(
                 )
             }
         }
+    };
+    #[cfg(target_os = "macos")]
+    let apply = |spec: &[libc::timespec; 2]| {
+        let rc = match flags & (TIMES_MODIFIED | TIMES_ACCESSED) {
+            0 => 0,
+            _ => apply(spec),
+        };
+        if rc < 0 || flags & TIMES_CREATED == 0 {
+            return rc;
+        }
+        // SAFETY: The caller guarantees six `long` elements with this flag.
+        let seconds =
+            unsafe { *((times as *const u8).add(ARRAY_PAYLOAD_OFFSET) as *const i64).add(4) };
+        set_creation_time(fd, path, seconds)
     };
     let mut rc = apply(&spec);
     if rc < 0 && host_errno() == libc::EINVAL {
