@@ -10,8 +10,109 @@ public class Charsets {
         Averages.main(args);
         Flushes.main(args);
         TrailingSurrogate.run();
+        Replacements.run();
         // P14 ends with an uncaught exception, so it runs last.
         P14.main(args);
+    }
+
+    /** What a program's own decoder sees when its encoder checks a replacement. */
+    static class Replacements {
+        static final StringBuilder LOG = new StringBuilder();
+        // Set once the encoder is made, so that the constructor's own check is left out.
+        static boolean checking;
+        static float perByte = 1.5f;
+        static int behaviour;
+        static int failingActions;
+
+        static final Charset OWN = new Charset("x-replacements", null) {
+            public boolean contains(Charset cs) { return false; }
+            public CharsetEncoder newEncoder() { return null; }
+
+            public CharsetDecoder newDecoder() {
+                LOG.append("newDecoder ");
+                return new CharsetDecoder(this, 1, perByte) {
+                    protected CoderResult decodeLoop(ByteBuffer in, CharBuffer out) {
+                        LOG.append("decodeLoop(" + in.remaining() + ", " + out.remaining() + ") ");
+                        switch (behaviour) {
+                            case 1: return CoderResult.OVERFLOW;
+                            case 2: return CoderResult.UNDERFLOW;
+                            case 3: return CoderResult.unmappableForLength(1);
+                            case 4: throw new UnsupportedOperationException("loop");
+                            default:
+                                in.position(in.limit());
+                                return CoderResult.UNDERFLOW;
+                        }
+                    }
+
+                    protected CoderResult implFlush(CharBuffer out) {
+                        LOG.append("implFlush ");
+                        throw new UnsupportedOperationException("flush");
+                    }
+
+                    protected void implReset() { LOG.append("implReset "); }
+
+                    protected void implOnMalformedInput(CodingErrorAction action) {
+                        LOG.append("malformed=" + action + " ");
+                        if (failingActions > 0) {
+                            failingActions--;
+                            throw new IllegalStateException("actions");
+                        }
+                    }
+
+                    protected void implOnUnmappableCharacter(CodingErrorAction action) {
+                        LOG.append("unmappable=" + action + " ");
+                    }
+                };
+            }
+        };
+
+        static CharsetEncoder encoder() {
+            checking = false;
+            CharsetEncoder encoder = new CharsetEncoder(OWN, 1, 8, new byte[] {'?'}) {
+                public boolean isLegalReplacement(byte[] r) { return !checking || super.isLegalReplacement(r); }
+                protected CoderResult encodeLoop(CharBuffer in, ByteBuffer out) { return CoderResult.UNDERFLOW; }
+            };
+            checking = true;
+            return encoder;
+        }
+
+        static void check(CharsetEncoder encoder, byte[] replacement) {
+            String result;
+            try {
+                result = String.valueOf(encoder.isLegalReplacement(replacement));
+            } catch (NullPointerException e) {
+                result = "NullPointerException";
+            } catch (Throwable e) {
+                result = e.getClass().getName() + ": " + e.getMessage();
+            }
+            System.out.println("replacement " + behaviour + " " + result + " | " + LOG);
+            LOG.setLength(0);
+        }
+
+        static void run() {
+            CharsetEncoder encoder = encoder();
+            failingActions = 1;
+            check(encoder, new byte[1]);
+            for (behaviour = 0; behaviour <= 4; behaviour++) {
+                check(encoder, new byte[3]);
+            }
+            behaviour = 0;
+            check(encoder, new byte[0]);
+            check(encoder, null);
+            check(encoder(), new byte[5]);
+            for (String name : new String[] {"ISO-8859-1", "US-ASCII", "UTF-8", "UTF-16", "UTF-16BE", "UTF-16LE"}) {
+                CharsetEncoder built = Charset.forName(name).newEncoder();
+                StringBuilder line = new StringBuilder(name);
+                for (byte[] replacement : new byte[][] {null, {}, {'?'}, {(byte) 0x80}, {0, '?'}}) {
+                    try {
+                        line.append(' ').append(built.isLegalReplacement(replacement));
+                    } catch (NullPointerException e) {
+                        line.append(" NullPointerException");
+                    }
+                }
+                System.out.println(line);
+            }
+        }
     }
 
     /** The replacement for input that only the last call can reject is kept when the output has to grow. */

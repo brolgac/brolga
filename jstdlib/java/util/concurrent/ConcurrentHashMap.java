@@ -34,8 +34,8 @@ import brolga.internal.Threads;
  * A chained hash table that iterates in insertion order. Threads take turns and switch only inside
  * a callback such as a key's {@code equals} or a compute function, so each operation is atomic
  * between its callbacks. In a program whose threads run as tasks, a lookup or the search before a
- * write starts again when the map changed during its callbacks, a write to a key another thread
- * is computing waits for that computation to end, and so does {@code clear}.
+ * write answers from what the map holds after its callbacks, a write to a key another thread is
+ * computing waits for that computation to end, and so does {@code clear}.
  *
  * <p>Every node sits in two lists: its bin's chain, for lookup, and one list of all nodes in
  * insertion order, for iteration. Growth relinks the chains and leaves the order list alone, so
@@ -118,15 +118,17 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
 
     /** An entry's equality. The other entry's key and value are asked about this one's. */
     private static boolean sameMapping(Object key, Object value, Object o) {
-        if (!(o instanceof Map.Entry<?, ?> e)) {
+        if (!(o instanceof Map.Entry<?, ?> entry)) {
             return false;
         }
-        Object k = e.getKey();
-        if (k == null) {
+        // No mapping here holds a null, so a null on the other side ends it before any equals.
+        Object otherKey = entry.getKey();
+        if (otherKey == null) {
             return false;
         }
-        Object v = e.getValue();
-        return v != null && (k == key || k.equals(key)) && (v == value || v.equals(value));
+        Object otherValue = entry.getValue();
+        return otherValue != null && (otherKey == key || otherKey.equals(key))
+                && (otherValue == value || otherValue.equals(value));
     }
 
     /**
@@ -139,16 +141,19 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         final Object key;
         final Thread owner;
         final boolean guard;
+        /** Position among all computations begun on the map. */
+        final int serial;
         Computation next;
         boolean done;
         /** The threads waiting for it to end; only a cooperative program has any. */
         ArrayList<Thread> waiters;
 
-        Computation(int hash, Object key, Thread owner, boolean guard) {
+        Computation(int hash, Object key, Thread owner, boolean guard, int serial) {
             this.hash = hash;
             this.key = key;
             this.owner = owner;
             this.guard = guard;
+            this.serial = serial;
         }
     }
 
@@ -159,8 +164,8 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
     private int size;
     private int insertions;
     private Computation computations;
-    /** Counts insertions, removals, clears and computations begun or ended, in a cooperative program. */
-    private int changes;
+    /** How many computations have begun; numbers them. */
+    private int begun;
 
     private KeySetView<K, V> keySet;
     private Collection<V> values;
@@ -207,17 +212,89 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         return h ^ (h >>> 16);
     }
 
+    /**
+     * The node of the key, or null. The key's {@code equals} may write to the map. Null means
+     * that no mapping the map now holds is left to ask, so the key may be inserted. In a
+     * cooperative program a node returned is in the map. With one thread it may have been removed
+     * by the call that answered yes: {@link #unlink} leaves such a node alone, and a value
+     * written to it does not reach the map.
+     */
     private Node<K, V> find(Object key, int hash) {
-        Node<K, V>[] b = bins;
-        if (b == null) {
-            return null;
+        int seen = insertions;
+        Node<K, V> p = bins == null ? null : bins[hash & (bins.length - 1)];
+        for (; p != null; p = p.next) {
+            if (p.hash == hash) {
+                if ((p.key == key || key.equals(p.key)) && (!Threads.cooperative() || p.before != p)) {
+                    break;
+                }
+                // An added node is not ahead of this walk, and may have grown the table, which
+                // moves the chains. Without one, even a removed node links on to every older one.
+                if (seen != insertions) {
+                    return findChanged(key, hash, p.serial, seen);
+                }
+            }
         }
-        for (Node<K, V> p = b[hash & (b.length - 1)]; p != null; p = p.next) {
-            if (p.hash == hash && (p.key == key || key.equals(p.key))) {
+        return p;
+    }
+
+    /**
+     * Goes on with a search after a call of {@code equals} added a node. The nodes of this hash
+     * asked so far have serials from {@code low} up to, not including, {@code high}, and each
+     * further one extends that range: first the older ones, then the added ones from the oldest.
+     * So no node is asked twice, and the search ends unless the calls keep adding keys of this
+     * hash.
+     */
+    private Node<K, V> findChanged(Object key, int hash, int low, int high) {
+        Node<K, V> p = null;
+        while ((p = unasked(p, hash, low, high)) != null) {
+            if (between(p.serial, high, insertions)) {
+                high = p.serial + 1;
+            } else {
+                low = p.serial;
+            }
+            if ((p.key == key || key.equals(p.key)) && (!Threads.cooperative() || p.before != p)) {
                 return p;
             }
         }
         return null;
+    }
+
+    /**
+     * The node to ask after {@code last}, or null: the newest one older than the range asked, or
+     * else the oldest one added above it. {@code last} is the node asked before, or null.
+     */
+    private Node<K, V> unasked(Node<K, V> last, int hash, int low, int high) {
+        if (bins == null) {
+            return null;
+        }
+        // A node in the map links to every older node of its hash, whatever else has changed. So
+        // after the oldest one asked, the older ones need no walk from the head.
+        if (last != null && last.before != last && last.serial == low) {
+            for (Node<K, V> p = last.next; p != null; p = p.next) {
+                if (p.hash == hash) {
+                    return p;
+                }
+            }
+            if (high == insertions) {
+                return null;
+            }
+        }
+        Node<K, V> found = null;
+        // A chain has its newest node first.
+        for (Node<K, V> p = bins[hash & (bins.length - 1)]; p != null; p = p.next) {
+            if (p.hash == hash && !between(p.serial, low, high)) {
+                found = p;
+                if (!between(p.serial, high, insertions)) {
+                    break;
+                }
+            }
+        }
+        return found;
+    }
+
+    /** Whether a serial is one of those from {@code from} up to, not including, {@code to}. */
+    private static boolean between(int serial, int from, int to) {
+        return Integer.compareUnsigned(serial - from, to - from) < 0;
     }
 
     /**
@@ -232,50 +309,15 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         }
     }
 
-    /** Finds a key's node for a read; in a cooperative program, as the map stands after the callbacks. */
+    /** Finds a key's node for a read. */
     private Node<K, V> read(Object key) {
-        int hash = spread(key.hashCode());
-        if (!Threads.cooperative()) {
-            return find(key, hash);
-        }
-        while (true) {
-            int seen = changes;
-            Node<K, V> p = find(key, hash);
-            if (seen == changes) {
-                return p;
-            }
-        }
-    }
-
-    private void changed() {
-        if (Threads.cooperative()) {
-            changes++;
-        }
-    }
-
-    /**
-     * Another thread's computation of the key, or null. Throws "Recursive update" for one of this
-     * thread's own that is not a guard.
-     */
-    private Computation computationOf(Object key, int hash) {
-        Computation other = null;
-        for (Computation c = computations; c != null; c = c.next) {
-            if (c.hash == hash && (c.key == key || key.equals(c.key))) {
-                if (c.owner != Thread.currentThread()) {
-                    other = c;
-                } else if (!c.guard) {
-                    throw new IllegalStateException("Recursive update");
-                }
-            }
-        }
-        return other;
+        return find(key, spread(key.hashCode()));
     }
 
     /**
      * Finds the node of a key the running thread is about to write. Its own computation of the key
      * throws "Recursive update". In a cooperative program another thread's computation of the key
-     * is waited for, and the search repeats until the map did not change during the key's
-     * callbacks, so nothing switches between the answer and the write.
+     * is waited for, and nothing switches between the answer and the write.
      */
     private Node<K, V> findForWrite(Object key, int hash) {
         if (!Threads.cooperative()) {
@@ -284,18 +326,93 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
             }
             return find(key, hash);
         }
-        while (true) {
-            int seen = changes;
-            Computation other = computationOf(key, hash);
-            Node<K, V> p = find(key, hash);
-            if (seen != changes) {
-                continue;
-            }
-            if (other == null) {
-                return p;
-            }
-            waitFor(other);
+        // Only a computation of this hash needs a question; looking for one asks none.
+        if (computations != null && unaskedComputation(hash, begun, begun) != null) {
+            return findUncomputed(key, hash, begun, insertions, insertions, null, false);
         }
+        // The walk of find, which is also left when a computation has begun.
+        int first = begun;
+        int seen = insertions;
+        Node<K, V> p = bins == null ? null : bins[hash & (bins.length - 1)];
+        for (; p != null; p = p.next) {
+            if (p.hash == hash) {
+                boolean same = p.key == key;
+                if (!same) {
+                    same = key.equals(p.key);
+                    if (begun != first || seen != insertions) {
+                        return findUncomputed(key, hash, first, p.serial, seen, p, same);
+                    }
+                }
+                // The walk may have gone on from a removed node to another one.
+                if (same && p.before != p) {
+                    break;
+                }
+            }
+        }
+        return p;
+    }
+
+    /**
+     * Goes on with {@link #findForWrite} in a cooperative program, where the key's {@code equals}
+     * and a wait may let other threads write and begin computations. It takes one question or wait
+     * at a time and then looks again for a computation not yet asked. Computations and nodes are
+     * each asked once, in the order of {@link #findChanged}.
+     *
+     * <p>No computation has been asked: the range of those asked starts empty at {@code first}.
+     * The nodes asked are those from {@code low} up to, not including, {@code high}. {@code last}
+     * is the node asked last, or null, and {@code same} whether it is the key's.
+     */
+    private Node<K, V> findUncomputed(Object key, int hash, int first, int low, int high,
+            Node<K, V> last, boolean same) {
+        int from = first;
+        int to = first;
+        Node<K, V> found = same ? last : null;
+        while (true) {
+            Computation c = computations == null ? null : unaskedComputation(hash, from, to);
+            if (c != null) {
+                if (between(c.serial, to, begun)) {
+                    to = c.serial + 1;
+                } else {
+                    from = c.serial;
+                }
+                if (c.key == key || key.equals(c.key)) {
+                    if (c.owner != Thread.currentThread()) {
+                        waitFor(c);
+                    } else if (!c.guard) {
+                        throw new IllegalStateException("Recursive update");
+                    }
+                }
+            } else if (found != null && found.before != found) {
+                return found;
+            } else {
+                last = unasked(last, hash, low, high);
+                if (last == null) {
+                    return null;
+                }
+                if (between(last.serial, high, insertions)) {
+                    high = last.serial + 1;
+                } else {
+                    low = last.serial;
+                }
+                if (last.key == key || key.equals(last.key)) {
+                    found = last;
+                }
+            }
+        }
+    }
+
+    /** The computation to ask next, or null, chosen as {@link #unasked} chooses a node. */
+    private Computation unaskedComputation(int hash, int from, int to) {
+        Computation found = null;
+        for (Computation c = computations; c != null; c = c.next) {
+            if (c.hash == hash && !between(c.serial, from, to)) {
+                found = c;
+                if (!between(c.serial, to, begun)) {
+                    break;
+                }
+            }
+        }
+        return found;
     }
 
     /**
@@ -320,10 +437,9 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
     }
 
     private Computation begin(Object key, int hash, boolean guard) {
-        Computation c = new Computation(hash, key, Thread.currentThread(), guard);
+        Computation c = new Computation(hash, key, Thread.currentThread(), guard, begun++);
         c.next = computations;
         computations = c;
-        changed();
         return c;
     }
 
@@ -339,7 +455,6 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
             p.next = c.next;
         }
         c.done = true;
-        changed();
         if (Threads.cooperative()) {
             if (c.waiters != null) {
                 for (Thread t : c.waiters) {
@@ -386,7 +501,6 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         }
         tail = node;
         size++;
-        changed();
     }
 
     @SuppressWarnings("unchecked")
@@ -404,8 +518,12 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         return grown;
     }
 
-    /** Unlinks a node present in the map. */
+    /** Unlinks a node, unless it was removed already. */
     private void unlink(Node<K, V> node) {
+        // A removed node points before at itself.
+        if (node.before == node) {
+            return;
+        }
         int index = node.hash & (bins.length - 1);
         Node<K, V> p = bins[index];
         if (p == node) {
@@ -418,7 +536,6 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         }
         unlinkOrder(node);
         size--;
-        changed();
     }
 
     private void unlinkOrder(Node<K, V> node) {
@@ -485,28 +602,28 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         if (o == this) {
             return true;
         }
-        if (!(o instanceof Map<?, ?> m)) {
+        if (!(o instanceof Map<?, ?> other)) {
             return false;
         }
-        for (Traversal<Node<K, V>> it = nodes(); it.hasNext(); ) {
-            Node<K, V> p = it.next();
-            Object other = m.get(p.key);
-            if (other == null || (other != p.value && !other.equals(p.value))) {
+        for (Traversal<Node<K, V>> own = new Traversal<>(node -> node); own.hasNext();) {
+            Node<K, V> node = own.next();
+            if (!agrees(other.get(node.key), node.value)) {
                 return false;
             }
         }
-        for (Map.Entry<?, ?> e : m.entrySet()) {
-            Object key = e.getKey();
-            Object other = e.getValue();
-            if (key == null || other == null) {
-                return false;
-            }
-            V value = get(key);
-            if (value == null || (other != value && !other.equals(value))) {
+        for (Map.Entry<?, ?> entry : other.entrySet()) {
+            Object key = entry.getKey();
+            Object theirs = entry.getValue();
+            if (key == null || theirs == null || !agrees(theirs, get(key))) {
                 return false;
             }
         }
         return true;
+    }
+
+    /** Whether both maps have a value for a key and the other map's value equals this one's. */
+    private static boolean agrees(Object theirs, Object mine) {
+        return theirs != null && mine != null && (theirs == mine || theirs.equals(mine));
     }
 
     @Override
@@ -570,10 +687,7 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         if (p == null || !holds(key, hash, p, value)) {
             return false;
         }
-        // The value's equals may have removed the node, which then points before at itself.
-        if (p.before != p) {
-            unlink(p);
-        }
+        unlink(p);
         return true;
     }
 
@@ -616,7 +730,6 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         }
         if (Threads.cooperative()) {
             while (true) {
-                int seen = changes;
                 Computation other = null;
                 for (Computation c = computations; c != null; c = c.next) {
                     if (c.owner != Thread.currentThread()) {
@@ -628,9 +741,7 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
                 if (other == null) {
                     break;
                 }
-                if (seen == changes) {
-                    waitFor(other);
-                }
+                waitFor(other);
             }
         }
         for (Node<K, V> p = head; p != null; p = p.after) {
@@ -642,7 +753,6 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         head = null;
         tail = null;
         size = 0;
-        changed();
     }
 
     // Compute methods. The function runs with its key marked as computing, so it cannot write that

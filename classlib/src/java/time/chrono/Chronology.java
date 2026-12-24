@@ -566,12 +566,10 @@ public interface Chronology extends Comparable<Chronology> {
     public default long epochSecond(int prolepticYear, int month, int dayOfMonth,
             int hour, int minute, int second, ZoneOffset zoneOffset) {
         Objects.requireNonNull(zoneOffset, "zoneOffset");
-        ChronoField.HOUR_OF_DAY.checkValidValue(hour);
-        ChronoField.MINUTE_OF_HOUR.checkValidValue(minute);
-        ChronoField.SECOND_OF_MINUTE.checkValidValue(second);
-        long daySeconds = Math.multiplyExact(date(prolepticYear, month, dayOfMonth).toEpochDay(), 86400L);
-        long timeSeconds = (hour * 60 + minute) * 60L + second;
-        return Math.addExact(daySeconds, timeSeconds - zoneOffset.getTotalSeconds());
+        // LocalTime checks the three time fields, and the chronology checks its date.
+        LocalTime time = LocalTime.of(hour, minute, second);
+        long days = date(prolepticYear, month, dayOfMonth).toEpochDay();
+        return days * 86400 + time.toSecondOfDay() - zoneOffset.getTotalSeconds();
     }
 
     /**

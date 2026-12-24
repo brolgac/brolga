@@ -527,24 +527,20 @@ public final class Formatter implements Closeable, Flushable {
         }
 
         private static String character(Directive d, Object arg) {
-            int codePoint;
             if (arg == null) {
                 return "null";
-            } else if (arg instanceof Character c) {
-                return String.valueOf((char) c);
-            } else if (arg instanceof Byte b) {
-                codePoint = b;
-            } else if (arg instanceof Short s) {
-                codePoint = s;
-            } else if (arg instanceof Integer i) {
-                codePoint = i;
-            } else {
-                throw conversionMismatch(d, arg);
             }
-            if (!Character.isValidCodePoint(codePoint)) {
-                throw new IllegalFormatCodePointException(codePoint);
+            if (arg instanceof Character c) {
+                return c.toString();
             }
-            return new String(Character.toChars(codePoint));
+            if (arg instanceof Integer || arg instanceof Byte || arg instanceof Short) {
+                int codePoint = ((Number) arg).intValue();
+                if (!Character.isValidCodePoint(codePoint)) {
+                    throw new IllegalFormatCodePointException(codePoint);
+                }
+                return Character.toString(codePoint);
+            }
+            throw conversionMismatch(d, arg);
         }
 
         private static IllegalFormatConversionException conversionMismatch(Directive d, Object arg) {
@@ -602,32 +598,35 @@ public final class Formatter implements Closeable, Flushable {
         }
 
         private void writeRadix(Directive d, Object arg) throws IOException {
-            boolean hex = d.conversion == 'x';
-            String prefix = d.has(ALTERNATE) ? (hex ? "0x" : "0") : "";
-            String digits;
-            boolean negative = false;
             if (arg == null) {
                 text(d, "null");
                 return;
-            } else if (arg instanceof BigInteger big) {
+            }
+            boolean octal = d.conversion == 'o';
+            boolean negative = false;
+            String digits;
+            if (arg instanceof BigInteger big) {
                 negative = big.signum() < 0;
-                digits = big.abs().toString(hex ? 16 : 8);
+                digits = big.abs().toString(octal ? 8 : 16);
             } else {
-                long value;
-                if (arg instanceof Integer i) {
-                    value = i & 0xFFFFFFFFL;
-                } else if (arg instanceof Long l) {
-                    value = l;
-                } else if (arg instanceof Short s) {
-                    value = s & 0xFFFF;
-                } else if (arg instanceof Byte b) {
-                    value = b & 0xFF;
+                // A negative value prints with 2 to the power of its type's width added.
+                long bits;
+                if (arg instanceof Integer v) {
+                    bits = Integer.toUnsignedLong(v);
+                } else if (arg instanceof Long v) {
+                    bits = v;
+                } else if (arg instanceof Byte v) {
+                    bits = Byte.toUnsignedLong(v);
+                } else if (arg instanceof Short v) {
+                    bits = Short.toUnsignedLong(v);
                 } else {
                     throw conversionMismatch(d, arg);
                 }
+                // The sign flags are for BigInteger only.
                 d.mismatch(d.flags & (PLUS | SPACE | PAREN));
-                digits = hex ? Long.toHexString(value) : Long.toOctalString(value);
+                digits = octal ? Long.toOctalString(bits) : Long.toHexString(bits);
             }
+            String prefix = !d.has(ALTERNATE) ? "" : octal ? "0" : "0x";
             String text = signedText(d, negative, prefix, digits);
             pad(d, d.upper ? text.toUpperCase(Locale.ROOT) : text);
         }
