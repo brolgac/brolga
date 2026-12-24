@@ -55,9 +55,9 @@ use crate::{
         JrtCatchExceptionOp, JrtCheckCastArrayOp, JrtCheckCastClassOp, JrtCheckCastInterfaceOp,
         JrtCheckExceptionOp, JrtCheckReceiverOp, JrtClassWordOp, JrtClearExceptionOp, JrtCondBrOp,
         JrtConstClassOp, JrtConstF32Op, JrtConstF64Op, JrtConstI32Op, JrtConstI64Op,
-        JrtConstNullOp, JrtConstStringOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp,
-        JrtGlobalAddrOp, JrtICmpOp, JrtITableCallOp, JrtInitClassCheckOp, JrtInitClassOp,
-        JrtInstanceOfArrayOp, JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp,
+        JrtConstNullOp, JrtConstStringOp, JrtCurrentThreadOp, JrtDispatchCheckOp, JrtEnumLabelOp,
+        JrtFieldFactCheckOp, JrtGlobalAddrOp, JrtICmpOp, JrtITableCallOp, JrtInitClassCheckOp,
+        JrtInitClassOp, JrtInstanceOfArrayOp, JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp,
         JrtInstanceOfInterfaceOp, JrtLoadFieldOp, JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp,
         JrtMainArgsOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
         JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp,
@@ -200,9 +200,11 @@ struct NestedPath {
     step: i64,
 }
 
-/// The running task's thin word and thin-lock count, which the inline monitor paths read.
+/// What compiled code reads of the running task: its thin word and thin-lock count, which the
+/// inline monitor paths read, and its `Thread`.
 #[derive(Clone, Copy)]
-pub(super) struct MonitorData {
+pub(super) struct TaskData {
+    pub current_thread: DataId,
     pub tag: DataId,
     pub thin_locks: DataId,
 }
@@ -214,8 +216,9 @@ pub(super) struct ModuleCodegenState {
     pub stack_limit_data: DataId,
     /// `JRT_POLL_REQUESTED`, in a program that polls it.
     pub poll_requested_data: Option<DataId>,
-    /// `JRT_MONITOR_TAG` and `JRT_THIN_LOCKS`, in a program that can start a task.
-    pub monitor_data: Option<MonitorData>,
+    /// `JRT_CURRENT_THREAD`, `JRT_MONITOR_TAG` and `JRT_THIN_LOCKS`, in a program that can start a
+    /// task.
+    pub task_data: Option<TaskData>,
     pub gc_alloc_data: DataId,
     pub size_class_table_data: DataId,
     pub globals: FxHashMap<String, DataId>,
@@ -487,11 +490,24 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
         Ok(())
     }
 
+    /// Loads `JRT_CURRENT_THREAD`. The load is neither `readonly` nor `can_move`, so Cranelift
+    /// takes every call as a write to it and loads it again after one.
+    fn emit_current_thread(&mut self) -> ClifValue {
+        let data = self
+            .state
+            .task_data
+            .expect("only a program that can start a task keeps a thread for each task");
+        let address = self.data_address(data.current_thread);
+        self.builder
+            .ins()
+            .load(self.state.ptr_ty, MemFlagsData::trusted(), address, 0)
+    }
+
     /// Loads the lock word of `obj`, and gives the address of `JRT_THIN_LOCKS`.
     fn load_monitor_word(&mut self, obj: ClifValue) -> (MonitorWord, ClifValue) {
         let data = self
             .state
-            .monitor_data
+            .task_data
             .expect("only a program that can start a task lowers a monitor to calls");
         let tag_addr = self.data_address(data.tag);
         let count_addr = self.data_address(data.thin_locks);
@@ -2572,6 +2588,15 @@ impl EmitCranelift for JrtPollSignalOp {
 }
 
 #[op_interface_impl]
+impl EmitCranelift for JrtCurrentThreadOp {
+    fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        let thread = cx.emit_current_thread();
+        cx.bind(self.get_result(cx.ctx), thread);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
 impl EmitCranelift for JrtCheckExceptionOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
         let op = self.get_operation().deref(cx.ctx);
@@ -3011,6 +3036,7 @@ mod tests {
         assert!(op_impls_static::<JrtConstF32Op, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtConstF64Op, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtConstNullOp, dyn EmitCranelift>());
+        assert!(op_impls_static::<JrtCurrentThreadOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtConstStringOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtClassWordOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtConstClassOp, dyn EmitCranelift>());

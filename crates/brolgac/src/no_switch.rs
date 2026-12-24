@@ -447,6 +447,7 @@ impl Analysis<'_> {
         let node = match target {
             CallTarget::Direct(symbol) => Node::Function(self.sym_to_id[&symbol]),
             CallTarget::Runtime(symbol) => Node::Runtime(symbol),
+            CallTarget::CurrentThread => return Runs::Nodes(Vec::new()),
             CallTarget::ExceptionInit(init) => Node::Runtime(init.runtime_sym),
             CallTarget::VTable { receiver, slot } => Node::VTable { receiver, slot },
             CallTarget::ITable {

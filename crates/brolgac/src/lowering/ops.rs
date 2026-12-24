@@ -59,14 +59,14 @@ use crate::{
         JrtCheckCastArrayOp, JrtCheckCastClassOp, JrtCheckCastInterfaceOp, JrtCheckExceptionOp,
         JrtCheckReceiverOp, JrtClassWordOp, JrtClearExceptionOp, JrtCondBrOp, JrtConstClassOp,
         JrtConstF32Op, JrtConstF64Op, JrtConstI32Op, JrtConstI64Op, JrtConstNullOp,
-        JrtConstStringOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp, JrtICmpOp,
-        JrtITableCallOp, JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp,
-        JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadFieldOp,
-        JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp,
-        JrtMultiNewArrayOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp,
-        JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp, JrtPtrCmpOp, JrtPtrType,
-        JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp,
-        JrtUnwindReturnOp, JrtVTableCallOp, TypeTestTarget,
+        JrtConstStringOp, JrtCurrentThreadOp, JrtDispatchCheckOp, JrtEnumLabelOp,
+        JrtFieldFactCheckOp, JrtICmpOp, JrtITableCallOp, JrtInitClassCheckOp, JrtInitClassOp,
+        JrtInstanceOfArrayOp, JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp,
+        JrtInstanceOfInterfaceOp, JrtLoadFieldOp, JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp,
+        JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp, JrtNonnullFieldCheckOp,
+        JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp,
+        JrtPollSignalOp, JrtPtrCmpOp, JrtPtrType, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
+        JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp, JrtVTableCallOp, TypeTestTarget,
     },
     layout::{ArrayMetaLayout, Layouts},
     opt::{
@@ -998,6 +998,10 @@ impl LowerCx<'_> {
                     let check = JrtNonnullResultCheckOp::new(self.ctx, result, method);
                     self.emit(check);
                 }
+            }
+            CallTarget::CurrentThread => {
+                let load = JrtCurrentThreadOp::new(self.ctx);
+                self.emit_call_result(src_op, load, has_res);
             }
             CallTarget::ExceptionInit(init) => {
                 let mut args = args;

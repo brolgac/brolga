@@ -21,9 +21,9 @@ use brolgac::{
 use tempfile::TempDir;
 
 use super::super::common::{
-    assert_same_output, collect_files_with_ext, compile_program_to_executable_with_opts,
-    dies_with_test, fixtures_dir, javac_class_dir, runtime_staticlib, stdlib_classes, test_build,
-    under_asan,
+    assert_fixture_parity_all_modes, assert_same_output, collect_files_with_ext,
+    compile_program_to_executable_with_opts, dies_with_test, fixtures_dir, javac_class_dir,
+    runtime_staticlib, stdlib_classes, test_build, under_asan,
 };
 use super::has_exited;
 use crate::{
@@ -1154,6 +1154,13 @@ fn only_a_program_that_reaches_the_runner_links_the_scheduler() {
                 .collect::<Vec<_>>()
         );
     }
+}
+
+/// A frame that stays live while other tasks run, and every place the running thread changes,
+/// sees its own thread, lock ownership and thread-local values.
+#[test]
+fn the_current_thread_is_the_frames_own_across_every_switch() {
+    assert_fixture_parity_all_modes("CurrentThreadSwitches", &[]);
 }
 
 /// Each task's `Thread.currentThread()` is a virtual thread of its own, the same object across

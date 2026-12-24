@@ -656,7 +656,7 @@ fn emit_to_module<M: Module>(
         pending_exc_data,
         stack_limit_data,
         poll_requested_data: None,
-        monitor_data: None,
+        task_data: None,
         no_switch_data: None,
         no_switch_names: FxHashMap::default(),
         gc_alloc_data,
@@ -772,7 +772,8 @@ fn emit_to_module<M: Module>(
         import_hook_entries(module, &mut state.runtime_funcs)?;
     }
 
-    // A program that can start a task keeps its locks in the header word.
+    // A program that can start a task keeps its locks in the header word, and a thread for each
+    // task.
     if state
         .internal_funcs
         .contains_key(crate::tasks::RUNNER_SYMBOL.as_str())
@@ -782,7 +783,8 @@ fn emit_to_module<M: Module>(
                 .declare_data(name, Linkage::Import, true, false)
                 .map_err(|e| CompilerError::Codegen(e.to_string()))
         };
-        state.monitor_data = Some(emit::MonitorData {
+        state.task_data = Some(emit::TaskData {
+            current_thread: import("JRT_CURRENT_THREAD")?,
             tag: import("JRT_MONITOR_TAG")?,
             thin_locks: import("JRT_THIN_LOCKS")?,
         });
@@ -3036,7 +3038,7 @@ mod tests {
             pending_exc_data,
             stack_limit_data,
             poll_requested_data: None,
-            monitor_data: None,
+            task_data: None,
             no_switch_data: None,
             no_switch_names: FxHashMap::default(),
             gc_alloc_data,
@@ -4141,7 +4143,8 @@ mod tests {
         let mut import = |name: &str| {
             Module::declare_data(&mut module, name, Linkage::Import, true, false).unwrap()
         };
-        state.monitor_data = Some(emit::MonitorData {
+        state.task_data = Some(emit::TaskData {
+            current_thread: import("JRT_CURRENT_THREAD"),
             tag: import("JRT_MONITOR_TAG"),
             thin_locks: import("JRT_THIN_LOCKS"),
         });
@@ -4360,6 +4363,79 @@ mod tests {
                 }
             }
         }
+        brolga_rt::reset_runtime();
+    }
+
+    /// `Thread.currentThread` is one load, and Cranelift must take a call between two of them as a
+    /// write to the slot, or code would go on with the thread from before the call.
+    #[test]
+    fn the_current_thread_is_loaded_again_after_a_call() {
+        use crate::jrt_dialect::{JrtCallRuntimeOp, JrtCurrentThreadOp, JrtReturnOp};
+        use brolga_rt::tasks::JRT_CURRENT_THREAD;
+        use pliron::{identifier::Identifier, op::Op};
+        use std::ptr;
+        use std::sync::atomic::{AtomicPtr, Ordering};
+
+        static SEEN: AtomicPtr<JrtObjectHeader> = AtomicPtr::new(ptr::null_mut());
+        /// Changes the slot, as a call that switches tasks does.
+        unsafe extern "C" fn change(first: *mut JrtObjectHeader) {
+            SEEN.store(first, Ordering::Relaxed);
+            JRT_CURRENT_THREAD.store(ptr::without_provenance_mut(16), Ordering::Relaxed);
+        }
+
+        let _jit_guard = JIT_EXEC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = &mut Context::new();
+        let ptr_ty: TypeHandle = JrtPtrType::get(ctx).into();
+        let mut jit_builder = JITBuilder::with_isa(
+            build_jit_isa(VerifyCodegen::On).unwrap(),
+            cranelift_module::default_libcall_names(),
+        );
+        brolga_rt::for_each_runtime_symbol(|name, ptr| {
+            jit_builder.symbol(name, ptr);
+        });
+        jit_builder.symbol("jrt_set_current_thread", change as *const u8);
+        let mut module = JITModule::new(jit_builder);
+        let mut state = make_test_state(&mut module);
+        let mut import = |name: &str| {
+            Module::declare_data(&mut module, name, Linkage::Import, true, false).unwrap()
+        };
+        state.task_data = Some(emit::TaskData {
+            current_thread: import("JRT_CURRENT_THREAD"),
+            tag: import("JRT_MONITOR_TAG"),
+            thin_locks: import("JRT_THIN_LOCKS"),
+        });
+
+        let fn_ty = FunctionType::get(ctx, vec![], vec![ptr_ty]);
+        let f = FuncOp::new(ctx, Identifier::try_from("across").unwrap(), fn_ty);
+        let bb = f.get_entry_block(ctx);
+        let before = JrtCurrentThreadOp::new(ctx);
+        before.get_operation().insert_at_back(bb, ctx);
+        let first = before.get_result(ctx);
+        JrtCallRuntimeOp::new(ctx, "jrt_set_current_thread", vec![first], None)
+            .get_operation()
+            .insert_at_back(bb, ctx);
+        let after = JrtCurrentThreadOp::new(ctx);
+        after.get_operation().insert_at_back(bb, ctx);
+        let second = after.get_result(ctx);
+        JrtReturnOp::new(ctx, Some(second))
+            .get_operation()
+            .insert_at_back(bb, ctx);
+        compile_jrt_func(ctx, f, &mut module, &mut state);
+        module.finalize_definitions().unwrap();
+        let Some(cranelift_module::FuncOrDataId::Func(id)) = module.get_name("across") else {
+            panic!("missing JIT function");
+        };
+        // SAFETY: The function takes nothing and returns a pointer, with C's convention.
+        let across = unsafe {
+            std::mem::transmute::<*const u8, extern "C" fn() -> *mut JrtObjectHeader>(
+                module.get_finalized_function(id),
+            )
+        };
+
+        JRT_CURRENT_THREAD.store(ptr::without_provenance_mut(8), Ordering::Relaxed);
+        let got = across();
+        assert_eq!(SEEN.load(Ordering::Relaxed).addr(), 8);
+        assert_eq!(got.addr(), 16);
         brolga_rt::reset_runtime();
     }
 }

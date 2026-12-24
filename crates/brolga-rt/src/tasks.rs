@@ -70,7 +70,8 @@ pub struct Cooperative {
     pub(crate) main_returned: fn(i32) -> i32,
     /// `System.identityHashCode` of the object `obj`, whose header word is a lock.
     pub(crate) identity_hash: fn(*const JrtObjectHeader, &mut u32) -> u32,
-    pub(crate) current_thread: fn() -> *mut JrtObjectHeader,
+    /// No path. It keeps the place of the fields after it.
+    reserved: usize,
     pub(crate) set_current_thread: fn(*mut JrtObjectHeader),
     /// Begins the initialization of the class whose record is at the address, as
     /// `Scheduler::init_begin` does, and returns once the running task may test its state again.
@@ -99,7 +100,7 @@ pub static JRT_TASK_PATHS: Cooperative = Cooperative {
     hook_wait: None,
     main_returned,
     identity_hash,
-    current_thread,
+    reserved: 0,
     set_current_thread,
     init_begin,
     init_end,
@@ -138,6 +139,15 @@ pub static JRT_MONITOR_TAG: AtomicU32 = AtomicU32::new(tag_of(0));
 /// subtract 1; the scheduler keeps the count of a task that is not running.
 #[unsafe(no_mangle)]
 pub static JRT_THIN_LOCKS: AtomicU32 = AtomicU32::new(0);
+
+/// The running task's `Thread`, which compiled code loads: null in the OS stack's and a task's
+/// context before the thread first asks, in the hooks' task, and once a task has ended.
+///
+/// It copies the running context's slot ([`Tasks::thread_slot`]), which the collector roots, so
+/// it is not a root itself. Whatever changes the running context or its slot writes it:
+/// [`set_current_thread`], [`Tasks::prepare_switch`], [`end_task`] and [`reset`].
+#[unsafe(no_mangle)]
+pub static JRT_CURRENT_THREAD: AtomicPtr<JrtObjectHeader> = AtomicPtr::new(ptr::null_mut());
 
 /// The status a deadlock report ends the process with.
 const DEADLOCK_STATUS: i32 = 1;
@@ -185,13 +195,9 @@ fn identity_hash(obj: *const JrtObjectHeader, word: &mut u32) -> u32 {
     })
 }
 
-/// The running task's `Thread`, or null before it first asks for one.
-fn current_thread() -> *mut JrtObjectHeader {
-    with_tasks(|t| *t.thread_slot())
-}
-
 fn set_current_thread(thread: *mut JrtObjectHeader) {
     with_tasks(|t| *t.thread_slot() = thread);
+    JRT_CURRENT_THREAD.store(thread, Ordering::Relaxed);
 }
 
 fn thin_locks() -> u32 {
@@ -215,13 +221,6 @@ fn init_begin(record: usize) -> InitStart {
 
 fn init_end(record: usize) {
     with_tasks(|t| t.sched.init_end(InitKey(record)));
-}
-
-/// `Thread.currentThread()`'s slot for the running task: null in a program with one thread,
-/// whose library keeps the thread itself.
-#[unsafe(no_mangle)]
-pub extern "C" fn jrt_current_thread() -> *mut JrtObjectHeader {
-    cooperative().map_or(ptr::null_mut(), |c| (c.current_thread)())
 }
 
 /// The OS thread's slot and every task record slot, including empty ones.
@@ -1408,6 +1407,7 @@ impl Tasks {
             (fake, bounds)
         };
         self.current = to;
+        JRT_CURRENT_THREAD.store(*self.thread_slot(), Ordering::Relaxed);
         Switch {
             save_sp,
             load_sp,
@@ -1573,6 +1573,7 @@ fn end_task() -> ! {
             .take()
             .expect("a running task has a record");
         t.current = Ctx::Ended;
+        JRT_CURRENT_THREAD.store(ptr::null_mut(), Ordering::Relaxed);
         while t.records.last().is_some_and(Option::is_none) {
             t.records.pop();
         }
@@ -1652,6 +1653,7 @@ pub(crate) fn reset() {
         .clear();
     JRT_MONITOR_TAG.store(tag_of(0), Ordering::Relaxed);
     JRT_THIN_LOCKS.store(0, Ordering::Relaxed);
+    JRT_CURRENT_THREAD.store(ptr::null_mut(), Ordering::Relaxed);
     END_CLAIMED.store(false, Ordering::SeqCst);
     assert!(
         !BORROWED.load(Ordering::Relaxed),
@@ -1973,7 +1975,7 @@ pub static JRT_HOOK_TASK_PATHS: Cooperative = Cooperative {
     hook_wait: Some(hooked_wait),
     main_returned,
     identity_hash,
-    current_thread,
+    reserved: 0,
     set_current_thread,
     init_begin,
     init_end,
@@ -2356,6 +2358,40 @@ mod tests {
         while jrt_task_live() > 0 {
             jrt_task_yield();
         }
+    }
+
+    /// A `Thread` the slot can hold. Nothing collects, so nothing reads it.
+    fn fake_thread(n: usize) -> *mut JrtObjectHeader {
+        ptr::without_provenance_mut(n * 16)
+    }
+
+    fn loaded() -> *mut JrtObjectHeader {
+        JRT_CURRENT_THREAD.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "inline assembly")]
+    fn the_current_thread_slot_follows_the_running_task() {
+        fn body() {
+            assert_eq!(loaded(), ptr::null_mut(), "a new task has not asked");
+            jrt_set_current_thread(fake_thread(2));
+            assert_eq!(loaded(), fake_thread(2));
+            jrt_task_yield();
+            assert_eq!(loaded(), fake_thread(2));
+            log("body ran");
+        }
+        with_runner(|| {
+            assert_eq!(loaded(), ptr::null_mut());
+            jrt_set_current_thread(fake_thread(1));
+            spawn(body);
+            assert_eq!(loaded(), fake_thread(1), "a start does not switch");
+            jrt_task_yield();
+            assert_eq!(loaded(), fake_thread(1));
+            yield_until_done();
+            assert_eq!(loaded(), fake_thread(1), "after a task ended");
+            assert_eq!(take_log(), ["body ran"]);
+        });
+        assert_eq!(loaded(), ptr::null_mut(), "a reset clears the slot");
     }
 
     #[test]

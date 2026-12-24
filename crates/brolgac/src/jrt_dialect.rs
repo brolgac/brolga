@@ -269,6 +269,31 @@ impl JrtConstNullOp {
     }
 }
 
+/// Loads the running task's `Thread`, null before the thread first asks for one. A call may
+/// switch tasks, so the load is never carried over one (see `emit_current_thread`).
+#[pliron_op(
+    name = "jrt.current_thread",
+    format = "`:` type($0)",
+    interfaces = [NOpdsInterface<0>, OneResultInterface],
+    verifier = "succ",
+)]
+pub struct JrtCurrentThreadOp;
+
+impl JrtCurrentThreadOp {
+    pub fn new(ctx: &mut Context) -> Self {
+        let ptr_ty = JrtPtrType::get(ctx).into();
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![ptr_ty],
+            vec![],
+            vec![],
+            0,
+        );
+        Self { op }
+    }
+}
+
 /// Loads from a function-local variable slot.
 #[pliron_op(
     name = "jrt.local_load",
