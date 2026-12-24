@@ -16,6 +16,17 @@ import java.util.TreeSet;
 
 /** Permissions, access checks, and creating files and folders with initial attributes. */
 public class FilesPermissions {
+    /**
+     * A file of root's on Linux and macOS. macOS refuses to change or link it, as Linux does. For a
+     * file such as {@code /etc/passwd} it asks the person at the screen first, and the call waits.
+     */
+    static final Path OF_ROOT = Path.of("/usr/bin/env");
+
+    /** Whether root runs this, for whom a change to {@link #OF_ROOT} could succeed. */
+    static boolean isRoot() throws IOException {
+        return Files.getOwner(Path.of("f")).equals(Files.getOwner(Path.of("/")));
+    }
+
     interface Call {
         Object run() throws Exception;
     }
@@ -138,7 +149,7 @@ public class FilesPermissions {
         return sets;
     }
 
-    static void setting() {
+    static void setting() throws IOException {
         Path p = Path.of("setting");
         Path d = Path.of("setdir");
         check("make", () -> Files.writeString(p, "x") + " " + Files.createDirectory(d));
@@ -192,8 +203,10 @@ public class FilesPermissions {
                 PosixFilePermissions.fromString("rw-------")));
         check("set in a locked directory", () -> Files.setPosixFilePermissions(Path.of("locked/f"),
                 PosixFilePermissions.fromString("rw-------")));
-        check("set on another user's file", () -> Files.setPosixFilePermissions(Path.of("/etc/passwd"),
-                PosixFilePermissions.fromString("rw-r--r--")));
+        if (!isRoot()) {
+            check("set on another user's file", () -> Files.setPosixFilePermissions(OF_ROOT,
+                    PosixFilePermissions.fromString("rwxr-xr-x")));
+        }
         check("set on the root", () -> Files.setPosixFilePermissions(Path.of("/"),
                 PosixFilePermissions.fromString("rwxr-xr-x")));
         check("set null path", () -> Files.setPosixFilePermissions(null, PosixFilePermissions.fromString("rw-------")));
