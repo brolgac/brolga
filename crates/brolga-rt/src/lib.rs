@@ -4676,7 +4676,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 346 } else { 345 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 347 } else { 346 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -4914,6 +4914,11 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             rt1(
                 "jrt_local_utc_offset",
                 host::jrt_local_utc_offset,
+                MayThrow::No,
+            ),
+            rt0(
+                "jrt_zone_keeps_posix",
+                host::jrt_zone_keeps_posix,
                 MayThrow::No,
             ),
             rt1("jrt_random_bytes", host::jrt_random_bytes, MayThrow::No),

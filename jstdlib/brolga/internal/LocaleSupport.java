@@ -377,8 +377,9 @@ public final class LocaleSupport {
         if (setting.isEmpty()) {
             return "";
         }
-        return isSystemLanguage(setting) ? "JAVA_TOOL_OPTIONS=\"-Duser.language=en -Duser.country=US\""
-                : "LC_ALL=C.UTF-8";
+        // Without the last option, the script of a language such as zh-Hans would stay.
+        return isSystemLanguage(setting)
+                ? "JAVA_TOOL_OPTIONS=\"-Duser.language=en -Duser.country=US -Duser.script=\"" : "LC_ALL=C.UTF-8";
     }
 
     /** Whether a setting is the language of macOS, which the locale variables do not change. */

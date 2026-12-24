@@ -36,6 +36,9 @@ final class DefaultZone {
 
     private static native int utcOffset(long epochSecond);
 
+    /** Whether the system the program is built for keeps {@code posix/} in {@code TZ}: 1 on macOS, else 0. */
+    private static native int keepsPosix();
+
     static String id() {
         String tz = System.getProperty("user.timezone");
         if (tz == null || tz.isEmpty()) {
@@ -46,7 +49,7 @@ final class DefaultZone {
             id = fromLocaltime();
         } else {
             id = tz.startsWith(":") ? tz.substring(1) : tz;
-            if (!"Mac OS X".equals(System.getProperty("os.name"))) {
+            if (keepsPosix() == 0) {
                 id = withoutPosix(id);
             }
         }

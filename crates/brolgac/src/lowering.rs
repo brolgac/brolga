@@ -1612,6 +1612,12 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "(J)I",
         "jrt_local_utc_offset",
     ),
+    static_rt(
+        "java/util/DefaultZone",
+        "keepsPosix",
+        "()I",
+        "jrt_zone_keeps_posix",
+    ),
     static_rt("java/util/UUID", "randomBytes", "([B)V", "jrt_random_bytes"),
     static_rt(
         crate::tasks::SCHEDULER_CLASS,

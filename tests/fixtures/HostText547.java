@@ -2,7 +2,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Text that the host gives a program: the environment, the working folder and a property set in
+ * Text that the host gives a program: the environment and a property set in
  * {@code JAVA_TOOL_OPTIONS}. Everything outside ASCII is printed as a number, whatever the locale.
  */
 public class HostText547 {

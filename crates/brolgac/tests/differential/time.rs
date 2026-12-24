@@ -793,6 +793,15 @@ fn java_time_default_zone_matches_openjdk() {
     }
 }
 
+/// Whether `posix/` is dropped depends on the system, not on the name of it that a program is told.
+#[test]
+fn a_zone_name_is_read_the_same_under_another_os_name() {
+    for name in ["-Dos.name=Linux", "-Dos.name=\"Mac OS X\""] {
+        let env = [("TZ", "posix/Asia/Tokyo"), ("JAVA_TOOL_OPTIONS", name)];
+        assert_fixture_parity_all_modes("TimeDefaultZone", &env);
+    }
+}
+
 /// Offsets, instants and every `now()` form, under each kind of `TZ` that needs no zone rules.
 #[test]
 fn java_time_offsets_and_now_match_openjdk() {
