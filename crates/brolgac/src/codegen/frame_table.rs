@@ -3,6 +3,7 @@
 use rustc_hash::FxHashMap;
 use std::{
     collections::BTreeMap,
+    fmt::Write as _,
     mem::{offset_of, size_of},
 };
 
@@ -10,10 +11,13 @@ use brolga_frontend::{
     ChainId, MessageId, MethodIdx, NullAction, NullSource, RUNTIME_GLUE_PACKAGE, is_library_class,
     mangle_method_symbol,
 };
-use brolga_rt::frame_format::{
-    FrameTable, METHOD_HIDDEN, METHOD_LIBRARY, METHOD_LOGGER, NULL_ASSIGN_FIELD, NULL_FIXED,
-    NULL_INVOKE, NULL_READ_FIELD, SOURCE_EXPRESSION, SOURCE_NONE, SOURCE_RESULT, write,
-    write_optional,
+use brolga_rt::{
+    c_calls::{CCallSite, CCallSites},
+    frame_format::{
+        FrameTable, METHOD_HIDDEN, METHOD_LIBRARY, METHOD_LOGGER, NULL_ASSIGN_FIELD, NULL_FIXED,
+        NULL_INVOKE, NULL_READ_FIELD, SOURCE_EXPRESSION, SOURCE_NONE, SOURCE_RESULT, write,
+        write_optional,
+    },
 };
 use cranelift_codegen::{CompiledCode, ir::SourceLoc};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
@@ -24,6 +28,19 @@ use crate::{CompilerError, layout::offset_u32, lowering::JrtFrames};
 /// The source location codegen gives the instructions of a `jrt` op with frame chain `chain`.
 pub(super) fn chain_srcloc(chain: Option<ChainId>) -> SourceLoc {
     chain.map_or_else(SourceLoc::default, |c| SourceLoc::new(c.0))
+}
+
+/// Marks the source location of an instruction that calls C, so that its return address can be
+/// told from those of calls to the runtime and to Java. No chain is numbered this high.
+const TO_C: u32 = 1 << 30;
+
+/// The source location of a call to C with frame chain `chain`.
+pub(super) fn c_call_srcloc(chain: ChainId) -> SourceLoc {
+    assert!(
+        chain.0 < TO_C,
+        "a frame chain's number leaves the mark free"
+    );
+    SourceLoc::new(chain.0 | TO_C)
 }
 
 /// Makes source locations in `func` relative to 0. Cranelift stores each one relative to the
@@ -38,10 +55,15 @@ pub(super) fn pin_srcloc_base(func: &mut cranelift_codegen::ir::Function) {
     );
 }
 
+/// The frame chains of one function's calls, and those of its calls to C among them.
+pub(super) type CallSites = (Vec<(u32, ChainId)>, Vec<(u32, ChainId)>);
+
 /// The calls of one compiled function, as return-address offsets and frame chains.
 pub(super) struct FunctionSites {
     pub func_id: FuncId,
     pub sites: Vec<(u32, ChainId)>,
+    /// Those of `sites` that call C.
+    pub to_c: Vec<(u32, ChainId)>,
 }
 
 /// Reads the frame chain of every call in `compiled`, function `symbol`. A call takes the source
@@ -49,14 +71,11 @@ pub(super) struct FunctionSites {
 /// it reports the line of the call and never that of the next statement. In a function lowered
 /// from a Java method, every call has a chain; one that lacks it would drop a frame from every
 /// trace through it.
-pub(super) fn call_sites(
-    compiled: &CompiledCode,
-    symbol: &str,
-    frames: &JrtFrames,
-) -> Vec<(u32, ChainId)> {
+pub(super) fn call_sites(compiled: &CompiledCode, symbol: &str, frames: &JrtFrames) -> CallSites {
     let srclocs = compiled.buffer.get_srclocs_sorted();
     let java = frames.java_funcs.contains(symbol);
     let mut sites = Vec::new();
+    let mut to_c = Vec::new();
     for call in compiled.buffer.call_sites() {
         let at = call.ret_addr - 1;
         let idx = srclocs.partition_point(|s| s.end <= at);
@@ -66,7 +85,13 @@ pub(super) fn call_sites(
             .map(|s| s.loc.as_abs())
             .filter(|loc| !loc.is_default());
         match loc {
-            Some(loc) => sites.push((call.ret_addr, ChainId(loc.bits()))),
+            Some(loc) => {
+                let site = (call.ret_addr, ChainId(loc.bits() & !TO_C));
+                sites.push(site);
+                if loc.bits() & TO_C != 0 {
+                    to_c.push(site);
+                }
+            }
             None => assert!(
                 !java,
                 "call at offset {at:#x} of `{symbol}` has no frame chain, so a stack trace \
@@ -74,7 +99,7 @@ pub(super) fn call_sites(
             ),
         }
     }
-    sites
+    (sites, to_c)
 }
 
 /// Encodes the calls of every function as the frame table stream (`brolga_rt::frame_format`)
@@ -172,6 +197,109 @@ pub(super) fn emit_frame_table<M: Module>(
         .map_err(codegen_error)?;
     module.define_data(id, &desc).map_err(codegen_error)?;
     Ok(id)
+}
+
+/// The start of every line that says a program waits for C.
+const WAITING: &str = "brolgac: call to C has not returned";
+
+/// Defines the `CCallSites` that `brolga_rt::c_calls` reads: where each call to C returns to,
+/// with the line that names its innermost Java frame as a stack trace would, and the line for a
+/// library that is being loaded.
+pub(super) fn emit_c_call_sites<M: Module>(
+    module: &mut M,
+    functions: &[FunctionSites],
+    frames: &JrtFrames,
+) -> Result<DataId, CompilerError> {
+    let mut lines = format!("{WAITING}: loading a library\n");
+    let loading_len = lines.len();
+    let mut sites: Vec<(FuncId, u32, usize, usize)> = Vec::new();
+    for function in functions {
+        for &(return_offset, chain) in &function.to_c {
+            let frame = frames.chains.get(chain);
+            let (class, name, file) = shown_method(frames, frame.method);
+            let place = match (file, frame.line) {
+                (Some(file), Some(line)) => format!("{file}:{line}"),
+                (Some(file), None) => file,
+                (None, _) => "Unknown Source".to_owned(),
+            };
+            let start = lines.len();
+            writeln!(
+                lines,
+                "{WAITING}: {}.{name}({place})",
+                class.replace('/', ".")
+            )
+            .expect("writing to a string succeeds");
+            sites.push((function.func_id, return_offset, start, lines.len() - start));
+        }
+    }
+    let lines_id = define_readonly_bytes(module, "jrt_c_call_lines", lines.as_bytes(), 1)?;
+
+    let size = size_of::<CCallSite>();
+    let mut raw = vec![0u8; sites.len().max(1) * size];
+    for (i, &(_, return_offset, _, len)) in sites.iter().enumerate() {
+        let at = i * size + offset_of!(CCallSite, return_offset);
+        raw[at..at + 4].copy_from_slice(&return_offset.to_le_bytes());
+        let at = i * size + offset_of!(CCallSite, line_len);
+        raw[at..at + 8].copy_from_slice(&(len as u64).to_le_bytes());
+    }
+    let mut desc = DataDescription::new();
+    desc.set_align(8);
+    desc.define(raw.into_boxed_slice());
+    let text = module.declare_data_in_data(lines_id, &mut desc);
+    for (i, &(func_id, _, start, _)) in sites.iter().enumerate() {
+        let function = module.declare_func_in_data(func_id, &mut desc);
+        desc.write_function_addr(
+            offset_u32(i * size + offset_of!(CCallSite, function)),
+            function,
+        );
+        desc.write_data_addr(
+            offset_u32(i * size + offset_of!(CCallSite, line)),
+            text,
+            i64::try_from(start).expect("the lines fit in i64"),
+        );
+    }
+    let sites_id = module
+        .declare_data("jrt_c_call_site_list", Linkage::Local, false, false)
+        .map_err(codegen_error)?;
+    module.define_data(sites_id, &desc).map_err(codegen_error)?;
+
+    let mut raw = vec![0u8; size_of::<CCallSites>()];
+    for (at, value) in [
+        (offset_of!(CCallSites, count), sites.len()),
+        (offset_of!(CCallSites, loading_len), loading_len),
+    ] {
+        raw[at..at + 8].copy_from_slice(&(value as u64).to_le_bytes());
+    }
+    let mut desc = DataDescription::new();
+    desc.set_align(8);
+    desc.define(raw.into_boxed_slice());
+    for (data, at) in [
+        (sites_id, offset_of!(CCallSites, sites)),
+        (lines_id, offset_of!(CCallSites, loading)),
+    ] {
+        let value = module.declare_data_in_data(data, &mut desc);
+        desc.write_data_addr(offset_u32(at), value, 0);
+    }
+    let id = module
+        .declare_data("jrt_c_call_sites", Linkage::Local, false, false)
+        .map_err(codegen_error)?;
+    module.define_data(id, &desc).map_err(codegen_error)?;
+    Ok(id)
+}
+
+/// The class, name and source file a trace shows for a method. The Java body of a built-in
+/// class's method is named as that method, so it is not hidden with the rest of the runtime glue.
+fn shown_method(frames: &JrtFrames, idx: MethodIdx) -> (String, String, Option<String>) {
+    let id = frames.chains.method(idx);
+    let symbol = mangle_method_symbol(&id.class, &id.name, &id.descriptor);
+    match frames.helper_methods.get(&symbol) {
+        Some((class, name)) => (class.clone(), name.clone(), None),
+        None => (
+            id.class.clone(),
+            id.name.clone(),
+            frames.source_files.get(&id.class).cloned(),
+        ),
+    }
 }
 
 fn len_u32(len: usize) -> u32 {
@@ -307,22 +435,12 @@ impl<'a> TableBuilder<'a> {
         index
     }
 
-    /// A method's record. The Java body of a built-in class's method is named as that method,
-    /// so it is not hidden with the rest of the runtime glue.
+    /// A method's record, under the names [`shown_method`] gives it.
     fn method(&mut self, idx: MethodIdx) -> u32 {
         if let Some(&index) = self.method_index.get(&idx) {
             return index;
         }
-        let id = self.frames_in.chains.method(idx);
-        let symbol = mangle_method_symbol(&id.class, &id.name, &id.descriptor);
-        let (class, name, file) = match self.frames_in.helper_methods.get(&symbol) {
-            Some((class, name)) => (class.clone(), name.clone(), None),
-            None => (
-                id.class.clone(),
-                id.name.clone(),
-                self.frames_in.source_files.get(&id.class).cloned(),
-            ),
-        };
+        let (class, name, file) = shown_method(self.frames_in, idx);
         let mut flags = 0;
         if is_library_class(&class) {
             flags |= METHOD_LIBRARY;

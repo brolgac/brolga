@@ -92,6 +92,25 @@ fn class_comparisons_use_header_metadata_and_match_openjdk() {
 }
 
 #[test]
+fn primitive_array_tests_compare_one_class_record_and_match_openjdk() {
+    let (unopt, opt) = assert_fixture_parity_keeping_every_body("PrimitiveArrayTests");
+    for artifacts in [&unopt, &opt] {
+        let ir_of = |method: &str, descriptor: &str| {
+            let symbol =
+                brolga_frontend::mangle_method_symbol("PrimitiveArrayTests", method, descriptor);
+            extract_func_ir(artifacts.jrt_ir(), &symbol).to_owned()
+        };
+        let literals = ir_of("literal", "(I)Ljava/lang/Class;");
+        assert_eq!(
+            literals.matches("jrt.const_primitive_class").count(),
+            9,
+            "{literals}"
+        );
+        assert!(!literals.contains("jrt.call_runtime"), "{literals}");
+    }
+}
+
+#[test]
 fn class_literal_comparisons_use_header_metadata_and_match_openjdk() {
     let (unopt, opt) = assert_fixture_parity_keeping_every_body("ClassLiteralCompare");
     let ir_of = |artifacts: &CompileArtifacts, method: &str, descriptor: &str| {
@@ -104,7 +123,7 @@ fn class_literal_comparisons_use_header_metadata_and_match_openjdk() {
         assert_eq!(ir.matches("jrt.class_word").count(), count, "{ir}");
         assert_eq!(ir.matches("jrt.icmp").count(), count, "{ir}");
         assert!(!ir.contains("jrt_object_get_class"), "{ir}");
-        assert!(!ir.contains("jrt_primitive_class"), "{ir}");
+        assert!(!ir.contains("jrt.const_primitive_class"), "{ir}");
         assert!(!ir.contains("jrt.const_class"), "{ir}");
     };
     let object = "(Ljava/lang/Object;)Z";
@@ -133,7 +152,10 @@ fn class_literal_comparisons_use_header_metadata_and_match_openjdk() {
             "{primitives}"
         );
         assert!(!primitives.contains("jrt_object_get_class"), "{primitives}");
-        assert!(!primitives.contains("jrt_primitive_class"), "{primitives}");
+        assert!(
+            !primitives.contains("jrt.const_primitive_class"),
+            "{primitives}"
+        );
 
         let literals = ir_of(artifacts, "twoLiterals", "()Z");
         assert_eq!(literals.matches("jrt.const_class").count(), 2, "{literals}");
@@ -2176,6 +2198,29 @@ fn guards_dominated_by_the_same_class_are_erased() {
     }
 }
 
+/// The raw bit casts keep every bit, and a method's own calls of them are instructions.
+#[test]
+fn raw_bit_casts_keep_every_bit_and_are_instructions() {
+    use brolga_frontend::mangle_method_symbol;
+
+    let entry = "RawBitCasts";
+    let (_, opt) = assert_fixture_parity_keeping_ir(entry);
+    for (descriptor, casts) in [
+        ("(I[F)I", ["bits2f", "f2bits"]),
+        ("(J[D)J", ["bits2d", "d2bits"]),
+    ] {
+        let symbol = mangle_method_symbol(entry, "through", descriptor);
+        let ir = extract_func_ir(opt.java_ir(), &symbol);
+        assert!(!ir.contains("java.invoke_static"), "{ir}");
+        for cast in casts {
+            assert!(
+                ir.contains(&format!("java.unaryop builtin.string \"{cast}\"")),
+                "{ir}"
+            );
+        }
+    }
+}
+
 /// Writes `source` as `<class_name>.java` in a new folder and checks it against the JVM with all
 /// optimizations on.
 fn assert_generated_parity(class_name: &str, source: &str) {
@@ -2995,7 +3040,7 @@ fn reachable_check_is_clean_exactly_when_compile_succeeds() {
             "DispatchGap",
             "abstract class Clock { abstract long now(); }\n\
              class FixedClock extends Clock { long now() { return 1; } }\n\
-             class SystemClock extends Clock { long now() { return System.mapLibraryName(\"HOME\").length(); } }\n\
+             class SystemClock extends Clock { long now() { return Character.getName(65).length(); } }\n\
              public class DispatchGap {\n\
                  public static void main(String[] args) {\n\
                      Clock c = args.length > 0 ? new SystemClock() : new FixedClock();\n\
@@ -3006,7 +3051,7 @@ fn reachable_check_is_clean_exactly_when_compile_succeeds() {
         ),
         (
             "InitGap",
-            "class Started { static final long AT = System.mapLibraryName(\"HOME\").length(); static long at() { return AT; } }\n\
+            "class Started { static final long AT = Character.getName(65).length(); static long at() { return AT; } }\n\
              public class InitGap {\n\
                  public static void main(String[] args) { System.out.println(Started.at() > 0); }\n\
              }\n",
@@ -3063,7 +3108,7 @@ fn finding_in_inlined_code_names_the_inlined_method() {
          }\n\
          class Stamp {\n\
              static long of(int base) {\n\
-                 return base + System.mapLibraryName(\"HOME\").length();\n\
+                 return base + Character.getName(65).length();\n\
              }\n\
          }\n",
     )
@@ -3076,7 +3121,7 @@ fn finding_in_inlined_code_names_the_inlined_method() {
         &workdir.path().join("InlinedGap"),
         OptConfig::all_enabled(),
     )
-    .expect_err("System.mapLibraryName is unsupported");
+    .expect_err("Character.getName is unsupported");
     let location = &err.finding().expect("compile stops at a finding").location;
     assert_eq!(
         (location.class.as_str(), location.method_name.as_str()),

@@ -9,15 +9,16 @@ use brolga_frontend::{
     BytecodeSite, ChainId, Finding, FindingKind, MethodId, ProgramMetadata,
     java_dialect::{
         ElemKind, JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaBinOp, JavaBrOp,
-        JavaCastProofCheckOp, JavaCatchExceptionOp, JavaCheckCastOp, JavaCheckExceptionOp,
-        JavaCheckReceiverOp, JavaClearExceptionOp, JavaCmpPred, JavaCondBrOp, JavaConstClassOp,
-        JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp, JavaConstNullOp,
-        JavaConstPrimitiveClassOp, JavaConstStringOp, JavaDispatchCheckOp, JavaEnumLabelOp,
-        JavaFieldFactCheckOp, JavaFieldValueFactCheckOp, JavaGetFieldOp, JavaGetStaticOp,
-        JavaICmpOp, JavaInitClassCheckOp, JavaInitClassOp, JavaInstanceOfFoldCheckOp,
-        JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp,
-        JavaInvokeVirtualOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaMonitorEnterOp,
-        JavaMonitorExitOp, JavaMultiNewArrayOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
+        JavaCCallOp, JavaCastProofCheckOp, JavaCatchExceptionOp, JavaCheckCastOp,
+        JavaCheckExceptionOp, JavaCheckReceiverOp, JavaClearExceptionOp, JavaCmpPred, JavaCondBrOp,
+        JavaConstClassOp, JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp,
+        JavaConstNullOp, JavaConstPrimitiveClassOp, JavaConstStringOp, JavaDispatchCheckOp,
+        JavaEnumLabelOp, JavaFieldFactCheckOp, JavaFieldValueFactCheckOp, JavaGetFieldOp,
+        JavaGetStaticOp, JavaICmpOp, JavaInitClassCheckOp, JavaInitClassOp,
+        JavaInstanceOfFoldCheckOp, JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp,
+        JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLocalLoadOp, JavaLocalStoreOp,
+        JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp, JavaNativeLoadOp,
+        JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
         JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaPollSignalOp,
         JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType,
         JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp,
@@ -55,18 +56,20 @@ use crate::{
     execution::JavaThreads,
     jrt_dialect::{
         JrtAllocArrayOp, JrtAllocObjectOp, JrtArrayLengthOp, JrtArrayLoadOp, JrtArrayStoreOp,
-        JrtBinOp, JrtBrOp, JrtCallOp, JrtCallRuntimeOp, JrtCastProofCheckOp, JrtCatchExceptionOp,
-        JrtCheckCastArrayOp, JrtCheckCastClassOp, JrtCheckCastInterfaceOp, JrtCheckExceptionOp,
-        JrtCheckReceiverOp, JrtClassWordOp, JrtClearExceptionOp, JrtCondBrOp, JrtConstClassOp,
-        JrtConstF32Op, JrtConstF64Op, JrtConstI32Op, JrtConstI64Op, JrtConstNullOp,
-        JrtConstStringOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp, JrtICmpOp,
-        JrtITableCallOp, JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp,
-        JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadFieldOp,
-        JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp,
-        JrtMultiNewArrayOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp,
-        JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp, JrtPtrCmpOp, JrtPtrType,
-        JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp, JrtStringHashCodeOp, JrtSwitchOp,
-        JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp, JrtVTableCallOp, TypeTestTarget,
+        JrtBinOp, JrtBrOp, JrtCCallOp, JrtCallOp, JrtCallRuntimeOp, JrtCastProofCheckOp,
+        JrtCatchExceptionOp, JrtCheckCastArrayOp, JrtCheckCastClassOp, JrtCheckCastInterfaceOp,
+        JrtCheckExceptionOp, JrtCheckReceiverOp, JrtClassWordOp, JrtClearExceptionOp, JrtCondBrOp,
+        JrtConstClassOp, JrtConstF32Op, JrtConstF64Op, JrtConstI32Op, JrtConstI64Op,
+        JrtConstNullOp, JrtConstPrimitiveClassOp, JrtConstStringOp, JrtCurrentThreadOp,
+        JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp, JrtICmpOp, JrtITableCallOp,
+        JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp, JrtInstanceOfClassOp,
+        JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadFieldOp, JrtLoadGlobalOp,
+        JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
+        JrtNativeLoadOp, JrtNativeStoreOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp,
+        JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp,
+        JrtPtrCmpOp, JrtPtrType, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
+        JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp,
+        JrtVTableCallOp, TypeTestTarget,
     },
     layout::{ArrayMetaLayout, Layouts},
     opt::{
@@ -429,17 +432,9 @@ impl LowerToJrt for JavaConstPrimitiveClassOp {
             cx.emit_and_bind(src_res, word);
             return Ok(());
         }
-        let descriptor = JrtConstI32Op::new(cx.ctx, self.descriptor(cx.ctx) as i32);
-        let descriptor_val = descriptor.get_result(cx.ctx);
-        cx.emit(descriptor);
-        let res_ty = lower_type(cx.ctx, self.get_result(cx.ctx).get_type(cx.ctx));
-        let call = JrtCallRuntimeOp::new(
-            cx.ctx,
-            "jrt_primitive_class",
-            vec![descriptor_val],
-            Some(res_ty),
-        );
-        cx.emit_call_result(self.get_operation(), call, true);
+        let src_res = self.get_result(cx.ctx);
+        let lowered = JrtConstPrimitiveClassOp::new(cx.ctx, self.descriptor(cx.ctx));
+        cx.emit_and_bind(src_res, lowered);
         Ok(())
     }
 }
@@ -504,6 +499,48 @@ impl LowerToJrt for JavaUnaryOp {
         let kind = self.kind(cx.ctx);
         let lowered = JrtUnaryOp::new(cx.ctx, kind, input, ty);
         cx.emit_and_bind(src_res, lowered);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
+impl LowerToJrt for JavaNativeLoadOp {
+    fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        let address = cx.operand(self, 0);
+        let src_res = self.get_result(cx.ctx);
+        let ty = lower_type(cx.ctx, src_res.get_type(cx.ctx));
+        let kind = self.kind(cx.ctx);
+        let lowered = JrtNativeLoadOp::new(cx.ctx, kind, address, ty);
+        cx.emit_and_bind(src_res, lowered);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
+impl LowerToJrt for JavaNativeStoreOp {
+    fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        let address = cx.operand(self, 0);
+        let value = cx.operand(self, 1);
+        let kind = self.kind(cx.ctx);
+        let lowered = JrtNativeStoreOp::new(cx.ctx, kind, address, value);
+        cx.emit(lowered);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
+impl LowerToJrt for JavaCCallOp {
+    fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        let signature = self.signature(cx.ctx);
+        let src_op = self.get_operation();
+        let count = src_op.deref(cx.ctx).get_num_operands();
+        let operands = (0..count).map(|i| cx.operand(self, i)).collect();
+        let result = signature.result.map(|_| {
+            let ty = src_op.deref(cx.ctx).get_result(0).get_type(cx.ctx);
+            lower_type(cx.ctx, ty)
+        });
+        let lowered = JrtCCallOp::new(cx.ctx, &signature, operands, result);
+        cx.emit_call_result(src_op, lowered, result.is_some());
         Ok(())
     }
 }
@@ -1004,6 +1041,10 @@ impl LowerCx<'_> {
                     let check = JrtNonnullResultCheckOp::new(self.ctx, result, method);
                     self.emit(check);
                 }
+            }
+            CallTarget::CurrentThread => {
+                let load = JrtCurrentThreadOp::new(self.ctx);
+                self.emit_call_result(src_op, load, has_res);
             }
             CallTarget::ExceptionInit(init) => {
                 let mut args = args;
@@ -1606,6 +1647,9 @@ mod tests {
         assert!(op_impls_static::<JavaLocalStoreOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaBinOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaUnaryOp, dyn LowerToJrt>());
+        assert!(op_impls_static::<JavaNativeLoadOp, dyn LowerToJrt>());
+        assert!(op_impls_static::<JavaNativeStoreOp, dyn LowerToJrt>());
+        assert!(op_impls_static::<JavaCCallOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaICmpOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaRefCmpOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaNewOp, dyn LowerToJrt>());

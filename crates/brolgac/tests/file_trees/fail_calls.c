@@ -12,6 +12,10 @@
    WAIT_RENAMEAT2_SKIP the number of such renames to let through first. WAIT_UNLINK_ASIDE_REACHED and
    WAIT_UNLINK_ASIDE_READY do the same for the removal of a temporary name. FAIL_FCHMOD fails the
    first fchmod call with EPERM, and WAIT_FCHMOD_REACHED and WAIT_FCHMOD_READY hold that call first.
+   WAIT_MKDIRAT_REACHED and WAIT_MKDIRAT_READY hold the first mkdir or mkdirat call.
+   SAME_STAT_AS names a file holding an inode number, a creation time and a modification time, each
+   time as seconds and nanoseconds. Once it exists, statx reports them for every temporary name, as
+   for a file that a volume like FAT32 cannot tell from an earlier one.
    FAIL_STATX_OF fails with EIO every statx of an open file whose path contains it. AWAY_AFTER_RESTORE names a
    file that is moved to "<name>-away" as soon as it is renamed back from a temporary name.
    BIRTH_FOLLOWS_MODIFIED makes statx report no creation time later than the modification time,
@@ -135,6 +139,25 @@ int renameat2(int old_dir, const char *old_name, int new_dir, const char *new_na
     return result;
 }
 
+static void report_as(const char *path, struct statx *out) {
+    FILE *file = fopen(path, "r");
+    if (!file) {
+        return;
+    }
+    unsigned long long inode;
+    long long born, modified;
+    unsigned born_nanos, modified_nanos;
+    if (fscanf(file, "%llu %lld %u %lld %u", &inode, &born, &born_nanos, &modified,
+               &modified_nanos) == 5) {
+        out->stx_ino = inode;
+        out->stx_btime.tv_sec = born;
+        out->stx_btime.tv_nsec = born_nanos;
+        out->stx_mtime.tv_sec = modified;
+        out->stx_mtime.tv_nsec = modified_nanos;
+    }
+    fclose(file);
+}
+
 int statx(int dir, const char *restrict name, int flags, unsigned mask,
           struct statx *restrict out) {
     static int calls;
@@ -180,6 +203,10 @@ int statx(int dir, const char *restrict name, int flags, unsigned mask,
             out->stx_ino = had;
         }
         plant(out);
+        const char *earlier = getenv("SAME_STAT_AS");
+        if (earlier && strncmp(name, ".brolga-tmp-", 12) == 0) {
+            report_as(earlier, out);
+        }
     }
     return result;
 }
@@ -218,6 +245,41 @@ int fchmod(int fd, mode_t mode) {
         }
     }
     return result;
+}
+
+/* Holds the first call that makes a folder, by either name. */
+static int hold_creation(void) {
+    static int calls;
+    const char *reached = getenv("WAIT_MKDIRAT_REACHED");
+    if (!reached || ++calls != 1) {
+        return 1;
+    }
+    close(open(reached, O_WRONLY | O_CREAT, 0600));
+    return wait_until_present(getenv("WAIT_MKDIRAT_READY"));
+}
+
+int mkdir(const char *name, mode_t mode) {
+    static int (*real)(const char *, mode_t);
+    if (!real) {
+        real = (int (*)(const char *, mode_t))dlsym(RTLD_NEXT, "mkdir");
+    }
+    if (!hold_creation()) {
+        errno = ETIMEDOUT;
+        return -1;
+    }
+    return real(name, mode);
+}
+
+int mkdirat(int dir, const char *name, mode_t mode) {
+    static int (*real)(int, const char *, mode_t);
+    if (!real) {
+        real = (int (*)(int, const char *, mode_t))dlsym(RTLD_NEXT, "mkdirat");
+    }
+    if (!hold_creation()) {
+        errno = ETIMEDOUT;
+        return -1;
+    }
+    return real(dir, name, mode);
 }
 
 int unlinkat(int dir, const char *name, int flags) {
