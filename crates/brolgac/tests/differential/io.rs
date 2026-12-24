@@ -1484,3 +1484,22 @@ fn queue_status_matches_openjdk() {
         IrText::Drop,
     );
 }
+
+/// An `InputStreamReader` keeps the bytes of an unfinished char when its stream's read fails.
+#[test]
+fn a_failed_read_keeps_an_unfinished_character() {
+    assert_fixture_parity_all_modes("FailedReadDecoding", &[]);
+}
+
+/// An `InputStreamReader` reads its stream again after the stream's end.
+#[test]
+fn a_reader_reads_on_after_an_end_of_input() {
+    assert_fixture_parity_all_modes("ReadAfterEnd", &[]);
+}
+
+/// A `BufferedReader` gives what OpenJDK's does after its reader fails, and still skips the `\n`
+/// of a line that ended with `\r`.
+#[test]
+fn a_failed_read_leaves_a_buffered_reader_as_on_openjdk() {
+    assert_fixture_parity_all_modes("FailedReadBuffering", &[]);
+}

@@ -237,6 +237,10 @@ Diagnostics:
                        malformed. Add it when reporting a compiler crash or a miscompiled
                        program. On by default in a compiler built with debug assertions.
                        Costs compile time, never changes output.
+  -j <n>, --jobs=<n>   how many jobs the build may run at once; -j4 works too. The default is
+                       one for each CPU the process may use, counting a container's limit, up
+                       to 4. Under a limit on mapped memory (ulimit -v or -d) it is always 1.
+                       Changes build time and memory, never what is built.
   --verify-each-pass   verify the IR after every optimizer pass, naming the pass that broke it.
                        On by default in a compiler built with debug assertions.
   -h, --help, --version
@@ -648,6 +652,7 @@ fn main() {
     let mut dump_ir = false;
     let mut verify_each_pass = false;
     let mut verify_codegen = false;
+    let mut jobs = None;
     let mut print_timings = false;
     let mut why_target: Option<String> = None;
     let mut size_drivers: Option<usize> = None;
@@ -717,6 +722,12 @@ fn main() {
                 }
             }
             CliOption::Timings => print_timings = true,
+            CliOption::Jobs => {
+                let value = parsed.text();
+                jobs = Some(value.parse().unwrap_or_else(|_| {
+                    usage_error(&format!("{spelling} needs a number above 0, not `{value}`"))
+                }));
+            }
             CliOption::Why => why_target = Some(parsed.text().replace('.', "/")),
             CliOption::SizeDrivers => {
                 size_drivers = Some(parsed.count().unwrap_or(brolgac::why::DEFAULT_RANKED));
@@ -765,6 +776,7 @@ fn main() {
 
     opt_config.keep_ir_text = dump_ir;
     opt_config.target_cpu = target_cpu;
+    opt_config.jobs = jobs;
     opt_config.symbols = symbols;
     if why_target.is_some() || size_drivers.is_some() {
         if run_jit {
@@ -1495,7 +1507,8 @@ mod tests {
             | CliOption::Why
             | CliOption::SizeDrivers
             | CliOption::VerifyEachPass
-            | CliOption::VerifyCodegen => OptionKind::Build,
+            | CliOption::VerifyCodegen
+            | CliOption::Jobs => OptionKind::Build,
             CliOption::Stdlib | CliOption::Runtime => OptionKind::Toolchain,
             CliOption::Run
             | CliOption::Check

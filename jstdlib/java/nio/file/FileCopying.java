@@ -123,6 +123,7 @@ final class FileCopying {
      */
     private static final class Incoming {
         private static final long NO_TIME = Long.MIN_VALUE;
+        private static final long NO_SIZE = -1;
 
         /** The name it starts at: the target, a temporary name beside it, or a move's source. */
         final Path name;
@@ -154,6 +155,8 @@ final class FileCopying {
         /** The modification time a file had when it was looked at, after its last write. */
         private long written = NO_TIME;
         private long writtenNanos;
+        /** The length of a file's copy, once it is written. */
+        private long size = NO_SIZE;
         /** When the copy was created, if its numbers were read with that and it is recorded. */
         private long born = NO_TIME;
         private long bornNanos;
@@ -249,14 +252,15 @@ final class FileCopying {
         }
 
         /**
-         * {@link #made}, and records the modification time a file has now. Only for values read
-         * after the last write to the copy.
+         * {@link #made}, and records the modification time and length a file has now. Only for
+         * values read after the last write to the copy.
          */
         void written(long[] values) {
             made(values);
             if (values[NativeFiles.ATTR_KIND] == NativeFiles.KIND_FILE) {
                 written = values[NativeFiles.ATTR_MODIFIED_SECONDS];
                 writtenNanos = values[NativeFiles.ATTR_MODIFIED_NANOS];
+                size = values[NativeFiles.ATTR_SIZE];
             }
         }
 
@@ -325,7 +329,16 @@ final class FileCopying {
             if (!isNumberedAs(values)) {
                 return mayHaveMovedBack(values) ? Look.DOUBTFUL : Look.OTHER;
             }
-            return hasItsTime(values) ? Look.SAME : Look.UNKNOWN;
+            return hasItsSize(values) && hasItsTime(values) ? Look.SAME : Look.UNKNOWN;
+        }
+
+        /**
+         * Whether the file has the length of the copy, if one is recorded. On a volume such as
+         * FAT32 a file saved over the copy can get its inode number and, as coarsely as the volume
+         * keeps them, its times. One of the same length is still taken for the copy.
+         */
+        private boolean hasItsSize(long[] values) {
+            return size == NO_SIZE || values[NativeFiles.ATTR_SIZE] == size;
         }
 
         /** Whether the file has the modification time of the copy, if one is recorded. */
@@ -636,6 +649,11 @@ final class FileCopying {
 
     private static void moveAcross(Path source, Entry from, int pin, Path target, int[] folder, Entry to)
             throws IOException {
+        // The JVM looks into a source folder before it makes a new target, and after it deletes an
+        // old one (file_trees "move other/full"). A file can arrive later, so it is looked at again.
+        if (to == null && from.isDirectory()) {
+            requireEmpty(source, pin);
+        }
         // A new target is written in place.
         Path name = to == null ? target : temporaryIn(folder, target);
         Incoming incoming = new Incoming(name, target, folder, from.isDirectory(), true);
@@ -1162,9 +1180,10 @@ final class FileCopying {
             check(out, target);
             boolean open = true;
             try {
-                transfer(in, out, source, target);
+                long length = transfer(in, out, source, target);
                 if (preserve) {
                     preserve(in, out, from, (int) made[NativeFiles.ATTR_MODE], incoming);
+                    incoming.size = length;
                     incoming.modified(from.values[NativeFiles.ATTR_MODIFIED_SECONDS],
                             from.values[NativeFiles.ATTR_MODIFIED_NANOS]);
                 } else if (identify) {
@@ -1190,17 +1209,20 @@ final class FileCopying {
         }
     }
 
-    private static void transfer(int in, int out, Path source, Path target) throws IOException {
+    /** Copies all of {@code in} to {@code out} and returns how many bytes that was. */
+    private static long transfer(int in, int out, Path source, Path target) throws IOException {
         byte[] buf = new byte[65536];
+        long length = 0;
         while (true) {
             int n = NativeFiles.read(in, buf, 0, buf.length);
             if (n == 0) {
-                return;
+                return length;
             }
             int rc = n < 0 ? n : NativeFiles.write(out, buf, 0, n);
             if (rc < 0) {
                 throw new FileSystemException(source.toString(), target.toString(), NativeFiles.message(-rc));
             }
+            length += n;
         }
     }
 

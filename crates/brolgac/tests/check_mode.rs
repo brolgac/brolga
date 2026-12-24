@@ -625,9 +625,9 @@ fn check_mode_reports_all_gaps_across_methods_and_classes() {
             line: Some(12),
             kind: FindingKind::UnresolvedMethod {
                 call_kind: CallKind::Static,
-                owner: "java/lang/System".to_owned(),
-                name: "mapLibraryName".to_owned(),
-                descriptor: "(Ljava/lang/String;)Ljava/lang/String;".to_owned(),
+                owner: "java/lang/Character".to_owned(),
+                name: "getName".to_owned(),
+                descriptor: "(I)Ljava/lang/String;".to_owned(),
                 missing_class: None,
             },
         },
@@ -860,7 +860,7 @@ fn check_mode_attributes_missing_dependency_and_separates_stdlib_bugs() {
     let bad_stdlib_src = tmp.path().join("FakeStdlibBug.java");
     fs::write(
         &bad_stdlib_src,
-        "public class FakeStdlibBug { public static long bad() { return System.mapLibraryName(\"HOME\").length(); } }\n",
+        "public class FakeStdlibBug { public static long bad() { return Character.getName(65).length(); } }\n",
     )
     .expect("write FakeStdlibBug.java");
     let (_std_dir, std_paths) = compile_java_sources(&[bad_stdlib_src], &[]);
@@ -890,9 +890,9 @@ fn check_mode_attributes_missing_dependency_and_separates_stdlib_bugs() {
             .kind,
         FindingKind::UnresolvedMethod {
             call_kind: CallKind::Static,
-            owner: "java/lang/System".to_owned(),
-            name: "mapLibraryName".to_owned(),
-            descriptor: "(Ljava/lang/String;)Ljava/lang/String;".to_owned(),
+            owner: "java/lang/Character".to_owned(),
+            name: "getName".to_owned(),
+            descriptor: "(I)Ljava/lang/String;".to_owned(),
             missing_class: None,
         }
     );
@@ -964,7 +964,7 @@ fn check_mode_matches_normal_compile_rejection_findings() {
     let lowering_src = tmp.path().join("LoweringReject.java");
     fs::write(
         &lowering_src,
-        "public class LoweringReject {\n    public static void main(String[] args) {\n        long t = System.mapLibraryName(\"HOME\").length();\n        System.out.println(t);\n    }\n}\n",
+        "public class LoweringReject {\n    public static void main(String[] args) {\n        long t = Character.getName(65).length();\n        System.out.println(t);\n    }\n}\n",
     )
     .unwrap();
     let (_dir2, paths2) = compile_java_sources(&[lowering_src], &[]);
@@ -3863,7 +3863,7 @@ fn performance_check_does_not_run_on_a_program_that_does_not_compile() {
     let src = tmp.path().join("Rejected.java");
     fs::write(
         &src,
-        "public class Rejected {\n    public static void main(String[] args) {\n        System.out.println(System.mapLibraryName(\"HOME\").length());\n    }\n}\n",
+        "public class Rejected {\n    public static void main(String[] args) {\n        System.out.println(Character.getName(65).length());\n    }\n}\n",
     )
     .unwrap();
     let (_dir, class_paths) = compile_java_sources(&[src], &[]);

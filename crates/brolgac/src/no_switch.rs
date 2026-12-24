@@ -31,7 +31,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 use brolga_frontend::{
     MethodId, ProgramMetadata, is_library_class,
     java_dialect::{
-        JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaBinOp, JavaBrOp,
+        JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaBinOp, JavaBrOp, JavaCCallOp,
         JavaCastProofCheckOp, JavaCatchExceptionOp, JavaCheckCastOp, JavaCheckExceptionOp,
         JavaCheckReceiverOp, JavaClearExceptionOp, JavaCondBrOp, JavaConstClassOp,
         JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp, JavaConstNullOp,
@@ -40,10 +40,11 @@ use brolga_frontend::{
         JavaICmpOp, JavaInitClassCheckOp, JavaInitClassOp, JavaInstanceOfFoldCheckOp,
         JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp,
         JavaInvokeVirtualOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaMonitorEnterOp,
-        JavaMonitorExitOp, JavaMultiNewArrayOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
-        JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaPollSignalOp,
-        JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaReturnOp,
-        JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp,
+        JavaMonitorExitOp, JavaMultiNewArrayOp, JavaNativeLoadOp, JavaNativeStoreOp,
+        JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp, JavaNonnullReturnCheckOp,
+        JavaNullCheckOp, JavaParamFactCheckOp, JavaPollSignalOp, JavaProgramEntryOp,
+        JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaReturnOp, JavaSwitchOp, JavaThrowOp,
+        JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp,
     },
     mangle_method_symbol,
 };
@@ -447,6 +448,7 @@ impl Analysis<'_> {
         let node = match target {
             CallTarget::Direct(symbol) => Node::Function(self.sym_to_id[&symbol]),
             CallTarget::Runtime(symbol) => Node::Runtime(symbol),
+            CallTarget::CurrentThread => return Runs::Nodes(Vec::new()),
             CallTarget::ExceptionInit(init) => Node::Runtime(init.runtime_sym),
             CallTarget::VTable { receiver, slot } => Node::VTable { receiver, slot },
             CallTarget::ITable {
@@ -601,6 +603,9 @@ never_switch_ops!(
     JavaConstPrimitiveClassOp,
     JavaBinOp,
     JavaUnaryOp,
+    JavaNativeLoadOp,
+    JavaNativeStoreOp,
+    JavaCCallOp,
     JavaICmpOp,
     JavaRefCmpOp,
     JavaUpcastOp,

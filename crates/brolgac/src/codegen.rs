@@ -2,6 +2,7 @@
 //! modules, `ClassMeta` tables (with Euler-tour subtype intervals and itables placed by slot),
 //! Cranelift GC stack-map safepoint tables, and GC-safe exception unwinding.
 
+mod compilers;
 mod emit;
 mod frame_table;
 mod itable_slots;
@@ -13,10 +14,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     any::Any,
     cell::Cell,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     ffi::{CString, OsString, c_char},
     fs,
     mem::{offset_of, size_of},
+    num::NonZeroUsize,
     os::unix::ffi::OsStringExt,
     path::Path,
     sync::{Arc, Mutex, atomic::AtomicPtr},
@@ -31,8 +33,8 @@ use cranelift_codegen::{
     CodegenError, Context as ClifContext,
     control::ControlPlane,
     ir::{
-        AbiParam, Block as ClifBlock, BlockArg, InstBuilder, InstructionData, MemFlagsData, Opcode,
-        Signature, SourceLoc, Type as ClifType, Value as ClifValue,
+        AbiParam, Block as ClifBlock, BlockArg, Function, InstBuilder, InstructionData,
+        MemFlagsData, Opcode, Signature, SourceLoc, Type as ClifType, Value as ClifValue,
         condcodes::{FloatCC, IntCC},
         types,
     },
@@ -166,14 +168,15 @@ impl Profiler for VerifierWatch {
     }
 }
 
-/// Starts watching the code generation this thread does from now on, for
+/// Starts watching the code generation this thread does or asks for from now on, for
 /// [`codegen_was_verified`].
 pub fn watch_codegen_verification() {
     VERIFIER_RAN.set(false);
+    compilers::WATCHING.set(true);
     timing::set_thread_profiler(Box::new(VerifierWatch));
 }
 
-/// Whether the verifier ran on this thread since [`watch_codegen_verification`].
+/// Whether the verifier ran for this thread since [`watch_codegen_verification`].
 pub fn codegen_was_verified() -> bool {
     VERIFIER_RAN.get()
 }
@@ -393,6 +396,7 @@ pub(crate) fn emit_object_file(
     settings_record: &[u8],
     proof_checks: ProofChecks,
     target: ObjectTarget,
+    threads: Option<NonZeroUsize>,
     metadata: &ProgramMetadata,
     output_path: &Path,
     code_sizes: Option<&mut BTreeMap<String, u64>>,
@@ -406,9 +410,12 @@ pub(crate) fn emit_object_file(
     );
 
     let mod_name = jrt_module.get_symbol_name(ctx).to_string();
-    let mut obj_builder =
-        ObjectBuilder::new(isa, mod_name, cranelift_module::default_libcall_names())
-            .map_err(|e| CompilerError::Codegen(e.to_string()))?;
+    let mut obj_builder = ObjectBuilder::new(
+        isa.clone(),
+        mod_name,
+        cranelift_module::default_libcall_names(),
+    )
+    .map_err(|e| CompilerError::Codegen(e.to_string()))?;
 
     // One section per function and data object, so the linker drops what nothing references.
     // Mach-O has one section of code, which the linker divides at each symbol instead. Every
@@ -431,6 +438,8 @@ pub(crate) fn emit_object_file(
         metadata,
         Host::Executable,
         &mut module,
+        &*isa,
+        threads,
         code_sizes,
     )?;
     if !settings_record.is_empty() {
@@ -478,12 +487,15 @@ pub struct JitEmission<'a> {
     pub resources: &'a [EmbeddedResource],
     pub proof_checks: ProofChecks,
     pub verify_codegen: VerifyCodegen,
+    /// The most jobs to run at once, or `None` for the default.
+    pub jobs: Option<NonZeroUsize>,
     pub metadata: &'a ProgramMetadata,
 }
 
 impl JitEmission<'_> {
     /// Defines every function and data object in `module` and returns the id of `main`.
     pub fn emit_into<M: Module>(self, module: &mut M) -> Result<FuncId, CompilerError> {
+        let isa = build_jit_isa(self.verify_codegen)?;
         emit_to_module(
             self.ctx,
             self.jrt_module,
@@ -496,6 +508,8 @@ impl JitEmission<'_> {
             self.metadata,
             Host::Compiler,
             module,
+            &*isa,
+            self.jobs,
             None,
         )
     }
@@ -619,6 +633,8 @@ fn emit_to_module<M: Module>(
     metadata: &ProgramMetadata,
     host: Host,
     module: &mut M,
+    isa: &dyn TargetIsa,
+    threads: Option<NonZeroUsize>,
     mut code_sizes: Option<&mut BTreeMap<String, u64>>,
 ) -> Result<FuncId, CompilerError> {
     let ptr_ty = module.isa().pointer_type();
@@ -655,7 +671,9 @@ fn emit_to_module<M: Module>(
         pending_exc_data,
         stack_limit_data,
         poll_requested_data: None,
-        monitor_data: None,
+        calls_c: false,
+        watches_c_calls: false,
+        task_data: None,
         no_switch_data: None,
         no_switch_names: FxHashMap::default(),
         gc_alloc_data,
@@ -663,6 +681,7 @@ fn emit_to_module<M: Module>(
         globals: FxHashMap::default(),
         meta_datas: FxHashMap::default(),
         string_datas: StringLiteralTable::default(),
+        primitive_classes: BTreeMap::new(),
         proof_checks,
         uncounted_metas: match proof_checks {
             ProofChecks::Trust => FxHashSet::default(),
@@ -759,6 +778,12 @@ fn emit_to_module<M: Module>(
 
     verify_enum_labels(ctx, &top_ops)?;
 
+    state.calls_c = top_ops.iter().any(|&op| {
+        Operation::get_op::<FuncOp>(op, ctx).is_some_and(|func| {
+            func.get_symbol_name(ctx).to_string() == "main" && keeps_c_stack(ctx, func)
+        })
+    });
+
     // A program with the hooks' runner polls for signals.
     if state
         .internal_funcs
@@ -769,9 +794,11 @@ fn emit_to_module<M: Module>(
             .map_err(|e| CompilerError::Codegen(e.to_string()))?;
         state.poll_requested_data = Some(data);
         import_hook_entries(module, &mut state.runtime_funcs)?;
+        state.watches_c_calls = state.calls_c;
     }
 
-    // A program that can start a task keeps its locks in the header word.
+    // A program that can start a task keeps its locks in the header word, and a thread for each
+    // task.
     if state
         .internal_funcs
         .contains_key(crate::tasks::RUNNER_SYMBOL.as_str())
@@ -781,7 +808,8 @@ fn emit_to_module<M: Module>(
                 .declare_data(name, Linkage::Import, true, false)
                 .map_err(|e| CompilerError::Codegen(e.to_string()))
         };
-        state.monitor_data = Some(emit::MonitorData {
+        state.task_data = Some(emit::TaskData {
+            current_thread: import("JRT_CURRENT_THREAD")?,
             tag: import("JRT_MONITOR_TAG")?,
             thin_locks: import("JRT_THIN_LOCKS")?,
         });
@@ -809,15 +837,25 @@ fn emit_to_module<M: Module>(
                 .map(|(sym, id)| (sym.as_str(), *id)),
         )
         .collect();
-    // Declared names are emitted only for a program that compiles a method that reports them.
-    let reports_names = ["getSimpleName", "getCanonicalName"].iter().any(|method| {
-        let symbol = mangle_method_symbol(
+    // Declared names are emitted only for a program that compiles a method that reports them,
+    // and a program that only names an object's class in a message gets the lengths alone.
+    let runs_helper = |method, parameter: &str| {
+        let descriptor = format!("(L{parameter};)Ljava/lang/String;");
+        state.runs(&mangle_method_symbol(
             CLASS_NAMES_HELPER,
             method,
-            "(Ljava/lang/Class;)Ljava/lang/String;",
-        );
-        state.runs(&symbol)
-    });
+            &descriptor,
+        ))
+    };
+    let class_names = if runs_helper("getSimpleName", "java/lang/Class")
+        || runs_helper("getCanonicalName", "java/lang/Class")
+    {
+        ClassNames::Declared(metadata)
+    } else if runs_helper("simpleNameOf", "java/lang/Object") {
+        ClassNames::SimpleTails(metadata)
+    } else {
+        ClassNames::Binary
+    };
     let slots = itable_slots::ItableSlots::assign(layout);
     state.itable_slots = layout
         .interfaces
@@ -836,7 +874,7 @@ fn emit_to_module<M: Module>(
         &mut state.runtime_funcs,
         &mut state.meta_datas,
         proof_checks,
-        reports_names.then_some(metadata),
+        class_names,
     )?;
     let entries: Vec<(FuncId, String)> = entry_ids
         .into_iter()
@@ -847,85 +885,162 @@ fn emit_to_module<M: Module>(
 
     // Pass 3: lower every Java function first and collect Cranelift safepoint stack maps, then
     // emit the read-only safepoint tables and lower C-ABI `main` last so it registers them.
-    let mut clif_ctx = module.make_context();
-    let mut fn_builder_ctx = FunctionBuilderContext::new();
-    let mut safepoints: Vec<EmittedSafepoint> = Vec::new();
-    let mut safepoint_offsets: Vec<u32> = Vec::new();
-    let mut frame_sites: Vec<frame_table::FunctionSites> = Vec::new();
     let mut c_main_func: Option<FuncOp> = None;
-    let mut largest_checked_frame = 0;
-
+    let mut java_funcs = Vec::new();
     for op_ptr in top_ops {
         let Some(jrt_func) = Operation::get_op::<FuncOp>(op_ptr, ctx) else {
             continue;
         };
-        let sym = jrt_func.get_symbol_name(ctx).to_string();
-        if sym == "main" {
+        if &*jrt_func.get_symbol_name(ctx).to_string() == "main" {
             c_main_func = Some(jrt_func);
-            continue;
-        }
-        let (func_id, sig) = state.internal_funcs[&sym].clone();
-        // Functions lowering synthesized are outside the plan and check when they call Java.
-        let mut check = if stack_checks.plans(&sym) {
-            stack_checks.checks(&sym)
         } else {
-            calls_java(ctx, jrt_func)
-        };
-        loop {
-            clif_ctx.func.signature = sig.clone();
-            lower_function_body(
-                ctx,
-                jrt_func,
-                None,
-                StackCheck::from(check),
-                module,
-                &mut state,
-                &mut clif_ctx,
-                &mut fn_builder_ctx,
-            )?;
-            let frame = compile_function(module, &sym, &mut clif_ctx)?;
-            if check {
-                largest_checked_frame = largest_checked_frame.max(frame);
-                break;
-            }
-            if frame <= MAX_UNCHECKED_FRAME {
-                break;
-            }
-            // Only a function that checks may have a frame this large.
-            module.clear_context(&mut clif_ctx);
-            check = true;
+            java_funcs.push(jrt_func);
         }
-
-        if let Some(sizes) = code_sizes.as_deref_mut() {
-            let compiled = clif_ctx
-                .compiled_code()
-                .expect("the function was just compiled");
-            let bytes = u64::try_from(compiled.buffer.data().len()).expect("a size fits in u64");
-            sizes.insert(sym.clone(), bytes);
-        }
-        let sites = define_and_collect_safepoints(
-            module,
-            func_id,
-            &sym,
-            &state.frames,
-            &mut clif_ctx,
-            &mut safepoints,
-            &mut safepoint_offsets,
-        )?;
-        frame_sites.push(frame_table::FunctionSites { func_id, sites });
     }
+
+    let mut fn_builder_ctx = FunctionBuilderContext::new();
+    let mut emitted = EmittedFunctions::default();
+    compilers::with_compilers(
+        isa,
+        compilers::thread_count(threads),
+        java_funcs.len(),
+        |compilers| {
+            let mut clif_ctx = module.make_context();
+            let mut pending: VecDeque<PendingFunction> = VecDeque::new();
+            let mut remaining = java_funcs.into_iter();
+            // A translation error, held until every earlier function is defined, whose own
+            // error comes first.
+            let mut failed = None;
+            loop {
+                let next = if pending.len() < compilers::IN_FLIGHT {
+                    remaining.next()
+                } else {
+                    None
+                };
+                let translated = next.map(|jrt_func| {
+                    let symbol = jrt_func.get_symbol_name(ctx).to_string();
+                    let (func_id, sig) = state.internal_funcs[&symbol].clone();
+                    // Functions lowering synthesized are outside the plan and check when they
+                    // call Java.
+                    let check = if stack_checks.plans(&symbol) {
+                        stack_checks.checks(&symbol)
+                    } else {
+                        calls_java(ctx, jrt_func)
+                    };
+                    clif_ctx.func.signature = sig;
+                    let lowered = lower_function_body(
+                        ctx,
+                        jrt_func,
+                        None,
+                        StackCheck::from(check),
+                        module,
+                        &mut state,
+                        &mut clif_ctx,
+                        &mut fn_builder_ctx,
+                    );
+                    let function = PendingFunction {
+                        jrt_func,
+                        symbol,
+                        func_id,
+                        check,
+                    };
+                    let func = std::mem::replace(&mut clif_ctx.func, Function::new());
+                    (lowered, function, func)
+                });
+                match translated {
+                    Some((Ok(()), function, func)) => {
+                        compilers.submit(function.symbol.clone(), func);
+                        pending.push_back(function);
+                        continue;
+                    }
+                    Some((Err(error), ..)) => {
+                        failed = Some(error);
+                        remaining = Vec::new().into_iter();
+                        continue;
+                    }
+                    None => {}
+                }
+
+                let Some(function) = pending.pop_front() else {
+                    return failed.map_or(Ok(()), Err);
+                };
+                let mut code = compilers.take().finish()?;
+                let PendingFunction {
+                    jrt_func,
+                    symbol,
+                    func_id,
+                    mut check,
+                } = function;
+                // Only a function that checks may have a frame this large.
+                if !check && code.frame > MAX_UNCHECKED_FRAME {
+                    check = true;
+                    clif_ctx.func.signature = code.func.signature.clone();
+                    lower_function_body(
+                        ctx,
+                        jrt_func,
+                        None,
+                        StackCheck::Prologue,
+                        module,
+                        &mut state,
+                        &mut clif_ctx,
+                        &mut fn_builder_ctx,
+                    )?;
+                    let func = std::mem::replace(&mut clif_ctx.func, Function::new());
+                    code = compilers.compile_here(symbol.clone(), func).finish()?;
+                }
+                if check {
+                    emitted.largest_checked_frame = emitted.largest_checked_frame.max(code.frame);
+                }
+
+                if let Some(sizes) = code_sizes.as_deref_mut() {
+                    let bytes = u64::try_from(code.compiled.buffer.data().len())
+                        .expect("a size fits in u64");
+                    sizes.insert(symbol.clone(), bytes);
+                }
+                let (sites, to_c) = define_and_collect_safepoints(
+                    module,
+                    func_id,
+                    &symbol,
+                    &state.frames,
+                    &code,
+                    &mut emitted.safepoints,
+                    &mut emitted.safepoint_offsets,
+                )?;
+                emitted.frame_sites.push(frame_table::FunctionSites {
+                    func_id,
+                    sites,
+                    to_c,
+                });
+            }
+        },
+    )?;
+    let EmittedFunctions {
+        safepoints,
+        safepoint_offsets,
+        frame_sites,
+        largest_checked_frame,
+    } = emitted;
 
     let mut safepoint_tables = emit_safepoint_tables(module, &safepoints, &safepoint_offsets)?;
     safepoint_tables.below_check = crate::stack_check::below_check(largest_checked_frame);
+    safepoint_tables.calls_c = c_main_func.is_some_and(|main| keeps_c_stack(ctx, main));
     safepoint_tables.frame_table = Some(frame_table::emit_frame_table(
         module,
         &frame_sites,
         &state.frames,
     )?);
+    if state.watches_c_calls {
+        safepoint_tables.c_call_sites = Some(frame_table::emit_c_call_sites(
+            module,
+            &frame_sites,
+            &state.frames,
+        )?);
+    }
 
     let jrt_main = c_main_func
         .ok_or_else(|| CompilerError::Codegen("missing synthesized `main` entry".to_owned()))?;
     let (main_id, sig) = state.internal_funcs["main"].clone();
+    let mut clif_ctx = module.make_context();
     clif_ctx.func.signature = sig;
 
     lower_function_body(
@@ -1070,6 +1185,39 @@ fn resolve_dispatch_checks(
     traps
 }
 
+/// What class records carry besides their binary names.
+#[derive(Clone, Copy)]
+enum ClassNames<'a> {
+    Binary,
+    /// For each nested class, how much of its binary name's end is its simple name.
+    SimpleTails(&'a ProgramMetadata),
+    Declared(&'a ProgramMetadata),
+}
+
+impl<'a> ClassNames<'a> {
+    /// The declared names to store after the binary name of `class`, and the flag bits to set.
+    fn of(self, class: &str) -> (Option<&'a DeclaredNames>, u32) {
+        let declared = |metadata: &'a ProgramMetadata| {
+            let info = metadata.get(class).expect("a laid-out class has metadata");
+            &info.declared_names
+        };
+        match self {
+            Self::Binary => (None, 0),
+            Self::Declared(metadata) => (Some(declared(metadata)), 0),
+            Self::SimpleTails(metadata) => {
+                let names = declared(metadata);
+                if names.simple == DeclaredNames::top_level(class).simple {
+                    return (None, 0);
+                }
+                match brolga_rt::class_names::tail_flags(class, &names.simple) {
+                    Some(flags) => (None, flags),
+                    None => (Some(names), 0),
+                }
+            }
+        }
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "The module tables the records point into, and where the declared names come from."
@@ -1083,7 +1231,7 @@ fn emit_all_class_metadata<M: Module>(
     runtime_funcs: &mut FxHashMap<String, FuncId>,
     meta_datas: &mut FxHashMap<String, DataId>,
     proof_checks: ProofChecks,
-    names_from: Option<&ProgramMetadata>,
+    class_names: ClassNames<'_>,
 ) -> Result<(), CompilerError> {
     for cls in layout.laid_out() {
         let linkage = if cls.origin == ClassOrigin::BuiltinCore {
@@ -1101,12 +1249,7 @@ fn emit_all_class_metadata<M: Module>(
         if cls.origin == ClassOrigin::BuiltinCore {
             continue;
         }
-        let names = names_from.map(|metadata| {
-            &metadata
-                .get(&cls.class_name)
-                .expect("a laid-out class has metadata")
-                .declared_names
-        });
+        let (names, simple_tail) = class_names.of(&cls.class_name);
         emit_class_meta(
             module,
             cls,
@@ -1117,6 +1260,7 @@ fn emit_all_class_metadata<M: Module>(
             meta_datas,
             proof_checks,
             names,
+            simple_tail,
         )?;
     }
 
@@ -1255,6 +1399,7 @@ fn emit_class_meta<M: Module>(
     meta_datas: &FxHashMap<String, DataId>,
     proof_checks: ProofChecks,
     names: Option<&DeclaredNames>,
+    simple_tail: u32,
 ) -> Result<(), CompilerError> {
     let name_sym = format!("{}_name", cls.meta_symbol);
     let mut name_bytes = cls.class_name.as_bytes().to_vec();
@@ -1404,6 +1549,7 @@ fn emit_class_meta<M: Module>(
         flags |= CLASS_FLAG_UNCOUNTED;
     }
     flags |= u32::from(cls.modifiers) << CLASS_MODIFIERS_SHIFT;
+    flags |= simple_tail;
     if names.is_some() {
         flags |= CLASS_FLAG_DECLARED_NAMES;
     }
@@ -1622,6 +1768,10 @@ struct SafepointTables {
     /// The deepest stack compiled code uses below a check that passed, which each task's stack
     /// holds between its limit and its guard page.
     below_check: usize,
+    /// The program calls C, so every stack keeps room for it.
+    calls_c: bool,
+    /// The calls to C a stop signal looks for, in a program that also can register a hook.
+    c_call_sites: Option<DataId>,
 }
 
 fn emit_safepoint_tables<M: Module>(
@@ -1637,6 +1787,8 @@ fn emit_safepoint_tables<M: Module>(
             offsets_len: 0,
             frame_table: None,
             below_check: 0,
+            calls_c: false,
+            c_call_sites: None,
         });
     }
 
@@ -1710,6 +1862,20 @@ fn emit_safepoint_tables<M: Module>(
         offsets_len: offsets.len(),
         frame_table: None,
         below_check: 0,
+        calls_c: false,
+        c_call_sites: None,
+    })
+}
+
+/// Whether `main` keeps stack for C, which lowering has it do in a program that calls C.
+fn keeps_c_stack(ctx: &Context, main: FuncOp) -> bool {
+    let region = main.get_region(ctx);
+    let blocks: Vec<Ptr<BasicBlock>> = region.deref(ctx).iter(ctx).collect();
+    blocks.iter().any(|bb| {
+        bb.deref(ctx).iter(ctx).any(|op| {
+            Operation::get_op::<crate::jrt_dialect::JrtCallRuntimeOp>(op, ctx)
+                .is_some_and(|call| call.symbol(ctx) == crate::lowering::ARM_C_STACK)
+        })
     })
 }
 
@@ -1758,15 +1924,32 @@ impl From<bool> for StackCheck {
     }
 }
 
+/// A translated function waiting for its compile.
+struct PendingFunction {
+    jrt_func: FuncOp,
+    symbol: String,
+    func_id: FuncId,
+    check: bool,
+}
+
+/// What the Java functions' code gives the tables that follow them.
+#[derive(Default)]
+struct EmittedFunctions {
+    safepoints: Vec<EmittedSafepoint>,
+    safepoint_offsets: Vec<u32>,
+    frame_sites: Vec<frame_table::FunctionSites>,
+    largest_checked_frame: u32,
+}
+
 /// Compiles the function in `clif_ctx` and returns its frame size below the frame pointer.
-fn compile_function<M: Module>(
-    module: &M,
+fn compile_function(
+    isa: &dyn TargetIsa,
     symbol: &str,
     clif_ctx: &mut ClifContext,
 ) -> Result<u32, CompilerError> {
     jit_module::assert_symbols_unoffset(&clif_ctx.func);
     clif_ctx
-        .compile(module.isa(), &mut ControlPlane::default())
+        .compile(isa, &mut ControlPlane::default())
         .map_err(|e| match e.inner {
             CodegenError::Verifier(errors) => verifier_rejection(symbol, &errors),
             other => CompilerError::Codegen(format!("{other:?}")),
@@ -1930,6 +2113,7 @@ fn lower_function_body<M: Module>(
     }
 
     let unwind_exit = cx.unwind_exit_bb;
+    let c_calls = std::mem::take(&mut cx.c_calls);
     cx.builder.seal_all_blocks();
     cx.builder.finalize(frontend_config);
     if c_main_init.is_none() {
@@ -1949,6 +2133,7 @@ fn lower_function_body<M: Module>(
             &pending_check::Callees {
                 name_of: &name_of,
                 is_java: &is_java,
+                c_calls: &c_calls,
             },
             state.pending_exc_data,
             unwind_exit,
@@ -2498,6 +2683,18 @@ fn emit_unary<M: ModuleEmitter + ?Sized>(
         JavaUnaryOpKind::Floor => builder.ins().floor(input),
         JavaUnaryOpKind::Ceil => builder.ins().ceil(input),
         JavaUnaryOpKind::Rint => builder.ins().nearest(input),
+        JavaUnaryOpKind::F2Bits => builder
+            .ins()
+            .bitcast(types::I32, MemFlagsData::new(), input),
+        JavaUnaryOpKind::Bits2f => builder
+            .ins()
+            .bitcast(types::F32, MemFlagsData::new(), input),
+        JavaUnaryOpKind::D2Bits => builder
+            .ins()
+            .bitcast(types::I64, MemFlagsData::new(), input),
+        JavaUnaryOpKind::Bits2d => builder
+            .ins()
+            .bitcast(types::F64, MemFlagsData::new(), input),
         JavaUnaryOpKind::I2l => builder.ins().sextend(types::I64, input),
         JavaUnaryOpKind::I2f => builder.ins().fcvt_from_sint(types::F32, input),
         JavaUnaryOpKind::I2d => builder.ins().fcvt_from_sint(types::F64, input),
@@ -2731,7 +2928,7 @@ fn declare_runtime_import<M: ModuleEmitter + ?Sized>(
     Ok(id)
 }
 
-/// Defines the function in `clif_ctx`, collects its stack maps, and returns its call sites with
+/// Defines a compiled function, collects its stack maps, and returns its call sites with
 /// their frame chains.
 #[allow(
     clippy::too_many_arguments,
@@ -2742,18 +2939,16 @@ fn define_and_collect_safepoints<M: Module>(
     func_id: FuncId,
     symbol: &str,
     frames: &JrtFrames,
-    clif_ctx: &mut ClifContext,
+    code: &compilers::Code,
     safepoints: &mut Vec<EmittedSafepoint>,
     safepoint_offsets: &mut Vec<u32>,
-) -> Result<Vec<(u32, ChainId)>, CompilerError> {
-    let compiled = clif_ctx
-        .compiled_code()
-        .expect("the function is compiled before it is defined");
+) -> Result<frame_table::CallSites, CompilerError> {
+    let compiled = &code.compiled;
     let relocs: Vec<ModuleReloc> = compiled
         .buffer
         .relocs()
         .iter()
-        .map(|reloc| ModuleReloc::from_mach_reloc(reloc, &clif_ctx.func, func_id))
+        .map(|reloc| ModuleReloc::from_mach_reloc(reloc, &code.func, func_id))
         .collect();
     module
         .define_function_bytes(
@@ -2786,7 +2981,6 @@ fn define_and_collect_safepoints<M: Module>(
         }
     }
 
-    module.clear_context(clif_ctx);
     Ok(sites)
 }
 
@@ -2853,7 +3047,7 @@ mod tests {
     /// and the instruction.
     fn assert_refuses_invalid_clif<M: Module>(mut module: M) {
         let (_, mut clif_ctx) = ill_typed_function(&mut module, "compiled");
-        let compiled = compile_function(&module, "compiled", &mut clif_ctx).map(|_| ());
+        let compiled = compile_function(module.isa(), "compiled", &mut clif_ctx).map(|_| ());
         module.clear_context(&mut clif_ctx);
         let (id, mut clif_ctx) = ill_typed_function(&mut module, "defined");
         let defined = define_and_clear(&mut module, id, "defined", &mut clif_ctx);
@@ -3058,7 +3252,9 @@ mod tests {
             pending_exc_data,
             stack_limit_data,
             poll_requested_data: None,
-            monitor_data: None,
+            calls_c: false,
+            watches_c_calls: false,
+            task_data: None,
             no_switch_data: None,
             no_switch_names: FxHashMap::default(),
             gc_alloc_data,
@@ -3066,6 +3262,7 @@ mod tests {
             globals: FxHashMap::default(),
             meta_datas,
             string_datas: StringLiteralTable::default(),
+            primitive_classes: BTreeMap::new(),
             proof_checks: ProofChecks::Trust,
             uncounted_metas: FxHashSet::default(),
             dispatch_traps: FxHashMap::default(),
@@ -3108,7 +3305,12 @@ mod tests {
         )
         .unwrap();
         let clif_ir = format!("{}", clif_ctx.func);
-        compile_function(module, "f", &mut clif_ctx).unwrap();
+        let frame = compile_function(module.isa(), "f", &mut clif_ctx).unwrap();
+        let code = compilers::Code {
+            func: clif_ctx.func.clone(),
+            compiled: clif_ctx.take_compiled_code().expect("just compiled"),
+            frame,
+        };
         let mut safepoints = Vec::new();
         let mut offsets = Vec::new();
         define_and_collect_safepoints(
@@ -3116,7 +3318,7 @@ mod tests {
             func_id,
             &sym,
             &JrtFrames::default(),
-            &mut clif_ctx,
+            &code,
             &mut safepoints,
             &mut offsets,
         )
@@ -3179,7 +3381,7 @@ mod tests {
                 "no item is used twice:\n{}",
                 clif_ctx.func
             );
-            compile_function(&module, "allocates_twice", &mut clif_ctx).unwrap();
+            compile_function(module.isa(), "allocates_twice", &mut clif_ctx).unwrap();
             module.clear_context(&mut clif_ctx);
         }
     }
@@ -3325,6 +3527,46 @@ mod tests {
             ir.contains(&format!("+{CLASS_META_EULER_IN_OFFSET}")),
             "expected inline euler_in load in:\n{ir}"
         );
+    }
+
+    #[test]
+    fn primitive_array_type_tests_call_the_runtime_only_to_throw() {
+        use crate::jrt_dialect::{JrtCheckCastArrayOp, JrtInstanceOfArrayOp, JrtReturnOp};
+        use brolga_frontend::mangle_class_meta_symbol;
+        use pliron::{builtin::types::Signedness, identifier::Identifier, op::Op};
+
+        let ctx = &mut Context::new();
+        let ptr_ty: TypeHandle = JrtPtrType::get(ctx).into();
+        let i32_ty: TypeHandle = IntegerType::get(ctx, 32, Signedness::Signed).into();
+        let (mut module, mut state) = make_test_object_module();
+        let meta = mangle_class_meta_symbol("[I");
+        let data = Module::declare_data(&mut module, &meta, Linkage::Import, false, false).unwrap();
+        state.meta_datas.insert(meta.clone(), data);
+
+        let fn_ty = FunctionType::get(ctx, vec![ptr_ty], vec![i32_ty]);
+        let func = FuncOp::new(ctx, Identifier::try_from("is_ints").unwrap(), fn_ty);
+        let bb = func.get_entry_block(ctx);
+        let arg = bb.deref(ctx).get_argument(0);
+        let test = JrtInstanceOfArrayOp::new(ctx, arg, meta.clone());
+        test.get_operation().insert_at_back(bb, ctx);
+        let ret = JrtReturnOp::new(ctx, Some(test.get_result(ctx)));
+        ret.get_operation().insert_at_back(bb, ctx);
+        let (ir, safepoints, _) = compile_jrt_func(ctx, func, &mut module, &mut state);
+        assert!(!ir.contains("call "), "{ir}");
+        assert!(safepoints.is_empty(), "{ir}");
+
+        let fn_ty = FunctionType::get(ctx, vec![ptr_ty], vec![ptr_ty]);
+        let func = FuncOp::new(ctx, Identifier::try_from("to_ints").unwrap(), fn_ty);
+        let bb = func.get_entry_block(ctx);
+        let arg = bb.deref(ctx).get_argument(0);
+        let cast = JrtCheckCastArrayOp::new(ctx, arg, meta);
+        cast.get_operation().insert_at_back(bb, ctx);
+        let ret = JrtReturnOp::new(ctx, Some(cast.get_result(ctx)));
+        ret.get_operation().insert_at_back(bb, ctx);
+        let (ir, _, _) = compile_jrt_func(ctx, func, &mut module, &mut state);
+        assert_eq!(ir.matches("call ").count(), 1, "{ir}");
+        assert!(state.runtime_funcs.contains_key("jrt_checkcast_array"));
+        assert!(!state.runtime_funcs.contains_key("jrt_instanceof_array"));
     }
 
     #[test]
@@ -3494,6 +3736,7 @@ mod tests {
             &[],
             ProofChecks::Trust,
             ObjectTarget::host(TargetCpu::Baseline, VerifyCodegen::On).unwrap(),
+            None,
             &meta,
             &obj_path,
             None,
@@ -3560,6 +3803,8 @@ mod tests {
             &meta,
             Host::Compiler,
             &mut jit_mod,
+            &*build_jit_isa(VerifyCodegen::On).unwrap(),
+            None,
             None,
         )
         .unwrap();
@@ -4163,7 +4408,8 @@ mod tests {
         let mut import = |name: &str| {
             Module::declare_data(&mut module, name, Linkage::Import, true, false).unwrap()
         };
-        state.monitor_data = Some(emit::MonitorData {
+        state.task_data = Some(emit::TaskData {
+            current_thread: import("JRT_CURRENT_THREAD"),
             tag: import("JRT_MONITOR_TAG"),
             thin_locks: import("JRT_THIN_LOCKS"),
         });
@@ -4382,6 +4628,79 @@ mod tests {
                 }
             }
         }
+        brolga_rt::reset_runtime();
+    }
+
+    /// `Thread.currentThread` is one load, and Cranelift must take a call between two of them as a
+    /// write to the slot, or code would go on with the thread from before the call.
+    #[test]
+    fn the_current_thread_is_loaded_again_after_a_call() {
+        use crate::jrt_dialect::{JrtCallRuntimeOp, JrtCurrentThreadOp, JrtReturnOp};
+        use brolga_rt::tasks::JRT_CURRENT_THREAD;
+        use pliron::{identifier::Identifier, op::Op};
+        use std::ptr;
+        use std::sync::atomic::{AtomicPtr, Ordering};
+
+        static SEEN: AtomicPtr<JrtObjectHeader> = AtomicPtr::new(ptr::null_mut());
+        /// Changes the slot, as a call that switches tasks does.
+        unsafe extern "C" fn change(first: *mut JrtObjectHeader) {
+            SEEN.store(first, Ordering::Relaxed);
+            JRT_CURRENT_THREAD.store(ptr::without_provenance_mut(16), Ordering::Relaxed);
+        }
+
+        let _jit_guard = JIT_EXEC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = &mut Context::new();
+        let ptr_ty: TypeHandle = JrtPtrType::get(ctx).into();
+        let mut jit_builder = JITBuilder::with_isa(
+            build_jit_isa(VerifyCodegen::On).unwrap(),
+            cranelift_module::default_libcall_names(),
+        );
+        brolga_rt::for_each_runtime_symbol(|name, ptr| {
+            jit_builder.symbol(name, ptr);
+        });
+        jit_builder.symbol("jrt_set_current_thread", change as *const u8);
+        let mut module = JITModule::new(jit_builder);
+        let mut state = make_test_state(&mut module);
+        let mut import = |name: &str| {
+            Module::declare_data(&mut module, name, Linkage::Import, true, false).unwrap()
+        };
+        state.task_data = Some(emit::TaskData {
+            current_thread: import("JRT_CURRENT_THREAD"),
+            tag: import("JRT_MONITOR_TAG"),
+            thin_locks: import("JRT_THIN_LOCKS"),
+        });
+
+        let fn_ty = FunctionType::get(ctx, vec![], vec![ptr_ty]);
+        let f = FuncOp::new(ctx, Identifier::try_from("across").unwrap(), fn_ty);
+        let bb = f.get_entry_block(ctx);
+        let before = JrtCurrentThreadOp::new(ctx);
+        before.get_operation().insert_at_back(bb, ctx);
+        let first = before.get_result(ctx);
+        JrtCallRuntimeOp::new(ctx, "jrt_set_current_thread", vec![first], None)
+            .get_operation()
+            .insert_at_back(bb, ctx);
+        let after = JrtCurrentThreadOp::new(ctx);
+        after.get_operation().insert_at_back(bb, ctx);
+        let second = after.get_result(ctx);
+        JrtReturnOp::new(ctx, Some(second))
+            .get_operation()
+            .insert_at_back(bb, ctx);
+        compile_jrt_func(ctx, f, &mut module, &mut state);
+        module.finalize_definitions().unwrap();
+        let Some(cranelift_module::FuncOrDataId::Func(id)) = module.get_name("across") else {
+            panic!("missing JIT function");
+        };
+        // SAFETY: The function takes nothing and returns a pointer, with C's convention.
+        let across = unsafe {
+            std::mem::transmute::<*const u8, extern "C" fn() -> *mut JrtObjectHeader>(
+                module.get_finalized_function(id),
+            )
+        };
+
+        JRT_CURRENT_THREAD.store(ptr::without_provenance_mut(8), Ordering::Relaxed);
+        let got = across();
+        assert_eq!(SEEN.load(Ordering::Relaxed).addr(), 8);
+        assert_eq!(got.addr(), 16);
         brolga_rt::reset_runtime();
     }
 }

@@ -17,6 +17,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import brolga.internal.LocaleSupport;
+import brolga.internal.NativeLibraries;
+import brolga.internal.NativeFiles;
 import brolga.internal.StartDirectory;
 import brolga.internal.StartupProperties;
 import brolga.internal.Threads;
@@ -135,8 +137,8 @@ public final class System {
 
     /**
      * The properties the JVM defines on every platform, where this runtime can give them a
-     * truthful value. {@code java.home} and {@code java.library.path} are absent, because a
-     * compiled program has no JDK installation and loads no native libraries.
+     * truthful value. {@code java.home} is absent, because a compiled program has no JDK
+     * installation. {@code java.library.path} is not set, although {@code loadLibrary} searches it.
      */
     private static Properties initialProperties() {
         Properties p = new Properties();
@@ -245,12 +247,24 @@ public final class System {
 
     public static native void exit(int status);
 
+    public static void load(String filename) {
+        NativeLibraries.load(filename);
+    }
+
+    public static void loadLibrary(String libname) {
+        NativeLibraries.loadLibrary(libname);
+    }
+
+    public static String mapLibraryName(String libname) {
+        return NativeLibraries.mapName(libname);
+    }
+
     public static native void gc();
 
     /** Writes {@code len} bytes to a descriptor; returns 0, or -1 when the write fails. */
     private static native int writeBytes(int fd, byte[] b, int off, int len);
 
-    /** Reads into {@code b}; returns the count, -1 at end of input, or -2 when the read fails. */
+    /** Reads into {@code b}; returns the count, -1 at end of input, or -1 - errno on failure. */
     private static native int readBytes(int fd, byte[] b, int off, int len);
 
     private static native int availableBytes(int fd);
@@ -331,8 +345,8 @@ public final class System {
         public int read(byte[] b, int off, int len) throws IOException {
             Objects.checkFromIndexSize(off, len, b.length);
             int n = readBytes(fd, b, off, len);
-            if (n == -2) {
-                throw new IOException("Read error");
+            if (n < -1) {
+                throw new IOException(NativeFiles.message(-1 - n));
             }
             return n;
         }

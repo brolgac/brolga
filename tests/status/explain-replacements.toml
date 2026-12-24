@@ -154,7 +154,7 @@ none = "No Path.toUri implementation; path text does not encode a URI."
 
 [[replacement]]
 page = "ForeignMemory"
-none = "No native-memory or foreign-call API."
+none = "Calls to C take and return only numbers and pointers, and there is no automatic arena or heap segment (#379)."
 
 [[replacement]]
 page = "HijrahCalendar"

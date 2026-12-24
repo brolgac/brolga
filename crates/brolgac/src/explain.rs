@@ -1639,8 +1639,8 @@ mod tests {
             ("java/lang/invoke/MethodType", "methodType", "MethodHandles"),
             (
                 "java/lang/invoke/MethodType",
-                "toMethodDescriptorString",
-                "MissingFromLibrary",
+                "genericMethodType",
+                "MethodHandles",
             ),
             (
                 "javax/xml/parsers/DocumentBuilderFactory",
