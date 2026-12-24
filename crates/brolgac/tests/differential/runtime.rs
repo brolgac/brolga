@@ -2808,6 +2808,28 @@ fn thread_pool_executor_matches_openjdk() {
     assert_fixture_parity_all_modes("ThreadPoolMethods", &[]);
 }
 
+/// `setCorePoolSize`: its errors, how many threads a larger core size starts for the queued
+/// tasks, with a factory that answers null, throws or empties the queue, and when the idle and
+/// busy threads a smaller one leaves over end.
+#[test]
+fn a_new_core_size_starts_and_ends_threads_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ThreadPoolCoreSize", &[]);
+}
+
+/// `ExecutorService.close`, the default method: the calls it makes on a program's executor, with
+/// interrupts before and during the wait and each call throwing.
+#[test]
+fn closing_an_executor_calls_it_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ExecutorClose", &[]);
+}
+
+/// `invokeAll` of `AbstractExecutorService`: the calls on the tasks, the executor and its
+/// futures, the states left after a time limit or an interrupt, and each call throwing.
+#[test]
+fn invoke_all_calls_and_cancels_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ExecutorInvokeAll", &[]);
+}
+
 /// A cached pool that `main` never shuts down ends its idle thread when the keep-alive time,
 /// set short through the cast to `ThreadPoolExecutor`, is over, and the program ends.
 #[test]

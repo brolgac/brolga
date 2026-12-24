@@ -33,17 +33,20 @@ type Row = (&'static str, &'static [&'static str]);
 
 #[rustfmt::skip]
 const SECTIONS: &[(&str, &[Row])] = &[
-    // A lookup starts again if the map changed during a callback, and a write follows the
+    // A search answers from what the map holds after its callbacks, and a write follows the
     // answer of `findForWrite` with no switch between.
     (MAP, &[
-        ("find", &[EQUALS]),
-        ("computationOf", &[EQUALS]),
+        ("find", &[EQUALS, "java/util/concurrent/ConcurrentHashMap.findChanged"]),
+        ("findChanged", &[EQUALS]),
+        ("unasked", &[]),
+        ("unaskedComputation", &[]),
         ("read", &[HASH_CODE, "java/util/concurrent/ConcurrentHashMap.find"]),
         ("findForWrite", &[
-            "java/util/concurrent/ConcurrentHashMap.computationOf",
-            "java/util/concurrent/ConcurrentHashMap.find",
-            "java/util/concurrent/ConcurrentHashMap.waitFor",
+            EQUALS,
+            "java/util/concurrent/ConcurrentHashMap.findUncomputed",
+            "java/util/concurrent/ConcurrentHashMap.findUncomputed",
         ]),
+        ("findUncomputed", &[EQUALS, EQUALS, "java/util/concurrent/ConcurrentHashMap.waitFor"]),
         ("waitFor", &[PARK]),
         ("put", &[HASH_CODE, FIND_FOR_WRITE, "java/util/concurrent/ConcurrentHashMap.put"]),
         ("putIfAbsent", &["java/util/concurrent/ConcurrentHashMap.put"]),
@@ -75,7 +78,6 @@ const SECTIONS: &[(&str, &[Row])] = &[
         // The waiters' iterator cannot switch. The compiler counts every iterator in the
         // program as a target, and the map's own calls a function.
         ("end", &["java/util/Iterator.next"]),
-        ("changed", &[]),
         ("insert", &[]),
         ("store", &[]),
         ("unlink", &[]),
@@ -436,10 +438,17 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/lang/Runnable.run",
             "java/lang/Runnable.run",
         ]),
+        // `waiting` is set with no switch between the last look at the pool and the wait. The
+        // yield follows a wait that gave nothing, with `waiting` false, and the pool is looked at
+        // afresh after it.
         ("take", &[
+            "java/lang/Thread.yield",
             "java/util/concurrent/BlockingQueue.poll",
             "java/util/concurrent/BlockingQueue.take",
         ]),
+        // No queue here switches in `isEmpty`. With one that does, a `true` only ends the thread,
+        // which `left` makes good, and `take` reads the state again after a `false`.
+        ("isDismissed", &[]),
         ("left", &[
             "java/util/concurrent/ThreadPoolExecutor.start",
             "java/util/concurrent/ThreadPoolExecutor.start",
@@ -468,10 +477,14 @@ const SECTIONS: &[(&str, &[Row])] = &[
         ]),
         ("close", &[
             "java/util/concurrent/Completions.await",
+            "java/util/concurrent/Completions.awaitUninterruptibly",
             "java/util/concurrent/ThreadPoolExecutor.shutdown",
             "java/util/concurrent/ThreadPoolExecutor.shutdownNow",
         ]),
         ("setCorePoolSize", &[
+            "java/util/concurrent/ThreadPoolExecutor.startForQueued",
+        ]),
+        ("startForQueued", &[
             "java/util/concurrent/ThreadPoolExecutor.start",
         ]),
         ("remove", &[
@@ -519,6 +532,7 @@ const SECTIONS: &[(&str, &[Row])] = &[
         ]),
         ("close", &[
             "java/util/concurrent/Completions.await",
+            "java/util/concurrent/Completions.awaitUninterruptibly",
             "java/util/concurrent/TerminatingExecutorService.shutdown",
             "java/util/concurrent/TerminatingExecutorService.shutdownNow",
         ]),

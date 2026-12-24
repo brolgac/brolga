@@ -12,8 +12,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PIN = re.compile(r"^[a-f0-9]{40}$")
 # The SHA-256 of each comparison workflow. YAML writes one thing in many ways, so the rules below
 # can miss a step or a condition. A change to a workflow changes its line here too.
-COMPARISON_SHA256 = "53353dc4b174a8c884d57de69d9fc1cb35d65ceff0dc3d0f52b27848ab9a51cf"
-MAIN_COMPARISON_SHA256 = "51ecf8fb653da59704c54df7f80db145c6c9e3ca1d544bed65071b33216f7a90"
+COMPARISON_SHA256 = "a77bbc804cb0303cd5216ecada3faa779d4c1d448218ecf287084b8eb484a4a5"
+MAIN_COMPARISON_SHA256 = "25142335d60198603b9eeb58425d33f18d70d8df985bb1cf7d676157cc6950ab"
 
 
 def section(source, name, indent=0):
@@ -119,7 +119,7 @@ def check_comparison(source):
             '          test -n "$JAVA_HOME_25_X64"',
         '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
         '      - name: Fetch pinned TeaVM imports',
-        '        run: python3 scripts/corpus_fetch.py --sources-only --only teavm-classlib']:
+        '        run: python3 scripts/corpus_fetch.py --only teavm-classlib']:
         raise ValueError('comparison setup differs')
     compare = job.split('        run: |\n')[-1]
     expected_run = [
@@ -165,7 +165,7 @@ def check_main_comparison(source):
         '          persist-credentials: false',
         '          test -n "$JAVA_HOME_25_X64"',
         '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
-        '        run: python3 scripts/corpus_fetch.py --sources-only --only teavm-classlib',
+        '        run: python3 scripts/corpus_fetch.py --only teavm-classlib',
         '          GITHUB_TOKEN: ${{ github.token }}',
         '          EVENT_NAME: ${{ github.event_name }}',
         '          BEFORE_SHA: ${{ github.event.before }}',
@@ -185,7 +185,7 @@ def check_main_comparison(source):
             '          test -n "$JAVA_HOME_25_X64"',
             '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
             '      - name: Fetch pinned TeaVM imports',
-            '        run: python3 scripts/corpus_fetch.py --sources-only --only teavm-classlib']:
+            '        run: python3 scripts/corpus_fetch.py --only teavm-classlib']:
         raise ValueError('main audit setup differs')
     compare = job.split('        run: |\n')[-1]
     expected_run = [

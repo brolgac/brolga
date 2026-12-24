@@ -202,18 +202,20 @@ class CheckedMap<K, V> implements Map<K, V> {
     }
 
     private K checkKey(Object key) {
-        if (key != null && !keyType.isInstance(key)) {
+        try {
+            return keyType.cast(key);
+        } catch (ClassCastException e) {
             throw new ClassCastException("Attempt to insert " + key.getClass()
                     + " key into map with key type " + keyType);
         }
-        return keyType.cast(key);
     }
 
     private V checkValue(Object value) {
-        if (value != null && !valueType.isInstance(value)) {
+        try {
+            return valueType.cast(value);
+        } catch (ClassCastException e) {
             throw new ClassCastException("Attempt to insert " + value.getClass()
                     + " value into map with value type " + valueType);
         }
-        return valueType.cast(value);
     }
 }

@@ -1101,8 +1101,8 @@ public final class DateTimeFormatter {
 
     /**
      * Returns a copy of this formatter with the locale's own values, which replace this
-     * formatter's locale, chronology and decimal style. The time-zone stays as it is, because
-     * {@code Locale} here keeps no {@code tz} extension.
+     * formatter's locale, chronology and decimal style. The time-zone stays as it is: a locale's
+     * {@code tz} extension is not applied.
      * <p>
      * The chronology is the one {@link Chronology#ofLocale(Locale)} gives, and the decimal style
      * is {@link DecimalStyle#of(Locale)}.
@@ -1113,13 +1113,17 @@ public final class DateTimeFormatter {
      * @return a formatter based on this formatter with the locale's values, not null
      */
     public DateTimeFormatter localizedBy(Locale locale) {
+        // By probe, the exception for a null locale has no message.
         Objects.requireNonNull(locale);
-        Chronology localeChrono = Chronology.ofLocale(locale);
-        DecimalStyle localeStyle = DecimalStyle.of(locale);
-        if (this.locale.equals(locale) && localeChrono.equals(chrono) && localeStyle.equals(decimalStyle)) {
-            return this;
-        }
-        return new DateTimeFormatter(printerParser, locale, localeStyle, resolverStyle, resolverFields, localeChrono, zone);
+        DateTimeFormatter localized = withLocale(locale)
+                .withChronology(Chronology.ofLocale(locale))
+                .withDecimalStyle(DecimalStyle.of(locale));
+        // By probe, this formatter itself is the answer when all three values equal its own, even
+        // for a locale that is another object. Otherwise the result holds the locale as passed.
+        boolean unchanged = locale.equals(this.locale)
+                && Objects.equals(localized.chrono, chrono)
+                && localized.decimalStyle.equals(decimalStyle);
+        return unchanged ? this : localized;
     }
 
     //-----------------------------------------------------------------------

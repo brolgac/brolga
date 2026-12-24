@@ -249,7 +249,7 @@ public final class Character extends Object implements java.io.Serializable, Com
     }
 
     public static char highSurrogate(int codePoint) {
-        return (char) ((codePoint >>> 10) + (MIN_HIGH_SURROGATE - (MIN_SUPPLEMENTARY_CODE_POINT >>> 10)));
+        return (char) (MIN_HIGH_SURROGATE + ((codePoint - MIN_SUPPLEMENTARY_CODE_POINT) >> 10));
     }
 
     public static char lowSurrogate(int codePoint) {
