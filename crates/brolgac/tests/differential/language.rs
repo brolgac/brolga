@@ -670,6 +670,78 @@ fn a_lookup_of_a_method_the_library_lacks_ends_with_an_error_naming_it() {
     );
 }
 
+/// A lookup of a public JDK field the library lacks ends there with an `Error` that names it,
+/// where a JVM finds the field.
+#[test]
+fn a_lookup_of_a_field_the_library_lacks_ends_with_an_error_naming_it() {
+    let printed = run_fixture_natively("LibraryLacksFieldLookup", &[], &[]);
+    assert_eq!(
+        printed,
+        "this standard library has no field java.util.logging.Logger.global, which the JDK has, \
+         so the lookup on java.util.logging.Logger cannot answer\n\
+         this standard library has no field java.lang.invoke.MethodHandles$Lookup.MODULE, which \
+         the JDK has, so the lookup on java.lang.invoke.MethodHandles$Lookup cannot answer\n\
+         this standard library cannot look up java.util.logging.Logger.global on a class of the \
+         JDK that is only known at run time\n"
+    );
+}
+
+/// `VarHandle`s of fields: every access mode on every field type, and what a JVM throws.
+#[test]
+fn var_handle_access_modes_match_openjdk() {
+    assert_fixture_parity_all_modes("VarHandleModes", &[]);
+}
+
+/// The same accesses through handles that the build cannot resolve.
+#[test]
+fn a_var_handle_held_at_run_time_matches_openjdk() {
+    assert_fixture_parity_all_modes("VarHandleVirtual", &[]);
+}
+
+#[test]
+fn var_handle_conversions_match_openjdk() {
+    assert_fixture_parity_all_modes("VarHandleConversions", &[]);
+}
+
+#[test]
+fn bad_var_handle_arguments_throw_what_openjdk_throws() {
+    assert_fixture_parity_all_modes("VarHandleBadArguments", &[]);
+}
+
+#[test]
+fn computed_var_handle_lookups_match_openjdk() {
+    assert_fixture_parity_all_modes("VarHandleSearch", &[]);
+}
+
+/// Virtual threads that share fields through handles.
+#[test]
+fn var_handle_accesses_of_virtual_threads_match_openjdk() {
+    assert_fixture_parity_all_modes("VarHandleThreads", &[]);
+}
+
+/// A field that only a handle writes: no pass that reads the writes of a field may miss it.
+#[test]
+fn a_write_through_a_var_handle_is_a_write_to_every_analysis() {
+    assert_fixture_parity_all_modes("VarHandleFacts", &[]);
+}
+
+#[test]
+fn var_handles_of_narrow_and_floating_fields_match_openjdk() {
+    assert_fixture_parity_all_modes("VarHandleEdges", &[]);
+}
+
+/// Which fields a lookup may have, by the class that looks and the package it is in.
+#[test]
+fn var_handle_field_access_matches_openjdk() {
+    let root = fixtures_dir().join("packages").join("VarHandleAccess");
+    let mut sources = Vec::new();
+    collect_files_with_ext(&root, "java", &mut sources);
+    sources.sort();
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(&[sources], workdir.path());
+    assert_class_dir_parity_all_modes(workdir.path(), "b/Main", &[], None);
+}
+
 /// Which members a lookup may have, by the class that looks and the package it is in.
 #[test]
 fn method_handle_access_matches_openjdk() {

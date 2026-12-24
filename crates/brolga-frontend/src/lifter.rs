@@ -41,6 +41,7 @@ use crate::{
     },
     frames::{Frame, OpFrames},
     handles,
+    handles::var_handles,
     hierarchy::{ClassOrigin, ProgramMetadata, build_program_metadata},
     index::{IndexedLibrary, LibraryClasses},
     indy::{
@@ -184,7 +185,7 @@ struct MethodBodies<'c> {
     lambdas: Vec<SynthesizedLambda>,
     lambda_sites: LambdaSiteMap,
     /// The generated class that each call of `findStatic` or `findVirtual` goes to.
-    lookup_sites: FxHashMap<handles::Site, String>,
+    handle_sites: handles::Sites,
     /// How the entry class is launched, when the program has one.
     launch: Option<Launch>,
     sources: ConcreteMethods,
@@ -585,7 +586,7 @@ impl<'a> BodyLifter<'a, '_> {
                     is_static,
                     symbol,
                     &bodies.lambda_sites,
-                    &bodies.lookup_sites,
+                    &bodies.handle_sites,
                     self.metadata,
                     self.op_locations,
                     self.op_methods,
@@ -858,8 +859,9 @@ fn load_program<'c>(
     }
     // The classes of the program's method handles follow every class of its own.
     let handles = handles::plan(&class_files, &facts)?;
+    let vars = var_handles::plan(&class_files, &facts)?;
     let mut class_files = class_files;
-    for cf in handles.classes {
+    for cf in handles.classes.into_iter().chain(vars.classes) {
         facts.push(ClassFacts::from_class_file(&cf)?);
         class_files.push(cf);
     }
@@ -1029,7 +1031,11 @@ fn load_program<'c>(
             library,
             lambdas,
             lambda_sites,
-            lookup_sites: handles.sites,
+            handle_sites: handles::Sites {
+                lookups: handles.sites,
+                var_finds: vars.finds,
+                var_accesses: vars.accesses,
+            },
             launch,
             sources: ConcreteMethods(sources),
             order,
@@ -1100,7 +1106,7 @@ fn lift_method(
     is_static: bool,
     mangled_sym: &str,
     lambda_sites: &LambdaSiteMap,
-    lookup_sites: &FxHashMap<handles::Site, String>,
+    handle_sites: &handles::Sites,
     metadata: &ProgramMetadata,
     op_locations: &mut FxHashMap<Ptr<Operation>, BytecodeSite>,
     op_methods: &mut FxHashMap<Ptr<Operation>, MethodId>,
@@ -1216,7 +1222,7 @@ fn lift_method(
         op_frames,
         overpass: None,
         lambda_sites,
-        lookup_sites,
+        handle_sites,
         func_region,
         instructions,
         handlers,
@@ -1366,7 +1372,7 @@ struct MethodLifter<'a> {
     /// The overpass frame of the current instruction, applied once its sites are recorded.
     overpass: Option<OverpassFrame>,
     lambda_sites: &'a LambdaSiteMap,
-    lookup_sites: &'a FxHashMap<handles::Site, String>,
+    handle_sites: &'a handles::Sites,
     func_region: Ptr<Region>,
     instructions: &'a [Instruction],
     handlers: Vec<ResolvedHandler>,
@@ -2867,6 +2873,16 @@ impl<'a> MethodLifter<'a> {
                     && (site.name == handles::FIND_STATIC || site.name == handles::FIND_VIRTUAL)
                 {
                     return self.lift_find(bb, stack, pc, site);
+                }
+                if site.owner == handles::LOOKUP
+                    && (site.name == var_handles::FIND_VAR
+                        || site.name == var_handles::FIND_STATIC_VAR)
+                {
+                    return self.lift_find_var(bb, stack, pc, site);
+                }
+                if site.owner == var_handles::VAR_HANDLE && var_handles::is_access_mode(&site.name)
+                {
+                    return self.lift_var_access(bb, stack, pc, site);
                 }
                 if let Some(thrown) =
                     self.lift_mismatched_call(bb, Invoke::Virtual, false, &site, pc)?

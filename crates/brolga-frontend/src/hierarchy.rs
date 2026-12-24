@@ -40,6 +40,7 @@ pub struct FieldInfo {
     pub descriptor: String,
     pub jvm_type: JvmType,
     pub visibility: Visibility,
+    pub is_final: bool,
 }
 
 /// Declared access level of a field or method.
@@ -756,48 +757,56 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     descriptor: "Ljava/lang/String;".to_owned(),
                     jvm_type: JvmType::Reference("java/lang/String".to_owned()),
                     visibility: Visibility::Private,
+                    is_final: false,
                 },
                 FieldInfo {
                     name: "cause".to_owned(),
                     descriptor: "Ljava/lang/Throwable;".to_owned(),
                     jvm_type: JvmType::Reference("java/lang/Throwable".to_owned()),
                     visibility: Visibility::Private,
+                    is_final: false,
                 },
                 FieldInfo {
                     name: "suppressedExceptions".to_owned(),
                     descriptor: "[Ljava/lang/Throwable;".to_owned(),
                     jvm_type: JvmType::Reference("[Ljava/lang/Throwable;".to_owned()),
                     visibility: Visibility::Private,
+                    is_final: false,
                 },
                 FieldInfo {
                     name: "suppressionDisabled".to_owned(),
                     descriptor: "I".to_owned(),
                     jvm_type: JvmType::Int,
                     visibility: Visibility::Private,
+                    is_final: false,
                 },
                 FieldInfo {
                     name: "backtrace".to_owned(),
                     descriptor: "[J".to_owned(),
                     jvm_type: JvmType::Reference("[J".to_owned()),
                     visibility: Visibility::Private,
+                    is_final: false,
                 },
                 FieldInfo {
                     name: "stackTrace".to_owned(),
                     descriptor: "[Ljava/lang/StackTraceElement;".to_owned(),
                     jvm_type: JvmType::Reference("[Ljava/lang/StackTraceElement;".to_owned()),
                     visibility: Visibility::Private,
+                    is_final: false,
                 },
                 FieldInfo {
                     name: "stackTraceDisabled".to_owned(),
                     descriptor: "I".to_owned(),
                     jvm_type: JvmType::Int,
                     visibility: Visibility::Private,
+                    is_final: false,
                 },
                 FieldInfo {
                     name: "causeSet".to_owned(),
                     descriptor: "I".to_owned(),
                     jvm_type: JvmType::Int,
                     visibility: Visibility::Private,
+                    is_final: false,
                 },
             ]
         } else {
@@ -970,6 +979,7 @@ pub fn build_program_metadata(
                 descriptor: desc.clone(),
                 jvm_type: jvm_type.clone(),
                 visibility: Visibility::Private,
+                is_final: false,
             })
             .collect();
         let init_sym = mangle_method_symbol(&lambda.class_name, "<init>", &lambda.init_descriptor);
@@ -1042,6 +1052,7 @@ pub fn build_program_metadata(
                 descriptor: lambda.instance_descriptor(),
                 jvm_type: JvmType::Reference(lambda.class_name.clone()),
                 visibility: Visibility::Private,
+                is_final: false,
             };
             (vec![field], Some(clinit))
         } else {

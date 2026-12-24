@@ -7,16 +7,21 @@ use ristretto_classfile::{
     attributes::{ExceptionTableEntry, Instruction},
 };
 
+use super::LOOKUP;
 use crate::{
     FrontendError,
     descriptor::{JvmType, parse_field_descriptor, parse_method_descriptor},
     finding::CodeOffsets,
 };
 
+const VAR_HANDLE: &str = "java/lang/invoke/VarHandle";
+
 /// One local or operand stack entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Value {
     Other,
+    /// The null constant.
+    Null,
     /// A `long` or `double`, which `pop2` and the `dup` forms treat as one entry of two words.
     Wide,
     /// A class literal, by the name its constant has.
@@ -35,10 +40,26 @@ pub(super) enum Value {
     List(Vec<Value>),
     /// A method type, by its descriptor.
     Type(String),
+    /// A static field that holds a `VarHandle`, by the class and name of the reference to it.
+    Held(String, String),
+    /// What a `findVarHandle` or `findStaticVarHandle` with constant arguments returns.
+    Found(Box<Found>),
+}
+
+/// The arguments of a `VarHandle` lookup that are all constants, and the behaviour asked of the
+/// handle it returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Found {
+    pub(super) class: String,
+    pub(super) name: String,
+    /// The descriptor of the field's type.
+    pub(super) descriptor: String,
+    pub(super) is_static: bool,
+    pub(super) exact: bool,
 }
 
 /// The descriptor of the type that a `Class` value stands for.
-fn field_descriptor(class: &Value) -> Option<String> {
+pub(super) fn field_descriptor(class: &Value) -> Option<String> {
     Some(match class {
         Value::Class(name) if name.starts_with('[') => name.clone(),
         Value::Class(name) => format!("L{name};"),
@@ -334,6 +355,40 @@ pub(super) fn stacks_before(
         .collect())
 }
 
+/// The handle that the call of `class.name` on `stack` returns, when the constants say which.
+fn handle_made(class: &str, name: &str, stack: &[Value]) -> Option<Value> {
+    if class == VAR_HANDLE {
+        let exact = match name {
+            "withInvokeExactBehavior" => true,
+            "withInvokeBehavior" => false,
+            _ => return None,
+        };
+        let Value::Found(found) = stack.last()? else {
+            return None;
+        };
+        let mut found = found.clone();
+        found.exact = exact;
+        return Some(Value::Found(found));
+    }
+    let is_static = match name {
+        "findVarHandle" => false,
+        "findStaticVarHandle" => true,
+        _ => return None,
+    };
+    let [.., Value::Class(class_name), Value::Text(field), of] = stack else {
+        return None;
+    };
+    (class == LOOKUP).then(|| {
+        Some(Value::Found(Box::new(Found {
+            class: class_name.clone(),
+            name: field.clone(),
+            descriptor: field_descriptor(of)?,
+            is_static,
+            exact: false,
+        })))
+    })?
+}
+
 /// What `instruction` does to the locals and the stack.
 fn step(
     cp: &ConstantPool<'_>,
@@ -393,9 +448,8 @@ fn step(
         I::Iconst_5 => state.push(Value::Int(5)),
         I::Bipush(value) => state.push(Value::Int(i32::from(*value))),
         I::Sipush(value) => state.push(Value::Int(i32::from(*value))),
-        I::Aconst_null | I::Iconst_m1 | I::Fconst_0 | I::Fconst_1 | I::Fconst_2 | I::New(_) => {
-            state.push(Other)
-        }
+        I::Aconst_null => state.push(Value::Null),
+        I::Iconst_m1 | I::Fconst_0 | I::Fconst_1 | I::Fconst_2 | I::New(_) => state.push(Other),
         I::Lconst_0 | I::Lconst_1 | I::Dconst_0 | I::Dconst_1 => state.push(Wide),
         I::Ldc(index) => constant(state, u16::from(*index))?,
         I::Ldc_w(index) | I::Ldc2_w(index) => constant(state, *index)?,
@@ -535,9 +589,16 @@ fn step(
                 "java/lang/Void" => Some('V'),
                 _ => None,
             };
+            let ty = field(*index)?;
             match primitive {
                 Some(letter) => state.push(Value::Primitive(letter)),
-                None => state.push_of(&field(*index)?),
+                None if matches!(&ty, JvmType::Reference(of) if of == VAR_HANDLE) => {
+                    state.push(Value::Held(
+                        cp.try_get_class(*class)?.to_str_lossy().into_owned(),
+                        cp.try_get_utf8(name)?.to_str_lossy().into_owned(),
+                    ));
+                }
+                None => state.push_of(&ty),
             }
         }
         I::Putstatic(_) => {
@@ -552,7 +613,19 @@ fn step(
             state.drop(1);
         }
         I::Invokevirtual(index) | I::Invokespecial(index) => {
-            invoke(state, *cp.try_get_method_ref(*index)?.1, true)?;
+            let (class, name_and_type) = cp.try_get_method_ref(*index)?;
+            let name_and_type = *name_and_type;
+            let name = cp.try_get_name_and_type(name_and_type)?.0;
+            let made = handle_made(
+                &cp.try_get_class(*class)?.to_str_lossy(),
+                &cp.try_get_utf8(*name)?.to_str_lossy(),
+                &state.stack,
+            );
+            invoke(state, name_and_type, true)?;
+            if let Some(made) = made {
+                state.pop();
+                state.push(made);
+            }
         }
         I::Invokestatic(index) => {
             let name_and_type = match cp.try_get(*index)? {

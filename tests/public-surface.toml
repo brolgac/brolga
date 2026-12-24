@@ -649,3 +649,9 @@ sort = "explanation"
 by = "pending"
 why = "the pages of the two findings of method handle lookups (#379); the implementer proposed the names"
 names = ["DynamicMethodLookup", "MethodLookupReference"]
+
+[[approved]]
+sort = "json"
+by = "pending"
+why = "the finding of a field lookup that runs when the program does (#437); the implementer proposed the name"
+names = ["PerfKind.ComputedFieldLookup"]

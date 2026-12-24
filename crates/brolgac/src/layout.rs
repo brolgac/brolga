@@ -1089,12 +1089,14 @@ mod tests {
                     descriptor: "B".to_owned(),
                     jvm_type: JvmType::Byte,
                     visibility: Visibility::Public,
+                    is_final: false,
                 },
                 FieldInfo {
                     name: "label".to_owned(),
                     descriptor: "Ljava/lang/String;".to_owned(),
                     jvm_type: JvmType::Reference("java/lang/String".to_owned()),
                     visibility: Visibility::Public,
+                    is_final: false,
                 },
             ],
             static_fields: Vec::new(),
@@ -1138,6 +1140,7 @@ mod tests {
                 descriptor: "J".to_owned(),
                 jvm_type: JvmType::Long,
                 visibility: Visibility::Public,
+                is_final: false,
             }],
             static_fields: Vec::new(),
             methods: vec![MethodInfo {

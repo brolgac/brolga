@@ -513,6 +513,54 @@ fn a_computed_lookup_is_a_performance_finding() {
     );
 }
 
+/// A field lookup with a computed argument is a performance finding, and one with constant
+/// arguments is not.
+#[test]
+fn a_computed_field_lookup_is_a_performance_finding() {
+    let computed = |fixture: &str| {
+        let source = workspace_root().join(format!("tests/fixtures/{fixture}.java"));
+        let (_dir, paths) = compile_java_sources(&[source], &[]);
+        let report = check_reachable_program_performance_with_stdlib(
+            &read_classes(&paths),
+            stdlib_classes(),
+            fixture,
+        )
+        .expect("the check runs");
+        let Some(PerformanceSection::Analyzed(performance)) = &report.performance else {
+            panic!("{fixture}: the program is analyzed");
+        };
+        performance
+            .program_findings
+            .iter()
+            .filter(|finding| finding.kind == PerfKind::ComputedFieldLookup)
+            .count()
+    };
+    assert_ne!(computed("VarHandleSearch"), 0);
+    assert_eq!(computed("VarHandleModes"), 0);
+}
+
+/// With constant arguments, a lookup of a JDK field the library lacks is a finding at build time.
+#[test]
+fn a_constant_lookup_of_a_field_the_library_lacks_is_a_finding() {
+    let source = workspace_root().join("tests/fixtures/findings/LacksFieldLookup.java");
+    let (_dir, paths) = compile_java_sources(&[source], &[]);
+    let report = check_reachable_program_bytes_with_stdlib(
+        &read_classes(&paths),
+        stdlib_classes(),
+        "LacksFieldLookup",
+    )
+    .expect("the check runs");
+    let findings: Vec<String> = all_program_findings(&report)
+        .iter()
+        .map(|finding| format!("{:?}", finding.kind))
+        .collect();
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert!(
+        findings[0].starts_with("UnresolvedField") && findings[0].contains("global"),
+        "{findings:?}"
+    );
+}
+
 /// A library addition must retire its release refusal probe in the same change.
 #[test]
 fn release_refusals_still_name_missing_apis() {

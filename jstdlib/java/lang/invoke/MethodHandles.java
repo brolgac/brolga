@@ -1,8 +1,8 @@
 package java.lang.invoke;
 
 /**
- * The lookup of method handles. The compiler answers {@link #lookup} and a lookup's
- * {@code findStatic} and {@code findVirtual} itself, so the bodies here run only for a use it
+ * The lookup of method handles and {@code VarHandle}s. The compiler answers {@link #lookup} and a
+ * lookup's {@code find} methods itself, so the bodies here run only for a use it
  * does not see.
  */
 public class MethodHandles {
@@ -38,6 +38,16 @@ public class MethodHandles {
         public MethodHandle findVirtual(Class<?> refc, String name, MethodType type)
                 throws NoSuchMethodException, IllegalAccessException {
             throw new UnsupportedOperationException("findVirtual is answered where it is called");
+        }
+
+        public VarHandle findVarHandle(Class<?> recv, String name, Class<?> type)
+                throws NoSuchFieldException, IllegalAccessException {
+            throw new UnsupportedOperationException("findVarHandle is answered where it is called");
+        }
+
+        public VarHandle findStaticVarHandle(Class<?> decl, String name, Class<?> type)
+                throws NoSuchFieldException, IllegalAccessException {
+            throw new UnsupportedOperationException("findStaticVarHandle is answered where it is called");
         }
 
         @Override
