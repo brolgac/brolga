@@ -1143,10 +1143,10 @@ note = "All eight overloads, for `int[]`, `long[]`, `double[]` and `T[]`, whole 
 fixtures = ["ArraysParallelPrefix"]
 
 [[runtime]]
-name = "`Collections.checkedNavigableSet` and `checkedNavigableMap`"
+name = "`Collections.checkedMap`, `checkedNavigableSet` and `checkedNavigableMap`"
 status = "supported"
-note = "A wrong element, key or value throws the JVM's `ClassCastException` with its message, from `add`, `addAll`, `put`, `putAll`, `putIfAbsent`, `merge`, `replace`, `replaceAll`, the functions of `compute` and an entry's `setValue`, and the keys and values are checked in the JVM's order. Every view they hand out checks in the same way: sub-ranges, descending views, `reversed()`, key sets and entries; `values()` and the sequenced views of a map are the map's own, as on the JVM (fixture `CollectionsSequencedChecked`). A program that calls neither links neither (test `only_a_program_that_wraps_sequenced_or_navigable_collections_links_them`)."
-fixtures = ["CollectionsSequencedChecked"]
+note = "A wrong element, key or value throws the JVM's `ClassCastException` with its message, from `add`, `addAll`, `put`, `putAll`, `putIfAbsent`, `merge`, `replace`, `replaceAll`, the functions of `compute` and an entry's `setValue`, and the keys and values are checked in the JVM's order. Every view they hand out checks in the same way: sub-ranges, descending views, `reversed()`, key sets and entries; `values()` and the sequenced views of a map are the map's own, as on the JVM (fixture `CollectionsSequencedChecked`). The entry sets of `checkedMap` and `checkedNavigableMap` refuse `add` and `addAll`, of an empty collection too. `checkedMap` hands `putIfAbsent`, `replace`, `merge`, `replaceAll`, `forEach` and the `compute` methods to the inner map's own, `replaceAll` and `compute` check the key as well as the function's result, and its `keySet()` and `values()` are the inner map's own (fixture `CheckedMapMethods`). A program that calls neither `checkedNavigableSet` nor `checkedNavigableMap` links neither wrapper (test `only_a_program_that_wraps_sequenced_or_navigable_collections_links_them`)."
+fixtures = ["CollectionsSequencedChecked", "CheckedMapMethods"]
 tests = ["crates/brolgac/tests/differential/collections.rs::only_a_program_that_wraps_sequenced_or_navigable_collections_links_them"]
 
 [[runtime]]
