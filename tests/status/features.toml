@@ -218,7 +218,7 @@ fixtures = ["BigNumbers"]
 [[language]]
 name = "Implicit runtime exceptions"
 status = "supported"
-note = "`NullPointerException`, `ArrayIndexOutOfBoundsException`, integer division by zero, `NegativeArraySizeException`, `ClassCastException`, `ArrayStoreException`. A failed cast's message names both classes with the JVM's module and loader text: `java.base` or `java.logging` for library classes by package, the app loader's unnamed module for program classes. The fixtures check the exception type; they do not print the message of an implicit `NullPointerException`."
+note = "`NullPointerException`, `ArrayIndexOutOfBoundsException`, integer division by zero, `NegativeArraySizeException`, `ClassCastException`, `ArrayStoreException`. A failed cast's message names both classes with the JVM's module and loader text: `java.base` or `java.logging` for library classes by package, the app loader's unnamed module for program classes. The messages of `NullPointerException` are the row \"`NullPointerException` messages\"."
 fixtures = ["Exceptions", "ArrayStores", "ArrayTypes", "TypeChecks", "CastMessages", "IntDivision", "IntDivisionUncaught", "LongRemainderUncaughtConstant"]
 
 [[language]]
@@ -353,6 +353,14 @@ name = "Exceptions"
 status = "supported"
 note = "Throwing and catching across methods and through runtime calls; causes, suppressed exceptions, built-in exception constructors and their messages."
 fixtures = ["Exceptions", "RuntimeCallExceptions", "InlineCallExceptions", "ExceptionConstructors"]
+
+[[runtime]]
+name = "`NullPointerException` messages"
+status = "partial"
+note = "A null that the program's own code dereferences gives the message a JVM gives (JEP 358): what the instruction was doing and where the null came from. Local variables have their names when the class files carry them (`javac -g`), and are `<local4>` or `<parameter1>` otherwise. The text is the same in every build and costs nothing until the exception is thrown. A null that fails inside the class library, such as `\"a\".compareTo(null)`, gives no message, where OpenJDK's describes the code of its own class library."
+fixtures = ["NullMessages", "NullMessagesProven"]
+tests = ["crates/brolgac/tests/differential/language.rs::helpful_null_pointer_messages_match_openjdk", "crates/brolgac/tests/differential/language.rs::null_pointer_messages_name_locals_the_class_file_names"]
+run_probes = ["LibraryNullMessage"]
 
 [[runtime]]
 name = "Uncaught exceptions"

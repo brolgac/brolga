@@ -7,10 +7,13 @@ use std::{
 };
 
 use brolga_frontend::{
-    ChainId, MethodIdx, RUNTIME_GLUE_PACKAGE, is_library_class, mangle_method_symbol,
+    ChainId, MessageId, MethodIdx, NullAction, NullSource, RUNTIME_GLUE_PACKAGE, is_library_class,
+    mangle_method_symbol,
 };
 use brolga_rt::frame_format::{
-    FrameTable, METHOD_HIDDEN, METHOD_LIBRARY, METHOD_LOGGER, write, write_optional,
+    FrameTable, METHOD_HIDDEN, METHOD_LIBRARY, METHOD_LOGGER, NULL_ASSIGN_FIELD, NULL_FIXED,
+    NULL_INVOKE, NULL_READ_FIELD, SOURCE_EXPRESSION, SOURCE_NONE, SOURCE_RESULT, write,
+    write_optional,
 };
 use cranelift_codegen::{CompiledCode, ir::SourceLoc};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
@@ -116,6 +119,22 @@ pub(super) fn emit_frame_table<M: Module>(
         write_optional(&mut stream, f.line);
         write_optional(&mut stream, f.caller);
     }
+    write(&mut stream, len_u32(builder.messages.len()));
+    for m in &builder.messages {
+        write(&mut stream, m.action);
+        write(&mut stream, m.name);
+        write(&mut stream, m.source);
+        if let Some(text) = m.text {
+            write(&mut stream, text);
+        }
+    }
+    write(&mut stream, len_u32(builder.reports.len()));
+    let mut previous = 0;
+    for &(frame, message) in &builder.reports {
+        write(&mut stream, frame - previous);
+        write(&mut stream, message);
+        previous = frame;
+    }
     write(&mut stream, len_u32(functions.len()));
     for (_, sites) in &functions {
         write(&mut stream, len_u32(sites.len()));
@@ -191,6 +210,14 @@ struct Frame {
     caller: Option<u32>,
 }
 
+/// A message as indices of its strings.
+struct Message {
+    action: u32,
+    name: u32,
+    source: u32,
+    text: Option<u32>,
+}
+
 /// A method as indices of its strings.
 struct Method {
     class: u32,
@@ -208,6 +235,11 @@ struct TableBuilder<'a> {
     methods: Vec<Method>,
     string_index: FxHashMap<String, u32>,
     strings: Vec<String>,
+    /// Each distinct message once, since places share them.
+    messages: Vec<Message>,
+    message_index: FxHashMap<MessageId, u32>,
+    /// `(frame, message)` of each frame that reports a null, in frame order.
+    reports: Vec<(u32, u32)>,
 }
 
 impl<'a> TableBuilder<'a> {
@@ -220,6 +252,9 @@ impl<'a> TableBuilder<'a> {
             methods: Vec::new(),
             string_index: FxHashMap::default(),
             strings: Vec::new(),
+            messages: Vec::new(),
+            message_index: FxHashMap::default(),
+            reports: Vec::new(),
         }
     }
 
@@ -237,6 +272,38 @@ impl<'a> TableBuilder<'a> {
             caller,
         });
         self.chain_index.insert(id, index);
+        if let Some(message) = frame.message {
+            let message = self.message(message);
+            self.reports.push((index, message));
+        }
+        index
+    }
+
+    fn message(&mut self, id: MessageId) -> u32 {
+        if let Some(&index) = self.message_index.get(&id) {
+            return index;
+        }
+        let message = self.frames_in.chains.message(id);
+        let (action, name) = match &message.action {
+            NullAction::Invoke(method) => (NULL_INVOKE, method.as_str()),
+            NullAction::ReadField(field) => (NULL_READ_FIELD, field.as_str()),
+            NullAction::AssignField(field) => (NULL_ASSIGN_FIELD, field.as_str()),
+            NullAction::Fixed(text) => (NULL_FIXED, *text),
+        };
+        let name = self.string(name);
+        let (source, text) = match &message.source {
+            None => (SOURCE_NONE, None),
+            Some(NullSource::Expression(text)) => (SOURCE_EXPRESSION, Some(self.string(text))),
+            Some(NullSource::Result(method)) => (SOURCE_RESULT, Some(self.string(method))),
+        };
+        let index = len_u32(self.messages.len());
+        self.messages.push(Message {
+            action,
+            name,
+            source,
+            text,
+        });
+        self.message_index.insert(id, index);
         index
     }
 

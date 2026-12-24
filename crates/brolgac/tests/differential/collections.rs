@@ -1013,6 +1013,11 @@ fn stream_interface_defaults_match_openjdk() {
     assert_fixture_parity_all_modes("StreamInterfaceDefaults", &[]);
 }
 
+#[test]
+fn arrays_fill_writes_its_range_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ArraysFill", &[]);
+}
+
 /// What a PriorityQueue holds after its comparator threw halfway through a sift, and which
 /// element remove() still takes after next() has thrown.
 #[test]

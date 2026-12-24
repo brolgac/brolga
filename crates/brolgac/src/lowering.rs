@@ -11,9 +11,12 @@ use std::collections::BTreeSet;
 
 use brolga_frontend::{
     BytecodeSite, ChainId, ClassOrigin, Finding, FindingKind, Frame, FrameChains, LiftFailure,
-    LiftedProgram, MethodId, MethodIdx, ProgramMetadata, ResolvedField, is_library_class,
+    LiftedProgram, MessageId, MethodId, MethodIdx, ProgramMetadata, ResolvedField,
+    is_library_class,
     java_dialect::{
-        JavaClassDeclOp, JavaPollSignalOp, JavaProgramEntryOp, JavaRefType, JavaStaticFieldOp,
+        JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaClassDeclOp, JavaGetFieldOp,
+        JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeVirtualOp, JavaPollSignalOp,
+        JavaProgramEntryOp, JavaPutFieldOp, JavaRefType, JavaStaticFieldOp, JavaThrowOp,
     },
     mangle_class_meta_symbol, mangle_method_symbol,
 };
@@ -74,6 +77,9 @@ pub struct LoweredProgram {
 pub struct JrtFrames {
     pub chains: FrameChains,
     pub op_chains: FxHashMap<Ptr<Operation>, ChainId>,
+    /// For each op that may find a null reference, the chain of the call that reports it, which
+    /// carries the exception's message.
+    pub null_chains: FxHashMap<Ptr<Operation>, ChainId>,
     /// Functions lowered from a Java method of their own. Every call they make has a chain.
     pub java_funcs: FxHashSet<String>,
     pub source_files: FxHashMap<String, String>,
@@ -333,6 +339,9 @@ fn lower_java_to_jrt_impl(
                     adapter,
                     chains: &mut frames.chains,
                     op_chains: &mut frames.op_chains,
+                    null_chains: &mut frames.null_chains,
+                    null_messages: &program.op_frames.null_messages,
+                    borrowed: &program.op_frames.borrowed,
                     polls: &program.op_frames.polls,
                 },
                 metadata,
@@ -627,6 +636,9 @@ fn lower_function(
         adapter,
         chains,
         op_chains,
+        null_chains,
+        null_messages,
+        borrowed,
         polls,
     } = frame_sources;
     let sym_name = java_func.get_symbol_name(ctx);
@@ -729,7 +741,9 @@ fn lower_function(
         emitted: 0,
         calls,
         chain: None,
+        null_chain: None,
         op_chains,
+        null_chains,
         call_targets,
         implementers,
         java_threads,
@@ -784,6 +798,20 @@ fn lower_function(
                 Some(&chain) => Some(chain),
                 None => src_chains.get(&src_op).copied(),
             };
+            // A place proven non-null reports nothing, so it stores no message.
+            let reports = !proven_nonnull(cx.ctx, src_op) && !borrowed.contains(&src_op);
+            cx.null_chain = src_chains
+                .get(&src_op)
+                .filter(|_| reports)
+                .and_then(|&chain| {
+                    let frame = *chains.get(chain);
+                    let offset = cx.op_locations.get(&src_op)?.bytecode_offset;
+                    let &message = null_messages.get(&(frame.method, offset))?;
+                    Some(chains.intern(Frame {
+                        message: Some(message),
+                        ..frame
+                    }))
+                });
             // A build has already stopped at every gap, so only a check asks here.
             match (!cx.fail_fast)
                 .then(|| lowerer.gap(cx.ctx, &cx.names()))
@@ -796,6 +824,31 @@ fn lower_function(
     }
 
     Ok(jrt_func)
+}
+
+/// Whether the optimizer proved non-null the reference that the call, field access, array access
+/// or `athrow` of `op` dereferences. Some of these still run a runtime call that would check it.
+fn proven_nonnull(ctx: &Context, op: Ptr<Operation>) -> bool {
+    macro_rules! proven {
+        ($($op_type:ty: $method:ident),+) => {
+            $(if let Some(op) = Operation::get_op::<$op_type>(op, ctx) {
+                return op.$method(ctx);
+            })+
+        };
+    }
+    proven!(
+        JavaInvokeVirtualOp: is_nonnull,
+        JavaInvokeInterfaceOp: is_nonnull,
+        JavaInvokeSpecialOp: receiver_proven_nonnull,
+        JavaGetFieldOp: is_nonnull,
+        JavaPutFieldOp: is_nonnull,
+        JavaArrayLengthOp: is_nonnull,
+        JavaArrayGetOp: is_nonnull,
+        JavaArraySetOp: is_nonnull,
+        JavaThrowOp: is_nonnull
+    );
+    // A receiver that is `this` or under construction is never checked.
+    false
 }
 
 /// The frame chain of each op of `blocks` that has a bytecode site, interned in block order.
@@ -828,6 +881,7 @@ pub(crate) fn chains_of_ops(
                     method,
                     line: site.line,
                     caller: callers.get(&op).copied(),
+                    message: None,
                 });
                 found.insert(op, chain);
             }
@@ -949,6 +1003,9 @@ struct FrameSources<'a> {
     adapter: bool,
     chains: &'a mut FrameChains,
     op_chains: &'a mut FxHashMap<Ptr<Operation>, ChainId>,
+    null_chains: &'a mut FxHashMap<Ptr<Operation>, ChainId>,
+    null_messages: &'a FxHashMap<(MethodIdx, u32), MessageId>,
+    borrowed: &'a FxHashSet<Ptr<Operation>>,
     /// The frame chain of each poll, which placement gave it.
     polls: &'a FxHashMap<Ptr<Operation>, ChainId>,
 }
@@ -2171,6 +2228,24 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "getModifiers",
         "()I",
         "jrt_class_get_modifiers",
+    ),
+    static_rt(
+        CLS_STRING,
+        "searchCodePoint",
+        "(Ljava/lang/String;III)I",
+        "jrt_string_search_code_point",
+    ),
+    static_rt(
+        CLS_STRING,
+        "searchString",
+        "(Ljava/lang/String;Ljava/lang/String;II)I",
+        "jrt_string_search_string",
+    ),
+    static_rt(
+        "java/util/Arrays",
+        "fillElements",
+        "(Ljava/lang/Object;IIJ)V",
+        "jrt_array_fill",
     ),
     virtual_rt(Some(CLS_STRING), "charAt", "(I)C", "jrt_string_char_at"),
     virtual_rt(Some(CLS_STRING), "length", "()I", "jrt_string_length"),
