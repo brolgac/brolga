@@ -1925,3 +1925,1454 @@ sha256 = "43361766016e0401ada2730ccdfbeb91f00c1497ff25506b9ec72b673c947ce1"
 verdict = "forced"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
 reason = "Closed and negative cases fix check order. The documented cap and observed read and available calls explain the wrapper. A short normal return from discard signals EOF."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ExecutorCompletionService.java"
+method = "ExecutorCompletionService.submit(Callable<V>)"
+sha256 = "9eba20d3776ed52f3f24f20dd5564e54630c73ac9b719aaa4215041d2110477b"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A null callable must fail. The factory hook can supply the exact future later taken from the queue, while the executor receives a distinct command. This explains the short sequence."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ExecutorCompletionService.java"
+method = "ExecutorCompletionService.submit(Runnable,V)"
+sha256 = "5ed10ee4056f24bb06cb2eeb98f8219df86beafd3d8ec9e7a750bffcc24198e1"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The runnable factory sees the supplied result, so converting to a callable could change the observed hook. Rejection must escape and the queued object must be the returned future."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.ceilingEntry(K)"
+sha256 = "722c5d9ccff5b6246adfa4ae61f2341ed2491a57c6bf13d44eef29dbacc46e05"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Ceiling includes an equal key. Passing the delegate result through the shared nullable entry adapter extends the probed first/lower policy naturally."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.ceilingKey(K)"
+sha256 = "490944a27a296ebc0c32a62f2b7fceba55526bdcf9f4f3a6afcb80cd43691761"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The delegate already finds the least key at or above the bound. No entry escapes."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.checkedEntry(Entry<K,V>)"
+sha256 = "eeba5dfc74e2ee177ddd1f081263bc70d337875e9311b2f036db34442b2bb680"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Empty lookups need null and the reported setValue checks explain decorating hits. Centralizing both in this helper is optional."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.clear()"
+sha256 = "c47b6a7312a2ad2b8cd5412f16ebbbb90858d69dc1f350ec6d82e007f5456f80"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Clearing the live backing map inserts nothing. Direct forwarding is routine."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.comparator()"
+sha256 = "d764ca458c764284398c12aee032f2e3bbb563c327fcb6cbaf9e19c41bdcf92f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Ordering must follow the backing comparator, including null for natural order."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.compute(K,BiFunction<?superK,?superV,?extendsV>)"
+sha256 = "7b769af0fe7ab367b628d20631ffdcc5531414c236566dacf14ed5ec8bc68ce1"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The bad-key and callback probes explain leaving lookup to compute and validating the result. The null guard catches a missing function hidden by the lambda."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.computeIfAbsent(K,Function<?superK,?extendsV>)"
+sha256 = "f08c1c9fb0e8a46499ba418446af3bf8c43ce731a2a28890a51564f9cc605346"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The present and absent probes distinguish skipped computation from a bad computed value. The wrapper checks the function up front and its result only on invocation."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.computeIfPresent(K,BiFunction<?superK,?superV,?extendsV>)"
+sha256 = "c5e13c71c818a3a9a2056ea59d4d49436feb7a304b69dfcfd2d7ecad1f6cf03f"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The absent-key probe exercises skipping the callback. A checked lambda lets the delegate decide presence while preserving result checks and null-function rejection."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.containsKey(Object)"
+sha256 = "21f14e430d67862c5140640ab2f8986237b8999d2d656e82a15759bdf0d6eb0e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A membership query supplies no new key. Forwarding preserves the backing lookup rules."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.containsValue(Object)"
+sha256 = "0ee668814799813e9cb524f382a16638cb6c9bdabab68012072616748e1a11d1"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Value membership needs no insertion check. The map already supplies the search."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.descendingKeySet()"
+sha256 = "4a7b23e781ad08e1a7bee02bcd88f3ba4a5fc2e865f20f46006b8787c7bf0412"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The report calls for a fresh checked descending key view. The key token and descending delegate give exactly that."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.descendingMap()"
+sha256 = "2a0aaf7c060d259c37ef1649fb844bb79cc99a8ed2f97bd4f73982fdf9f6b6d5"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The reverse map must stay live and checked per the view probes. Reusing the local view helper is ordinary."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.entrySet()"
+sha256 = "5a81e3a41e5ff099cdc267f30a0cf8035cb57a0e879fa8b25efbcc355d2be44b"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "checkedMapViews compares repeated entry sets and the report records stable identity. Reusing the checked delegate protects mutations. Lazy caching is conventional."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.equals(Object)"
+sha256 = "b1c487979d6321341c8d536531334812baeeb8a4576e8ab6e400e4fef384d11a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Reflexivity explains the optional identity shortcut. Delegation supplies content equality."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.firstEntry()"
+sha256 = "a0bd4b6e06b640ee5d7fa48d7eaafa2550280b198ea95866baacd4dbbf203041"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The fixture covers empty firstEntry and the report records a type check on setValue. The nullable adapter covers both."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.firstKey()"
+sha256 = "fd1bb572fa53cbda2db53ad1a60a8d80888b83aff8be1b3430c275fbf1310a50"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The backing firstKey already supplies the least key and empty-map exception."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.floorEntry(K)"
+sha256 = "1c4138569edb4cbaf8df2779b6f9fbb9743511307df4c6369741b452625d7ab2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Floor includes equality. Applying the same entry policy as lower to the delegate result is a routine extension."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.floorKey(K)"
+sha256 = "27a2ce885a2d56aaf16651240e197b7a397e70f9668683a66a2bfef01cd2fdee"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The greatest key at or below the bound needs no value guard. One call suffices."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.forEach(BiConsumer<?superK,?superV>)"
+sha256 = "ba5eed6853dd91cfe5ff1c8a1806c49cddfe0973fee0d95f65e699a3b75be90b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The action receives keys and values and supplies no replacement. Forwarding preserves traversal order."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.get(Object)"
+sha256 = "53331f4a5db91adf07de09afda60b4ed0f2476c00e39e6125a963ca04ee057f8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The backing get already handles absent keys and null values. There is no write to check."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.hashCode()"
+sha256 = "afe81c70ca8f8d9a0e1618a005226b8fa145ea89fbbeda5b0f4da19cf414815e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Equal maps must hash alike. Forwarding to the backing map is conventional."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.headMap(K)"
+sha256 = "549caa66c7dd2b68c2be757a1a788bab93a36b7d6ff35bec7adfccbcf848cd60"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The short head range excludes its upper bound. The view probes explain retaining checked navigation."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.headMap(K,boolean)"
+sha256 = "79f5e66e86df2cdc8488c5afe82e0041c3a7de8732186a3ce3f9f3d70e48aa2d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The caller controls upper inclusion. The local helper preserves the checked view after the backing range call."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.higherEntry(K)"
+sha256 = "319b8c06e6e48ee531a7878eb72e77944be2230d1c366380149923441490ae2e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Strict successor lookup and the local entry guard are independent concerns. Composing them is routine."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.higherKey(K)"
+sha256 = "e07d6c851eea43c6dadd63a9b326c865de600044d13e73ee54059dd0fa89c23e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Strict successor keys can be returned directly without exposing writable entries."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.isEmpty()"
+sha256 = "e43b0427c0c1f87796f53506146c43f7c8b18627b8923752a5eeb51748e7cb01"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "An emptiness test on a live wrapper naturally asks the delegate."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.keySet()"
+sha256 = "1227dfaf9df540c1927aad8c0298d3c2adfd8fff194db8a41b3b0ccfa2f9725f"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The keySet kind and identity probes explain routing to the existing fresh checked navigable view."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.lastEntry()"
+sha256 = "e70f0bb31556f291b46f4d954a22bda2e2927d8b7da03580f8c88bc916e24556"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The last mapping can be absent. Reusing the first-entry guard at the other endpoint is natural."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.lastKey()"
+sha256 = "16e03b1a9da426a1adb204d5d527d97ff4208025489a526cc72306f9e71bec66"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The delegate already supplies the greatest key and empty-map failure."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.lowerEntry(K)"
+sha256 = "5e5f8ec0c5b202c5fac6563f59d71fc9fbe9e4e99e813714954607f5ce74c70d"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The report specifically identifies lowerEntry setValue checks. A nullable wrapper preserves a missing predecessor too."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.lowerKey(K)"
+sha256 = "58abe67d6d98e36a73a6b58214b72e0f3138e0e882a4ea12376ced000a1117de"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A strict predecessor key needs no entry protection. Forwarding is the obvious route."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.navigableKeySet()"
+sha256 = "fbce7571574ae64b59aacfa3d08a712a494ad1b39158cbc2a0b943e3993ac88f"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The identity and raw add probes explain a fresh checked key set carrying the key type."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.pollFirstEntry()"
+sha256 = "0ed77846d44a2f3135d76d3e25df1f4fafd2c71ad93309450f0640ec76679bbc"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The reported pollFirstEntry mutation check and empty poll probe explain adapting a nullable removal result."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.pollLastEntry()"
+sha256 = "5fe91c2665655705696dbdf7dbcb3b787bde7975349cc7bc3d736883266627a6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The high endpoint mirrors the low endpoint. Reusing the nullable adapter after one removal is routine."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.put(K,V)"
+sha256 = "3a354f98ba9a9f720ea78a242c7333aaa2753fc4b569a2aef7b7ee1ba35307fc"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The report specifies key before value. Java argument evaluation gives that order before any backing put."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.putAll(Map<?extendsK,?extendsV>)"
+sha256 = "262b6204d605a0aa0c4c6ec55350e187ec1abd3b489226a6ad0d9e1e9bd48e2d"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The mixed valid and invalid batch tests prevalidation. Reusing a separate CheckedMap for this operation is a distinctive local division of work."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.putIfAbsent(K,V)"
+sha256 = "d1e2fca6832d1e007a552542ca046b4a7b2ac153c4acfac88a06ca05b35e509d"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The reported checks apply even for a present key. Checking both arguments before the delegate decides absence explains the order."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.remove(Object)"
+sha256 = "5b8326abf7e32dfbd3772b9881b59fbd5709ddcc1ce054d51f06679167988e96"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Removing by key introduces no mapping. The delegate returns the old value directly."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.remove(Object,Object)"
+sha256 = "1c9d0601a511fbec2019ff28f6899a67fd2088dc5003b646efef39d714d816d3"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Both operands are match criteria. Delegation preserves the backing conditional removal as one operation."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.replace(K,V)"
+sha256 = "054fbb621352e4675191aed11f922d401da90c9818ecb60d256050058155f787"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The absent-key bad-value probe explains validation before deciding whether replacement occurs. The report gives key priority."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.replace(K,V,V)"
+sha256 = "1c3417623eedec47d684776f94eb638aad08990a3579dd7ae3e6323f3921b68e"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The bad-old, bad-new and all-bad cases explain checking the key and proposed value while leaving the comparison operand alone."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.replaceAll(BiFunction<?superK,?superV,?extendsV>)"
+sha256 = "0966377815667df30559aca5b002854613176199099db5af0181aa701e2c6615"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The second bad result leaves prior changes visible. Per-call validation inside the delegate traversal explains this, and the guard preserves null rejection."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.reversed()"
+sha256 = "1412519a0eeef70ed5219dcc907dba1664410d6c2afccf83be0858d8f463eb33"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "NavigableMap reverse order is supplied by descendingMap. This alias preserves the checked view."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.size()"
+sha256 = "bac0bbc15576d2c3fb29b99f6e37e932b458fe5ba5cd4775daf6e53e73d8fb78"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The live count is already available from the backing map."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.subMap(K,K)"
+sha256 = "ef7030089aec0e054dede92a3d7228c35362ca966276d9011dec6406fea7fa83"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The sorted range includes the lower bound and excludes the upper. The probes explain using a checked navigable result."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.subMap(K,boolean,K,boolean)"
+sha256 = "1a5bc6aeedf448aa1bdd4d9d8c52545ff2177240eb41a146c87d7a8fe07cdc08"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The delegate interprets the two bounds and flags in API order. The local view helper retains both checks."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.tailMap(K)"
+sha256 = "b0d460af283313b17b951ffbffb04cc7d54e827d777ad56a5faaca4b4e85ff66"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A short tail includes the lower bound. The navigable overload supplies the probed view kind."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.tailMap(K,boolean)"
+sha256 = "b276a41a3d8b6655eedae634c38b39788cfa654d1123e1b7fe41fe4830bfe0a3"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Passing the lower bound and inclusion flag through and wrapping the live range is standard decoration."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.toString()"
+sha256 = "8832d38452f5f54ecb0632fdd6b022d05cda22415341049261728ebeb45e6c41"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Forwarding preserves the delegate's rendering and iteration order. No special formatting logic appears."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.values()"
+sha256 = "86615defb1eb7a78c357d9802c1321f0460ebd24da9de1347fe2377421c0ca73"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The live values collection permits removal and has no ordinary insertion path. Direct exposure is a conventional choice."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableMap.java"
+method = "CheckedNavigableMap.view(NavigableMap<K,V>)"
+sha256 = "5b35de152586755a9edd92ba6a1de7edb934215372b97a707dce935b2a784ada"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A single constructor call captures both type tokens for all derived maps. The checked-view requirement leaves this factoring open."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.CheckedNavigableSet(NavigableSet<E>,Class<E>)"
+sha256 = "bf69162ca6d9562e21bec68d857b7c37060403583989b5d62fd9ab749cc2c263"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The reported null failures identify the two inputs. Checking them in super arguments and retaining a navigable reference fits the chosen CheckedSet base."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.ceiling(E)"
+sha256 = "0a95801271adea977edcc5b8d302c990bf8a0a0d088d67e99aa287b0effffcff"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Inclusive successor lookup needs no insertion guard. The backing set has precisely this operation."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.comparator()"
+sha256 = "f32a601f932faaf6996fc7c81b8a9c048546d42916098a2df6f73334186add32"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The view must preserve the set's ordering, including a null comparator for natural order."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.descendingIterator()"
+sha256 = "b0ccc193e61d811de7f01c6ef189ff2fba4f8a90c6ef1b2d7f87cbc08e16f827"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Reverse iteration permits no insertion. Returning the backing iterator also preserves its removal support."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.descendingSet()"
+sha256 = "51597fa04fa5bb62056c7224a34e26e5f31547a06b176f73412c1364e2c82459"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The reported reverse view stays navigable and rejects bad additions. Wrapping the reversed delegate with the same token directly meets both constraints."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.first()"
+sha256 = "21bea3cc3a50f91259a7b05f7c89df6ab2d81bb4b10f54d06e18307d86bb8520"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The least element and empty-set exception already come from first on the delegate."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.floor(E)"
+sha256 = "c9070c6e942fa185c9bf896a0c65c1dd6663ebeef87e116c1a5f23b158d35b1b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The greatest element at or below the argument is already a backing query. No new element enters."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.headSet(E)"
+sha256 = "920543fc9950d81a27fb4a74fd6647d1882fd617a0b0aad6262ed3e8b23d959b"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The short head excludes the boundary. The kind and bad-add probes explain returning a checked navigable wrapper."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.headSet(E,boolean)"
+sha256 = "5b552ee33ce23bc7d7eae06dbf8f8802acdde4e57b68ee53fd165f883801c60c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The backing head enforces the requested bound. Retaining the type token covers the probed invalid add."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.higher(E)"
+sha256 = "7468d740f07766a0cfffe593e521b1633f9dcc62217d4f2f3455a70b415c951e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A strict successor query adds nothing. The delegate already handles ordering and missing results."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.last()"
+sha256 = "361cde3e49d772ca211e0ffa810f3937fdb931314cf671d18b7a46ff704edb57"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The backing last operation supplies the greatest element and the empty-set exception."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.lower(E)"
+sha256 = "b72f163c0ec38fe84d0a8465798084115fa42a3309f97d4d489ef88c2550ebe5"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Strict predecessor lookup requires no type check on a new element. Forwarding is conventional."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.pollFirst()"
+sha256 = "3c2fa64af69ef84c73d2becfebce495ac4295d1397484a0a4fa325e1d1bfdf19"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The empty poll probe distinguishes null from a throwing endpoint call. Forwarding also preserves removal in one operation."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.pollLast()"
+sha256 = "1166ac1978818c1e22e8f94b6119975e7ac151db27f3307ae9e26295e8ed3848"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Removing the greatest element needs no insertion guard. A single delegate poll handles absence too."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.reversed()"
+sha256 = "13169893ba2877b4d682ebcceaa1c33b3352aa5e80077484e1879eee581eb582"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "NavigableSet supplies reverse order via descendingSet. The alias naturally keeps the checked reverse view seen by the probe."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.subSet(E,E)"
+sha256 = "17c4f4ab3e228e850052941fd6409961dfa9cfd780432f6dc4d79e8c9c287b7c"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The short range is closed below and open above. The view-kind and invalid-add probes explain keeping a checked navigable result."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.subSet(E,boolean,E,boolean)"
+sha256 = "5941e9a9c75f17d141683cf397871d6a36de0aa202bddbabab806bd23f4133ea"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "API order fixes the bound and flag pairs. Applying the same element token to the returned range preserves checked additions."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.tailSet(E)"
+sha256 = "c78a2b9229bc40d779f42df35a92848956ebc291d691f18ec2fa39d6f02a3ebc"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The short tail includes its starting point. Using the navigable overload and wrapping it meets the observed type and insertion behaviour."
+
+[[verdict]]
+file = "jstdlib/java/util/CheckedNavigableSet.java"
+method = "CheckedNavigableSet.tailSet(E,boolean)"
+sha256 = "7f13c9b850e955171334e1e6631921cc4c139f9a0e933348706125aa22e9790a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The caller chooses lower inclusion. Forwarding the flag and decorating the resulting range with the same token is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Group.java"
+method = "Group.aligned(long,long)"
+sha256 = "95fb96bb06c5e38b9c030719e5cfb2f0e7f109a94a7bfa96464634cf1d955a9a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Rounding up by adding one less than a power of two and masking low bits is standard arithmetic. The layout probes constrain the result only."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/LinkOption.java"
+method = "LinkOption.Variadic.check(Signature)"
+sha256 = "33d0f00782097c49f9c7a9474b1db715387081e14e5711b9810e3e9ecace384e"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The variadic sweep fixes both bounds and when rejection occurs. Named layouts disappear in the index errors. A single range guard is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Route.java"
+method = "Route.Encoding.add(int)"
+sha256 = "d82cdd28f2c21c32f699d7daf473a82638a09edd047119d386ccbb3d8ecb5af6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Check capacity, double when full, copy the prefix and append is textbook dynamic-array growth. The local encoder emits a variable number of integers per layout."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Route.java"
+method = "Route.Encoding.toArray()"
+sha256 = "0d19441a06dafb4ddde9bcf218af4a56a395a67aa5be2ca994c0ac6d17a527f6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Allocating a result of the used length and copying the prefix is a standard array trim. Route.link supplies the result to NativeCalls.plan."
+
+
+[[verdict]]
+file = "jstdlib/java/net/AddressLiterals.java"
+method = "AddressLiterals.dots(String,int,int)"
+sha256 = "908d32964551fdfea2e5b6a1cd2952947260036fb36a69e5e18920236d9c2059"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Counting delimiters in a slice is routine. SocketAddresses accepts ::1.2.3.4 and rejects ::1.2.3, explaining why the caller tests for three dots."
+
+[[verdict]]
+file = "jstdlib/java/net/AddressLiterals.java"
+method = "AddressLiterals.invalid(String)"
+sha256 = "c63200fd6e9ad0e99ecb228e3b5700e741e7d5260442d475ec37cd014c511067"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Trim.out explains the unusual treatment of ASCII spaces and preservation of controls. A pending separator is a conventional way to produce the exact message in one pass."
+
+[[verdict]]
+file = "jstdlib/java/net/Inet6Address.java"
+method = "Inet6Address.isLinkLocalAddress()"
+sha256 = "72caac4bede9a6a80620a1f745a8bd183ab5ff522655ee46d83f072272587b31"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "RFC 2373 fixes fe80::/10. With byte storage the first octet and top two bits of the second are the direct test. SocketAddresses confirms fe80 and febf."
+
+[[verdict]]
+file = "jstdlib/java/net/Inet6Address.java"
+method = "Inet6Address.isSiteLocalAddress()"
+sha256 = "f9fbc649eba8663dfcd8115d2dc932718c37431ccc5d0c36b67d697a73c4ffc3"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "RFC 2373 gives fec0::/10. The masks follow from the prefix width and byte array. SocketAddresses places fec0::1 on the site-local side of the boundary."
+
+[[verdict]]
+file = "jstdlib/java/net/Inet6Address.java"
+method = "Inet6Address.zeroUpTo(int)"
+sha256 = "8ecadfb5ef4e8a5a16f4318dd10d2b47e5e7a91a58065ee733681e8b316077d7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "An early exit on the first nonzero byte is ordinary. The 12, 15 and 16 byte callers explain why the helper takes an exclusive end."
+
+[[verdict]]
+file = "jstdlib/java/net/ServerSocket.java"
+method = "ServerSocket.ServerSocket(int,int,InetAddress)"
+sha256 = "a4c3e0521acbb13c1508130b2573140932547f989d5471e8ad1729e770482d1c"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "SocketErrors explains separate port validation. The private listen path shared with bind and the same handle cleanup as both Socket constructors fit the local design."
+
+[[verdict]]
+file = "jstdlib/java/net/Socket.java"
+method = "Socket.Input.read()"
+sha256 = "3958a8e045c71c50c1316399f7bc3f541196b49f913a371c2d1f7aa0a4001a48"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The stream contract separates EOF from unsigned byte values. Delegating a one-byte request to the existing bulk read is a standard adapter."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/DoublePipe.java"
+method = "DoublePipe.<anonymous2>.OfDouble()"
+sha256 = "09cf5cea5aace12ac54d199d66b4af3b35d7cdab179dcfb4f87f34a90d41acba"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The double adapter shares accounting with the other pipes and delegates bulk traversal to the local iterator. The shape probe constrains results only."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/Gathering.java"
+method = "Gathering.isBelowLimitZero()"
+sha256 = "78c30ea537be407d146cb67df35316479d57394223434a8d467c5b087165a73a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "An ordinary linked-chain search answers a question raised by the two-limit finisher probe. The result matters, but the scan is conventional."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/Gathering.java"
+method = "Gathering.isBelowSorted()"
+sha256 = "24742b4ba3bc839fa7f38ffa05243dd62fad19282bf955fff0b659cc0d56e1c2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The same ordinary ancestor search tests a barrier here. Finisher timing motivates checking for a real sort but does not prescribe the traversal."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/IntPipe.java"
+method = "IntPipe.<anonymous2>.OfInt()"
+sha256 = "300987891525325cfafb9cc0b51049694af538d97ac544c296ae1daaf375fea0"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The boxed int bridge repeats the local iterator idiom. Bulk delivery uses that iterator with the same Report hooks as the other pipes."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/LongPipe.java"
+method = "LongPipe.<anonymous2>.OfLong()"
+sha256 = "78bbcc23acc794d805693c9a4572cc2062ec63e5da100a96af1699538af8a74d"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The long wrapper applies the local iterator and Report design consistently. Its null checks and single-element control flow are routine."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/ObjPipe.java"
+method = "ObjPipe.spliterator()"
+sha256 = "66f2769068ba1af9714d8595fee346ca3a4131e6d25964cc555568dba3103496"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "MapMultiStops demonstrates two delivery orders. Reusing the local iterator for both and separating metadata into Report are coherent project choices."
+
+[[verdict]]
+file = "classlib/src/java/net/URI.java"
+method = "URI.URI(UriSyntax)"
+sha256 = "a925989b49370d3c999931d456cbf4b5a53351525e674872dcd1e0304db34c3e"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A field-by-field snapshot follows the local UriSyntax result and URI field declarations in component order."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Normalization.java"
+method = "Normalization.add(int)"
+sha256 = "8424bcd94910dc44ea82d948075ee435b7a5224087dd63c66913506f80a075c3"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Doubling a full primitive buffer, copying its live prefix and appending is standard dynamic-array growth."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Normalization.java"
+method = "Normalization.addDecomposed(int)"
+sha256 = "00fa1df622db897557b7a672d9fbf10764e58a8d4a01431e506793093b93d477"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Unicode §3.12 gives the Hangul arithmetic and UAX #15 requires full decomposition. The remaining search fits the generated triples."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Normalization.java"
+method = "Normalization.combiningClass(int)"
+sha256 = "541dd3b4f5e8c3b3eaa79dc14e166af29a70d2ab2f1c04441641846475530b10"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Inclusive interval search over start, end and class triples is conventional. Unlisted code points have combining class zero."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Normalization.java"
+method = "Normalization.composite(int,int)"
+sha256 = "aeeca91be3ea49aa1b60e3af2384878e58198292e9f108ee467c7dfe901a47c2"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Unicode §3.12 defines both Hangul combinations. Lexicographic binary search follows the local composition triples."
+
+[[verdict]]
+file = "jstdlib/java/net/UriChars.java"
+method = "UriChars.isAlpha(char)"
+sha256 = "ea5601b8200298e42855b2b5e1f09692e5a2896a699ad8871e802f0adcce8c79"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "RFC 2396 alpha consists of the two ASCII letter ranges. The direct range test is idiomatic."
+
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.Region(long,long,Lifetime,boolean)"
+sha256 = "ad5f051b7450231435d6063a6b380553ca6a26a0033ac0b60afb231434393f1a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Ordinary constructor assignments in field order. The four properties describe the native view, with no distinctive initialization sequence."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.address()"
+sha256 = "8e56f48a62894577c9f3917f794dfc8dcde73e1c386f2daebb2d4007988cce58"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The native address is the stored base. This direct getter has no distinctive structure."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.argument()"
+sha256 = "75a93415bc88f1804e59834d8ac405a1cf56c659c6dad772d79d68128cbc32db"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The checked C argument path separates use of memory from address inspection. The lifetime check before handing off a pointer fits the call rules in foreign-calls3.md."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.argument(MemorySegment)"
+sha256 = "869b5109cb7e15cd50ed8fefd23313a0607be16713b1424ca000cdde61ab997c"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A cast and forwarder fit the single Region implementation and give generated calls a static entry. No unusual conversion."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.asReadOnly()"
+sha256 = "990741c7afcea520581f3b0f7406c2739c19c512dadf51ae3580e76180b01ed5"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A fresh immutable view preserves the address, size and scope and sets one flag. This is a routine expression of the view contract."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.asSlice(long)"
+sha256 = "bd71afb3eda437fd25e47a6c1b2467adab4657e32858e7f90913d7856c7c07b2"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The suffix includes the empty end slice. Region stores the address, remaining size, lifetime and access mode directly."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.asSlice(long,MemoryLayout)"
+sha256 = "9e88072fff6941d9964334a2b7eb7d6aab6e805a0994dc357922f3c1cce48369"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The layout supplies exactly the two extra arguments of the aligned slice overload."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.asSlice(long,long)"
+sha256 = "27ab99c35465037d9b998cb2f87e5b605dae8a469f1e6e3cca711c89f3574b3f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Checking containment before constructing the shifted view follows the slice contract. Sharing checkRange with bulk operations is ordinary reuse."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.byteSize()"
+sha256 = "8126add9f24db047b3783c25375aa0b8835746969eabc0480a3c713e9585f75d"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The segment extent in bytes is exactly the stored length. No recognizable choice beyond representation."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.checkElement(Scalar,String)"
+sha256 = "0d5e354520fbf9c6086def5896b940a59f7a24f417fbfe9ae6961493fa86d9bf"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Bulk copy rejects excessive alignment on either side. The side parameter shares a diagnostic across callers, a routine extraction consistent with bulk probe C."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.checkNewSize(long)"
+sha256 = "b80fbba9276701eb66d26f6df1cf9e9251a50fa88fcc3282ecadeb69380d2176"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The negative size rejection is the restricted operation’s argument rule. A single comparison and throw are routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.checkStart(Scalar,long,String)"
+sha256 = "02b16864d5901c907d9929e20dd37a3a9c66b6754b174c8077958160e7088884"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Probe C distinguishes start alignment from excessive layout alignment. Masking the absolute address for a power of two is standard arithmetic."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.checkStore(long,long)"
+sha256 = "4c932e5516fd88db55a268e9da1b87a48275ce78f5d7dcbe9c694e87ccfb24a7"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Read-only, range and lifetime failures compete in writes. ForeignAccess exercises closed and oversized writes. Sharing these checks for byte spans is conventional."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.coarse()"
+sha256 = "0864f9cf5f8399d4bafb093f4dd95ed4c62931e55cfaa770799f76d60e0393a8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "This single throw isolates the indexed alignment diagnostic. The name coarse is local shorthand and the split fits the out-of-line error policy."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.copyFrom(MemorySegment)"
+sha256 = "e71e7cc98a8fa2212fccfdc2004f9feca214a5365d9683a7789ed92139c2d4dd"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "MemorySegment specifies the equivalent whole-source copy at zero offsets and the receiver as result."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.equals(Object)"
+sha256 = "d4a014b5f41e8043c0b67f31aa0cd64fcf9295a425612ac76fc4a034dc8c6a0e"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Native equality depends on address across views. ForeignLifetime compares slices and changes of arena. A pattern match on the sole class is idiomatic."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.fill(byte)"
+sha256 = "e8c985704ecf037cc1b4d4d267042fca6cb55a07c7e4ab31316c92ff38b74dc2"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Bulk probes C and D show even empty fills need access checks. The reported read-only priority and return contract leave only a routine NativeMemory call."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.get(ValueLayout.OfBoolean,long)"
+sha256 = "aba1e3d84cf616e701351cf899665024c3a40125a2cb01f1300a881b98d33ad1"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "ForeignAccess tests bytes 7 and 0 as booleans. Reading through Scalar alignment and a checked NativeMemory byte then testing nonzero is a natural local mapping."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.get(ValueLayout.OfByte,long)"
+sha256 = "006ef70cfca7a2cd7846291fe48f869d31499cf1f4e885a388dc931fdc590327"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Scalar supplies alignment to the local address checker and NativeMemory supplies the byte. No distinctive sequence beyond these interfaces."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.getAtIndex(AddressLayout,long)"
+sha256 = "a19d8dfd68e5864e6c8edb8475eb8624ce79f3d26550403e62773bf13f00acc8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The address read uses 8 bytes per index here. Checking stride before the offset read fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.getAtIndex(ValueLayout.OfBoolean,long)"
+sha256 = "ded1781e769d43c583807fe9ce5dfaca35bb327413522a5715b4f5900f34006d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The boolean read uses 1 byte per index here. Checking stride before the offset read fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.getAtIndex(ValueLayout.OfByte,long)"
+sha256 = "1e0bcfa3fd7c6d273116bed0052752ec8884bb4fe77a6ccaa7d22f68ce7a0809"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The byte read uses 1 byte per index here. Checking stride before the offset read fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.getAtIndex(ValueLayout.OfChar,long)"
+sha256 = "d4bec81dace6fd95f350e28058427370b2ef7c1767a4ed7ddd45865a8908893f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The char read uses 2 bytes per index here. Checking stride before the offset read fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.getAtIndex(ValueLayout.OfDouble,long)"
+sha256 = "fbd20d7b2197ecabb252a96465600ecd65e0369abc52204ff1f0328ada427e8e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The double read uses 8 bytes per index here. Checking stride before the offset read fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.getAtIndex(ValueLayout.OfFloat,long)"
+sha256 = "7dfcac7df541f73a1ce73e7a1ae26fdd1323cac622ae6d15a6718a73159a0dae"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The float read uses 4 bytes per index here. Checking stride before the offset read fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.getAtIndex(ValueLayout.OfInt,long)"
+sha256 = "f1a3101f22095f862b8f5516fe72905a2dccaa257e0b3ddf8ca1216372fbc784"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The int read uses 4 bytes per index here. Checking stride before the offset read fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.getAtIndex(ValueLayout.OfLong,long)"
+sha256 = "c061760a146e0be07146ad5d10e4d407b2bf35459e3b6d67fe5687594c8fd844"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The long read uses 8 bytes per index here. Checking stride before the offset read fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.getAtIndex(ValueLayout.OfShort,long)"
+sha256 = "63070f594cfcb4460700ee0fd63d1a882538404bef8d3ca014dfc02c8d8a55db"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The short read uses 2 bytes per index here. Checking stride before the offset read fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.getString(long)"
+sha256 = "e00ea02d6b7be5802199e664ddfccbcd7147935b7a045423e624cc29647f262b"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The default string decoding is UTF-8. Passing that constant to the charset overload is the obvious delegation."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.hashCode()"
+sha256 = "e8d214dea24735a9521d49116b5997f6f1e2aa472d70ad377d46f42308971001"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Standard Fibonacci hashing of the equality key. SegmentHashProbe confirms stability across views, threads and closure without prescribing a mixer."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.indexed(MemoryLayout,long,long)"
+sha256 = "1a12b7f70bae23363c99c1011cc2500c2841a5f3ae3533d2614810e7a5afc742"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "ForeignAccess pairs excessive alignment with bad indices and exercises overflow. The reported priority and wrapping explain the test and plain product. Constant size is a local choice."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.isAccessibleBy(Thread)"
+sha256 = "b5f82730dda2495d9b8db2a5151a75180ee4be15f3ae25b672ff8d43474ece9f"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "ForeignLifetime tests null and several owners. Routing a non-null thread to Lifetime fits the local ownership model. No distinctive ordering."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.isNative()"
+sha256 = "453619f6b44b1e1857a129519e241d02a5224b364c1b84e194d04ae114f3829b"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Every Region denotes native storage. A constant true follows directly from that invariant."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.isReadOnly()"
+sha256 = "2e091ca6c732716f809265cf32031282fa5420dee4156d3ce99f94413748624b"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The view carries a read-only flag. Returning it directly is a trivial implementation of the query."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.lengthBetween(long,long)"
+sha256 = "a7a55fd9ff7c3fa536df00d9a0d437ed46f06ca1e9c405d16aec7844549080d1"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Ordered endpoints within the region imply a valid difference. Bulk mismatch reports bad ranges by offset and size. The three comparisons are conventional."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.misaligned(MemoryLayout,long,long)"
+sha256 = "47973ee8ab2a94946c8e03e96531832e08181a84a19f442a9cad8882a5f4ae9c"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The offset, alignment, layout and segment are diagnostic data identified in foreign-calls3.md. Isolating a throw fits the measured access path."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.mismatch(MemorySegment)"
+sha256 = "9d0c3abf566cb900a4bb92a8bd3df669840e04bf3922faf7f67675b87c4ebe39"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Whole-segment mismatch compares both full ranges. Passing zero starts and both sizes to the range form is routine. Bulk D covers unequal empty cases."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.negative(String,long)"
+sha256 = "493f903522487bcd0406505a408932207316ebac7ee4359016307ee4d595cea9"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A single diagnostic serves size and elementCount. Throwing in the helper follows the surrounding Region convention."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.outOfBounds(long,long)"
+sha256 = "a5ff7ac1bcb90df439cb2862977597d05b1972771387234b218b3caa0b22cd6d"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Bulk E shows the segment, offset and length in the failure. A single throw with these values is conventional."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.reinterpret(Arena,Consumer<MemorySegment>)"
+sha256 = "386fa0937973071b8583792d60a1ae2ea4aad5e6f8c443594ab7e4a4fbd3cf5f"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "ForeignLifetime checks retained size and changed scope. Passing length and the destination Lifetime to moved fits the local view constructor."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.reinterpret(long)"
+sha256 = "6d925d9b69e31aef505b896d21991872a1b5d65cc633b7d493945baa66848384"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The size-only overload fits Region’s shared moved operation with the current lifetime and no cleanup."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.reinterpret(long,Arena,Consumer<MemorySegment>)"
+sha256 = "bb81c378977963914f1fa8cd8d1cf3da6293c260dd4ebfa58dd10310546ef917"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "ForeignLifetime tests negative size with a closed destination. Checking size before moved fits that priority. The scope lookup and shared moved helper fit the local model."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.returned(AddressLayout,long)"
+sha256 = "f1b97d00dec2054303737b085a9fe4656d7dd4f87b3e8b9b9a452e22e953ee08"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The call report requires target size and alignment on returned pointers. Sharing pointee with memory loads through Scalar.AddressValue is a project-specific boundary."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.scope()"
+sha256 = "ad99da1029d2d8fe6fc1b7242fef62e6ecbeb2a0aedd575eaf2a45c00021a6ea"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The Lifetime represents the scope shared by views. This is an ordinary reference getter."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.set(ValueLayout.OfBoolean,long,boolean)"
+sha256 = "062be9531fd10c362bbea24d2eef075f5f394e9436039a56196c2fec1f384f66"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Encoding true and false as one and zero is routine. Scalar alignment and the checked address feed the local byte store."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.set(ValueLayout.OfByte,long,byte)"
+sha256 = "d4dd389a7d20e61cf5141b8bf4c9534a60d7464ef9649ce622b818ae07f48fee"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The alignment field, writable check and NativeMemory store are the local counterpart to byte reads. No distinctive trick."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.setAtIndex(AddressLayout,long,MemorySegment)"
+sha256 = "2aeb46b3e44c49ab3e0e4b74c572d5aff1337c8b7cf028b4dfb92d1154b5e35c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The address write uses 8 bytes per index here. Checking stride before the offset write fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.setAtIndex(ValueLayout.OfBoolean,long,boolean)"
+sha256 = "9aa662fc48ed15ccf047904d7d49aa75e13d24f7601612818da95752420badf1"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The boolean write uses 1 byte per index here. Checking stride before the offset write fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.setAtIndex(ValueLayout.OfByte,long,byte)"
+sha256 = "f7a46eca396e1b9a1e5d2524b94d1d24de85d3a9625532dd40882129b25a2f4d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The byte write uses 1 byte per index here. Checking stride before the offset write fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.setAtIndex(ValueLayout.OfChar,long,char)"
+sha256 = "27a54a105209060b3ac5b6a1b39acdd42fefad2c8845a2cbd1b014bd336bc946"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The char write uses 2 bytes per index here. Checking stride before the offset write fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.setAtIndex(ValueLayout.OfDouble,long,double)"
+sha256 = "711cbda5ae71e400d77d1c2ab74c793f5f18c0e9924ee659c6f7128b04e93729"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The double write uses 8 bytes per index here. Checking stride before the offset write fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.setAtIndex(ValueLayout.OfFloat,long,float)"
+sha256 = "e71d2f0218e59de288e5b7ab06a98b55ea3259664cf8ee45d63f939809eb1247"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The float write uses 4 bytes per index here. Checking stride before the offset write fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.setAtIndex(ValueLayout.OfInt,long,int)"
+sha256 = "4b3596d4ffd82b84b622f9cf0c54786aa66cdf4521bcf54d13a1a8233148e472"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The int write uses 4 bytes per index here. Checking stride before the offset write fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.setAtIndex(ValueLayout.OfLong,long,long)"
+sha256 = "8e7739538e3cf36663c048cd57f495ddbb6ce77a9a1013eef436f20221c157fc"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The long write uses 8 bytes per index here. Checking stride before the offset write fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.setAtIndex(ValueLayout.OfShort,long,short)"
+sha256 = "ab956e6bfdddb8e5f8e902a32c255c9dde86c1d1beecabcb94d865357db5831e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The short write uses 2 bytes per index here. Checking stride before the offset write fits the reported alignment priority. Reusing the typed operation is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.setString(long,String)"
+sha256 = "37a99475f382bbcb34daac88a72129db57cdb2c24901c3de1676d2c9511effad"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "UTF-8 is the documented default for string writes. Delegation with the standard constant is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.setString(long,String,Charset)"
+sha256 = "c6c7a0cf5edc10841766513e4d0b84735a2f65326735605bd31beb653e3cf551"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Charset determines the terminator width and encoding. Preparing both for writeString fits the reported partial write when only the terminator fails to fit."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.toArray(ValueLayout.OfByte)"
+sha256 = "dee0e3daaf879786a49947300490e2a48f7effe8f70146eb72379a21f6d7ed48"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A fresh byte array and a full copy express the documented result. Bulk C and E support sizing before allocation and allocation before access checks. The shared copy call is ordinary reuse."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.toArray(ValueLayout.OfChar)"
+sha256 = "eda75604065e9612d8ac5616fd609c76e8fdbe0254f1ce3492fcccf234c65125"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The documented allocate-and-copy equivalence, probe evidence for allocation before alignment and six sibling overloads explain the wrapper."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.toArray(ValueLayout.OfDouble)"
+sha256 = "847493c2017c997ca4edc0bdca59fd61bd878cf68d766760156d7da71d74f0ac"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A fresh double array and a full copy express the documented result. Bulk C and E support sizing before allocation and allocation before access checks. The shared copy call is ordinary reuse."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.toArray(ValueLayout.OfFloat)"
+sha256 = "33f5e0f4d047f5c52a50e2ba4e8c2c8a20e61235ac4fe4120c267edd8f5039ae"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A fresh float array and a full copy express the documented result. Bulk C and E support sizing before allocation and allocation before access checks. The shared copy call is ordinary reuse."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.toArray(ValueLayout.OfInt)"
+sha256 = "40d3784521c99ebef803760f25caed8dfcd2069d853c89b6aeaa096c8ec606c6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A fresh int array and a full copy express the documented result. Bulk C and E support sizing before allocation and allocation before access checks. The shared copy call is ordinary reuse."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.toArray(ValueLayout.OfLong)"
+sha256 = "bc18ef3aca4e957774685c39665f8559462a5528431d9e8a7653cd2da8542c74"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A fresh long array and a full copy express the documented result. Bulk C and E support sizing before allocation and allocation before access checks. The shared copy call is ordinary reuse."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.toArray(ValueLayout.OfShort)"
+sha256 = "0534d431842fd8fce7cb15f33be1fc1fae776e7b1e5b5f044461ace96ad90035"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A fresh short array and a full copy express the documented result. Bulk C and E support sizing before allocation and allocation before access checks. The shared copy call is ordinary reuse."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.toString()"
+sha256 = "fa13e69fb14051b9c59d8b94a544c4b5a553af1bce4b635a90b5a2249b58fba5"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Bulk E displays the native kind, hexadecimal address marker and decimal byte size. Concatenating these fields is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.unwritable()"
+sha256 = "35d395d4e90b4ac1f482aa590ff3133a1ee96de95b25032718152400c9a08a98"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "A single throw with the required read-only diagnostic follows Region’s local exception convention."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/foreign/Region.java"
+method = "Region.writable(MemoryLayout,long,long,long)"
+sha256 = "b290501f4e36614a839df1e479729c3d3113e4f3d8c51c7d0bcc6e200c92a9c5"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "ForeignAccess combines read-only stores with other failures. The reported priority explains the early rejection. Delegating the remaining checks to readable fits the local access path."
+
+
+[[verdict]]
+file = "jstdlib/java/lang/invoke/BoundDowncallHandle.java"
+method = "BoundDowncallHandle.function()"
+sha256 = "e41d4aaf65b822f7ecaea1a2301bed41126dc6d515d388d1eb065ed65c966bd0"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "The probe distinguishes binding from invocation. A null guard followed by delegation is routine, and neither the stored segment nor the helper name is distinctive."
+
+[[verdict]]
+file = "jstdlib/java/lang/invoke/MethodType.java"
+method = "MethodType.dropParameterTypes(int,int)"
+sha256 = "cbe233f65de308f7ddd8a97c4e2e38128f320b8910033c298bc43405e1ca75d2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-23"
+reason = "Deleting a half-open range from an immutable array naturally gives two contiguous copies. Their offsets follow from the range, and of is the local factory used throughout the class."
+

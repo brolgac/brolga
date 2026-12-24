@@ -1118,6 +1118,8 @@ fn only_a_program_that_reaches_the_runner_links_the_scheduler() {
         "SkipListWithoutTasks",
         "AddersWithoutTasks",
         "SplittableRandomWithoutTasks",
+        "CompletionServiceWithoutTasks",
+        "AtomicPairsWithoutTasks",
     ] {
         let one = TaskProgram::build_with(name, kept.clone());
         one.assert_parity_and_success(&[]);
@@ -2124,6 +2126,35 @@ fn a_blocking_queue_that_waits_for_good_is_reported_as_a_deadlock() {
     }
 }
 
+/// A wait in `ExecutorCompletionService.take` that nothing can end gets the deadlock report, with
+/// no thread and with a pool thread that waits too. The JVM waits for good, so only the native
+/// side runs.
+#[test]
+fn a_completion_service_that_waits_for_good_is_reported_as_a_deadlock() {
+    let one = TaskProgram::build("CompletionServiceWithoutTasks");
+    let out = one.native(&["take"], &[]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "waiting\n");
+    assert_eq!(
+        deadlock_lines(&out),
+        [
+            "  \"main\" #1 parked".to_owned(),
+            "      at CompletionServiceWithoutTasks.waitForGood(CompletionServiceWithoutTasks.java:71)"
+                .to_owned(),
+        ],
+    );
+    let pool = TaskProgram::build("CompletionServiceDeadlock").native(&[], &[]);
+    assert_eq!(String::from_utf8_lossy(&pool.stdout), "waiting\n");
+    assert_eq!(
+        deadlock_lines(&pool),
+        [
+            "  \"main\" #1 parked",
+            "      at CompletionServiceDeadlock.main(CompletionServiceDeadlock.java:21)",
+            "  \"pool-1-thread-1\" #2 parked",
+            "      at CompletionServiceDeadlock.lambda$main$0(CompletionServiceDeadlock.java:17)",
+        ],
+    );
+}
+
 /// A program that uses no blocking queue links none of their classes, also when it uses other
 /// queues and deques, a latch or a semaphore, or an executor. A program that uses one kind links
 /// that kind and the elements they share, and not the other kinds.
@@ -2185,6 +2216,90 @@ fn only_a_program_that_uses_a_blocking_queue_links_one() {
         .filter(|s| s.contains("concurrent_Linked") || s.contains("concurrent_SynchronousQueue"))
         .collect();
     assert!(others.is_empty(), "BlockingQueueOneKind links {others:?}");
+}
+
+/// A program that uses none of `ExecutorCompletionService`, `AtomicMarkableReference`,
+/// `AtomicStampedReference` and `AbstractOwnableSynchronizer` links none of them, also when it
+/// uses other executors, futures, queues and atomics. A program that uses one links that one and
+/// not the others, and the completion service is the only one that links a queue.
+#[test]
+fn only_a_program_that_uses_a_small_concurrent_class_links_it() {
+    let kept = OptConfig {
+        symbols: Symbols::Kept,
+        ..test_build(OptConfig::all_enabled())
+    };
+    let classes = [
+        "concurrent_ExecutorCompletionService",
+        "concurrent_CompletionService",
+        "atomic_AtomicMarkableReference",
+        "atomic_AtomicStampedReference",
+        "locks_AbstractOwnableSynchronizer",
+    ];
+    for name in [
+        "BlockingQueuesWithoutTasks",
+        "FuturesWithoutTasks",
+        "LatchesWithoutTasks",
+        "PoolWithoutTasks",
+        "PerTaskThreads",
+        "LibraryLocksWithoutTasks",
+    ] {
+        let linked: Vec<String> = TaskProgram::build_with(name, kept.clone())
+            .defined_symbols()
+            .into_iter()
+            .filter(|s| classes.iter().any(|class| s.contains(class)))
+            .collect();
+        assert!(linked.is_empty(), "{name} links {linked:?}");
+    }
+    let service = TaskProgram::build_with("CompletionServiceWithoutTasks", kept.clone());
+    let linked_in = |program: &TaskProgram| -> Vec<String> {
+        program
+            .defined_symbols()
+            .into_iter()
+            .filter(|s| classes.iter().any(|class| s.contains(class)))
+            .collect()
+    };
+    let service_links = linked_in(&service);
+    assert!(
+        service_links
+            .iter()
+            .any(|s| s.contains("concurrent_ExecutorCompletionService")),
+        "CompletionServiceWithoutTasks does not link the service"
+    );
+    let others: Vec<&String> = service_links
+        .iter()
+        .filter(|s| s.contains("atomic_") || s.contains("locks_"))
+        .collect();
+    assert!(others.is_empty(), "the service links {others:?}");
+
+    let pairs = TaskProgram::build_with("AtomicPairsWithoutTasks", kept);
+    let pair_links = linked_in(&pairs);
+    for class in [
+        "atomic_AtomicMarkableReference",
+        "atomic_AtomicStampedReference",
+        "locks_AbstractOwnableSynchronizer",
+    ] {
+        assert!(
+            pair_links.iter().any(|s| s.contains(class)),
+            "AtomicPairsWithoutTasks does not link {class}"
+        );
+    }
+    let service_in_pairs: Vec<&String> = pair_links
+        .iter()
+        .filter(|s| s.contains("concurrent_ExecutorCompletionService"))
+        .collect();
+    assert!(
+        service_in_pairs.is_empty(),
+        "AtomicPairsWithoutTasks links {service_in_pairs:?}"
+    );
+    let pool_links: Vec<String> = pairs
+        .defined_symbols()
+        .into_iter()
+        .filter(|s| s.contains("concurrent_ThreadPoolExecutor"))
+        .collect();
+    assert!(
+        pool_links.is_empty(),
+        "AtomicPairsWithoutTasks links {pool_links:?}"
+    );
 }
 
 /// A program that makes no `ThreadPoolExecutor` links nothing of it, also when it uses blocking

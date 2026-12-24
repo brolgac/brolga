@@ -4676,7 +4676,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 337 } else { 336 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 345 } else { 344 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -4787,6 +4787,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             rt1("jrt_fs_mkdir", fs::jrt_fs_mkdir, MayThrow::No),
             rt2("jrt_fs_remove", fs::jrt_fs_remove, MayThrow::No),
             rt2("jrt_fs_list", fs::jrt_fs_list, MayThrow::No),
+            rt2("jrt_fs_count_held", fs::jrt_fs_count_held, MayThrow::No),
             rt1(
                 "jrt_fs_open_directory",
                 fs::jrt_fs_open_directory,
@@ -4835,7 +4836,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 fs::jrt_fs_principal_name,
                 MayThrow::No,
             ),
-            rt4(
+            rt5(
                 "jrt_fs_create_private",
                 fs::jrt_fs_create_private,
                 MayThrow::No,
@@ -4845,7 +4846,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 fs::jrt_fs_copy_metadata,
                 MayThrow::No,
             ),
-            rt2(
+            rt3(
                 "jrt_fs_copy_link_owner",
                 fs::jrt_fs_copy_link_owner,
                 MayThrow::No,
@@ -5832,8 +5833,8 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 fs::jrt_fs_descriptor_attributes,
                 MayThrow::No,
             ),
-            rt1("jrt_fs_open_path", fs::jrt_fs_open_path, MayThrow::No),
-            rt3("jrt_fs_rename_in", fs::jrt_fs_rename_in, MayThrow::No),
+            rt2("jrt_fs_open_path", fs::jrt_fs_open_path, MayThrow::No),
+            rt5("jrt_fs_rename_in", fs::jrt_fs_rename_in, MayThrow::No),
             rt3(
                 "jrt_fs_attributes_in",
                 fs::jrt_fs_attributes_in,
@@ -5845,6 +5846,21 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 fs::jrt_fs_descriptor_readlink,
                 MayThrow::No,
             ),
+            rt1("jrt_fs_open_folder", fs::jrt_fs_open_folder, MayThrow::No),
+            rt3(
+                "jrt_fs_create_file_in",
+                fs::jrt_fs_create_file_in,
+                MayThrow::No,
+            ),
+            rt3("jrt_fs_mkdir_in", fs::jrt_fs_mkdir_in, MayThrow::No),
+            rt3("jrt_fs_symlink_in", fs::jrt_fs_symlink_in, MayThrow::No),
+            rt2(
+                "jrt_fs_open_folder_in",
+                fs::jrt_fs_open_folder_in,
+                MayThrow::No,
+            ),
+            rt2("jrt_fs_count_in", fs::jrt_fs_count_in, MayThrow::No),
+            rt3("jrt_fs_readlink_in", fs::jrt_fs_readlink_in, MayThrow::No),
         ]
     })
 }
