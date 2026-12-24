@@ -16,8 +16,8 @@ use super::common::{
     assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
     assert_fixture_parity_with_args, assert_fixture_parity_with_stdin, assert_same_output,
     collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_opts,
-    fixtures_dir, iso_8859_15_locale_is_installed, join_rethrowing, optimizer_runs, run_tool,
-    runtime_staticlib, stdlib_classes, under_asan, under_gc_stress,
+    fixtures_dir, iso_8859_15_locale_is_installed, join_rethrowing, optimizer_runs,
+    run_fixture_natively, run_tool, runtime_staticlib, stdlib_classes, under_asan, under_gc_stress,
 };
 use crate::{
     oracle,
@@ -716,6 +716,24 @@ fn file_time_fractional_units_match_openjdk() {
 #[test]
 fn creation_times_and_changes_in_an_open_folder_match_openjdk() {
     assert_fixture_parity_all_modes("FileAttributes548", &[]);
+}
+
+#[test]
+fn times_that_a_program_sets_match_openjdk() {
+    assert_fixture_parity_all_modes("FileTimesSet548", &[]);
+}
+
+/// The JVM on macOS passes on the two numbers that mean "now" and "leave it", and can answer with
+/// another name of the same file.
+#[test]
+fn a_file_gets_the_time_asked_for_and_keeps_its_name() {
+    let out = run_fixture_natively("FileDifferences548", &[], &[]);
+    assert_eq!(out, "ok\nok\nok\nZeta\nBeta\nAlpha\nMid\n");
+}
+
+#[test]
+fn real_paths_have_the_names_that_are_stored() {
+    assert_fixture_parity_all_modes("RealNames548", &[]);
 }
 
 #[test]
