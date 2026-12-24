@@ -195,16 +195,16 @@ class CheckedMap<K, V> implements Map<K, V> {
             throw new UnsupportedOperationException();
         }
 
-        // brolgac: the inner set is given a copy of the caller's entry, so that the caller's equals
-        // is not run on an entry of the map, whose value it could set without a check.
+        // brolgac: contains and remove give the inner set a read-only copy of the argument, so no
+        // code of the caller's is handed an entry of the map that it could write to unchecked.
         @Override
         public boolean contains(Object o) {
-            return o instanceof Map.Entry<?, ?> e && inner.contains(new AbstractMap.SimpleImmutableEntry<>(e));
+            return o instanceof Map.Entry<?, ?> entry && inner.contains(new AbstractMap.SimpleImmutableEntry<>(entry));
         }
 
         @Override
         public boolean remove(Object o) {
-            return o instanceof Map.Entry<?, ?> e && inner.remove(new AbstractMap.SimpleImmutableEntry<>(e));
+            return o instanceof Map.Entry<?, ?> entry && inner.remove(new AbstractMap.SimpleImmutableEntry<>(entry));
         }
 
         @Override
