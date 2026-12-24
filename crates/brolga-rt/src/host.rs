@@ -197,14 +197,6 @@ pub extern "C" fn jrt_on_macos() -> i32 {
     i32::from(cfg!(target_os = "macos"))
 }
 
-/// Whether a leading `posix/` stays in the zone that `TZ` or `user.timezone` names, as it does for
-/// the JVM on macOS. It is the system the program is built for that counts, not `os.name`, which a
-/// program can set.
-#[unsafe(no_mangle)]
-pub extern "C" fn jrt_zone_keeps_posix() -> i32 {
-    i32::from(cfg!(target_os = "macos"))
-}
-
 /// The offset from UTC, in seconds, of the local time zone at `epoch_second`, from the zone the
 /// `TZ` variable or `/etc/localtime` selects. `0` when the C library cannot convert the time.
 #[unsafe(no_mangle)]

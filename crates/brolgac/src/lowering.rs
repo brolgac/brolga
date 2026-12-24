@@ -1877,12 +1877,7 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "()I",
         "jrt_on_macos",
     ),
-    static_rt(
-        "java/util/DefaultZone",
-        "keepsPosix",
-        "()I",
-        "jrt_zone_keeps_posix",
-    ),
+    static_rt("java/util/DefaultZone", "onMacOS", "()I", "jrt_on_macos"),
     static_rt("java/util/UUID", "randomBytes", "([B)V", "jrt_random_bytes"),
     static_rt(
         crate::tasks::SCHEDULER_CLASS,
