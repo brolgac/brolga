@@ -169,6 +169,41 @@ fn unmodifiable_map_views_match_openjdk() {
 }
 
 #[test]
+fn sequenced_and_checked_wrappers_match_openjdk() {
+    let (_, optimized) = assert_fixture_parity_keeping_ir("CollectionsSequencedChecked");
+    let ir = optimized.jrt_ir();
+    for item in [
+        "java_util_Collections__unmodifiableSequencedCollection",
+        "java_util_Collections__unmodifiableSequencedSet",
+        "java_util_CheckedNavigableSet",
+        "java_util_CheckedNavigableMap",
+    ] {
+        assert!(ir.contains(item), "lacks {item}\n{ir}");
+    }
+}
+
+/// A program that uses the other `Collections` wrappers links none of the four that wrap
+/// sequenced and navigable collections, nor the classes made for them.
+#[test]
+fn only_a_program_that_wraps_sequenced_or_navigable_collections_links_them() {
+    let (unoptimized, optimized) =
+        assert_fixture_parity_keeping_ir("CollectionsWithoutSequencedChecked");
+    for artifacts in [&unoptimized, &optimized] {
+        let ir = artifacts.jrt_ir();
+        for item in [
+            "unmodifiableSequencedCollection",
+            "unmodifiableSequencedSet",
+            "checkedNavigableSet",
+            "checkedNavigableMap",
+            "java_util_CheckedNavigableSet",
+            "java_util_CheckedNavigableMap",
+        ] {
+            assert!(!ir.contains(item), "links {item}\n{ir}");
+        }
+    }
+}
+
+#[test]
 fn uuids_match_openjdk() {
     assert_fixture_parity_all_modes("Uuids", &[]);
 }
