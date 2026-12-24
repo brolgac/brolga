@@ -1665,6 +1665,13 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     static_rt(NATIVE_FILES, "stat", "([BI[J)I", "jrt_fs_stat"),
     static_rt(NATIVE_FILES, "fstat", "(I[J)I", "jrt_fs_fstat"),
     static_rt(NATIVE_FILES, "usableSpace", "([B)J", "jrt_fs_usable_space"),
+    static_rt(NATIVE_FILES, "store", "([B[B)I", "jrt_fs_store"),
+    static_rt(
+        NATIVE_FILES,
+        "storedNames",
+        "([B[B)I",
+        "jrt_fs_stored_names",
+    ),
     static_rt(NATIVE_FILES, "access", "([BI)I", "jrt_fs_access"),
     static_rt(NATIVE_FILES, "mkdir", "([B)I", "jrt_fs_mkdir"),
     static_rt(NATIVE_FILES, "remove", "([BI)I", "jrt_fs_remove"),
@@ -1877,12 +1884,7 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "()I",
         "jrt_on_macos",
     ),
-    static_rt(
-        "java/util/DefaultZone",
-        "keepsPosix",
-        "()I",
-        "jrt_zone_keeps_posix",
-    ),
+    static_rt("java/util/DefaultZone", "onMacOS", "()I", "jrt_on_macos"),
     static_rt("java/util/UUID", "randomBytes", "([B)V", "jrt_random_bytes"),
     static_rt(
         crate::tasks::SCHEDULER_CLASS,
