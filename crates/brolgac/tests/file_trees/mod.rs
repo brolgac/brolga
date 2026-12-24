@@ -1011,10 +1011,19 @@ fn without_random_numbers(text: &str) -> String {
 #[test]
 fn files_create_walk_and_lines_match_openjdk() {
     let program = Program::compile("FilesMore");
+    let shows_later_changes = on_linux(
+        "Linux only: a folder that changes after a walk returned it shows the change there",
+    );
     let run = |launch: &dyn Fn(&Path) -> std::process::Output| {
         let dir = ScratchDir(TempDir::new().expect("scratch dir"));
         build(MORE, dir.0.path(), dir.0.path());
-        let output = launch(dir.0.path());
+        let mut output = launch(dir.0.path());
+        if !shows_later_changes {
+            let text = String::from_utf8(output.stdout).expect("UTF-8 output");
+            let lines = text.split_inclusive('\n');
+            let lines = lines.filter(|line| !line.starts_with("walk skips what has gone "));
+            output.stdout = lines.collect::<String>().into_bytes();
+        }
         let mut tree = Vec::new();
         describe(dir.0.path(), ".", None, &mut tree);
         let mut tree: Vec<String> = tree.iter().map(|l| without_random_numbers(l)).collect();

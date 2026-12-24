@@ -454,8 +454,13 @@ pub unsafe extern "C" fn jrt_fs_set_times_at(
         stamp(flags & TIMES_ACCESSED != 0, given[2], given[3]),
         stamp(flags & TIMES_MODIFIED != 0, given[0], given[1]),
     ];
+    #[cfg(target_os = "macos")]
+    let mut spec = spec;
     let dirfd = directory_fd(handle);
     let rc = if name.is_null() {
+        // SAFETY: `dirfd` is open and `st` is writable.
+        #[cfg(target_os = "macos")]
+        add_modified(&mut spec, |st| unsafe { libc::fstat(dirfd, st) });
         // SAFETY: `dirfd` is open and `spec` holds two timespecs.
         unsafe { libc::futimens(dirfd, spec.as_ptr()) }
     } else {
@@ -475,6 +480,9 @@ pub unsafe extern "C" fn jrt_fs_set_times_at(
         if fd < 0 {
             return -errno();
         }
+        // SAFETY: `fd` is open and `st` is writable.
+        #[cfg(target_os = "macos")]
+        add_modified(&mut spec, |st| unsafe { libc::fstat(fd as i32, st) });
         // SAFETY: `fd` is open and `spec` holds two timespecs.
         let rc = unsafe { libc::futimens(fd as i32, spec.as_ptr()) };
         let failure = if rc < 0 { -errno() } else { 0 };
@@ -1440,8 +1448,8 @@ fn stored_names(path: &[u8]) -> Result<Vec<u8>, (Vec<u8>, i32)> {
 }
 
 /// The name that `folder` stores for the entry found as `name`: that name if it is there, else the
-/// one of the same file. Of a file's several names it is the one that differs in case alone. None
-/// when the entry has gone.
+/// one of the same file. Of a file's several names it is the one that differs in case alone, or else
+/// the first one listed. None when the entry has gone.
 #[cfg(target_os = "macos")]
 fn stored_name(folder: &[u8], name: &[u8]) -> Result<Option<Vec<u8>>, i32> {
     let c_name = |name: &[u8]| std::ffi::CString::new(name).expect("a name holds no NUL");
@@ -1675,13 +1683,36 @@ fn stamp(wanted: bool, seconds: i64, nanos: i64) -> libc::timespec {
     libc::timespec { tv_sec, tv_nsec }
 }
 
-/// Sets the creation time of the file open as `fd`, or of the link `path` itself when `fd` is
-/// negative, to a whole second, as the JVM does. Returns what the system call does.
+/// Puts the present modification time into `spec` when it holds only an access time. HFS+ ignores an
+/// access time that comes alone. The JVM sends both too, which moves a later creation time back to the
+/// modification time. `status` reads the file's attributes; when it fails, `spec` stays.
 #[cfg(target_os = "macos")]
-fn set_creation_time(fd: i32, path: &CStr, seconds: i64) -> i32 {
+fn add_modified(spec: &mut [libc::timespec; 2], status: impl FnOnce(*mut libc::stat) -> i32) {
+    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+    if spec[0].tv_nsec != libc::UTIME_OMIT
+        && spec[1].tv_nsec == libc::UTIME_OMIT
+        && status(st.as_mut_ptr()) == 0
+    {
+        // SAFETY: The call succeeded and filled the structure.
+        let st = unsafe { st.assume_init() };
+        spec[1] = libc::timespec {
+            tv_sec: st.st_mtime,
+            tv_nsec: st.st_mtime_nsec,
+        };
+    }
+}
+
+/// Sets the creation time of the file open as `fd`, or of the link `path` itself when `fd` is
+/// negative. Returns what the system call does.
+///
+/// A time before 1970 goes in as the JVM gives it, in seconds rounded toward 1970 and nanoseconds
+/// below zero. APFS adds the two up. HFS+ and ExFAT keep the seconds alone, which are then the JVM's.
+#[cfg(target_os = "macos")]
+fn set_creation_time(fd: i32, path: &CStr, seconds: i64, nanos: i64) -> i32 {
+    let before_1970 = seconds < 0 && nanos != 0;
     let mut created = libc::timespec {
-        tv_sec: seconds,
-        tv_nsec: 0,
+        tv_sec: seconds + i64::from(before_1970),
+        tv_nsec: nanos - if before_1970 { 1_000_000_000 } else { 0 },
     };
     // SAFETY: The list holds only integers, for which zero is a value.
     let mut wanted: libc::attrlist = unsafe { std::mem::zeroed() };
@@ -1700,14 +1731,14 @@ fn set_creation_time(fd: i32, path: &CStr, seconds: i64) -> i32 {
     }
 }
 
-/// Sets the modification and access times of `path` from `times`, which holds the modified
+/// Sets the modification, access and creation times of `path` from `times`, which holds the modified
 /// seconds and nanoseconds, then the accessed ones and, with `TIMES_CREATED`, the created ones.
 /// Only the times `flags` names change. Linux ignores `TIMES_CREATED`. The creation time comes last,
 /// because an older modification time moves it back.
 ///
 /// The file is opened first, as for any other change of attributes, so a file the caller may not
 /// open cannot be changed. With `TIMES_NOFOLLOW` a link is not followed, and the link itself is
-/// changed. A nanosecond field below zero, which the kernel refuses, is retried as the epoch.
+/// changed. On Linux a nanosecond field below zero, which the kernel refuses, is retried as the epoch.
 ///
 /// # Safety
 /// `path` must be a live NUL-terminated `byte[]` and `times` a live `long[]` of length 4, or 6 with
@@ -1758,6 +1789,17 @@ pub unsafe extern "C" fn jrt_fs_set_times(
         }
     };
     #[cfg(target_os = "macos")]
+    add_modified(&mut spec, |st| {
+        // SAFETY: `fd` is open or -1 with the C string `path` to use, and `st` is writable.
+        unsafe {
+            if fd >= 0 {
+                libc::fstat(fd, st)
+            } else {
+                libc::lstat(path.as_ptr(), st)
+            }
+        }
+    });
+    #[cfg(target_os = "macos")]
     let apply = |spec: &[libc::timespec; 2]| {
         let rc = match flags & (TIMES_MODIFIED | TIMES_ACCESSED) {
             0 => 0,
@@ -1767,12 +1809,13 @@ pub unsafe extern "C" fn jrt_fs_set_times(
             return rc;
         }
         // SAFETY: The caller guarantees six `long` elements with this flag.
-        let seconds =
-            unsafe { *((times as *const u8).add(ARRAY_PAYLOAD_OFFSET) as *const i64).add(4) };
-        set_creation_time(fd, path, seconds)
+        let given =
+            unsafe { &*((times as *const u8).add(ARRAY_PAYLOAD_OFFSET) as *const [i64; 6]) };
+        set_creation_time(fd, path, given[4], given[5])
     };
     let mut rc = apply(&spec);
-    if rc < 0 && host_errno() == libc::EINVAL {
+    // Not on macOS, where the mark that leaves a time as it is lies below zero as well.
+    if cfg!(target_os = "linux") && rc < 0 && host_errno() == libc::EINVAL {
         let mut changed = false;
         for stamp in &mut spec {
             if stamp.tv_nsec < 0 {
