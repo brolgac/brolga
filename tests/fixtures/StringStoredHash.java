@@ -178,6 +178,7 @@ public class StringStoredHash {
         try {
             return s.hashCode();
         } catch (NullPointerException e) {
+            System.out.println(e.getMessage());
             return -1;
         }
     }

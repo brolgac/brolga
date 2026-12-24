@@ -1820,7 +1820,9 @@ impl EmitCranelift for JrtStringHashCodeOp {
             .brif(stored, merge_bb, &[BlockArg::Value(stored)], slow_bb, &[]);
 
         cx.builder.switch_to_block(slow_bb);
-        let computed = cx.call_runtime_helper("jrt_string_hash_code", &[string], types::I32)?;
+        let computed = cx.call_reporting_null(|cx| {
+            cx.call_runtime_helper("jrt_string_hash_code", &[string], types::I32)
+        })?;
         cx.check_thrown_in_slow_path();
         cx.builder
             .ins()

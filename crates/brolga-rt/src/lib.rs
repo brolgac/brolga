@@ -3141,7 +3141,7 @@ pub unsafe extern "C" fn jrt_string_hash_code(this: *const JrtObjectHeader) -> i
             return (*header).hash;
         }
         let hash = gc::string_hash(string_utf16_slice(this));
-        // A plain store: every thread that gets here computes the same value.
+        // A plain store: one OS thread runs Java code, and no task switches in this function.
         (*header).hash = hash;
         hash
     }
