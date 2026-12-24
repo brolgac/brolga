@@ -725,8 +725,8 @@ def listing_failure(ctx, folder, problems):
     jvm = run([*start, "java", "-cp", str(classes), "ListingFails", str(listed)], folder, env)
     native = run([*start, str(program), str(listed)], folder, env)
     expect(problems, jvm, 0, "file a\n", "postVisitDirectory with the failure")
-    expect(problems, native, 0, "visitFileFailed listed")
-    if "file a" in native.text() or "postVisitDirectory" in native.text():
+    expect(problems, native, 0, "postVisitDirectory with the failure")
+    if "file a" in native.text():
         problems.append(f"the built program visited entries of the failed directory: {excerpt(native, 4)}")
 
 
@@ -1224,7 +1224,7 @@ def probes():
     differs("LockBlocker", ("await java.util.concurrent.locks.", "lock java.util.concurrent.locks.ReentrantLock\n"),
             ("NonfairSync", "ConditionObject"))
     add(Same("AwaitNanosFarPast", own("AwaitNanosFarPast"), jvm_shows=("Long.MIN_VALUE: true",)))
-    differs("ChmLookupRestarts", ("equals calls: 1001",), ("equals calls: 1\n",))
+    add(Same("ChmLookupRestarts", own("ChmLookupRestarts"), jvm_shows=("equals calls: 1\n",)))
     # Both end through the hook. Only the built program first reports that every thread waits.
     differs("HookAllWaiting", (), jvm_status=143, native_status=143, signalled=True,
             native_report=b"Deadlock: no runnable threads", jvm_out=b"ready\nhook ran\n",
@@ -1245,20 +1245,10 @@ def probes():
     differs("ConcurrentOrder", ("[zebra, apple, mango, kiwi, banana]",))
     differs("LibraryLogSource", ("hello",), ("forEach: hello",))
     # An implicit NullPointerException has no message here. One that code wrote keeps its own.
-    written = b"explicit: [own text]\nexplicit none: <null>\nrequireNonNull: [named]\n"
-    differs("ImplicitNpeMessage", (), native_out=(
-        b"invoke: <null>\nfield read: <null>\nfield write: <null>\narray load: <null>\n"
-        b"array store: <null>\narray length: <null>\nunboxing: <null>\nsynchronized: <null>\n"
-        b"throw: <null>\n" + written), jvm_out=(
-        b'invoke: [Cannot invoke "String.length()" because "ImplicitNpeMessage.text" is null]\n'
-        b'field read: [Cannot read field "value" because "ImplicitNpeMessage.node" is null]\n'
-        b'field write: [Cannot assign field "value" because "ImplicitNpeMessage.node" is null]\n'
-        b'array load: [Cannot load from int array because "ImplicitNpeMessage.numbers" is null]\n'
-        b'array store: [Cannot store to int array because "ImplicitNpeMessage.numbers" is null]\n'
-        b'array length: [Cannot read the array length because "ImplicitNpeMessage.numbers" is null]\n'
-        b'unboxing: [Cannot invoke "java.lang.Integer.intValue()" because "ImplicitNpeMessage.boxed" is null]\n'
-        b'synchronized: [Cannot enter synchronized block because "ImplicitNpeMessage.lock" is null]\n'
-        b'throw: [Cannot throw exception because "ImplicitNpeMessage.failure" is null]\n' + written))
+    add(Same("ImplicitNpeMessage", own("ImplicitNpeMessage"), jvm_shows=(
+        'field write: [Cannot assign field "value" because "ImplicitNpeMessage.node" is null]',
+        'unboxing: [Cannot invoke "java.lang.Integer.intValue()" because "ImplicitNpeMessage.boxed" is null]',
+        "explicit: [own text]", "explicit none: <null>")))
     add(Differs("ThreadOtherStack", "tests/status/ThreadOtherStack.java", native_status=0,
                 shows=("frames: false\n",), jvm_shows=("frames: true\n",),
                 native_out=b"frames: false\n", jvm_out=b"frames: true\n"))
