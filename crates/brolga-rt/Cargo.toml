@@ -13,7 +13,7 @@ crate-type = ["staticlib", "rlib"]
 test-macos-waits = []
 
 [dependencies]
-libc = "0.2.191"
+libc = "0.2.192"
 libm = "0.2.16"
 
 [lints]
