@@ -664,6 +664,7 @@ fn emit_to_module<M: Module>(
         globals: FxHashMap::default(),
         meta_datas: FxHashMap::default(),
         string_datas: StringLiteralTable::default(),
+        primitive_classes: BTreeMap::new(),
         proof_checks,
         uncounted_metas: match proof_checks {
             ProofChecks::Trust => FxHashSet::default(),
@@ -3046,6 +3047,7 @@ mod tests {
             globals: FxHashMap::default(),
             meta_datas,
             string_datas: StringLiteralTable::default(),
+            primitive_classes: BTreeMap::new(),
             proof_checks: ProofChecks::Trust,
             uncounted_metas: FxHashSet::default(),
             dispatch_traps: FxHashMap::default(),
@@ -3305,6 +3307,46 @@ mod tests {
             ir.contains(&format!("+{CLASS_META_EULER_IN_OFFSET}")),
             "expected inline euler_in load in:\n{ir}"
         );
+    }
+
+    #[test]
+    fn primitive_array_type_tests_call_the_runtime_only_to_throw() {
+        use crate::jrt_dialect::{JrtCheckCastArrayOp, JrtInstanceOfArrayOp, JrtReturnOp};
+        use brolga_frontend::mangle_class_meta_symbol;
+        use pliron::{builtin::types::Signedness, identifier::Identifier, op::Op};
+
+        let ctx = &mut Context::new();
+        let ptr_ty: TypeHandle = JrtPtrType::get(ctx).into();
+        let i32_ty: TypeHandle = IntegerType::get(ctx, 32, Signedness::Signed).into();
+        let (mut module, mut state) = make_test_object_module();
+        let meta = mangle_class_meta_symbol("[I");
+        let data = Module::declare_data(&mut module, &meta, Linkage::Import, false, false).unwrap();
+        state.meta_datas.insert(meta.clone(), data);
+
+        let fn_ty = FunctionType::get(ctx, vec![ptr_ty], vec![i32_ty]);
+        let func = FuncOp::new(ctx, Identifier::try_from("is_ints").unwrap(), fn_ty);
+        let bb = func.get_entry_block(ctx);
+        let arg = bb.deref(ctx).get_argument(0);
+        let test = JrtInstanceOfArrayOp::new(ctx, arg, meta.clone());
+        test.get_operation().insert_at_back(bb, ctx);
+        let ret = JrtReturnOp::new(ctx, Some(test.get_result(ctx)));
+        ret.get_operation().insert_at_back(bb, ctx);
+        let (ir, safepoints, _) = compile_jrt_func(ctx, func, &mut module, &mut state);
+        assert!(!ir.contains("call "), "{ir}");
+        assert!(safepoints.is_empty(), "{ir}");
+
+        let fn_ty = FunctionType::get(ctx, vec![ptr_ty], vec![ptr_ty]);
+        let func = FuncOp::new(ctx, Identifier::try_from("to_ints").unwrap(), fn_ty);
+        let bb = func.get_entry_block(ctx);
+        let arg = bb.deref(ctx).get_argument(0);
+        let cast = JrtCheckCastArrayOp::new(ctx, arg, meta);
+        cast.get_operation().insert_at_back(bb, ctx);
+        let ret = JrtReturnOp::new(ctx, Some(cast.get_result(ctx)));
+        ret.get_operation().insert_at_back(bb, ctx);
+        let (ir, _, _) = compile_jrt_func(ctx, func, &mut module, &mut state);
+        assert_eq!(ir.matches("call ").count(), 1, "{ir}");
+        assert!(state.runtime_funcs.contains_key("jrt_checkcast_array"));
+        assert!(!state.runtime_funcs.contains_key("jrt_instanceof_array"));
     }
 
     #[test]
