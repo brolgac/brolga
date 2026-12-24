@@ -323,24 +323,11 @@ public final class String implements Serializable, Comparable<String>, CharSeque
 
     private int indexOfRange(int ch, int fromIndex, int toIndex) {
         fromIndex = Math.max(0, fromIndex);
-        if (Character.isBmpCodePoint(ch)) {
-            char bmpChar = (char) ch;
-            for (int i = fromIndex; i < toIndex; ++i) {
-                if (charAt(i) == bmpChar) {
-                    return i;
-                }
-            }
-        } else if (Character.isValidCodePoint(ch)) {
-            char hi = Character.highSurrogate(ch);
-            char lo = Character.lowSurrogate(ch);
-            for (int i = fromIndex; i < toIndex - 1; ++i) {
-                if (charAt(i) == hi && charAt(i + 1) == lo) {
-                    return i;
-                }
-            }
-        }
-        return -1;
+        return fromIndex < toIndex ? searchCodePoint(this, ch, fromIndex, toIndex) : -1;
     }
+
+    /** The first index of the code point `ch` that lies whole in the range, or -1. */
+    private static native int searchCodePoint(String text, int ch, int fromIndex, int toIndex);
 
     public native int indexOf(int ch);
 
@@ -382,17 +369,11 @@ public final class String implements Serializable, Comparable<String>, CharSeque
         if (fromIndex > last) {
             return str.isEmpty() ? toIndex : -1;
         }
-        outer:
-        for (int i = fromIndex; i <= last; ++i) {
-            for (int j = 0; j < str.length(); ++j) {
-                if (charAt(i + j) != str.charAt(j)) {
-                    continue outer;
-                }
-            }
-            return i;
-        }
-        return -1;
+        return str.isEmpty() ? fromIndex : searchString(this, str, fromIndex, toIndex);
     }
+
+    /** The first index at which `str` lies whole in the range, or -1. */
+    private static native int searchString(String text, String str, int fromIndex, int toIndex);
 
     public native int indexOf(String str);
 

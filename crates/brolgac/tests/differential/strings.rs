@@ -461,3 +461,8 @@ fn only_programs_that_report_class_names_carry_declared_names() {
 fn number_format_messages_cap_a_long_input_like_openjdk() {
     assert_fixture_parity_all_modes("NumberFormatMessageCap", &[]);
 }
+
+#[test]
+fn every_index_of_form_matches_openjdk() {
+    assert_fixture_parity_all_modes("TextSearch", &[]);
+}
