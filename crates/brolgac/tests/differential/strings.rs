@@ -98,6 +98,11 @@ fn string_builder_members_match_openjdk() {
 }
 
 #[test]
+fn documented_library_methods_match_openjdk() {
+    assert_fixture_parity_all_modes("DocumentedMethods", &[]);
+}
+
+#[test]
 fn number_parsing_matches_openjdk() {
     assert_fixture_parity_all_modes("NumberParsing", &[]);
 }

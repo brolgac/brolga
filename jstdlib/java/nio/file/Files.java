@@ -41,6 +41,7 @@ import java.util.Spliterator;
 import java.util.function.BiPredicate;
 import java.util.stream.Stream;
 import brolga.internal.NativeFiles;
+import brolga.internal.StartDirectory;
 import brolga.internal.StartupProperties;
 
 /**
@@ -501,34 +502,75 @@ public final class Files {
         return dir;
     }
 
-    /** Creates missing path components from the root after a direct creation fails. */
     public static Path createDirectories(Path dir, FileAttribute<?>... attrs) throws IOException {
-        initialMode(attrs, 0777);
-        try {
-            createDirectory(dir, attrs);
-            return dir;
-        } catch (FileAlreadyExistsException x) {
-            if (isDirectory(dir)) {
-                return dir;
+        UnixPath given = UnixPath.of(dir);
+        // Read before anything is made, so that a refused attribute leaves nothing behind.
+        int mode = initialMode(attrs, 0777);
+        long[] seen = new long[NativeFiles.ATTR_SLOTS];
+        // A redirected start folder may be missing too, and is then made like any other parent
+        // (FilesCreateStartProbe, "user.dir names no folder").
+        Path path = StartDirectory.redirected() ? given.toAbsolutePath() : given;
+        if (look(path, seen) == 0) {
+            if (seen[NativeFiles.ATTR_KIND] != NativeFiles.KIND_DIRECTORY) {
+                throw new FileAlreadyExistsException(dir.toString());
             }
-            throw x;
-        } catch (IOException x) {
-            // The absolute walk below names a failing parent, if there is one.
+            return dir;
         }
-        Path absolute = dir.toAbsolutePath();
-        Path child = absolute.getRoot();
-        for (int i = 0; i < absolute.getNameCount(); i++) {
-            child = child.resolve(absolute.getName(i));
-            try {
-                createDirectory(child, attrs);
-            } catch (FileAlreadyExistsException x) {
-                if (!isDirectory(child) && (i == absolute.getNameCount() - 1 || (isSymbolicLink(child)
-                        && stat(child, new LinkOption[0], new long[3]) == -NativeFiles.ENOENT))) {
-                    throw x;
+        Path there = parentThere(path, seen);
+        // Among the missing names "." is nothing and ".." takes back the name before it
+        // (FilesCreateLevelsProbe, "a/./..", "f/x/../y").
+        Path missing = (there == null ? path : path.subpath(there.getNameCount(), path.getNameCount()))
+                .normalize();
+        if (missing.toString().isEmpty()) {
+            // Nothing is left to make, so what was found is the answer ("f/.", "f/x/..").
+            if (there != null && there.getNameCount() > 0
+                    && seen[NativeFiles.ATTR_KIND] != NativeFiles.KIND_DIRECTORY) {
+                throw new FileAlreadyExistsException(there.toAbsolutePath().toString());
+            }
+            return dir;
+        }
+        for (Path name : missing) {
+            there = there == null ? name : there.resolve(name);
+            int rc = NativeFiles.mkdirWithMode(UnixPath.of(there).systemPath(), mode);
+            if (rc == -NativeFiles.EEXIST) {
+                // Another program's folder will do, and so does one that ".." leads back to.
+                if (look(there, seen) != 0 || seen[NativeFiles.ATTR_KIND] != NativeFiles.KIND_DIRECTORY) {
+                    // The argument keeps its own text and a parent is named in full
+                    // (FilesCreateStartProbe, "d/../dangling", "d/dangling/.").
+                    throw new FileAlreadyExistsException(
+                            there.equals(path) ? dir.toString() : there.toAbsolutePath().toString());
                 }
+            } else if (rc < 0) {
+                throw NativeFiles.nioException(-rc, there.toAbsolutePath().toString(), null);
             }
         }
         return dir;
+    }
+
+    /** What is at {@code path}, links followed: 0 and {@code seen} filled, or a negated errno. */
+    private static int look(Path path, long[] seen) {
+        return NativeFiles.status(UnixPath.of(path).systemPath(), true, seen);
+    }
+
+    /**
+     * The nearest parent of {@code path} that has something at it, with that in {@code seen}. The
+     * root, or null for a relative path, when every name below is missing; neither is looked at.
+     */
+    private static Path parentThere(Path path, long[] seen) throws IOException {
+        Path parent = path.getParent();
+        while (parent != null && parent.getNameCount() > 0) {
+            int rc = look(parent, seen);
+            if (rc == 0) {
+                break;
+            }
+            // A missing name, or a file above it, sends the search higher. Anything else is
+            // thrown for this parent (FilesCreateProbe, "loop/a/b", "none/a/b").
+            if (rc != -NativeFiles.ENOENT) {
+                throw NativeFiles.nioException(-rc, parent.toAbsolutePath().toString(), null);
+            }
+            parent = parent.getParent();
+        }
+        return parent;
     }
 
     /** Deletes the file, or the empty directory, and reports whether it existed. */

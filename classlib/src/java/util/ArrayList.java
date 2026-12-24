@@ -331,14 +331,20 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
 
     @Override
     public void forEach(Consumer<? super E> action) {
+        // An empty list refuses null too (LibWalkProbe).
         Objects.requireNonNull(action);
         int expected = modCount;
+        // The JVM walks the array and size it starts with, which shows when a subclass writes the
+        // old modCount back after a change (ArrayListWalkCountProbe, "add", "grow then set").
+        E[] elements = array;
         int count = size;
-        for (int i = 0; modCount == expected && i < count; i++) {
-            action.accept(array[i]);
-        }
-        if (modCount != expected) {
-            throw new ConcurrentModificationException();
+        for (int i = 0; i < count; i++) {
+            action.accept(elements[i]);
+            // No element follows a change, and a change at the last one is reported too
+            // (LibWalkProbe, "add at a", "add at c").
+            if (modCount != expected) {
+                throw new ConcurrentModificationException();
+            }
         }
     }
 

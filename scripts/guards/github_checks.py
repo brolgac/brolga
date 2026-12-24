@@ -12,8 +12,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 PIN = re.compile(r"^[a-f0-9]{40}$")
 # The SHA-256 of each comparison workflow. YAML writes one thing in many ways, so the rules below
 # can miss a step or a condition. A change to a workflow changes its line here too.
-COMPARISON_SHA256 = "b57bc6a0b1400f8615cbc98408e678fd11f2fbc5e0aeb4ed5d792aa49ed5057a"
-MAIN_COMPARISON_SHA256 = "d567a50186fce596adde99403de89d7bdb4b76d45be5ad5544ea590665fc9152"
+COMPARISON_SHA256 = "fa185f18d4f48504a63d2225bbb9f3cb1899d4f6cb2feaf66598420cc24dfed7"
+MAIN_COMPARISON_SHA256 = "72fda8e7c27ad4898a09cc8c338b4d41f477bf24a79450e7b8c539030f97466b"
 
 
 def section(source, name, indent=0):
@@ -95,7 +95,7 @@ def check_comparison(source):
             'Compare pull request data')]:
         raise ValueError('comparison has extra steps')
     if re.findall(r'^        uses: (\S+)', job, re.M) != [
-            'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683']:
+            'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1']:
         raise ValueError('comparison action differs')
     required = (
         '          ref: ${{ github.event.pull_request.base.sha }}',
@@ -157,7 +157,7 @@ def check_main_comparison(source):
             'Compare first-parent steps']:
         raise ValueError('main audit steps differ')
     if re.findall(r'^        uses: (\S+)', job, re.M) != [
-            'actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683']:
+            'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1']:
         raise ValueError('main audit action differs')
     required = (
         '    runs-on: ubuntu-24.04', '    timeout-minutes: 30',
@@ -249,7 +249,7 @@ def selftest(pr, owners, comparison, main_comparison):
         (pr.replace('pull_request:', 'pull_request_target:', 1), owners),
         (pr.replace('contents: read', 'contents: write', 1), owners),
         (pr.replace('github.event.repository.private == false', 'true', 1), owners),
-        (pr.replace('11bd71901bbe5b1630ceea73d27597364c9af683', 'v4', 1), owners),
+        (pr.replace('3d3c42e5aac5ba805825da76410c181273ba90b1', 'v4', 1), owners),
         (pr.replace('persist-credentials: false', 'persist-credentials: true', 1), owners),
         (pr.replace('      - name: Format', '      - name: Format\n        cache: poisoned', 1), owners),
         (pr.replace('cancel-in-progress: true', 'cancel-in-progress: false', 1), owners),
@@ -270,7 +270,7 @@ def selftest(pr, owners, comparison, main_comparison):
         comparison.replace('branches: [main]', 'branches: [develop]', 1),
         comparison.replace('contents: read', 'contents: write', 1),
         comparison.replace('    runs-on: ubuntu-24.04', '    if: false\n    runs-on: ubuntu-24.04', 1),
-        comparison.replace('11bd71901bbe5b1630ceea73d27597364c9af683', 'v4', 1),
+        comparison.replace('3d3c42e5aac5ba805825da76410c181273ba90b1', 'v4', 1),
         comparison.replace('persist-credentials: false', 'persist-credentials: true', 1),
         comparison.replace('runs-on: ubuntu-24.04', 'runs-on: self-hosted', 1),
         comparison.replace('          set -euo pipefail',

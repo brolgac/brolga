@@ -40,27 +40,28 @@ public abstract class InputStream extends Object implements Closeable {
 
     public int read(byte[] b, int off, int len) throws IOException {
         java.util.Objects.checkFromIndexSize(off, len, b.length);
-        if (len == 0) {
-            return 0;
-        }
-        int first = read();
-        if (first < 0) {
-            return -1;
-        }
-        b[off] = (byte) first;
-        int i = 1;
-        try {
-            for (; i < len; ++i) {
-                int bt = read();
-                if (bt < 0) {
-                    break;
+        int stored = 0;
+        while (stored < len) {
+            int next;
+            try {
+                next = read();
+            } catch (IOException e) {
+                // Only a failure to get the first byte reaches the caller.
+                if (stored == 0) {
+                    throw e;
                 }
-                b[off + i] = (byte) bt;
+                break;
             }
-        } catch (IOException e) {
-            // After the first byte a failure counts as the end of the data.
+            // Only -1 is the end: any other answer is stored (FlaggedRewrite "read answers -2").
+            if (next == -1) {
+                if (stored == 0) {
+                    return -1;
+                }
+                break;
+            }
+            b[off + stored++] = (byte) next;
         }
-        return i;
+        return stored;
     }
 
     public long skip(long n) throws IOException {
@@ -164,18 +165,20 @@ public abstract class InputStream extends Object implements Closeable {
     }
 
     public void skipNBytes(long n) throws IOException {
-        while (n > 0) {
-            long skipped = skip(n);
-            if (skipped > 0 && skipped <= n) {
-                n -= skipped;
-            } else if (skipped == 0) {
-                if (read() < 0) {
-                    throw new EOFException();
-                }
-                n--;
-            } else {
+        long remaining = n;
+        while (remaining > 0) {
+            long skipped = skip(remaining);
+            if (skipped < 0 || skipped > remaining) {
                 throw new IOException("Unable to skip exactly");
             }
+            if (skipped == 0) {
+                // One read tells a skip that made no progress from the end of the stream.
+                if (read() == -1) {
+                    throw new EOFException();
+                }
+                skipped = 1;
+            }
+            remaining -= skipped;
         }
     }
 

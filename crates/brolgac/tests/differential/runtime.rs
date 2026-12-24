@@ -322,6 +322,8 @@ fn host_facts_match_openjdk() {
         ("LC_ALL", "C"),
         ("LC_ALL", "xx_YY.UTF-8"),
         ("LC_ALL", "fr_CA.ISO8859-1"),
+        ("LC_ALL", "ja_JP.eucJP"),
+        ("LC_ALL", "sr_RS.UTF-8@latin"),
         ("TMPDIR", "/nowhere"),
         ("TZ", ""),
         ("TZ", ":Europe/Paris"),
@@ -355,6 +357,31 @@ fn host_facts_match_openjdk() {
         None,
         IrText::Drop,
     );
+}
+
+/// The environment and a `-D` option are read in the locale's charset, and as UTF-8 in every
+/// locale on macOS.
+#[test]
+fn text_from_the_host_matches_openjdk() {
+    for (variable, locale) in [
+        ("LC_ALL", ""),
+        ("LC_ALL", "C"),
+        ("LC_CTYPE", "C"),
+        ("LANG", "en_US"),
+        ("LC_ALL", "fr_CA.ISO8859-1"),
+        ("LC_ALL", "fr_FR.ISO8859-15"),
+        ("LC_ALL", "fr_FR.UTF-8"),
+    ] {
+        let mut env = vec![
+            ("HOST_TEXT", "caf\u{e9} \u{20ac} \u{4e16} \u{1f600}"),
+            ("HOST_\u{e9}", "name"),
+            (TOOL_OPTIONS, "-Dhost.text=\u{e9}\u{4e16}"),
+        ];
+        for name in ["LC_ALL", "LC_CTYPE", "LANG"] {
+            env.push((name, if name == variable { locale } else { "" }));
+        }
+        assert_fixture_parity_all_modes("HostText547", &env);
+    }
 }
 
 /// Program classes in `javax`, `sun`, `jdk` and `com.sun`, and a default-package class named
@@ -2746,6 +2773,11 @@ fn thread_names_flags_and_checks_match_openjdk() {
 }
 
 #[test]
+fn thread_builder_names_and_factory_state_match_openjdk() {
+    assert_fixture_parity_all_modes("ThreadNames", &[]);
+}
+
+#[test]
 fn thread_groups_and_stack_trace_listing_match_openjdk() {
     assert_fixture_parity_all_modes("ThreadGroups", &[]);
 }
@@ -4757,6 +4789,40 @@ fn nio_paths_follow_a_user_dir_option_in_every_call_as_on_openjdk() {
         "what each run left in the folder"
     );
     assert!(String::from_utf8_lossy(&native.stdout).contains("read back: nio"));
+}
+
+/// `Files.createDirectories` makes a missing `-Duser.dir` folder along with what is below it.
+#[test]
+fn create_directories_makes_a_missing_user_dir_folder_as_on_openjdk() {
+    let launched = Launched::new("UserDirNio");
+    let run = |native: bool| {
+        let base = TempDir::new().expect("a scratch folder");
+        let work = TempDir::new().expect("a scratch folder");
+        let missing = base.path().join("none");
+        let option = format!("-Duser.dir={}", missing.display());
+        let env = [(TOOL_OPTIONS, option.as_str()), ("MODE", "missing")];
+        let out = if native {
+            launched.native_in(work.path(), &env)
+        } else {
+            launched.jvm_in(work.path(), &env)
+        };
+        let named = missing.display().to_string();
+        let without = |bytes: &[u8]| {
+            String::from_utf8_lossy(bytes)
+                .replace(&named, "<base>")
+                .into_bytes()
+        };
+        let out = std::process::Output {
+            stdout: without(&out.stdout),
+            stderr: without(&out.stderr),
+            ..out
+        };
+        (out, missing.join("a/b").is_dir())
+    };
+    let (jvm, jvm_made) = run(false);
+    let (native, native_made) = run(true);
+    assert_same_output("UserDirNio missing", &native, &jvm);
+    assert_eq!(native_made, jvm_made, "what each run left");
 }
 
 /// A relative `-Duser.dir` gives `File.getCanonicalPath` the path as written, where it used to

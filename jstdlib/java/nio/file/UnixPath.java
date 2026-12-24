@@ -2,6 +2,7 @@ package java.nio.file;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import brolga.internal.NativeFiles;
@@ -20,41 +21,73 @@ final class UnixPath implements Path {
         this.path = path;
     }
 
+    /*
+     * A path is a root or none, then names, and its text writes each once with one '/' between
+     * names. The names are the non-empty stretches between the '/'s of all the strings: where one
+     * string ends and the next begins parts two names as a '/' does.
+     */
     static UnixPath of(String first, String... more) {
-        StringBuilder joined = new StringBuilder(first);
-        for (String segment : more) {
-            if (!segment.isEmpty()) {
-                if (joined.length() > 0) {
-                    joined.append('/');
-                }
-                joined.append(segment);
-            }
+        // One string already in that form is the text as it stands.
+        String text = more.length == 0 && isPathText(first) ? first : pathText(first, more);
+        // Both refusals wait until every string has been read: a null one comes first (probe
+        // LastFactsBeside, Path.of("\0", (String) null)). A NUL comes before an unmappable
+        // character wherever each stands (LastFactsBeside, U+D800 then a NUL), and the two show
+        // different inputs (LastFacts, "a\0//b" with "c/", and "a//" then U+DC00 and "/").
+        if (text.indexOf('\0') >= 0) {
+            throw new InvalidPathException(asGiven(first, more), "Nul character not allowed");
         }
-        return new UnixPath(normalizeAndCheck(joined.toString()));
+        if (!NativeFiles.encodable(text)) {
+            throw new InvalidPathException(text, "Malformed input or input contains unmappable characters");
+        }
+        return new UnixPath(text);
     }
 
-    private static String normalizeAndCheck(String input) {
-        if (input.indexOf('\0') >= 0) {
-            throw new InvalidPathException(input, "Nul character not allowed");
+    private static boolean isPathText(String s) {
+        return !s.contains("//") && (s.length() < 2 || !s.endsWith("/"));
+    }
+
+    private static String pathText(String first, String[] more) {
+        StringBuilder text = new StringBuilder();
+        addNames(text, first);
+        for (String s : more) {
+            addNames(text, s);
         }
-        StringBuilder out = new StringBuilder(input.length());
-        char previous = 0;
-        for (int i = 0; i < input.length(); i++) {
-            char c = input.charAt(i);
-            if (c != '/' || previous != '/') {
-                out.append(c);
+        return text.toString();
+    }
+
+    /** Writes the names in {@code s} after what {@code text} holds, and the root if {@code s} starts the path with one. */
+    private static void addNames(StringBuilder text, String s) {
+        int length = s.length();
+        // Nothing is written so far only if every earlier string was empty.
+        if (text.length() == 0 && length > 0 && s.charAt(0) == '/') {
+            text.append('/');
+        }
+        int start = 0;
+        while (start < length) {
+            int slash = s.indexOf('/', start);
+            int end = slash < 0 ? length : slash;
+            if (end > start) {
+                if (text.length() > 0 && text.charAt(text.length() - 1) != '/') {
+                    text.append('/');
+                }
+                text.append(s, start, end);
             }
-            previous = c;
+            start = end + 1;
         }
-        if (out.length() > 1 && out.charAt(out.length() - 1) == '/') {
-            out.setLength(out.length() - 1);
+    }
+
+    /** The non-empty strings joined and otherwise untouched, which a refusal for a NUL shows. */
+    private static String asGiven(String first, String[] more) {
+        List<String> parts = new ArrayList<>();
+        if (!first.isEmpty()) {
+            parts.add(first);
         }
-        String normalized = out.toString();
-        if (!NativeFiles.encodable(normalized)) {
-            throw new InvalidPathException(normalized,
-                    "Malformed input or input contains unmappable characters");
+        for (String s : more) {
+            if (!s.isEmpty()) {
+                parts.add(s);
+            }
         }
-        return normalized;
+        return String.join("/", parts);
     }
 
     /**

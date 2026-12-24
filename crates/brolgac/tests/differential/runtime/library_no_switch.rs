@@ -374,11 +374,14 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/util/concurrent/CompletableFuture.fire",
         ]),
     ]),
-    // `set` and `setException` look at the status again after the task's own code.
+    // `set` and `setException` look at the status again after the task's own code. `get` ends in
+    // `outcome`, whose exception asks the task's failure for its text.
     ("java/util/concurrent/FutureTask", &[
         ("get", &[
             "java/util/concurrent/Completions.await",
             "java/util/concurrent/Completions.await",
+            "java/util/concurrent/FutureTask.outcome",
+            "java/util/concurrent/FutureTask.outcome",
         ]),
         ("set", &[
             "java/util/concurrent/FutureTask.finish",
@@ -391,13 +394,15 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/util/concurrent/FutureTask.finish",
         ]),
         ("run", &[
-            "java/util/concurrent/Callable.call",
-            "java/util/concurrent/FutureTask.set",
-            "java/util/concurrent/FutureTask.setException",
+            "java/util/concurrent/FutureTask.execute",
         ]),
         ("runAndReset", &[
+            "java/util/concurrent/FutureTask.execute",
+        ]),
+        ("execute", &[
             "java/util/concurrent/Callable.call",
             "java/util/concurrent/FutureTask.setException",
+            "java/util/concurrent/FutureTask.set",
         ]),
         ("finish", &[
             "java/util/concurrent/Completions.fireAll",
@@ -502,9 +507,7 @@ const SECTIONS: &[(&str, &[Row])] = &[
         ("execute", &[
             "java/util/LinkedHashSet.add",
             "java/util/LinkedHashSet.remove",
-            "java/util/LinkedHashSet.remove",
             "java/util/concurrent/ThreadFactory.newThread",
-            "java/util/concurrent/ThreadPerTaskExecutor.terminationChanged",
             "java/util/concurrent/ThreadPerTaskExecutor.terminationChanged",
         ]),
         ("shutdown", &[

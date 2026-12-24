@@ -2,7 +2,8 @@
 //!
 //! Each function copies a block of NUL-separated byte strings into a Java `byte[]` and returns
 //! the block's full length. A caller whose array was too short calls again with a larger one.
-//! Java decodes the bytes in the locale's charset, so the runtime allocates nothing.
+//! Java decodes the bytes, as UTF-8 on macOS and in the locale's charset elsewhere, so the runtime
+//! allocates nothing.
 
 use std::{ffi::CStr, mem::MaybeUninit, os::unix::ffi::OsStrExt, ptr};
 
@@ -193,6 +194,14 @@ pub unsafe extern "C" fn jrt_random_bytes(buf: *mut JrtObjectHeader) {
 /// `os.name` property can't tell, because a program can set it.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_on_macos() -> i32 {
+    i32::from(cfg!(target_os = "macos"))
+}
+
+/// Whether a leading `posix/` stays in the zone that `TZ` or `user.timezone` names, as it does for
+/// the JVM on macOS. It is the system the program is built for that counts, not `os.name`, which a
+/// program can set.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_zone_keeps_posix() -> i32 {
     i32::from(cfg!(target_os = "macos"))
 }
 

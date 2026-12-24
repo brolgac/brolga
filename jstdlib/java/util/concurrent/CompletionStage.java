@@ -126,16 +126,22 @@ public interface CompletionStage<T> {
     CompletionStage<T> exceptionally(Function<Throwable, ? extends T> fn);
 
     default CompletionStage<T> exceptionallyAsync(Function<Throwable, ? extends T> fn) {
+        // The calls of the implementation note, on a stage of the caller's own as FlaggedRewrite
+        // "recover" lists them: a null fn or executor is not looked at here.
         return handle((value, thrown) -> thrown == null
                 ? this
-                : this.<T>handleAsync((v, t) -> fn.apply(t))).thenCompose(stage -> stage);
+                : this.<T>handleAsync((v, failure) -> fn.apply(failure)))
+                .thenCompose(stage -> stage);
     }
 
     default CompletionStage<T> exceptionallyAsync(
             Function<Throwable, ? extends T> fn, Executor executor) {
+        // The calls of the implementation note, on a stage of the caller's own as FlaggedRewrite
+        // "recover" lists them: a null fn or executor is not looked at here.
         return handle((value, thrown) -> thrown == null
                 ? this
-                : this.<T>handleAsync((v, t) -> fn.apply(t), executor)).thenCompose(stage -> stage);
+                : this.<T>handleAsync((v, failure) -> fn.apply(failure), executor))
+                .thenCompose(stage -> stage);
     }
 
     CompletableFuture<T> toCompletableFuture();

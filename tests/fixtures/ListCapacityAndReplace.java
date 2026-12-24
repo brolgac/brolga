@@ -21,6 +21,27 @@ public class ListCapacityAndReplace {
         }
     }
 
+    static final class Hidden extends ArrayList<String> {
+        /** Runs {@code change} and writes the old modCount back, so that no check sees it. */
+        void quietly(Runnable change) {
+            int before = modCount;
+            change.run();
+            modCount = before;
+        }
+    }
+
+    static void hidden(String name, java.util.function.Consumer<Hidden> change) {
+        Hidden list = new Hidden();
+        list.ensureCapacity(3);
+        list.addAll(List.of("a", "b", "c"));
+        attempt(name, () -> list.forEach(x -> {
+            System.out.println("  saw " + x);
+            if (x.equals("a")) {
+                list.quietly(() -> change.accept(list));
+            }
+        }), list);
+    }
+
     static void attempt(String name, Runnable body, List<String> list) {
         String outcome = "ok";
         try {
@@ -245,6 +266,13 @@ public class ListCapacityAndReplace {
     }
 
     public static void main(String[] args) {
+        hidden("hidden add", l -> l.add("d"));
+        hidden("hidden remove", l -> l.remove(2));
+        hidden("hidden clear", l -> l.clear());
+        hidden("hidden grow then set", l -> {
+            l.ensureCapacity(100);
+            l.set(2, "z");
+        });
         setSizeChanges();
         explicitResizes();
         replaceCounts();

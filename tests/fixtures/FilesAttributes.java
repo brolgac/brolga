@@ -283,6 +283,16 @@ public class FilesAttributes {
             "basic:*", "size,isDirectory", "", ":", "basic:", ":size", "SIZE", "a:b:c", "acl:owner" }) {
             check("get " + name, () -> normalize(Files.getAttribute(Path.of("f"), name)));
         }
+        for (String name : new String[] { "size,", ",", "owner:*", "acl:*", "acl:", "acl:size", "basic:size:x",
+            "unix:*,mode", " size", "owner:size" }) {
+            for (String file : new String[] { "f", "nowhere" }) {
+                check("get " + file + " [" + name + "]", () -> Files.getAttribute(Path.of(file), name));
+            }
+        }
+        for (String name : new String[] { "size", "*", "size,size", "acl:*", "acl:size", "bogus", "", "basic:", ":size" }) {
+            check("get with a null option [" + name + "]",
+                    () -> Files.getAttribute(Path.of("f"), name, (LinkOption) null));
+        }
         check("get on a link", () -> Files.getAttribute(Path.of("lf"), "isSymbolicLink", LinkOption.NOFOLLOW_LINKS));
         check("get on a link, following", () -> Files.getAttribute(Path.of("lf"), "isSymbolicLink"));
         check("get missing", () -> Files.getAttribute(Path.of("nowhere"), "size"));

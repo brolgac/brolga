@@ -592,6 +592,9 @@ fn java_time_default_zone_matches_openjdk() {
         "Asia/Tokyo/",
         "::Asia/Tokyo",
         "posix/posix/Asia/Tokyo",
+        ":posix/Asia/Tokyo",
+        "posix/EST",
+        "posix/GMT+5",
         " Asia/Tokyo",
         "posixrules",
         "localtime",
@@ -787,6 +790,15 @@ fn java_time_default_zone_matches_openjdk() {
         let jvm = sandboxed("JVM", jvm);
         let ours = sandboxed("native", command(&exe, &[]).test_output(class_name));
         assert_same_output(&case.label, &ours, &jvm);
+    }
+}
+
+/// Whether `posix/` is dropped depends on the system, not on the name of it that a program is told.
+#[test]
+fn a_zone_name_is_read_the_same_under_another_os_name() {
+    for name in ["-Dos.name=Linux", "-Dos.name=\"Mac OS X\""] {
+        let env = [("TZ", "posix/Asia/Tokyo"), ("JAVA_TOOL_OPTIONS", name)];
+        assert_fixture_parity_all_modes("TimeDefaultZone", &env);
     }
 }
 
@@ -1282,4 +1294,14 @@ fn log_message_parameters_link_no_date_formatting() {
 #[test]
 fn a_log_message_formats_a_date_argument_like_openjdk() {
     assert!(message_fixture_links_dates("MessageLoggingDate"));
+}
+
+#[test]
+fn zone_name_parsing_matches_openjdk() {
+    assert_fixture_parity_all_modes("ZoneNameParse", &[("TZ", "UTC")]);
+}
+
+#[test]
+fn zone_name_offsets_match_openjdk() {
+    assert_fixture_parity_all_modes("ZoneNameOffsets", &[("TZ", "UTC")]);
 }

@@ -395,10 +395,15 @@ fn concurrent_linked_queues_stay_whole_when_a_callback_changes_them() {
 /// `offer`, and the deque's `clear`, which calls `pollFirst`, and its documentation states none
 /// of them. A spliterator's split leaves at least one element behind, as `Spliterator` documents
 /// for an ordered one; OpenJDK 25's deque, made from a collection of one element, hands that
-/// element to the split. The fixture lists what the JVM prints.
+/// element to the split. `toString` goes on from the element it stands on when that one is
+/// removed, where OpenJDK 25 starts over in some cases. The fixture lists what the JVM prints.
 #[test]
 fn concurrent_linked_queues_differ_from_openjdk_where_intended() {
     let expected = [
+        // The JVM prints [next].
+        "queue text when the first element removes itself: [actor, next]",
+        // The JVM prints [].
+        "deque text when its second element clears it: [first, actor]",
         "0 of 53 calls reached another method of the class",
         "queue splits leave an element behind: true",
         "deque splits leave an element behind: true",
@@ -475,6 +480,9 @@ fn blocking_queues_differ_from_openjdk_only_where_listed() {
         // IllegalStateException after forEachRemaining.
         "array iterator made before an add, then remove: [1, 2] removed [1]",
         "linked iterator made before an add, then remove: [1, 2] removed [1]",
+        // The JVM's array queue splits off all ten, and its linked queue one.
+        "array split of ten: 5 and 5",
+        "linked split of ten: 5 and 5",
         // The JVM's drain holds the queue's lock while the collection adds, and its queue still
         // counts the element: the put waits for itself for good, and the thread that takes
         // cannot run before the drain ends, so a collection that waits for it waits in vain.
@@ -1246,4 +1254,24 @@ fn map_calls_and_order_match_openjdk() {
 #[test]
 fn map_exception_messages_match_openjdk() {
     assert_fixture_parity_all_modes("MapMessages", &[]);
+}
+
+#[test]
+fn for_each_stops_after_a_change_like_openjdk() {
+    assert_fixture_parity_all_modes("ForEachChanges", &[]);
+}
+
+#[test]
+fn bit_set_ranges_and_searches_match_openjdk() {
+    assert_fixture_parity_all_modes("BitSetRanges", &[]);
+}
+
+#[test]
+fn resource_bundle_search_calls_match_openjdk() {
+    assert_fixture_parity_all_modes("BundleSearch", &[]);
+}
+
+#[test]
+fn bounded_random_draws_match_openjdk() {
+    assert_fixture_parity_all_modes("BoundedRandomDraws", &[]);
 }
