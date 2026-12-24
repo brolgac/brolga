@@ -94,6 +94,13 @@ names = [
 ]
 
 [[approved]]
+sort = "option"
+by = "#490"
+names = [
+    "-j", "--jobs",
+]
+
+[[approved]]
 sort = "project-key"
 by = "0017"
 names = [

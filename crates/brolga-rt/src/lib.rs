@@ -5050,6 +5050,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 host::jrt_local_utc_offset,
                 MayThrow::No,
             ),
+            rt0("jrt_on_macos", host::jrt_on_macos, MayThrow::No),
             rt0(
                 "jrt_zone_keeps_posix",
                 host::jrt_zone_keeps_posix,
@@ -5119,11 +5120,6 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 MayThrow::No,
             ),
             rt1("jrt_holds_lock", tasks::jrt_holds_lock, MayThrow::No),
-            rt0(
-                "jrt_current_thread",
-                tasks::jrt_current_thread,
-                MayThrow::No,
-            ),
             rt1(
                 "jrt_set_current_thread",
                 tasks::jrt_set_current_thread,
@@ -6201,6 +6197,10 @@ pub fn for_each_runtime_symbol(mut f: impl FnMut(&'static str, *const u8)) {
         (
             "JRT_THIN_LOCKS",
             std::ptr::addr_of!(tasks::JRT_THIN_LOCKS).cast(),
+        ),
+        (
+            "JRT_CURRENT_THREAD",
+            std::ptr::addr_of!(tasks::JRT_CURRENT_THREAD).cast(),
         ),
         (
             "JRT_SIZE_CLASS_TABLE",

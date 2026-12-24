@@ -1516,3 +1516,8 @@ public class RecordHandles {
 fn get_class_through_a_missing_jdk_interface_runs() {
     assert_differential_parity("MissingJdkInterfaceReceiver");
 }
+
+#[test]
+fn methods_of_very_different_sizes_match_the_jvm() {
+    assert_fixture_parity_all_modes("CompileThreadsUneven", &[]);
+}

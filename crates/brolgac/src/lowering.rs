@@ -1270,6 +1270,8 @@ pub(super) enum IntrinsicCallKind {
 enum IntrinsicTarget {
     /// Direct C-ABI runtime call receiving all call operands as-is.
     Runtime(&'static str),
+    /// A load of the running task's `Thread`, `JRT_CURRENT_THREAD`, with no call.
+    CurrentThread,
 }
 
 struct IntrinsicEntry {
@@ -1283,6 +1285,7 @@ struct IntrinsicEntry {
 
 pub(super) enum ResolvedIntrinsic {
     Runtime(&'static str),
+    CurrentThread,
 }
 
 const CLS_OBJECT: &str = "java/lang/Object";
@@ -1745,6 +1748,12 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "jrt_local_utc_offset",
     ),
     static_rt(
+        "java/nio/file/CommonContentTypes",
+        "onMacOS",
+        "()I",
+        "jrt_on_macos",
+    ),
+    static_rt(
         "java/util/DefaultZone",
         "keepsPosix",
         "()I",
@@ -1835,12 +1844,13 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "(J)I",
         "jrt_task_state",
     ),
-    static_rt(
-        THREAD_SLOT,
-        "get",
-        "()Ljava/lang/Thread;",
-        "jrt_current_thread",
-    ),
+    IntrinsicEntry {
+        call_kind: IntrinsicCallKind::Static,
+        owner: Some(THREAD_SLOT),
+        name: "get",
+        descriptor: "()Ljava/lang/Thread;",
+        target: IntrinsicTarget::CurrentThread,
+    },
     static_rt(
         THREAD_SLOT,
         "set",
@@ -2503,6 +2513,7 @@ pub(super) fn resolve_call_intrinsic(
 ) -> Option<ResolvedIntrinsic> {
     match lookup_intrinsic_target(call_kind, owner, name, descriptor)? {
         IntrinsicTarget::Runtime(sym) => Some(ResolvedIntrinsic::Runtime(sym)),
+        IntrinsicTarget::CurrentThread => Some(ResolvedIntrinsic::CurrentThread),
     }
 }
 
@@ -2606,6 +2617,9 @@ mod tests {
                 .unwrap_or_else(|e| panic!("invalid descriptor `{}`: {e}", entry.descriptor));
 
             match entry.target {
+                IntrinsicTarget::CurrentThread => {
+                    assert_eq!(entry.descriptor, "()Ljava/lang/Thread;");
+                }
                 IntrinsicTarget::Runtime(sym) => {
                     let spec = brolga_rt::lookup_runtime_fn(sym).unwrap_or_else(|| {
                         panic!("intrinsic runtime symbol `{sym}` missing from brolga-rt")
@@ -2711,7 +2725,6 @@ mod tests {
 
         let runtime: BTreeSet<_> = INTRINSICS
             .iter()
-            .filter(|e| matches!(e.target, IntrinsicTarget::Runtime(_)))
             .filter_map(|e| {
                 e.owner
                     .map(|o| (o.to_owned(), e.name.to_owned(), e.descriptor.to_owned()))

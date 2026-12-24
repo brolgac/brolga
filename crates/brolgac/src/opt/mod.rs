@@ -135,6 +135,9 @@ pub struct OptConfig {
     pub drop_uncalled: bool,
     pub verify_ir: VerifyIr,
     pub verify_codegen: VerifyCodegen,
+    /// The most jobs a build runs at once; `None` is one per CPU, up to a fixed number. It
+    /// changes no byte of what is built.
+    pub jobs: Option<std::num::NonZeroUsize>,
     pub proof_checks: ProofChecks,
     pub target_cpu: TargetCpu,
     /// Read by the link only, so object files do not depend on it.
@@ -181,6 +184,7 @@ impl OptConfig {
             drop_uncalled: true,
             verify_ir: VerifyIr::for_build(),
             verify_codegen: VerifyCodegen::for_build(),
+            jobs: None,
             proof_checks: ProofChecks::for_build(),
             target_cpu: TargetCpu::Baseline,
             symbols: Symbols::Stripped,
@@ -203,6 +207,7 @@ impl OptConfig {
             drop_uncalled: false,
             verify_ir: VerifyIr::for_build(),
             verify_codegen: VerifyCodegen::for_build(),
+            jobs: None,
             proof_checks: ProofChecks::for_build(),
             target_cpu: TargetCpu::Baseline,
             symbols: Symbols::Stripped,

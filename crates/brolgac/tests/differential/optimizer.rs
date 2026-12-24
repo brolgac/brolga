@@ -92,6 +92,25 @@ fn class_comparisons_use_header_metadata_and_match_openjdk() {
 }
 
 #[test]
+fn primitive_array_tests_compare_one_class_record_and_match_openjdk() {
+    let (unopt, opt) = assert_fixture_parity_keeping_every_body("PrimitiveArrayTests");
+    for artifacts in [&unopt, &opt] {
+        let ir_of = |method: &str, descriptor: &str| {
+            let symbol =
+                brolga_frontend::mangle_method_symbol("PrimitiveArrayTests", method, descriptor);
+            extract_func_ir(artifacts.jrt_ir(), &symbol).to_owned()
+        };
+        let literals = ir_of("literal", "(I)Ljava/lang/Class;");
+        assert_eq!(
+            literals.matches("jrt.const_primitive_class").count(),
+            9,
+            "{literals}"
+        );
+        assert!(!literals.contains("jrt.call_runtime"), "{literals}");
+    }
+}
+
+#[test]
 fn class_literal_comparisons_use_header_metadata_and_match_openjdk() {
     let (unopt, opt) = assert_fixture_parity_keeping_every_body("ClassLiteralCompare");
     let ir_of = |artifacts: &CompileArtifacts, method: &str, descriptor: &str| {
@@ -104,7 +123,7 @@ fn class_literal_comparisons_use_header_metadata_and_match_openjdk() {
         assert_eq!(ir.matches("jrt.class_word").count(), count, "{ir}");
         assert_eq!(ir.matches("jrt.icmp").count(), count, "{ir}");
         assert!(!ir.contains("jrt_object_get_class"), "{ir}");
-        assert!(!ir.contains("jrt_primitive_class"), "{ir}");
+        assert!(!ir.contains("jrt.const_primitive_class"), "{ir}");
         assert!(!ir.contains("jrt.const_class"), "{ir}");
     };
     let object = "(Ljava/lang/Object;)Z";
@@ -133,7 +152,10 @@ fn class_literal_comparisons_use_header_metadata_and_match_openjdk() {
             "{primitives}"
         );
         assert!(!primitives.contains("jrt_object_get_class"), "{primitives}");
-        assert!(!primitives.contains("jrt_primitive_class"), "{primitives}");
+        assert!(
+            !primitives.contains("jrt.const_primitive_class"),
+            "{primitives}"
+        );
 
         let literals = ir_of(artifacts, "twoLiterals", "()Z");
         assert_eq!(literals.matches("jrt.const_class").count(), 2, "{literals}");

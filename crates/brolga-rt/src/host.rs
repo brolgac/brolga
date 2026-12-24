@@ -190,6 +190,13 @@ pub unsafe extern "C" fn jrt_random_bytes(buf: *mut JrtObjectHeader) {
     }
 }
 
+/// Whether the program is built for macOS, for library code that answers differently there. The
+/// `os.name` property can't tell, because a program can set it.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_on_macos() -> i32 {
+    i32::from(cfg!(target_os = "macos"))
+}
+
 /// Whether a leading `posix/` stays in the zone that `TZ` or `user.timezone` names, as it does for
 /// the JVM on macOS. It is the system the program is built for that counts, not `os.name`, which a
 /// program can set.
