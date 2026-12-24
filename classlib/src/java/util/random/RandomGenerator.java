@@ -270,49 +270,50 @@ public interface RandomGenerator {
         }
     }
 
-    // brolgac: the bounded draws below reproduce the JDK's sequences, checked by probes. A power
-    // of two width masks the first draw; other positive widths reject draws from the uneven tail;
-    // a width that overflows draws until the value lands in range.
     private static int boundedInt(RandomGenerator rng, int r, int origin, int bound) {
+        // Wraps to zero or below when the width doesn't fit, apart from the power of two 2^31.
         int width = bound - origin;
-        if ((width & (width - 1)) == 0) {
-            return origin + (r & (width - 1));
+        // A power of two takes the low bits of the draw (BoundedProbe, "[0,8)").
+        if ((width & width - 1) == 0) {
+            return origin + (r & width - 1);
         }
         if (width > 0) {
-            for (int bits = r >>> 1; ; bits = rng.nextInt() >>> 1) {
-                int value = bits % width;
-                // The block of width numbers that holds bits must be complete, or low values
-                // would come up more often.
-                if (bits - value <= Integer.MAX_VALUE - (width - 1)) {
-                    return origin + value;
-                }
+            // Draws count without their lowest bit. Those from the largest multiple of the width
+            // on are in an incomplete block and are drawn again (LibBoundedLimitProbe).
+            int limit = Integer.MAX_VALUE / width * width;
+            int value = r >>> 1;
+            while (value >= limit) {
+                value = rng.nextInt() >>> 1;
             }
+            return origin + value % width;
         }
-        while (r < origin || r >= bound) {
-            r = rng.nextInt();
+        // A width that doesn't fit: the draw itself has to be in the range (BoundedProbe).
+        int value = r;
+        while (value < origin || value >= bound) {
+            value = rng.nextInt();
         }
-        return r;
+        return value;
     }
 
     private static long boundedLong(RandomGenerator rng, long r, long origin, long bound) {
+        // As boundedInt, with long draws.
         long width = bound - origin;
-        if ((width & (width - 1)) == 0) {
-            return origin + (r & (width - 1));
+        if ((width & width - 1) == 0) {
+            return origin + (r & width - 1);
         }
         if (width > 0) {
-            for (long bits = r >>> 1; ; bits = rng.nextLong() >>> 1) {
-                long value = bits % width;
-                // The block of width numbers that holds bits must be complete, or low values
-                // would come up more often.
-                if (bits - value <= Long.MAX_VALUE - (width - 1)) {
-                    return origin + value;
-                }
+            long limit = Long.MAX_VALUE / width * width;
+            long value = r >>> 1;
+            while (value >= limit) {
+                value = rng.nextLong() >>> 1;
             }
+            return origin + value % width;
         }
-        while (r < origin || r >= bound) {
-            r = rng.nextLong();
+        long value = r;
+        while (value < origin || value >= bound) {
+            value = rng.nextLong();
         }
-        return r;
+        return value;
     }
 
     private static void checkBound(int bound) {
@@ -346,7 +347,7 @@ public interface RandomGenerator {
     }
 
     private static void checkRange(double origin, double bound) {
-        if (!(Double.NEGATIVE_INFINITY < origin && origin < bound && bound < Double.POSITIVE_INFINITY)) {
+        if (!Double.isFinite(origin) || !Double.isFinite(bound) || origin >= bound) {
             throw new IllegalArgumentException("bound must be greater than origin");
         }
     }

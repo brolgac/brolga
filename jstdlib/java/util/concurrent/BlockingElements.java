@@ -902,15 +902,11 @@ final class BlockingElements<E> {
      * does. A split hands out some of the next elements as an array of their own.
      */
     private static final class Split<E> implements Spliterator<E> {
-        private static final int BATCH_STEP = 1024;
-        private static final int MAX_BATCH = 1 << 20;
-
         private final BlockingElements<E> elements;
         /** The number of the element handed out last. */
         private long at = Long.MIN_VALUE;
         private int hint;
         private boolean exhausted;
-        private int batch;
 
         Split(BlockingElements<E> elements) {
             this.elements = elements;
@@ -951,30 +947,21 @@ final class BlockingElements<E> {
         }
 
         /**
-         * Hands out the next elements, always leaving at least the last one here: an ordered
-         * spliterator splits off a strict prefix.
+         * Hands out the first half of the elements that are left, rounded down, so at least one
+         * stays here: an ordered spliterator splits off a strict prefix. The JVM's sizes differ
+         * from queue to queue (tests/probes/rewrite/SplitSizesProbe.java).
          */
         @Override
         public Spliterator<E> trySplit() {
-            if (exhausted) {
+            int half = (int) (estimateSize() / 2);
+            if (half == 0) {
                 return null;
             }
-            int position = elements.above(at, hint);
-            int left = elements.count - position;
-            if (left < 2) {
-                return null;
+            Object[] prefix = new Object[half];
+            for (int i = 0; i < half; i++) {
+                prefix[i] = advance();
             }
-            if (batch < MAX_BATCH) {
-                batch += BATCH_STEP;
-            }
-            int n = Math.min(batch, left - 1);
-            Object[] prefix = new Object[n];
-            for (int i = 0; i < n; i++) {
-                prefix[i] = elements.itemAt(position + i);
-            }
-            at = elements.numberAt(position + n - 1);
-            hint = position + n;
-            return Spliterators.spliterator(prefix, 0, n, CHARACTERISTICS);
+            return Spliterators.spliterator(prefix, CHARACTERISTICS);
         }
 
         @Override

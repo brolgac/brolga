@@ -28,6 +28,12 @@ The comparison reports our own paths, lines and scores. Nobody reads OpenJDK's t
 
 The earlier comparison ran at the merge, on the word of whoever merged. It looked at long stretches of matching text, and renaming with some added statements got past it.
 
+## Near misses (added 2026-12-24)
+
+The cutoffs let some recognizable methods through. Three judges read 722 methods of the library that lay between 75% of their cutoff and the cutoff, and 35 of them were written again.
+
+So before a library branch of ours goes up, the judges also read every new method of 20 tokens or more from 75% of its cutoff. This is a reading list. It stops no merge by itself, and the required check keeps its cutoffs.
+
 ## Options
 
 | Option | Why, or why not |

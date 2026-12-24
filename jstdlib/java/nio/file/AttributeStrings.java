@@ -134,14 +134,23 @@ final class AttributeStrings {
         };
     }
 
+    /** One attribute. The checks are in the order the JVM's failures show (probe FilesCreateProbe). */
     static Object get(Path path, String attribute, LinkOption[] options) throws IOException {
         UnixPath.of(path);
-        Objects.requireNonNull(attribute);
+        // A list or "*" asks for more than one. The JVM refuses either with the whole text, before
+        // it looks at the view or the options.
         if (attribute.indexOf('*') >= 0 || attribute.indexOf(',') >= 0) {
             throw new IllegalArgumentException(attribute);
         }
-        Map<String, Object> map = read(path, attribute, options);
-        return map.get(namesOf(attribute));
+        String view = viewOf(attribute);
+        boolean follow = follows(options);
+        String[] known = viewNames(view);
+        String name = namesOf(attribute);
+        if (!contains(known, name)) {
+            throw new IllegalArgumentException("'" + (view.equals("owner") ? view + ":" + name : name)
+                    + "' not recognized");
+        }
+        return value(StatAttributes.read(path, follow), name);
     }
 
     @SuppressWarnings("unchecked")

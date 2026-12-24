@@ -1,5 +1,6 @@
 package java.util.concurrent;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Iterator;
@@ -7,6 +8,7 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Spliterator;
 import java.util.Spliterators;
+import java.util.StringJoiner;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -85,42 +87,22 @@ final class LinkedElements<E> {
     }
 
     /**
-     * Appends the collection's elements. They are gathered first, while this list is as whole as
-     * ever, and joined on in one step, so a collection that throws or holds a null adds nothing.
+     * Appends the collection's elements in its iterator's order. They are all read first, so a
+     * collection that throws or holds a null adds nothing; then each is added, with nothing of the
+     * program's called in between.
      */
     boolean addAll(Object owner, Collection<? extends E> c) {
         if (c == owner) {
             throw new IllegalArgumentException();
         }
-        Node<E> head = null;
-        Node<E> tail = null;
-        long added = 0;
+        ArrayList<E> gathered = new ArrayList<>();
         for (E e : c) {
-            Node<E> node = new Node<>(Objects.requireNonNull(e));
-            if (head == null) {
-                head = node;
-            } else {
-                tail.next = node;
-                node.prev = tail;
-            }
-            tail = node;
-            added++;
+            gathered.add(Objects.requireNonNull(e));
         }
-        if (head == null) {
-            return false;
+        for (E e : gathered) {
+            addLast(e);
         }
-        for (Node<E> node = head; node != null; node = node.next) {
-            node.number = back++;
-        }
-        head.prev = last;
-        if (last == null) {
-            first = head;
-        } else {
-            last.next = head;
-        }
-        last = tail;
-        count += added;
-        return true;
+        return !gathered.isEmpty();
     }
 
     E peekFirst() {
@@ -306,21 +288,17 @@ final class LinkedElements<E> {
         return result;
     }
 
+    /**
+     * The text {@code AbstractCollection.toString} documents. An element's own text may change the
+     * list, and {@link #after} then finds the next node. The JVM's queue gives the same text for
+     * each such change of tests/probes/rewrite/LinkedAddAllProbe.java.
+     */
     String describe() {
-        Node<E> node = first;
-        if (node == null) {
-            return "[]";
+        StringJoiner text = new StringJoiner(", ", "[", "]");
+        for (Node<E> node = first; node != null; node = after(node)) {
+            text.add(String.valueOf(node.item));
         }
-        StringBuilder sb = new StringBuilder();
-        sb.append('[');
-        while (true) {
-            sb.append(String.valueOf(node.item));
-            node = after(node);
-            if (node == null) {
-                return sb.append(']').toString();
-            }
-            sb.append(", ");
-        }
+        return text.toString();
     }
 
     Iterator<E> iterator(boolean forward) {

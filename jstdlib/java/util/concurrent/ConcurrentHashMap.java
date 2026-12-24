@@ -847,16 +847,13 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         return merged;
     }
 
-    // Views.
 
     @Override
     public KeySetView<K, V> keySet() {
-        KeySetView<K, V> ks = keySet;
-        if (ks == null) {
-            ks = new KeySetView<>(this, null);
-            keySet = ks;
+        if (keySet == null) {
+            keySet = new KeySetView<>(this, null);
         }
-        return ks;
+        return keySet;
     }
 
     public KeySetView<K, V> keySet(V mappedValue) {
@@ -876,22 +873,18 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
 
     @Override
     public Collection<V> values() {
-        Collection<V> vs = values;
-        if (vs == null) {
-            vs = new Values();
-            values = vs;
+        if (values == null) {
+            values = new Values();
         }
-        return vs;
+        return values;
     }
 
     @Override
     public Set<Map.Entry<K, V>> entrySet() {
-        Set<Map.Entry<K, V>> es = entrySet;
-        if (es == null) {
-            es = new Entries();
-            entrySet = es;
+        if (entrySet == null) {
+            entrySet = new Entries();
         }
-        return es;
+        return entrySet;
     }
 
     public Enumeration<K> keys() {

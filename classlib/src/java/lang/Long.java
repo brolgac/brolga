@@ -75,32 +75,34 @@ public final class Long extends Number implements Comparable<Long> {
         if (begin == end) {
             throw Integer.malformed("", radix);
         }
+        // Probe LibraryRewrite logs one charAt for each index, so the sign's char is not read again.
         int i = begin;
-        boolean negative = false;
-        char first = s.charAt(i);
-        if (first == '-' || first == '+') {
-            negative = first == '-';
+        char c = s.charAt(i);
+        boolean negative = c == '-';
+        if (negative || c == '+') {
             if (++i == end) {
                 throw Integer.failure(s, begin, end, i, radix, ranged);
             }
+            c = s.charAt(i);
         }
 
-        // Accumulates negatively, because MIN_VALUE has no positive counterpart.
-        long limit = negative ? MIN_VALUE : -MAX_VALUE;
-        long bound = limit / radix;
-        long result = 0;
-        for (; i < end; ++i) {
-            int digit = Character.digit(s.charAt(i), radix);
-            if (digit < 0 || result < bound) {
+        // The magnitude is unsigned: MIN_VALUE stands for 2^63.
+        long limit = negative ? MIN_VALUE : MAX_VALUE;
+        long magnitude = 0;
+        while (true) {
+            int digit = Character.digit(c, radix);
+            // A radix is below 2^6, so a magnitude below 2^57 takes any digit without passing 2^63.
+            // The failing index is that of the first digit that passes the limit.
+            if (digit < 0 || magnitude >>> 57 != 0 && (Math.unsignedMultiplyHigh(magnitude, radix) != 0
+                    || compareUnsigned(magnitude * radix, limit - digit) > 0)) {
                 throw Integer.failure(s, begin, end, i, radix, ranged);
             }
-            result *= radix;
-            if (result < limit + digit) {
-                throw Integer.failure(s, begin, end, i, radix, ranged);
+            magnitude = magnitude * radix + digit;
+            if (++i == end) {
+                return negative ? -magnitude : magnitude;
             }
-            result -= digit;
+            c = s.charAt(i);
         }
-        return negative ? result : -result;
     }
 
     public static long parseLong(String s) throws NumberFormatException {

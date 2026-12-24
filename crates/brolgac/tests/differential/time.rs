@@ -1295,3 +1295,13 @@ fn log_message_parameters_link_no_date_formatting() {
 fn a_log_message_formats_a_date_argument_like_openjdk() {
     assert!(message_fixture_links_dates("MessageLoggingDate"));
 }
+
+#[test]
+fn zone_name_parsing_matches_openjdk() {
+    assert_fixture_parity_all_modes("ZoneNameParse", &[("TZ", "UTC")]);
+}
+
+#[test]
+fn zone_name_offsets_match_openjdk() {
+    assert_fixture_parity_all_modes("ZoneNameOffsets", &[("TZ", "UTC")]);
+}

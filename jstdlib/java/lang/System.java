@@ -408,15 +408,17 @@ public final class System {
         }
 
         default void log(Level level, java.util.function.Supplier<String> msgSupplier) {
-            Objects.requireNonNull(msgSupplier);
-            if (isLoggable(Objects.requireNonNull(level))) {
+            java.util.Objects.requireNonNull(level);
+            java.util.Objects.requireNonNull(msgSupplier);
+            if (isLoggable(level)) {
                 log(level, null, msgSupplier.get(), (Object[]) null);
             }
         }
 
         default void log(Level level, Object obj) {
-            Objects.requireNonNull(obj);
-            if (isLoggable(Objects.requireNonNull(level))) {
+            java.util.Objects.requireNonNull(level);
+            java.util.Objects.requireNonNull(obj);
+            if (isLoggable(level)) {
                 log(level, null, obj.toString(), (Object[]) null);
             }
         }
@@ -427,8 +429,9 @@ public final class System {
 
         default void log(Level level, java.util.function.Supplier<String> msgSupplier,
                 Throwable thrown) {
-            Objects.requireNonNull(msgSupplier);
-            if (isLoggable(Objects.requireNonNull(level))) {
+            java.util.Objects.requireNonNull(level);
+            java.util.Objects.requireNonNull(msgSupplier);
+            if (isLoggable(level)) {
                 log(level, null, msgSupplier.get(), thrown);
             }
         }

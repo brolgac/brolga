@@ -37,7 +37,8 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
 
     public PrintStream(OutputStream out, boolean autoFlush, String encoding)
             throws UnsupportedEncodingException {
-        this(out, autoFlush, charsetFor(encoding));
+        // The stream is checked before the name is looked up (FlaggedFacts "null out, unknown").
+        this(Objects.requireNonNull(out, "Null output stream"), autoFlush, charsetFor(encoding));
     }
 
     public PrintStream(OutputStream out, boolean autoFlush, Charset charset) {
@@ -88,20 +89,24 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
         }
     }
 
-    private void ensureOpen() throws IOException {
+    /** Whether there is still a stream to use. Asking when there is none is an error of this stream. */
+    private boolean writable() {
         if (out == null) {
-            throw new IOException("Stream closed");
+            failed = true;
+            return false;
         }
+        return true;
     }
 
     @Override
     public void flush() {
         synchronized (this) {
-            try {
-                ensureOpen();
-                out.flush();
-            } catch (IOException e) {
-                failed = true;
+            if (writable()) {
+                try {
+                    out.flush();
+                } catch (IOException e) {
+                    failed = true;
+                }
             }
         }
     }
@@ -158,8 +163,10 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     @Override
     public void write(int b) {
         synchronized (this) {
+            if (!writable()) {
+                return;
+            }
             try {
-                ensureOpen();
                 out.write(b);
                 if (b == '\n' && autoFlush) {
                     out.flush();
@@ -173,8 +180,10 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     @Override
     public void write(byte[] buf, int off, int len) {
         synchronized (this) {
+            if (!writable()) {
+                return;
+            }
             try {
-                ensureOpen();
                 out.write(buf, off, len);
                 if (autoFlush) {
                     out.flush();

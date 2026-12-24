@@ -653,15 +653,19 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
         return coreTimesOut;
     }
 
+    /**
+     * Turning it on wakes the waiting threads, so that each waits again with the time limit.
+     * Setting it on again or turning it off interrupts none: a thread in a timed wait finds out
+     * when that ends. By the probe tests/probes/rewrite/CoreTimeOutProbe.java.
+     */
     public void allowCoreThreadTimeOut(boolean value) {
-        if (value && keepAliveNanos <= 0) {
+        if (value && keepAliveNanos == 0) {
             throw new IllegalArgumentException("Core threads must have nonzero keep alive times");
         }
-        if (value != coreTimesOut) {
-            coreTimesOut = value;
-            if (value) {
-                wake();
-            }
+        boolean turnedOn = value && !coreTimesOut;
+        coreTimesOut = value;
+        if (turnedOn) {
+            wake();
         }
     }
 

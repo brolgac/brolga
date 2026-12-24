@@ -991,9 +991,36 @@ public final class String implements Serializable, Comparable<String>, CharSeque
             throw new OutOfMemoryError("Required length exceeds implementation limit");
         }
         var chars = new char[length * count];
-        copyChars(this, 0, chars, 0, length);
-        for (int filled = length; filled < chars.length; filled *= 2) {
-            System.arraycopy(chars, 0, chars, filled, Math.min(filled, chars.length - filled));
+        if (length == 1) {
+            Arrays.fill(chars, charAt(0));
+        } else {
+            // The filling is chosen by the times of tests/probes/RepeatFillBench.java. First a
+            // block of whole copies at the start, about blockSize characters and at least one
+            // copy; then that block, as one range, as often as the rest takes it. The block
+            // stays small, so what is copied from stays close however long the result is.
+            // Every index stays at or below chars.length, apart from one in the strided loop,
+            // which stays below blockSize + mostStrided.
+            final int blockSize = 256;
+            final int mostStrided = 4;
+            int block = length * Math.min(count, Math.max(1, blockSize / length));
+            if (length <= mostStrided) {
+                // A call per copy costs more than these few characters do.
+                for (int i = 0; i < length; i++) {
+                    char c = charAt(i);
+                    for (int at = i; at < block; at += length) {
+                        chars[at] = c;
+                    }
+                }
+            } else {
+                for (int at = 0; at < block; at += length) {
+                    copyChars(this, 0, chars, at, length);
+                }
+            }
+            for (int at = block; at < chars.length;) {
+                int n = Math.min(block, chars.length - at);
+                System.arraycopy(chars, 0, chars, at, n);
+                at += n;
+            }
         }
         return fromChars(chars, 0, chars.length);
     }
