@@ -145,6 +145,12 @@ const TWO_FILE_SYSTEMS: &[Make] = &[
     Dir("unlistablefull"),
     File("unlistablefull/x", "X"),
     Mode("unlistablefull", 0o300),
+    Dir("other/unlistablefull"),
+    File("other/unlistablefull/x", "X"),
+    Mode("other/unlistablefull", 0o300),
+    Dir("ro"),
+    File("ro/t", "T"),
+    Mode("ro", 0o555),
 ];
 
 /// Files and folders of the caller's own, to copy with their attributes.
@@ -277,6 +283,13 @@ fn on(tree: &'static [Make], leaves: Leaves, calls: &[&str]) -> impl Iterator<It
 
 fn failures() -> Vec<Case> {
     let mut cases = Vec::new();
+    // A name one byte longer than a file system takes.
+    let long = "n".repeat(256);
+    cases.extend(["full", "empty"].map(|source| Case {
+        call: format!("move other/{source} {long}"),
+        tree: TWO_FILE_SYSTEMS,
+        leaves: WhatTheJvmLeaves,
+    }));
     cases.extend(on(
         LOCKED,
         WhatTheJvmLeaves,
@@ -376,6 +389,15 @@ fn failures() -> Vec<Case> {
             "move other/empty t REPLACE_EXISTING",
             "move other/empty empty REPLACE_EXISTING",
             "move other/full new",
+            // A folder that is not empty is reported before what is wrong with a new target, and
+            // after what is wrong with an old one.
+            "move other/full ro/new",
+            "move other/full ro/t REPLACE_EXISTING",
+            "move other/full missing/new",
+            "move other/full t/new",
+            "move other/unlistable ro/new",
+            "move other/unlistablefull new",
+            "move other/unlistablefull ro/new",
             "move other/full full REPLACE_EXISTING",
             "move other/full t",
             "move other/l new",
@@ -2403,6 +2425,10 @@ fn run_held(
             ("WAIT_RENAMEAT2_REACHED", reached_name),
             ("WAIT_RENAMEAT2_READY", ready_name),
         ],
+        Hold::Creation => vec![
+            ("WAIT_MKDIRAT_REACHED", reached_name),
+            ("WAIT_MKDIRAT_READY", ready_name),
+        ],
         Hold::Removal => vec![
             ("WAIT_UNLINK_ASIDE_REACHED", reached_name),
             ("WAIT_UNLINK_ASIDE_READY", ready_name),
@@ -2432,6 +2458,8 @@ enum Hold<'a> {
     SetAside(&'a str),
     /// Before it removes a temporary name.
     Removal,
+    /// Before it makes a folder.
+    Creation,
     /// Before it restricts the file or folder it made to its owner, which then fails.
     Restriction,
 }
@@ -2583,6 +2611,103 @@ fn a_folder_saved_into_during_its_move_keeps_the_old_target() {
                 Some("unreadable") => assert_unreadable_folder_is_whole(&target, &what),
                 _ => {}
             }
+            moved.clear();
+        }
+    }
+}
+
+/// A file saved into a folder after a move has found it empty, and before the move has made the
+/// copy, stays in the source, and nothing changes at the target.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds Linux's `mkdir` and `mkdirat`"
+)]
+fn a_file_saved_after_a_moves_first_look_at_its_folder_stays() {
+    let moved = FolderMove::new();
+    let (source, target) = (moved.source(), moved.target());
+    for (label, exe) in &moved.program.executables {
+        for replace in [false, true] {
+            let what = format!("{label}, replace {replace}");
+            fs::create_dir(&source).expect("an empty source folder");
+            if replace {
+                fs::write(&target, "OLD-TARGET").expect("old target");
+            }
+            let (old_target, old_source) = (identity(&target), identity(&source));
+            let args = across(&source, &target, replace);
+            let (status, said) = run_held(exe, &moved.library, &args, Hold::Creation, &[], |_| {
+                fs::write(source.join("saved"), "SAVED").expect("save into the source")
+            });
+            assert!(status.success(), "{what}");
+            assert_eq!(said, ["threw null"], "{what}");
+            assert_eq!(identity(&target), old_target, "{what}");
+            assert_eq!(identity(&source), old_source, "{what}");
+            assert_eq!(names(&source), ["saved"], "{what}");
+            let left: &[&str] = if replace { &["target"] } else { &[] };
+            assert_eq!(names(moved.dir.0.path()), left, "{what}");
+            moved.clear();
+        }
+    }
+}
+
+/// A file saved over a new target during a move that then fails stays, when the volume gives it
+/// the copy's inode number and times and it is not as long as the copy. One as long as the copy
+/// cannot be told from it, which also shows that the reported numbers are the ones compared.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library changes what Linux's `statx` reports"
+)]
+fn a_file_saved_with_the_copys_numbers_is_told_from_it_by_its_length() {
+    let moved = FolderMove::new();
+    let (source, target) = (moved.source(), moved.target());
+    let numbers = moved.tools.0.path().join("numbers");
+    let numbers_name = numbers.to_str().expect("UTF-8 path");
+    for (label, exe) in &moved.program.executables {
+        for (saved, stays) in [("SAVED!", true), ("SAVED", false)] {
+            let what = format!("{label}, {saved}");
+            fs::write(&source, "MOVED").expect("source");
+            let args = across(&source, &target, false);
+            // The source cannot be set aside, so the move fails and takes its copy away.
+            let (status, said) = run_held(
+                exe,
+                &moved.library,
+                &args,
+                Hold::SetAside("source"),
+                &[("FAIL_RENAMEAT2", "2"), ("SAME_STAT_AS", numbers_name)],
+                |_| {
+                    let copy = fs::symlink_metadata(&target).expect("the copy");
+                    let born = copy
+                        .created()
+                        .expect("a creation time")
+                        .duration_since(UNIX_EPOCH)
+                        .expect("after 1970");
+                    let written = format!(
+                        "{} {} {} {} {}",
+                        copy.ino(),
+                        born.as_secs(),
+                        born.subsec_nanos(),
+                        copy.mtime(),
+                        copy.mtime_nsec()
+                    );
+                    fs::remove_file(&target).expect("remove the copy");
+                    fs::write(&target, saved).expect("save over the target");
+                    fs::write(&numbers, written).expect("the copy's numbers");
+                },
+            );
+            assert!(status.success(), "{what}: {said:?}");
+            assert_eq!(
+                fs::read_to_string(&source).expect("source"),
+                "MOVED",
+                "{what}"
+            );
+            if stays {
+                assert_eq!(names(moved.dir.0.path()), ["target"], "{what}: {said:?}");
+                assert_eq!(fs::read_to_string(&target).expect("saved"), saved, "{what}");
+            } else {
+                assert!(names(moved.dir.0.path()).is_empty(), "{what}: {said:?}");
+            }
+            fs::remove_file(&numbers).expect("remove the numbers");
             moved.clear();
         }
     }
