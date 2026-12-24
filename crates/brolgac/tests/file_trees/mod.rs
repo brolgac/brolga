@@ -1250,6 +1250,16 @@ fn fixture_matches_openjdk(name: &'static str, tree: &'static [Make], umasks: &[
 }
 
 fn program_matches_openjdk(program: &Program, tree: &'static [Make], umasks: &[libc::mode_t]) {
+    program_matches_openjdk_in(program, tree, umasks, &|text| text);
+}
+
+/// [`program_matches_openjdk`] in the part of each standard output that `compared` gives.
+fn program_matches_openjdk_in(
+    program: &Program,
+    tree: &'static [Make],
+    umasks: &[libc::mode_t],
+    compared: &dyn Fn(String) -> String,
+) {
     let run = |umask: libc::mode_t,
                launch: &dyn Fn(&Path, libc::mode_t) -> std::process::Output| {
         let volume = second_volume();
@@ -1257,7 +1267,9 @@ fn program_matches_openjdk(program: &Program, tree: &'static [Make], umasks: &[l
         let other = other_folder(dir.0.path(), volume.as_ref());
         symlink(other.0.path(), dir.0.path().join("other")).expect("link to the other file system");
         build(tree, dir.0.path(), other.0.path());
-        let output = launch(dir.0.path(), umask);
+        let mut output = launch(dir.0.path(), umask);
+        let text = String::from_utf8(output.stdout).expect("UTF-8 output");
+        output.stdout = compared(text).into_bytes();
         let mut lines = Vec::new();
         describe(dir.0.path(), ".", None, &mut lines);
         describe(other.0.path(), "other", None, &mut lines);
@@ -1318,7 +1330,28 @@ fn asan_options_with_preload() -> String {
 /// Attributes, views, the string form of both, time stamps and owners.
 #[test]
 fn files_attributes_match_openjdk() {
-    fixture_matches_openjdk("FilesAttributes", PERMISSIONS, &[UMASK]);
+    let every_time_matches = on_linux(
+        "Linux only: a time one nanosecond before 1970 or before 1677 reads back as on the JVM",
+    );
+    let compared = |text: String| {
+        if every_time_matches {
+            return text;
+        }
+        // The JVM on macOS stores the current time for the first (`FileDifferences548` has what we
+        // store), and gives the start of the range, which the second becomes, in microseconds.
+        text.split_inclusive('\n')
+            .filter(|line| {
+                !line.starts_with("set 1969-12-31T23:59:59.999999999Z ")
+                    && !line.starts_with("negative 1969-12-31T23:59:59.999999999Z ")
+            })
+            .collect::<String>()
+            .replace(
+                "1677-09-21T00:12:43.145224192Z",
+                "1677-09-21T00:12:43.145224Z",
+            )
+    };
+    let program = Program::compile("FilesAttributes");
+    program_matches_openjdk_in(&program, PERMISSIONS, &[UMASK], &compared);
 }
 
 /// Permissions, access checks, and initial attributes of created files and folders, under umasks
