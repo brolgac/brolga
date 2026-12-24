@@ -182,7 +182,7 @@ This file is reference material: what has merged, the ABI and runtime invariants
 - **Benchmark wall time moves with code placement.** On exp4j, moving the hot code 448 bytes with identical instructions costs 2.8%, and adding one small class costs 2% (decision 0038). A wall-time difference under about 3% there needs an instruction change or a layout control before it counts; havlak and nbody show the same at up to 1.8%.
 - **Removed casts and folded `instanceof` tests have proof traps.** Until 2026-12-06 the type-check pass erased them with nothing left for test builds to check; removed array-store checks already trapped. `RemovedCheck::CheckCast` and `RemovedCheck::InstanceOfFold` now abort a test build when a removal was wrong, and release output is unchanged function for function.
 - **`Optional` is TeaVM's**, with eight hand edits listed in `classlib/imported.toml` (messages, `toString`, null-function checks, `flatMap`'s type, a static final `empty()`). The static final instance lets field nullness prove `empty`, `ofNullable`, `map` and `filter` non-null-returning. No `Optional` allocation in the gateway is scalar-replaced today: each meets the shared `empty()` at a join (`docs/research/2026-12-06-optional-allocations.md`). TeaVM's `BitSet` was declined (decision 0036).
-- **Toolchain**: `rust-toolchain.toml` pins 1.100.1. Benchmark builds of older trees that lack the file set `RUSTUP_TOOLCHAIN` so every build uses one compiler.
+- **Toolchain**: `rust-toolchain.toml` pins 1.101.0. Benchmark builds of older trees that lack the file set `RUSTUP_TOOLCHAIN` so every build uses one compiler.
 - **`multianewarray`**: one runtime call, `jrt_multianewarray`. It checks every count before allocating, roots the outer array, and stores each child into its parent before allocating below it.
 - **Machine code on several threads** (decision 0187, `codegen/compilers.rs`). Only the translating thread touches the IR and the module. It takes compiled functions back in the order it submitted them, through a window whose size does not depend on the number of threads. Anything that writes to the module after a compile, such as translating a function again with a stack check, happens at that point. That keeps the output independent of the number of threads.
 - **JIT execution (`cranelift-jit 0.138.1`)**: configures `is_pic = true` on x86-64 and `false` on aarch64, defines every function through `JitModule` (`codegen/jit_module.rs`), which refuses a relocation kind not listed as safe at any distance (decision 0149), `use_colocated_libcalls = false`, `preserve_frame_pointers = true`, registers all runtime functions and `jmeta_java_lang_{Object,String}` via `brolga_rt::for_each_runtime_symbol`, and calls `brolga_rt::reset_runtime()` before dropping `JITModule` so repeated in-process runs do not retain pointers into freed JIT memory.
@@ -199,7 +199,7 @@ This file is reference material: what has merged, the ABI and runtime invariants
 
 ## Toolchain & Crate Constraints
 
-- Installed toolchain: `rustc 1.100.1` (`2026-11-25`, latest stable), `javac 25.0.5.1`, OpenJDK `25.0.5.1`, `just`.
+- Installed toolchain: `rustc 1.101.0` (`2026-12-22`, latest stable), `javac 25.0.5.1`, OpenJDK `25.0.5.1`, `just`.
 - Always run Cargo commands from inside the repository so `.cargo/config.toml` applies `-C force-frame-pointers=yes --cfg jrt_frame_pointers`.
 - Pinned crate versions:
   - `ristretto_classfile 0.29.0`
