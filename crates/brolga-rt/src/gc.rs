@@ -3849,7 +3849,7 @@ mod tests {
         let garbage: Vec<_> = (0..8).map(|_| alloc_or_null(&PLAIN_META)).collect();
         assert_eq!(with_gc(|s| s.mark_stack.capacity()), 0);
 
-        crate::rust_heap::refusing(|| jrt_gc_collect());
+        crate::rust_heap::refusing(jrt_gc_collect);
 
         assert_eq!(with_gc(|s| s.mark_stack.capacity()), 0);
         // SAFETY: Every pointer is a payload the heap handed out.

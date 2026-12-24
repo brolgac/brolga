@@ -33,19 +33,6 @@ pub fn is_library_class(class: &str) -> bool {
         .any(|prefix| class.starts_with(prefix))
 }
 
-#[cfg(test)]
-mod package_tests {
-    use super::is_library_class;
-
-    #[test]
-    fn only_the_internal_brolga_package_is_reserved() {
-        assert!(is_library_class("brolga/internal/WaitQueue"));
-        assert!(!is_library_class("brolga/Main"));
-        assert!(!is_library_class("brolga/internalx/Main"));
-        assert!(!is_library_class(concat!("jdk/internal/", "brolga/Main")));
-    }
-}
-
 /// An interned frame chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ChainId(pub u32);
@@ -177,4 +164,17 @@ pub struct OpFrames {
     pub adapters: FxHashMap<String, BytecodeSite>,
     /// The `SourceFile` attribute of each class that has one.
     pub source_files: FxHashMap<String, String>,
+}
+
+#[cfg(test)]
+mod package_tests {
+    use super::is_library_class;
+
+    #[test]
+    fn only_the_internal_brolga_package_is_reserved() {
+        assert!(is_library_class("brolga/internal/WaitQueue"));
+        assert!(!is_library_class("brolga/Main"));
+        assert!(!is_library_class("brolga/internalx/Main"));
+        assert!(!is_library_class(concat!("jdk/internal/", "brolga/Main")));
+    }
 }
