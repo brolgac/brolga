@@ -330,6 +330,20 @@ fn failures() -> Vec<Case> {
             "move s/child new",
             "move s/child t REPLACE_EXISTING",
             "move s/child new ATOMIC_MOVE",
+            // A folder that may not be written is refused before the target is looked at.
+            "move ro new",
+            "move ro t",
+            "move ro t REPLACE_EXISTING",
+            "move ro ro",
+            "move ro closed/new",
+            "move ro new ATOMIC_MOVE",
+            // A copy that names the source on macOS, where the JVM tries a clone first.
+            "copy s closed/t COPY_ATTRIBUTES",
+            "copy s closed/new REPLACE_EXISTING COPY_ATTRIBUTES",
+            "copy s ro/new COPY_ATTRIBUTES",
+            "copy s ro/t REPLACE_EXISTING COPY_ATTRIBUTES",
+            "copy s t/under COPY_ATTRIBUTES",
+            "copy s circle/under COPY_ATTRIBUTES",
             // A source inside a folder that cannot be listed, so the folder is not empty.
             "copy unlistablefull/x unlistablefull REPLACE_EXISTING",
             "move unlistablefull/x unlistablefull REPLACE_EXISTING",
@@ -448,13 +462,20 @@ fn failures() -> Vec<Case> {
     cases.extend(on(
         THROUGH_THE_TARGET,
         WhatTheJvmLeaves,
-        &["move a b REPLACE_EXISTING"],
+        &[
+            "move a b REPLACE_EXISTING",
+            // Nothing of a folder is needed once the link that leads to it is gone.
+            "copy ld ld REPLACE_EXISTING",
+            "copy ld ld REPLACE_EXISTING COPY_ATTRIBUTES",
+            "copy e/../d e REPLACE_EXISTING",
+        ],
     ));
     cases.extend(on(
         THROUGH_THE_TARGET,
         EverythingAsItWas,
         &[
             "copy ld/x ld REPLACE_EXISTING",
+            "copy ld/x ld REPLACE_EXISTING COPY_ATTRIBUTES",
             "move ld/x ld REPLACE_EXISTING",
             "copy a b REPLACE_EXISTING",
             "copy e/../f e REPLACE_EXISTING",
@@ -510,13 +531,13 @@ fn failures() -> Vec<Case> {
     ));
     cases.extend(on(
         BEFORE_1970,
-        EverythingAsItWas,
+        if on_linux("Linux only: no file there gets a time before 1970 with a fraction") {
+            EverythingAsItWas
+        } else {
+            WhatTheJvmLeaves
+        },
         &["copy fraction t REPLACE_EXISTING COPY_ATTRIBUTES"],
     ));
-    cases.retain(|case| {
-        !case.call.contains("other/")
-            || on_linux("needs a macOS port: a second file system is `/dev/shm`")
-    });
     cases.retain(|case| {
         !case.call.contains("/proc/")
             || on_linux(
@@ -691,12 +712,19 @@ fn on_another_file_system(dir: &Path) -> TempDir {
 
 /// The folder `other/` stands for, on a different file system from `dir` where the system has a
 /// known one.
-fn other_folder(dir: &Path) -> TempDir {
-    if on_linux("needs a macOS port: a second file system is `/dev/shm`") {
-        on_another_file_system(dir)
-    } else {
-        TempDir::new().expect("scratch dir")
-    }
+///
+/// macOS has none, so there it is on `volume`, which [`second_volume`] made and which must stay until
+/// the folder is gone.
+fn other_folder(dir: &Path, volume: Option<&platform::Volume>) -> ScratchDir {
+    ScratchDir(match volume {
+        Some(volume) => tempfile::tempdir_in(volume.path()).expect("a folder on the volume"),
+        None => on_another_file_system(dir),
+    })
+}
+
+/// The volume for [`other_folder`], on macOS.
+fn second_volume() -> Option<platform::Volume> {
+    platform::Volume::small("APFS")
 }
 
 /// What a run printed, and each case's tree before and after.
@@ -713,9 +741,10 @@ struct Snapshot {
 }
 
 fn run(cases: &[Case], program: impl FnOnce(&Path) -> std::process::Output) -> Run {
+    let volume = second_volume();
     let dir = ScratchDir(TempDir::new().expect("scratch dir"));
     let here = dir.0.path();
-    let other = ScratchDir(other_folder(here));
+    let other = other_folder(here, volume.as_ref());
     let there = other.0.path();
     symlink(there, here.join("other")).expect("link to the other file system");
     let folders: Vec<(PathBuf, PathBuf)> = (0..cases.len())
@@ -1223,8 +1252,9 @@ fn fixture_matches_openjdk(name: &'static str, tree: &'static [Make], umasks: &[
 fn program_matches_openjdk(program: &Program, tree: &'static [Make], umasks: &[libc::mode_t]) {
     let run = |umask: libc::mode_t,
                launch: &dyn Fn(&Path, libc::mode_t) -> std::process::Output| {
+        let volume = second_volume();
         let dir = ScratchDir(TempDir::new().expect("scratch dir"));
-        let other = ScratchDir(other_folder(dir.0.path()));
+        let other = other_folder(dir.0.path(), volume.as_ref());
         symlink(other.0.path(), dir.0.path().join("other")).expect("link to the other file system");
         build(tree, dir.0.path(), other.0.path());
         let output = launch(dir.0.path(), umask);
@@ -1489,18 +1519,14 @@ fn a_signal_does_not_strand_the_target_under_a_temporary_name() {
         (libc::SIGINT, 10),
         (libc::SIGHUP, 10),
     ];
+    let volume = second_volume();
     for (label, exe) in &program.executables {
         for (mode, hook) in [("swap", false), ("swap-hook", true), ("swap-across", false)] {
-            if mode == "swap-across"
-                && !on_linux("needs a macOS port: a second file system is `/dev/shm`")
-            {
-                continue;
-            }
             for (signal, trials) in signals {
                 for trial in 0..trials {
                     let what = format!("{label}, {mode}, signal {signal}, trial {trial}");
                     let dir = ScratchDir(TempDir::new().expect("scratch dir"));
-                    let other = ScratchDir(other_folder(dir.0.path()));
+                    let other = other_folder(dir.0.path(), volume.as_ref());
                     let mut args = vec![mode.as_ref(), dir.0.path().as_os_str()];
                     if mode == "swap-across" {
                         args.push(other.0.path().as_os_str());
@@ -4297,6 +4323,20 @@ fn a_move_to_a_small_volume_keeps_the_resource_fork_or_the_source() {
         fs::create_dir(&folder).expect("a folder on the volume");
         let (source, target) = (sources.path().join("source"), folder.join("target"));
         for (label, exe) in &program.executables {
+            // HFS+ refuses to say whether a folder has a fork, which is not a fork that is lost.
+            fs::create_dir(&target).expect("a folder to move back");
+            let output = Command::new(exe)
+                .args([&target, &source])
+                .test_output(&format!("{label}, a folder from {file_system}"));
+            assert_eq!(
+                output.stdout, b"moved\n",
+                "{label}, {file_system}: {output:?}"
+            );
+            assert!(
+                !target.exists(),
+                "{label}, {file_system}: the folder is still there"
+            );
+            fs::remove_dir(&source).expect("the folder arrived");
             for (fork, mode, replaces) in [
                 (&small, 0o644, false),
                 (&small, 0o444, false),
@@ -4339,6 +4379,264 @@ fn a_move_to_a_small_volume_keeps_the_resource_fork_or_the_source() {
                 }
                 assert!(names(&folder).is_empty(), "{what}: {:?}", names(&folder));
             }
+        }
+    }
+}
+
+/// The names under `folder`, each with what macOS keeps about it, and a file's contents.
+fn mac_details(volume: &platform::Volume, folder: &Path, name: &str, lines: &mut Vec<String>) {
+    // The system adds a companion to a file with attributes on ExFAT. A companion has none itself.
+    if name.contains("/._") {
+        return;
+    }
+    let meta = fs::symlink_metadata(folder).expect("an entry");
+    let details = volume.details(folder, |seconds| seconds > SET_BY_A_CASE);
+    lines.push(format!("{name} {details}"));
+    if meta.is_file() && meta.mode() & 0o400 != 0 {
+        let text = String::from_utf8_lossy(&fs::read(folder).expect("read")).into_owned();
+        lines.push(format!("{name} holds {text:?}"));
+    }
+    if meta.is_dir() {
+        // A folder that cannot be listed gets its mode back with the time it had.
+        let listed = with_access(folder, meta.mode(), 0o500, || {
+            let mut names: Vec<_> = fs::read_dir(folder)
+                .expect("list")
+                .map(|e| e.expect("entry").file_name().into_string().expect("UTF-8"))
+                .collect();
+            names.sort();
+            names
+        });
+        for child in listed {
+            let path = folder.join(&child);
+            with_access(folder, meta.mode(), 0o500, || {
+                mac_details(volume, &path, &format!("{name}/{child}"), lines);
+            });
+        }
+    }
+}
+
+/// The steps that give the source of a case what only macOS keeps.
+const MAC_SOURCES: &[(&str, &[&[&str]])] = &[
+    ("flags", &[&["/usr/bin/chflags", "nodump,hidden,opaque"]]),
+    ("uchg", &[&["/usr/bin/chflags", "uchg,hidden"]]),
+    ("uappnd", &[&["/usr/bin/chflags", "uappnd"]]),
+    ("marked", &[QUARANTINE]),
+    (
+        "marked and read-only",
+        &[QUARANTINE, &["/bin/chmod", "444"]],
+    ),
+    (
+        "list",
+        &[&["/bin/chmod", "+a", "everyone deny delete_child"]],
+    ),
+    ("fork", &[]),
+    ("set-id", &[&["/bin/chmod", "6755"]]),
+];
+
+const QUARANTINE: &[&str] = &[
+    "/usr/bin/xattr",
+    "-w",
+    "com.apple.quarantine",
+    "0081;5f000000;Browser;",
+];
+
+/// Copies and moves keep the flags, times, extended attributes, quarantine mark, resource fork and
+/// access control list that the JVM keeps, in one volume and to another of each kind, and fail with
+/// its messages. A locked copy gets its lock last, so one that fails leaves nothing behind.
+#[test]
+fn copies_and_moves_on_macos_keep_what_the_jvm_keeps() {
+    let mut program = None;
+    // The first volume is only there for its helpers.
+    for (file_system, across) in [
+        ("APFS", false),
+        ("APFS", true),
+        ("HFS+", true),
+        ("ExFAT", true),
+    ] {
+        let Some(volume) = platform::Volume::small(file_system) else {
+            return;
+        };
+        let program = program.get_or_insert_with(|| Program::compile("FilesCopyMove"));
+        let to = if across { "other/" } else { "" };
+        let mut cases: Vec<(&str, String)> = Vec::new();
+        for &(source, _) in MAC_SOURCES {
+            for call in [
+                format!("copy s {to}new"),
+                format!("copy s {to}new COPY_ATTRIBUTES"),
+                format!("copy s {to}t REPLACE_EXISTING COPY_ATTRIBUTES"),
+                format!("move s {to}new"),
+            ] {
+                cases.push((source, call));
+            }
+        }
+        // The JVM deletes the old target before it finds that it cannot move a locked file.
+        for source in ["flags", "marked", "fork"] {
+            cases.push((source, format!("move s {to}t REPLACE_EXISTING")));
+        }
+        for call in [
+            "copy s {}full REPLACE_EXISTING COPY_ATTRIBUTES",
+            "copy s {}no/child COPY_ATTRIBUTES",
+            "copy s {}no/child",
+            "copy s {}loop/child REPLACE_EXISTING COPY_ATTRIBUTES",
+            "copy s {}t/child COPY_ATTRIBUTES",
+            "copy s {}readonly/new COPY_ATTRIBUTES",
+            "copy s {}closed/new COPY_ATTRIBUTES",
+            "copy s {}locked REPLACE_EXISTING",
+            "move s {}locked REPLACE_EXISTING",
+            "write - {}locked",
+            "delete - {}locked",
+            "move s S",
+            "move s S REPLACE_EXISTING",
+            "move s S ATOMIC_MOVE",
+            "copy s S COPY_ATTRIBUTES",
+            "copy past {}new COPY_ATTRIBUTES",
+            "move past {}new",
+            "copy large {}new COPY_ATTRIBUTES",
+        ] {
+            // ExFAT keeps no modes, and nothing in a folder is out of reach there.
+            let modes = ["full", "readonly", "closed"]
+                .iter()
+                .any(|n| call.contains(n));
+            if !(modes && file_system == "ExFAT") {
+                cases.push(("uchg", call.replace("{}", to)));
+            }
+        }
+        // An image of 5 MiB cannot take the large fork, and the scratch folder can.
+        cases.retain(|(_, call)| across || !call.contains("large"));
+
+        let run = |launch: &dyn Fn(&Path) -> std::process::Output| {
+            let dir = ScratchDir(TempDir::new().expect("scratch dir"));
+            let here = dir.0.path();
+            let there = tempfile::tempdir_in(volume.path()).expect("a folder on the volume");
+            let there = ScratchDir(there);
+            let there = there.0.path();
+            symlink(there, here.join("other")).expect("link to the volume");
+            let mut calls = String::new();
+            for (n, (kind, call)) in cases.iter().enumerate() {
+                let (near, far) = (here.join(format!("c{n}")), there.join(format!("c{n}")));
+                for folder in [&near, &far] {
+                    fs::create_dir(folder).expect("case folder");
+                }
+                mac_case(
+                    &volume,
+                    kind,
+                    &near,
+                    if across { &far } else { &near },
+                    call,
+                );
+                calls += &format!("{call}\n");
+            }
+            fs::write(here.join("cases"), calls).expect("write cases");
+            let output = launch(here);
+            let mut after = Vec::new();
+            for (n, (kind, call)) in cases.iter().enumerate() {
+                let mut lines = vec![format!("{kind}: {call}")];
+                for (folder, name) in [(here, "near"), (there, "far")] {
+                    let folder = folder.join(format!("c{n}"));
+                    mac_details(&volume, &folder, name, &mut lines);
+                    // A locked file cannot be cleaned up.
+                    for name in ["s", "S", "new", "t", "locked"] {
+                        let path = folder.join(name);
+                        if fs::symlink_metadata(&path).is_ok() {
+                            volume.change(&["/usr/bin/chflags", "0"], &path);
+                        }
+                    }
+                }
+                after.push(lines);
+            }
+            (output, after)
+        };
+        let (said, theirs) = run(&|dir| program.on_the_jvm(dir, UMASK));
+        for (label, exe) in &program.executables {
+            let what = format!("{label}, {file_system}, another volume: {across}");
+            let (output, ours) = run(&|dir| program.natively(exe, dir, UMASK));
+            assert_same_output(&what, &output, &said);
+            for (ours, theirs) in ours.iter().zip(&theirs) {
+                assert_eq!(ours, theirs, "{what}");
+            }
+        }
+    }
+}
+
+/// Builds one case of [`copies_and_moves_on_macos_keep_what_the_jvm_keeps`]: the source `s` of this
+/// `kind` in `near`, and what `call` names in `far`.
+fn mac_case(volume: &platform::Volume, kind: &str, near: &Path, far: &Path, call: &str) {
+    let write = |path: PathBuf, text: &str| {
+        fs::write(&path, text).expect("write");
+        path
+    };
+    let modified = |path: &Path, seconds, nanos| {
+        fs::File::open(path)
+            .and_then(|f| f.set_modified(modified_at(seconds, nanos)))
+            .expect("set time");
+    };
+    let source = write(near.join("s"), "S");
+    platform::set_attribute(&source, "org.brolga.note", b"kept").expect("an attribute");
+    if kind == "fork" {
+        fs::write(source.join("..namedfork/rsrc"), "f".repeat(3000)).expect("a resource fork");
+    }
+    modified(&source, 981_173_106, 123_456_789);
+    let (_, steps) = MAC_SOURCES
+        .iter()
+        .find(|(name, _)| *name == kind)
+        .expect("a kind of source");
+    for step in *steps {
+        volume.change(step, &source);
+    }
+    if call.contains("past") {
+        modified(&write(near.join("past"), "P"), -2, 500_000_000);
+    }
+    if call.contains("large") {
+        let large = write(near.join("large"), "L");
+        fs::write(large.join("..namedfork/rsrc"), vec![b'f'; 8 << 20]).expect("a resource fork");
+    }
+    write(far.join("t"), "T");
+    if call.contains("locked") {
+        volume.change(
+            &["/usr/bin/chflags", "uchg"],
+            &write(far.join("locked"), "K"),
+        );
+    }
+    if call.contains("loop") {
+        symlink("loop", far.join("loop")).expect("symlink");
+    }
+    for (name, mode) in [("full", 0o300), ("readonly", 0o555), ("closed", 0)] {
+        if call.contains(name) {
+            let folder = far.join(name);
+            fs::create_dir(&folder).expect("a folder");
+            write(folder.join("x"), "X");
+            fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).expect("its mode");
+        }
+    }
+}
+
+/// A folder that holds only `._x` is not empty, so nothing replaces it (decision 0168). On macOS the
+/// JVM's does, because the system removes such a folder together with `._x`.
+#[test]
+fn a_folder_that_holds_only_a_companion_file_is_not_replaced() {
+    let program = Program::compile("FilesCopyMove");
+    for (label, exe) in &program.executables {
+        let dir = TempDir::new().expect("scratch dir");
+        let mut calls = String::new();
+        for (n, call) in ["copy f", "copy d", "move f", "move d"].iter().enumerate() {
+            let folder = dir.path().join(format!("c{n}"));
+            fs::create_dir_all(folder.join("t")).expect("the target");
+            fs::create_dir(folder.join("d")).expect("a source folder");
+            fs::write(folder.join("f"), "F").expect("a source file");
+            fs::write(folder.join("t/._x"), "X").expect("the companion");
+            calls += &format!("{call} t REPLACE_EXISTING\n");
+        }
+        fs::write(dir.path().join("cases"), calls).expect("write cases");
+        let output = program.natively(exe, dir.path(), UMASK);
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(said.lines().count(), 4, "{label}: {output:?}");
+        for (n, line) in said.lines().enumerate() {
+            let folder = dir.path().join(format!("c{n}"));
+            let refused = format!("java.nio.file.DirectoryNotEmptyException: c{n}/t");
+            assert!(line.ends_with(&refused), "{label}: {line}");
+            assert_eq!(names(&folder), ["d", "f", "t"], "{label}: {line}");
+            let kept = fs::read(folder.join("t/._x")).expect("the companion");
+            assert_eq!(kept, b"X", "{label}: {line}");
         }
     }
 }

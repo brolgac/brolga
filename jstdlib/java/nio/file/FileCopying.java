@@ -55,10 +55,10 @@ final class FileCopying {
                     && values[NativeFiles.ATTR_INODE] == other.values[NativeFiles.ATTR_INODE];
         }
 
-        /** The JVM fails to set a time before 1970 that has a fraction of a second. */
-        boolean hasTimeTheJvmCannotSet() {
-            return values[NativeFiles.ATTR_MODIFIED_SECONDS] < 0 && values[NativeFiles.ATTR_MODIFIED_NANOS] != 0
-                    || values[NativeFiles.ATTR_ACCESSED_SECONDS] < 0 && values[NativeFiles.ATTR_ACCESSED_NANOS] != 0;
+        /** Whether a copy with attributes that cannot be made at {@code target} names this file too. */
+        boolean isNamedToo(Path target) {
+            return values[NativeFiles.ATTR_KIND] == NativeFiles.KIND_FILE
+                    && NativeFiles.cloneNamesBoth(bytes(target), values[NativeFiles.ATTR_DEVICE]) != 0;
         }
     }
 
@@ -162,6 +162,8 @@ final class FileCopying {
         private long bornNanos;
         /** Whether what a failure left at the target may be the copy, its creation time moved back. */
         private boolean doubted;
+        /** The flags of the original that lock a file, which the copy gets at the very end. */
+        private int locks;
 
         Incoming(Path name, Path target, int[] folder, boolean directory, boolean copy) {
             boolean temporary = copy && name != target;
@@ -225,6 +227,30 @@ final class FileCopying {
             } else {
                 // The copy can then no longer be told from another file, so it stays.
                 numbered = false;
+            }
+        }
+
+        /**
+         * Locks the copy, now at the target, if its original is locked (macOS). This is the last
+         * step, because a locked file can be neither renamed nor removed.
+         */
+        void lock() {
+            if (locks == 0) {
+                return;
+            }
+            boolean temporary = name != target;
+            int fd = NativeFiles.openPath(temporary ? held(folder) : NativeFiles.WHOLE_PATH,
+                    temporary ? nameBytes(target.getFileName()) : startName);
+            if (fd < 0) {
+                return;
+            }
+            try {
+                // Another program can have saved its own file there since.
+                if (isHeldBy(fd)) {
+                    NativeFiles.lockFile(fd, locks);
+                }
+            } finally {
+                NativeFiles.close(fd);
             }
         }
 
@@ -461,12 +487,21 @@ final class FileCopying {
         if (!from.isLink()) {
             check(NativeFiles.access(bytes(source), NativeFiles.ACCESS_READ), source);
         }
-        Entry to = find(target, target, null);
+        Entry to;
+        try {
+            to = find(target, target, null);
+        } catch (FileSystemException failure) {
+            if (preserve && from.isNamedToo(target)) {
+                find(target, source, target);
+            }
+            throw failure;
+        }
         if (to == null) {
             int[] folder = {CLOSED};
             try {
                 Incoming incoming = new Incoming(target, target, folder, from.isDirectory(), true);
                 create(source, from, preserve, incoming, NOT_PINNED, false);
+                incoming.lock();
             } finally {
                 close(folder);
             }
@@ -481,8 +516,10 @@ final class FileCopying {
         checkReplaceable(target, to, source, follow);
         int[] folder = {CLOSED};
         try {
-            if (!isReachableWithout(folder, target, to, source, follow)) {
-                throw new NoSuchFileException(source.toString());
+            // The JVM has read a folder's attributes by then and needs nothing else from it.
+            if (!from.isDirectory() && !isReachableWithout(folder, target, to, source, follow)) {
+                throw new NoSuchFileException(source.toString(),
+                        preserve && from.isNamedToo(target) ? target.toString() : null, null);
             }
             Incoming incoming =
                     new Incoming(temporaryIn(folder, target), target, folder, from.isDirectory(), true);
@@ -494,6 +531,7 @@ final class FileCopying {
                 incoming.remove(failure);
                 throw failure;
             }
+            incoming.lock();
         } finally {
             close(folder);
         }
@@ -576,6 +614,10 @@ final class FileCopying {
             return target;
         }
         Entry from = entry(source, false);
+        // The JVM asks this of a folder before it looks at the target.
+        if (from.isDirectory()) {
+            check(NativeFiles.access(bytes(source), NativeFiles.ACCESS_WRITE), source);
+        }
         Entry to = find(target, source, target);
         if (to == null) {
             int rc = rename(source, target, false);
@@ -1094,7 +1136,7 @@ final class FileCopying {
             }
         } else {
             long[] made = new long[NativeFiles.ATTR_SLOTS];
-            createPrivate(incoming, from.mode() & 01777, made);
+            createPrivate(null, from, incoming, made);
             try {
                 preserveDirectory(source, from, incoming, (int) made[NativeFiles.ATTR_MODE], bound);
                 incoming.modified(from.values[NativeFiles.ATTR_MODIFIED_SECONDS],
@@ -1109,16 +1151,19 @@ final class FileCopying {
     /**
      * Makes the file or folder of {@code incoming} with {@link NativeFiles#createPrivate}, which
      * fills {@code made}, and returns its result. What a failure left behind is removed by the
-     * copy's own rule.
+     * copy's own rule. A failure can name {@code source}, which is null for a move.
      */
-    private static int createPrivate(Incoming incoming, int mode, long[] made) throws IOException {
+    private static int createPrivate(Path source, Entry from, Incoming incoming, long[] made)
+            throws IOException {
+        int mode = from.mode() & 01777;
         int rc = NativeFiles.createPrivate(incoming.startFolder, incoming.startName, mode,
                 incoming.directory ? 1 : 0, made);
         if (rc >= 0) {
             incoming.made(made);
             return rc;
         }
-        IOException failure = failure(rc, incoming.target, null);
+        boolean both = source != null && incoming.name == incoming.target && from.isNamedToo(incoming.target);
+        IOException failure = failure(rc, both ? source : incoming.target, both ? incoming.target : null);
         if (made[NativeFiles.ATTR_KIND] != 0) {
             // Nothing has been written to it.
             incoming.written(made);
@@ -1157,7 +1202,7 @@ final class FileCopying {
                     : NativeFiles.openFolderIn(incoming.startFolder, incoming.startName);
             check(out, target);
             try {
-                preserve(in, out, from, granted, incoming);
+                preserve(in, out, from, granted, incoming, bound != null);
             } finally {
                 NativeFiles.close(out);
             }
@@ -1175,14 +1220,15 @@ final class FileCopying {
             // COPY_ATTRIBUTES it is private until it has its owner.
             long[] made = new long[NativeFiles.ATTR_SLOTS];
             int out = preserve
-                    ? createPrivate(incoming, from.mode() & 01777, made)
+                    ? createPrivate(bound == null ? source : null, from, incoming, made)
                     : NativeFiles.createIn(incoming.startFolder, incoming.startName, from.mode() & 01777);
             check(out, target);
             boolean open = true;
             try {
+                NativeFiles.copyQuarantine(in, out);
                 long length = transfer(in, out, source, target);
                 if (preserve) {
-                    preserve(in, out, from, (int) made[NativeFiles.ATTR_MODE], incoming);
+                    preserve(in, out, from, (int) made[NativeFiles.ATTR_MODE], incoming, bound != null);
                     incoming.size = length;
                     incoming.modified(from.values[NativeFiles.ATTR_MODIFIED_SECONDS],
                             from.values[NativeFiles.ATTR_MODIFIED_NANOS]);
@@ -1226,19 +1272,17 @@ final class FileCopying {
         }
     }
 
-    private static void preserve(int in, int out, Entry from, int granted, Incoming incoming)
-            throws IOException {
+    private static void preserve(int in, int out, Entry from, int granted, Incoming incoming,
+            boolean move) throws IOException {
         Path target = incoming.target;
-        if (from.hasTimeTheJvmCannotSet()) {
-            check(-NativeFiles.EINVAL, target);
-        }
         // A file's descriptor made it. A folder is opened by name, where another may be by now.
         if (from.isDirectory() && !incoming.isHeldBy(out)) {
             throw incoming.notTheFolderMade();
         }
-        int rc = NativeFiles.copyMetadata(in, out, from.values, granted);
+        int rc = NativeFiles.copyMetadata(in, out, from.values, granted, move ? 1 : 0);
         incoming.bornAgain(out);
         check(rc, target);
+        incoming.locks = rc;
     }
 
     /**
