@@ -141,7 +141,7 @@ pub unsafe extern "C" fn jrt_fd_write(
 }
 
 /// Reads up to `len` bytes from descriptor `fd` into `bytes` from `off`. Returns the count,
-/// `-1` at end of input, or `-2` when the read fails. A zero `len` reads nothing.
+/// `-1` at end of input, or `-1 - errno` when the read fails. A zero `len` reads nothing.
 ///
 /// # Safety
 /// `bytes` must be a live `byte[]` holding the range; the Java caller checks it.
@@ -162,10 +162,12 @@ pub unsafe extern "C" fn jrt_fd_read(
         // SAFETY: `data` points to `len` writable bytes.
         let n = unsafe { libc::read(fd, data.cast(), len as usize) };
         if n < 0 {
-            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
                 continue;
             }
-            return -2;
+            let errno = error.raw_os_error().expect("a failed read sets errno");
+            return -1 - crate::platform::translate_errno(errno);
         }
         return if n == 0 { -1 } else { n as i32 };
     }

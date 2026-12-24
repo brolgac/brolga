@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import brolga.internal.LocaleSupport;
+import brolga.internal.NativeFiles;
 import brolga.internal.StartDirectory;
 import brolga.internal.StartupProperties;
 import brolga.internal.Threads;
@@ -250,7 +251,7 @@ public final class System {
     /** Writes {@code len} bytes to a descriptor; returns 0, or -1 when the write fails. */
     private static native int writeBytes(int fd, byte[] b, int off, int len);
 
-    /** Reads into {@code b}; returns the count, -1 at end of input, or -2 when the read fails. */
+    /** Reads into {@code b}; returns the count, -1 at end of input, or -1 - errno on failure. */
     private static native int readBytes(int fd, byte[] b, int off, int len);
 
     private static native int availableBytes(int fd);
@@ -331,8 +332,8 @@ public final class System {
         public int read(byte[] b, int off, int len) throws IOException {
             Objects.checkFromIndexSize(off, len, b.length);
             int n = readBytes(fd, b, off, len);
-            if (n == -2) {
-                throw new IOException("Read error");
+            if (n < -1) {
+                throw new IOException(NativeFiles.message(-1 - n));
             }
             return n;
         }
