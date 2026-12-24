@@ -40,6 +40,7 @@ use crate::{
         lookup_source_line,
     },
     frames::{Frame, OpFrames},
+    handles,
     hierarchy::{ClassOrigin, ProgramMetadata, build_program_metadata},
     index::{IndexedLibrary, LibraryClasses},
     indy::{
@@ -182,6 +183,8 @@ struct MethodBodies<'c> {
     library: Option<&'c LibraryClasses>,
     lambdas: Vec<SynthesizedLambda>,
     lambda_sites: LambdaSiteMap,
+    /// The generated class that each call of `findStatic` or `findVirtual` goes to.
+    lookup_sites: FxHashMap<handles::Site, String>,
     /// How the entry class is launched, when the program has one.
     launch: Option<Launch>,
     sources: ConcreteMethods,
@@ -582,6 +585,7 @@ impl<'a> BodyLifter<'a, '_> {
                     is_static,
                     symbol,
                     &bodies.lambda_sites,
+                    &bodies.lookup_sites,
                     self.metadata,
                     self.op_locations,
                     self.op_methods,
@@ -852,6 +856,13 @@ fn load_program<'c>(
     for cf in &class_files {
         facts.push(ClassFacts::from_class_file(cf)?);
     }
+    // The classes of the program's method handles follow every class of its own.
+    let handles = handles::plan(&class_files, &facts)?;
+    let mut class_files = class_files;
+    for cf in handles.classes {
+        facts.push(ClassFacts::from_class_file(&cf)?);
+        class_files.push(cf);
+    }
     let class_names: Vec<String> = facts.iter().map(|class| class.info.name.clone()).collect();
     let (lambdas, lambda_sites) = name_lambdas(&mut facts);
     let mut static_values = Vec::with_capacity(facts.len());
@@ -1018,6 +1029,7 @@ fn load_program<'c>(
             library,
             lambdas,
             lambda_sites,
+            lookup_sites: handles.sites,
             launch,
             sources: ConcreteMethods(sources),
             order,
@@ -1088,6 +1100,7 @@ fn lift_method(
     is_static: bool,
     mangled_sym: &str,
     lambda_sites: &LambdaSiteMap,
+    lookup_sites: &FxHashMap<handles::Site, String>,
     metadata: &ProgramMetadata,
     op_locations: &mut FxHashMap<Ptr<Operation>, BytecodeSite>,
     op_methods: &mut FxHashMap<Ptr<Operation>, MethodId>,
@@ -1203,6 +1216,7 @@ fn lift_method(
         op_frames,
         overpass: None,
         lambda_sites,
+        lookup_sites,
         func_region,
         instructions,
         handlers,
@@ -1352,6 +1366,7 @@ struct MethodLifter<'a> {
     /// The overpass frame of the current instruction, applied once its sites are recorded.
     overpass: Option<OverpassFrame>,
     lambda_sites: &'a LambdaSiteMap,
+    lookup_sites: &'a FxHashMap<handles::Site, String>,
     func_region: Ptr<Region>,
     instructions: &'a [Instruction],
     handlers: Vec<ResolvedHandler>,
@@ -2644,6 +2659,9 @@ impl<'a> MethodLifter<'a> {
                     stack.push(op.get_result(self.ctx));
                     return Ok(StepOutcome::Continue);
                 }
+                if site.owner == handles::METHOD_HANDLES && site.name == "lookup" {
+                    return self.lift_lookup(bb, stack, pc);
+                }
                 if site.owner == services::SERVICE_LOADER
                     && site.name == "load"
                     && services::LOAD_DESCRIPTORS.contains(&&*site.descriptor)
@@ -2844,6 +2862,11 @@ impl<'a> MethodLifter<'a> {
                     && site.name == method_handle::INVOKE_EXACT
                 {
                     return self.lift_invoke_exact(bb, stack, pc, site);
+                }
+                if site.owner == handles::LOOKUP
+                    && (site.name == handles::FIND_STATIC || site.name == handles::FIND_VIRTUAL)
+                {
+                    return self.lift_find(bb, stack, pc, site);
                 }
                 if let Some(thrown) =
                     self.lift_mismatched_call(bb, Invoke::Virtual, false, &site, pc)?
@@ -3542,6 +3565,16 @@ impl<'a> MethodLifter<'a> {
             method: self.method_id.clone(),
             bytecode_offset: self.offsets.byte_offset(pc),
         };
+        if let Some(lambda) = self.lambda_sites.get(&site)
+            && let Some(method) = handles::answered_at_call(&lambda.impl_owner, &lambda.impl_name)
+        {
+            return Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
+                FindingKind::MethodLookupReference {
+                    method: method.to_owned(),
+                },
+                loc,
+            ))));
+        }
         let resolved = resolve_indy(
             self.cf,
             self.class_name,

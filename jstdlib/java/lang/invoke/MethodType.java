@@ -104,6 +104,14 @@ public final class MethodType implements java.io.Serializable {
         return of(rtype, ptypes.parameters);
     }
 
+    public MethodType dropParameterTypes(int start, int end) {
+        Objects.checkFromToIndex(start, end, parameters.length);
+        Class<?>[] kept = new Class<?>[parameters.length - (end - start)];
+        System.arraycopy(parameters, 0, kept, 0, start);
+        System.arraycopy(parameters, end, kept, start, parameters.length - end);
+        return of(result, kept);
+    }
+
     public Class<?> returnType() {
         return result;
     }
