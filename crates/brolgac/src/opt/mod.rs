@@ -268,6 +268,9 @@ impl OpProvenance<'_> {
         if let Some(callers) = self.frames.callers.get(&old).copied() {
             self.frames.callers.insert(new, callers);
         }
+        if self.frames.borrowed.contains(&old) {
+            self.frames.borrowed.insert(new);
+        }
     }
 
     /// The provenance of `call`, an op of function `func`, for [`Self::copy_from`].
@@ -289,6 +292,7 @@ impl OpProvenance<'_> {
                 method,
                 line: site.line,
                 caller: callers,
+                message: None,
             }))
         };
         CallProvenance {
@@ -316,7 +320,11 @@ impl OpProvenance<'_> {
             if let Some(callers) = call.callers {
                 self.frames.callers.insert(copy, callers);
             }
+            self.frames.borrowed.insert(copy);
             return;
+        }
+        if self.frames.borrowed.contains(&src) {
+            self.frames.borrowed.insert(copy);
         }
         if let Some(site) = self.locations.get(&src).copied() {
             self.locations.insert(copy, site);

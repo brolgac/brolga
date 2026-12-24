@@ -9,12 +9,15 @@ use crate::runtime_writes::write_field;
 use crate::stack_text::integer_text;
 use crate::{
     Piece, alloc_string_joined,
-    frame_format::{FrameTable, METHOD_HIDDEN, METHOD_LIBRARY, METHOD_LOGGER, Reader},
+    frame_format::{
+        FrameTable, METHOD_HIDDEN, METHOD_LIBRARY, METHOD_LOGGER, NULL_ASSIGN_FIELD, NULL_FIXED,
+        NULL_INVOKE, NULL_READ_FIELD, Reader, SOURCE_EXPRESSION, SOURCE_NONE, SOURCE_RESULT,
+    },
     gc::{
         ARRAY_PAYLOAD_OFFSET, ClassMeta, JrtArrayHeader, JrtObjectHeader,
-        THROWABLE_BACKTRACE_OFFSET, THROWABLE_STACK_TRACE_DISABLED_OFFSET,
-        THROWABLE_STACK_TRACE_OFFSET, for_each_return_address, jrt_alloc_array, runtime_class_meta,
-        with_gc_roots,
+        THROWABLE_BACKTRACE_OFFSET, THROWABLE_DETAIL_MSG_OFFSET,
+        THROWABLE_STACK_TRACE_DISABLED_OFFSET, THROWABLE_STACK_TRACE_OFFSET,
+        for_each_return_address, jrt_alloc_array, runtime_class_meta, with_gc_roots,
     },
 };
 
@@ -42,6 +45,18 @@ struct Frames {
     sites: Vec<(usize, u32)>,
     frames: Vec<Frame>,
     methods: Vec<Method>,
+    messages: Vec<Message>,
+    /// `(frame, message)` of each frame that reports a null, sorted by frame.
+    reports: Vec<(u32, u32)>,
+}
+
+/// What a `NullPointerException` raised at a frame says.
+#[derive(Clone, Copy)]
+struct Message {
+    action: u32,
+    name: &'static [u8],
+    source: u32,
+    text: &'static [u8],
 }
 
 thread_local! {
@@ -99,6 +114,33 @@ fn decode(stream: &'static [u8], funcs: &[*const u8]) -> Option<Frames> {
             caller: r.optional(),
         });
     }
+    let mut messages = Vec::new();
+    let count = r.number() as usize;
+    messages.try_reserve_exact(count).ok()?;
+    for _ in 0..count {
+        let action = r.number();
+        let name = strings[r.number() as usize];
+        let source = r.number();
+        let text: &[u8] = if source == SOURCE_NONE {
+            b""
+        } else {
+            strings[r.number() as usize]
+        };
+        messages.push(Message {
+            action,
+            name,
+            source,
+            text,
+        });
+    }
+    let mut reports = Vec::new();
+    let count = r.number() as usize;
+    reports.try_reserve_exact(count).ok()?;
+    let mut frame = 0;
+    for _ in 0..count {
+        frame += r.number();
+        reports.push((frame, r.number()));
+    }
     let func_count = r.number() as usize;
     assert_eq!(
         func_count,
@@ -137,6 +179,8 @@ fn decode(stream: &'static [u8], funcs: &[*const u8]) -> Option<Frames> {
         sites,
         frames,
         methods,
+        messages,
+        reports,
     })
 }
 
@@ -247,6 +291,17 @@ impl Frames {
             .binary_search_by_key(&ret_pc, |&(pc, _)| pc)
             .ok()
             .map(|i| self.sites[i].1)
+    }
+
+    /// The message of the frame that the call returning to `pc` stands for, after `skip` of its
+    /// frames.
+    fn message_at(&self, pc: usize, skip: usize) -> Option<Message> {
+        let frame = self.chain(self.chain_at(pc)?).nth(skip)?;
+        let found = self
+            .reports
+            .binary_search_by_key(&frame, |&(f, _)| f)
+            .ok()?;
+        Some(self.messages[self.reports[found].1 as usize])
     }
 
     /// The frames of chain `id`, innermost first.
@@ -464,6 +519,54 @@ pub(crate) unsafe fn fill_in_stack_trace(exc: *mut JrtObjectHeader) {
         write_field::<*mut JrtObjectHeader>(exc, THROWABLE_BACKTRACE_OFFSET, backtrace);
         write_field::<*mut JrtObjectHeader>(exc, THROWABLE_STACK_TRACE_OFFSET, ptr::null_mut());
     }
+}
+
+/// Gives `exc`, a `NullPointerException` the running code has just raised for a null reference,
+/// the message of the call that found it. A call in the library has none.
+///
+/// # Safety
+/// `exc` must point to a valid `Throwable`.
+pub(crate) unsafe fn describe_null_pointer(exc: *mut JrtObjectHeader) {
+    // SAFETY: Caller guarantees `exc` is a `Throwable`, whose backtrace is null or a `long[]`.
+    let backtrace = unsafe {
+        let field = (exc as *const u8).add(THROWABLE_BACKTRACE_OFFSET);
+        long_array_slice(*field.cast::<*const JrtObjectHeader>())
+    };
+    let &[skip, pc, ..] = backtrace else {
+        return;
+    };
+    let message = with_frames(|frames| frames.message_at(pc as usize, skip as usize));
+    let Some(message) = message else {
+        return;
+    };
+    let (before, after) = match message.action {
+        NULL_INVOKE => ("Cannot invoke \"", "\""),
+        NULL_READ_FIELD => ("Cannot read field \"", "\""),
+        NULL_ASSIGN_FIELD => ("Cannot assign field \"", "\""),
+        NULL_FIXED => ("", ""),
+        other => panic!("the compiler writes no null action {other}"),
+    };
+    let (cause, end) = match message.source {
+        SOURCE_NONE => ("", ""),
+        SOURCE_EXPRESSION => (" because \"", "\" is null"),
+        SOURCE_RESULT => (" because the return value of \"", "\" is null"),
+        other => panic!("the compiler writes no null source {other}"),
+    };
+    let pieces = [
+        Piece::Text(before),
+        Piece::Text(table_text(message.name)),
+        Piece::Text(after),
+        Piece::Text(cause),
+        Piece::Text(table_text(message.text)),
+        Piece::Text(end),
+    ];
+    with_gc_roots([exc], |_| {
+        let text = alloc_string_joined(&pieces);
+        // SAFETY: `Throwable` stores `detailMessage` at `THROWABLE_DETAIL_MSG_OFFSET`.
+        unsafe {
+            write_field::<*mut JrtObjectHeader>(exc, THROWABLE_DETAIL_MSG_OFFSET, text);
+        }
+    });
 }
 
 /// A zeroed `long[]` of `len` elements, or null with `OutOfMemoryError` pending.
@@ -860,6 +963,8 @@ pub(crate) fn install_test_frames() {
                 flags: METHOD_LIBRARY,
             },
         ],
+        messages: Vec::new(),
+        reports: Vec::new(),
     };
     FRAMES.with(|state| *state.borrow_mut() = Some(FrameTableState::Decoded(frames)));
 }
@@ -900,6 +1005,10 @@ mod tests {
         write(&mut s, 0);
         write_optional(&mut s, None);
         write_optional(&mut s, Some(0));
+        // One message, which frame 1 reports.
+        for n in [1, NULL_FIXED, 0, SOURCE_NONE, 1, 1, 0] {
+            write(&mut s, n);
+        }
         write(&mut s, 2);
         write(&mut s, 2);
         write(&mut s, 4);
@@ -925,5 +1034,8 @@ mod tests {
         );
         assert_eq!(frames.frames[0].line, Some(7));
         assert_eq!(frames.frames[1].line, None);
+        let reported = frames.message_at(0x20cc, 0).map(|m| m.name);
+        assert_eq!(reported, Some(&b"A"[..]));
+        assert!(frames.message_at(0x2004, 0).is_none());
     }
 }

@@ -25,6 +25,7 @@ pub mod proof_checks;
 pub mod resources;
 pub mod runtime_writes;
 mod sched;
+mod search;
 pub mod shutdown;
 mod stack_text;
 pub mod stack_trace;
@@ -686,8 +687,7 @@ pub(crate) fn throw_vm_error(
 pub extern "C" fn jrt_throw(exc: *mut JrtObjectHeader) {
     let _entry = enter_runtime_entry!(jrt_throw);
     if exc.is_null() {
-        let npe = runtime_class_meta(|m| m.npe);
-        throw_builtin_with_msg(npe, "java.lang.NullPointerException", None);
+        throw_null_reference();
         return;
     }
     set_pending_exception(exc);
@@ -830,8 +830,7 @@ pub extern "C" fn jrt_check_startup_exception() {
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_throw_npe() {
     let _entry = enter_runtime_entry!(jrt_throw_npe);
-    let npe = runtime_class_meta(|m| m.npe);
-    throw_builtin_with_msg(npe, "java.lang.NullPointerException", None);
+    throw_null_reference();
 }
 
 /// Sets a pending `ArithmeticException: / by zero` (called from cold inline division and
@@ -883,6 +882,32 @@ pub extern "C" fn jrt_check_null(obj: *const JrtObjectHeader) -> i32 {
         return 0;
     }
     1
+}
+
+/// [`jrt_check_null`] for a method's receiver, whose exception describes the program's call.
+/// An argument is checked with `jrt_check_null`, because the JVM's message for it would describe
+/// the library's own code.
+fn check_call_receiver(this: *const JrtObjectHeader) -> i32 {
+    if this.is_null() {
+        throw_null_reference();
+        return 0;
+    }
+    1
+}
+
+/// Throws `NullPointerException` for a null that a call in compiled code found, with the message
+/// that call has.
+#[cold]
+#[inline(never)]
+fn throw_null_reference() {
+    throw_null_pointer();
+    let exc = get_pending_exception();
+    let npe = runtime_class_meta(|m| m.npe);
+    // SAFETY: A pending exception is a live `Throwable`.
+    if !npe.is_null() && unsafe { (*exc).class_meta } == npe {
+        // SAFETY: As above.
+        gc::in_reserve(|| unsafe { stack_trace::describe_null_pointer(exc) });
+    }
 }
 
 #[cold]
@@ -1322,7 +1347,7 @@ pub unsafe extern "C" fn jrt_itable_lookup(
     slot: u32,
 ) -> *const () {
     let _entry = enter_runtime_entry!(jrt_itable_lookup);
-    if jrt_check_null(obj) == 0 {
+    if check_call_receiver(obj) == 0 {
         return ptr::null();
     }
     // SAFETY: `obj` is non-null and its static `ClassMeta` holds `itable_len` valid entries.
@@ -1567,7 +1592,7 @@ pub unsafe extern "C" fn jrt_throwable_get_message(
     this: *const JrtObjectHeader,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_throwable_get_message);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `this` is non-null and holds `detailMessage` at byte offset 8.
@@ -1583,7 +1608,7 @@ pub unsafe extern "C" fn jrt_throwable_get_cause(
     this: *const JrtObjectHeader,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_throwable_get_cause);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `this` is non-null and holds `cause` at byte offset 16.
@@ -1603,7 +1628,7 @@ pub unsafe extern "C" fn jrt_throwable_init_cause_method(
     cause: *mut JrtObjectHeader,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_throwable_init_cause_method);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `this` is a valid `Throwable` with the flag at its offset.
@@ -2012,7 +2037,7 @@ const ACC_ABSTRACT: u32 = 0x0400;
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_class_is_interface(cls: *const JrtObjectHeader) -> i32 {
     let _entry = enter_runtime_entry!(jrt_class_is_interface);
-    if jrt_check_null(cls) == 0 {
+    if check_call_receiver(cls) == 0 {
         return 0;
     }
     // SAFETY: Caller guarantees `cls` is a valid `JrtClassHeader` with a static `target_meta`.
@@ -2032,7 +2057,7 @@ pub unsafe extern "C" fn jrt_class_is_assignable_from(
     other: *const JrtObjectHeader,
 ) -> i32 {
     let _entry = enter_runtime_entry!(jrt_class_is_assignable_from);
-    if jrt_check_null(cls) == 0 || jrt_check_null(other) == 0 {
+    if check_call_receiver(cls) == 0 || jrt_check_null(other) == 0 {
         return 0;
     }
     // SAFETY: Both are valid `JrtClassHeader`s with static `target_meta` records.
@@ -2055,7 +2080,7 @@ pub unsafe extern "C" fn jrt_class_is_assignable_from(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_class_get_modifiers(cls: *const JrtObjectHeader) -> i32 {
     let _entry = enter_runtime_entry!(jrt_class_get_modifiers);
-    if jrt_check_null(cls) == 0 {
+    if check_call_receiver(cls) == 0 {
         return 0;
     }
     // SAFETY: Caller guarantees `cls` is a valid `JrtClassHeader`; an array record names a valid
@@ -2102,7 +2127,7 @@ pub extern "C" fn jrt_enable_assertions() {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_class_desired_assertion_status(cls: *const JrtObjectHeader) -> i32 {
     let _entry = enter_runtime_entry!(jrt_class_desired_assertion_status);
-    if jrt_check_null(cls) == 0 {
+    if check_call_receiver(cls) == 0 {
         return 0;
     }
     if !ASSERTIONS_ENABLED.load(Ordering::Relaxed) {
@@ -2147,7 +2172,7 @@ pub extern "C" fn jrt_register_enum_values(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_object_get_class(obj: *const JrtObjectHeader) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_object_get_class);
-    if jrt_check_null(obj) == 0 {
+    if check_call_receiver(obj) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: Caller guarantees non-null `obj` has a valid `class_meta` pointer.
@@ -2165,7 +2190,7 @@ pub unsafe extern "C" fn jrt_class_is_instance(
     obj: *const JrtObjectHeader,
 ) -> i32 {
     let _entry = enter_runtime_entry!(jrt_class_is_instance);
-    if jrt_check_null(cls) == 0 {
+    if check_call_receiver(cls) == 0 {
         return 0;
     }
     if obj.is_null() {
@@ -2215,7 +2240,7 @@ pub unsafe extern "C" fn jrt_class_get_component_type(
     cls: *const JrtObjectHeader,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_class_get_component_type);
-    if jrt_check_null(cls) == 0 {
+    if check_call_receiver(cls) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: Caller guarantees `cls` is a valid `JrtClassHeader` with a static `target_meta`.
@@ -2281,7 +2306,7 @@ pub unsafe extern "C" fn jrt_class_declared_canonical_name(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_class_get_name(cls: *const JrtObjectHeader) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_class_get_name);
-    if jrt_check_null(cls) == 0 {
+    if check_call_receiver(cls) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: Caller guarantees a non-null `cls` is a valid `JrtClassHeader` with a static
@@ -2310,6 +2335,42 @@ pub unsafe extern "C" fn jrt_class_to_string(cls: *mut JrtObjectHeader) -> *mut 
             alloc_string_from_fmt(format_args!("interface {name}"))
         }
         _ => alloc_string_from_fmt(format_args!("class {name}")),
+    }
+}
+
+/// Stores the low bytes of `bits`, as many as an element of `array` has, into the elements
+/// from `from` up to `to`: `Arrays.fill` of a primitive array, after its range check. It makes
+/// no safepoint, as `System.arraycopy` makes none.
+///
+/// # Safety
+/// `array` must point to a valid primitive array.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_array_fill(
+    array: *mut JrtObjectHeader,
+    from: i32,
+    to: i32,
+    bits: i64,
+) {
+    // SAFETY: `array` is a valid array, whose header and class record can be read.
+    let (length, size) = unsafe {
+        let header = array as *const JrtArrayHeader;
+        ((*header).length, (*(*header).class_meta).elem_size)
+    };
+    // A range outside the array is a defect of the caller, and must not be written.
+    assert!(0 <= from && from <= to && to <= length);
+    let (from, count) = (from as usize, (to - from) as usize);
+    // SAFETY: The payload holds `length` elements of `size` bytes and is aligned for each of
+    // these sizes, and the range lies inside it. No reference to the payload exists.
+    unsafe {
+        let payload = (array as *mut u8).add(ARRAY_PAYLOAD_OFFSET);
+        let first = payload.add(from * size as usize);
+        match size {
+            1 => slice::from_raw_parts_mut(first, count).fill(bits as u8),
+            2 => slice::from_raw_parts_mut(first.cast::<u16>(), count).fill(bits as u16),
+            4 => slice::from_raw_parts_mut(first.cast::<u32>(), count).fill(bits as u32),
+            8 => slice::from_raw_parts_mut(first.cast::<u64>(), count).fill(bits as u64),
+            _ => unreachable!("a primitive element has 1, 2, 4 or 8 bytes"),
+        }
     }
 }
 
@@ -2572,7 +2633,7 @@ pub unsafe extern "C" fn jrt_arrays_new_array(
     length: i32,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_arrays_new_array);
-    if jrt_check_null(cls) == 0 {
+    if check_call_receiver(cls) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: Caller guarantees `cls` is a valid `JrtClassHeader` whose `target_meta` is a static
@@ -2580,7 +2641,7 @@ pub unsafe extern "C" fn jrt_arrays_new_array(
     let target = unsafe { (*(cls as *const JrtClassHeader)).target_meta };
     // SAFETY: `target` is a valid static record.
     if unsafe { (*target).flags } & CLASS_FLAG_ARRAY == 0 {
-        jrt_throw_npe();
+        throw_null_pointer();
         return ptr::null_mut();
     }
     // SAFETY: `target` is a valid static array record.
@@ -2596,7 +2657,7 @@ pub unsafe extern "C" fn jrt_class_get_superclass(
     cls: *const JrtObjectHeader,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_class_get_superclass);
-    if jrt_check_null(cls) == 0 {
+    if check_call_receiver(cls) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: Caller guarantees `cls` is a valid `JrtClassHeader` whose `target_meta` is a static
@@ -2629,7 +2690,7 @@ pub unsafe extern "C" fn jrt_class_get_enum_constants(
     cls: *const JrtObjectHeader,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_class_get_enum_constants);
-    if jrt_check_null(cls) == 0 {
+    if check_call_receiver(cls) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: Caller guarantees `cls` is a valid `JrtClassHeader`.
@@ -2752,7 +2813,7 @@ unsafe fn enum_constants_table(class: *mut JrtClassHeader) -> *mut JrtObjectHead
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_string_code_point_at(this: *const JrtObjectHeader, index: i32) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_code_point_at);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return 0;
     }
     // SAFETY: `this` is a non-null `JrtStringHeader`.
@@ -2783,7 +2844,7 @@ pub unsafe extern "C" fn jrt_string_compare_to(
     other: *const JrtObjectHeader,
 ) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_compare_to);
-    if jrt_check_null(this) == 0 || jrt_check_null(other) == 0 {
+    if check_call_receiver(this) == 0 || jrt_check_null(other) == 0 {
         return 0;
     }
     // SAFETY: Both are valid `String`s; nothing allocates while the slices are alive.
@@ -2842,7 +2903,7 @@ pub unsafe extern "C" fn jrt_string_get_chars(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_string_intern(this: *const JrtObjectHeader) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_intern);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `this` is a valid `String`.
@@ -2891,7 +2952,7 @@ pub extern "C" fn jrt_reserve_interned_strings(count: usize) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_object_clone(obj: *mut JrtObjectHeader) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_object_clone);
-    if jrt_check_null(obj) == 0 {
+    if check_call_receiver(obj) == 0 {
         return ptr::null_mut();
     }
     let cloneable = runtime_class_meta(|m| m.cloneable);
@@ -2966,7 +3027,7 @@ pub unsafe extern "C" fn jrt_object_hash_code(this: *const JrtObjectHeader) -> i
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_object_to_string(this: *mut JrtObjectHeader) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_object_to_string);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `this` is a non-null heap object. Afterwards only its static `ClassMeta` is read,
@@ -2993,7 +3054,7 @@ pub unsafe extern "C" fn jrt_object_to_string(this: *mut JrtObjectHeader) -> *mu
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_string_length(this: *const JrtObjectHeader) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_length);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return 0;
     }
     // SAFETY: `this` is a non-null `JrtStringHeader`.
@@ -3007,7 +3068,7 @@ pub unsafe extern "C" fn jrt_string_length(this: *const JrtObjectHeader) -> i32 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_string_is_empty(this: *const JrtObjectHeader) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_is_empty);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return 0;
     }
     // SAFETY: `this` is a non-null `JrtStringHeader`.
@@ -3021,7 +3082,7 @@ pub unsafe extern "C" fn jrt_string_is_empty(this: *const JrtObjectHeader) -> i3
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_string_char_at(this: *const JrtObjectHeader, index: i32) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_char_at);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return 0;
     }
     // SAFETY: `this` is a non-null `JrtStringHeader`.
@@ -3043,7 +3104,7 @@ pub unsafe extern "C" fn jrt_string_equals(
     other: *const JrtObjectHeader,
 ) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_equals);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return 0;
     }
     if this == other {
@@ -3070,7 +3131,7 @@ pub unsafe extern "C" fn jrt_string_equals(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_string_hash_code(this: *const JrtObjectHeader) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_hash_code);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return 0;
     }
     // SAFETY: `this` is a non-null `JrtStringHeader`, on the writable heap.
@@ -3096,7 +3157,7 @@ pub unsafe extern "C" fn jrt_string_concat(
     other: *mut JrtObjectHeader,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_concat);
-    if jrt_check_null(this) == 0 || jrt_check_null(other) == 0 {
+    if check_call_receiver(this) == 0 || jrt_check_null(other) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `other` is a non-null `JrtStringHeader`.
@@ -3124,7 +3185,7 @@ pub unsafe extern "C" fn jrt_string_substring_from(
     begin: i32,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_substring_from);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `this` is a non-null `JrtStringHeader`.
@@ -3144,7 +3205,7 @@ pub unsafe extern "C" fn jrt_string_substring_range(
     end: i32,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_substring_range);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `this` is a non-null `JrtStringHeader`.
@@ -3178,7 +3239,7 @@ pub unsafe extern "C" fn jrt_string_starts_with(
     prefix: *const JrtObjectHeader,
 ) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_starts_with);
-    if jrt_check_null(this) == 0 || jrt_check_null(prefix) == 0 {
+    if check_call_receiver(this) == 0 || jrt_check_null(prefix) == 0 {
         return 0;
     }
     // SAFETY: Both pointers are non-null `JrtStringHeader`s.
@@ -3195,7 +3256,7 @@ pub unsafe extern "C" fn jrt_string_ends_with(
     suffix: *const JrtObjectHeader,
 ) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_ends_with);
-    if jrt_check_null(this) == 0 || jrt_check_null(suffix) == 0 {
+    if check_call_receiver(this) == 0 || jrt_check_null(suffix) == 0 {
         return 0;
     }
     // SAFETY: Both pointers are non-null `JrtStringHeader`s.
@@ -3214,6 +3275,15 @@ fn code_point_units(ch: i32) -> Option<([u16; 2], usize)> {
     }
 }
 
+/// The first position in `text` of a code point's one or two units.
+#[inline]
+fn find_code_point(text: &[u16], target: &[u16]) -> Option<usize> {
+    match *target {
+        [unit] => search::find_unit(text, unit),
+        _ => search::find(text, target),
+    }
+}
+
 /// Returns `String.indexOf(int)`.
 ///
 /// # Safety
@@ -3221,7 +3291,7 @@ fn code_point_units(ch: i32) -> Option<([u16; 2], usize)> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_string_index_of_char(this: *const JrtObjectHeader, ch: i32) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_index_of_char);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return -1;
     }
     let Some((target, n)) = code_point_units(ch) else {
@@ -3229,12 +3299,7 @@ pub unsafe extern "C" fn jrt_string_index_of_char(this: *const JrtObjectHeader, 
     };
     // SAFETY: `this` is a non-null `JrtStringHeader`.
     let units = unsafe { string_utf16_slice(this) };
-    let found = if n == 1 {
-        units.iter().position(|&u| u == target[0])
-    } else {
-        units.windows(2).position(|w| w == target)
-    };
-    found.map_or(-1, |idx| idx as i32)
+    find_code_point(units, &target[..n]).map_or(-1, |idx| idx as i32)
 }
 
 /// Returns `String.indexOf(String)`.
@@ -3247,22 +3312,51 @@ pub unsafe extern "C" fn jrt_string_index_of_str(
     needle: *const JrtObjectHeader,
 ) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_index_of_str);
-    if jrt_check_null(this) == 0 || jrt_check_null(needle) == 0 {
+    if check_call_receiver(this) == 0 || jrt_check_null(needle) == 0 {
         return -1;
     }
     // SAFETY: Both pointers are non-null `JrtStringHeader`s.
     let hay = unsafe { string_utf16_slice(this) };
     // SAFETY: `needle` is a non-null `JrtStringHeader`.
     let sub = unsafe { string_utf16_slice(needle) };
-    if sub.is_empty() {
-        return 0;
-    }
-    if sub.len() > hay.len() {
+    search::find(hay, sub).map_or(-1, |idx| idx as i32)
+}
+
+/// Returns the first index of the code point `ch` that lies whole from `from` up to `to`, or -1:
+/// the search behind the `String.indexOf` overloads that take a range.
+///
+/// # Safety
+/// `this` must point to a valid `JrtStringHeader`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_string_search_code_point(
+    this: *const JrtObjectHeader,
+    ch: i32,
+    from: i32,
+    to: i32,
+) -> i32 {
+    let Some((target, n)) = code_point_units(ch) else {
         return -1;
-    }
-    hay.windows(sub.len())
-        .position(|w| w == sub)
-        .map_or(-1, |idx| idx as i32)
+    };
+    // SAFETY: `this` is a valid `JrtStringHeader`.
+    let units = unsafe { string_utf16_slice(this) };
+    find_code_point(&units[from as usize..to as usize], &target[..n])
+        .map_or(-1, |at| from + at as i32)
+}
+
+/// Returns the first index at which `needle` lies whole from `from` up to `to`, or -1.
+///
+/// # Safety
+/// `this` and `needle` must point to valid `JrtStringHeader`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_string_search_string(
+    this: *const JrtObjectHeader,
+    needle: *const JrtObjectHeader,
+    from: i32,
+    to: i32,
+) -> i32 {
+    // SAFETY: Both are valid `JrtStringHeader`s.
+    let (units, needle) = unsafe { (string_utf16_slice(this), string_utf16_slice(needle)) };
+    search::find(&units[from as usize..to as usize], needle).map_or(-1, |at| from + at as i32)
 }
 
 fn is_java_whitespace(cp: u32) -> bool {
@@ -3287,7 +3381,7 @@ fn is_java_whitespace(cp: u32) -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_string_is_blank(this: *const JrtObjectHeader) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_is_blank);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return 0;
     }
     // SAFETY: `this` is a non-null `JrtStringHeader`.
@@ -3311,7 +3405,7 @@ pub unsafe extern "C" fn jrt_string_last_index_of_char(
     ch: i32,
 ) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_last_index_of_char);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return -1;
     }
     let Some((target, n)) = code_point_units(ch) else {
@@ -3402,7 +3496,7 @@ pub unsafe extern "C" fn jrt_string_equals_ignore_case(
     other: *const JrtObjectHeader,
 ) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_equals_ignore_case);
-    if jrt_check_null(this) == 0 || other.is_null() {
+    if check_call_receiver(this) == 0 || other.is_null() {
         return 0;
     }
     // SAFETY: Both are valid `String`s.
@@ -3422,7 +3516,7 @@ pub unsafe extern "C" fn jrt_string_compare_to_ignore_case(
     other: *const JrtObjectHeader,
 ) -> i32 {
     let _entry = enter_runtime_entry!(jrt_string_compare_to_ignore_case);
-    if jrt_check_null(this) == 0 || jrt_check_null(other) == 0 {
+    if check_call_receiver(this) == 0 || jrt_check_null(other) == 0 {
         return 0;
     }
     // SAFETY: Both are valid `String`s.
@@ -3457,7 +3551,7 @@ pub unsafe extern "C" fn jrt_string_region_matches_ignore_case(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_string_trim(this: *mut JrtObjectHeader) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_trim);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `this` is a non-null `JrtStringHeader`.
@@ -3663,7 +3757,7 @@ pub unsafe extern "C" fn jrt_string_to_lower_case(
     this: *mut JrtObjectHeader,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_to_lower_case);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `this` is a valid `String`.
@@ -3679,7 +3773,7 @@ pub unsafe extern "C" fn jrt_string_to_upper_case(
     this: *mut JrtObjectHeader,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_to_upper_case);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `this` is a valid `String`.
@@ -3731,7 +3825,7 @@ pub unsafe extern "C" fn jrt_string_replace_char(
     new_ch: i32,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_replace_char);
-    if jrt_check_null(this) == 0 {
+    if check_call_receiver(this) == 0 {
         return ptr::null_mut();
     }
     let old_u = old_ch as u16;
@@ -3761,7 +3855,7 @@ pub unsafe extern "C" fn jrt_string_replace_char(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_array_clone(arr: *mut JrtObjectHeader) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_array_clone);
-    if jrt_check_null(arr) == 0 {
+    if check_call_receiver(arr) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `arr` is a non-null `JrtArrayHeader` with a valid static array `ClassMeta`.
@@ -4681,7 +4775,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 338 } else { 337 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 349 } else { 348 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -4792,6 +4886,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             rt1("jrt_fs_mkdir", fs::jrt_fs_mkdir, MayThrow::No),
             rt2("jrt_fs_remove", fs::jrt_fs_remove, MayThrow::No),
             rt2("jrt_fs_list", fs::jrt_fs_list, MayThrow::No),
+            rt2("jrt_fs_count_held", fs::jrt_fs_count_held, MayThrow::No),
             rt1(
                 "jrt_fs_open_directory",
                 fs::jrt_fs_open_directory,
@@ -4840,7 +4935,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 fs::jrt_fs_principal_name,
                 MayThrow::No,
             ),
-            rt4(
+            rt5(
                 "jrt_fs_create_private",
                 fs::jrt_fs_create_private,
                 MayThrow::No,
@@ -4850,7 +4945,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 fs::jrt_fs_copy_metadata,
                 MayThrow::No,
             ),
-            rt2(
+            rt3(
                 "jrt_fs_copy_link_owner",
                 fs::jrt_fs_copy_link_owner,
                 MayThrow::No,
@@ -5242,6 +5337,17 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             rt0("jrt_enable_assertions", jrt_enable_assertions, MayThrow::No),
             rt2("jrt_arrays_new_array", jrt_arrays_new_array, MayThrow::Yes).with_throws(
                 RuntimeThrows::exact(&["java/lang/NegativeArraySizeException"]).with_arg_npe(),
+            ),
+            rt4("jrt_array_fill", jrt_array_fill, MayThrow::No),
+            rt4(
+                "jrt_string_search_code_point",
+                jrt_string_search_code_point,
+                MayThrow::No,
+            ),
+            rt4(
+                "jrt_string_search_string",
+                jrt_string_search_string,
+                MayThrow::No,
             ),
             rt5("jrt_system_arraycopy", jrt_system_arraycopy, MayThrow::Yes).with_throws(
                 RuntimeThrows::exact(&[
@@ -5842,8 +5948,8 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 fs::jrt_fs_descriptor_attributes,
                 MayThrow::No,
             ),
-            rt1("jrt_fs_open_path", fs::jrt_fs_open_path, MayThrow::No),
-            rt3("jrt_fs_rename_in", fs::jrt_fs_rename_in, MayThrow::No),
+            rt2("jrt_fs_open_path", fs::jrt_fs_open_path, MayThrow::No),
+            rt5("jrt_fs_rename_in", fs::jrt_fs_rename_in, MayThrow::No),
             rt3(
                 "jrt_fs_attributes_in",
                 fs::jrt_fs_attributes_in,
@@ -5855,6 +5961,21 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 fs::jrt_fs_descriptor_readlink,
                 MayThrow::No,
             ),
+            rt1("jrt_fs_open_folder", fs::jrt_fs_open_folder, MayThrow::No),
+            rt3(
+                "jrt_fs_create_file_in",
+                fs::jrt_fs_create_file_in,
+                MayThrow::No,
+            ),
+            rt3("jrt_fs_mkdir_in", fs::jrt_fs_mkdir_in, MayThrow::No),
+            rt3("jrt_fs_symlink_in", fs::jrt_fs_symlink_in, MayThrow::No),
+            rt2(
+                "jrt_fs_open_folder_in",
+                fs::jrt_fs_open_folder_in,
+                MayThrow::No,
+            ),
+            rt2("jrt_fs_count_in", fs::jrt_fs_count_in, MayThrow::No),
+            rt3("jrt_fs_readlink_in", fs::jrt_fs_readlink_in, MayThrow::No),
         ]
     })
 }
@@ -6744,6 +6865,63 @@ mod tests {
         reset_runtime();
     }
 
+    /// Every length up to 70 at every offset within 16 bytes, in a buffer that ends where the
+    /// array's payload ends, so that a sanitizer sees a write past it.
+    #[test]
+    fn array_fill_writes_its_range_and_nothing_else() {
+        for size in [1, 2, 4, 8] {
+            let meta = ClassMeta {
+                name_ptr: b"[x".as_ptr(),
+                name_len: 2,
+                instance_size: 0,
+                flags: 0,
+                elem_size: size,
+                ref_field_count: 0,
+                ref_offsets: ptr::null(),
+                super_meta: ptr::null(),
+                vtable_len: 0,
+                itable_len: 0,
+                vtable: ptr::null(),
+                itable: ptr::null(),
+                euler_in: 0,
+                euler_out: 0,
+                component_meta: ptr::null(),
+                elem_euler_in: 0,
+                elem_euler_out: 0,
+            };
+            let size = size as usize;
+            for length in 0..=70_usize {
+                let bytes = ARRAY_PAYLOAD_OFFSET + length * size;
+                let mut buffer = vec![0_u64; bytes.div_ceil(8)];
+                // Miri is too slow for every start and end.
+                let step = if cfg!(miri) { 23 } else { 1 };
+                for from in (0..=length.min(16 / size)).chain([length]) {
+                    for to in (from..=length).rev().step_by(step) {
+                        buffer.fill(0);
+                        let array = buffer.as_mut_ptr().cast::<JrtArrayHeader>();
+                        // SAFETY: The buffer holds the header and the payload, and `meta`
+                        // outlives the call.
+                        unsafe {
+                            (*array).class_meta = &raw const meta;
+                            (*array).length = length as i32;
+                            jrt_array_fill(array.cast(), from as i32, to as i32, -1);
+                        }
+                        // SAFETY: The words of `buffer` are initialized, and any byte is a `u8`.
+                        let written = unsafe {
+                            std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), bytes)
+                        };
+                        let mut expected = vec![0_u8; length * size];
+                        expected[from * size..to * size].fill(0xFF);
+                        assert!(
+                            written[ARRAY_PAYLOAD_OFFSET..] == expected[..],
+                            "{size} {length} {from} {to}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn system_arraycopy_overlaps_and_bounds() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -6994,9 +7172,10 @@ mod tests {
             ..RuntimeClassMetas::new_const()
         });
         crate::gc::set_stress_interval(0);
-        // An empty frame table, so every throw also captures an empty backtrace. Four zero counts:
-        // strings, methods, frames and functions. `reset_runtime` unregisters it before it goes.
-        static EMPTY_FRAME_STREAM: [u8; 4] = [0; 4];
+        // An empty frame table, so every throw also captures an empty backtrace. Six zero counts:
+        // strings, methods, frames, messages, reports and functions. `reset_runtime` unregisters
+        // it before it goes.
+        static EMPTY_FRAME_STREAM: [u8; 6] = [0; 6];
         let table = crate::frame_format::FrameTable {
             stream: EMPTY_FRAME_STREAM.as_ptr(),
             stream_len: EMPTY_FRAME_STREAM.len(),
@@ -7158,8 +7337,8 @@ mod tests {
         crate::gc::arm_cushion();
         jrt_throw_aioobe(1, 0);
         take_pending();
-        // One string, "A", then no methods, frames or functions.
-        static STREAM: [u8; 6] = [1, 1, b'A', 0, 0, 0];
+        // One string, "A", then no methods, frames, messages, reports or functions.
+        static STREAM: [u8; 8] = [1, 1, b'A', 0, 0, 0, 0, 0];
         let table = crate::frame_format::FrameTable {
             stream: STREAM.as_ptr(),
             stream_len: STREAM.len(),
