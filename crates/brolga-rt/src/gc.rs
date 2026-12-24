@@ -113,7 +113,8 @@ pub struct JrtArrayHeader {
 pub struct JrtStringHeader {
     pub class_meta: *const ClassMeta,
     pub length: i32,
-    pub _pad: u32,
+    /// `hashCode()` of the units, or 0 while it has not been computed (or is 0).
+    pub hash: i32,
 }
 
 /// Runtime `java.lang.Class` heap layout.
@@ -135,6 +136,8 @@ pub struct JrtClassHeader {
 pub const ARRAY_PAYLOAD_OFFSET: usize = std::mem::size_of::<JrtArrayHeader>();
 /// Byte offset from a `java.lang.String` pointer to its inline UTF-16 code units.
 pub const STRING_PAYLOAD_OFFSET: usize = std::mem::size_of::<JrtStringHeader>();
+/// Byte offset of a `java.lang.String`'s stored hash, which generated code loads.
+pub const STRING_HASH_OFFSET: usize = std::mem::offset_of!(JrtStringHeader, hash);
 /// Byte offset of `Throwable.detailMessage` from the object header.
 pub const THROWABLE_DETAIL_MSG_OFFSET: usize = std::mem::size_of::<JrtObjectHeader>();
 /// Byte offset of `Throwable.cause` from the object header.
@@ -1826,6 +1829,9 @@ fn assert_no_lock(word: u32) {
 }
 
 fn collect_locked(state: &mut GcState, entry_fp: usize) {
+    if state.stress_interval.unwrap_or(0) > 0 {
+        audit_string_hashes(state);
+    }
     if state.collections == 0 {
         crate::stack_trace::decode_frame_table();
     }
@@ -2321,6 +2327,11 @@ pub unsafe extern "C" fn jrt_alloc_object(meta: *const ClassMeta) -> *mut JrtObj
     );
     // SAFETY: Caller guarantees `meta` is a valid `ClassMeta` pointer.
     unsafe { crate::proof_checks::check_counted(meta) };
+    debug_assert!(
+        // SAFETY: As above.
+        unsafe { (*meta).flags } & CLASS_FLAG_STRING == 0,
+        "a string is allocated by `write_string_header`'s callers, which clear its hash"
+    );
     // SAFETY: Caller guarantees `meta` is a valid `ClassMeta` pointer.
     let size =
         unsafe { (*meta).instance_size as usize }.max(std::mem::size_of::<JrtObjectHeader>());
@@ -2502,7 +2513,69 @@ unsafe fn write_string_header(obj: *mut JrtObjectHeader, meta: *const ClassMeta,
         let hdr = obj as *mut JrtStringHeader;
         (*hdr).class_meta = meta;
         (*hdr).length = i32::try_from(len).expect("string length fits in i32");
+        // Every string gets its header here, so none starts with a stale hash.
+        (*hdr).hash = 0;
     }
+}
+
+/// `String.hashCode()` of `units`. Long texts go several units a step, so that the multiplications
+/// within a step don't wait for each other.
+pub(crate) fn string_hash(units: &[u16]) -> i32 {
+    let (mut h, mut rest) = (0, units);
+    if rest.len() >= 32 {
+        (h, rest) = hash_steps::<16>(h, rest);
+    }
+    if rest.len() >= 4 {
+        (h, rest) = hash_steps::<4>(h, rest);
+    }
+    rest.iter()
+        .fold(h, |h, &u| h.wrapping_mul(31).wrapping_add(i32::from(u)))
+}
+
+/// Hashes the whole blocks of `N` units onto `h`, and returns the units left over.
+#[inline(always)]
+fn hash_steps<const N: usize>(mut h: i32, units: &[u16]) -> (i32, &[u16]) {
+    // 31 to the powers N-1 down to 0.
+    let powers: [i32; N] = const {
+        let mut powers = [1_i32; N];
+        let mut i = N - 1;
+        while i > 0 {
+            powers[i - 1] = powers[i].wrapping_mul(31);
+            i -= 1;
+        }
+        powers
+    };
+    let (blocks, rest) = units.as_chunks::<N>();
+    for block in blocks {
+        let sum = block.iter().zip(&powers).fold(0_i32, |sum, (&u, &power)| {
+            sum.wrapping_add(i32::from(u).wrapping_mul(power))
+        });
+        h = h.wrapping_mul(powers[0].wrapping_mul(31)).wrapping_add(sum);
+    }
+    (h, rest)
+}
+
+/// Computes every stored string hash again, and panics on one that is wrong.
+fn audit_string_hashes(state: &GcState) {
+    for_each_object(state, |slot| {
+        // SAFETY: The walk gives only headers of carved slots and live large objects, and an
+        // allocated one holds an object whose header is written before the next collection.
+        unsafe {
+            if !matches!((*slot).state, SLOT_UNMARKED | SLOT_MARKED) {
+                return;
+            }
+            let obj = header_to_payload(slot);
+            let meta = (*obj).class_meta;
+            if meta.is_null() || (*meta).flags & CLASS_FLAG_STRING == 0 {
+                return;
+            }
+            let stored = (*(obj as *const JrtStringHeader)).hash;
+            if stored != 0 {
+                let computed = string_hash(string_utf16_slice(obj));
+                assert_eq!(stored, computed, "a string holds a wrong hash");
+            }
+        }
+    });
 }
 
 /// Allocates a `java.lang.String` holding code units `begin..end` of a string or `char[]`.
@@ -2781,6 +2854,33 @@ pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_string_hash_in_steps_equals_the_hash_one_unit_at_a_time() {
+        let units: Vec<u16> = (0..5000_u32)
+            .map(|i| (i.wrapping_mul(40_503) >> 3) as u16)
+            .collect();
+        for length in (0..200).chain([4095, 4096, 4999, 5000]) {
+            let text = &units[..length];
+            let one_at_a_time = text
+                .iter()
+                .fold(0_i32, |h, &u| h.wrapping_mul(31).wrapping_add(i32::from(u)));
+            assert_eq!(string_hash(text), one_at_a_time, "length {length}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "a string holds a wrong hash")]
+    fn a_collection_under_stress_finds_a_wrong_stored_hash() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_runtime();
+        with_gc(|state| state.exception_metas.string = &raw const TEST_STRING_META);
+        let string = alloc_string_from_utf16(&[u16::from(b'a')]);
+        // SAFETY: `string` is a live string of one unit.
+        unsafe { (*string.cast::<JrtStringHeader>()).hash = 1 };
+        set_stress_interval(1);
+        with_gc(|state| audit_string_hashes(state));
+    }
 
     #[test]
     fn mark_sweep_reclaims_unreachable_and_keeps_rooted_objects() {

@@ -67,8 +67,9 @@ use crate::{
         JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
         JrtNativeLoadOp, JrtNativeStoreOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp,
         JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp,
-        JrtPtrCmpOp, JrtPtrType, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp, JrtSwitchOp,
-        JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp, JrtVTableCallOp, TypeTestTarget,
+        JrtPtrCmpOp, JrtPtrType, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
+        JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp,
+        JrtVTableCallOp, TypeTestTarget,
     },
     layout::{ArrayMetaLayout, Layouts},
     opt::{
@@ -1131,6 +1132,13 @@ impl LowerCx<'_> {
                 load.set_check_mode(self.ctx, nonnull, false);
                 load.set_reads_string_units(self.ctx);
                 self.emit_and_bind(orig_res, load);
+            }
+            InlineStringCall::HashCode => {
+                let hash = JrtStringHashCodeOp::new(self.ctx, args[0]);
+                if nonnull {
+                    hash.set_nonnull(self.ctx, true);
+                }
+                self.emit_and_bind(orig_res, hash);
             }
         }
     }
