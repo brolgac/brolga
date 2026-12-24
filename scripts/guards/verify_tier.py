@@ -117,7 +117,7 @@ RULES = [
     # No part runs these.
     *((f"scripts/{name}", NOTHING_MORE) for name in
       ["bench_build.sh", "corpus_rss.py",
-       "jtreg_run.py", "native_image_compare/", "online_checks.py", "outdated.py",
+       "jtreg_run.py", "native_image_compare/", "npe_random.py", "online_checks.py", "outdated.py",
        "random_run.py", "token_counts.py"]),
     ("deny.toml", NOTHING_MORE),
     (".gitignore", NOTHING_MORE),

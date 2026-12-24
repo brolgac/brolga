@@ -7,9 +7,10 @@ against their sha256. A release jar source also fetches its binary by sha256. Ru
 verifies the existing tree and changes nothing.
 
 usage: corpus_fetch.py [--cache DIR] [--only NAME ...] [--tier TIER] [--exclude-tier TIER]
-                       [--jars-file FILE]
+                       [--jars-file FILE | --no-jars]
 --jars-file names another TOML file of [[jar]] entries (tests/status/demand-libraries.toml) whose
-jars are fetched into the same cache.
+jars are fetched into the same cache. --no-jars leaves out the jars that compiling a source takes,
+for a caller that only reads the source.
 The cache defaults to $JCL_CORPUS_CACHE, then target/corpus-cache.
 """
 
@@ -132,7 +133,9 @@ def main():
     parser.add_argument("--only", nargs="+", default=[])
     parser.add_argument("--tier")
     parser.add_argument("--exclude-tier")
-    parser.add_argument("--jars-file", type=pathlib.Path)
+    jars_wanted = parser.add_mutually_exclusive_group()
+    jars_wanted.add_argument("--jars-file", type=pathlib.Path)
+    jars_wanted.add_argument("--no-jars", action="store_true")
     args = parser.parse_args()
 
     manifest = corpus_lib.load_manifest()
@@ -151,8 +154,9 @@ def main():
             fetch_binary(cache, source)
         for unit in source["unit"]:
             needed_jars.update(unit.get("jars", []))
-    for name in sorted(needed_jars):
-        fetch_jar(cache, jars[name])
+    if not args.no_jars:
+        for name in sorted(needed_jars):
+            fetch_jar(cache, jars[name])
     if args.jars_file:
         for jar in tomllib.loads(args.jars_file.read_text())["jar"]:
             fetch_jar(cache, jar)
