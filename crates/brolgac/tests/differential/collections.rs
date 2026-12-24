@@ -856,6 +856,7 @@ fn checked_collections_match_openjdk() {
 #[test]
 fn checked_map_methods_match_openjdk() {
     assert_fixture_parity_all_modes("CheckedMapMethods", &[]);
+    assert_fixture_parity_all_modes("CheckedMapPutAll", &[]);
 }
 
 #[test]
