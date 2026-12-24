@@ -27,7 +27,7 @@ jobs:
           test -n "$JAVA_HOME_25_X64"
           echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
       - name: Fetch pinned TeaVM imports
-        run: python3 scripts/corpus_fetch.py --sources-only --only teavm-classlib
+        run: python3 scripts/corpus_fetch.py --only teavm-classlib
       - name: Compare pull request data
         env:
           GITHUB_TOKEN: ${{ github.token }}
