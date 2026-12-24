@@ -1777,7 +1777,7 @@ code = [{ file = "docs/decisions/0101-java-tool-options-is-read-below-the-compil
 [[difference]]
 row = "File system"
 category = "allowed"
-text = "`Files.probeContentType` uses `/etc/mime.types`, then a list of 50 common extensions. OpenJDK's own list is longer, so `.php` is `text/plain` there and null here. On macOS it asks the system first, which knows more extensions, such as `.heic` and `.yaml`; those are null here, and the 50 have its answers."
+text = "`Files.probeContentType` uses `/etc/mime.types`, then a list of 50 common extensions. OpenJDK's own list is longer, so `.php` is `text/plain` there and null here. On macOS OpenJDK asks the system first, which knows more extensions, such as `.heic` and `.yaml`; those are null here, and the 50 have its answers."
 decision = "0160"
 quote = "If the file is not recognized by any of the installed file type detectors then a system-default file type detector is invoked to guess the content type."
 page = "java.base/java/nio/file/Files.html"
