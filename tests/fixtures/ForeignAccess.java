@@ -54,20 +54,19 @@ public class ForeignAccess {
         values();
     }
 
-    // More bytes than the system grants. macOS grants 32 TiB, and a JVM then dies while it
-    // fills them with zeros.
-    static final long TOO_LARGE = System.getProperty("os.name").startsWith("Mac") ? 1L << 62 : 1L << 45;
-
+    // No system grants 1L << 62 bytes. Some grant a size like 1L << 45, and a JVM then dies while it
+    // fills all of it with zeros: macOS does, and Linux with vm.overcommit_memory = 1. An alignment
+    // of 1L << 40 is granted there too, but not to a test program, whose address space is limited.
     static void allocation() {
         Arena a = Arena.ofConfined();
         long[] sizes = {-1, Long.MIN_VALUE, 0, 1, Long.MAX_VALUE, Long.MAX_VALUE - 6, Long.MAX_VALUE - 7, Long.MAX_VALUE - 15,
-            Long.MAX_VALUE - 4095, 1L << 62, TOO_LARGE, TOO_LARGE + 1};
+            Long.MAX_VALUE - 4095, 1L << 62};
         for (long size : sizes) {
             t("alloc size " + size, () -> a.allocate(size).byteSize());
             t("alloc size " + size + " align 16", () -> a.allocate(size, 16).byteSize());
             t("alloc size " + size + " align 4096", () -> a.allocate(size, 4096).byteSize());
         }
-        long[] aligns = {0, -1, -8, 3, 6, Long.MIN_VALUE, 1, 2, 64, 4096, 1L << 20, 1L << 40, 1L << 62};
+        long[] aligns = {0, -1, -8, 3, 6, Long.MIN_VALUE, 1, 2, 64, 4096, 1L << 20, 1L << 62};
         for (long align : aligns) {
             t("alloc 8 align " + align, () -> { var s = a.allocate(8, align); return s.byteSize() + " rem " + (align > 0 ? s.address() % align : -1); });
             t("alloc 0 align " + align, () -> { var s = a.allocate(0, align); return s.byteSize() + " rem " + (align > 0 ? s.address() % align : -1); });
@@ -87,7 +86,7 @@ public class ForeignAccess {
 
     static void refusals() {
         for (long align : new long[] {16, 32}) {
-            t("refused " + align, () -> Arena.global().allocate(TOO_LARGE + 9, align));
+            t("refused " + align, () -> Arena.global().allocate((1L << 62) + 9, align));
         }
         t("neg and bad alignment", () -> Arena.global().allocate(-1, 3));
     }
