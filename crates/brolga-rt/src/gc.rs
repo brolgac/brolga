@@ -37,6 +37,9 @@ pub const CLASS_FLAG_UNCOUNTED: u32 = 32;
 pub const CLASS_FLAG_DECLARED_NAMES: u32 = 64;
 /// The record of `boolean[]`, whose stores keep only the low bit of the `int` they store.
 pub const CLASS_FLAG_BOOLEAN_ARRAY: u32 = 128;
+/// Where `flags` holds the length of a nested class's simple name, plus one, in a program that
+/// carries no declared names (`class_names::tail_flags`): the eight bits from here, 0 for none.
+pub const CLASS_SIMPLE_TAIL_SHIFT: u32 = 8;
 /// A class's `Class.getModifiers()` value is `flags >> CLASS_MODIFIERS_SHIFT`. Array and
 /// primitive records leave these bits clear; their modifiers follow from the other flags.
 pub const CLASS_MODIFIERS_SHIFT: u32 = 16;

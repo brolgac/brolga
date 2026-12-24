@@ -4,12 +4,14 @@
 // code prints through `report`.
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
+pub mod c_calls;
 pub mod case_locale;
 pub mod class_init;
 pub mod class_names;
 pub mod console;
 mod fdlibm;
 mod float_parse;
+mod fp_control;
 pub mod frame_format;
 pub mod fs;
 pub mod gc;
@@ -18,6 +20,8 @@ pub mod launcher_options;
 pub mod limits;
 pub mod locale;
 pub mod math;
+pub mod native_libraries;
+pub mod native_memory;
 mod platform;
 pub mod privilege;
 pub mod processors;
@@ -421,6 +425,14 @@ unsafe fn call_object_hash_code(obj: *mut JrtObjectHeader) -> Option<i32> {
 const TEXT_FITS: &str = "a formatted number fits its buffer";
 
 fn format_java_f32(value: f32) -> NumberText {
+    fp_control::in_ieee(|| format_in_ieee_f32(value))
+}
+
+fn format_java_f64(value: f64) -> NumberText {
+    fp_control::in_ieee(|| format_in_ieee_f64(value))
+}
+
+fn format_in_ieee_f32(value: f32) -> NumberText {
     let mut out = NumberText::new();
     if value.is_nan() {
         out.write_str("NaN").expect(TEXT_FITS);
@@ -441,7 +453,7 @@ fn format_java_f32(value: f32) -> NumberText {
     out
 }
 
-fn format_java_f64(value: f64) -> NumberText {
+fn format_in_ieee_f64(value: f64) -> NumberText {
     let mut out = NumberText::new();
     if value.is_nan() {
         out.write_str("NaN").expect(TEXT_FITS);
@@ -2248,6 +2260,34 @@ pub unsafe extern "C" fn jrt_class_get_component_type(
         return ptr::null_mut();
     }
     get_or_alloc_class_object(&CLASS_CLASS_META, component)
+}
+
+/// What `obj.getClass().getSimpleName()` gives, for the message of an exception: the element
+/// class's simple name, and `[]` for each rank of an array. It reads the class records alone.
+///
+/// # Safety
+/// `obj` must point to a valid `JrtObjectHeader`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_object_simple_name(
+    obj: *const JrtObjectHeader,
+) -> *mut JrtObjectHeader {
+    let _entry = enter_runtime_entry!(jrt_object_simple_name);
+    // SAFETY: Caller guarantees a valid object, whose record is static.
+    let mut meta = unsafe { (*obj).class_meta };
+    let mut rank = 0;
+    // SAFETY: A valid record, and so is each component it names.
+    while let component = unsafe { meta_component(meta) }
+        && !component.is_null()
+    {
+        meta = component;
+        rank += 1;
+    }
+    // SAFETY: `meta` is a valid static record of a class that is not an array.
+    let mut name = String::from(unsafe { class_names::simple(meta) });
+    for _ in 0..rank {
+        name.push_str("[]");
+    }
+    alloc_string_from_str(&name)
 }
 
 /// The simple name `Class.getSimpleName()` reports for the non-array class `cls`, which the
@@ -4770,7 +4810,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 349 } else { 348 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 374 } else { 373 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -5292,6 +5332,11 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             )
             .with_throws(RuntimeThrows::RECV_NPE),
             rt1(
+                "jrt_object_simple_name",
+                jrt_object_simple_name,
+                MayThrow::Yes,
+            ),
+            rt1(
                 "jrt_class_declared_simple_name",
                 jrt_class_declared_simple_name,
                 MayThrow::Yes,
@@ -5747,6 +5792,21 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             rt1("jrt_math_sin", math::jrt_math_sin, MayThrow::No),
             rt1("jrt_math_cos", math::jrt_math_cos, MayThrow::No),
             rt1("jrt_math_tan", math::jrt_math_tan, MayThrow::No),
+            rt1(
+                "jrt_math_sin_c_calls",
+                math::jrt_math_sin_c_calls,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_math_cos_c_calls",
+                math::jrt_math_cos_c_calls,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_math_tan_c_calls",
+                math::jrt_math_tan_c_calls,
+                MayThrow::No,
+            ),
             rt1("jrt_math_asin", math::jrt_math_asin, MayThrow::No),
             rt1("jrt_math_acos", math::jrt_math_acos, MayThrow::No),
             rt1("jrt_math_atan", math::jrt_math_atan, MayThrow::No),
@@ -5845,6 +5905,112 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 MayThrow::No,
             ),
             rt0("jrt_gc_collect", gc::jrt_gc_collect, MayThrow::No),
+            rt2(
+                "jrt_native_allocate",
+                native_memory::jrt_native_allocate,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_native_free",
+                native_memory::jrt_native_free,
+                MayThrow::No,
+            ),
+            rt4(
+                "jrt_native_copy",
+                native_memory::jrt_native_copy,
+                MayThrow::No,
+            ),
+            rt5(
+                "jrt_native_copy_from_array",
+                native_memory::jrt_native_copy_from_array,
+                MayThrow::No,
+            ),
+            rt5(
+                "jrt_native_copy_to_array",
+                native_memory::jrt_native_copy_to_array,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_native_primitive_element",
+                native_memory::jrt_native_primitive_element,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_native_array_length",
+                native_memory::jrt_native_array_length,
+                MayThrow::No,
+            ),
+            rt3(
+                "jrt_native_fill",
+                native_memory::jrt_native_fill,
+                MayThrow::No,
+            ),
+            rt3(
+                "jrt_native_mismatch",
+                native_memory::jrt_native_mismatch,
+                MayThrow::No,
+            ),
+            rt0(
+                "jrt_arm_native_stack",
+                limits::jrt_arm_native_stack,
+                MayThrow::No,
+            ),
+            rt0(
+                "jrt_native_task_guard",
+                tasks::jrt_native_task_guard,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_watch_c_calls",
+                c_calls::jrt_watch_c_calls,
+                MayThrow::No,
+            ),
+            rt0(
+                "jrt_signal_poll_c_calls",
+                c_calls::jrt_signal_poll_c_calls,
+                MayThrow::No,
+            )
+            .switching(),
+            rt1(
+                "jrt_library_open",
+                native_libraries::jrt_library_open,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_library_close",
+                native_libraries::jrt_library_close,
+                MayThrow::No,
+            ),
+            rt2(
+                "jrt_library_find",
+                native_libraries::jrt_library_find,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_library_find_standard",
+                native_libraries::jrt_library_find_standard,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_library_last_error",
+                native_libraries::jrt_library_last_error,
+                MayThrow::No,
+            ),
+            rt2(
+                "jrt_library_canonical",
+                native_libraries::jrt_library_canonical,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_library_search_path",
+                native_libraries::jrt_library_search_path,
+                MayThrow::No,
+            ),
+            rt0(
+                "jrt_library_dylib",
+                native_libraries::jrt_library_dylib,
+                MayThrow::No,
+            ),
             rt0("jrt_max_memory", gc::jrt_max_memory, MayThrow::No),
             rt0("jrt_total_memory", gc::jrt_total_memory, MayThrow::No),
             rt0("jrt_free_memory", gc::jrt_free_memory, MayThrow::No),
@@ -8045,6 +8211,7 @@ mod tests {
             "jrt_alloc_object",
             "jrt_string_to_lower_case_for",
             "jrt_string_to_upper_case_for",
+            "jrt_object_simple_name",
             "jrt_class_declared_simple_name",
             "jrt_class_declared_canonical_name",
             "jrt_fd_write",

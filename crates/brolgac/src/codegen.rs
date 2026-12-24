@@ -655,6 +655,8 @@ fn emit_to_module<M: Module>(
         pending_exc_data,
         stack_limit_data,
         poll_requested_data: None,
+        calls_c: false,
+        watches_c_calls: false,
         monitor_data: None,
         no_switch_data: None,
         no_switch_names: FxHashMap::default(),
@@ -759,6 +761,12 @@ fn emit_to_module<M: Module>(
 
     verify_enum_labels(ctx, &top_ops)?;
 
+    state.calls_c = top_ops.iter().any(|&op| {
+        Operation::get_op::<FuncOp>(op, ctx).is_some_and(|func| {
+            func.get_symbol_name(ctx).to_string() == "main" && keeps_c_stack(ctx, func)
+        })
+    });
+
     // A program with the hooks' runner polls for signals.
     if state
         .internal_funcs
@@ -769,6 +777,7 @@ fn emit_to_module<M: Module>(
             .map_err(|e| CompilerError::Codegen(e.to_string()))?;
         state.poll_requested_data = Some(data);
         import_hook_entries(module, &mut state.runtime_funcs)?;
+        state.watches_c_calls = state.calls_c;
     }
 
     // A program that can start a task keeps its locks in the header word.
@@ -809,15 +818,25 @@ fn emit_to_module<M: Module>(
                 .map(|(sym, id)| (sym.as_str(), *id)),
         )
         .collect();
-    // Declared names are emitted only for a program that compiles a method that reports them.
-    let reports_names = ["getSimpleName", "getCanonicalName"].iter().any(|method| {
-        let symbol = mangle_method_symbol(
+    // Declared names are emitted only for a program that compiles a method that reports them,
+    // and a program that only names an object's class in a message gets the lengths alone.
+    let runs_helper = |method, parameter: &str| {
+        let descriptor = format!("(L{parameter};)Ljava/lang/String;");
+        state.runs(&mangle_method_symbol(
             CLASS_NAMES_HELPER,
             method,
-            "(Ljava/lang/Class;)Ljava/lang/String;",
-        );
-        state.runs(&symbol)
-    });
+            &descriptor,
+        ))
+    };
+    let class_names = if runs_helper("getSimpleName", "java/lang/Class")
+        || runs_helper("getCanonicalName", "java/lang/Class")
+    {
+        ClassNames::Declared(metadata)
+    } else if runs_helper("simpleNameOf", "java/lang/Object") {
+        ClassNames::SimpleTails(metadata)
+    } else {
+        ClassNames::Binary
+    };
     let slots = itable_slots::ItableSlots::assign(layout);
     state.itable_slots = layout
         .interfaces
@@ -836,7 +855,7 @@ fn emit_to_module<M: Module>(
         &mut state.runtime_funcs,
         &mut state.meta_datas,
         proof_checks,
-        reports_names.then_some(metadata),
+        class_names,
     )?;
     let entries: Vec<(FuncId, String)> = entry_ids
         .into_iter()
@@ -912,16 +931,29 @@ fn emit_to_module<M: Module>(
             &mut safepoints,
             &mut safepoint_offsets,
         )?;
-        frame_sites.push(frame_table::FunctionSites { func_id, sites });
+        let (sites, to_c) = sites;
+        frame_sites.push(frame_table::FunctionSites {
+            func_id,
+            sites,
+            to_c,
+        });
     }
 
     let mut safepoint_tables = emit_safepoint_tables(module, &safepoints, &safepoint_offsets)?;
     safepoint_tables.below_check = crate::stack_check::below_check(largest_checked_frame);
+    safepoint_tables.calls_c = c_main_func.is_some_and(|main| keeps_c_stack(ctx, main));
     safepoint_tables.frame_table = Some(frame_table::emit_frame_table(
         module,
         &frame_sites,
         &state.frames,
     )?);
+    if state.watches_c_calls {
+        safepoint_tables.c_call_sites = Some(frame_table::emit_c_call_sites(
+            module,
+            &frame_sites,
+            &state.frames,
+        )?);
+    }
 
     let jrt_main = c_main_func
         .ok_or_else(|| CompilerError::Codegen("missing synthesized `main` entry".to_owned()))?;
@@ -1070,6 +1102,39 @@ fn resolve_dispatch_checks(
     traps
 }
 
+/// What class records carry besides their binary names.
+#[derive(Clone, Copy)]
+enum ClassNames<'a> {
+    Binary,
+    /// For each nested class, how much of its binary name's end is its simple name.
+    SimpleTails(&'a ProgramMetadata),
+    Declared(&'a ProgramMetadata),
+}
+
+impl<'a> ClassNames<'a> {
+    /// The declared names to store after the binary name of `class`, and the flag bits to set.
+    fn of(self, class: &str) -> (Option<&'a DeclaredNames>, u32) {
+        let declared = |metadata: &'a ProgramMetadata| {
+            let info = metadata.get(class).expect("a laid-out class has metadata");
+            &info.declared_names
+        };
+        match self {
+            Self::Binary => (None, 0),
+            Self::Declared(metadata) => (Some(declared(metadata)), 0),
+            Self::SimpleTails(metadata) => {
+                let names = declared(metadata);
+                if names.simple == DeclaredNames::top_level(class).simple {
+                    return (None, 0);
+                }
+                match brolga_rt::class_names::tail_flags(class, &names.simple) {
+                    Some(flags) => (None, flags),
+                    None => (Some(names), 0),
+                }
+            }
+        }
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "The module tables the records point into, and where the declared names come from."
@@ -1083,7 +1148,7 @@ fn emit_all_class_metadata<M: Module>(
     runtime_funcs: &mut FxHashMap<String, FuncId>,
     meta_datas: &mut FxHashMap<String, DataId>,
     proof_checks: ProofChecks,
-    names_from: Option<&ProgramMetadata>,
+    class_names: ClassNames<'_>,
 ) -> Result<(), CompilerError> {
     for cls in layout.laid_out() {
         let linkage = if cls.origin == ClassOrigin::BuiltinCore {
@@ -1101,12 +1166,7 @@ fn emit_all_class_metadata<M: Module>(
         if cls.origin == ClassOrigin::BuiltinCore {
             continue;
         }
-        let names = names_from.map(|metadata| {
-            &metadata
-                .get(&cls.class_name)
-                .expect("a laid-out class has metadata")
-                .declared_names
-        });
+        let (names, simple_tail) = class_names.of(&cls.class_name);
         emit_class_meta(
             module,
             cls,
@@ -1117,6 +1177,7 @@ fn emit_all_class_metadata<M: Module>(
             meta_datas,
             proof_checks,
             names,
+            simple_tail,
         )?;
     }
 
@@ -1255,6 +1316,7 @@ fn emit_class_meta<M: Module>(
     meta_datas: &FxHashMap<String, DataId>,
     proof_checks: ProofChecks,
     names: Option<&DeclaredNames>,
+    simple_tail: u32,
 ) -> Result<(), CompilerError> {
     let name_sym = format!("{}_name", cls.meta_symbol);
     let mut name_bytes = cls.class_name.as_bytes().to_vec();
@@ -1404,6 +1466,7 @@ fn emit_class_meta<M: Module>(
         flags |= CLASS_FLAG_UNCOUNTED;
     }
     flags |= u32::from(cls.modifiers) << CLASS_MODIFIERS_SHIFT;
+    flags |= simple_tail;
     if names.is_some() {
         flags |= CLASS_FLAG_DECLARED_NAMES;
     }
@@ -1622,6 +1685,10 @@ struct SafepointTables {
     /// The deepest stack compiled code uses below a check that passed, which each task's stack
     /// holds between its limit and its guard page.
     below_check: usize,
+    /// The program calls C, so every stack keeps room for it.
+    calls_c: bool,
+    /// The calls to C a stop signal looks for, in a program that also can register a hook.
+    c_call_sites: Option<DataId>,
 }
 
 fn emit_safepoint_tables<M: Module>(
@@ -1637,6 +1704,8 @@ fn emit_safepoint_tables<M: Module>(
             offsets_len: 0,
             frame_table: None,
             below_check: 0,
+            calls_c: false,
+            c_call_sites: None,
         });
     }
 
@@ -1710,6 +1779,20 @@ fn emit_safepoint_tables<M: Module>(
         offsets_len: offsets.len(),
         frame_table: None,
         below_check: 0,
+        calls_c: false,
+        c_call_sites: None,
+    })
+}
+
+/// Whether `main` keeps stack for C, which lowering has it do in a program that calls C.
+fn keeps_c_stack(ctx: &Context, main: FuncOp) -> bool {
+    let region = main.get_region(ctx);
+    let blocks: Vec<Ptr<BasicBlock>> = region.deref(ctx).iter(ctx).collect();
+    blocks.iter().any(|bb| {
+        bb.deref(ctx).iter(ctx).any(|op| {
+            Operation::get_op::<crate::jrt_dialect::JrtCallRuntimeOp>(op, ctx)
+                .is_some_and(|call| call.symbol(ctx) == crate::lowering::ARM_C_STACK)
+        })
     })
 }
 
@@ -1930,6 +2013,7 @@ fn lower_function_body<M: Module>(
     }
 
     let unwind_exit = cx.unwind_exit_bb;
+    let c_calls = std::mem::take(&mut cx.c_calls);
     cx.builder.seal_all_blocks();
     cx.builder.finalize(frontend_config);
     if c_main_init.is_none() {
@@ -1949,6 +2033,7 @@ fn lower_function_body<M: Module>(
             &pending_check::Callees {
                 name_of: &name_of,
                 is_java: &is_java,
+                c_calls: &c_calls,
             },
             state.pending_exc_data,
             unwind_exit,
@@ -2498,6 +2583,18 @@ fn emit_unary<M: ModuleEmitter + ?Sized>(
         JavaUnaryOpKind::Floor => builder.ins().floor(input),
         JavaUnaryOpKind::Ceil => builder.ins().ceil(input),
         JavaUnaryOpKind::Rint => builder.ins().nearest(input),
+        JavaUnaryOpKind::F2Bits => builder
+            .ins()
+            .bitcast(types::I32, MemFlagsData::new(), input),
+        JavaUnaryOpKind::Bits2f => builder
+            .ins()
+            .bitcast(types::F32, MemFlagsData::new(), input),
+        JavaUnaryOpKind::D2Bits => builder
+            .ins()
+            .bitcast(types::I64, MemFlagsData::new(), input),
+        JavaUnaryOpKind::Bits2d => builder
+            .ins()
+            .bitcast(types::F64, MemFlagsData::new(), input),
         JavaUnaryOpKind::I2l => builder.ins().sextend(types::I64, input),
         JavaUnaryOpKind::I2f => builder.ins().fcvt_from_sint(types::F32, input),
         JavaUnaryOpKind::I2d => builder.ins().fcvt_from_sint(types::F64, input),
@@ -2745,7 +2842,7 @@ fn define_and_collect_safepoints<M: Module>(
     clif_ctx: &mut ClifContext,
     safepoints: &mut Vec<EmittedSafepoint>,
     safepoint_offsets: &mut Vec<u32>,
-) -> Result<Vec<(u32, ChainId)>, CompilerError> {
+) -> Result<frame_table::CallSites, CompilerError> {
     let compiled = clif_ctx
         .compiled_code()
         .expect("the function is compiled before it is defined");
@@ -3058,6 +3155,8 @@ mod tests {
             pending_exc_data,
             stack_limit_data,
             poll_requested_data: None,
+            calls_c: false,
+            watches_c_calls: false,
             monitor_data: None,
             no_switch_data: None,
             no_switch_names: FxHashMap::default(),
