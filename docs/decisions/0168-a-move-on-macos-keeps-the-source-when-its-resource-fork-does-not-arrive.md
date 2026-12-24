@@ -28,6 +28,7 @@ Issue 549 has the programs and their output, from one Mac with OpenJDK 25.0.5.1,
 - `fcopyfile` with `COPYFILE_XATTR` carries the fork.
 - On a full HFS+ volume `fsetxattr` returns 0 for a part that it didn't store, and so does `fsync` afterwards. A later part that fits leaves a hole and the right size. So the runtime copies the fork in parts and reads the size back after each one.
 - macOS refuses a fork of 5 bytes on ExFAT and FAT with `EINVAL` and takes one of 286. Such a move fails and keeps its source, where the JVM loses the fork without an exception.
+- `rmdir` on macOS removes a folder that holds only names that start with `._`, together with those files, and reports no error. The five volumes tried all did so.
 
 ## What is given up
 

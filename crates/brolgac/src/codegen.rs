@@ -23,7 +23,7 @@ use std::{
 };
 
 use brolga_frontend::{
-    CLASS_NAMES_HELPER, ClassOrigin, DeclaredNames, ProgramMetadata,
+    CLASS_NAMES_HELPER, ChainId, ClassOrigin, DeclaredNames, ProgramMetadata,
     java_dialect::{DispatchCall, ElemKind, JavaBinOpKind, JavaCmpPred, JavaUnaryOpKind},
     mangle_class_meta_symbol, mangle_method_symbol,
 };
@@ -32,7 +32,7 @@ use cranelift_codegen::{
     control::ControlPlane,
     ir::{
         AbiParam, Block as ClifBlock, BlockArg, InstBuilder, InstructionData, MemFlagsData, Opcode,
-        Signature, Type as ClifType, Value as ClifValue,
+        Signature, SourceLoc, Type as ClifType, Value as ClifValue,
         condcodes::{FloatCC, IntCC},
         types,
     },
@@ -86,7 +86,6 @@ use crate::{
     stack_check::{MAX_UNCHECKED_FRAME, StackChecks},
 };
 
-use brolga_frontend::ChainId;
 use brolga_rt::{
     RuntimeAbiType,
     gc::{
@@ -1902,6 +1901,8 @@ fn lower_function_body<M: Module>(
             cx.begin_op(handler, check_idx == Some(op_idx + 1));
             let chain = cx.state.frames.op_chains.get(&src_op).copied();
             cx.builder.set_srcloc(frame_table::chain_srcloc(chain));
+            cx.chain = chain;
+            cx.null_chain = cx.state.frames.null_chains.get(&src_op).copied();
 
             let op_obj = Operation::get_op_dyn(src_op, ctx);
             let Some(emitter) = op_cast::<dyn EmitCranelift>(&*op_obj) else {
@@ -1980,11 +1981,29 @@ fn record_ssa_value(
     }
 }
 
+/// The source locations of one null check: the op's own, and that of the call reporting a null,
+/// which also carries the exception's message.
+#[derive(Clone, Copy)]
+pub(crate) struct NullLocations {
+    op: SourceLoc,
+    report: SourceLoc,
+}
+
+impl NullLocations {
+    fn new(op: Option<ChainId>, report: Option<ChainId>) -> Self {
+        Self {
+            op: frame_table::chain_srcloc(op),
+            report: frame_table::chain_srcloc(report.or(op)),
+        }
+    }
+}
+
 fn emit_inline_null_check<M: ModuleEmitter + ?Sized>(
     builder: &mut FunctionBuilder,
     module: &mut M,
     runtime_funcs: &mut FxHashMap<String, FuncId>,
     obj: ClifValue,
+    locations: NullLocations,
     throw_bb: ClifBlock,
 ) -> Result<(), CompilerError> {
     let is_null = builder.ins().icmp_imm_s(IntCC::Equal, obj, 0);
@@ -1994,8 +2013,10 @@ fn emit_inline_null_check<M: ModuleEmitter + ?Sized>(
     builder.ins().brif(is_null, fail_bb, &[], ok_bb, &[]);
 
     builder.switch_to_block(fail_bb);
+    builder.set_srcloc(locations.report);
     call_runtime_void(builder, module, runtime_funcs, "jrt_throw_npe", &[])?;
     builder.ins().jump(throw_bb, &[]);
+    builder.set_srcloc(locations.op);
 
     builder.switch_to_block(ok_bb);
     Ok(())
@@ -2020,10 +2041,11 @@ fn emit_inline_bounds_check<M: ModuleEmitter + ?Sized>(
     idx: ClifValue,
     skip_null: bool,
     error: IndexError,
+    locations: NullLocations,
     throw_bb: ClifBlock,
 ) -> Result<(), CompilerError> {
     if !skip_null {
-        emit_inline_null_check(builder, module, runtime_funcs, arr, throw_bb)?;
+        emit_inline_null_check(builder, module, runtime_funcs, arr, locations, throw_bb)?;
     }
     let len = builder.ins().load(
         types::I32,
