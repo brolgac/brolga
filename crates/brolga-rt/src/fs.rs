@@ -1263,8 +1263,11 @@ pub unsafe extern "C" fn jrt_fs_copy_metadata(
     let clone = is_clone(from, to, attributes);
     // The mode may forbid every attribute, so these come while the copy is still private. Outside
     // a clone the JVM's copy of a read-only file loses the attributes, but the fork is contents.
+    // Only a file has a fork. HFS+ answers `EPERM` when asked for a folder's.
     #[cfg(target_os = "macos")]
-    if let Err(error) = copy_resource_fork(from, to) {
+    if attributes[ATTR_KIND] != KIND_DIRECTORY
+        && let Err(error) = copy_resource_fork(from, to)
+    {
         // Whatever did arrive is of no use.
         // SAFETY: The name is a C string.
         unsafe { libc::fremovexattr(to, RESOURCE_FORK.as_ptr(), 0) };
@@ -2493,9 +2496,11 @@ fn copy_extended_attributes(from: i32, to: i32) {
 /// without a fork.
 ///
 /// It goes in one call, whatever its size. When it goes in parts and the volume fills up, APFS can
-/// refuse to remove the part that arrived.
+/// refuse to remove the part that arrived. macOS reads and writes at most `LARGEST` bytes in a call and
+/// does not say that it left out the rest, so a larger fork is refused.
 #[cfg(target_os = "macos")]
 fn copy_resource_fork(from: i32, to: i32) -> Result<(), i32> {
+    const LARGEST: usize = i32::MAX as usize;
     let name = RESOURCE_FORK.as_ptr();
     // SAFETY: `name` is a C string, and a null value of no length asks for the size.
     let size_of = |fd| unsafe { libc::fgetxattr(fd, name, std::ptr::null_mut(), 0, 0, 0) };
@@ -2506,6 +2511,9 @@ fn copy_resource_fork(from: i32, to: i32) -> Result<(), i32> {
     if size == 0 {
         return Ok(());
     }
+    if size > LARGEST {
+        return Err(libc::EFBIG);
+    }
     let mut fork: Vec<u8> = Vec::new();
     fork.try_reserve_exact(size).map_err(|_| libc::ENOMEM)?;
     fork.resize(size, 0);
@@ -2514,16 +2522,19 @@ fn copy_resource_fork(from: i32, to: i32) -> Result<(), i32> {
     if read < 0 {
         return Err(errno());
     }
-    // SAFETY: `name` is a C string and the first `read` bytes of `fork` are filled.
-    if unsafe { libc::fsetxattr(to, name, fork.as_ptr().cast(), read as usize, 0, 0) } < 0 {
+    // SAFETY: `name` is a C string and `fork` holds `size` bytes.
+    if unsafe { libc::fsetxattr(to, name, fork.as_ptr().cast(), size, 0, 0) } < 0 {
         return Err(errno());
     }
     // A full HFS+ volume reports success for a fork it did not store.
-    if size_of(to) == read {
-        Ok(())
-    } else {
-        Err(libc::ENOSPC)
+    if size_of(to) != size as isize {
+        return Err(libc::ENOSPC);
     }
+    // Another program changed the fork meanwhile, so what arrived may be a part of it.
+    if read != size as isize || size_of(from) != size as isize {
+        return Err(libc::EIO);
+    }
+    Ok(())
 }
 
 /// Whether the JVM's copy of the file `from` to `to` is a clone, which macOS makes within an APFS
@@ -3213,6 +3224,31 @@ mod tests {
         );
         assert_eq!(usize::try_from(n).expect("the fork reads"), fork.len());
         assert!(arrived[..fork.len()] == fork[..], "the whole fork arrives");
+    }
+
+    /// macOS reads the first 2 GiB of a larger fork and reports success, so a move would delete a
+    /// source whose fork arrived cut. The test takes that much disk space for a moment.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_fork_too_large_for_one_call_is_refused() {
+        let base = std::env::temp_dir().join(format!("brolga-large-fork-{}", std::process::id()));
+        fs::create_dir_all(&base).expect("a scratch folder");
+        let [source, target] = ["source", "target"].map(|name| {
+            fs::write(base.join(name), "x").expect("a file");
+            fs::File::options()
+                .read(true)
+                .write(true)
+                .open(base.join(name))
+                .expect("it opens")
+        });
+        fs::File::create(base.join("source/..namedfork/rsrc"))
+            .and_then(|fork| fork.set_len(i32::MAX as u64 + 1))
+            .expect("its fork");
+        let copied = copy_resource_fork(source.as_raw_fd(), target.as_raw_fd());
+        let arrived = fs::metadata(base.join("target/..namedfork/rsrc")).map_or(0, |m| m.len());
+        fs::remove_dir_all(&base).expect("the folder goes");
+        assert_eq!(copied, Err(libc::EFBIG));
+        assert_eq!(arrived, 0);
     }
 
     #[test]

@@ -4323,6 +4323,20 @@ fn a_move_to_a_small_volume_keeps_the_resource_fork_or_the_source() {
         fs::create_dir(&folder).expect("a folder on the volume");
         let (source, target) = (sources.path().join("source"), folder.join("target"));
         for (label, exe) in &program.executables {
+            // HFS+ refuses to say whether a folder has a fork, which is not a fork that is lost.
+            fs::create_dir(&target).expect("a folder to move back");
+            let output = Command::new(exe)
+                .args([&target, &source])
+                .test_output(&format!("{label}, a folder from {file_system}"));
+            assert_eq!(
+                output.stdout, b"moved\n",
+                "{label}, {file_system}: {output:?}"
+            );
+            assert!(
+                !target.exists(),
+                "{label}, {file_system}: the folder is still there"
+            );
+            fs::remove_dir(&source).expect("the folder arrived");
             for (fork, mode, replaces) in [
                 (&small, 0o644, false),
                 (&small, 0o444, false),

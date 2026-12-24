@@ -1800,7 +1800,7 @@ tests = ["crates/brolgac/tests/file_trees/mod.rs::a_move_to_a_small_volume_keeps
 [[difference]]
 row = "File system"
 category = "allowed"
-text = "On macOS, a copy or move with `REPLACE_EXISTING` onto a folder that holds only names starting with `._` throws `DirectoryNotEmptyException`. On OpenJDK it replaces the folder, and those files are lost."
+text = "On macOS, a copy or move with `REPLACE_EXISTING` onto a folder that can be listed and holds only names starting with `._` throws `DirectoryNotEmptyException`. On OpenJDK it replaces the folder, and those files are lost."
 decision = "0168"
 quote = "A non-empty directory cannot be replaced."
 page = "java.base/java/nio/file/Files.html"
