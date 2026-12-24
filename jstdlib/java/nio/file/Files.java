@@ -799,6 +799,45 @@ public final class Files {
         return paths;
     }
 
+    /**
+     * Opens a directory whose entries a walk asks for later, so that a missing or unreadable one
+     * fails now. {@link #readEntries} or {@code NativeFiles.closeDirectory} takes the handle.
+     */
+    static long openEntries(Path dir) throws IOException {
+        long handle = NativeFiles.openDirectory(UnixPath.of(dir).systemPath());
+        if (handle == -NativeFiles.ENOTDIR) {
+            throw new NotDirectoryException(dir.toString());
+        }
+        if (handle < 0) {
+            throw NativeFiles.nioException((int) -handle, dir.toString(), null);
+        }
+        return handle;
+    }
+
+    /**
+     * The entries the directory that {@code handle} holds open has now, in the order it returns
+     * them, and closes it. The directory was {@code dir} when it was opened.
+     */
+    static List<Path> readEntries(Path dir, long handle) throws IOException {
+        try {
+            List<Path> paths = new ArrayList<>();
+            int[] errno = new int[1];
+            String name;
+            while ((name = NativeFiles.directoryName(handle, errno)) != null) {
+                paths.add(dir.resolve(name));
+            }
+            if (errno[0] == NativeFiles.EILSEQ) {
+                throw undecodableName(dir);
+            }
+            if (errno[0] != 0) {
+                throw NativeFiles.nioException(errno[0], dir.toString(), null);
+            }
+            return paths;
+        } finally {
+            NativeFiles.closeDirectory(handle);
+        }
+    }
+
     /** The directory's entries, in the order the directory returns them. */
     public static Stream<Path> list(Path dir) throws IOException {
         return entries(dir).stream();

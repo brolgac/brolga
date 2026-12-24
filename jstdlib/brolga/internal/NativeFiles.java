@@ -206,11 +206,12 @@ public final class NativeFiles {
     }
 
     /**
-     * Creates a file or directory that only its owner can use, and stores in {@code granted[0]}
-     * the mode creating it with {@code mode} gave. Returns a descriptor open for writing for a
-     * file, and 0 for a directory.
+     * Creates a file or folder for its owner alone, as {@code path} in {@code folder}, and fills
+     * {@code made}, {@link #ATTR_SLOTS} zeros, as {@link #attributes} does, with the mode that {@code
+     * mode} gave before that. Returns a file's descriptor, open for writing, else 0. A failure removes
+     * nothing: {@link #ATTR_KIND} is then nonzero if created, {@link #ATTR_INODE} 0 if not looked at.
      */
-    public static native int createPrivate(byte[] path, int mode, int directory, long[] granted);
+    public static native int createPrivate(int folder, byte[] path, int mode, int directory, long[] made);
 
     /**
      * Gives {@code to}, made by {@link #createPrivate}, the owner, mode, extended attributes and
@@ -218,7 +219,7 @@ public final class NativeFiles {
      */
     public static native int copyMetadata(int from, int to, long[] attributes, int granted);
 
-    public static native int copyLinkOwner(byte[] path, long[] attributes);
+    public static native int copyLinkOwner(int folder, byte[] path, long[] attributes);
 
     private static native void randomBytes(byte[] b);
 
@@ -455,27 +456,35 @@ public final class NativeFiles {
 
     /**
      * Fills {@link #ATTR_SLOTS} longs, as {@link #attributes} does, for the file open as
-     * {@code fd}, which may come from {@link #openPath}.
+     * {@code fd}, which may come from {@link #openPath}. This and {@link #attributesIn} give the
+     * creation time with its fraction on macOS too.
      */
     public static native int descriptorAttributes(int fd, long[] out);
 
     /**
-     * Opens the file or folder at {@code path} itself, a link too, without reading it. The
-     * descriptor keeps the file's inode number from going to another file.
+     * Opens the file or folder {@code name} in {@code folder} itself, a link too, without reading
+     * it. The descriptor keeps the file's inode number from going to another file.
      */
-    public static native int openPath(byte[] path);
+    public static native int openPath(int folder, byte[] name);
 
     /**
-     * Renames {@code from} to {@code to}, two names in the folder {@code folder}, and fails with
-     * {@code EEXIST} when {@code to} exists. No path is longer than a name.
+     * The number of entries in the directory that {@code fd}, from {@link #openPath}, holds open,
+     * whatever its path names now; or a negated errno, also when a read fails part way. {@code
+     * procPath} is {@code /proc/self/fd/<fd>}, by which Linux reaches the directory.
      */
-    public static native int renameIn(byte[] folder, byte[] from, byte[] to);
+    public static native int countHeld(byte[] procPath, int fd);
+
+    /**
+     * Renames {@code from} in {@code fromFolder} to {@code to} in {@code toFolder}. With {@code replace} 0
+     * an existing {@code to} fails with {@code EEXIST}, or is replaced where only a plain rename works.
+     */
+    public static native int renameIn(int fromFolder, byte[] from, int toFolder, byte[] to, int replace);
 
     /** {@link #attributes} for the entry {@code name} in {@code folder}, never following a link. */
-    public static native int attributesIn(byte[] folder, byte[] name, long[] out);
+    public static native int attributesIn(int folder, byte[] name, long[] out);
 
     /** {@link #remove} for the entry {@code name} in {@code folder}. */
-    public static native int removeIn(byte[] folder, byte[] name, int directory);
+    public static native int removeIn(int folder, byte[] name, int directory);
 
     /** {@code readlink} of the link that {@code fd} holds open without following it. */
     private static native int descriptorReadlink(int fd, byte[] buf);
@@ -491,6 +500,59 @@ public final class NativeFiles {
         while (n > buf.length) {
             buf = new byte[n];
             n = descriptorReadlink(fd, buf);
+        }
+        if (n < 0) {
+            errno[0] = -n;
+            return null;
+        }
+        byte[] terminated = new byte[n + 1];
+        System.arraycopy(buf, 0, terminated, 0, n);
+        return terminated;
+    }
+
+    /*
+     * A call that takes a folder and a name inside it reaches the file by no path longer than the
+     * name. The folder is a descriptor from openFolder, which stays on that folder whatever its
+     * path names later, or WHOLE_PATH with a whole path for the name. What copies add to this
+     * class goes at its end, because a line that moves changes the bytes of other programs.
+     */
+
+    /** In place of a folder: the name that goes with it is a whole path. */
+    public static final int WHOLE_PATH = -1;
+
+    /** Linux's number; macOS has another, which reaches Java unchanged. */
+    public static final int ENAMETOOLONG = 36;
+
+    /** Opens the folder at {@code path} and returns its descriptor, which {@link #close} closes. */
+    public static native int openFolder(byte[] path);
+
+    /** {@link #create} for {@code name} in {@code folder}. */
+    public static native int createIn(int folder, byte[] name, int mode);
+
+    /** {@link #mkdirWithMode} for {@code name} in {@code folder}. */
+    public static native int mkdirIn(int folder, byte[] name, int mode);
+
+    /** {@link #symlink} at {@code name} in {@code folder}. */
+    public static native int symlinkIn(byte[] target, int folder, byte[] name);
+
+    /** Opens the folder {@code name} in {@code folder} for reading, not following a link. */
+    public static native int openFolderIn(int folder, byte[] name);
+
+    /**
+     * The number of entries in the folder {@code name} in {@code folder}, or a negated errno, also
+     * when a read fails part way. A link there is not followed.
+     */
+    public static native int countIn(int folder, byte[] name);
+
+    private static native int readlinkIn(int folder, byte[] name, byte[] buf);
+
+    /** {@link #linkTarget} for the link {@code name} in {@code folder}. */
+    public static byte[] linkTargetIn(int folder, byte[] name, int[] errno) {
+        byte[] buf = new byte[256];
+        int n = readlinkIn(folder, name, buf);
+        while (n > buf.length) {
+            buf = new byte[n];
+            n = readlinkIn(folder, name, buf);
         }
         if (n < 0) {
             errno[0] = -n;
