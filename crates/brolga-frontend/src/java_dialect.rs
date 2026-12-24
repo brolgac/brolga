@@ -3191,6 +3191,7 @@ impl JavaCheckReceiverOp {
     name = "java.throw",
     format = "$0",
     interfaces = [NOpdsInterface<1>, NResultsInterface<0>],
+    attributes = (java_throw_nonnull: IntegerAttr),
     verifier = "succ",
 )]
 pub struct JavaThrowOp;
@@ -3206,6 +3207,17 @@ impl JavaThrowOp {
             0,
         );
         Self { op }
+    }
+
+    /// Whether the optimizer proved the thrown reference non-null.
+    pub fn is_nonnull(&self, ctx: &Context) -> bool {
+        self.get_attr_java_throw_nonnull(ctx)
+            .is_some_and(|a| Into::<APInt>::into(a.clone()).to_u32() != 0)
+    }
+
+    pub fn set_nonnull(&self, ctx: &mut Context) {
+        let u32_ty = IntegerType::get(ctx, 32, Signedness::Unsigned);
+        self.set_attr_java_throw_nonnull(ctx, IntegerAttr::new(u32_ty, APInt::from_u32(1, bw(32))));
     }
 }
 
