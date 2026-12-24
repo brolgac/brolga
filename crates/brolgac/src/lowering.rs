@@ -1668,6 +1668,12 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "(J)I",
         "jrt_local_utc_offset",
     ),
+    static_rt(
+        "java/nio/file/CommonContentTypes",
+        "onMacOS",
+        "()I",
+        "jrt_on_macos",
+    ),
     static_rt("java/util/UUID", "randomBytes", "([B)V", "jrt_random_bytes"),
     static_rt(
         crate::tasks::SCHEDULER_CLASS,
