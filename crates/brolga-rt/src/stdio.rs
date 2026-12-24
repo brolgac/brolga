@@ -232,10 +232,31 @@ pub(crate) fn locale_codeset() -> Vec<u8> {
     }
 }
 
+/// The codesets of the locales on macOS that the JVM encodes the standard streams in and this
+/// runtime does not. For any other it has no charset, writes UTF-8 and still names the codeset, as
+/// `eucJP` or `UTF-8@latin`. Found by asking the JVM for each codeset that `locale -a` lists.
+#[cfg(target_os = "macos")]
+const CODESETS_ONLY_THE_JVM_WRITES: [&[u8]; 11] = [
+    b"CP1251",
+    b"CP866",
+    b"GB18030",
+    b"ISO8859-13",
+    b"ISO8859-2",
+    b"ISO8859-4",
+    b"ISO8859-5",
+    b"ISO8859-7",
+    b"ISO8859-9",
+    b"KOI8-R",
+    b"KOI8-U",
+];
+
 /// The name of the encoding the standard streams use for a locale codeset: the codeset itself
-/// when the streams support it, else UTF-8.
+/// when the streams support it, else UTF-8. On macOS it is also the codeset where the JVM names it
+/// and writes UTF-8.
 pub(crate) fn stream_encoding_name(codeset: &[u8]) -> &[u8] {
     match stream_encoding(codeset) {
+        #[cfg(target_os = "macos")]
+        StreamEncoding::Utf8 if !CODESETS_ONLY_THE_JVM_WRITES.contains(&codeset) => codeset,
         StreamEncoding::Utf8 => b"UTF-8",
         StreamEncoding::Ascii | StreamEncoding::Latin1 | StreamEncoding::Latin9 => codeset,
     }
@@ -356,6 +377,23 @@ pub unsafe extern "C" fn jrt_fd_write_hooked(
 #[cfg(test)]
 mod tests {
     use super::decode_utf8_like_jvm;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_streams_name_a_codeset_only_when_the_jvm_writes_the_same_bytes() {
+        for (codeset, named) in [
+            ("UTF-8", "UTF-8"),
+            ("UTF-8@latin", "UTF-8@latin"),
+            ("eucJP", "eucJP"),
+            ("US-ASCII", "US-ASCII"),
+            ("ISO8859-15", "ISO8859-15"),
+            ("KOI8-R", "UTF-8"),
+            ("GB18030", "UTF-8"),
+        ] {
+            let name = super::stream_encoding_name(codeset.as_bytes());
+            assert_eq!(name, named.as_bytes(), "{codeset}");
+        }
+    }
 
     /// Each case's expected UTF-16 units were printed by `new String(bytes, UTF_8)` on the JVM.
     #[test]
