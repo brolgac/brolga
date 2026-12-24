@@ -72,7 +72,7 @@ public final class NativeFiles {
     public static final int TIMES_NOFOLLOW = 1;
     public static final int TIMES_MODIFIED = 2;
     public static final int TIMES_ACCESSED = 4;
-    /** The creation time, which Linux ignores and macOS sets to a whole second. */
+    /** The creation time, which Linux ignores. */
     public static final int TIMES_CREATED = 8;
 
     public static final int ACCESS_READ = 4;

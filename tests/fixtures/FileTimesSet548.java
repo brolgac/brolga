@@ -42,7 +42,8 @@ public class FileTimesSet548 {
     /** The creation and modification time of the file itself. */
     static String times(Path path) throws IOException {
         BasicFileAttributes a = view(path, LinkOption.NOFOLLOW_LINKS).readAttributes();
-        return "created " + shown(a.creationTime()) + ", modified " + shown(a.lastModifiedTime());
+        return "created " + shown(a.creationTime()) + ", modified " + shown(a.lastModifiedTime()) + ", accessed "
+                + shown(a.lastAccessTime());
     }
 
     private static String shown(FileTime time) {
@@ -58,7 +59,7 @@ public class FileTimesSet548 {
                 step(name + " " + time, () -> {
                     Path file = file();
                     Files.setAttribute(file, name, at(time));
-                    return times(file) + ", accessed " + shown((FileTime) Files.getAttribute(file, "lastAccessTime"));
+                    return times(file);
                 });
             }
         }
@@ -99,6 +100,14 @@ public class FileTimesSet548 {
             Path file = file();
             view(file).setTimes(older, null, null);
             view(file).setTimes(null, null, some);
+            return times(file);
+        });
+        // Setting the access time alone can move the creation time.
+        step("older, then created, then accessed", () -> {
+            Path file = file();
+            view(file).setTimes(older, null, null);
+            view(file).setTimes(null, null, some);
+            view(file).setTimes(null, some, null);
             return times(file);
         });
         step("folder", () -> {

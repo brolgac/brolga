@@ -905,7 +905,8 @@ public final class Files {
         }
         if (length > 0) {
             String[] fields = new String(store, 0, length, NativeFiles.pathCharset()).split("\0");
-            return new UnixFileStore(fields[0], fields[1], fields[2], fields[3].equals("ro"));
+            long device = StatAttributes.read(path, true).value(NativeFiles.ATTR_DEVICE);
+            return new UnixFileStore(fields[0], fields[1], fields[2], fields[3].equals("ro"), device);
         }
         String real = UnixPath.of(path).toRealPath().toString();
         String selectedMount = null;
@@ -941,7 +942,8 @@ public final class Files {
         if (selectedMount == null) {
             throw new IOException("No file store for " + path);
         }
-        return new UnixFileStore(selectedMount, selectedName, selectedType, selectedReadOnly);
+        long device = StatAttributes.read(path, true).value(NativeFiles.ATTR_DEVICE);
+        return new UnixFileStore(selectedMount, selectedName, selectedType, selectedReadOnly, device);
     }
 
     private static String decodeMountField(String encoded) {

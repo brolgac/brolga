@@ -37,7 +37,8 @@ final class AttributeViews {
 
     /**
      * Sets the times; a null one stays as it is, and the creation time stays on Linux. A time with a
-     * fraction of a second before 1970 is the epoch there, and is kept on macOS.
+     * fraction of a second before 1970 is the epoch there. macOS keeps the fraction, and reading a
+     * creation time drops it.
      */
     static void setTimes(Path path, boolean follow, FileTime modified, FileTime accessed, FileTime created)
             throws IOException {

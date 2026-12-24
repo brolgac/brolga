@@ -17,7 +17,8 @@ public class FileDifferences548 {
             FileTime asked = FileTime.from(Instant.EPOCH.minusNanos(before));
             Files.setLastModifiedTime(file, asked);
             FileTime got = Files.getLastModifiedTime(file);
-            System.out.println(got.equals(asked) || got.toMillis() == 0 ? "ok" : before + " ns before 1970 gave " + got);
+            FileTime wanted = System.getProperty("os.name").equals("Linux") ? FileTime.fromMillis(0) : asked;
+            System.out.println(got.equals(wanted) ? "ok" : before + " ns before 1970 gave " + got);
             Files.delete(file);
         }
 
