@@ -54,10 +54,14 @@ public class ForeignAccess {
         values();
     }
 
+    // More bytes than the system grants. macOS grants 32 TiB, and a JVM then dies while it
+    // fills them with zeros.
+    static final long TOO_LARGE = System.getProperty("os.name").startsWith("Mac") ? 1L << 62 : 1L << 45;
+
     static void allocation() {
         Arena a = Arena.ofConfined();
         long[] sizes = {-1, Long.MIN_VALUE, 0, 1, Long.MAX_VALUE, Long.MAX_VALUE - 6, Long.MAX_VALUE - 7, Long.MAX_VALUE - 15,
-            Long.MAX_VALUE - 4095, 1L << 62, 1L << 45, (1L << 45) + 1};
+            Long.MAX_VALUE - 4095, 1L << 62, TOO_LARGE, TOO_LARGE + 1};
         for (long size : sizes) {
             t("alloc size " + size, () -> a.allocate(size).byteSize());
             t("alloc size " + size + " align 16", () -> a.allocate(size, 16).byteSize());
@@ -83,7 +87,7 @@ public class ForeignAccess {
 
     static void refusals() {
         for (long align : new long[] {16, 32}) {
-            t("refused " + align, () -> Arena.global().allocate((1L << 45) + 9, align));
+            t("refused " + align, () -> Arena.global().allocate(TOO_LARGE + 9, align));
         }
         t("neg and bad alignment", () -> Arena.global().allocate(-1, 3));
     }
