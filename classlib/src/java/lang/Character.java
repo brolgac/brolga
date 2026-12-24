@@ -188,10 +188,9 @@ public final class Character extends Object implements java.io.Serializable, Com
         return codePoint >= MIN_SUPPLEMENTARY_CODE_POINT ? 2 : 1;
     }
 
-    // brolgac: plain arithmetic, so arguments that are not surrogates give the JDK's results.
     public static int toCodePoint(char high, char low) {
-        return (high << 10) + low
-                + (MIN_SUPPLEMENTARY_CODE_POINT - (MIN_HIGH_SURROGATE << 10) - MIN_LOW_SURROGATE);
+        // Each half carries 10 bits above its base. Nothing is checked.
+        return MIN_SUPPLEMENTARY_CODE_POINT + ((high - MIN_HIGH_SURROGATE) << 10) + (low - MIN_LOW_SURROGATE);
     }
 
     public static int codePointAt(CharSequence seq, int index) {

@@ -69,6 +69,11 @@ fn utf8_encoding_and_line_counting_match_openjdk_at_every_boundary() {
 }
 
 #[test]
+fn small_library_methods_behave_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("FlaggedMethods", &[]);
+}
+
+#[test]
 fn rewritten_library_callbacks_match_openjdk() {
     assert_fixture_parity_all_modes("Rewrite464Callbacks", &[]);
 }

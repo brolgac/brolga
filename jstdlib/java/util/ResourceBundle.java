@@ -231,46 +231,50 @@ public abstract class ResourceBundle {
         cache.clear();
     }
 
-    /**
-     * Searches the requested locale's candidates, then each fallback locale's. A base bundle
-     * found for a locale with other candidates is kept only if no fallback finds a better one.
-     */
     private static ResourceBundle find(String baseName, Locale locale, Control control,
             Object[] found) {
         Objects.requireNonNull(baseName);
         Objects.requireNonNull(locale);
         Objects.requireNonNull(control);
+        // Step 1: a bundle cached for the requested locale is returned with no call on the
+        // control (LibBundleProbe, "one fr_FR").
         ResourceBundle cached = cache.get(key(baseName, locale));
         if (cached != null && cached != NONE) {
             return cached;
         }
-        Object[] saved = classes();
+        Object[] outer = classes();
         setClasses(found);
         try {
             ResourceBundle base = null;
+            // The fallback ends only with null: a locale may come back (LibBundleProbe, "cycle").
             for (Locale target = locale; target != null;
                     target = control.getFallbackLocale(baseName, target)) {
+                // Step 3, for the requested locale and again for each fallback.
                 List<Locale> candidates = control.getCandidateLocales(baseName, target);
+                if (candidates == null || candidates.isEmpty()) {
+                    throw new IllegalArgumentException("Invalid Control: getCandidateLocales");
+                }
+                // Step 4; chain also links the parents, which is step 7.
                 ResourceBundle bundle = chain(baseName, candidates, control);
-                if (bundle == null) {
-                    continue;
-                }
-                if (!bundle.locale.equals(Locale.ROOT) || candidates.size() == 1) {
-                    return bundle;
-                }
-                if (base == null) {
+                if (bundle != null) {
+                    // Step 5: any bundle but the base one ends the search, and so does the base
+                    // bundle when the root locale was the only candidate. Otherwise it is held.
+                    if (!Locale.ROOT.equals(bundle.locale) || candidates.size() == 1) {
+                        return bundle;
+                    }
                     base = bundle;
                 }
+                // Step 6 is the loop's next locale.
             }
             if (base != null) {
                 return base;
             }
+            String className = baseName + "_" + locale;
+            throw new MissingResourceException(
+                    "Can't find bundle for base name " + baseName + ", locale " + locale, className, "");
         } finally {
-            setClasses(saved);
+            setClasses(outer);
         }
-        throw new MissingResourceException(
-                "Can't find bundle for base name " + baseName + ", locale " + locale,
-                baseName + "_" + locale, "");
     }
 
     private static CacheKey key(String baseName, Locale locale) {

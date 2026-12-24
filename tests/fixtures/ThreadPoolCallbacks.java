@@ -1152,5 +1152,29 @@ public class ThreadPoolCallbacks {
         waitsThatDoNotWait();
         endsOfWaits();
         waitsAndFlags();
+        coreTimeOutSetTwice();
+    }
+
+    /** Only turning the core time-out on wakes the threads that wait. */
+    static void coreTimeOutSetTwice() throws Exception {
+        AtomicInteger interrupts = new AtomicInteger();
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(2, 2, 1, TimeUnit.HOURS, new LinkedBlockingQueue<>(),
+                task -> new Thread(task) {
+                    @Override
+                    public void interrupt() {
+                        interrupts.incrementAndGet();
+                        super.interrupt();
+                    }
+                });
+        pool.prestartAllCoreThreads();
+        pause();
+        for (boolean value : new boolean[] {false, true, true, false, false}) {
+            pool.allowCoreThreadTimeOut(value);
+            pause();
+            System.out.println("core time-out " + value + ": interrupts " + interrupts.get() + " pool "
+                    + pool.getPoolSize());
+        }
+        pool.shutdownNow();
+        terminate(pool);
     }
 }

@@ -72,5 +72,39 @@ public class Base64Decode {
                 System.out.println(out);
             }
         }
+            // Pad counts after each unit length, the bits left over, and the URL decoder's ending.
+        for (String in : new String[] {"Q==", "Q===", "QQ===", "QQ===x", "QUI=\r\n=", "=x", "=QUJD", "QUJD=QUJD", "QR", "QR==",
+            "Qf", "QUJ", "QUJ=", "-_8=", "-_8=x", "-_+=", "QU J=", "QUJD QQ== "}) {
+            for (int kind = 0; kind < 3; kind++) {
+                into(kind, in);
+            }
+        }
+        // What lies in the array beyond the buffer's limit is not read: here the second pad, a digit
+        // and a pad.
+        for (String[] c : new String[][] {{"QQ=", "="}, {"QQ", "=="}, {"QUJ", "D"}, {"QUI", "="}, {"Q", "UJD"}, {"QQ==", "x"}}) {
+            byte[] array = (c[0] + c[1]).getBytes(StandardCharsets.ISO_8859_1);
+            for (int kind = 0; kind < 3; kind++) {
+                try {
+                    ByteBuffer result = DECODERS[kind].decode(ByteBuffer.wrap(array, 0, c[0].length()));
+                    System.out.println(NAMES[kind] + " limit \"" + c[0] + "|" + c[1] + "\": wrote " + result.remaining());
+                } catch (IllegalArgumentException e) {
+                    System.out.println(NAMES[kind] + " limit \"" + c[0] + "|" + c[1] + "\": " + e.getMessage());
+                }
+            }
+        }
+        // The destination is the source array.
+        for (String in : new String[] {"QUJDREVGR0hJSktM", "QUJD\r\nREVG\r\nRw==", "QUJDREVGRw==x", "QUJDREVG*"}) {
+            for (int kind : new int[] {0, 2}) {
+                byte[] array = in.getBytes(StandardCharsets.ISO_8859_1);
+                String result;
+                try {
+                    result = "wrote " + DECODERS[kind].decode(array, array);
+                } catch (IllegalArgumentException e) {
+                    result = e.getMessage();
+                }
+                System.out.println(NAMES[kind] + " in place \"" + visible(in) + "\": " + result + " "
+                        + visible(new String(array, StandardCharsets.ISO_8859_1)));
+            }
+        }
     }
 }

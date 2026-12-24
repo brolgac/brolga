@@ -35,7 +35,9 @@ public class GlobBrackets {
                 line.append(matcher.matches(Path.of(name)) ? '1' : '0');
             }
         } catch (PatternSyntaxException e) {
-            line.append(e.getDescription()).append(" @").append(e.getIndex())
+            // After a quotation the JVM's index counts in another text than the pattern (docs/jdk-differences.md).
+            boolean quoted = e.getPattern().contains("\\Q");
+            line.append(e.getDescription()).append(" @").append(quoted ? "?" : e.getIndex())
                     .append(" in ").append(printable(e.getPattern()));
         }
         System.out.println(line);

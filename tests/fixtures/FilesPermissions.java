@@ -1,4 +1,5 @@
 import java.io.IOException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -47,7 +48,59 @@ public class FilesPermissions {
         access();
         creating();
         initialAttributes();
+        createDirectoriesCases();
         temporaries();
+    }
+
+    /** createDirectories: what is made and what a failure names. */
+    static void createDirectoriesCases() throws IOException {
+        Files.createDirectory(Path.of("cd"));
+        Files.createFile(Path.of("cd/f"));
+        Files.createSymbolicLink(Path.of("cd/dangling"), Path.of("nowhere"));
+        Files.createSymbolicLink(Path.of("cd/loop"), Path.of("loop"));
+        Files.createDirectory(Path.of("cd/real"));
+        Files.createSymbolicLink(Path.of("cd/link"), Path.of("real"));
+        Files.createSymbolicLink(Path.of("cd/filelink"), Path.of("f"));
+        String here = Path.of("").toAbsolutePath().toString();
+        for (String path : new String[] {"", ".", "..", "/", "cd", "cd/", "cd/f", "cd/link", "cd/filelink",
+            "cd/dangling", "cd/loop", "cd/f/a", "cd/f/a/b/c", "cd/filelink/a/b", "cd/dangling/a", "cd/dangling/a/b",
+            "cd/loop/a", "cd/loop/a/b", "cd/link/x", "cd/link/y/z", "cd/a/b/c", "cd/new/..", "cd/n2/.",
+            "cd/n3/../n4", "cd/n5/n6/../n7", "cd/f/..", "cd/f/../g", "cd/f/x/..", "cd/f/x/../y", "cd/f/x/../..",
+            "cd/a1/../a2/..", "cd/b1/b2/../..", "cd/../cd/h/i", "cd//j///k/", "/proc/version/a", "/proc/nope/a",
+            "cd/" + "x".repeat(300), "cd/m/" + "x".repeat(300) + "/z", "cd/a2/./..", "cd/b3/c3/./..",
+            "cd/u/./v", "cd/f/.", "cd/f/./g", "cd/f/x/y/../z", "cd/real/x/../../a3", "cd/m2/../f",
+            "cd/m3/../dangling", "cd/m4/../dangling/a", "cd/real/../dangling", "cd/real/../f", "cd/./dangling",
+            "cd/dangling/.", "cd/dangling/..", "cd/loop/.", "cd/loop/..", "cd/real/" + "x".repeat(300) + "/y",
+            "cd/" + "x".repeat(300) + "/..", "cd/n4/" + "x".repeat(300) + "/..",
+            "cd/o/" + "x".repeat(300) + "/../k",
+            Path.of("cd/dangling").toAbsolutePath().toString()}) {
+            String label = "createDirectories [" + path + "] ";
+            try {
+                Path given = Path.of(path);
+                Path made = Files.createDirectories(given, perms("rwxr-x---"));
+                System.out.println((label + (made == given) + " " + Files.isDirectory(made)).replace(here, "HERE"));
+            } catch (FileSystemException e) {
+                System.out.println((label + e.getClass().getSimpleName() + " " + e.getFile() + " " + e.getReason())
+                        .replace(here, "HERE"));
+            }
+        }
+        for (String path : new String[] {"cd", "cd/f", "cd/f/a", "cd/e/a"}) {
+            check("createDirectories refused attribute [" + path + "]",
+                    () -> Files.createDirectories(Path.of(path), new Custom("x:y", 1)));
+        }
+        check("createDirectories second attribute refused",
+                () -> Files.createDirectories(Path.of("cd/e/a"), perms("rwx------"), new Custom("x:y", 1)));
+        check("createDirectories nothing made", () -> Files.exists(Path.of("cd/e")));
+        check("createDirectories without owner write", () -> {
+            try {
+                return Files.createDirectories(Path.of("cd/w/a"), perms("r-x------"));
+            } catch (FileSystemException e) {
+                return e.getClass().getSimpleName() + " " + e.getFile().replace(here, "HERE") + " " + mode(Path.of("cd/w"));
+            }
+        });
+        try (var tree = Files.walk(Path.of("cd"))) {
+            System.out.println(tree.map(Path::toString).sorted().toList());
+        }
     }
 
     static void reading() {

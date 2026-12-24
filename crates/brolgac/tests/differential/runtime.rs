@@ -2746,6 +2746,11 @@ fn thread_names_flags_and_checks_match_openjdk() {
 }
 
 #[test]
+fn thread_builder_names_and_factory_state_match_openjdk() {
+    assert_fixture_parity_all_modes("ThreadNames", &[]);
+}
+
+#[test]
 fn thread_groups_and_stack_trace_listing_match_openjdk() {
     assert_fixture_parity_all_modes("ThreadGroups", &[]);
 }
@@ -4757,6 +4762,40 @@ fn nio_paths_follow_a_user_dir_option_in_every_call_as_on_openjdk() {
         "what each run left in the folder"
     );
     assert!(String::from_utf8_lossy(&native.stdout).contains("read back: nio"));
+}
+
+/// `Files.createDirectories` makes a missing `-Duser.dir` folder along with what is below it.
+#[test]
+fn create_directories_makes_a_missing_user_dir_folder_as_on_openjdk() {
+    let launched = Launched::new("UserDirNio");
+    let run = |native: bool| {
+        let base = TempDir::new().expect("a scratch folder");
+        let work = TempDir::new().expect("a scratch folder");
+        let missing = base.path().join("none");
+        let option = format!("-Duser.dir={}", missing.display());
+        let env = [(TOOL_OPTIONS, option.as_str()), ("MODE", "missing")];
+        let out = if native {
+            launched.native_in(work.path(), &env)
+        } else {
+            launched.jvm_in(work.path(), &env)
+        };
+        let named = missing.display().to_string();
+        let without = |bytes: &[u8]| {
+            String::from_utf8_lossy(bytes)
+                .replace(&named, "<base>")
+                .into_bytes()
+        };
+        let out = std::process::Output {
+            stdout: without(&out.stdout),
+            stderr: without(&out.stderr),
+            ..out
+        };
+        (out, missing.join("a/b").is_dir())
+    };
+    let (jvm, jvm_made) = run(false);
+    let (native, native_made) = run(true);
+    assert_same_output("UserDirNio missing", &native, &jvm);
+    assert_eq!(native_made, jvm_made, "what each run left");
 }
 
 /// A relative `-Duser.dir` gives `File.getCanonicalPath` the path as written, where it used to

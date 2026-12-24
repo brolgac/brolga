@@ -254,7 +254,7 @@ public class Random extends Object implements RandomGenerator, Serializable {
     }
 
     private static void checkRange(double origin, double bound) {
-        if (!(Double.NEGATIVE_INFINITY < origin && origin < bound && bound < Double.POSITIVE_INFINITY)) {
+        if (!Double.isFinite(origin) || !Double.isFinite(bound) || origin >= bound) {
             throw new IllegalArgumentException("bound must be greater than origin");
         }
     }

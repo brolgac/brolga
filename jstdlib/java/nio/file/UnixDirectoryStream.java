@@ -2,6 +2,7 @@ package java.nio.file;
 
 import java.io.IOException;
 import java.util.Iterator;
+import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.nio.file.attribute.BasicFileAttributeView;
@@ -53,17 +54,9 @@ class UnixDirectoryStream implements SecureDirectoryStream<Path> {
     }
 
     private static boolean follow(LinkOption[] options) {
-        boolean follow = true;
-        for (LinkOption option : options) {
-            if (option == LinkOption.NOFOLLOW_LINKS) {
-                follow = false;
-            } else if (option == null) {
-                throw new NullPointerException();
-            } else {
-                throw new AssertionError(option);
-            }
-        }
-        return follow;
+        // List.of refuses a null array and a null element wherever it stands, as the JVM does
+        // (FlaggedFacts "NOFOLLOW, null").
+        return !List.of(options).contains(LinkOption.NOFOLLOW_LINKS);
     }
 
     @Override

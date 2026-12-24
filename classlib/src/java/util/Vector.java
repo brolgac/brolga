@@ -706,14 +706,20 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     @Override
     @SuppressWarnings("unchecked")
     public synchronized void forEach(Consumer<? super E> action) {
+        // An empty vector refuses null too (LibWalkProbe).
         Objects.requireNonNull(action);
         int expected = modCount;
+        // The JVM walks the array and count it starts with, though a subclass can replace both
+        // (LibWalkProbe, "swap array", "cut count").
+        Object[] elements = elementData;
         int count = elementCount;
-        for (int i = 0; modCount == expected && i < count; i++) {
-            action.accept((E) elementData[i]);
-        }
-        if (modCount != expected) {
-            throw new ConcurrentModificationException();
+        for (int i = 0; i < count; i++) {
+            action.accept((E) elements[i]);
+            // No element follows a change, and a change at the last one is reported too
+            // (LibWalkProbe, "add at a", "add at c").
+            if (modCount != expected) {
+                throw new ConcurrentModificationException();
+            }
         }
     }
 

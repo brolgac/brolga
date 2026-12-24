@@ -66,6 +66,7 @@ public class BufferedReader extends Reader {
     }
 
     private void ensureOpen() throws IOException {
+        // close lets go of the source, so there is no other state to keep.
         if (in == null) {
             throw new IOException("Stream closed");
         }
@@ -302,6 +303,12 @@ public class BufferedReader extends Reader {
             if (in == null) {
                 return;
             }
+            // The reader stays open while the source closes, so the source can still read from it
+            // or close it again (FlaggedRewrite "read inside close", "close from inside close"). It
+            // is closed afterwards even if that threw ("unchecked close"). Source and buffer both
+            // go: a read during which the source closed this reader then throws
+            // NullPointerException at its next use of either, as on the JVM
+            // (BufferedReaderBlockReads "close in read": no chars copied, no ready asked).
             try {
                 in.close();
             } finally {
