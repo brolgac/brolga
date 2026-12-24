@@ -1073,7 +1073,9 @@ def add_macos_locales(add):
         add(NativeOnly(f"DefaultLocaleMessage[{tag}]", fixture("DefaultLocaleMessage"),
                        args=language(tag)["native_args"], shows=(
                            f"format | number formatting data for locale {shown}. The locale {shown} comes from "
-                           f"the environment (AppleLanguages={tag})", "US | 3")))
+                           f"the system settings (AppleLanguages={tag}). Run the program with "
+                           'JAVA_TOOL_OPTIONS="-Duser.language=en -Duser.country=US", '
+                           "or call Locale.setDefault(Locale.US) in it.", "US | 3")))
     add(NativeOnly("DefaultLocaleMessage[en-US]", fixture("DefaultLocaleMessage"),
                    args=language("en-US")["native_args"], shows=("format | 3\n", "US | 3")))
 

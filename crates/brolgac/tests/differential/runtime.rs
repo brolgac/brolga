@@ -321,6 +321,8 @@ fn host_facts_match_openjdk() {
         ("LC_ALL", "C"),
         ("LC_ALL", "xx_YY.UTF-8"),
         ("LC_ALL", "fr_CA.ISO8859-1"),
+        ("LC_ALL", "ja_JP.eucJP"),
+        ("LC_ALL", "sr_RS.UTF-8@latin"),
         ("TMPDIR", "/nowhere"),
         ("TZ", ""),
         ("TZ", ":Europe/Paris"),
@@ -354,6 +356,31 @@ fn host_facts_match_openjdk() {
         None,
         IrText::Drop,
     );
+}
+
+/// The environment and a `-D` option are read in the locale's charset, and as UTF-8 in every
+/// locale on macOS.
+#[test]
+fn text_from_the_host_matches_openjdk() {
+    for (variable, locale) in [
+        ("LC_ALL", ""),
+        ("LC_ALL", "C"),
+        ("LC_CTYPE", "C"),
+        ("LANG", "en_US"),
+        ("LC_ALL", "fr_CA.ISO8859-1"),
+        ("LC_ALL", "fr_FR.ISO8859-15"),
+        ("LC_ALL", "fr_FR.UTF-8"),
+    ] {
+        let mut env = vec![
+            ("HOST_TEXT", "caf\u{e9} \u{20ac} \u{4e16} \u{1f600}"),
+            ("HOST_\u{e9}", "name"),
+            (TOOL_OPTIONS, "-Dhost.text=\u{e9}\u{4e16}"),
+        ];
+        for name in ["LC_ALL", "LC_CTYPE", "LANG"] {
+            env.push((name, if name == variable { locale } else { "" }));
+        }
+        assert_fixture_parity_all_modes("HostText547", &env);
+    }
 }
 
 /// Program classes in `javax`, `sun`, `jdk` and `com.sun`, and a default-package class named

@@ -1237,8 +1237,8 @@ const CLS_JRT_SB: &str = "__jrt/StringBuilder";
 
 /// Owner of the file system natives in `fs.rs`.
 const NATIVE_FILES: &str = "brolga/internal/NativeFiles";
-/// The runtime function that names the encoding of file names. A build is for the system it runs
-/// on.
+/// The runtime function that names the encoding of file names, the environment and the host's
+/// properties. A build is for the system it runs on.
 const NAME_ENCODING: &str = if cfg!(target_os = "macos") {
     "jrt_name_encoding"
 } else {
@@ -1361,6 +1361,7 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     static_rt(CLS_SYSTEM, "readBytes", "(I[BII)I", "jrt_fd_read"),
     static_rt(CLS_SYSTEM, "availableBytes", "(I)I", "jrt_fd_available"),
     static_rt(CLS_SYSTEM, "localeEncoding", "()I", "jrt_locale_encoding"),
+    static_rt(CLS_SYSTEM, "hostEncoding", "()I", NAME_ENCODING),
     static_rt(
         CLS_SYSTEM,
         "environmentBlock",

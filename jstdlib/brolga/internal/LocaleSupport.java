@@ -15,7 +15,10 @@ public final class LocaleSupport {
         public final String country;
         public final String variant;
 
-        /** The {@code NAME=value} that chose the locale, or empty when none did. */
+        /**
+         * The {@code NAME=value} that chose the locale, or empty when none did. It is a variable of
+         * the environment, or {@code AppleLanguages} for the language of the macOS settings.
+         */
         public final String variable;
 
         Setting(String language, String script, String country, String variant, String variable) {
@@ -351,26 +354,40 @@ public final class LocaleSupport {
 
     /**
      * The exception for data the library lacks. When {@code locale} is a default that came from
-     * the environment, the program did not choose it, so the message says where it came from and
-     * how to get past it.
+     * the environment or the system's settings, the program did not choose it, so the message says
+     * where it came from and how to get past it.
      */
     public static UnsupportedOperationException missing(String message, Locale locale) {
-        String variable = environmentVariable(locale);
-        if (variable.isEmpty()) {
+        String setting = settingOf(locale);
+        if (setting.isEmpty()) {
             return new UnsupportedOperationException(message);
         }
-        return new UnsupportedOperationException(message + ". The locale " + locale
-                + " comes from the environment (" + variable + "). Run the program with LC_ALL=C.UTF-8,"
-                + " or call Locale.setDefault(Locale.US) in it.");
+        return new UnsupportedOperationException(message + ". The locale " + locale + " comes from the "
+                + (isSystemLanguage(setting) ? "system settings" : "environment") + " (" + setting
+                + "). Run the program with " + variableToSet(locale)
+                + ", or call Locale.setDefault(Locale.US) in it.");
     }
 
-    /** Whether {@code locale} is a default that a variable of the environment chose. */
-    public static boolean fromEnvironment(Locale locale) {
-        return !environmentVariable(locale).isEmpty();
+    /**
+     * The {@code NAME=value} that gives the program an English default in place of {@code locale},
+     * or empty when the program chose that locale itself.
+     */
+    public static String variableToSet(Locale locale) {
+        String setting = settingOf(locale);
+        if (setting.isEmpty()) {
+            return "";
+        }
+        return isSystemLanguage(setting) ? "JAVA_TOOL_OPTIONS=\"-Duser.language=en -Duser.country=US\""
+                : "LC_ALL=C.UTF-8";
+    }
+
+    /** Whether a setting is the language of macOS, which the locale variables do not change. */
+    private static boolean isSystemLanguage(String setting) {
+        return setting.startsWith("AppleLanguages=");
     }
 
     /** The {@code NAME=value} that chose {@code locale} as a default, or empty. */
-    private static String environmentVariable(Locale locale) {
+    private static String settingOf(Locale locale) {
         if (locale == formatDefault) {
             return format.variable;
         } else if (locale == displayDefault) {

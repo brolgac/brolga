@@ -642,6 +642,32 @@ fn a_default_locale_without_data_throws_with_its_source_and_both_ways_out() {
         run("LC_ALL=fr_FR.UTF-8 LC_CTYPE=de_DE.UTF-8")
             .contains("comes from the environment (LC_ALL=fr_FR.UTF-8)")
     );
+    // The language of the macOS settings is not the environment's, and `LC_ALL` doesn't change it.
+    for [languages, formats] in LANGUAGE_SETTINGS {
+        if !languages.starts_with("(de") {
+            continue;
+        }
+        let run = |options: Option<&str>| {
+            let output = Command::new(&exe_path)
+                .args(["-AppleLanguages", languages, "-AppleLocale", formats])
+                .env("LC_ALL", "C.UTF-8")
+                .envs(options.map(|options| ("JAVA_TOOL_OPTIONS", options)))
+                .test_output("DefaultLocaleMessage");
+            assert!(output.status.success(), "{languages}");
+            String::from_utf8(output.stdout).expect("UTF-8 output")
+        };
+        let said = run(None);
+        let first = said.lines().next().expect("a line");
+        assert!(
+            first.contains(" comes from the system settings (AppleLanguages=de")
+                && first.ends_with(
+                    "). Run the program with JAVA_TOOL_OPTIONS=\"-Duser.language=en \
+                     -Duser.country=US\", or call Locale.setDefault(Locale.US) in it."
+                ),
+            "{first}"
+        );
+        assert!(run(Some("-Duser.language=en -Duser.country=US")).starts_with("format | 3\n"));
+    }
     // A locale the machine lacks gives US English, which has data.
     if locales_take_effect("LANG=it_IT.UTF-8") {
         assert!(run("LANG=it_IT.UTF-8").starts_with("format | 3\n"));
