@@ -84,18 +84,17 @@ public class DecimalFormat extends NumberFormat {
                 out.append(literal);
                 return;
             }
-            for (int i = 0; i < pattern.length(); i++) {
-                char c = pattern.charAt(i);
-                if (c == '\'') {
-                    char escaped = pattern.charAt(++i);
-                    if (escaped != BREAK) {
-                        out.append(escaped);
-                    }
-                    continue;
-                }
+            for (int at = 0; at < pattern.length(); at++) {
+                char special = pattern.charAt(at);
                 int start = out.length();
                 NumberFormat.Field field = null;
-                switch (c) {
+                switch (special) {
+                    case '\'' -> {
+                        char quoted = pattern.charAt(++at);
+                        if (quoted != BREAK) {
+                            out.append(quoted);
+                        }
+                    }
                     case '%' -> {
                         out.append(symbols.getPercent());
                         field = NumberFormat.Field.PERCENT;
@@ -109,17 +108,18 @@ public class DecimalFormat extends NumberFormat {
                         field = NumberFormat.Field.SIGN;
                     }
                     case '¤' -> {
-                        if (i + 1 < pattern.length() && pattern.charAt(i + 1) == '¤') {
+                        // A doubled sign asks for the currency's three-letter code.
+                        if (pattern.startsWith("¤", at + 1)) {
+                            at++;
                             out.append(symbols.getInternationalCurrencySymbol());
-                            i++;
                         } else {
                             out.append(symbols.getCurrencySymbol());
                         }
                         field = NumberFormat.Field.CURRENCY;
                     }
-                    default -> out.append(c);
+                    default -> out.append(special);
                 }
-                if (field != null && fields != null) {
+                if (field != null && fields != null && out.length() > start) {
                     fields.add(field, base + start, base + out.length());
                 }
             }
@@ -350,83 +350,84 @@ public class DecimalFormat extends NumberFormat {
          * reading the number part, as the JDK does.
          */
         private Affix readAffix(NumberPart number) {
-            boolean prefix = number == null;
             StringBuilder text = new StringBuilder();
-            boolean quoted = false;
-            // An unquoted currency sign was the last thing read, and whether the number resumed since.
-            boolean afterCurrency = false;
-            boolean resumedSinceCurrency = false;
-            if (!prefix && !negativePart) {
+            // Whether the text ends in a currency sign that a second one would make international.
+            boolean loneSign = false;
+            if (number != null && !negativePart) {
                 noteExponentRun(number, 0);
             }
             while (i < pattern.length()) {
                 char c = pattern.charAt(i);
-                if (c == '\'') {
-                    if (i + 1 < pattern.length() && pattern.charAt(i + 1) == '\'') {
-                        appendLiteral(text, '\'');
-                        afterCurrency = false;
-                        i += 2;
-                        continue;
-                    }
-                    quoted = !quoted;
-                    i++;
-                    continue;
-                }
-                if (quoted) {
-                    // The JDK joins a quoted currency sign to an unquoted one just before it.
-                    if (c == '¤' && afterCurrency) {
-                        text.append(c);
-                    } else {
-                        appendLiteral(text, c);
-                    }
-                    afterCurrency = false;
-                    i++;
-                    continue;
-                }
-                if (prefix && (c == '#' || c == '0' || c == ',' || c == '.')) {
-                    break;
-                }
                 if (c == ';') {
-                    if (prefix) {
+                    if (number == null) {
                         throw malformed("Unquoted special character ';' in pattern");
                     }
                     break;
                 }
-                if (!prefix && (c == '#' || c == '0' || c == ',' || c == '.')) {
+                if ("#0,.".indexOf(c) >= 0) {
+                    if (number == null) {
+                        break;
+                    }
                     if (negativePart) {
                         skipNegativeNumber();
                     } else {
                         readNumber(number);
                         noteExponentRun(number, text.length());
                     }
-                    resumedSinceCurrency = true;
+                    // Currency signs on both sides of number characters stay two signs.
+                    if (loneSign && pattern.startsWith("¤", i)) {
+                        text.append('\'').append(Affix.BREAK);
+                        loneSign = false;
+                    }
+                    continue;
+                }
+                i++;
+                if (c == '\'') {
+                    if (pattern.startsWith("'", i)) {
+                        i++;
+                        appendLiteral(text, c);
+                        loneSign = false;
+                    } else {
+                        loneSign = readQuoted(text, loneSign);
+                    }
                     continue;
                 }
                 if (c == '%' || c == '‰') {
-                    if (percents++ > 0) {
+                    if (++percents > 1) {
                         throw malformed("Too many percent/per mille characters in pattern");
                     }
                     if (!negativePart) {
                         multiplierFound = c == '%' ? 100 : 1000;
                     }
                 }
-                if (c == '¤') {
-                    if (afterCurrency && resumedSinceCurrency) {
-                        text.append('\'').append(Affix.BREAK);
-                    }
-                    // A second adjacent sign forms the international symbol and ends the pair.
-                    afterCurrency = !afterCurrency || resumedSinceCurrency;
-                    resumedSinceCurrency = false;
-                } else {
-                    afterCurrency = false;
-                }
                 text.append(c);
-                i++;
-            }
-            if (quoted) {
-                throw malformed("Malformed pattern");
+                loneSign = c == '¤' && !loneSign;
             }
             return Affix.ofPattern(text.toString());
+        }
+
+        /**
+         * Appends the quoted characters from the reading position to the closing quote, and returns
+         * whether the text still ends in a single currency sign.
+         */
+        private boolean readQuoted(StringBuilder text, boolean loneSign) {
+            while (i < pattern.length()) {
+                char c = pattern.charAt(i++);
+                if (c == '\'') {
+                    if (!pattern.startsWith("'", i)) {
+                        return loneSign;
+                    }
+                    i++;
+                }
+                // As on the JVM, a quoted currency sign still completes a single one before it.
+                if (c == '¤' && loneSign) {
+                    text.append(c);
+                } else {
+                    appendLiteral(text, c);
+                }
+                loneSign = false;
+            }
+            throw malformed("Malformed pattern");
         }
 
         /** Appends a character as a literal: special characters and apostrophes take an apostrophe first. */
@@ -642,7 +643,7 @@ public class DecimalFormat extends NumberFormat {
     }
 
     public void setGroupingSize(int newValue) {
-        if (newValue < 0 || newValue > 127) {
+        if (newValue < 0 || newValue > Byte.MAX_VALUE) {
             throw new IllegalArgumentException("newValue is out of valid range. value: " + newValue);
         }
         groupingSize = newValue;
@@ -683,22 +684,66 @@ public class DecimalFormat extends NumberFormat {
         return copy;
     }
 
+    /**
+     * Equal for the same class and the same settings, including one that prints nothing now, such
+     * as the grouping size of a format that does not group. Text from an affix setter differs from
+     * the same text out of a pattern (DfEqualsProbe "groupingSize unused", "posPrefix literal
+     * same"). Every symbol counts, used by the pattern or not (DfEqualsProbe2 "symbols"). The
+     * exponent's width counts only in exponent notation: the empty pattern leaves the old width
+     * behind (DfEqualsProbe2 "empty after three exponent digits vs after one").
+     */
     @Override
     public boolean equals(Object obj) {
-        if (!super.equals(obj) || !(obj instanceof DecimalFormat other)) {
-            return false;
-        }
-        return positivePrefix.equals(other.positivePrefix) && positiveSuffix.equals(other.positiveSuffix)
-                && negativePrefix.equals(other.negativePrefix) && negativeSuffix.equals(other.negativeSuffix)
-                && multiplier == other.multiplier && groupingSize == other.groupingSize
-                && decimalSeparatorAlwaysShown == other.decimalSeparatorAlwaysShown
-                && parseBigDecimal == other.parseBigDecimal && useExponent == other.useExponent
-                && exponentWidth == other.exponentWidth && symbols.equals(other.symbols);
+        return obj instanceof DecimalFormat that
+                // The documentation asks for getClass(); NumberFormat's equals takes a subclass.
+                && getClass() == that.getClass()
+                && super.equals(that)
+                && useExponent == that.useExponent
+                && (!useExponent || exponentWidth == that.exponentWidth)
+                && multiplier == that.multiplier
+                && groupingSize == that.groupingSize
+                && decimalSeparatorAlwaysShown == that.decimalSeparatorAlwaysShown
+                && parseBigDecimal == that.parseBigDecimal
+                && positivePrefix.equals(that.positivePrefix)
+                && positiveSuffix.equals(that.positiveSuffix)
+                && negativePrefix.equals(that.negativePrefix)
+                && negativeSuffix.equals(that.negativeSuffix)
+                && symbols.equals(that.symbols);
     }
 
+    /**
+     * Takes in what a pattern, the digit setters and the symbols choose, so that formats which
+     * differ in them seldom collide. The positive prefix, which the documentation names, goes in as
+     * its stored form beside the symbols: making its text throws for a currency code without a
+     * symbol here, where the JVM still answers, and the JVM's hash code does not call an
+     * overridden getter (DfHashProbe "codes without a symbol here", "override prefix").
+     */
     @Override
     public int hashCode() {
-        return super.hashCode() * 37 + getPositivePrefix().hashCode();
+        return Objects.hash(
+                super.hashCode(),
+                positivePrefix, positiveSuffix, negativePrefix, negativeSuffix,
+                multiplier, groupingSize, decimalSeparatorAlwaysShown,
+                // As in equals, a width left over outside exponent notation does not count.
+                useExponent ? exponentWidth : 0,
+                // NumberFormat adds the digit counts up, so "0.00" and "0.0##" meet there.
+                super.getMinimumIntegerDigits(), super.getMaximumIntegerDigits(),
+                super.getMinimumFractionDigits(), super.getMaximumFractionDigits(),
+                // The symbols' hash code leaves out the monetary separators and the currency code.
+                symbols, symbols.getMonetaryDecimalSeparator(), symbols.getMonetaryGroupingSeparator(),
+                currencyCodeIfKnown());
+    }
+
+    /**
+     * The symbols' international currency symbol, or null where this library does not know it: a US
+     * locale whose region override names a region without the dollar. Equal symbols agree on which.
+     */
+    private String currencyCodeIfKnown() {
+        try {
+            return symbols.getInternationalCurrencySymbol();
+        } catch (UnsupportedOperationException e) {
+            return null;
+        }
     }
 
     /** The JDK's layout, a line ending included. */
@@ -1090,58 +1135,46 @@ public class DecimalFormat extends NumberFormat {
     @Override
     public Number parse(String text, ParsePosition pos) {
         int start = pos.getIndex();
-        if (text.startsWith(symbols.getNaN(), start)) {
-            pos.setIndex(start + symbols.getNaN().length());
+        String nan = symbols.getNaN();
+        if (text.startsWith(nan, start)) {
+            pos.setIndex(start + nan.length());
             return Double.NaN;
         }
-        String posPrefix = positivePrefix.expand(symbols);
-        String negPrefix = negativePrefix.expand(symbols);
-        boolean posMatch = text.startsWith(posPrefix, start);
-        boolean negMatch = text.startsWith(negPrefix, start);
-        if (posMatch && negMatch) {
-            if (posPrefix.length() > negPrefix.length()) {
-                negMatch = false;
-            } else if (negPrefix.length() > posPrefix.length()) {
-                posMatch = false;
-            }
-        }
-        if (!posMatch && !negMatch) {
-            pos.setErrorIndex(start);
-            return null;
-        }
-        int numberStart = start + (posMatch ? posPrefix.length() : negPrefix.length());
-        Scanned scanned = scan(text, numberStart);
-        if (scanned == null) {
-            pos.setErrorIndex(start);
-            return null;
-        }
-        int end = scanned.end;
-        String posSuffix = positiveSuffix.expand(symbols);
-        String negSuffix = negativeSuffix.expand(symbols);
-        if (posMatch && !text.startsWith(posSuffix, end)) {
-            posMatch = false;
-        }
-        if (negMatch && !text.startsWith(negSuffix, end)) {
-            negMatch = false;
-        }
-        // Equally long matches on both sides leave the sign unknown, and the JDK fails the parse.
-        if (posMatch && negMatch) {
-            if (posSuffix.length() > negSuffix.length()) {
-                negMatch = false;
-            } else if (negSuffix.length() > posSuffix.length()) {
-                posMatch = false;
+        // The longer of two matching prefixes wins. Equal ones leave the choice to the suffixes.
+        int positiveLength = matched(text, positivePrefix.expand(symbols), start);
+        int negativeLength = matched(text, negativePrefix.expand(symbols), start);
+        int prefix = Math.max(positiveLength, negativeLength);
+        Scanned number = null;
+        if (prefix >= 0) {
+            String infinity = symbols.getInfinity();
+            if (text.startsWith(infinity, start + prefix)) {
+                number = new Scanned();
+                number.infinite = true;
+                number.end = start + prefix + infinity.length();
             } else {
-                posMatch = false;
-                negMatch = false;
+                number = scan(text, start + prefix);
             }
         }
-        if (!posMatch && !negMatch) {
-            pos.setErrorIndex(end);
+        if (number == null) {
+            pos.setErrorIndex(start);
             return null;
         }
-        pos.setIndex(scanned.fraction >= 0 ? scanned.fraction
-                : end + (posMatch ? posSuffix.length() : negSuffix.length()));
-        return scanned.value(!posMatch);
+        // The same choice again, among the signs whose prefix is still in the running.
+        int positiveTail = positiveLength == prefix
+                ? matched(text, positiveSuffix.expand(symbols), number.end) : -1;
+        int negativeTail = negativeLength == prefix
+                ? matched(text, negativeSuffix.expand(symbols), number.end) : -1;
+        if (positiveTail == negativeTail) {
+            pos.setErrorIndex(number.end);
+            return null;
+        }
+        pos.setIndex(number.fraction >= 0 ? number.fraction : number.end + Math.max(positiveTail, negativeTail));
+        return number.value(negativeTail > positiveTail);
+    }
+
+    /** The length of {@code affix} where it stands at {@code at}, and -1 where it does not. */
+    private static int matched(String text, String affix, int at) {
+        return text.startsWith(affix, at) ? affix.length() : -1;
     }
 
     /** The number part of parsed text. */
@@ -1153,6 +1186,13 @@ public class DecimalFormat extends NumberFormat {
         int end;
         /** Where an integer parse met the decimal separator, which is where it leaves the position; -1 if nowhere. */
         int fraction = -1;
+
+        /** Adds a digit on the right. Leading zeros are not kept. */
+        void append(int digit) {
+            if (digit != 0 || !digits.isEmpty()) {
+                digits.append((char) ('0' + digit));
+            }
+        }
 
         Number value(boolean negative) {
             if (infinite || multiplier == 0) {
@@ -1224,84 +1264,91 @@ public class DecimalFormat extends NumberFormat {
      * it without using them, and fails on a number that starts with the decimal separator.
      */
     private Scanned scan(String text, int start) {
-        Scanned scanned = new Scanned();
-        if (text.startsWith(symbols.getInfinity(), start)) {
-            scanned.infinite = true;
-            scanned.end = start + symbols.getInfinity().length();
-            return scanned;
-        }
         boolean monetary = monetary();
-        char decimalSeparator = monetary ? symbols.getMonetaryDecimalSeparator() : symbols.getDecimalSeparator();
-        char groupSeparator = monetary ? symbols.getMonetaryGroupingSeparator() : symbols.getGroupingSeparator();
-        char zero = symbols.getZeroDigit();
+        char point = monetary ? symbols.getMonetaryDecimalSeparator() : symbols.getDecimalSeparator();
+        char comma = monetary ? symbols.getMonetaryGroupingSeparator() : symbols.getGroupingSeparator();
+        boolean grouped = isGroupingUsed();
+        Scanned number = new Scanned();
+        boolean any = false;
+        // The last grouping separator with no digit after it.
+        int dangling = -1;
         int i = start;
-        int openSeparator = -1;
-        boolean sawDigit = false;
-        boolean decimal = false;
-        while (i < text.length()) {
-            char c = text.charAt(i);
-            int digit = c >= zero && c <= zero + 9 ? c - zero : Character.digit(c, 10);
+
+        // The integer digits and their grouping separators.
+        for (; i < text.length(); i++) {
+            int digit = digitAt(text, i);
             if (digit >= 0) {
-                sawDigit = true;
-                openSeparator = -1;
-                if (scanned.fraction >= 0) {
-                    // A zero before any other digit still counts toward a BigDecimal's scale.
-                    if (digit == 0 && scanned.digits.isEmpty()) {
-                        scanned.scale--;
-                    }
-                    i++;
-                    continue;
-                }
-                if (digit != 0 || !scanned.digits.isEmpty()) {
-                    scanned.digits.append((char) ('0' + digit));
-                    if (decimal) {
-                        scanned.scale--;
-                    }
-                } else if (decimal) {
-                    scanned.scale--;
-                }
-                i++;
-            } else if (c == decimalSeparator && !decimal) {
-                if (isParseIntegerOnly()) {
-                    if (i == start) {
-                        return null;
-                    }
-                    scanned.fraction = i;
-                }
-                decimal = true;
-                i++;
-            } else if (c == groupSeparator && !decimal && isGroupingUsed()) {
-                openSeparator = i;
-                i++;
+                number.append(digit);
+                any = true;
+                dangling = -1;
+            } else if (grouped && text.charAt(i) == comma && comma != point) {
+                dangling = i;
             } else {
                 break;
             }
         }
-        if (!sawDigit) {
+
+        // The fraction.
+        if (i < text.length() && text.charAt(i) == point) {
+            if (isParseIntegerOnly()) {
+                if (i == start) {
+                    return null;
+                }
+                number.fraction = i;
+            }
+            for (int digit = digitAt(text, ++i); digit >= 0; digit = digitAt(text, ++i)) {
+                if (number.fraction < 0) {
+                    number.append(digit);
+                    number.scale--;
+                } else if (digit == 0 && number.digits.isEmpty()) {
+                    // As on the JVM, a BigDecimal zero from an integer parse has one decimal
+                    // place for each zero in the fraction.
+                    number.scale--;
+                }
+                any = true;
+                dangling = -1;
+            }
+        }
+        if (!any) {
             return null;
         }
-        String exponentSymbol = symbols.getExponentSeparator();
-        if (text.startsWith(exponentSymbol, i)) {
-            int j = i + exponentSymbol.length();
-            boolean negative = false;
-            if (j < text.length() && text.charAt(j) == symbols.getMinusSign()) {
-                negative = true;
-                j++;
+
+        // The exponent, which needs at least one digit. A second separator ends the number instead.
+        String mark = symbols.getExponentSeparator();
+        boolean separator = i < text.length()
+                && (text.charAt(i) == point || grouped && text.charAt(i) == comma);
+        if (!separator && text.startsWith(mark, i)) {
+            int at = i + mark.length();
+            boolean minus = at < text.length() && text.charAt(at) == symbols.getMinusSign();
+            if (minus) {
+                at++;
             }
-            int digitsStart = j;
-            long exponent = 0;
-            while (j < text.length() && Character.digit(text.charAt(j), 10) >= 0) {
-                exponent = Math.min(exponent * 10 + Character.digit(text.charAt(j), 10), Integer.MAX_VALUE);
-                j++;
+            int first = at;
+            long power = 0;
+            for (int digit = digitAt(text, at); digit >= 0; digit = digitAt(text, ++at)) {
+                power = Math.min(power * 10 + digit, Integer.MAX_VALUE);
             }
-            if (j > digitsStart) {
-                if (scanned.fraction < 0) {
-                    scanned.scale += negative ? -exponent : exponent;
+            if (at > first) {
+                if (number.fraction < 0) {
+                    number.scale += minus ? -power : power;
                 }
-                i = j;
+                i = at;
             }
         }
-        scanned.end = openSeparator >= 0 ? openSeparator : i;
-        return scanned;
+
+        // The place above the first digit fits an int, as a BigDecimal result on the JVM shows.
+        number.scale = Math.min(number.scale, Integer.MAX_VALUE - number.digits.length());
+        number.end = dangling >= 0 ? dangling : i;
+        return number;
+    }
+
+    /** The value of the decimal digit at {@code i}, counted from the zero digit or Unicode's; -1 if none. */
+    private int digitAt(String text, int i) {
+        if (i >= text.length()) {
+            return -1;
+        }
+        char c = text.charAt(i);
+        int digit = c - symbols.getZeroDigit();
+        return digit >= 0 && digit <= 9 ? digit : Character.digit(c, 10);
     }
 }

@@ -356,11 +356,18 @@ public class File implements Serializable, Comparable<File> {
         if (exists()) {
             return false;
         }
-        if (mkdir()) {
-            return true;
+        String target;
+        try {
+            target = getCanonicalPath();
+        } catch (IOException e) {
+            return false;
         }
-        File parent = getAbsoluteFile().getParentFile();
-        return parent != null && (parent.mkdirs() || parent.exists()) && mkdir();
+        // From the root down, try every ancestor. One that exists refuses, which is no failure.
+        for (int slash = target.indexOf(separatorChar, 1); slash > 0;
+                slash = target.indexOf(separatorChar, slash + 1)) {
+            new File(target.substring(0, slash)).mkdir();
+        }
+        return new File(target).mkdir();
     }
 
     public boolean delete() {

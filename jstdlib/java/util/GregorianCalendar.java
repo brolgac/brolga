@@ -17,6 +17,9 @@ public class GregorianCalendar extends Calendar {
 
     private static final long DAY = LegacyCalendar.DAY;
 
+    /** The number of 1 January 1970 when 1 January of year 1 is day 1. */
+    private static final long DAY_OF_1970 = 719_163;
+
     /** 1582-10-15T00:00Z. */
     private static final long DEFAULT_CHANGE = LegacyCalendar.CUTOVER * DAY;
 
@@ -155,9 +158,15 @@ public class GregorianCalendar extends Calendar {
         return super.equals(obj) && gregorianChange == ((GregorianCalendar) obj).gregorianChange;
     }
 
+    /**
+     * The calendar's hash mixed with the cutover's day, counted with 1 January of year 1 as day 1
+     * and a part day rounded away from zero, which gives the JDK's numbers by probe.
+     */
     @Override
     public int hashCode() {
-        return super.hashCode() ^ (int) gregorianChange;
+        long change = gregorianChange;
+        long days = change < 0 ? Math.floorDiv(change, DAY) : -Math.floorDiv(-change, DAY);
+        return super.hashCode() ^ (int) (days + DAY_OF_1970);
     }
 
     @Override

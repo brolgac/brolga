@@ -275,16 +275,18 @@ public interface RandomGenerator {
     // a width that overflows draws until the value lands in range.
     private static int boundedInt(RandomGenerator rng, int r, int origin, int bound) {
         int width = bound - origin;
-        int mask = width - 1;
-        if ((width & mask) == 0) {
-            return (r & mask) + origin;
+        if ((width & (width - 1)) == 0) {
+            return origin + (r & (width - 1));
         }
         if (width > 0) {
-            int u = r >>> 1;
-            while (u + mask - (r = u % width) < 0) {
-                u = rng.nextInt() >>> 1;
+            for (int bits = r >>> 1; ; bits = rng.nextInt() >>> 1) {
+                int value = bits % width;
+                // The block of width numbers that holds bits must be complete, or low values
+                // would come up more often.
+                if (bits - value <= Integer.MAX_VALUE - (width - 1)) {
+                    return origin + value;
+                }
             }
-            return r + origin;
         }
         while (r < origin || r >= bound) {
             r = rng.nextInt();
@@ -294,16 +296,18 @@ public interface RandomGenerator {
 
     private static long boundedLong(RandomGenerator rng, long r, long origin, long bound) {
         long width = bound - origin;
-        long mask = width - 1;
-        if ((width & mask) == 0) {
-            return (r & mask) + origin;
+        if ((width & (width - 1)) == 0) {
+            return origin + (r & (width - 1));
         }
         if (width > 0) {
-            long u = r >>> 1;
-            while (u + mask - (r = u % width) < 0) {
-                u = rng.nextLong() >>> 1;
+            for (long bits = r >>> 1; ; bits = rng.nextLong() >>> 1) {
+                long value = bits % width;
+                // The block of width numbers that holds bits must be complete, or low values
+                // would come up more often.
+                if (bits - value <= Long.MAX_VALUE - (width - 1)) {
+                    return origin + value;
+                }
             }
-            return r + origin;
         }
         while (r < origin || r >= bound) {
             r = rng.nextLong();

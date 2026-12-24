@@ -239,8 +239,8 @@ public abstract class CharsetDecoder {
     }
 
     private IllegalStateException illegalTransition(int newState) {
-        return new IllegalStateException("Current state = " + STATE_WORDS[state]
-                + ", new state = " + STATE_WORDS[newState]);
+        return new IllegalStateException(
+                "Current state = " + STATE_WORDS[state] + ", new state = " + STATE_WORDS[newState]);
     }
 
     protected abstract CoderResult decodeLoop(ByteBuffer in, CharBuffer out);
