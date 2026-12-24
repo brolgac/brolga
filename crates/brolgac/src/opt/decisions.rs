@@ -241,6 +241,11 @@ impl DecisionLog {
         self.inline.clear();
     }
 
+    /// Drops what was recorded about a call that has since been inlined.
+    pub(crate) fn forget_inline(&mut self, op: Ptr<Operation>) {
+        self.inline.remove(&op);
+    }
+
     pub(crate) fn begin_load(&mut self) {
         self.load.clear();
     }

@@ -9,7 +9,7 @@ import java.util.stream.StreamSupport;
 
 /**
  * A reader that buffers another. A line ends at '\n', '\r' or "\r\n"; after a line that ends with
- * '\r', a following '\n' is skipped by whichever read comes next. Every method but {@link #lines}
+ * '\r', a following '\n' is skipped by whichever read gets it. Every method but {@link #lines}
  * and {@link #markSupported} holds {@code lock}, the wrapped reader, as the JVM's lock map shows.
  */
 public class BufferedReader extends Reader {
@@ -38,6 +38,31 @@ public class BufferedReader extends Reader {
 
     public BufferedReader(Reader in) {
         this(in, DEFAULT_SIZE);
+    }
+
+    /** How many chars are buffered. */
+    int buffered() {
+        return count - pos;
+    }
+
+    /** Takes the next char if it is buffered and is {@code c}. */
+    boolean takeBuffered(char c) {
+        if (pos >= count || buf[pos] != c) {
+            return false;
+        }
+        pos++;
+        return true;
+    }
+
+    /** Makes the next reads give {@code taken} and then what is still unread. Uses up {@code taken}. */
+    void putBack(StringBuilder taken) {
+        taken.append(buf, pos, count - pos);
+        pos = 0;
+        count = taken.length();
+        if (count > buf.length) {
+            buf = new char[count];
+        }
+        taken.getChars(0, count, buf, 0);
     }
 
     private void ensureOpen() throws IOException {
@@ -90,7 +115,10 @@ public class BufferedReader extends Reader {
         return pos < count || fill();
     }
 
-    /** Drops a '\n' that ends a "\r\n" pair whose '\r' ended the last line. */
+    /**
+     * Drops a '\n' that ends a "\r\n" pair whose '\r' ended the last line. It stays pending through
+     * failed reads and ends of input, until a char arrives (FailedReadBuffering).
+     */
     private boolean skipPendingLF() throws IOException {
         while (available()) {
             if (!afterCR) {

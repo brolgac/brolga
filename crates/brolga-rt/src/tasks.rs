@@ -1,10 +1,11 @@
 //! Tasks: Java threads that the one OS thread runs in turn, each on a stack of its own.
 //!
 //! The scheduler's state machine (`sched`) decides which task runs; this module gives each task a
-//! stack and switches between them. A switch saves the callee-saved registers on the outgoing
-//! stack, swaps the stack pointer, and swaps the collector's per-stack state
-//! (`gc::StackState`) and the debug build's runtime-entry stack. The collector walks every
-//! suspended stack from the frame that called the switch up to the stack's top.
+//! stack and switches between them. A switch saves the callee-saved registers and the
+//! floating-point settings on the outgoing stack, swaps the stack pointer, and swaps the
+//! collector's per-stack state (`gc::StackState`) and the debug build's runtime-entry stack. The
+//! collector walks every suspended stack from the frame that called the switch up to the stack's
+//! top.
 //!
 //! Java `main` runs on the OS thread's own stack, as task `main`. That stack is also where the
 //! process ends: a task whose scheduling decision is to exit switches to it, and `exit` runs
@@ -507,6 +508,9 @@ struct Tasks {
     #[cfg(jrt_asan)]
     arrived_from_os: bool,
     high_water: Option<high_water::Watch>,
+    /// The floating-point settings the process started with, as `switch_stacks` saves them.
+    /// Every new task starts with them, whatever the thread that started it has set.
+    start_fp_control: usize,
 }
 
 /// Records the method a new task runs and the program's deepest stack below a passing check,
@@ -558,6 +562,7 @@ pub unsafe extern "C" fn jrt_set_task_runner(
         #[cfg(jrt_asan)]
         arrived_from_os: false,
         high_water: high_water::Watch::from_env(),
+        start_fp_control: fp_control(),
     };
     // SAFETY: Startup runs before any task, on the one thread that runs the runtime.
     let slot = unsafe { &mut *TASKS.0.get() };
@@ -1125,7 +1130,7 @@ impl Tasks {
     /// Records the task the scheduler just spawned, with its stack, what it runs and its
     /// `Thread`.
     fn attach(&mut self, task: TaskRef, stack: Stack, body: Body, thread: *mut JrtObjectHeader) {
-        let sp = preset(&stack, task.id());
+        let sp = preset(&stack, task.id(), self.start_fp_control);
         let index = usize::try_from(task.id()).expect("a task id fits in usize");
         if self.records.len() <= index {
             self.records.resize_with(index + 1, || None);
@@ -1683,30 +1688,53 @@ fn suspended_frame_pointer(sp: usize, top: usize) -> usize {
 mod arch {
     use super::{Stack, task_main};
 
-    /// Popped in this order by `switch_stacks`: r15, r14, r13, r12, rbx, rbp, then the return.
-    const SAVED: usize = 7;
+    /// Taken in this order by `switch_stacks`: the floating-point settings, r15, r14, r13, r12,
+    /// rbx, rbp, then the return.
+    const SAVED: usize = 8;
+
+    /// The running context's floating-point settings as the word `switch_stacks` saves: MXCSR in
+    /// the low half and the x87 control word above it.
+    pub(super) fn fp_control() -> usize {
+        let mut word = 0usize;
+        // SAFETY: The two stores write six bytes of the eight of the local.
+        unsafe {
+            std::arch::asm!(
+                "stmxcsr [{word}]",
+                "fnstcw [{word} + 4]",
+                word = in(reg) &raw mut word,
+                options(nostack, preserves_flags),
+            );
+        }
+        word
+    }
 
     /// Lays out a new task's stack so that the first switch to it returns into `task_entry`
-    /// with the task's id in `r12` and a zero frame pointer. Returns its `sp`.
-    pub(super) fn preset(stack: &Stack, id: u32) -> usize {
+    /// with the task's id in `r12`, a zero frame pointer and the settings `fp_control`. Returns
+    /// its `sp`.
+    pub(super) fn preset(stack: &Stack, id: u32, fp_control: usize) -> usize {
         let top = stack.top() & !15;
         let entry = task_entry as extern "C" fn() as usize;
-        let words: [usize; SAVED] = [0, 0, 0, id as usize, 0, 0, entry];
+        let words: [usize; SAVED] = [fp_control, 0, 0, 0, id as usize, 0, 0, entry];
         let sp = top - size_of_val(&words);
         // SAFETY: The words lie at the top of a mapping no task runs on.
         unsafe { std::ptr::with_exposed_provenance_mut::<[usize; SAVED]>(sp).write(words) };
         sp
     }
 
-    /// The `rbp` a suspended context pushed, the sixth word above its `sp`.
+    /// The `rbp` a suspended context pushed, the seventh word above its `sp`.
     pub(super) fn saved_frame_pointer(sp: usize) -> usize {
-        // SAFETY: A suspended stack holds the six registers `switch_stacks` pushed above `sp`.
-        unsafe { std::ptr::with_exposed_provenance::<usize>(sp + 5 * 8).read() }
+        // SAFETY: A suspended stack holds what `switch_stacks` pushed above `sp`.
+        unsafe { std::ptr::with_exposed_provenance::<usize>(sp + 6 * 8).read() }
     }
 
     /// Saves the callee-saved registers on the running stack, stores its stack pointer through
-    /// `save_sp`, and resumes the stack suspended at `load_sp`. MXCSR and the x87 control word
-    /// are callee-saved too, but nothing a program runs changes them.
+    /// `save_sp`, and resumes the stack suspended at `load_sp`.
+    ///
+    /// The control bits of MXCSR and the x87 control word, which a call to C can change, are
+    /// saved and restored with them, and loaded only when the two contexts differ. The status
+    /// flags stay as they are: the C ABI lets any call change them. An x87 flag that is already
+    /// set would trap at once under a word that unmasks it, so such a load clears the flags
+    /// first.
     ///
     /// # Safety
     /// `load_sp` must be a suspended context's `sp` or a preset one, and `save_sp` writable.
@@ -1719,8 +1747,33 @@ mod arch {
             "push r13",
             "push r14",
             "push r15",
+            "sub rsp, 8",
+            "stmxcsr [rsp]",
+            "fnstcw [rsp + 4]",
+            "mov eax, [rsp]",
+            "movzx ecx, word ptr [rsp + 4]",
             "mov [rdi], rsp",
             "mov rsp, rsi",
+            // MXCSR takes the incoming control bits and keeps its flags, bits 0 to 5.
+            "mov edx, [rsp]",
+            "xor edx, eax",
+            "and edx, -64",
+            "jz 2f",
+            "xor eax, edx",
+            "mov [rsp], eax",
+            "ldmxcsr [rsp]",
+            "2:",
+            "cmp cx, [rsp + 4]",
+            "je 4f",
+            "mov cl, [rsp + 4]",
+            "not cl",
+            "test cl, 0x3f",
+            "jz 3f",
+            "fnclex",
+            "3:",
+            "fldcw [rsp + 4]",
+            "4:",
+            "add rsp, 8",
             "pop r15",
             "pop r14",
             "pop r13",
@@ -1749,18 +1802,31 @@ mod arch {
 mod arch {
     use super::{Stack, task_main};
 
-    /// The bytes `switch_stacks` saves: x19–x28, x29, x30 and d8–d15.
-    const FRAME: usize = 160;
+    /// The bytes `switch_stacks` saves: x19–x28, x29, x30, d8–d15 and FPCR, rounded up to the
+    /// stack's alignment.
+    const FRAME: usize = 176;
+
+    /// The running context's floating-point settings, FPCR. The status flags are in FPSR.
+    pub(super) fn fp_control() -> usize {
+        let fpcr: usize;
+        // SAFETY: Reading FPCR has no effect.
+        unsafe {
+            std::arch::asm!("mrs {}, fpcr", out(reg) fpcr, options(nomem, nostack, preserves_flags));
+        }
+        fpcr
+    }
 
     /// Lays out a new task's stack so that the first switch to it returns into `task_entry`
-    /// with the task's id in `x19` and a zero frame pointer. Returns its `sp`.
-    pub(super) fn preset(stack: &Stack, id: u32) -> usize {
+    /// with the task's id in `x19`, a zero frame pointer and the settings `fp_control`. Returns
+    /// its `sp`.
+    pub(super) fn preset(stack: &Stack, id: u32, fp_control: usize) -> usize {
         let top = stack.top() & !15;
         let sp = top - FRAME;
         let mut words = [0usize; FRAME / 8];
         words[0] = id as usize;
         // x29 at 80 stays 0; x30 at 88 is where `ret` goes.
         words[11] = task_entry as extern "C" fn() as usize;
+        words[20] = fp_control;
         // SAFETY: The words lie at the top of a mapping no task runs on.
         unsafe { std::ptr::with_exposed_provenance_mut::<[usize; FRAME / 8]>(sp).write(words) };
         sp
@@ -1773,16 +1839,18 @@ mod arch {
     }
 
     /// Saves the callee-saved registers on the running stack, stores its stack pointer through
-    /// `save_sp`, and resumes the stack suspended at `load_sp`. FPCR is not switched, because
-    /// AAPCS64 makes its mode bits global state that only support functions change, and nothing
-    /// a program runs calls one.
+    /// `save_sp`, and resumes the stack suspended at `load_sp`.
+    ///
+    /// FPCR, which a call to C can change, is saved and restored with them, and written only when
+    /// the two contexts differ. The status flags in FPSR stay as they are: the C ABI lets any
+    /// call change them.
     ///
     /// # Safety
     /// `load_sp` must be a suspended context's `sp` or a preset one, and `save_sp` writable.
     #[unsafe(naked)]
     pub(super) unsafe extern "C" fn switch_stacks(save_sp: *mut usize, load_sp: usize) {
         core::arch::naked_asm!(
-            "sub sp, sp, #160",
+            "sub sp, sp, #176",
             "stp x19, x20, [sp, #0]",
             "stp x21, x22, [sp, #16]",
             "stp x23, x24, [sp, #32]",
@@ -1793,9 +1861,16 @@ mod arch {
             "stp d10, d11, [sp, #112]",
             "stp d12, d13, [sp, #128]",
             "stp d14, d15, [sp, #144]",
-            "mov x9, sp",
-            "str x9, [x0]",
+            "mrs x9, fpcr",
+            "str x9, [sp, #160]",
+            "mov x10, sp",
+            "str x10, [x0]",
             "mov sp, x1",
+            "ldr x10, [sp, #160]",
+            "cmp x9, x10",
+            "b.eq 2f",
+            "msr fpcr, x10",
+            "2:",
             "ldp x19, x20, [sp, #0]",
             "ldp x21, x22, [sp, #16]",
             "ldp x23, x24, [sp, #32]",
@@ -1806,7 +1881,7 @@ mod arch {
             "ldp d10, d11, [sp, #112]",
             "ldp d12, d13, [sp, #128]",
             "ldp d14, d15, [sp, #144]",
-            "add sp, sp, #160",
+            "add sp, sp, #176",
             "ret",
         )
     }
@@ -1828,7 +1903,12 @@ mod arch {
 mod arch {
     use super::Stack;
 
-    pub(super) fn preset(_stack: &Stack, _id: u32) -> usize {
+    /// No switch saves them here.
+    pub(super) fn fp_control() -> usize {
+        0
+    }
+
+    pub(super) fn preset(_stack: &Stack, _id: u32, _fp_control: usize) -> usize {
         panic!("task stacks switch on x86-64 and aarch64 only")
     }
 
@@ -1841,7 +1921,7 @@ mod arch {
     }
 }
 
-use arch::{preset, saved_frame_pointer, switch_stacks};
+use arch::{fp_control, preset, saved_frame_pointer, switch_stacks};
 
 /// AddressSanitizer's fiber interface, which tells it which stack is running, so its view of the
 /// stack and its fake stacks follow each switch.
@@ -2303,6 +2383,20 @@ fn about_the_hooks(ask: shutdown::Hooks) {
             rooted(ptr::null_mut(), || switch_slice(now));
         }
     }
+}
+
+/// The smallest guard below a task's stack in a program that calls C. A C function's frame may be
+/// larger than a page, and task stacks lie next to each other.
+const C_GUARD: usize = 64 * 1024;
+
+/// Widens the guard of every task stack mapped from now on. The synthesized `main` of a program
+/// that calls C and can start a task calls this after [`jrt_set_task_runner`].
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_native_task_guard() {
+    with_tasks(|t| {
+        assert!(t.shape.is_none(), "no task has started");
+        t.page = t.page.max(C_GUARD);
+    });
 }
 
 #[cfg(test)]

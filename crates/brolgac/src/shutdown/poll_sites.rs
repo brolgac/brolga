@@ -378,7 +378,7 @@ fn cost(ctx: &Context, op: Ptr<Operation>) -> Option<u32> {
     if let Some(unary) = Operation::get_op::<JavaUnaryOp>(op, ctx) {
         use JavaUnaryOpKind::*;
         return match unary.kind(ctx) {
-            Neg | Abs | I2l | L2i | I2b | I2c | I2s => Some(1),
+            Neg | Abs | I2l | L2i | I2b | I2c | I2s | F2Bits | Bits2f | D2Bits | Bits2d => Some(1),
             I2f | I2d | L2f | L2d | F2d | D2f => Some(SLOW),
             // A square root is slow. A conversion to an integer is a runtime call, and a rounding
             // is one on a CPU without SSE4.1.

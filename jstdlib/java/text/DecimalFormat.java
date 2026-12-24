@@ -847,7 +847,8 @@ public class DecimalFormat extends NumberFormat {
         if (Double.isNaN(number)) {
             return symbols.getNaN();
         }
-        double product = number * multiplier;
+        // A call to C can have made arithmetic take a subnormal as zero, which the text must not.
+        double product = multiplier == 1 ? number : number * multiplier;
         boolean negative = Double.doubleToRawLongBits(product) < 0;
         double magnitude = Math.abs(product);
         StringBuilder out = new StringBuilder();
@@ -1051,7 +1052,10 @@ public class DecimalFormat extends NumberFormat {
          * hundred between 2^84 and 2^85, where the JDK's 17th digit is one lower.
          */
         static Decimal of(double value) {
-            if (value == Math.rint(value) && value < 0x1p63) {
+            // Only zero and values from 1 up can be whole. A comparison alone takes a subnormal
+            // for zero after a call to C that asks for that.
+            boolean mayBeWhole = value >= 1 || Double.doubleToRawLongBits(value) == 0;
+            if (mayBeWhole && value == Math.rint(value) && value < 0x1p63) {
                 long whole = (long) value;
                 int dropped = Math.max(0, (Math.getExponent(value) - 52) / 3 - 1);
                 String digits = Long.toString(whole);
