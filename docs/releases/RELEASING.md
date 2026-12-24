@@ -32,6 +32,7 @@ How a version of `brolgac` is cut. Each step names who does it; "owner" steps pu
 | Option names | `git diff v<last> -- crates/brolgac/src/cli.rs`, and `brolgac --help` of both versions | the owner has confirmed the name and the value spellings of every option added since the last release; a name a reviewer chose is provisional until then |
 | Public surface | `python3 scripts/guards/public_surface.py compiler --release` | no entry of `tests/public-surface.toml` is pending: the owner has agreed to each one, or it is gone |
 | Known defects | every open issue that describes wrong behaviour of the code being released, from the tracker and from any review still running | each one is fixed, or named in `docs/known-issues.md`, which the notes link, with what a user should avoid; the owner sees the list, with a hold or ship call for each, before the tag |
+| Bugs in other projects | every open row of `docs/upstream-bugs.md`, against the tracker it links | each row has the current status and today's date; a fix that is out in a release has an issue for the upgrade |
 | Records after the release commit | `python3 scripts/status.py --check-evidence` | holds, also for a commit that changes only records |
 
 ## The release audit
