@@ -505,11 +505,6 @@ names = ["Finding.gap", "RankedGap.gap"]
 [[approved]]
 sort = "explanation"
 by = "#498"
-names = ["CompletionService", "StampedReferences"]
-
-[[approved]]
-sort = "explanation"
-by = "#498"
 names = ["ClassLookup"]
 
 [[approved]]
