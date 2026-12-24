@@ -1,8 +1,8 @@
 //! A cache of `--run` compiles that the differential suites share for one verify run.
 //!
-//! Only the test build has it: `scripts/verify.py` turns on the `test-jit-cache` feature, so
+//! Only the test build has it: `scripts/guards/verify.py` turns on the `test-jit-cache` feature, so
 //! release and dist builds contain none of this. `BROLGAC_TEST_JIT_CACHE` names the folder.
-//! `scripts/verify.py` creates it empty and removes it at the end of the run.
+//! `scripts/guards/verify.py` creates it empty and removes it at the end of the run.
 //!
 //! A miss compiles as every `--run` does, with the JIT module wrapped in a [`Recorder`] that
 //! passes each call on unchanged and keeps a copy of each declaration and definition. The entry

@@ -13,7 +13,8 @@ For the owner to agree to:
   dependency  a manifest names a new dependency, or takes one from a new place
   raised      a budget, limit, pinned allowance or list of known gaps grew
 For the reviewer to answer, one sentence a line:
-  edited      an existing test, its fixture, or a helper that tests share changed
+  edited      an existing test, its fixture, a helper that tests share, or a script that a check
+              runs and that lies outside scripts/guards/ changed
 
 A test that moved or got a new name with the same body is not listed, and neither is a change
 that only adds tests or lowers a number.
@@ -52,7 +53,7 @@ import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import tomllib  # noqa: E402
 
-SELF = "scripts/weaker_check.py"
+SELF = "scripts/guards/weaker_check.py"
 BUDGET = "tests/budget/compile-budget.toml"
 APPS = "tests/corpus/apps-baseline.json"
 
@@ -78,24 +79,16 @@ PROTECTED = {
     "tests/corpus/manifest.toml": "which programs the corpus holds",
     "tests/corpus/drivers/": "how corpus programs are run",
     "tests/corpus/stubs/": "what corpus programs compile against",
-    "scripts/": "what a check runs or compares",
+    "scripts/guards/": "what may merge, or what outside text reaches an agent",
     "crates/brolgac/src/stdlib.rs": "which Java source folders are compiled",
-    "scripts/github_wait.py": "what outside text reaches an agent",
-    "scripts/outside_items.py": "what outside text reaches an agent",
-    # These judge nothing.
-    "scripts/agent_signal.py": None,
-    "scripts/bench_build.sh": None,
-    "scripts/compare_builds.py": None,
-    "scripts/corpus_rss.py": None,
-    "scripts/idea.py": None,
-    "scripts/native_image_compare.py": None,
-    "scripts/native_image_compare/": None,
-    "scripts/outdated.py": None,
-    "scripts/random_run.py": None,
-    "scripts/token_counts.py": None,
     # `compare_budget` reads this one.
     BUDGET: None,
 }
+
+# Scripts outside `scripts/guards/` that judge nothing. A change to any other is one for the reviewer.
+NO_CHECK = ("scripts/agent_signal.py", "scripts/bench_build.sh", "scripts/compare_builds.py", "scripts/corpus_rss.py",
+            "scripts/idea.py", "scripts/native_image_compare.py", "scripts/native_image_compare/", "scripts/outdated.py",
+            "scripts/random_run.py", "scripts/token_counts.py")
 
 # Functions of the compiler that check the IR, and the settings that say when they run.
 IR_CHECK = re.compile(r"verify\w*|assert_symbols_unoffset|assert_query_branches|check_(reach|polls|locking|uninit_uses)")
@@ -765,6 +758,9 @@ def weaker(repo, base, branch):
             found.append(Weaker("protected", path, 1, f"it decides {what}" if path in new else "it is gone"))
         elif path.startswith("scripts/") and path.endswith(".py") and posixpath.basename(path)[:-3] in sys.stdlib_module_names:
             found.append(Weaker("protected", path, 1, "the scripts beside it would import it in place of the standard library's"))
+        elif path.startswith("scripts/") and path in old and not path.startswith(NO_CHECK):
+            found.append(Weaker("edited", path, 1, "a script that a check runs or compares with "
+                                + ("changed" if path in new else "is gone")))
     # A file can change its meaning through the module that declares it.
     rust = [p for p in sorted(old.blobs.keys() | new.blobs.keys()) if RUST.match(p)
             and (old.blobs.get(p) != new.blobs.get(p) or old.reached.get(p) != new.reached.get(p))]
@@ -842,6 +838,7 @@ def selftest():
             "docs/agents/handover.md": "rules\n",
             SELF: pathlib.Path(__file__).read_text(),
             "scripts/idea.py": "pass\n",
+            "scripts/status.py": "pass\n",
             tests: ('#[path = "t/more.rs"]\nmod more;\nuse more::run;\nconst PINNED: usize = 10;\n' + one
                     + "#[test]\nfn two() { let s = r#\"a \" } b\"#; assert!(helper(s), \"Beta\"); }\n"
                     "fn helper(s: &str) -> bool { s.starts_with('a') /* } */ }\n"),
@@ -902,6 +899,10 @@ def selftest():
             ({"docs/agents/handover.md": "rules!\n"}, ("protected", "docs/agents/handover.md")),
             ({SELF: "print('fine')\n"}, ("protected", SELF)),
             ({"scripts/tempfile.py": "x = 1\n"}, ("protected", "scripts/tempfile.py")),
+            ({"scripts/guards/json.py": "x = 1\n"}, ("protected", "scripts/guards/json.py")),
+            ({SELF: None, "scripts/weaker_check.py": files[SELF]}, ("protected", SELF)),
+            ({"scripts/status.py": "print()\n"}, ("edited", "scripts/status.py")),
+            ({"scripts/status.py": None}, ("edited", "scripts/status.py")),
             # A test that is gone or no longer runs.
             (edit(tests, "#[test]\nfn one", "fn one"), ("removed", tests)),
             (edit(tests, one, '#[test]\nfn four() { run("Alpha"); }\n'), ("removed", tests)),

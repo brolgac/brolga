@@ -67,7 +67,7 @@ usage: verify.py [--out DIR] [--jobs N] [--cache DIR] [--test-threads N] [--chec
                  [--suites-only | --parts NAMES | --change] [--base REV | --changed FILE]
 
 --change is the change tier: only the parts the changed paths need, by the table in
-scripts/verify_tier.py. The paths are what differs from --base (default: where HEAD left main),
+scripts/guards/verify_tier.py. The paths are what differs from --base (default: where HEAD left main),
 or the lines of --changed FILE on a checkout without .git. Either option without --change runs
 every part and ends by saying whether the change tier would have seen each failure.
 
@@ -107,6 +107,7 @@ import unittest.mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[1]))
 import changed_tests  # noqa: E402
 import compile_budget  # noqa: E402
 import corpus_run  # noqa: E402
@@ -120,7 +121,7 @@ import verify_tier  # noqa: E402
 import week_tables  # noqa: E402
 from verify_samples import NOTRAP_SAMPLE, UNOPT_SAMPLE  # noqa: E402
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+REPO = pathlib.Path(__file__).resolve().parents[2]
 BWRAP_SKIP = "SKIP bwrap: "
 # The errors a write gives when its drive or quota is full.
 FULL_DRIVE = (errno.ENOSPC, errno.EDQUOT)
@@ -705,35 +706,35 @@ def check_static(part):
     part.run(["cargo", "clippy", "--workspace", "--all-targets", *TEST_FEATURES, "--", "-D", "warnings"])
     part.run(["cargo", "clippy", "-p", "brolga-rt", "--all-targets", *MACOS_WAITS, "--", "-D", "warnings"])
     part.run(macos_check())
-    part.run([sys.executable, "scripts/classlib_import.py", "lint"])
-    part.run([sys.executable, "scripts/classlib_import.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/classlib_import.py", "lint"])
+    part.run([sys.executable, "scripts/guards/classlib_import.py", "selftest"])
     part.run([sys.executable, "scripts/corpus_run.py", "selftest"])
     part.run([sys.executable, "scripts/corpus_check.py", "selftest"])
     part.run([sys.executable, "scripts/corpus_apps.py", "selftest"])
     part.run([sys.executable, "scripts/member_tests.py", "selftest"])
     part.run([sys.executable, "scripts/compile_budget.py", "selftest"])
     part.run([sys.executable, "scripts/build_config_sample.py", "selftest"])
-    part.run([sys.executable, "scripts/verify.py", "selftest"])
-    part.run([sys.executable, "scripts/verify_tier.py", "selftest"])
-    part.run([sys.executable, "scripts/recalled_code.py", "selftest"])
-    part.run([sys.executable, "scripts/recalled_code.py", "check-verdicts"])
-    part.run([sys.executable, "scripts/recalled_merge.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/verify.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/verify_tier.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/recalled_code.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/recalled_code.py", "check-verdicts"])
+    part.run([sys.executable, "scripts/guards/recalled_merge.py", "selftest"])
     part.run([sys.executable, "scripts/online_checks.py", "selftest"])
-    part.run([sys.executable, "scripts/main_verify.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/main_verify.py", "selftest"])
     part.run([sys.executable, "scripts/fuzz_generators.py", "selftest"])
     part.run([sys.executable, "scripts/third_party.py", "selftest"])
     part.run([sys.executable, "scripts/idea.py", "selftest"])
-    part.run([sys.executable, "scripts/outside_items.py", "selftest"])
-    part.run([sys.executable, "scripts/github_wait.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/outside_items.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/github_wait.py", "selftest"])
     part.run([sys.executable, "scripts/agent_signal.py", "selftest"])
-    part.run([sys.executable, "scripts/bot_endorsement.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/bot_endorsement.py", "selftest"])
     part.run([sys.executable, "scripts/native_image_compare.py", "selftest"])
     part.run([sys.executable, "scripts/compare_builds.py", "selftest"])
     part.run([sys.executable, "scripts/target_bench.py", "selftest"])
-    part.run([sys.executable, "scripts/weaker_check.py", "selftest"])
-    part.run([sys.executable, "scripts/github_checks.py", "selftest"])
-    part.run([sys.executable, "scripts/public_surface.py", "selftest"])
-    part.run([sys.executable, "scripts/public_surface.py", "compiler"])
+    part.run([sys.executable, "scripts/guards/weaker_check.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/github_checks.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/public_surface.py", "selftest"])
+    part.run([sys.executable, "scripts/guards/public_surface.py", "compiler"])
     part.run([sys.executable, "scripts/web_page.py", "selftest"])
     part.run([sys.executable, "scripts/release_probes.py", "selftest"])
     part.run([sys.executable, "scripts/status.py", "--check-evidence"])
@@ -925,7 +926,7 @@ def main():
     narrow.add_argument("--parts", type=part_list,
                         help="run only these parts, separated by commas, with the builds they use")
     narrow.add_argument("--change", action="store_true",
-                        help="run only the parts the changed paths need (scripts/verify_tier.py)")
+                        help="run only the parts the changed paths need (scripts/guards/verify_tier.py)")
     since = parser.add_mutually_exclusive_group()
     since.add_argument("--base", help="the changed paths are what differs from this revision")
     since.add_argument("--changed", type=pathlib.Path, help="a file listing the changed paths, one a line")

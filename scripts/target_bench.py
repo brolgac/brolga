@@ -85,6 +85,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "guards"))
 import corpus_lib  # noqa: E402
 
 REPO = corpus_lib.REPO

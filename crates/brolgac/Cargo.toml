@@ -36,7 +36,7 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2
 # <prefix>/lib/brolgac and are never written, and no checkout path is compiled in. Needs
 # BROLGAC_COMMIT, the commit being released, at build time.
 dist = []
-# The test build's cache of `--run` compiles (`src/jit_cache.rs`). Only `scripts/verify.py`
+# The test build's cache of `--run` compiles (`src/jit_cache.rs`). Only `scripts/guards/verify.py`
 # turns it on, with `--features brolgac/test-jit-cache` on its test builds, so release and dist
 # builds carry no cache code.
 test-jit-cache = ["dep:postcard", "cranelift-codegen/enable-serde", "cranelift-module/enable-serde"]

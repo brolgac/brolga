@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import tomllib
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+REPO = pathlib.Path(__file__).resolve().parents[2]
 MANIFEST = REPO / "tests" / "corpus" / "manifest.toml"
 SCHEMA_VERSION = 2
 MAVEN_CENTRAL = "https://repo1.maven.org/maven2"
@@ -115,7 +115,7 @@ def verify_inputs(cache, sources, jars):
     for source in sources:
         repo = source_dir(cache, source)
         if not repo.is_dir():
-            raise SystemExit(f"{source['name']}: missing checkout {repo}; run scripts/corpus_fetch.py")
+            raise SystemExit(f"{source['name']}: missing checkout {repo}; run scripts/guards/corpus_fetch.py")
         probe = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
                                capture_output=True, text=True)
         if probe.returncode or probe.stdout.strip() != source["commit"]:
@@ -135,7 +135,7 @@ def verify_inputs(cache, sources, jars):
 
 def verify_digest(path, expected, name):
     if not path.is_file():
-        raise SystemExit(f"{name}: missing input {path}; run scripts/corpus_fetch.py")
+        raise SystemExit(f"{name}: missing input {path}; run scripts/guards/corpus_fetch.py")
     actual = hashlib.sha256(path.read_bytes()).hexdigest()
     if actual != expected:
         raise SystemExit(f"{name}: sha256 {actual} does not match {expected}: {path}")
