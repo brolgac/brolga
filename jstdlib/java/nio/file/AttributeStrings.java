@@ -172,12 +172,9 @@ final class AttributeStrings {
             throw new IllegalArgumentException("'" + view + ":" + name + "' not recognized");
         }
         switch (name) {
-            case "lastModifiedTime" -> AttributeViews.setTimes(path, follow, (FileTime) value, null);
-            case "lastAccessTime" -> AttributeViews.setTimes(path, follow, null, (FileTime) value);
-            case "creationTime" -> {
-                // The file system takes no creation time to set.
-                FileTime ignored = (FileTime) value;
-            }
+            case "lastModifiedTime" -> AttributeViews.setTimes(path, follow, (FileTime) value, null, null);
+            case "lastAccessTime" -> AttributeViews.setTimes(path, follow, null, (FileTime) value, null);
+            case "creationTime" -> AttributeViews.setTimes(path, follow, null, null, (FileTime) value);
             // Each element is checked as the mode is made, before the file changes.
             case "permissions" -> AttributeViews.setPermissions(path, follow, (Set<PosixFilePermission>) value);
             case "owner" -> AttributeViews.setOwner(path, follow, (UserPrincipal) value);
