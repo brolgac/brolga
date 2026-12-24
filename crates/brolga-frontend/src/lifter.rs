@@ -66,7 +66,7 @@ use crate::{
     linkage::{EmptySlot, Invoke, Mismatch, emit_empty_slot_stub},
     locking, logging_format, mangle_field_symbol, mangle_method_symbol,
     message_format::{self, MESSAGE_FORMAT},
-    null_messages::{self, LocalName, NullAction, NullMessage, Sources},
+    null_messages::{self, LocalName, LocalNames, NullAction, NullMessage, Sources},
     services, spliterator_streams,
 };
 
@@ -1658,8 +1658,9 @@ impl<'a> MethodLifter<'a> {
                 local_names.push(LocalName {
                     range: start..start + u32::from(local.length),
                     slot: local.index,
-                    name: self.cp.try_get_utf8(local.name_index)?.to_rust_string(),
+                    name_index: local.name_index,
                 });
+                self.cp.try_get_utf8(local.name_index)?;
             }
         }
         let mut parameters = FxHashMap::default();
@@ -1682,6 +1683,11 @@ impl<'a> MethodLifter<'a> {
                     .collect()
             },
         );
+        // Many edges can pass one value.
+        for incoming in self.merge_incoming.values_mut() {
+            let mut seen = FxHashSet::default();
+            incoming.retain(|value| seen.insert(*value));
+        }
         let defined_at = &self.defined_at;
         let sources = Sources {
             ctx: self.ctx,
@@ -1690,14 +1696,15 @@ impl<'a> MethodLifter<'a> {
             defined_at: &|v| defined_at.get(&v).copied(),
             merge_incoming: &self.merge_incoming,
             byte_offset: &|pc| offsets.byte_offset(pc),
-            local_names: &local_names,
+            local_names: &LocalNames::new(&local_names),
             is_static,
             parameters: &parameters,
             written: &written,
+            resolved: Default::default(),
         };
         let method = self.op_frames.chains.method_index(self.method_id);
         for (pc, action, reference) in std::mem::take(&mut self.dereferences) {
-            let source = sources.source(reference);
+            let source = sources.source(reference, pc);
             let message = self
                 .op_frames
                 .chains

@@ -519,6 +519,15 @@ class NullMessagesT {
     static void reassignedLater(N a, int k) { if (k > 0) a.f = 1; a = null; a.f = 2; }
     static void reassignedAfter(N a) { if (a == null) a.f = 1; a = new N(); }
     static void reassignedLong(long x, N a) { x = 1; a.f = 1; }
+    // A parameter counts as written where its value is used, not where it is loaded.
+    static void writtenBeforeUse(N a) { a.get(0, a = new N(), null); }
+    static void writtenAfterUse(N a) { a.next.get(0, a = null, null); }
+    // An increment leaves a parameter its number.
+    static void writtenByIncrement(N[] a, int c) { c++; a[c].f = 1; }
+    static void writtenByLargeIncrement(N[] a, int c) { c += 500; a[c].f = 1; }
+    static void writtenByStore(N[] a, int c) { c = 2; a[c].f = 1; }
+    static void writtenByItself(N a) { int x = (a = a).next.f; }
+    static void writtenElement(N a) { int x = a.arr[(a = null) == null ? 0 : 1].f; }
     static void inst(N a) {}
     void inst2(N a, double d, N b) { b.f = 1; }
     static void scopes() { { int x = 1; } { N y = null; y.f = 1; } }
@@ -578,6 +587,13 @@ class NullMessagesT {
         NullMessages.p("reassignedLater", () -> reassignedLater(null, 0));
         NullMessages.p("reassignedAfter", () -> reassignedAfter(null));
         NullMessages.p("reassignedLong", () -> reassignedLong(0, null));
+        NullMessages.p("writtenBeforeUse", () -> writtenBeforeUse(null));
+        NullMessages.p("writtenAfterUse", () -> writtenAfterUse(new N()));
+        NullMessages.p("writtenByIncrement", () -> writtenByIncrement(new N[9], 1));
+        NullMessages.p("writtenByLargeIncrement", () -> writtenByLargeIncrement(new N[999], 1));
+        NullMessages.p("writtenByStore", () -> writtenByStore(new N[9], 1));
+        NullMessages.p("writtenByItself", () -> writtenByItself(null));
+        NullMessages.p("writtenElement", () -> writtenElement(new N() {{ arr = new N[1]; }}));
         NullMessages.p("inst2", () -> new NullMessagesT().inst2(null, 0, null));
         NullMessages.p("scopes", () -> scopes());
         NullMessages.p("sameBoth", () -> sameBoth(true, null));
