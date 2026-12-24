@@ -343,13 +343,36 @@ pub const VIRTUAL_CALLBACKS: &[VirtualCallback] = &[
     fill_in_stack_trace_callback(THROWABLE_CONSTRUCTORS[7]),
 ];
 
+/// `slot`, for the runtime function `caller` to call through. Used in a constant, so a call that
+/// [`VIRTUAL_CALLBACKS`] does not list fails to compile.
+const fn listed_slot(caller: &str, slot: usize) -> usize {
+    let mut at = 0;
+    while at < VIRTUAL_CALLBACKS.len() {
+        let callback = &VIRTUAL_CALLBACKS[at];
+        if callback.slot == slot && same_text(callback.caller, caller) {
+            return slot;
+        }
+        at += 1;
+    }
+    panic!("a runtime function calls a Java method that VIRTUAL_CALLBACKS does not list")
+}
+
+const fn same_text(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut at = 0;
+    while at < a.len() && at < b.len() && a[at] == b[at] {
+        at += 1;
+    }
+    at == a.len() && at == b.len()
+}
+
 /// Runtime functions that call an enum's registered `values()` method. The compiler's
 /// reachability analysis keeps every enum's `values()` when one of them can be called.
 pub const ENUM_VALUES_CALLERS: &[&str] = &["jrt_class_get_enum_constants"];
 
-/// Calls the `String`-returning, argument-less method in vtable slot `slot` of `obj`. Every
-/// caller is listed in `VIRTUAL_CALLBACKS`. Below the stack limit it returns null with
-/// `StackOverflowError` pending instead.
+/// Calls the `String`-returning, argument-less method in vtable slot `slot` of `obj`, which
+/// comes from [`listed_slot`]. Below the stack limit it returns null with `StackOverflowError`
+/// pending instead.
 ///
 /// # Safety
 /// `obj` must be a valid object whose vtable has such a method in slot `slot`.
@@ -367,22 +390,23 @@ unsafe fn call_string_getter(obj: *mut JrtObjectHeader, slot: usize) -> *mut Jrt
     }
 }
 
-/// Calls `toString()` through `obj`'s vtable. Every caller is listed in `VIRTUAL_CALLBACKS`.
-/// Below the stack limit it returns null with `StackOverflowError` pending instead.
-unsafe fn call_object_to_string(obj: *mut JrtObjectHeader) -> *mut JrtObjectHeader {
+/// Calls `toString()` through `obj`'s vtable, at the `slot` that [`listed_slot`] gives. Below the
+/// stack limit it returns null with `StackOverflowError` pending instead.
+unsafe fn call_object_to_string(obj: *mut JrtObjectHeader, slot: usize) -> *mut JrtObjectHeader {
     if obj.is_null() {
         return ptr::null_mut();
     }
     if limits::check_stack() {
         return ptr::null_mut();
     }
-    // SAFETY: Caller guarantees `obj` is a valid heap object whose vtable slot 2 is `toString()`.
+    // SAFETY: Caller guarantees `obj` is a valid heap object whose vtable holds `toString()` in
+    // `slot`.
     unsafe {
         let meta = (*obj).class_meta;
         if meta.is_null() || ((*meta).flags & CLASS_FLAG_ARRAY) != 0 || (*meta).vtable.is_null() {
             return jrt_object_to_string(obj);
         }
-        let fn_ptr = *(*meta).vtable.add(2);
+        let fn_ptr = *(*meta).vtable.add(slot);
         if fn_ptr.is_null() {
             return jrt_object_to_string(obj);
         }
@@ -394,23 +418,23 @@ unsafe fn call_object_to_string(obj: *mut JrtObjectHeader) -> *mut JrtObjectHead
 }
 
 /// Calls `hashCode()` through `obj`'s vtable, or `None` with an exception pending. An array has
-/// the identity hash. Every caller is listed in `VIRTUAL_CALLBACKS`. Below the stack limit it
-/// returns `None` with `StackOverflowError` pending.
+/// the identity hash. The `slot` comes from [`listed_slot`]. Below the stack limit it returns
+/// `None` with `StackOverflowError` pending.
 ///
 /// # Safety
 /// `obj` must be a valid, non-null heap object.
-unsafe fn call_object_hash_code(obj: *mut JrtObjectHeader) -> Option<i32> {
+unsafe fn call_object_hash_code(obj: *mut JrtObjectHeader, slot: usize) -> Option<i32> {
     if limits::check_stack() {
         return None;
     }
-    // SAFETY: Caller guarantees `obj` is a valid heap object whose vtable slot 1 is
-    // `hashCode()`.
+    // SAFETY: Caller guarantees `obj` is a valid heap object whose vtable holds `hashCode()`
+    // in `slot`.
     unsafe {
         let meta = (*obj).class_meta;
         if meta.is_null() || ((*meta).flags & CLASS_FLAG_ARRAY) != 0 || (*meta).vtable.is_null() {
             return Some(jrt_object_hash_code(obj));
         }
-        let fn_ptr = *(*meta).vtable.add(OBJECT_HASH_CODE_SLOT);
+        let fn_ptr = *(*meta).vtable.add(slot);
         if fn_ptr.is_null() {
             return Some(jrt_object_hash_code(obj));
         }
@@ -1448,12 +1472,13 @@ pub unsafe extern "C" fn jrt_throwable_init_cause(
     cause: *mut JrtObjectHeader,
 ) {
     let _entry = enter_runtime_entry!(jrt_throwable_init_cause);
+    const SLOT: usize = listed_slot("jrt_throwable_init_cause", OBJECT_TO_STRING_SLOT);
     let msg = if cause.is_null() {
         ptr::null_mut()
     } else {
         with_gc_roots([this, cause], |_| {
             // SAFETY: Caller guarantees non-null `cause` is a valid `Throwable`.
-            unsafe { call_object_to_string(cause) }
+            unsafe { call_object_to_string(cause, SLOT) }
         })
     };
     // SAFETY: Caller guarantees `this` is a `Throwable` with `detailMessage` and `cause` fields.
@@ -1677,12 +1702,13 @@ const SELF_CAUSATION: &str = "Self-causation not permitted";
 /// # Safety
 /// `this` must point to a valid `Throwable`, and a non-null `cause` to one too.
 unsafe fn throw_cause_already_set(this: *mut JrtObjectHeader, cause: *mut JrtObjectHeader) {
+    const SLOT: usize = listed_slot("jrt_throwable_init_cause_method", OBJECT_TO_STRING_SLOT);
     with_gc_roots([this, cause], |_| {
         // A null cause reads "a null"; a `toString()` that returns null reads "null".
         let mut text = ptr::null_mut();
         if !cause.is_null() {
             // SAFETY: A non-null `cause` is a valid `Throwable`.
-            text = unsafe { call_object_to_string(cause) };
+            text = unsafe { call_object_to_string(cause, SLOT) };
             if !get_pending_exception().is_null() {
                 return;
             }
@@ -1725,11 +1751,15 @@ pub unsafe extern "C" fn jrt_throwable_to_string(
     this: *mut JrtObjectHeader,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_throwable_to_string);
+    const SLOT: usize = listed_slot(
+        "jrt_throwable_to_string",
+        THROWABLE_GET_LOCALIZED_MESSAGE_SLOT,
+    );
     // SAFETY: `this` is a valid `Throwable`; its class name is static, so it outlives the
     // getter, which may collect `this`.
     let name = Piece::ClassName(unsafe { BinaryName::of((*this).class_meta) }.0);
     // SAFETY: `this` is a valid `Throwable`, whose vtable has `getLocalizedMessage` in its slot.
-    let msg = unsafe { call_string_getter(this, THROWABLE_GET_LOCALIZED_MESSAGE_SLOT) };
+    let msg = unsafe { call_string_getter(this, SLOT) };
     if !get_pending_exception().is_null() {
         return ptr::null_mut();
     }
@@ -1755,8 +1785,12 @@ pub unsafe extern "C" fn jrt_throwable_get_localized_message(
     this: *mut JrtObjectHeader,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_throwable_get_localized_message);
+    const SLOT: usize = listed_slot(
+        "jrt_throwable_get_localized_message",
+        THROWABLE_GET_MESSAGE_SLOT,
+    );
     // SAFETY: `this` is a valid `Throwable`, whose vtable has `getMessage` in its slot.
-    unsafe { call_string_getter(this, THROWABLE_GET_MESSAGE_SLOT) }
+    unsafe { call_string_getter(this, SLOT) }
 }
 
 /// `Throwable.addSuppressed(Throwable)`. Each call replaces the stored array with one that is
@@ -3066,12 +3100,13 @@ pub unsafe extern "C" fn jrt_object_hash_code(this: *const JrtObjectHeader) -> i
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_object_to_string(this: *mut JrtObjectHeader) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_object_to_string);
+    const SLOT: usize = listed_slot("jrt_object_to_string", OBJECT_HASH_CODE_SLOT);
     if check_call_receiver(this) == 0 {
         return ptr::null_mut();
     }
     // SAFETY: `this` is a non-null heap object. Afterwards only its static `ClassMeta` is read,
     // so a collection the call causes does not matter.
-    let Some(hash) = (unsafe { call_object_hash_code(this) }) else {
+    let Some(hash) = (unsafe { call_object_hash_code(this, SLOT) }) else {
         return ptr::null_mut();
     };
     let hash = hash as u32;
@@ -4213,12 +4248,13 @@ pub unsafe extern "C" fn jrt_string_value_of_obj(
     obj: *mut JrtObjectHeader,
 ) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_value_of_obj);
+    const SLOT: usize = listed_slot("jrt_string_value_of_obj", OBJECT_TO_STRING_SLOT);
     if obj.is_null() {
         return intern_ascii("null");
     }
     // SAFETY: Caller guarantees non-null `obj` is a valid `JrtObjectHeader`. A pending
     // exception leaves the result null, which the caller's exception check discards.
-    unsafe { call_object_to_string(obj) }
+    unsafe { call_object_to_string(obj, SLOT) }
 }
 
 #[unsafe(no_mangle)]

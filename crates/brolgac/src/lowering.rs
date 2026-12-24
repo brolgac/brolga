@@ -54,7 +54,7 @@ use crate::{
         JrtGlobalOp, JrtInitClassOp, JrtMainArgsOp, JrtNonnullParamCheckOp, JrtPtrType,
         JrtRegisterGlobalRootOp, JrtRemovedMethodOp, JrtReturnOp, JrtUncalledMethodOp,
     },
-    layout::{ClassLayout, Layouts, ProgramLayout},
+    layout::{ClassLayout, Layouts, ProgramLayout, UNINSTANTIATED_DISPATCH, unused_native_symbol},
     reach::Reachability,
     shutdown,
     stack_check::{self, StackChecks},
@@ -239,9 +239,11 @@ fn lower_java_to_jrt_impl(
     };
     // Check mode reports what every reached method holds, so it leaves nothing out.
     let mut left_out = BTreeSet::new();
+    let mut stand_ins: FxHashSet<String> = FxHashSet::default();
     if let LowerMode::Compile(reach, _, uncalled) = mode {
         for entry in removed_method_entries(ctx, metadata, &layout, &defined_funcs) {
             defined_funcs.insert(entry.symbol(ctx));
+            stand_ins.insert(entry.symbol(ctx));
             jrt_module.append_operation(ctx, entry.get_operation(), 0);
         }
         if let Uncalled::LeaveOut { also } = uncalled {
@@ -595,6 +597,17 @@ fn lower_java_to_jrt_impl(
     };
     if fail_fast {
         uncalled::verify(ctx, jrt_module, metadata, layout.view(metadata));
+    }
+    if let LowerMode::Compile(reach, ..) = mode
+        && !reach.unchecked_tables
+    {
+        verify_table_calls(
+            &call_graph,
+            metadata,
+            layout.view(metadata),
+            reach,
+            &stand_ins,
+        );
     }
     // The Java functions' trees are not needed after lowering.
     crate::opt::domtree::clear_cache();
@@ -1031,6 +1044,106 @@ fn helper_methods(metadata: &ProgramMetadata) -> FxHashMap<String, (String, Stri
         .collect()
 }
 
+/// Panics unless each call through a table, by compiled code or by a runtime function, finds a
+/// method in the table of every instantiated class it can dispatch on, and no stand-in. The
+/// same goes for each enum's `values()` when a runtime function calls them.
+fn verify_table_calls(
+    call_graph: &FxHashMap<String, Vec<CallTarget>>,
+    metadata: &ProgramMetadata,
+    layouts: Layouts<'_>,
+    reach: &Reachability,
+    stand_ins: &FxHashSet<String>,
+) {
+    // The receiver types of the calls through each slot: of a vtable for `None`, else of the
+    // itable of that interface id.
+    let mut calls: FxHashMap<(Option<u32>, usize), BTreeSet<&str>> = FxHashMap::default();
+    let mut runtime: FxHashSet<&str> = reach
+        .dispatched_natives
+        .iter()
+        .map(String::as_str)
+        .collect();
+    for target in call_graph.values().flatten() {
+        match target {
+            CallTarget::VTable { receiver, slot } => {
+                calls.entry((None, *slot)).or_default().insert(receiver);
+            }
+            CallTarget::ITable {
+                interface,
+                interface_id,
+                slot,
+            } => {
+                let key = (Some(*interface_id), *slot);
+                calls.entry(key).or_default().insert(interface);
+            }
+            CallTarget::Runtime(symbol) => {
+                runtime.insert(symbol);
+            }
+            CallTarget::ExceptionInit(init) => {
+                runtime.insert(init.runtime_sym);
+            }
+            _ => {}
+        }
+    }
+    for callback in brolga_rt::VIRTUAL_CALLBACKS {
+        if runtime.contains(callback.caller) {
+            let key = (None, callback.slot);
+            calls.entry(key).or_default().insert(callback.receiver);
+        }
+    }
+
+    if let Some(caller) = brolga_rt::ENUM_VALUES_CALLERS
+        .iter()
+        .find(|caller| runtime.contains(**caller))
+    {
+        for class in &metadata.classes {
+            let values =
+                mangle_method_symbol(&class.name, "values", &format!("()[L{};", class.name));
+            assert!(
+                !stand_ins.contains(&values),
+                "`{caller}` reaches `{values}`"
+            );
+        }
+    }
+
+    for class in &reach.instantiated {
+        let Some(layout) = layouts.class(class) else {
+            continue;
+        };
+        let builtin_core = metadata
+            .get(class)
+            .is_some_and(|c| c.origin == ClassOrigin::BuiltinCore);
+        let vtable = layout
+            .vtable
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, entry)| Some(((None, slot), entry.impl_symbol.as_deref()?)));
+        let itables = layout
+            .itables
+            .iter()
+            .filter(|_| !builtin_core)
+            .flat_map(|table| {
+                let id = Some(table.interface_id);
+                table
+                    .methods
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(slot, entry)| Some(((id, slot), entry.as_ref()?.0.as_str())))
+            });
+        for (key, symbol) in vtable.chain(itables) {
+            if !stand_ins.contains(symbol) && symbol != UNINSTANTIATED_DISPATCH {
+                continue;
+            }
+            for &receiver in calls.get(&key).into_iter().flatten() {
+                let array = class == "java/lang/Object" && receiver.starts_with('[');
+                assert!(
+                    !(array || metadata.is_subtype(class, receiver)),
+                    "a call on {receiver} reaches `{symbol}` in {class}'s table"
+                );
+            }
+        }
+    }
+}
+
 /// Declares every method that a dispatch table or an enum `values()` registration names but that
 /// has no compiled function, because reachability analysis removed it. Codegen gives each one an
 /// entry that reports the method by name before aborting.
@@ -1077,6 +1190,16 @@ pub(crate) fn removed_method_entries(
         .collect();
     referenced.extend(enum_values);
 
+    // A runtime function's stand-in is named after the first method that runs the function.
+    let mut natives: FxHashMap<String, String> = FxHashMap::default();
+    for class in &metadata.classes {
+        for m in class.methods.iter().filter(|m| m.is_runtime) {
+            natives
+                .entry(unused_native_symbol(&m.symbol))
+                .or_insert_with(|| format!("{}.{}{}", class.name, m.name, m.descriptor));
+        }
+    }
+
     // A stub no call reaches is named after the method its entry lacks.
     let stubs: FxHashMap<&str, String> = layout
         .laid_out()
@@ -1093,7 +1216,8 @@ pub(crate) fn removed_method_entries(
         .into_iter()
         .filter(|sym| !defined_funcs.contains(*sym))
         .map(|sym| {
-            let name = stubs.get(sym).cloned().unwrap_or_else(|| {
+            let name = stubs.get(sym).or_else(|| natives.get(sym)).cloned();
+            let name = name.unwrap_or_else(|| {
                 let (class, method) = methods[sym];
                 format!("{class}.{}{}", method.name, method.descriptor)
             });

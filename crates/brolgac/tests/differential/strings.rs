@@ -471,3 +471,18 @@ fn number_format_messages_cap_a_long_input_like_openjdk() {
 fn every_index_of_form_matches_openjdk() {
     assert_fixture_parity_all_modes("TextSearch", &[]);
 }
+
+#[test]
+fn string_natives_reached_through_char_sequence_run() {
+    assert_fixture_parity_all_modes("NativeThroughCharSequence", &[]);
+}
+
+#[test]
+fn natives_reached_through_object_run() {
+    assert_fixture_parity_all_modes("NativeThroughObject", &[]);
+}
+
+#[test]
+fn string_natives_reached_through_method_references_run() {
+    assert_fixture_parity_all_modes("NativeThroughMethodRef", &[]);
+}
