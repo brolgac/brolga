@@ -673,7 +673,7 @@ fn emit_to_module<M: Module>(
         poll_requested_data: None,
         calls_c: false,
         watches_c_calls: false,
-        monitor_data: None,
+        task_data: None,
         no_switch_data: None,
         no_switch_names: FxHashMap::default(),
         gc_alloc_data,
@@ -681,6 +681,7 @@ fn emit_to_module<M: Module>(
         globals: FxHashMap::default(),
         meta_datas: FxHashMap::default(),
         string_datas: StringLiteralTable::default(),
+        primitive_classes: BTreeMap::new(),
         proof_checks,
         uncounted_metas: match proof_checks {
             ProofChecks::Trust => FxHashSet::default(),
@@ -796,7 +797,8 @@ fn emit_to_module<M: Module>(
         state.watches_c_calls = state.calls_c;
     }
 
-    // A program that can start a task keeps its locks in the header word.
+    // A program that can start a task keeps its locks in the header word, and a thread for each
+    // task.
     if state
         .internal_funcs
         .contains_key(crate::tasks::RUNNER_SYMBOL.as_str())
@@ -806,7 +808,8 @@ fn emit_to_module<M: Module>(
                 .declare_data(name, Linkage::Import, true, false)
                 .map_err(|e| CompilerError::Codegen(e.to_string()))
         };
-        state.monitor_data = Some(emit::MonitorData {
+        state.task_data = Some(emit::TaskData {
+            current_thread: import("JRT_CURRENT_THREAD")?,
             tag: import("JRT_MONITOR_TAG")?,
             thin_locks: import("JRT_THIN_LOCKS")?,
         });
@@ -3251,7 +3254,7 @@ mod tests {
             poll_requested_data: None,
             calls_c: false,
             watches_c_calls: false,
-            monitor_data: None,
+            task_data: None,
             no_switch_data: None,
             no_switch_names: FxHashMap::default(),
             gc_alloc_data,
@@ -3259,6 +3262,7 @@ mod tests {
             globals: FxHashMap::default(),
             meta_datas,
             string_datas: StringLiteralTable::default(),
+            primitive_classes: BTreeMap::new(),
             proof_checks: ProofChecks::Trust,
             uncounted_metas: FxHashSet::default(),
             dispatch_traps: FxHashMap::default(),
@@ -3523,6 +3527,46 @@ mod tests {
             ir.contains(&format!("+{CLASS_META_EULER_IN_OFFSET}")),
             "expected inline euler_in load in:\n{ir}"
         );
+    }
+
+    #[test]
+    fn primitive_array_type_tests_call_the_runtime_only_to_throw() {
+        use crate::jrt_dialect::{JrtCheckCastArrayOp, JrtInstanceOfArrayOp, JrtReturnOp};
+        use brolga_frontend::mangle_class_meta_symbol;
+        use pliron::{builtin::types::Signedness, identifier::Identifier, op::Op};
+
+        let ctx = &mut Context::new();
+        let ptr_ty: TypeHandle = JrtPtrType::get(ctx).into();
+        let i32_ty: TypeHandle = IntegerType::get(ctx, 32, Signedness::Signed).into();
+        let (mut module, mut state) = make_test_object_module();
+        let meta = mangle_class_meta_symbol("[I");
+        let data = Module::declare_data(&mut module, &meta, Linkage::Import, false, false).unwrap();
+        state.meta_datas.insert(meta.clone(), data);
+
+        let fn_ty = FunctionType::get(ctx, vec![ptr_ty], vec![i32_ty]);
+        let func = FuncOp::new(ctx, Identifier::try_from("is_ints").unwrap(), fn_ty);
+        let bb = func.get_entry_block(ctx);
+        let arg = bb.deref(ctx).get_argument(0);
+        let test = JrtInstanceOfArrayOp::new(ctx, arg, meta.clone());
+        test.get_operation().insert_at_back(bb, ctx);
+        let ret = JrtReturnOp::new(ctx, Some(test.get_result(ctx)));
+        ret.get_operation().insert_at_back(bb, ctx);
+        let (ir, safepoints, _) = compile_jrt_func(ctx, func, &mut module, &mut state);
+        assert!(!ir.contains("call "), "{ir}");
+        assert!(safepoints.is_empty(), "{ir}");
+
+        let fn_ty = FunctionType::get(ctx, vec![ptr_ty], vec![ptr_ty]);
+        let func = FuncOp::new(ctx, Identifier::try_from("to_ints").unwrap(), fn_ty);
+        let bb = func.get_entry_block(ctx);
+        let arg = bb.deref(ctx).get_argument(0);
+        let cast = JrtCheckCastArrayOp::new(ctx, arg, meta);
+        cast.get_operation().insert_at_back(bb, ctx);
+        let ret = JrtReturnOp::new(ctx, Some(cast.get_result(ctx)));
+        ret.get_operation().insert_at_back(bb, ctx);
+        let (ir, _, _) = compile_jrt_func(ctx, func, &mut module, &mut state);
+        assert_eq!(ir.matches("call ").count(), 1, "{ir}");
+        assert!(state.runtime_funcs.contains_key("jrt_checkcast_array"));
+        assert!(!state.runtime_funcs.contains_key("jrt_instanceof_array"));
     }
 
     #[test]
@@ -4364,7 +4408,8 @@ mod tests {
         let mut import = |name: &str| {
             Module::declare_data(&mut module, name, Linkage::Import, true, false).unwrap()
         };
-        state.monitor_data = Some(emit::MonitorData {
+        state.task_data = Some(emit::TaskData {
+            current_thread: import("JRT_CURRENT_THREAD"),
             tag: import("JRT_MONITOR_TAG"),
             thin_locks: import("JRT_THIN_LOCKS"),
         });
@@ -4583,6 +4628,79 @@ mod tests {
                 }
             }
         }
+        brolga_rt::reset_runtime();
+    }
+
+    /// `Thread.currentThread` is one load, and Cranelift must take a call between two of them as a
+    /// write to the slot, or code would go on with the thread from before the call.
+    #[test]
+    fn the_current_thread_is_loaded_again_after_a_call() {
+        use crate::jrt_dialect::{JrtCallRuntimeOp, JrtCurrentThreadOp, JrtReturnOp};
+        use brolga_rt::tasks::JRT_CURRENT_THREAD;
+        use pliron::{identifier::Identifier, op::Op};
+        use std::ptr;
+        use std::sync::atomic::{AtomicPtr, Ordering};
+
+        static SEEN: AtomicPtr<JrtObjectHeader> = AtomicPtr::new(ptr::null_mut());
+        /// Changes the slot, as a call that switches tasks does.
+        unsafe extern "C" fn change(first: *mut JrtObjectHeader) {
+            SEEN.store(first, Ordering::Relaxed);
+            JRT_CURRENT_THREAD.store(ptr::without_provenance_mut(16), Ordering::Relaxed);
+        }
+
+        let _jit_guard = JIT_EXEC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ctx = &mut Context::new();
+        let ptr_ty: TypeHandle = JrtPtrType::get(ctx).into();
+        let mut jit_builder = JITBuilder::with_isa(
+            build_jit_isa(VerifyCodegen::On).unwrap(),
+            cranelift_module::default_libcall_names(),
+        );
+        brolga_rt::for_each_runtime_symbol(|name, ptr| {
+            jit_builder.symbol(name, ptr);
+        });
+        jit_builder.symbol("jrt_set_current_thread", change as *const u8);
+        let mut module = JITModule::new(jit_builder);
+        let mut state = make_test_state(&mut module);
+        let mut import = |name: &str| {
+            Module::declare_data(&mut module, name, Linkage::Import, true, false).unwrap()
+        };
+        state.task_data = Some(emit::TaskData {
+            current_thread: import("JRT_CURRENT_THREAD"),
+            tag: import("JRT_MONITOR_TAG"),
+            thin_locks: import("JRT_THIN_LOCKS"),
+        });
+
+        let fn_ty = FunctionType::get(ctx, vec![], vec![ptr_ty]);
+        let f = FuncOp::new(ctx, Identifier::try_from("across").unwrap(), fn_ty);
+        let bb = f.get_entry_block(ctx);
+        let before = JrtCurrentThreadOp::new(ctx);
+        before.get_operation().insert_at_back(bb, ctx);
+        let first = before.get_result(ctx);
+        JrtCallRuntimeOp::new(ctx, "jrt_set_current_thread", vec![first], None)
+            .get_operation()
+            .insert_at_back(bb, ctx);
+        let after = JrtCurrentThreadOp::new(ctx);
+        after.get_operation().insert_at_back(bb, ctx);
+        let second = after.get_result(ctx);
+        JrtReturnOp::new(ctx, Some(second))
+            .get_operation()
+            .insert_at_back(bb, ctx);
+        compile_jrt_func(ctx, f, &mut module, &mut state);
+        module.finalize_definitions().unwrap();
+        let Some(cranelift_module::FuncOrDataId::Func(id)) = module.get_name("across") else {
+            panic!("missing JIT function");
+        };
+        // SAFETY: The function takes nothing and returns a pointer, with C's convention.
+        let across = unsafe {
+            std::mem::transmute::<*const u8, extern "C" fn() -> *mut JrtObjectHeader>(
+                module.get_finalized_function(id),
+            )
+        };
+
+        JRT_CURRENT_THREAD.store(ptr::without_provenance_mut(8), Ordering::Relaxed);
+        let got = across();
+        assert_eq!(SEEN.load(Ordering::Relaxed).addr(), 8);
+        assert_eq!(got.addr(), 16);
         brolga_rt::reset_runtime();
     }
 }

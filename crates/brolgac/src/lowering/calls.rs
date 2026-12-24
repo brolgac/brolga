@@ -97,6 +97,8 @@ pub(crate) enum CallTarget {
         interface_id: u32,
         slot: usize,
     },
+    /// A load of the running task's `Thread`, which runs nothing.
+    CurrentThread,
     /// The target cannot be resolved, selected or compiled.
     Unresolved(FindingKind),
 }
@@ -124,6 +126,7 @@ pub(crate) fn classify_static(
 ) -> CallTarget {
     match resolve_call_intrinsic(IntrinsicCallKind::Static, owner, name, descriptor) {
         Some(ResolvedIntrinsic::Runtime(sym)) => return CallTarget::Runtime(sym),
+        Some(ResolvedIntrinsic::CurrentThread) => return CallTarget::CurrentThread,
         None => {}
     }
     let Some(target) = metadata.static_call_target(owner, name, descriptor) else {
@@ -162,6 +165,7 @@ pub(crate) fn classify_special(
     }
     match resolve_call_intrinsic(IntrinsicCallKind::Special, owner, name, descriptor) {
         Some(ResolvedIntrinsic::Runtime(sym)) => return CallTarget::Runtime(sym),
+        Some(ResolvedIntrinsic::CurrentThread) => unreachable!("its entry is static"),
         None => {}
     }
     let Some(ResolvedMethod { declarer, method }) =
@@ -206,6 +210,7 @@ pub(crate) fn classify_virtual(
     }
     match resolve_call_intrinsic(IntrinsicCallKind::Virtual, owner, name, descriptor) {
         Some(ResolvedIntrinsic::Runtime(sym)) => return CallTarget::Runtime(sym),
+        Some(ResolvedIntrinsic::CurrentThread) => unreachable!("its entry is static"),
         None => {}
     }
     let Some(resolved) = metadata

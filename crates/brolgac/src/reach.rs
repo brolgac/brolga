@@ -1190,7 +1190,10 @@ impl Analysis<'_> {
                 interface_id,
                 slot,
             }),
-            CallTarget::Inline(_) | CallTarget::Erased | CallTarget::Unresolved(_) => {}
+            CallTarget::Inline(_)
+            | CallTarget::Erased
+            | CallTarget::CurrentThread
+            | CallTarget::Unresolved(_) => {}
         }
     }
 

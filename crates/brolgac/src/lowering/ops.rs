@@ -60,14 +60,15 @@ use crate::{
         JrtCatchExceptionOp, JrtCheckCastArrayOp, JrtCheckCastClassOp, JrtCheckCastInterfaceOp,
         JrtCheckExceptionOp, JrtCheckReceiverOp, JrtClassWordOp, JrtClearExceptionOp, JrtCondBrOp,
         JrtConstClassOp, JrtConstF32Op, JrtConstF64Op, JrtConstI32Op, JrtConstI64Op,
-        JrtConstNullOp, JrtConstStringOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp,
-        JrtICmpOp, JrtITableCallOp, JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp,
-        JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadFieldOp,
-        JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp,
-        JrtMultiNewArrayOp, JrtNativeLoadOp, JrtNativeStoreOp, JrtNonnullFieldCheckOp,
-        JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp,
-        JrtPollSignalOp, JrtPtrCmpOp, JrtPtrType, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
-        JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp, JrtVTableCallOp, TypeTestTarget,
+        JrtConstNullOp, JrtConstPrimitiveClassOp, JrtConstStringOp, JrtCurrentThreadOp,
+        JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp, JrtICmpOp, JrtITableCallOp,
+        JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp, JrtInstanceOfClassOp,
+        JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadFieldOp, JrtLoadGlobalOp,
+        JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
+        JrtNativeLoadOp, JrtNativeStoreOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp,
+        JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp,
+        JrtPtrCmpOp, JrtPtrType, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp, JrtSwitchOp,
+        JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp, JrtVTableCallOp, TypeTestTarget,
     },
     layout::{ArrayMetaLayout, Layouts},
     opt::{
@@ -430,17 +431,9 @@ impl LowerToJrt for JavaConstPrimitiveClassOp {
             cx.emit_and_bind(src_res, word);
             return Ok(());
         }
-        let descriptor = JrtConstI32Op::new(cx.ctx, self.descriptor(cx.ctx) as i32);
-        let descriptor_val = descriptor.get_result(cx.ctx);
-        cx.emit(descriptor);
-        let res_ty = lower_type(cx.ctx, self.get_result(cx.ctx).get_type(cx.ctx));
-        let call = JrtCallRuntimeOp::new(
-            cx.ctx,
-            "jrt_primitive_class",
-            vec![descriptor_val],
-            Some(res_ty),
-        );
-        cx.emit_call_result(self.get_operation(), call, true);
+        let src_res = self.get_result(cx.ctx);
+        let lowered = JrtConstPrimitiveClassOp::new(cx.ctx, self.descriptor(cx.ctx));
+        cx.emit_and_bind(src_res, lowered);
         Ok(())
     }
 }
@@ -1047,6 +1040,10 @@ impl LowerCx<'_> {
                     let check = JrtNonnullResultCheckOp::new(self.ctx, result, method);
                     self.emit(check);
                 }
+            }
+            CallTarget::CurrentThread => {
+                let load = JrtCurrentThreadOp::new(self.ctx);
+                self.emit_call_result(src_op, load, has_res);
             }
             CallTarget::ExceptionInit(init) => {
                 let mut args = args;

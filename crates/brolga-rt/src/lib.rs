@@ -4810,7 +4810,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 374 } else { 373 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 373 } else { 372 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -5114,11 +5114,6 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 MayThrow::No,
             ),
             rt1("jrt_holds_lock", tasks::jrt_holds_lock, MayThrow::No),
-            rt0(
-                "jrt_current_thread",
-                tasks::jrt_current_thread,
-                MayThrow::No,
-            ),
             rt1(
                 "jrt_set_current_thread",
                 tasks::jrt_set_current_thread,
@@ -6196,6 +6191,10 @@ pub fn for_each_runtime_symbol(mut f: impl FnMut(&'static str, *const u8)) {
         (
             "JRT_THIN_LOCKS",
             std::ptr::addr_of!(tasks::JRT_THIN_LOCKS).cast(),
+        ),
+        (
+            "JRT_CURRENT_THREAD",
+            std::ptr::addr_of!(tasks::JRT_CURRENT_THREAD).cast(),
         ),
         (
             "JRT_SIZE_CLASS_TABLE",

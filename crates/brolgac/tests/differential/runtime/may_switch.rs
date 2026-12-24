@@ -258,7 +258,7 @@ fn table<'a>(tasks: &'a str, name: &str) -> Vec<(&'a str, &'a str)> {
             let entry = line.trim().trim_end_matches(',');
             entry.split_once(": ").unwrap_or((entry, entry))
         })
-        .filter(|&(_, value)| value != "None")
+        .filter(|&(field, value)| value != "None" && field != "reserved")
         .map(|(field, value)| {
             let some = value
                 .strip_prefix("Some(")
