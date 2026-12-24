@@ -141,7 +141,7 @@ fn status_page_quotes_the_library_packages() {
 #[test]
 fn the_library_adds_no_unlisted_public_surface() {
     let output = Command::new("python3")
-        .arg(workspace_root().join("scripts/public_surface.py"))
+        .arg(workspace_root().join("scripts/guards/public_surface.py"))
         .arg("library")
         .arg(test_stdlib::dir())
         .output()
@@ -4328,5 +4328,58 @@ fn a_build_under_a_memory_limit_passes_however_many_threads_are_asked_for() {
             "ulimit {limit}: {}",
             String::from_utf8_lossy(&build.stderr)
         );
+    }
+}
+
+/// A runtime function that only a dispatch table names stays in the table when a call can select
+/// it there. Otherwise the entry is a stand-in, which the binary names by its method. The linked
+/// symbols cannot show this here: a runtime with debug assertions refers to every function.
+#[test]
+fn a_native_method_no_call_selects_leaves_the_tables() {
+    let stand_ins = |class: &str| -> Box<dyn Fn(&str) -> bool> {
+        let work = TempDir::new().expect("temp dir");
+        compile_java_stages(&[vec![fixture(&format!("{class}.java"))]], work.path());
+        let exe = work.path().join("program");
+        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .arg("-cp")
+            .arg(work.path())
+            .args(["--main", class, "--no-project", "-o"])
+            .arg(&exe)
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib())
+            .output()
+            .expect("brolgac");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let bytes = fs::read(&exe).expect("the binary is readable");
+        Box::new(move |method: &str| {
+            let name = format!("java/lang/String.{method}");
+            bytes.windows(name.len()).any(|w| w == name.as_bytes())
+        })
+    };
+    let through_tables = ["isEmpty()Z", "charAt(I)C", "length()I"];
+    let never_called = [
+        "indexOf(Ljava/lang/String;)I",
+        "replace(CC)Ljava/lang/String;",
+        "toUpperCase()Ljava/lang/String;",
+        // `Comparable`'s call goes to a bridge, which calls the runtime function directly.
+        "compareTo(Ljava/lang/String;)I",
+    ];
+    let used = stand_ins("NativeThroughCharSequence");
+    for method in through_tables {
+        assert!(!used(method), "{method} is called through a table");
+    }
+    for method in never_called {
+        assert!(used(method), "{method} is never called");
+    }
+    // Printing reads a `CharSequence`, so a hello world selects `charAt` and `length`.
+    let unused = stand_ins("CompileCacheProbe");
+    for method in ["isEmpty()Z", "compareTo(Ljava/lang/String;)I"] {
+        assert!(unused(method), "{method} is never called");
     }
 }

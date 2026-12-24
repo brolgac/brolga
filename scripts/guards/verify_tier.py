@@ -26,9 +26,10 @@ import tempfile
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[1]))
 import changed_tests  # noqa: E402
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+REPO = pathlib.Path(__file__).resolve().parents[2]
 
 # Every part of verify, for a rule that cannot narrow them.
 EVERYTHING = None
@@ -77,7 +78,7 @@ RULES = [
     ("tests/status/", TESTS),
     # The static part compares this list with the compiler, and a test compares it with the library.
     ("tests/public-surface.toml", TESTS),
-    ("scripts/public_surface.py", TESTS),
+    ("scripts/guards/public_surface.py", TESTS),
     ("scripts/stdlib_api.py", TESTS),
     ("tests/budget/", (*TESTS, "release", "compile-budget", *SHIPPED)),
     # The compile budget builds some of its programs from the manifest.
@@ -93,8 +94,8 @@ RULES = [
     ("scripts/verify_samples.py", ("build", "check", "unopt", "notrap")),
     ("scripts/build_config_sample.py", ("build", "check", "unopt", "notrap")),
     ("scripts/corpus_run.py", CORPUS_TOOLS),
-    ("scripts/corpus_lib.py", CORPUS_TOOLS),
-    ("scripts/corpus_fetch.py", CORPUS_TOOLS),
+    ("scripts/guards/corpus_lib.py", CORPUS_TOOLS),
+    ("scripts/guards/corpus_fetch.py", CORPUS_TOOLS),
     ("scripts/corpus_check.py", ("release", "corpus-check")),
     ("scripts/compile_budget.py", ("release", "compile-budget")),
     ("scripts/dist.py", SHIPPED),
@@ -107,10 +108,12 @@ RULES = [
     *((f"scripts/{name}/", NOTHING_MORE) for name in ["data", "text_tables", "tz_tables", "week_tables"]),
     # The static part runs these.
     *((f"scripts/{name}.py", NOTHING_MORE) for name in
-      ["agent_signal", "bot_endorsement", "classlib_import", "compare_builds", "github_checks", "demand_coverage", "demand_history", "fuzz_generators", "github_wait", "idea",
-       "main_verify", "member_tests", "native_image_compare", "outside_items",
-       "recalled_code", "release_probes", "status", "target_bench", "weaker_check", "web_page", "ziggurat_tables"]),
-    ("scripts/classlib_import/", NOTHING_MORE),
+      ["agent_signal", "compare_builds", "demand_coverage", "demand_history", "fuzz_generators", "idea",
+       "member_tests", "native_image_compare", "release_probes", "status", "target_bench", "web_page", "ziggurat_tables"]),
+    *((f"scripts/guards/{name}.py", NOTHING_MORE) for name in
+      ["bot_endorsement", "classlib_import", "github_checks", "github_wait", "main_verify", "outside_items",
+       "recalled_code", "weaker_check"]),
+    ("scripts/guards/classlib_import/", NOTHING_MORE),
     # No part runs these.
     *((f"scripts/{name}", NOTHING_MORE) for name in
       ["bench_build.sh", "corpus_rss.py",
@@ -241,7 +244,7 @@ def changed(base=None):
     """Every path that differs from `base`, committed or not, and every untracked one, with the
     changed lines of each tracked test module."""
     if not (REPO / ".git").exists():
-        raise SystemExit("no .git here: run `python3 scripts/verify_tier.py paths > FILE` where there is one, "
+        raise SystemExit("no .git here: run `python3 scripts/guards/verify_tier.py paths > FILE` where there is one, "
                          "copy the file over and pass `--changed FILE`")
     base = base or git("merge-base", "main", "HEAD").strip()
     # --no-renames lists both sides of a move.
@@ -287,7 +290,7 @@ def selftest():
         for path in ["crates/brolga-rt/src/gc.rs", "crates/brolgac/src/codegen.rs", "crates/brolgac/src/opt/mod.rs",
                      "crates/brolga-frontend/src/lib.rs", "crates/brolgac/tests/compile_cache/mod.rs",
                      "crates/brolga-fuzz/Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "nightly-toolchain.toml",
-                     "justfile", "scripts/verify.py", "scripts/verify_tier.py", "scripts/nightly.py",
+                     "justfile", "scripts/guards/verify.py", "scripts/guards/verify_tier.py", "scripts/nightly.py",
                      "scripts/new_tool.py", "a/new/folder", "jstdlib/java/util/Native.java",
                      "jstdlib/java/util/Removed.java", "jstdlib/java/lang/Throwable.java",
                      "jstdlib/brolga/internal/Table.java"]:

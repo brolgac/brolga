@@ -8,12 +8,12 @@ import sys
 
 from weaker_check import PROTECTED
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 PIN = re.compile(r"^[a-f0-9]{40}$")
 # The SHA-256 of each comparison workflow. YAML writes one thing in many ways, so the rules below
 # can miss a step or a condition. A change to a workflow changes its line here too.
-COMPARISON_SHA256 = "a77bbc804cb0303cd5216ecada3faa779d4c1d448218ecf287084b8eb484a4a5"
-MAIN_COMPARISON_SHA256 = "25142335d60198603b9eeb58425d33f18d70d8df985bb1cf7d676157cc6950ab"
+COMPARISON_SHA256 = "b57bc6a0b1400f8615cbc98408e678fd11f2fbc5e0aeb4ed5d792aa49ed5057a"
+MAIN_COMPARISON_SHA256 = "d567a50186fce596adde99403de89d7bdb4b76d45be5ad5544ea590665fc9152"
 
 
 def section(source, name, indent=0):
@@ -108,7 +108,7 @@ def check_comparison(source):
         '          git update-ref refs/heads/main "$BASE_SHA" >/dev/null 2>&1 || fail',
         '          git fetch --quiet --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/origin/checked-pr" 2>/dev/null || fail',
         '          test "$(git rev-parse refs/remotes/origin/checked-pr 2>/dev/null)" = "$PR_HEAD" || fail',
-        '          python3 scripts/recalled_merge.py check "$PR_HEAD" --base "$BASE_SHA"',
+        '          python3 scripts/guards/recalled_merge.py check "$PR_HEAD" --base "$BASE_SHA"',
     )
     if any(job.count(line) != 1 for line in required):
         raise ValueError('comparison source or immutable revisions differ')
@@ -119,7 +119,7 @@ def check_comparison(source):
             '          test -n "$JAVA_HOME_25_X64"',
         '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
         '      - name: Fetch pinned TeaVM imports',
-        '        run: python3 scripts/corpus_fetch.py --only teavm-classlib']:
+        '        run: python3 scripts/guards/corpus_fetch.py --only teavm-classlib']:
         raise ValueError('comparison setup differs')
     compare = job.split('        run: |\n')[-1]
     expected_run = [
@@ -132,7 +132,7 @@ def check_comparison(source):
         '          git update-ref refs/heads/main "$BASE_SHA" >/dev/null 2>&1 || fail',
         '          git fetch --quiet --no-tags origin "refs/pull/$PR_NUMBER/head:refs/remotes/origin/checked-pr" 2>/dev/null || fail',
         '          test "$(git rev-parse refs/remotes/origin/checked-pr 2>/dev/null)" = "$PR_HEAD" || fail',
-        '          python3 scripts/recalled_merge.py check "$PR_HEAD" --base "$BASE_SHA"',
+        '          python3 scripts/guards/recalled_merge.py check "$PR_HEAD" --base "$BASE_SHA"',
     ]
     if compare.splitlines() != expected_run:
         raise ValueError('comparison command differs')
@@ -165,14 +165,14 @@ def check_main_comparison(source):
         '          persist-credentials: false',
         '          test -n "$JAVA_HOME_25_X64"',
         '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
-        '        run: python3 scripts/corpus_fetch.py --only teavm-classlib',
+        '        run: python3 scripts/guards/corpus_fetch.py --only teavm-classlib',
         '          GITHUB_TOKEN: ${{ github.token }}',
         '          EVENT_NAME: ${{ github.event_name }}',
         '          BEFORE_SHA: ${{ github.event.before }}',
         '          AFTER_SHA: ${{ github.sha }}',
         '          git merge-base --is-ancestor "$BEFORE_SHA" "$AFTER_SHA"',
         '          BASE="$(git rev-list --first-parent --max-count=51 HEAD | tail -1)"',
-        '          python3 scripts/recalled_merge.py check "$AFTER_SHA" --base "$BASE" --after-merge',
+        '          python3 scripts/guards/recalled_merge.py check "$AFTER_SHA" --base "$BASE" --after-merge',
     )
     if any(job.count(line) != 1 for line in required):
         raise ValueError('main audit source or revisions differ')
@@ -185,7 +185,7 @@ def check_main_comparison(source):
             '          test -n "$JAVA_HOME_25_X64"',
             '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
             '      - name: Fetch pinned TeaVM imports',
-            '        run: python3 scripts/corpus_fetch.py --only teavm-classlib']:
+            '        run: python3 scripts/guards/corpus_fetch.py --only teavm-classlib']:
         raise ValueError('main audit setup differs')
     compare = job.split('        run: |\n')[-1]
     expected_run = [
@@ -201,7 +201,7 @@ def check_main_comparison(source):
         '          else',
         '            BASE="$(git rev-list --first-parent --max-count=51 HEAD | tail -1)"',
         '          fi',
-        '          python3 scripts/recalled_merge.py check "$AFTER_SHA" --base "$BASE" --after-merge',
+        '          python3 scripts/guards/recalled_merge.py check "$AFTER_SHA" --base "$BASE" --after-merge',
     ]
     if compare.splitlines() != expected_run:
         raise ValueError('main audit command differs')
@@ -210,6 +210,13 @@ def check_main_comparison(source):
 def check_text(source, expected):
     if hashlib.sha256(source.encode()).hexdigest() != expected:
         raise ValueError('workflow text differs from its hash in github_checks.py')
+
+
+def check_scripts(source):
+    """A workflow runs no script that can change without the owner."""
+    named = {path for path in re.findall(r'\bscripts/[\w./-]*', source) if not re.fullmatch(r'scripts/guards/\w+\.py', path)}
+    if named:
+        raise ValueError(f'a workflow names {", ".join(sorted(named))}, which is outside scripts/guards/')
 
 
 def check_owners(source):
@@ -270,7 +277,7 @@ def selftest(pr, owners, comparison, main_comparison):
                            '          echo "${{ github.event.pull_request.title }}"\n          set -euo pipefail', 1),
         comparison.replace('          ref: ${{ github.event.pull_request.base.sha }}',
                            '          ref: ${{ github.event.pull_request.head.sha }}', 1),
-        comparison.replace('scripts/recalled_merge.py', 'scripts/from-pull-request.py', 1),
+        comparison.replace('scripts/guards/recalled_merge.py', 'scripts/from-pull-request.py', 1),
         comparison.replace('--base "$BASE_SHA"', '--base "$PR_HEAD"', 1),
         comparison.replace('          git fetch --quiet', '          git checkout "$PR_HEAD"\n          git fetch --quiet', 1),
         comparison.replace('          git fetch --quiet', '          git fetch --quiet\n          echo --min-score 999', 1),
@@ -313,11 +320,19 @@ def selftest(pr, owners, comparison, main_comparison):
         except ValueError:
             continue
         raise AssertionError(f'text violation {n} passed')
-    caught = len(cases) + len(comparison_cases) + len(main_cases) + len(text_cases)
+    for case in ('python3 scripts/status.py', 'python3 scripts/guards/../status.py', 'cd scripts/ && python3 status.py'):
+        try:
+            check_scripts(comparison + case)
+        except ValueError:
+            continue
+        raise AssertionError(f'a workflow may run {case}')
+    caught = 3 + len(cases) + len(comparison_cases) + len(main_cases) + len(text_cases)
     print(f'github_checks selftest: {caught} violations caught')
 
 
 def main():
+    for workflow in sorted((ROOT / '.github/workflows').iterdir()):
+        check_scripts(workflow.read_text())
     pr = (ROOT / '.github/workflows/pull-request.yml').read_text()
     owners = (ROOT / 'CODEOWNERS').read_text()
     comparison = (ROOT / '.github/workflows/compare-openjdk.yml').read_text()

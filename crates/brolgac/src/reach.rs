@@ -82,6 +82,12 @@ pub struct Reachability {
     pub initialized: FxHashSet<String>,
     /// Classes that can have instances.
     pub instantiated: FxHashSet<String>,
+    /// Runtime functions that a reachable call selects from a vtable or itable entry. A table
+    /// entry naming any other is never called through.
+    pub dispatched_natives: FxHashSet<String>,
+    /// Lowering does not check that a call through a table finds a method. Only a test sets this,
+    /// when it breaks the analysis to see what the program does.
+    pub unchecked_tables: bool,
     /// Static fields that can be read or written, by symbol. Every other static field is
     /// removed.
     pub static_fields: FxHashSet<String>,
@@ -1041,7 +1047,9 @@ impl Analysis<'_> {
     fn dispatch(&mut self, class: &str, site: &DispatchSite) {
         let entry = match site {
             DispatchSite::VTable { receiver, slot } => {
-                if !self.is_subtype(class, receiver) {
+                // Arrays are no class of their own: a call on one selects from `Object`'s table.
+                let array = class == CLS_OBJECT && receiver.starts_with('[');
+                if !array && !self.is_subtype(class, receiver) {
                     return;
                 }
                 let entry = &self.class_layout(class).vtable[*slot];
@@ -1085,6 +1093,7 @@ impl Analysis<'_> {
                 self.restore_cause(before);
             }
             Some((symbol, true)) => {
+                self.result.dispatched_natives.insert(symbol.clone());
                 let before = self.set_pair_cause(site, class, EdgeKind::RuntimeCallback);
                 self.runtime_callbacks(&symbol);
                 self.restore_cause(before);

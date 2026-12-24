@@ -10,10 +10,10 @@ use brolgac::OptConfig;
 use tempfile::TempDir;
 
 use super::common::{
-    CachedJavac, assert_fixture_parity_all_modes, collect_files_with_ext,
-    compile_and_run_classpath, compile_program_to_executable_with_opts, java_classpath,
-    javac_command, run_tool, runtime_staticlib, stdin_file, stdlib_classes, under_asan,
-    under_gc_stress, workspace_root,
+    CachedJavac, assert_fixture_parity_all_modes, assert_fixture_parity_with_stdin,
+    collect_files_with_ext, compile_and_run_classpath, compile_program_to_executable_with_opts,
+    java_classpath, javac_command, run_tool, runtime_staticlib, stdin_file, stdlib_classes,
+    under_asan, under_gc_stress, workspace_root,
 };
 use crate::{oracle, regex_battery, test_program};
 
@@ -74,6 +74,22 @@ fn string_members_match_openjdk() {
 fn string_intern_returns_the_first_string_as_on_the_jvm() {
     assert_fixture_parity_all_modes("StringInternIdentity", &[]);
     assert_fixture_parity_all_modes("StringInternIdentity", &[("JRT_GC_STRESS", "1")]);
+}
+
+/// A string from every source hashes as on the JVM, before and after a collection. Under stress
+/// each collection computes every stored hash again.
+#[test]
+fn a_string_from_every_source_hashes_as_on_the_jvm() {
+    for stress in ["0", "1"] {
+        assert_fixture_parity_with_stdin(
+            "StringStoredHash",
+            &[
+                ("STORED_HASH", "from the environment"),
+                ("JRT_GC_STRESS", stress),
+            ],
+            Some(b"a line\nanother line\n\nf5a5a608\n"),
+        );
+    }
 }
 
 #[test]
@@ -470,4 +486,19 @@ fn number_format_messages_cap_a_long_input_like_openjdk() {
 #[test]
 fn every_index_of_form_matches_openjdk() {
     assert_fixture_parity_all_modes("TextSearch", &[]);
+}
+
+#[test]
+fn string_natives_reached_through_char_sequence_run() {
+    assert_fixture_parity_all_modes("NativeThroughCharSequence", &[]);
+}
+
+#[test]
+fn natives_reached_through_object_run() {
+    assert_fixture_parity_all_modes("NativeThroughObject", &[]);
+}
+
+#[test]
+fn string_natives_reached_through_method_references_run() {
+    assert_fixture_parity_all_modes("NativeThroughMethodRef", &[]);
 }

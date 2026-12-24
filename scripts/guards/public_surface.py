@@ -31,10 +31,11 @@ import tomllib
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[1]))
 import stdlib_api  # noqa: E402
 from weaker_check import Unparsed, declarations, group_ends, tokens  # noqa: E402
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+REPO = pathlib.Path(__file__).resolve().parents[2]
 LIST = "tests/public-surface.toml"
 SORTS = ("option", "project-key", "environment", "json", "explanation", "library")
 COMPILER_SORTS = SORTS[:-1]

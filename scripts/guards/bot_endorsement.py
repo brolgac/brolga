@@ -54,7 +54,7 @@ NAMESPACE = "brolga-bot-endorsement"
 HEADER = "brolga bot endorsement v1"
 STATEMENT = ("I operate the account named as bot. It acts for me on this project, I answer for what it "
              "does here, and what it contributes is offered under MIT OR Apache-2.0.")
-FOLDER = pathlib.Path(__file__).resolve().parent.parent / "docs" / "contributors"
+FOLDER = pathlib.Path(__file__).resolve().parents[2] / "docs" / "contributors"
 LOGIN = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?"
 FORM = re.compile(
     rf"{re.escape(HEADER)}\n"

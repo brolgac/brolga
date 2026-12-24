@@ -50,7 +50,7 @@ import urllib.request
 from unittest import mock
 
 sys.dont_write_bytecode = True
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMMIT = "6c48f4ed707bf0b15f9b6098de30db8aae6fa40f"
 ARCHIVE_SHA256 = "829e6bae36579c46a3f9222355abe0b0ca7d66b3bfc8659eaf784fa002529692"
 URL = f"https://codeload.github.com/openjdk/jdk/tar.gz/{COMMIT}"
@@ -771,6 +771,7 @@ SHORT_THRESHOLD = 40
 BLOCK_THRESHOLD = 55
 LEGACY_THRESHOLD = 120
 CLASS_THRESHOLD = 300
+CLASS_CHANGE = 40               # what the changed methods of a class over the cutoff may add up to
 COVERAGE_BONUS = 20
 GRAM = 8
 WINDOW = 4
@@ -1258,6 +1259,12 @@ def trusted_merged_parents(base, rev, main_rev):
     return tuple(inherited)
 
 
+def regions_by_class(source):
+    """Each executable region's class and digest."""
+    return {(owner_of(signature), digest)
+            for _name, signature, digest, _first, _last, _span in executable_regions(source)}
+
+
 def changed_java(base, rev, main_rev=None, *, trust_older_main=True):
     args = ['diff', '--no-renames', '--name-only', '-z', base]
     if rev:
@@ -1278,15 +1285,12 @@ def changed_java(base, rev, main_rev=None, *, trust_older_main=True):
         after = own_file(path, rev)
         before = '' if raw in added else own_file(path, base)
         lines = changed_line_numbers(before.splitlines(), after.splitlines())
-        ignored = {digest for _name, _key, digest, _first, _last, _span
-                   in executable_regions(before)}
-        inherited = {digest for trusted in trusted_revs
-                     for _name, _key, digest, _first, _last, _span
-                     in executable_regions(source_at_revision(path, trusted))}
-        current = executable_regions(after)
-        active = {digest for _name, _key, digest, _first, _last, _span in current
-                  if digest not in ignored and digest not in inherited}
-        result[path] = (after, lines, active)
+        held = regions_by_class(before).union(
+            *(regions_by_class(source_at_revision(path, trusted)) for trusted in trusted_revs))
+        known = {digest for _owner, digest in held}
+        current = regions_by_class(after)
+        active = {digest for _owner, digest in current if digest not in known}
+        result[path] = (after, lines, active, current - held)
     return result
 
 
@@ -1388,14 +1392,28 @@ def region_cutoff(name, length):
     return MID_THRESHOLD if length < 100 else THRESHOLD
 
 
+def class_hits(sums, changed_sums):
+    """The archive classes that make a class of ours fail, with its sums. `changed_sums` counts
+    only the methods that changed. A class over the cutoff fails when the change took it there, or
+    when what changed reaches `CLASS_CHANGE` against any class, also against another one."""
+    if not any(points >= CLASS_THRESHOLD for points in sums.values()):
+        return {}
+    return {name: points for name, points in sums.items()
+            if changed_sums[name] >= CLASS_CHANGE
+            or points >= CLASS_THRESHOLD > points - changed_sums[name]}
+
+
 def indexed_scan(index, changed, verdicts, teavm=None, whole_class=False):
     rows = []
     failed = False
     information = []
     short_classes = collections.defaultdict(lambda: collections.defaultdict(float))
+    changed_classes = collections.defaultdict(lambda: collections.defaultdict(float))
     for path, change in sorted(changed.items()):
         source, lines, *marked = change
         active = marked[0] if marked else None
+        # A method that another class of the file held before is new to the class that has it now.
+        new_to_class = marked[1] if len(marked) > 1 else None
         def changed_region(digest, first, last):
             return (digest in active if active is not None else
                     any(first <= line <= last for line in lines))
@@ -1403,9 +1421,12 @@ def indexed_scan(index, changed, verdicts, teavm=None, whole_class=False):
             information.append(path)
         lexed = tokens(source)
         parsed = executable_regions(source)
+        def new_in_class(signature, digest, first, last):
+            return ((owner_of(signature), digest) in new_to_class if new_to_class is not None else
+                    changed_region(digest, first, last))
         affected = ({owner_of(signature)
                      for _name, signature, _digest, first, last, _span in parsed
-                     if changed_region(_digest, first, last)} if whole_class else set())
+                     if new_in_class(signature, _digest, first, last)} if whole_class else set())
         for name, signature, digest, first, last, span in parsed:
             changed_method = changed_region(digest, first, last)
             if not changed_method and owner_of(signature) not in affected:
@@ -1434,13 +1455,16 @@ def indexed_scan(index, changed, verdicts, teavm=None, whole_class=False):
                         by_foreign[archive_class] = max(by_foreign.get(archive_class, 0), points)
                     for archive_class, points in by_foreign.items():
                         short_classes[own_class][archive_class] += points
+                        if new_in_class(signature, digest, first, last):
+                            changed_classes[own_class][archive_class] += points
             elif (changed_method and score >= region_cutoff(name, len(body))
                   and not accepted and not excluded_java(path)):
                 failed = True
     for (path, owner), candidates in sorted(short_classes.items()):
-        score, foreign = max(((points, name) for name, points in candidates.items()),
-                             default=(0, None))
-        high = score >= CLASS_THRESHOLD and not excluded_java(path)
+        hits = class_hits(candidates, changed_classes[path, owner])
+        high = bool(hits) and not excluded_java(path)
+        score, foreign = max(((points, name) for name, points in
+                              (hits if high else candidates).items()), default=(0, None))
         failed |= high
         rows.append((path, f'{owner}.<short-methods>', 0, round(score, 1), foreign,
                      None if high else 'information', ''))
@@ -2322,6 +2346,37 @@ def index_selftest():
                                     in rows if signature.endswith('.<short-methods>'))
     assert class_score(changed_rows) < max(scores) + 0.1
     assert class_score(whole_rows) >= max(scores) + 0.1
+    third = 'boolean third(long[] q) { return q[5] < 71L || !q.clone().equals(q); }'
+    fourth = 'int fourth() { return 0; }'
+    longer = class_source[:-1] + third + '\n' + fourth + '\n}'
+    third_method, fourth_method = list(methods(longer))[2:]
+    class_index.add(normalized_body(longer, third_method[-1]), 'foreign/Other.java',
+                    class_name='foreign/Other.java#Other')
+    third_score = class_index.score(normalized_body(longer, third_method[-1]))[0]
+    both = sum(scores)
+    assert 0 < third_score < both
+    first_line, third_line, fourth_line = (class_methods[0][3], third_method[3], fourth_method[3])
+    class_cases = (
+        ({first_line}, max(scores) + 0.1, 10000, True),      # what changed takes the class over
+        ({first_line}, 1, 10000, False),                     # over it without what changed
+        ({first_line}, 1, scores[0], True),                  # over it, and a copy among the changed
+        ({fourth_line}, both, 1, False),                     # over it, and a method like no other
+        ({first_line}, 10 * both, 1, False),                 # a copy in a class under it
+        ({third_line}, both, third_score, True))             # over it, and a copy from another class
+    moved_in = {('Pair', class_methods[0][2])}           # another class of the file held it before
+    with mock.patch.dict(globals(), SHORT_THRESHOLD=10000, CLASS_THRESHOLD=1, CLASS_CHANGE=scores[0]):
+        assert indexed_scan(class_index, {'elsewhere/Pair.java': (class_source, set(), set(), moved_in)},
+                            {}, whole_class=True)[1]
+        assert not indexed_scan(class_index, {'elsewhere/Pair.java': (class_source, set(), set(), set())},
+                                {}, whole_class=True)[1]
+    for lines, limit, change, stopped in class_cases:
+        with mock.patch.dict(globals(), SHORT_THRESHOLD=10000, CLASS_THRESHOLD=limit,
+                             CLASS_CHANGE=change):
+            case_rows, stops, _info = indexed_scan(
+                class_index, {'elsewhere/Pair.java': (longer, lines)}, {}, whole_class=True)
+        assert stops == stopped, (lines, limit, change)
+        assert stops == any(row[1].endswith('.<short-methods>') and row[5] is None
+                            for row in case_rows)
     scan_fakes = {'revision_pairs': lambda *_args: [('base', 'tip')],
                   'changed_java': lambda *_args, **_kwargs: class_changed,
                   'archive_index': lambda *_args: class_index,
@@ -2343,6 +2398,15 @@ def index_selftest():
                 contextlib.redirect_stdout(io.StringIO()) as output:
             assert main() == 1
         assert 'short-method class sum' in output.getvalue()
+        for lines, limit, change, stopped in class_cases:
+            whole = {'elsewhere/Pair.java': (longer, lines)}
+            with mock.patch.dict(globals(), CLASS_THRESHOLD=limit, CLASS_CHANGE=change,
+                                 changed_java=lambda *_args, **_kwargs: whole), \
+                    mock.patch.object(sys, 'argv', ['recalled_code.py', 'scan', '--base', 'base',
+                                                    '--ours-rev', 'tip', '--whole-class']), \
+                    contextlib.redirect_stdout(io.StringIO()) as listed:
+                assert main() == stopped
+            assert ('verdict=needed' in listed.getvalue()) == stopped
         assert 'Rewrite each flagged region' in output.getvalue()
     verdict = {('elsewhere/Buckets.java', second[1], second[2]): {'sha256': second[2]}}
     with mock.patch.dict(globals(), LONG_METHOD=12, THRESHOLD=20):
@@ -3078,7 +3142,7 @@ def main():
                         is_class = signature.endswith('.<short-methods>')
                         cutoff = (CLASS_THRESHOLD if is_class else
                                   region_cutoff(signature.rsplit('.', 1)[-1], length))
-                        needs_verdict = (score >= cutoff and not accepted and
+                        needs_verdict = ((is_class or score >= cutoff) and not accepted and
                                          not excluded_java(path))
                         verdict = ('information' if excluded_java(path) else
                                    'needed' if needs_verdict else
@@ -3089,7 +3153,8 @@ def main():
                         if needs_verdict:
                             kind = 'short-method class sum' if is_class else 'region'
                             failures.append(f'{path} {signature}: {kind} score {score} '
-                                            f'reached cutoff {cutoff}')
+                                            + ('with what changed in a class over the '
+                                               if is_class else 'reached ') + f'cutoff {cutoff}')
                     for path in information:
                         lines.append(f'commit={rev or "working"} information: class or field text changed in {path}')
                     for path in changed:

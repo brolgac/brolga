@@ -19,12 +19,10 @@ from unittest import mock
 
 import recalled_code
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 VERDICTS = 'tests/status/recalled-verdicts.toml'
 WEIGHTS = 'tests/status/recalled-weights.json'
-SCANNER = ('scripts/recalled_code.py', 'scripts/recalled_merge.py',
-           'scripts/classlib_import.py', 'scripts/corpus_lib.py',
-           'scripts/weaker_check.py', 'CODEOWNERS', 'crates/brolgac/src/stdlib.rs')
+SCANNER = ('scripts/guards', 'CODEOWNERS', 'crates/brolgac/src/stdlib.rs')
 
 
 def git(*args, check=True):
@@ -98,7 +96,7 @@ def check(branch, base, after_merge=False):
     scanner_changed = branch_owned_change(fork, baseline, tip, *SCANNER)
     workflow_changed = branch_owned_change(fork, baseline, tip, '.github/workflows/compare-openjdk.yml',
                                '.github/workflows/compare-openjdk-main.yml',
-                               'scripts/github_checks.py')
+                               'scripts/guards/github_checks.py')
     verdicts_changed = branch_owned_change(fork, baseline, tip, VERDICTS)
     weights_changed = branch_owned_change(fork, baseline, tip, WEIGHTS)
     print(f'base={baseline} fork={fork} tip={tip} library_changed={str(library).lower()} '
@@ -111,7 +109,7 @@ def check(branch, base, after_merge=False):
         return 1
     if not library:
         return 0
-    result = subprocess.run([sys.executable, str(ROOT / 'scripts/recalled_code.py'),
+    result = subprocess.run([sys.executable, str(ROOT / 'scripts/guards/recalled_code.py'),
                              'scan', '--base', fork, '--ours-rev', tip, '--history',
                              *(['--whole-class'] if after_merge else []),
                              '--main-rev', baseline], cwd=ROOT, check=False)
@@ -124,12 +122,12 @@ def selftest():
         root = pathlib.Path(folder)
         (root / 'jstdlib').mkdir()
         (root / 'tests/status').mkdir(parents=True)
-        (root / 'scripts').mkdir()
+        (root / 'scripts/guards').mkdir(parents=True)
         (root / 'crates/brolgac/src').mkdir(parents=True)
         (root / 'crates/brolgac/src/stdlib.rs').write_text(
             'pub const SOURCE_ROOTS: [&str; 2] = ["jstdlib", "classlib/src"];\n')
         (root / VERDICTS).write_text('')
-        (root / 'scripts/recalled_code.py').write_text('')
+        (root / 'scripts/guards/recalled_code.py').write_text('')
         (root / 'jstdlib/Thing.java').write_text('class Thing {}')
         def setup(*args):
             return real_run(['git', *args], cwd=root, check=True, capture_output=True).stdout.decode().strip()
@@ -231,6 +229,17 @@ def selftest():
             stale = recalled_code.changed_java(base, merged, rewritten_main)
         assert stale['jstdlib/Main.java'][2] == set()
         assert stale['jstdlib/Branch.java'][2]
+        inner = 'class Two { static class In { %s } %s }'
+        value, other = 'int value(){ return 3; }', 'int other(){ return 5; }'
+        (root / 'jstdlib/Two.java').write_text(inner % (value, other))
+        setup('add', '-A')
+        setup('commit', '-qm', 'two classes')
+        (root / 'jstdlib/Two.java').write_text(inner % ('', other + value))
+        setup('commit', '-qam', 'a method moves to the outer class')
+        with mock.patch.dict(recalled_code.__dict__, ROOT=root):
+            _text, _lines, new_text, new_in_class = recalled_code.changed_java(
+                'HEAD^', 'HEAD')['jstdlib/Two.java']
+        assert new_text == set() and [owner for owner, _digest in new_in_class] == ['Two']
         setup('checkout', '-qb', 'skipped', base)
         (root / 'docs.txt').write_text('changed')
         setup('add', '-A')
