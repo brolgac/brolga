@@ -1620,8 +1620,21 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     static_rt(
         NATIVE_FILES,
         "copyMetadata",
-        "(II[JI)I",
+        "(II[JII)I",
         "jrt_fs_copy_metadata",
+    ),
+    static_rt(NATIVE_FILES, "lockFile", "(II)V", "jrt_fs_lock_file"),
+    static_rt(
+        NATIVE_FILES,
+        "copyQuarantine",
+        "(II)V",
+        "jrt_fs_copy_quarantine",
+    ),
+    static_rt(
+        NATIVE_FILES,
+        "cloneNamesBoth",
+        "([BJ)I",
+        "jrt_fs_clone_names_both",
     ),
     static_rt(
         NATIVE_FILES,

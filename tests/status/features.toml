@@ -321,9 +321,9 @@ name = "macOS"
 status = "partial"
 size = "M"
 decision = "0060"
-note = "macOS 15 or newer on Apple silicon, M1 or newer. Intel Macs are not supported. No release has an archive for it yet. One built from this source was the same twice, and was installed by hand and with mise, which got it from a local server. Apple has not notarized it, so INSTALL.md says how to clear the quarantine of a browser's download. Most of the tests against OpenJDK pass. Tested on an M5 Ultra with macOS 27.2, and not on macOS 15 or an M1. A copy with its attributes loses the flags that lock a file and fails when the resource fork does not fit."
+note = "macOS 15 or newer on Apple silicon, M1 or newer. Intel Macs are not supported. No release has an archive for it yet. One built from this source was the same twice, and was installed by hand and with mise, which got it from a local server. Apple has not notarized it, so INSTALL.md says how to clear the quarantine of a browser's download. Most of the tests against OpenJDK pass. Tested on an M5 Ultra with macOS 27.2, and not on macOS 15 or an M1."
 tests = ["crates/brolgac/tests/differential/build.rs::a_default_build_needs_only_armv8_0_and_records_its_level", "crates/brolgac/tests/differential/runtime.rs::default_stack_size_matches_openjdk"]
-code = [{ file = "crates/brolga-rt/src/fs.rs", contains = "The flags that lock a file are left out" }]
+code = [{ file = "INSTALL.md", contains = "because Apple has not notarized it" }]
 
 [[runtime]]
 name = "Windows"
@@ -1787,6 +1787,24 @@ decision = "0160"
 quote = "If the file is not recognized by any of the installed file type detectors then a system-default file type detector is invoked to guess the content type."
 page = "java.base/java/nio/file/Files.html"
 run_probes = ["ContentTypeTable"]
+
+[[difference]]
+row = "File system"
+category = "allowed"
+text = "On macOS, `Files.move` to another volume fails and keeps the source when the file's resource fork does not arrive whole. OpenJDK's move returns normally, and the fork is lost."
+decision = "0168"
+quote = "An implementation may also attempt to copy other file attributes but is not required to fail if the file attributes cannot be copied."
+page = "java.base/java/nio/file/Files.html"
+tests = ["crates/brolgac/tests/file_trees/mod.rs::a_move_to_a_small_volume_keeps_the_resource_fork_or_the_source"]
+
+[[difference]]
+row = "File system"
+category = "allowed"
+text = "On macOS, a copy or move with `REPLACE_EXISTING` onto a folder that holds only names starting with `._` throws `DirectoryNotEmptyException`. On OpenJDK it replaces the folder, and those files are lost."
+decision = "0168"
+quote = "A non-empty directory cannot be replaced."
+page = "java.base/java/nio/file/Files.html"
+tests = ["crates/brolgac/tests/file_trees/mod.rs::a_folder_that_holds_only_a_companion_file_is_not_replaced"]
 
 [[jep]]
 number = 423

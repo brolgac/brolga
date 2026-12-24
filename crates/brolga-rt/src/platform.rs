@@ -446,10 +446,30 @@ pub(crate) fn read_held_link(fd: libc::c_int, target: &mut Vec<u8>) -> isize {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn read_held_link(fd: libc::c_int, target: &mut Vec<u8>) -> isize {
-    read_whole_link(target, |room| {
+    let length = read_whole_link(target, |room| {
         // SAFETY: `room` holds `room.len()` writable bytes.
         unsafe { read_open_link(fd, room.as_mut_ptr().cast(), room.len()) }
-    })
+    });
+    // SAFETY: A zeroed `stat` is a valid value for `fstat` to overwrite.
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: `stat` is writable.
+    if length >= 0 && unsafe { libc::fstat(fd, &mut stat) } < 0 {
+        return -1;
+    }
+    uncut_link(length, stat.st_size)
+}
+
+/// `length`, unless it is shorter than the `size` that the file system gives for the link's text.
+/// Apple's NFS client cuts a text to 1023 bytes without an error, and a move would then remove the
+/// only link that has all of it.
+#[cfg(any(target_os = "macos", test))]
+fn uncut_link(length: isize, size: i64) -> isize {
+    if length >= 0 && (length as i64) < size {
+        // SAFETY: The slot belongs to this thread.
+        unsafe { *errno_location() = libc::ENAMETOOLONG };
+        return -1;
+    }
+    length
 }
 
 /// The most room that [`read_whole_link`] makes.
@@ -518,7 +538,7 @@ mod tests {
 
     use super::{
         MACOS_ERRNOS, errno_location, java, privileged_credentials, read_whole_link,
-        rename_or_replace, swap_errno, unlink_unless_folder,
+        rename_or_replace, swap_errno, uncut_link, unlink_unless_folder,
     };
 
     #[test]
@@ -633,6 +653,18 @@ mod tests {
     fn a_link_text_with_no_end_is_refused() {
         let mut target = vec![0; 8];
         assert_eq!(read_whole_link(&mut target, |room| room.len() as isize), -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ENAMETOOLONG)
+        );
+    }
+
+    #[test]
+    fn a_link_text_shorter_than_its_size_is_refused() {
+        assert_eq!(uncut_link(1023, 1023), 1023);
+        // Some file systems give a link no size.
+        assert_eq!(uncut_link(5, 0), 5);
+        assert_eq!(uncut_link(1023, 1500), -1);
         assert_eq!(
             std::io::Error::last_os_error().raw_os_error(),
             Some(libc::ENAMETOOLONG)

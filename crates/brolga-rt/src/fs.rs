@@ -1238,6 +1238,10 @@ fn restrict_directory(dirfd: i32, name: &CStr, made: &mut [i64; ATTR_SLOTS]) -> 
 /// execute, as it does when the JVM writes such a file. An extended attribute that cannot be set,
 /// which includes any on a file whose mode forbids writing, is left out.
 ///
+/// Returns 0, a negated errno, or the flags that lock `from` and that `to` should get from
+/// [`jrt_fs_lock_file`] once it has its name. Only a macOS clone has those. With `moving` a resource
+/// fork that does not arrive is an error, because a move deletes its source.
+///
 /// # Safety
 /// `attributes` must be a live `long[]` of length `ATTR_SLOTS` or more.
 #[unsafe(no_mangle)]
@@ -1246,9 +1250,12 @@ pub unsafe extern "C" fn jrt_fs_copy_metadata(
     to: i32,
     attributes: *mut JrtObjectHeader,
     granted: i32,
+    moving: i32,
 ) -> i32 {
     // SAFETY: The caller guarantees the array.
     let attributes = unsafe { attribute_slots(attributes) };
+    #[cfg(target_os = "linux")]
+    let _ = moving;
     let user = attributes[ATTR_USER] as libc::uid_t;
     let group = attributes[ATTR_GROUP] as libc::gid_t;
     let source = attributes[ATTR_MODE] as libc::mode_t;
@@ -1258,7 +1265,12 @@ pub unsafe extern "C" fn jrt_fs_copy_metadata(
     // a clone the JVM's copy of a read-only file loses the attributes, but the fork is contents.
     #[cfg(target_os = "macos")]
     if let Err(error) = copy_resource_fork(from, to) {
-        return -error;
+        // Whatever did arrive is of no use.
+        // SAFETY: The name is a C string.
+        unsafe { libc::fremovexattr(to, RESOURCE_FORK.as_ptr(), 0) };
+        if moving != 0 {
+            return -error;
+        }
     }
     #[cfg(target_os = "macos")]
     if clone {
@@ -1289,14 +1301,14 @@ pub unsafe extern "C" fn jrt_fs_copy_metadata(
         copy_extended_attributes(from, to);
     }
     let times = [
-        libc::timespec {
-            tv_sec: attributes[ATTR_ACCESSED_SECONDS],
-            tv_nsec: attributes[ATTR_ACCESSED_NANOS],
-        },
-        libc::timespec {
-            tv_sec: attributes[ATTR_MODIFIED_SECONDS],
-            tv_nsec: attributes[ATTR_MODIFIED_NANOS],
-        },
+        copied_stamp(
+            attributes[ATTR_ACCESSED_SECONDS],
+            attributes[ATTR_ACCESSED_NANOS],
+        ),
+        copied_stamp(
+            attributes[ATTR_MODIFIED_SECONDS],
+            attributes[ATTR_MODIFIED_NANOS],
+        ),
     ];
     // SAFETY: `times` holds the two entries `futimens` reads.
     if unsafe { libc::futimens(to, times.as_ptr()) } < 0 {
@@ -1304,9 +1316,109 @@ pub unsafe extern "C" fn jrt_fs_copy_metadata(
     }
     #[cfg(target_os = "macos")]
     if clone {
-        finish_clone(from, to);
+        return finish_clone(from, to);
     }
     0
+}
+
+/// A copied time as the JVM sets it: before 1970, the nanoseconds count back from the next second.
+/// Linux refuses that, so there such a copy fails. macOS adds the two up, and HFS+ and ExFAT, which
+/// keep less than a nanosecond, then round it as they do for the JVM.
+fn copied_stamp(seconds: i64, nanos: i64) -> libc::timespec {
+    let (tv_sec, tv_nsec) = if seconds < 0 && nanos != 0 {
+        (seconds + 1, nanos - 1_000_000_000)
+    } else {
+        (seconds, nanos)
+    };
+    // On macOS one and two nanoseconds back are the marks for the present time and for none.
+    if matches!(tv_nsec, libc::UTIME_NOW | libc::UTIME_OMIT) {
+        return libc::timespec {
+            tv_sec: seconds,
+            tv_nsec: nanos,
+        };
+    }
+    libc::timespec { tv_sec, tv_nsec }
+}
+
+/// The flags that keep a file from being renamed, removed or written, and that its owner can clear.
+#[cfg(target_os = "macos")]
+const LOCKING_FLAGS: libc::c_uint = libc::UF_IMMUTABLE | libc::UF_APPEND;
+
+/// Adds the locking `flags` that [`jrt_fs_copy_metadata`] returned to the open file `fd`, as far as
+/// the caller may. It returns none on Linux.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_fs_lock_file(fd: i32, flags: i32) {
+    #[cfg(target_os = "linux")]
+    let _ = (fd, flags);
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: A zeroed `stat` is a valid value for `fstat` to overwrite.
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: `stat` is writable.
+        if unsafe { libc::fstat(fd, &mut stat) } == 0 {
+            // SAFETY: `fchflags` reads no memory.
+            unsafe { libc::fchflags(fd, stat.st_flags | flags as u32 & LOCKING_FLAGS) };
+        }
+    }
+}
+
+/// Marks the open file `to` as quarantined if `from` is. The mark makes macOS check a downloaded
+/// program before it runs, and the system's own copy, which the JVM calls, always carries it. Linux
+/// has no such mark.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_fs_copy_quarantine(from: i32, to: i32) {
+    #[cfg(target_os = "linux")]
+    let _ = (from, to);
+    // Asked for nothing, `fcopyfile` still carries the mark, also to a file whose mode forbids
+    // setting an attribute.
+    #[cfg(target_os = "macos")]
+    // SAFETY: `fcopyfile` takes a null state, and both descriptors are open.
+    unsafe {
+        libc::fcopyfile(from, to, std::ptr::null_mut(), 0)
+    };
+}
+
+/// Whether the JVM names both files when a copy with attributes cannot be made at `target`. On macOS
+/// it tries `clonefile` first and names both when that fails, but it goes on to a plain copy, which
+/// names the target alone, when that finds the source on another `device` than the target's folder.
+/// A path that cannot be followed fails before that is found. The one that leads through a
+/// file does so earlier still, in the JVM's look at the target.
+///
+/// # Safety
+/// `target` must be a live NUL-terminated `byte[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_fs_clone_names_both(
+    target: *const JrtObjectHeader,
+    device: i64,
+) -> i32 {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = (target, device);
+        0
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: The caller guarantees a live NUL-terminated array.
+        let target = unsafe { c_path(target) };
+        // SAFETY: A zeroed `stat` is a valid value for the calls to overwrite.
+        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: `target` is a C string and `stat` is writable.
+        if unsafe { libc::lstat(target.as_ptr(), &mut stat) } == 0 {
+            return 1;
+        }
+        let reason = host_errno();
+        let path = target.to_bytes();
+        let folder = match path.iter().rposition(|&b| b == b'/') {
+            Some(0) => b"/",
+            Some(end) => &path[..end],
+            None => b".",
+        };
+        let folder = std::ffi::CString::new(folder).expect("a part of a C string has no NUL");
+        // SAFETY: `folder` is a C string and `stat` is writable.
+        let in_a_folder = unsafe { libc::stat(folder.as_ptr(), &mut stat) } == 0;
+        let followed = reason == libc::ENOENT && in_a_folder;
+        i32::from(reason != libc::ENOTDIR && (!followed || i64::from(stat.st_dev) == device))
+    }
 }
 
 /// Gives the link `name` in `folder` the owner and group in `attributes`, as far as it may.
@@ -2376,38 +2488,41 @@ fn copy_extended_attributes(from: i32, to: i32) {
     }
 }
 
-/// Copies the resource fork, if `from` has one. A fork that does not arrive whole is an error,
-/// because a move deletes its source afterwards. It is asked for by name, so that a list of
-/// attributes that cannot be read does not pass for a file without a fork.
+/// Copies the resource fork, if `from` has one. A fork that does not arrive whole is an error. It is
+/// asked for by name, so that a list of attributes that cannot be read does not pass for a file
+/// without a fork.
 ///
-/// It can be as large as a file and goes in parts. No other attribute takes a position.
+/// It goes in one call, whatever its size. When it goes in parts and the volume fills up, APFS can
+/// refuse to remove the part that arrived.
 #[cfg(target_os = "macos")]
 fn copy_resource_fork(from: i32, to: i32) -> Result<(), i32> {
     let name = RESOURCE_FORK.as_ptr();
-    let mut part = vec![0_u8; 1 << 20];
-    let mut at = 0_u32;
-    loop {
-        // SAFETY: `name` is a C string and `part` holds `part.len()` writable bytes.
-        let n = unsafe { libc::fgetxattr(from, name, part.as_mut_ptr().cast(), part.len(), at, 0) };
-        if n < 0 {
-            let none = at == 0 && matches!(host_errno(), libc::ENOATTR | libc::ENOTSUP);
-            return if none { Ok(()) } else { Err(errno()) };
-        }
-        if n == 0 {
-            return Ok(());
-        }
-        // SAFETY: `name` is a C string and the first `n` bytes of `part` are filled.
-        if unsafe { libc::fsetxattr(to, name, part.as_ptr().cast(), n as usize, at, 0) } < 0 {
-            return Err(errno());
-        }
-        at = at.checked_add(n as u32).ok_or(libc::EFBIG)?;
-        // A full HFS+ volume reports success for a part it did not store. The size shows that only
-        // until a later part is stored, which leaves a hole before it.
-        // SAFETY: `name` is a C string, and a null value of no length asks for the size.
-        let stored = unsafe { libc::fgetxattr(to, name, std::ptr::null_mut(), 0, 0, 0) };
-        if i64::from(at) != stored as i64 {
-            return Err(libc::ENOSPC);
-        }
+    // SAFETY: `name` is a C string, and a null value of no length asks for the size.
+    let size_of = |fd| unsafe { libc::fgetxattr(fd, name, std::ptr::null_mut(), 0, 0, 0) };
+    let Ok(size) = usize::try_from(size_of(from)) else {
+        let none = matches!(host_errno(), libc::ENOATTR | libc::ENOTSUP);
+        return if none { Ok(()) } else { Err(errno()) };
+    };
+    if size == 0 {
+        return Ok(());
+    }
+    let mut fork: Vec<u8> = Vec::new();
+    fork.try_reserve_exact(size).map_err(|_| libc::ENOMEM)?;
+    fork.resize(size, 0);
+    // SAFETY: `name` is a C string and `fork` holds `size` writable bytes.
+    let read = unsafe { libc::fgetxattr(from, name, fork.as_mut_ptr().cast(), size, 0, 0) };
+    if read < 0 {
+        return Err(errno());
+    }
+    // SAFETY: `name` is a C string and the first `read` bytes of `fork` are filled.
+    if unsafe { libc::fsetxattr(to, name, fork.as_ptr().cast(), read as usize, 0, 0) } < 0 {
+        return Err(errno());
+    }
+    // A full HFS+ volume reports success for a fork it did not store.
+    if size_of(to) == read {
+        Ok(())
+    } else {
+        Err(libc::ENOSPC)
     }
 }
 
@@ -2438,15 +2553,15 @@ fn is_clone(from: i32, to: i32, attributes: &[i64; ATTR_SLOTS]) -> bool {
 /// Gives `to` the flags and the creation time of `from`, as far as the caller may. This comes last,
 /// because an older modification time moves the creation time back.
 ///
-/// The flags that lock a file are left out: a locked file cannot be renamed, and a copy that
-/// replaces a file is renamed after this.
+/// Returns the flags of `from` that lock a file. They are left to the caller, because a locked file
+/// cannot be renamed, and a copy that replaces a file is renamed after this.
 #[cfg(target_os = "macos")]
-fn finish_clone(from: i32, to: i32) {
+fn finish_clone(from: i32, to: i32) -> i32 {
     // SAFETY: A zeroed `stat` is a valid value for `fstat` to overwrite.
     let mut source: libc::stat = unsafe { std::mem::zeroed() };
     // SAFETY: `source` is writable.
     if unsafe { libc::fstat(from, &mut source) } < 0 {
-        return;
+        return 0;
     }
     let mut created = libc::timespec {
         tv_sec: source.st_birthtime,
@@ -2470,6 +2585,7 @@ fn finish_clone(from: i32, to: i32) {
             libc::fchflags(to, flags);
         }
     }
+    (source.st_flags & LOCKING_FLAGS) as i32
 }
 
 /// The last call's error number as Java code knows it. Compare [`host_errno`] with `libc`'s
@@ -3047,9 +3163,13 @@ mod tests {
                 crate::platform::EMPTY_PATH,
                 attribute_slots(array),
             );
-            jrt_fs_copy_metadata(from.as_raw_fd(), to.as_raw_fd(), array, 0o444)
+            jrt_fs_copy_metadata(from.as_raw_fd(), to.as_raw_fd(), array, 0o444, 0)
         };
-        assert_eq!(rc, 0, "the attributes are copied");
+        assert_eq!(
+            rc.cast_unsigned(),
+            libc::UF_IMMUTABLE,
+            "the attributes are copied, and the lock is returned"
+        );
 
         let (old, new) = (
             from.metadata().expect("metadata"),
