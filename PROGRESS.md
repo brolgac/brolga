@@ -190,6 +190,8 @@ This file is reference material: what has merged, the ABI and runtime invariants
 - **A program that can reach `Runtime.addShutdownHook` is `JavaThreads::Cooperative`.**
 - **A runtime change that programs without a feature never call leaves those programs byte-identical**: add no runtime entry whose name they would carry, add lines to a runtime source only after every item they link, and give an existing helper no second caller.
 - A branch in generated code that leaves its symbol has a relocation, and no symbol starts in the middle of a function. Apple's linker splits the code of an object at every symbol, then drops and moves the pieces. A new interior symbol or a plain distance to another function would break there and still work on Linux.
+- A program has one `ClassMeta` record for each primitive array type, and compiled code decides a type test against it by comparing the header's class pointer. A runtime that makes such an array uses the program's record.
+- C `main` fetches the `Class` object of each primitive class literal into a slot before any Java code runs. `class_objects` keeps it alive.
 
 ## Toolchain & Crate Constraints
 
