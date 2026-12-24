@@ -4655,3 +4655,212 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
 reason = "Delegating display is standard for a transparent map view."
+
+[[verdict]]
+file = "classlib/src/java/lang/Long.java"
+method = "Long.parseUnsigned(CharSequence,int,int,int,boolean)"
+sha256 = "a990bb22ca511507dae66ee76c593a8b13b46aa70ac5a9a2c54fa550e119a47b"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "I see ordinary sign handling followed by an independent two-word multiply and carry."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(byte[])"
+sha256 = "907bcbb50bfe57a349874935cc778b537c1077c811fc095fd94c27a6f1b22b74"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Zero and length are the natural endpoints for a whole array passed to a half-open sorter. Direct delegation is conventional."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(byte[],int,int)"
+sha256 = "93c32f0152517742fdb73ca0d774a58d7e3a62380535b9f3031060ce91fe5a83"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Checking bounds before forwarding a slice is routine and follows nearby fill overloads. The exception rules leave the location of the check open."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(char[])"
+sha256 = "0e845c7e8bf9850a67b161d89a5e3adfb4505a38ad3aa9798f66970fe40e7c08"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Zero and length are the natural endpoints for a whole array passed to a half-open sorter. Direct delegation is conventional."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(char[],int,int)"
+sha256 = "d310356a7fd98ab5cfa8263eb89c5c4959af1f1b65210a7f6a7e74cacb66d408"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Checking bounds before forwarding a slice is routine and follows nearby fill overloads. The exception rules leave the location of the check open."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(double[])"
+sha256 = "fdf8970b4b2418f1daa151874291c974724416225021d0c71a93029b7f25c81c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Zero and length are the natural endpoints for a whole array passed to a half-open sorter. Direct delegation is conventional."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(double[],int,int)"
+sha256 = "e8023fcc6c60c6c456e3946a086deed3c2733001030fcdbe209ea71299a842e1"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Checking bounds before forwarding a slice is routine and follows nearby fill overloads. The exception rules leave the location of the check open."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(float[])"
+sha256 = "6e86a3596e687523c4d7bcccb20e7bcf39a91cf9f6842eb89bf7c3ca525bccd4"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Zero and length are the natural endpoints for a whole array passed to a half-open sorter. Direct delegation is conventional."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(float[],int,int)"
+sha256 = "1f0dece098c635a8ab5686f96eec538f64f7859e4464382b54d4a1629980658f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Checking bounds before forwarding a slice is routine and follows nearby fill overloads. The exception rules leave the location of the check open."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(int[])"
+sha256 = "13cdf9a6d1e9511c6b39b3c4ecaa6e96369d697b6f8896c7f106bc437e62ba0e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Zero and length are the natural endpoints for a whole array passed to a half-open sorter. Direct delegation is conventional."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(int[],int,int)"
+sha256 = "cb9906383e7e193184f516091d9e190a950f3db7d951cf1cab4f94c8f5a3e779"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Checking bounds before forwarding a slice is routine and follows nearby fill overloads. The exception rules leave the location of the check open."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(long[])"
+sha256 = "86dde56cd1e879d7a0aeaf6ffa0476ae3f0a9dd6a24e7e88ae63d247f7985625"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Zero and length are the natural endpoints for a whole array passed to a half-open sorter. Direct delegation is conventional."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(long[],int,int)"
+sha256 = "9ec95b50b594ebfe9a521ab56e4a08048f632c14c2bda78c25aa4a894673f049"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Checking bounds before forwarding a slice is routine and follows nearby fill overloads. The exception rules leave the location of the check open."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(short[])"
+sha256 = "77dc73cc5bb15fe0aee39f986b2c7a07d644f8244ff51973a1f22468458d6e9d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Zero and length are the natural endpoints for a whole array passed to a half-open sorter. Direct delegation is conventional."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.sort(short[],int,int)"
+sha256 = "a75fe03e4d7646d89dacfec645791ba9fc121c2edc07555ca7f7bb772d1f618c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Checking bounds before forwarding a slice is routine and follows nearby fill overloads. The exception rules leave the location of the check open."
+
+[[verdict]]
+file = "jstdlib/java/util/PrimitiveSort.java"
+method = "PrimitiveSort.reverse(byte[],int,int)"
+sha256 = "5566e351aacaf8684a13cbb7e369b8166f78c1676f0967966cffce60675b1cbc"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "I recognize the standard two-index swap loop for a byte range, with no distinctive implementation detail."
+
+[[verdict]]
+file = "jstdlib/java/util/PrimitiveSort.java"
+method = "PrimitiveSort.reverse(char[],int,int)"
+sha256 = "8bdf7fffbc4d67e7391017314ed8f915d5b61bfe699d593b7685191dcfa83fe3"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "I recognize the standard two-index swap loop for a char range, with no distinctive implementation detail."
+
+[[verdict]]
+file = "jstdlib/java/util/PrimitiveSort.java"
+method = "PrimitiveSort.reverse(int[],int,int)"
+sha256 = "746604945c765a7b76d5cad021d19d7a01f01461ea62992e40a870e48064b12e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "I recognize the standard two-index swap loop for a int range, with no distinctive implementation detail."
+
+[[verdict]]
+file = "jstdlib/java/util/PrimitiveSort.java"
+method = "PrimitiveSort.reverse(long[],int,int)"
+sha256 = "ebb95a2d4320e1056b4c07beae8b56e6bef8e2051529cb290ba01c6bdaaea51b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "I recognize the standard two-index swap loop for a long range, with no distinctive implementation detail."
+
+[[verdict]]
+file = "jstdlib/java/util/PrimitiveSort.java"
+method = "PrimitiveSort.reverse(short[],int,int)"
+sha256 = "ee20fbd06f8b5016965b347fd27027654b755c7a9e8a10ae43c4e3f8b7d59984"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "I recognize the standard two-index swap loop for a short range, with no distinctive implementation detail."
+
+[[verdict]]
+file = "jstdlib/java/util/PrimitiveSort.java"
+method = "PrimitiveSort.sort(char[],int,int)"
+sha256 = "9f9984c9d9777a39a62632bb525e75f8dc27af0a1b0cc2fb8636636a50045ca1"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "I see a local policy combining insertion, widening to reuse the int sorter, and counting across the char domain."
+
+[[verdict]]
+file = "jstdlib/java/util/PrimitiveSort.java"
+method = "PrimitiveSort.sort(short[],int,int)"
+sha256 = "ce379b7ebb6194458de8a9a5fe965c3c4500fdec2654130d144acdf8e8d607a0"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "I see the same local three-way policy as for char, adapted to signed values."
+
+
+[[verdict]]
+file = "classlib/src/java/util/stream/Collectors.java"
+method = "Collectors.RunningSum.compensate(double)"
+sha256 = "8e16c78e63104d1e969b034bce16321b37f34fbf9991bcc85948d68af7791071"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "I recognise textbook Kahan summation. Once that algorithm is chosen, the previous sum must survive until the rounding error is measured."
+
