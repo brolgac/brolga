@@ -68,6 +68,9 @@ pub enum PerfKind {
     Boxing,
     RegexCompiledPerCall,
     FormatParsedPerCall,
+    /// A method handle lookup whose name is not a constant, so every method it could name is
+    /// kept.
+    ComputedLookup,
 }
 
 /// A feature's status, with the reason a reader can challenge.
@@ -119,6 +122,15 @@ pub const FEATURE_TABLE: &[FeatureEntry] = &[
         reason: "String.format, formatted, printf and format parse the format string on every \
                  call, here and on the JVM; where it runs often, build the text directly. A \
                  judgment, for the same reason as regular expressions",
+    },
+    FeatureEntry {
+        kind: PerfKind::ComputedLookup,
+        category: FindingCategory::InherentlySlow,
+        reason: "Lookup.findStatic and findVirtual with a name that is not a constant keep every \
+                 method of the class that has a type some invokeExact has, and a name that is one \
+                 of the public JDK methods the standard library lacks ends the lookup with an \
+                 Error. A judgment: the cost is size, and a constant name keeps only the methods \
+                 of that name, only one of them when the type is constant too",
     },
 ];
 
@@ -377,7 +389,30 @@ fn boxes_a_cached_constant(ctx: &Context, call: Ptr<Operation>, owner: &str) -> 
     }
 }
 
-/// Boxing, per-call regular expressions and per-call format strings, found in the IR before
+/// Why the call of a generated lookup keeps more than the members of one name: the plan of the
+/// lookups found no constant name for it.
+fn computed_lookup(lifted: &LiftedProgram, owner: &str) -> Option<String> {
+    if !brolga_frontend::handles::is_computed_lookup(owner) {
+        return None;
+    }
+    Some(match brolga_frontend::handles::lookup_target(owner) {
+        Some(class) => {
+            let lacking = brolga_frontend::handles::lacking_members(&lifted.metadata, &class);
+            format!(
+                "the name of this lookup is not a constant where it is made, so every method of {} \
+                 that has a type some invokeExact has is kept; a name that is one of the {lacking} \
+                 public JDK methods of it that the standard library lacks ends the lookup with an \
+                 Error",
+                java_name(&class)
+            )
+        }
+        None => "the name of this lookup is not a constant where it is made, so every method that \
+                 has a type some invokeExact has is kept, of each class that a call names"
+            .to_owned(),
+    })
+}
+
+/// Boxing, per-call regular expressions, per-call format strings and computed lookups, found in the IR before
 /// optimization. No pass removes them, so each one written is one that runs.
 pub(crate) fn written_features(ctx: &Context, lifted: &LiftedProgram) -> Vec<RawSite> {
     let mut sites = Vec::new();
@@ -390,6 +425,16 @@ pub(crate) fn written_features(ctx: &Context, lifted: &LiftedProgram) -> Vec<Raw
                 let Some((owner, name, descriptor)) = callee(ctx, op) else {
                     continue;
                 };
+                if let Some(reason) = computed_lookup(lifted, &owner) {
+                    sites.push(RawSite {
+                        kind: PerfKind::ComputedLookup,
+                        location: location_of(lifted, &func_sym, op),
+                        loop_depth: depth,
+                        reason,
+                        blocker: None,
+                    });
+                    continue;
+                }
                 let split =
                     owner == "java/lang/String" && name == "split" && split_compiles(ctx, op);
                 let kind = if split {

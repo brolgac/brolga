@@ -7,11 +7,11 @@ import java.lang.foreign.AddressLayout;
 import java.lang.foreign.MemorySegment;
 
 /**
- * A handle that calls a C function, and the only kind of method handle. The compiler turns each
- * {@code invokeExact} into calls of the methods here and one call to C, whose C signature it takes
+ * A handle that calls a C function. The compiler turns each
+ * {@code invokeExact} of one into calls of the methods here and one call to C, whose C signature it takes
  * from the call site's types. {@link #enter} first proves those types are this handle's.
  */
-final class DowncallHandle extends MethodHandle {
+class DowncallHandle extends MethodHandle {
     /** The descriptor of the type, interned, so that a call site compares references. */
     private final String key;
     /** The function, or null when each call passes it as the first argument. */
@@ -40,6 +40,22 @@ final class DowncallHandle extends MethodHandle {
         return call;
     }
 
+    /**
+     * {@link #enter} for a program that also has handles of Java methods, one of which may reach
+     * a call site of a type it does not have.
+     */
+    @Inline
+    public static DowncallHandle enterAmong(MethodHandle handle, String key, String found) {
+        if (handle != null && !(handle instanceof DowncallHandle)) {
+            throw wrongType(handle, found);
+        }
+        return enter(handle, key, found);
+    }
+
+    private static WrongMethodTypeException wrongType(MethodHandle handle, String found) {
+        throw new WrongMethodTypeException("handle's method type " + handle.type() + " but found " + found);
+    }
+
     // Out of line, as in {@link Region}.
     private static WrongMethodTypeException wrongType(DowncallHandle call, String found) {
         throw new WrongMethodTypeException("handle's method type " + call.type() + " but found " + found);
@@ -64,6 +80,19 @@ final class DowncallHandle extends MethodHandle {
             throw NativeLinker.nullSymbol(passed);
         }
         return Region.argument(passed);
+    }
+
+    @Override
+    protected MethodHandle __jrtBound(Object x) {
+        if (function != null || type().parameterCount() == 0 || type().parameterType(0) != MemorySegment.class) {
+            throw unbindable();
+        }
+        return new BoundDowncallHandle(type().dropParameterTypes(0, 1), (MemorySegment) x, returned);
+    }
+
+    static UnsupportedOperationException unbindable() {
+        return new UnsupportedOperationException(
+                "bindTo of a downcall handle binds only the address of the function it takes as its first argument");
     }
 
     /** The segment for an address that C returned. */

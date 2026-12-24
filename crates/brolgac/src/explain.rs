@@ -784,6 +784,12 @@ fn human_message(kind: &FindingKind) -> String {
             "ServiceLoader.load{} with a service that is not a class literal; providers are resolved at compile time, so pass a class literal such as Greeter.class",
             java_descriptor(descriptor)
         ),
+        FindingKind::DynamicMethodLookup { method } => format!(
+            "Lookup.{method} with a class that the program does not name; lookups are resolved at compile time, so pass a class literal such as Greeter.class, or take the class as a parameter of a private or static method whose every call passes one"
+        ),
+        FindingKind::MethodLookupReference { method } => format!(
+            "a method reference to {method}, which the compiler answers only where it is called; call it in a lambda"
+        ),
         FindingKind::MissingImplementation {
             class,
             owner,

@@ -634,3 +634,18 @@ names = [
     "XML",
     "Zip",
 ]
+
+[[approved]]
+sort = "json"
+by = "pending"
+why = "the findings of method handle lookups (#379); the implementer proposed the names"
+names = [
+    "FindingKind.DynamicMethodLookup", "FindingKind.DynamicMethodLookup.method",
+    "FindingKind.MethodLookupReference", "FindingKind.MethodLookupReference.method", "PerfKind.ComputedLookup",
+]
+
+[[approved]]
+sort = "explanation"
+by = "pending"
+why = "the pages of the two findings of method handle lookups (#379); the implementer proposed the names"
+names = ["DynamicMethodLookup", "MethodLookupReference"]

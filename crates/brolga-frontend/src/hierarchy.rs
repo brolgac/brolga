@@ -604,14 +604,9 @@ impl ProgramMetadata {
     }
 }
 
-/// Builds a topologically sorted `ProgramMetadata` from the facts of each class file and the
-/// synthesized lambda classes, adding built-in metadata for `Object`, `String`, `Record`,
-/// `Class`, and core exceptions.
-pub fn build_program_metadata(
-    classes: Vec<ClassFacts>,
-    lambdas: &[SynthesizedLambda],
-    entry_class: Option<&str>,
-) -> Result<ProgramMetadata, FrontendError> {
+/// The metadata of the classes no class file declares: `Object`, `Class`, `Record` and the core
+/// exceptions.
+pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
     let mut raw_classes: FxHashMap<String, ClassInfo> = FxHashMap::default();
 
     raw_classes.insert(
@@ -916,6 +911,19 @@ pub fn build_program_metadata(
             },
         );
     }
+
+    raw_classes
+}
+
+/// Builds a topologically sorted `ProgramMetadata` from the facts of each class file and the
+/// synthesized lambda classes, adding built-in metadata for `Object`, `String`, `Record`,
+/// `Class`, and core exceptions.
+pub fn build_program_metadata(
+    classes: Vec<ClassFacts>,
+    lambdas: &[SynthesizedLambda],
+    entry_class: Option<&str>,
+) -> Result<ProgramMetadata, FrontendError> {
+    let mut raw_classes = builtin_classes();
 
     let mut nullness = NullnessMetadata::default();
     seed_native_nonnull_returns(&mut nullness);

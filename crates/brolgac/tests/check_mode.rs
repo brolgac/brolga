@@ -406,6 +406,113 @@ fn all_program_findings(report: &CheckReport) -> Vec<&Finding> {
         .collect()
 }
 
+/// A lookup whose class the program does not name is a finding, as is a method reference to a
+/// lookup.
+#[test]
+fn a_lookup_of_an_unnamed_class_is_a_finding() {
+    // Explanation example: a lookup on `target.getClass()` reports this finding.
+    // Explanation example: `Finder find = lookup::findStatic;` reports this finding.
+    let source = workspace_root().join("tests/fixtures/findings/DynamicMethodLookup.java");
+    let (_dir, paths) = compile_java_sources(&[source], &[]);
+    let report = check_program_bytes_with_stdlib(&read_classes(&paths), stdlib_classes())
+        .expect("the check runs");
+    let mut found: Vec<String> = all_program_findings(&report)
+        .iter()
+        .map(|finding| format!("{:?}", finding.kind))
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            r#"DynamicMethodLookup { method: "findStatic" }"#,
+            r#"DynamicMethodLookup { method: "findVirtual" }"#,
+            r#"MethodLookupReference { method: "Lookup.findStatic" }"#,
+        ]
+    );
+}
+
+/// A helper that a handle, a method reference or a lambda can also call has callers that name
+/// any class, so its lookup names none.
+#[test]
+fn a_lookup_in_a_helper_with_other_callers_is_a_finding() {
+    let source = workspace_root().join("tests/fixtures/findings/HelperThroughHandle.java");
+    let (_dir, paths) = compile_java_sources(&[source], &[]);
+    let report = check_program_bytes_with_stdlib(&read_classes(&paths), stdlib_classes())
+        .expect("the check runs");
+    let mut found: Vec<(String, String)> = all_program_findings(&report)
+        .iter()
+        .map(|finding| {
+            assert!(
+                matches!(finding.kind, FindingKind::DynamicMethodLookup { .. }),
+                "{:?}",
+                finding.kind
+            );
+            (
+                finding.location.class.clone(),
+                finding.location.method_name.clone(),
+            )
+        })
+        .collect();
+    found.sort();
+    let at = |class: &str, method: &str| (class.to_owned(), method.to_owned());
+    assert_eq!(
+        found,
+        [
+            at("HelperThroughHandle", "captured"),
+            at("HelperThroughHandle", "handled"),
+            at("HelperThroughHandle$Base", "referred"),
+        ]
+    );
+}
+
+/// A lookup by a computed name is a performance finding, and one by a constant name is not.
+/// `MethodHandleNames` has a method for each way a name is or is not a constant.
+#[test]
+fn a_computed_lookup_is_a_performance_finding() {
+    let computed = |fixture: &str| {
+        let source = workspace_root().join(format!("tests/fixtures/{fixture}.java"));
+        let (_dir, paths) = compile_java_sources(&[source], &[]);
+        let report = check_reachable_program_performance_with_stdlib(
+            &read_classes(&paths),
+            stdlib_classes(),
+            fixture,
+        )
+        .expect("the check runs");
+        let Some(PerformanceSection::Analyzed(performance)) = &report.performance else {
+            panic!("{fixture}: the program is analyzed");
+        };
+        performance
+            .program_findings
+            .iter()
+            .filter(|finding| finding.kind == PerfKind::ComputedLookup)
+            .map(|finding| finding.location.method_name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(computed("MethodHandleAnalyses"), ["through"]);
+    // The lambda that passes a null name, which narrows nothing.
+    let null_name = computed("MethodHandleLookups");
+    assert!(
+        matches!(&null_name[..], [lambda] if lambda.starts_with("lambda$main$")),
+        "{null_name:?}"
+    );
+    let mut names = computed("MethodHandleNames");
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "computedHelper",
+            "constantType",
+            // The lambdas that pass a null name and a lone surrogate.
+            "lambda$refusals$10",
+            "lambda$refusals$7",
+            "notInlined",
+            "oneBranch",
+            "sideBySide",
+            "twoBranches",
+        ]
+    );
+}
+
 /// A library addition must retire its release refusal probe in the same change.
 #[test]
 fn release_refusals_still_name_missing_apis() {

@@ -1,6 +1,8 @@
-//! `MethodHandle.invokeExact`. The class file gives each site its type, so the site becomes a
-//! check that the handle has that type, the checks of each segment it passes, and one call to C
-//! whose signature follows from the site's Java types. The only handles are downcall handles.
+//! `MethodHandle.invokeExact`, and the calls that make handles of Java methods. The class file
+//! gives each `invokeExact` its type. A handle of a Java method with that type implements the
+//! type's invoker interface, so the site calls it through that. Otherwise the site becomes a
+//! check that the handle is a downcall handle of that type, the checks of each segment it passes,
+//! and one call to C whose signature follows from the site's Java types.
 //!
 //! The order of the checks is the JVM's: the type, then the function's address, then each
 //! argument. Nothing between the checks and the call runs code of the program.
@@ -13,11 +15,14 @@ use pliron::{
 use super::{MethodLifter, ResolvedCallSite, StepOutcome};
 use crate::{
     FrontendError,
-    descriptor::{JvmType, parse_field_descriptor, parse_method_descriptor},
+    descriptor::{JvmType, MethodSignature, parse_field_descriptor, parse_method_descriptor},
+    finding::{Finding, FindingKind},
+    handles,
     java_dialect::{
-        CSignature, CType, JavaBrOp, JavaCCallOp, JavaCondBrOp, JavaConstDoubleOp,
-        JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp, JavaConstNullOp, JavaConstStringOp,
-        JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaUpcastOp, jvm_type_to_pliron,
+        CSignature, CType, JavaBrOp, JavaCCallOp, JavaCondBrOp, JavaConstClassOp,
+        JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp, JavaConstNullOp,
+        JavaConstStringOp, JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeStaticOp,
+        JavaInvokeVirtualOp, JavaUpcastOp, ReceiverRule, jvm_type_to_pliron,
     },
 };
 
@@ -80,32 +85,110 @@ impl<'a> MethodLifter<'a> {
     ) -> Result<StepOutcome, FrontendError> {
         let descriptor = parse_method_descriptor(&site.descriptor)?;
         let (&handle, args) = site.args.split_first().expect("invokeExact has a receiver");
+        // The interface exists only in a program that looks methods up.
+        let invoker = handles::invoker_name(&site.descriptor);
+        if self.metadata.get(&invoker).is_none() {
+            let value =
+                self.lift_downcall(bb, pc, handle, args, &site.descriptor, &descriptor, "enter")?;
+            stack.extend(value);
+            return Ok(StepOutcome::Continue);
+        }
+
+        let result = descriptor
+            .return_type
+            .as_ref()
+            .map(|ty| jvm_type_to_pliron(self.ctx, ty));
+        let java_bb = BasicBlock::new(self.ctx, None, vec![]);
+        let c_bb = BasicBlock::new(self.ctx, None, vec![]);
+        let join_bb = BasicBlock::new(self.ctx, None, result.into_iter().collect());
+        for block in [java_bb, c_bb, join_bb] {
+            block.insert_at_back(self.func_region, self.ctx);
+        }
+        let test = JavaInstanceOfOp::new(self.ctx, handle, &invoker);
+        test.get_operation().insert_at_back(*bb, self.ctx);
+        let test = test.get_result(self.ctx);
+        let branch = JavaCondBrOp::new(self.ctx, test, java_bb, vec![], c_bb, vec![]);
+        branch.get_operation().insert_at_back(*bb, self.ctx);
+
+        let mut cur = java_bb;
+        self.emit_receiver_check(&mut cur, handle, &invoker, ReceiverRule::InterfaceCall, pc)?;
+        let passed: Vec<Value> = std::iter::once(handle)
+            .chain(args.iter().copied())
+            .collect();
+        let call = JavaInvokeInterfaceOp::new(
+            self.ctx,
+            invoker,
+            handles::INVOKE,
+            site.descriptor.to_string(),
+            passed,
+            result,
+        );
+        call.get_operation().insert_at_back(cur, self.ctx);
+        let value = result.map(|_| call.get_operation().deref(self.ctx).get_result(0));
+        self.emit_exception_check_if_guarded(&mut cur, pc)?;
+        let out = JavaBrOp::new(self.ctx, join_bb, value.into_iter().collect());
+        out.get_operation().insert_at_back(cur, self.ctx);
+
+        let mut cur = c_bb;
+        let value = self.lift_downcall(
+            &mut cur,
+            pc,
+            handle,
+            args,
+            &site.descriptor,
+            &descriptor,
+            "enterAmong",
+        )?;
+        let out = JavaBrOp::new(self.ctx, join_bb, value.into_iter().collect());
+        out.get_operation().insert_at_back(cur, self.ctx);
+
+        *bb = join_bb;
+        if result.is_some() {
+            stack.push(join_bb.deref(self.ctx).get_argument(0));
+        }
+        Ok(StepOutcome::Continue)
+    }
+
+    /// The call of `handle` as a downcall handle, entered through the method `enter`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The parts of one call site, taken apart by the one caller."
+    )]
+    fn lift_downcall(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        pc: usize,
+        handle: Value,
+        args: &[Value],
+        written: &str,
+        descriptor: &MethodSignature,
+        enter: &str,
+    ) -> Result<Option<Value>, FrontendError> {
         let shape = c_shape(&descriptor.params, descriptor.return_type.as_ref());
 
-        let key = self.emit_text(*bb, &site.descriptor);
+        let key = self.emit_text(*bb, written);
         let found = self.written_type(&descriptor.params, descriptor.return_type.as_ref());
         let found = self.emit_text(*bb, &found);
         let call_ty = format!("L{DOWNCALL_HANDLE};");
-        let enter = format!("(L{METHOD_HANDLE};Ljava/lang/String;Ljava/lang/String;){call_ty}");
+        let entry = format!("(L{METHOD_HANDLE};Ljava/lang/String;Ljava/lang/String;){call_ty}");
         let call = self
             .emit_static(
                 bb,
                 pc,
                 DOWNCALL_HANDLE,
-                "enter",
-                &enter,
+                enter,
+                &entry,
                 vec![handle, key, found],
             )?
             .expect("enter returns the handle");
 
         let Some(shape) = shape else {
-            // No handle has this type, so `enter` has thrown. The code that follows still needs
-            // a value of the right type to type-check.
-            if let Some(ty) = &descriptor.return_type {
-                let value = self.emit_zero(*bb, ty);
-                stack.push(value);
-            }
-            return Ok(StepOutcome::Continue);
+            // No downcall handle has this type, so `enter` has thrown. The code that follows
+            // still needs a value of the right type to type-check.
+            return Ok(descriptor
+                .return_type
+                .as_ref()
+                .map(|ty| self.emit_zero(*bb, ty)));
         };
 
         // A first segment argument is the function itself for a handle that holds no address.
@@ -115,22 +198,71 @@ impl<'a> MethodLifter<'a> {
             self.emit_held_call(bb, pc, call, args, &shape, 0)?
         };
 
-        match raw {
-            Some(raw) if shape.returns_segment => {
-                let returned = self
-                    .emit_virtual(
-                        bb,
-                        pc,
-                        "returned",
-                        &format!("(J)L{MEMORY_SEGMENT};"),
-                        vec![call, raw],
-                    )?
-                    .expect("returned gives a segment");
-                stack.push(returned);
-            }
-            Some(raw) => stack.push(raw),
-            None => {}
-        }
+        Ok(match raw {
+            Some(raw) if shape.returns_segment => self.emit_virtual(
+                bb,
+                pc,
+                "returned",
+                &format!("(J)L{MEMORY_SEGMENT};"),
+                vec![call, raw],
+            )?,
+            raw => raw,
+        })
+    }
+
+    /// `MethodHandles.lookup()`, which answers for the class that calls it.
+    pub(super) fn lift_lookup(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        stack: &mut Vec<Value>,
+        pc: usize,
+    ) -> Result<StepOutcome, FrontendError> {
+        let class = JavaConstClassOp::new(self.ctx, self.class_name);
+        class.get_operation().insert_at_back(*bb, self.ctx);
+        let class = class.get_result(self.ctx);
+        let lookup = self.emit_static(
+            bb,
+            pc,
+            handles::LOOKUP,
+            "__jrtOf",
+            &format!("(Ljava/lang/Class;)L{};", handles::LOOKUP),
+            vec![class],
+        )?;
+        stack.extend(lookup);
+        Ok(StepOutcome::Continue)
+    }
+
+    /// `findStatic` or `findVirtual`, which the generated class of the class it names answers.
+    pub(super) fn lift_find(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        stack: &mut Vec<Value>,
+        pc: usize,
+        site: ResolvedCallSite<'a>,
+    ) -> Result<StepOutcome, FrontendError> {
+        let at = handles::Site {
+            class: self.method_id.class.clone(),
+            name: self.method_id.name.clone(),
+            descriptor: self.method_id.descriptor.clone(),
+            instruction: pc,
+        };
+        let Some(owner) = self.lookup_sites.get(&at) else {
+            return Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
+                FindingKind::DynamicMethodLookup {
+                    method: site.name.to_string(),
+                },
+                self.location_for_pc(pc),
+            ))));
+        };
+        let handle = self.emit_static(
+            bb,
+            pc,
+            owner,
+            &site.name,
+            handles::GENERATED_FIND_DESCRIPTOR,
+            site.args.clone(),
+        )?;
+        stack.extend(handle);
         Ok(StepOutcome::Continue)
     }
 

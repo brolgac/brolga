@@ -62,7 +62,6 @@ A program that uses a missing class or member does not build, and the compiler n
 | `SecureRandom` | [#430](https://github.com/brolgac/brolga/issues/430) |
 | File watching | [#428](https://github.com/brolgac/brolga/issues/428) |
 | ACL and DOS file attributes | [#429](https://github.com/brolgac/brolga/issues/429) |
-| `java.lang.invoke` and `VarHandle` | [#437](https://github.com/brolgac/brolga/issues/437), [#379](https://github.com/brolgac/brolga/issues/379) |
 | `java.net`, `URI` and `URL` | [#438](https://github.com/brolgac/brolga/issues/438) |
 | `javax.crypto` | [#439](https://github.com/brolgac/brolga/issues/439) |
 | XML (DOM, SAX and JAXP) | [#440](https://github.com/brolgac/brolga/issues/440) |
