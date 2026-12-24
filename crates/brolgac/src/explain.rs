@@ -1719,8 +1719,13 @@ mod tests {
             security.contains("SecurityManager: left out on purpose. The JDK disabled it too.")
         );
         assert!(!security.contains("0003:"));
-        let completion = explain(Some("CompletionService")).expect("completion page exists");
-        assert!(completion.contains("ExecutorCompletionService: missing. Planned: #431."));
+        let fork_join = explain(Some("ForkJoin")).expect("fork/join page exists");
+        assert_eq!(
+            fork_join.matches("Planned: #342.").count(),
+            1,
+            "{fork_join}"
+        );
+        assert!(fork_join.contains("Fork/join: missing. Planned: #342."));
     }
 
     #[test]

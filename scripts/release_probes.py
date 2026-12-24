@@ -782,8 +782,6 @@ RAW_ENUM_SET = own("RawEnumSet")
 REGEX_SIGNAL_DELAY = own("RegexSignalDelay006")
 CONCURRENT_ABSENT = (
     ("ForkJoinPool", own("ConcurrentAbsent"), "java.util.concurrent.ForkJoinPool"),
-    ("ExecutorCompletionService", own("ExecutorCompletionServiceAbsent"),
-     "java.util.concurrent.ExecutorCompletionService"),
     ("CyclicBarrier", own("CyclicBarrierAbsent"), "java.util.concurrent.CyclicBarrier"),
     ("Phaser", own("PhaserAbsent"), "java.util.concurrent.Phaser"),
     ("Exchanger", own("ExchangerAbsent"), "java.util.concurrent.Exchanger"),
@@ -822,7 +820,6 @@ REFUSAL_ABSENCES = {
     "Watching": "class java/nio/file/WatchEvent$Kind",
     "WeakRef": "class java/lang/ref/WeakReference",
     "ConcurrentAbsent[ForkJoinPool]": "class java/util/concurrent/ForkJoinPool",
-    "ConcurrentAbsent[ExecutorCompletionService]": "class java/util/concurrent/ExecutorCompletionService",
     "ConcurrentAbsent[CyclicBarrier]": "class java/util/concurrent/CyclicBarrier",
     "ConcurrentAbsent[Phaser]": "class java/util/concurrent/Phaser",
     "ConcurrentAbsent[Exchanger]": "class java/util/concurrent/Exchanger",

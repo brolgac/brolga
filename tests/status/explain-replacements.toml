@@ -37,14 +37,6 @@ page = "ConcurrencyExtras"
 code = true
 
 [[replacement]]
-page = "CompletionService"
-code = true
-
-[[replacement]]
-page = "StampedReferences"
-code = true
-
-[[replacement]]
 page = "LoggingConfiguration"
 code = true
 

@@ -28,12 +28,6 @@ public class ExplanationReplacements {
         protected Object[][] getContents() { return new Object[][] {{"hello", "translated"}}; }
     }
 
-    static final class Pair {
-        final String value;
-        final int stamp;
-        Pair(String value, int stamp) { this.value = value; this.stamp = stamp; }
-    }
-
     static final class Closer implements AutoCloseable {
         public void close() { System.out.println("closed"); }
     }
@@ -117,24 +111,6 @@ public class ExplanationReplacements {
         finally { lock.readLock().unlock(); }
     }
     // END replacement: ConcurrencyExtras
-
-    // BEGIN replacement: CompletionService
-    static void exampleCompletionService() throws Exception {
-        ExecutorService one = Executors.newSingleThreadExecutor();
-        try {
-            Future<Integer> answer = one.submit(() -> 7); System.out.println(answer.get());
-            CompletableFuture.completedFuture(8).whenComplete((v, e) -> System.out.println(v)).join();
-        } finally { one.shutdown(); }
-    }
-    // END replacement: CompletionService
-
-    // BEGIN replacement: StampedReferences
-    static void exampleStampedReferences() throws Exception {
-        AtomicReference<Pair> pair = new AtomicReference<>(new Pair("v", 1));
-        Pair before = pair.get();
-        System.out.println(pair.compareAndSet(before, new Pair("v", 2)));
-    }
-    // END replacement: StampedReferences
 
     // BEGIN replacement: LoggingConfiguration
     static void exampleLoggingConfiguration() throws Exception {
@@ -358,8 +334,6 @@ public class ExplanationReplacements {
         exampleScheduledExecutors();
         exampleForkJoin();
         exampleConcurrencyExtras();
-        exampleCompletionService();
-        exampleStampedReferences();
         exampleLoggingConfiguration();
         exampleStackWalker();
         exampleTextSegmentation();
