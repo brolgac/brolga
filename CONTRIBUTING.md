@@ -66,7 +66,7 @@ Every change is of one or more kinds from this table. The reviewer settles the k
 2. What cannot be taken back: releases, licences, spending, deleting data, and statements in the owner's name.
 3. Who is trusted: accounts, keys and endorsements.
 4. Weakening a check: removing or loosening a test, raising a budget, adding an exception to a check, or narrowing a verify tier. Making a check stricter needs no such approval.
-5. Any change to `AGENTS.md`, which holds the design principles, or to this file.
+5. Any change to `AGENTS.md`, which holds the design principles, to the rules under `docs/agents/`, or to this file.
 6. Adding a dependency. Upgrading one is maintenance.
 
 A pull request that does any of these says so in its summary, and it waits for the owner.

@@ -474,11 +474,12 @@ abstract class DoublePipe extends Pipe implements DoubleStream {
 
         @Override
         public boolean take(double item) {
+            plainSum += item;
+            // Kahan's step, as DoubleSummaryStatistics takes it.
             double corrected = item - overshoot;
             double next = sum + corrected;
             overshoot = (next - sum) - corrected;
             sum = next;
-            plainSum += item;
             return true;
         }
 

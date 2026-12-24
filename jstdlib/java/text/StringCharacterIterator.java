@@ -18,13 +18,14 @@ public final class StringCharacterIterator implements CharacterIterator {
     }
 
     public StringCharacterIterator(String string, int start, int stop, int cursor) {
-        this.string = Objects.requireNonNull(string);
+        Objects.requireNonNull(string, "text must not be null");
         if (start < 0 || start > stop || stop > string.length()) {
             throw new IllegalArgumentException("Invalid substring range");
         }
         if (cursor < start || cursor > stop) {
             throw new IllegalArgumentException("Invalid position");
         }
+        this.string = string;
         this.start = start;
         this.stop = stop;
         this.cursor = cursor;

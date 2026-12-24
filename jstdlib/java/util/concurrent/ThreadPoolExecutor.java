@@ -146,10 +146,9 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
         if (keepAliveTime < 0) {
             throw new IllegalArgumentException("keepAliveTime must be non-negative");
         }
-        Objects.requireNonNull(unit, "unit");
         this.core = corePoolSize;
         this.max = maximumPoolSize;
-        this.keepAliveNanos = unit.toNanos(keepAliveTime);
+        this.keepAliveNanos = Objects.requireNonNull(unit, "unit").toNanos(keepAliveTime);
         this.queue = Objects.requireNonNull(workQueue, "workQueue");
         this.factory = Objects.requireNonNull(threadFactory, "threadFactory");
         this.handler = Objects.requireNonNull(handler, "handler");
@@ -307,27 +306,26 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
         return all;
     }
 
-    /** A worker's thread: runs its first task and then what it takes from the queue. */
+    /**
+     * A worker's thread: runs what {@link #take} gives it, and leaves the pool when there is
+     * nothing more or something throws.
+     */
     private void work(Worker worker) {
-        Thread thread = Thread.currentThread();
-        Runnable task = worker.firstTask;
-        worker.firstTask = null;
-        boolean failed = true;
         try {
-            while (task != null || (task = take(worker)) != null) {
+            for (Runnable task; (task = take(worker)) != null; ) {
                 active++;
                 try {
-                    run(thread, task);
+                    run(worker.thread, task);
                 } finally {
-                    task = null;
                     active--;
                     completed++;
                 }
             }
-            failed = false;
-        } finally {
-            left(worker, failed);
+        } catch (Throwable thrown) {
+            left(worker, true);
+            throw thrown;
         }
+        left(worker, false);
     }
 
     private void run(Thread thread, Runnable task) {
@@ -354,48 +352,74 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
         }
     }
 
-    /** The next task for a worker, or null when its thread is to end. */
+    /**
+     * The next task for a worker, or null when its thread is to end. The task the thread was made
+     * for comes first, also when the pool has stopped meanwhile. Then the thread waits in the
+     * queue until it gets one, and asks {@link #isDismissed} before every wait. What the queue is
+     * asked and when a thread ends is the JVM's, by the probes
+     * tests/probes/rewrite/PoolTakeProbe.java and PoolTakeAgainProbe.java.
+     */
     private Runnable take(Worker worker) {
-        boolean expired = false;
-        while (state < STOPPED) {
-            if (state == SHUTDOWN) {
-                return queue.poll();
-            }
-            // The keep-alive time applies to every thread while there are more than the core
-            // size, and ends as many as there are too many.
-            boolean timed = coreTimesOut || size > core;
-            if (size > max) {
+        Runnable first = worker.firstTask;
+        if (first != null) {
+            worker.firstTask = null;
+            return first;
+        }
+        // Whether the last wait ran out: the queue gave nothing, at its time limit or at once,
+        // and no interrupt ended the wait. By probe a null from take counts too, and an
+        // InterruptedException takes an earlier run-out back.
+        boolean ranOut = false;
+        while (true) {
+            int stateBefore = state;
+            if (isDismissed(ranOut)) {
                 return null;
             }
-            if (expired) {
-                expired = false;
-                if (timed) {
-                    // The last thread stays while a task is queued. The queue is the
-                    // program's, so the pool is looked at again after it answers.
-                    if (size > 1) {
-                        return null;
-                    }
-                    boolean queued = !queue.isEmpty();
-                    if (!queued) {
-                        return null;
-                    }
-                }
+            if (state != stateBefore) {
+                // Shut down while the queue answered, when wake() had no waiting thread to
+                // interrupt. The JVM interrupts this one too, so it is treated as woken.
+                ranOut = false;
                 continue;
             }
             worker.waiting = true;
             try {
-                Runnable task = timed ? queue.poll(keepAliveNanos, TimeUnit.NANOSECONDS) : queue.take();
+                Runnable task = keepAliveApplies()
+                        ? queue.poll(keepAliveNanos, TimeUnit.NANOSECONDS)
+                        : queue.take();
                 if (task != null) {
                     return task;
                 }
-                expired = timed;
-            } catch (InterruptedException e) {
-                // Woken to look at the pool again.
+                ranOut = true;
+            } catch (InterruptedException woken) {
+                ranOut = false;
             } finally {
                 worker.waiting = false;
             }
+            // A queue may answer at once every time, and only a thread that waits or yields lets
+            // the others run. Nothing is read between here and the next look at the pool.
+            Thread.yield();
         }
-        return null;
+    }
+
+    /**
+     * Whether a thread that would wait for a task is to end instead: the pool is stopped; or it
+     * is shut down and the queue is empty; or the pool can spare the thread and the queue does
+     * not need it. It can spare one above the maximum size, and one whose wait ran out while the
+     * keep-alive time applies. The queue needs the last thread while it has a task, and it is
+     * asked only then. After a question to the queue the caller looks at the state again.
+     */
+    private boolean isDismissed(boolean ranOut) {
+        if (state >= STOPPED || state == SHUTDOWN && queue.isEmpty()) {
+            return true;
+        }
+        boolean spare = size > max || ranOut && keepAliveApplies();
+        // By probe, a setting the queue changes while it says it is empty does not keep the
+        // thread; left() starts another if the pool is then short of one.
+        return spare && (size > 1 || queue.isEmpty());
+    }
+
+    /** Whether an idle thread waits no longer than the keep-alive time. */
+    private boolean keepAliveApplies() {
+        return coreTimesOut || size > core;
     }
 
     /**
@@ -535,18 +559,14 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
             return;
         }
         shutdown();
-        boolean interrupted = false;
-        while (state != TERMINATED) {
-            try {
-                termination().await(this, false, 0);
-            } catch (InterruptedException e) {
-                if (!interrupted) {
-                    shutdownNow();
-                    interrupted = true;
-                }
-            }
+        if (state == TERMINATED) {
+            return;
         }
-        if (interrupted) {
+        try {
+            termination().await(this, false, 0);
+        } catch (InterruptedException e) {
+            shutdownNow();
+            termination().awaitUninterruptibly(this);
             Thread.currentThread().interrupt();
         }
     }
@@ -588,14 +608,28 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
         if (corePoolSize > max) {
             throw new IllegalArgumentException("corePoolSize must be less than or equal to maximumPoolSize");
         }
-        int more = corePoolSize - core;
+        int added = corePoolSize - core;
         core = corePoolSize;
+        // "Terminated when they next become idle": as for the maximum, the threads in the queue
+        // look at the sizes again, and one that is now too many waits with a time limit.
         if (size > core) {
             wake();
-        } else if (more > 0) {
-            // A thread for each queued task, as far as the size has grown.
-            for (int n = Math.min(more, queue.size()); n > 0 && start(null, TO_CORE) && !queue.isEmpty(); n--) {
-            }
+        }
+        startForQueued(added);
+    }
+
+    /**
+     * "Started to execute any queued tasks", after the core size grew by {@code added}. By probe
+     * (tests/fixtures/ThreadPoolCoreSize.java) that is one thread for each queued task, no more
+     * than {@code added}, and none once the queue is empty; {@link #start} keeps to the core size.
+     */
+    private void startForQueued(int added) {
+        if (added <= 0) {
+            return;
+        }
+        int due = Math.min(added, queue.size());
+        while (due > 0 && start(null, TO_CORE)) {
+            due = queue.isEmpty() ? 0 : due - 1;
         }
     }
 
@@ -755,6 +789,7 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
 
         @Override
         public void rejectedExecution(Runnable r, ThreadPoolExecutor e) {
+            // toString is called, so that a null task or pool is a NullPointerException.
             throw new RejectedExecutionException("Task " + r.toString() + " rejected from " + e.toString());
         }
     }

@@ -99,8 +99,9 @@ public class ChoiceFormat extends NumberFormat {
         while (index < template.length()) {
             char c = template.charAt(index++);
             if (c == '\'') {
-                if (index < template.length() && template.charAt(index) == '\'') {
-                    text.append('\'');
+                // Two apostrophes are one, inside quotes or out; a single one opens or closes them.
+                if (template.startsWith("'", index)) {
+                    text.append(c);
                     index++;
                 } else {
                     quoted = !quoted;

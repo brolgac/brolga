@@ -158,40 +158,49 @@ final class FileCopying {
     }
 
     static long copy(InputStream in, Path target, CopyOption[] options) throws IOException {
+        Objects.requireNonNull(in);
         boolean replace = false;
         for (CopyOption option : options) {
-            if (option == StandardCopyOption.REPLACE_EXISTING) {
-                replace = true;
-            } else if (option == null) {
-                throw new NullPointerException("options contains 'null'");
-            } else {
+            if (option != StandardCopyOption.REPLACE_EXISTING) {
+                Objects.requireNonNull(option, "options contains 'null'");
                 throw new UnsupportedOperationException(option + " not supported");
             }
+            replace = true;
         }
-        Objects.requireNonNull(in);
+        UnixPath.of(target);
         Entry to = replace ? find(target, target, null) : null;
-        if (to != null) {
-            checkReplaceable(target, to, null, false);
+        if (to == null) {
+            // A new target keeps what arrived before a failure.
+            return receive(in, target, target);
         }
-        // A new target is written in place, and keeps what arrived if the stream fails.
-        Path destination = to == null ? target : temporaryBeside(target);
-        int fd = NativeFiles.create(bytes(destination), 0666);
-        check(fd, target);
+        // The empty path names the current directory, which the JVM refuses to replace.
+        if (target.toString().isEmpty()) {
+            throw new FileSystemException("", null, "Invalid argument");
+        }
+        checkReplaceable(target, to, null, false);
+        Path temporary = temporaryBeside(target);
         boolean placed = false;
         try {
-            long count;
-            try (OutputStream out = new DescriptorStreams.Output(fd)) {
-                count = in.transferTo(out);
-            }
-            if (to != null) {
-                replaceBeside(destination, target, to);
-            }
+            long count = receive(in, temporary, target);
+            replaceBeside(temporary, target, to);
             placed = true;
             return count;
         } finally {
-            if (!placed && to != null) {
-                remove(destination, false);
+            if (!placed) {
+                remove(temporary, false);
             }
+        }
+    }
+
+    /**
+     * Creates {@code file}, which must not exist, and fills it from {@code in}. A failure to create
+     * it names {@code target}.
+     */
+    private static long receive(InputStream in, Path file, Path target) throws IOException {
+        int fd = NativeFiles.create(bytes(file), 0666);
+        check(fd, target);
+        try (OutputStream out = new DescriptorStreams.Output(fd)) {
+            return in.transferTo(out);
         }
     }
 

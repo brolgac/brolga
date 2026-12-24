@@ -18,7 +18,9 @@ import hashlib
 import pathlib
 import subprocess
 import sys
+import time
 import tomllib
+import urllib.error
 import urllib.request
 
 sys.dont_write_bytecode = True
@@ -74,6 +76,24 @@ def current_head(repo):
     return probe.stdout.strip() if probe.returncode == 0 else None
 
 
+def download(url):
+    """The bytes at `url`. A server that is busy (429 or 503) is asked again twice, after the time
+    it names, or half a minute, and never after more than two minutes."""
+    request = urllib.request.Request(url, headers={"User-Agent": "corpus-fetch"})
+    for tries_left in (2, 1, 0):
+        try:
+            with urllib.request.urlopen(request) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 503) or tries_left == 0:
+                raise
+            named = error.headers.get("Retry-After", "")
+            wait = min(int(named), 120) if named.isdigit() else 30
+            print(f"{url}: HTTP {error.code}, asking again in {wait} seconds", flush=True)
+            time.sleep(wait)
+    raise AssertionError("the last try returns or raises")
+
+
 def fetch_jar(cache, jar):
     path = corpus_lib.jar_path(cache, jar)
     if path.exists():
@@ -81,9 +101,7 @@ def fetch_jar(cache, jar):
     else:
         url = corpus_lib.jar_url(jar)
         print(f"{jar['name']}: downloading {url}", flush=True)
-        request = urllib.request.Request(url, headers={"User-Agent": "corpus-fetch"})
-        with urllib.request.urlopen(request) as response:
-            data = response.read()
+        data = download(url)
     digest = hashlib.sha256(data).hexdigest()
     if digest != jar["sha256"]:
         raise SystemExit(f"{jar['name']}: sha256 {digest} does not match the manifest's {jar['sha256']}")
@@ -98,9 +116,7 @@ def fetch_binary(cache, source):
     if path.exists():
         data = path.read_bytes()
     else:
-        request = urllib.request.Request(source["binary_url"], headers={"User-Agent": "corpus-fetch"})
-        with urllib.request.urlopen(request) as response:
-            data = response.read()
+        data = download(source["binary_url"])
     digest = hashlib.sha256(data).hexdigest()
     if digest != source["binary_sha256"]:
         raise SystemExit(f"{source['name']}: binary sha256 {digest} does not match the manifest")

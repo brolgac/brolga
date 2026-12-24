@@ -147,26 +147,28 @@ final class LinkedElements<E> {
         return e;
     }
 
-    /** Removes a node that is in the list. */
+    /** Makes two nodes neighbours, where null stands for the end of the list on that side. */
+    private void join(Node<E> earlier, Node<E> later) {
+        if (earlier == null) {
+            first = later;
+        } else {
+            earlier.next = later;
+        }
+        if (later == null) {
+            last = earlier;
+        } else {
+            later.prev = earlier;
+        }
+    }
+
+    /** Removes a node that is in the list and returns its element. */
     private E unlink(Node<E> node) {
-        E e = node.item;
-        Node<E> before = node.prev;
-        Node<E> after = node.next;
-        if (before == null) {
-            first = after;
-        } else {
-            before.next = after;
-        }
-        if (after == null) {
-            last = before;
-        } else {
-            after.prev = before;
-        }
-        node.item = null;
-        node.prev = null;
-        node.next = null;
+        join(node.prev, node.next);
         count--;
-        return e;
+        E item = node.item;
+        node.item = null;
+        node.prev = node.next = null;
+        return item;
     }
 
     /** The node that follows this one, also when this one has been removed. */
@@ -269,17 +271,10 @@ final class LinkedElements<E> {
     }
 
     void clear() {
-        Node<E> node = first;
-        while (node != null) {
-            Node<E> next = node.next;
-            node.item = null;
-            node.prev = null;
-            node.next = null;
-            node = next;
+        // Each node must lose its element and links, which unlink does.
+        while (first != null) {
+            unlink(first);
         }
-        first = null;
-        last = null;
-        count = 0;
     }
 
     Object[] toArray() {
@@ -291,18 +286,22 @@ final class LinkedElements<E> {
         return a;
     }
 
-    /** Storing an element may throw ArrayStoreException; nothing of this list is in the making then. */
+    /**
+     * Storing an element may throw ArrayStoreException; nothing of this list is in the making then.
+     * As on a JVM, an array that turns out too small has received the elements that fit.
+     */
     @SuppressWarnings("unchecked")
     <T> T[] toArray(T[] a) {
-        int size = size();
-        T[] result = a.length >= size ? a : Arrays.copyOf(a, size);
-        Object[] stored = result;
+        T[] result = a;
         int i = 0;
-        for (Node<E> node = first; i < size; node = node.next) {
-            stored[i++] = node.item;
+        for (Node<E> node = first; node != null; node = node.next) {
+            if (i == result.length) {
+                result = Arrays.copyOf(result, size());
+            }
+            result[i++] = (T) node.item;
         }
-        if (result.length > size) {
-            result[size] = null;
+        if (i < result.length) {
+            result[i] = null;
         }
         return result;
     }

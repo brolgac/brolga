@@ -64,19 +64,19 @@ public abstract class InputStream extends Object implements Closeable {
     }
 
     public long skip(long n) throws IOException {
-        long remaining = n;
         if (n <= 0) {
             return 0;
         }
-        byte[] discard = new byte[(int) Math.min(BUFFER_SIZE, remaining)];
-        while (remaining > 0) {
-            int read = read(discard, 0, (int) Math.min(discard.length, remaining));
-            if (read < 0) {
+        byte[] discard = new byte[(int) Math.min(n, BUFFER_SIZE)];
+        long skipped = 0;
+        while (skipped < n) {
+            int bytesRead = read(discard, 0, (int) Math.min(n - skipped, discard.length));
+            if (bytesRead < 0) {
                 break;
             }
-            remaining -= read;
+            skipped += bytesRead;
         }
-        return n - remaining;
+        return skipped;
     }
 
     public int available() throws IOException {
@@ -106,12 +106,9 @@ public abstract class InputStream extends Object implements Closeable {
         if (len < 0) {
             throw new IllegalArgumentException("len < 0");
         }
-        if (len == 0) {
-            return new byte[0];
-        }
-
+        // A length of 0 still reads once, so that a closed stream can say so.
         List<byte[]> buffers = null;
-        var buffer = new byte[BUFFER_SIZE];
+        var buffer = new byte[len == 0 ? 0 : BUFFER_SIZE];
         var positionInBuffer = 0;
         var totalBytesRead = 0;
         while (true) {
@@ -197,84 +194,70 @@ public abstract class InputStream extends Object implements Closeable {
         return bytesTransferred;
     }
 
+    /**
+     * A stream at its end that throws once closed. Each override adds that check where the
+     * inherited method would answer without reading.
+     */
     public static InputStream nullInputStream() {
         return new InputStream() {
             private boolean closed;
 
-            @Override
-            public void close() {
-                closed = true;
-            }
-
-            @Override
-            public int available() throws IOException {
-                checkOpen();
-                return 0;
+            private void requireOpen() throws IOException {
+                if (closed) {
+                    throw new IOException("Stream closed");
+                }
             }
 
             @Override
             public int read() throws IOException {
-                checkOpen();
+                requireOpen();
                 return -1;
             }
 
             @Override
-            public int read(byte[] b, int off, int len) throws IOException {
-                java.util.Objects.checkFromIndexSize(off, len, b.length);
-                if (len == 0) {
-                    return 0;
-                }
-                checkOpen();
-                return -1;
-            }
-
-            @Override
-            public byte[] readAllBytes() throws IOException {
-                checkOpen();
-                return new byte[0];
+            public int available() throws IOException {
+                requireOpen();
+                return 0;
             }
 
             @Override
             public byte[] readNBytes(int len) throws IOException {
                 if (len < 0) {
-                    throw new IllegalArgumentException("len < 0");
+                    return super.readNBytes(len);
                 }
-                checkOpen();
+                requireOpen();
                 return new byte[0];
             }
 
             @Override
             public int readNBytes(byte[] b, int off, int len) throws IOException {
                 java.util.Objects.checkFromIndexSize(off, len, b.length);
-                checkOpen();
+                requireOpen();
                 return 0;
             }
 
             @Override
             public long skip(long n) throws IOException {
-                checkOpen();
+                requireOpen();
                 return 0;
             }
 
             @Override
             public void skipNBytes(long n) throws IOException {
-                checkOpen();
-                if (n > 0) {
-                    throw new EOFException();
-                }
+                requireOpen();
+                super.skipNBytes(n);
             }
 
             @Override
             public long transferTo(OutputStream out) throws IOException {
                 java.util.Objects.requireNonNull(out);
-                checkOpen();
+                requireOpen();
                 return 0;
             }
 
-            private void checkOpen() throws IOException {
-                if (closed) {
-                    throw new IOException("Stream closed");
-                }
+            @Override
+            public void close() {
+                closed = true;
             }
         };
     }

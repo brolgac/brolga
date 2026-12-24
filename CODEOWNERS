@@ -6,6 +6,7 @@
 /CONTRIBUTING.md @nanodeath
 /clippy.toml @nanodeath
 /deny.toml @nanodeath
+/docs/agents/ @nanodeath
 /docs/contributors/ @nanodeath
 /justfile @nanodeath
 /nightly-toolchain.toml @nanodeath
