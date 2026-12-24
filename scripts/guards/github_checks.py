@@ -12,8 +12,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 PIN = re.compile(r"^[a-f0-9]{40}$")
 # The SHA-256 of each comparison workflow. YAML writes one thing in many ways, so the rules below
 # can miss a step or a condition. A change to a workflow changes its line here too.
-COMPARISON_SHA256 = "fa185f18d4f48504a63d2225bbb9f3cb1899d4f6cb2feaf66598420cc24dfed7"
-MAIN_COMPARISON_SHA256 = "72fda8e7c27ad4898a09cc8c338b4d41f477bf24a79450e7b8c539030f97466b"
+COMPARISON_SHA256 = "ffbdf2410c82a3568f43ea1ff503ca100beab6463d9f101f710e9a4827d42ebd"
+MAIN_COMPARISON_SHA256 = "a084f0953b0011c2ce90c5eb464eb29cac918eb505fd0f4b79af614cb8dbd1dd"
 
 
 def section(source, name, indent=0):
@@ -92,7 +92,7 @@ def check_comparison(source):
         raise ValueError('comparison has a job condition')
     if re.findall(r'^      - (.+)$', job, re.M) != ['name: ' + name for name in (
             'Check out protected base', "Use runner's Java 25", 'Fetch pinned TeaVM imports',
-            'Compare pull request data')]:
+            'Make every TeaVM import again', 'Compare pull request data')]:
         raise ValueError('comparison has extra steps')
     if re.findall(r'^        uses: (\S+)', job, re.M) != [
             'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1']:
@@ -119,7 +119,9 @@ def check_comparison(source):
             '          test -n "$JAVA_HOME_25_X64"',
         '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
         '      - name: Fetch pinned TeaVM imports',
-        '        run: python3 scripts/guards/corpus_fetch.py --only teavm-classlib']:
+        '        run: python3 scripts/guards/corpus_fetch.py --only teavm-classlib',
+        '      - name: Make every TeaVM import again',
+        '        run: python3 scripts/guards/classlib_import.py check']:
         raise ValueError('comparison setup differs')
     compare = job.split('        run: |\n')[-1]
     expected_run = [
@@ -154,7 +156,7 @@ def check_main_comparison(source):
     job = section(jobs, 'audit', 2)
     if re.findall(r'^      - name: (.+)$', job, re.M) != [
             'Check out merged main', "Use runner's Java 25", 'Fetch pinned TeaVM imports',
-            'Compare first-parent steps']:
+            'Make every TeaVM import again', 'Compare first-parent steps']:
         raise ValueError('main audit steps differ')
     if re.findall(r'^        uses: (\S+)', job, re.M) != [
             'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1']:
@@ -185,7 +187,9 @@ def check_main_comparison(source):
             '          test -n "$JAVA_HOME_25_X64"',
             '          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"',
             '      - name: Fetch pinned TeaVM imports',
-            '        run: python3 scripts/guards/corpus_fetch.py --only teavm-classlib']:
+            '        run: python3 scripts/guards/corpus_fetch.py --only teavm-classlib',
+            '      - name: Make every TeaVM import again',
+            '        run: python3 scripts/guards/classlib_import.py check']:
         raise ValueError('main audit setup differs')
     compare = job.split('        run: |\n')[-1]
     expected_run = [
@@ -284,6 +288,7 @@ def selftest(pr, owners, comparison, main_comparison):
         comparison.replace('          git fetch --quiet', '          cache: untrusted\n          git fetch --quiet', 1),
         comparison.replace('          test -n "$JAVA_HOME_25_X64"', '          test -n "$JAVA_HOME_25_X64"\n          true', 1),
         comparison.replace('      - name: Compare pull request data', '      - name: Another step\n        run: true\n      - name: Compare pull request data', 1),
+        comparison.replace('      - name: Make every TeaVM import again\n        run: python3 scripts/guards/classlib_import.py check\n', '', 1),
         comparison.replace('      - name: Compare pull request data', '      - run: true\n      - name: Compare pull request data', 1),
     ]
     for n, case in enumerate(comparison_cases, 1):
@@ -297,6 +302,7 @@ def selftest(pr, owners, comparison, main_comparison):
         main_comparison.replace('workflow_dispatch:', 'pull_request_target:', 1),
         main_comparison.replace('cancel-in-progress: false', 'cancel-in-progress: true', 1),
         main_comparison.replace('--after-merge', '', 1),
+        main_comparison.replace('      - name: Make every TeaVM import again\n        run: python3 scripts/guards/classlib_import.py check\n', '', 1),
         main_comparison.replace('    runs-on: ubuntu-24.04', '    if: false\n    runs-on: ubuntu-24.04', 1),
     ]
     for n, case in enumerate(main_cases, 1):
