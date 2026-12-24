@@ -36,7 +36,7 @@ use brolga_frontend::{
     ClassInfo, ClassOrigin, EmptySlot, Finding, FindingKind, FindingLocation, FrontendError,
     LiftedProgram, MethodId, MethodInfo, ProgramMetadata, SlotError, is_library_class,
     java_dialect::{
-        JavaEnumLabelOp, JavaGetStaticOp, JavaInitClassOp, JavaInvokeInterfaceOp,
+        JavaCCallOp, JavaEnumLabelOp, JavaGetStaticOp, JavaInitClassOp, JavaInvokeInterfaceOp,
         JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaNewOp, JavaPutStaticOp,
         JavaStaticFieldOp,
     },
@@ -70,6 +70,8 @@ use crate::{
 
 const CLS_OBJECT: &str = "java/lang/Object";
 const CLS_SYSTEM: &str = "java/lang/System";
+/// The library class through which a program opens libraries of C.
+const NATIVE_LIBRARIES: &str = "brolga/internal/NativeLibraries";
 
 /// What can execute in a program, from its entry point.
 #[derive(Debug, Clone, Default)]
@@ -100,6 +102,9 @@ pub struct Reachability {
     pub facts: ProgramFacts,
     /// Every edge the analysis followed, when [`analyze`] was asked to record them.
     pub graph: Option<ReachGraph>,
+    /// Some reached code calls a C function or loads a library, whose constructors are C code too.
+    /// The program then keeps stack for C on every thread.
+    pub calls_c: bool,
 }
 
 /// A dispatched call: a vtable slot, or a slot of an interface's itable.
@@ -1310,6 +1315,10 @@ impl Analysis<'_> {
     }
 
     fn scan_op(&mut self, ctx: &Context, op: Ptr<Operation>) {
+        self.result.calls_c |= Operation::is_op::<JavaCCallOp>(op, ctx)
+            || Operation::get_op::<JavaInvokeStaticOp>(op, ctx).is_some_and(|call| {
+                call.owner(ctx) == NATIVE_LIBRARIES && call.name(ctx) == "open"
+            });
         if program_facts::query_fact(ctx, op).is_some() {
             // Answered by the compiler: `prune` folds each branch on it.
             program_facts::assert_query_branches(ctx, op);

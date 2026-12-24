@@ -1132,6 +1132,7 @@ pub(crate) fn run_lifted_jit_with(
         resources: &prepared.resources,
         proof_checks: opt_config.proof_checks,
         verify_codegen: opt_config.verify_codegen,
+        jobs: opt_config.jobs,
         metadata: &lifted.metadata,
     };
     let exit_code = jit_execute_module(emission, program_args, |emission, module| {
@@ -1262,6 +1263,7 @@ fn compile_lifted_to_object<'c>(
             settings_record,
             opt_config.proof_checks,
             (object.target)(opt_config.target_cpu, opt_config.verify_codegen)?,
+            opt_config.jobs,
             &lifted.metadata,
             object.path,
             code_sizes.as_mut(),

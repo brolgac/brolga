@@ -144,7 +144,12 @@ impl Program<'_> {
         self.isa.hash(&mut h);
         self.entry_class.hash(&mut h);
         self.class_binaries.hash(&mut h);
-        self.opt_config.hash(&mut h);
+        // The number of jobs changes no byte of what is compiled.
+        let opt_config = OptConfig {
+            jobs: None,
+            ..self.opt_config.clone()
+        };
+        opt_config.hash(&mut h);
         self.settings.hash(&mut h);
         let digest = h.0.finalize();
         let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
@@ -546,6 +551,15 @@ mod tests {
             },
             ..opt.clone()
         };
+        let threaded = OptConfig {
+            jobs: std::num::NonZeroUsize::new(3),
+            ..opt.clone()
+        };
+        let same = Program {
+            opt_config: &threaded,
+            ..base
+        };
+        assert_eq!(same.key(), key, "the number of jobs is part of the key");
         let asserting = ProgramSettings {
             assertions: Assertions::Enabled,
             ..ProgramSettings::default()

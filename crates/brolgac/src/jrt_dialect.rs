@@ -3,8 +3,8 @@
 use std::{ops::Range, sync::Arc};
 
 use brolga_frontend::java_dialect::{
-    DispatchCall, DispatchCallAttr, ElemKind, JavaBinOpKind, JavaCmpPred, JavaStringAttr,
-    JavaUnaryOpKind, ReceiverRule,
+    CSignature, DispatchCall, DispatchCallAttr, ElemKind, JavaBinOpKind, JavaCmpPred,
+    JavaStringAttr, JavaUnaryOpKind, NativeKind, ReceiverRule,
 };
 use brolga_frontend::{mangle_class_meta_symbol, mangle_field_symbol};
 use pliron::{
@@ -445,6 +445,125 @@ impl JrtUnaryOp {
             .get_attr_jrt_unary_kind(ctx)
             .expect("jrt.unaryop must carry jrt_unary_kind");
         JavaUnaryOpKind::parse(s.as_str())
+    }
+}
+
+/// Loads from an address outside the heap, which need not be aligned.
+#[pliron_op(
+    name = "jrt.native_load",
+    format = "$jrt_native_load_kind $0 `:` type($0)",
+    interfaces = [NOpdsInterface<1>, OneResultInterface],
+    attributes = (jrt_native_load_kind: StringAttr),
+    verifier = "succ",
+)]
+pub struct JrtNativeLoadOp;
+
+impl JrtNativeLoadOp {
+    pub fn new(ctx: &mut Context, kind: NativeKind, address: Value, result_ty: TypeHandle) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![result_ty],
+            vec![address],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_jrt_native_load_kind(ctx, StringAttr::new(kind.as_str().to_owned()));
+        op
+    }
+
+    pub fn kind(&self, ctx: &Context) -> NativeKind {
+        let s = self
+            .get_attr_jrt_native_load_kind(ctx)
+            .expect("jrt.native_load must carry jrt_native_load_kind");
+        NativeKind::parse(s.as_str())
+    }
+}
+
+/// Stores to an address outside the heap, which need not be aligned.
+#[pliron_op(
+    name = "jrt.native_store",
+    format = "$jrt_native_store_kind $0 `,` $1",
+    interfaces = [NOpdsInterface<2>, NResultsInterface<0>],
+    attributes = (jrt_native_store_kind: StringAttr),
+    verifier = "succ",
+)]
+pub struct JrtNativeStoreOp;
+
+impl JrtNativeStoreOp {
+    pub fn new(ctx: &mut Context, kind: NativeKind, address: Value, value: Value) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![],
+            vec![address, value],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_jrt_native_store_kind(ctx, StringAttr::new(kind.as_str().to_owned()));
+        op
+    }
+
+    pub fn kind(&self, ctx: &Context) -> NativeKind {
+        let s = self
+            .get_attr_jrt_native_store_kind(ctx)
+            .expect("jrt.native_store must carry jrt_native_store_kind");
+        NativeKind::parse(s.as_str())
+    }
+}
+
+/// Calls the C function at the address in operand 0 with the other operands, under the
+/// platform's C calling convention. It may read and write any memory outside the heap and has
+/// effects. It runs no Java code and is no safepoint of the collector's: see `java.c_call`.
+#[pliron_op(
+    name = "jrt.c_call",
+    format = "$jrt_c_call_signature `(` operands(CharSpace(`,`)) `)`",
+    attributes = (jrt_c_call_signature: StringAttr),
+)]
+pub struct JrtCCallOp;
+
+impl Verify for JrtCCallOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        let signature = self.get_attr_jrt_c_call_signature(ctx);
+        let signature = signature.and_then(|s| CSignature::parse(s.as_str()));
+        if !signature.is_some_and(|s| s.describes(ctx, self.get_operation())) {
+            return verify_err!(
+                self.loc(ctx),
+                "jrt.c_call takes an address and arguments, and gives a result, as its signature says"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl JrtCCallOp {
+    pub fn new(
+        ctx: &mut Context,
+        signature: &CSignature,
+        operands: Vec<Value>,
+        result_ty: Option<TypeHandle>,
+    ) -> Self {
+        let results = result_ty.into_iter().collect();
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            results,
+            operands,
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_jrt_c_call_signature(ctx, StringAttr::new(signature.text()));
+        op
+    }
+
+    pub fn signature(&self, ctx: &Context) -> CSignature {
+        let text = self
+            .get_attr_jrt_c_call_signature(ctx)
+            .expect("jrt.c_call must carry jrt_c_call_signature");
+        CSignature::parse(text.as_str()).expect("jrt.c_call verifies its signature")
     }
 }
 

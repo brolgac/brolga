@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import brolga.internal.LocaleSupport;
+import brolga.internal.NativeLibraries;
 import brolga.internal.NativeFiles;
 import brolga.internal.StartDirectory;
 import brolga.internal.StartupProperties;
@@ -136,8 +137,8 @@ public final class System {
 
     /**
      * The properties the JVM defines on every platform, where this runtime can give them a
-     * truthful value. {@code java.home} and {@code java.library.path} are absent, because a
-     * compiled program has no JDK installation and loads no native libraries.
+     * truthful value. {@code java.home} is absent, because a compiled program has no JDK
+     * installation. {@code java.library.path} is not set, although {@code loadLibrary} searches it.
      */
     private static Properties initialProperties() {
         Properties p = new Properties();
@@ -245,6 +246,18 @@ public final class System {
     }
 
     public static native void exit(int status);
+
+    public static void load(String filename) {
+        NativeLibraries.load(filename);
+    }
+
+    public static void loadLibrary(String libname) {
+        NativeLibraries.loadLibrary(libname);
+    }
+
+    public static String mapLibraryName(String libname) {
+        return NativeLibraries.mapName(libname);
+    }
 
     public static native void gc();
 

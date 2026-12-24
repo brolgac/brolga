@@ -17,6 +17,7 @@ use brolga_frontend::{
         JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaClassDeclOp, JavaGetFieldOp,
         JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeVirtualOp, JavaPollSignalOp,
         JavaProgramEntryOp, JavaPutFieldOp, JavaRefType, JavaStaticFieldOp, JavaThrowOp,
+        NATIVE_MEMORY,
     },
     mangle_class_meta_symbol, mangle_method_symbol,
 };
@@ -518,6 +519,10 @@ fn lower_java_to_jrt_impl(
         let stack_size = size_arg(ctx, limits.stack_size.unwrap_or(0));
         let arm = JrtCallRuntimeOp::new(ctx, "jrt_arm_limits", vec![max_heap, stack_size], None);
         arm.get_operation().insert_at_back(bb, ctx);
+        if reach.calls_c {
+            let room = JrtCallRuntimeOp::new(ctx, ARM_C_STACK, vec![], None);
+            room.get_operation().insert_at_back(bb, ctx);
+        }
         // A limit hit while the runtime's root classes initialize ends startup with the JVM's
         // diagnostic. The entry class is the program's own: its failure is uncaught like any
         // other.
@@ -1437,6 +1442,13 @@ const CONSOLE: &str = "java/io/Console";
 /// Owner of the embedded-resource natives in `resources.rs`.
 const RESOURCES: &str = "brolga/internal/Resources";
 
+/// The runtime function that keeps stack for C. `main` calls it in a program that calls C, which
+/// is how code generation knows one.
+pub(crate) const ARM_C_STACK: &str = "jrt_arm_native_stack";
+
+/// Owner of the shared library natives in `native_libraries.rs`.
+const NATIVE_LIBRARIES: &str = "brolga/internal/NativeLibraries";
+
 /// Owner of the zone table natives in `zone_table.rs`.
 const ZONE_TABLE: &str = "brolga/internal/ZoneTable";
 
@@ -1498,6 +1510,63 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     // Static runtime intrinsics
     static_rt(CLS_SYSTEM, "exit", "(I)V", "jrt_exit"),
     static_rt(CLS_SYSTEM, "gc", "()V", "jrt_gc_collect"),
+    static_rt(NATIVE_MEMORY, "allocate", "(JZ)J", "jrt_native_allocate"),
+    static_rt(NATIVE_MEMORY, "free", "(J)V", "jrt_native_free"),
+    static_rt(NATIVE_MEMORY, "copy", "(JJJI)V", "jrt_native_copy"),
+    static_rt(
+        NATIVE_MEMORY,
+        "copyFromArray",
+        "(Ljava/lang/Object;IJIZ)V",
+        "jrt_native_copy_from_array",
+    ),
+    static_rt(
+        NATIVE_MEMORY,
+        "copyToArray",
+        "(JLjava/lang/Object;IIZ)V",
+        "jrt_native_copy_to_array",
+    ),
+    static_rt(
+        NATIVE_MEMORY,
+        "primitiveElement",
+        "(Ljava/lang/Object;)I",
+        "jrt_native_primitive_element",
+    ),
+    static_rt(
+        NATIVE_MEMORY,
+        "arrayLength",
+        "(Ljava/lang/Object;)I",
+        "jrt_native_array_length",
+    ),
+    static_rt(NATIVE_MEMORY, "fill", "(JJB)V", "jrt_native_fill"),
+    static_rt(NATIVE_MEMORY, "mismatch", "(JJJ)J", "jrt_native_mismatch"),
+    static_rt(NATIVE_LIBRARIES, "open", "([B)J", "jrt_library_open"),
+    static_rt(NATIVE_LIBRARIES, "close", "(J)V", "jrt_library_close"),
+    static_rt(NATIVE_LIBRARIES, "find", "(J[B)J", "jrt_library_find"),
+    static_rt(
+        NATIVE_LIBRARIES,
+        "findStandard",
+        "([B)J",
+        "jrt_library_find_standard",
+    ),
+    static_rt(
+        NATIVE_LIBRARIES,
+        "lastError",
+        "([B)I",
+        "jrt_library_last_error",
+    ),
+    static_rt(
+        NATIVE_LIBRARIES,
+        "canonical",
+        "([B[B)I",
+        "jrt_library_canonical",
+    ),
+    static_rt(
+        NATIVE_LIBRARIES,
+        "searchPath",
+        "([B)I",
+        "jrt_library_search_path",
+    ),
+    static_rt(NATIVE_LIBRARIES, "dylib", "()Z", "jrt_library_dylib"),
     static_rt(CLS_RUNTIME, "heapMax", "()J", "jrt_max_memory"),
     static_rt(CLS_RUNTIME, "heapTotal", "()J", "jrt_total_memory"),
     static_rt(CLS_RUNTIME, "heapFree", "()J", "jrt_free_memory"),
@@ -1568,6 +1637,12 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "defaultLocales",
         "([B)I",
         "jrt_default_locales",
+    ),
+    static_rt(
+        CLASSES,
+        "nameOfClassOf",
+        "(Ljava/lang/Object;)Ljava/lang/String;",
+        "jrt_object_simple_name",
     ),
     static_rt(
         CLASSES,
@@ -1794,6 +1869,12 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "utcOffset",
         "(J)I",
         "jrt_local_utc_offset",
+    ),
+    static_rt(
+        "java/nio/file/CommonContentTypes",
+        "onMacOS",
+        "()I",
+        "jrt_on_macos",
     ),
     static_rt("java/util/UUID", "randomBytes", "([B)V", "jrt_random_bytes"),
     static_rt(
@@ -2728,6 +2809,7 @@ mod tests {
     /// `native` method, so no intrinsic silently replaces a Java body.
     #[test]
     fn stdlib_natives_match_runtime_intrinsics() {
+        use brolga_frontend::java_dialect::NativeAccess;
         use ristretto_classfile::{ClassFile, MethodAccessFlags};
         use std::collections::BTreeSet;
 
@@ -2765,7 +2847,13 @@ mod tests {
                     .map(|o| (o.to_owned(), e.name.to_owned(), e.descriptor.to_owned()))
             })
             .collect();
-        let unbacked: Vec<_> = natives.difference(&runtime).collect();
+        // A load or store outside the heap is an op, which the lifter makes of the call.
+        let unbacked: Vec<_> = natives
+            .difference(&runtime)
+            .filter(|(class, name, descriptor)| {
+                NativeAccess::for_call(class, name, descriptor).is_none()
+            })
+            .collect();
         assert!(
             unbacked.is_empty(),
             "native methods without a runtime intrinsic: {unbacked:?}"

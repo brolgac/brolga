@@ -10,11 +10,13 @@ use pliron::{
             BranchOpInterface, IsTerminatorInterface, NOpdsInterface, NResultsInterface,
             NSuccsInterface, OneResultInterface, OneSuccInterface,
         },
+        ops::FuncOp,
         types::{FP32Type, FP64Type, IntegerType, Signedness},
     },
     common_traits::Verify,
     context::{Context, Ptr},
     derive::{op_interface_impl, pliron_attr, pliron_op, pliron_type},
+    identifier::Identifier,
     irfmt::parsers::quoted_string_parser,
     irfmt::printers::quoted,
     linked_list::LinkedList,
@@ -285,21 +287,31 @@ pub enum JavaUnaryOpKind {
     Ceil,
     /// Rounds to the nearest integral value, ties to even (`Math.rint`).
     Rint,
+    /// The bits of a `float` as an `int`, a NaN's included (`Float.floatToRawIntBits`).
+    F2Bits,
+    /// The `float` with the bits of an `int` (`Float.intBitsToFloat`).
+    Bits2f,
+    /// The bits of a `double` as a `long` (`Double.doubleToRawLongBits`).
+    D2Bits,
+    /// The `double` with the bits of a `long` (`Double.longBitsToDouble`).
+    Bits2d,
 }
 
 impl JavaUnaryOpKind {
-    /// The kind that computes the static call `owner.name descriptor` exactly, for the `Math`
-    /// methods a single floating-point instruction implements bit for bit, NaNs included.
-    pub fn for_math_call(owner: &str, name: &str, descriptor: &str) -> Option<Self> {
-        if owner != "java/lang/Math" {
-            return None;
-        }
-        match (name, descriptor) {
-            ("sqrt", "(D)D") => Some(Self::Sqrt),
-            ("abs", "(D)D" | "(F)F") => Some(Self::Abs),
-            ("floor", "(D)D") => Some(Self::Floor),
-            ("ceil", "(D)D") => Some(Self::Ceil),
-            ("rint", "(D)D") => Some(Self::Rint),
+    /// The kind that computes the static call `owner.name descriptor` exactly, for the methods a
+    /// single instruction implements bit for bit, NaNs included: some of `Math`, and the raw bit
+    /// casts of `Float` and `Double`.
+    pub fn for_static_call(owner: &str, name: &str, descriptor: &str) -> Option<Self> {
+        match (owner, name, descriptor) {
+            ("java/lang/Math", "sqrt", "(D)D") => Some(Self::Sqrt),
+            ("java/lang/Math", "abs", "(D)D" | "(F)F") => Some(Self::Abs),
+            ("java/lang/Math", "floor", "(D)D") => Some(Self::Floor),
+            ("java/lang/Math", "ceil", "(D)D") => Some(Self::Ceil),
+            ("java/lang/Math", "rint", "(D)D") => Some(Self::Rint),
+            ("java/lang/Float", "floatToRawIntBits", "(F)I") => Some(Self::F2Bits),
+            ("java/lang/Float", "intBitsToFloat", "(I)F") => Some(Self::Bits2f),
+            ("java/lang/Double", "doubleToRawLongBits", "(D)J") => Some(Self::D2Bits),
+            ("java/lang/Double", "longBitsToDouble", "(J)D") => Some(Self::Bits2d),
             _ => None,
         }
     }
@@ -327,6 +339,10 @@ impl JavaUnaryOpKind {
             Self::Floor => "floor",
             Self::Ceil => "ceil",
             Self::Rint => "rint",
+            Self::F2Bits => "f2bits",
+            Self::Bits2f => "bits2f",
+            Self::D2Bits => "d2bits",
+            Self::Bits2d => "bits2d",
         }
     }
 
@@ -353,8 +369,82 @@ impl JavaUnaryOpKind {
             "floor" => Self::Floor,
             "ceil" => Self::Ceil,
             "rint" => Self::Rint,
+            "f2bits" => Self::F2Bits,
+            "bits2f" => Self::Bits2f,
+            "d2bits" => Self::D2Bits,
+            "bits2d" => Self::Bits2d,
             other => panic!("invalid JavaUnaryOpKind attribute: {other}"),
         }
+    }
+}
+
+/// The value a native load or store moves. A `byte` or a `short` load widens with its sign.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NativeKind {
+    Byte,
+    Short,
+    Int,
+    Long,
+    Float,
+    Double,
+}
+
+impl NativeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Byte => "byte",
+            Self::Short => "short",
+            Self::Int => "int",
+            Self::Long => "long",
+            Self::Float => "float",
+            Self::Double => "double",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "byte" => Self::Byte,
+            "short" => Self::Short,
+            "int" => Self::Int,
+            "long" => Self::Long,
+            "float" => Self::Float,
+            "double" => Self::Double,
+            other => panic!("invalid NativeKind attribute: {other}"),
+        }
+    }
+}
+
+/// The class whose `native` methods are loads and stores at an address. Only the library names it.
+pub const NATIVE_MEMORY: &str = "brolga/internal/NativeMemory";
+
+/// A method of [`NATIVE_MEMORY`] that the lifter turns into an op. The method checks nothing, so
+/// each caller has already checked the address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NativeAccess {
+    Load(NativeKind),
+    Store(NativeKind),
+}
+
+impl NativeAccess {
+    pub fn for_call(owner: &str, name: &str, descriptor: &str) -> Option<Self> {
+        if owner != NATIVE_MEMORY {
+            return None;
+        }
+        Some(match (name, descriptor) {
+            ("getByte", "(J)B") => Self::Load(NativeKind::Byte),
+            ("getShort", "(J)S") => Self::Load(NativeKind::Short),
+            ("getInt", "(J)I") => Self::Load(NativeKind::Int),
+            ("getLong", "(J)J") => Self::Load(NativeKind::Long),
+            ("getFloat", "(J)F") => Self::Load(NativeKind::Float),
+            ("getDouble", "(J)D") => Self::Load(NativeKind::Double),
+            ("putByte", "(JB)V") => Self::Store(NativeKind::Byte),
+            ("putShort", "(JS)V") => Self::Store(NativeKind::Short),
+            ("putInt", "(JI)V") => Self::Store(NativeKind::Int),
+            ("putLong", "(JJ)V") => Self::Store(NativeKind::Long),
+            ("putFloat", "(JF)V") => Self::Store(NativeKind::Float),
+            ("putDouble", "(JD)V") => Self::Store(NativeKind::Double),
+            _ => return None,
+        })
     }
 }
 
@@ -802,6 +892,241 @@ impl JavaUnaryOp {
             .get_attr_java_unary_kind(ctx)
             .expect("java.unaryop must carry java_unary_kind");
         JavaUnaryOpKind::parse(s.as_str())
+    }
+}
+
+/// Loads from an address outside the heap. It cannot throw, so what makes the address safe to
+/// read runs before it. It reads no field, static or array element.
+#[pliron_op(
+    name = "java.native_load",
+    format = "$java_native_load_kind $0 `:` type($0)",
+    interfaces = [NOpdsInterface<1>, OneResultInterface],
+    attributes = (java_native_load_kind: StringAttr),
+    verifier = "succ",
+)]
+pub struct JavaNativeLoadOp;
+
+impl JavaNativeLoadOp {
+    pub fn new(ctx: &mut Context, kind: NativeKind, address: Value, result_ty: TypeHandle) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![result_ty],
+            vec![address],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_java_native_load_kind(ctx, StringAttr::new(kind.as_str().to_owned()));
+        op
+    }
+
+    pub fn kind(&self, ctx: &Context) -> NativeKind {
+        let s = self
+            .get_attr_java_native_load_kind(ctx)
+            .expect("java.native_load must carry java_native_load_kind");
+        NativeKind::parse(s.as_str())
+    }
+}
+
+/// Stores to an address outside the heap. It cannot throw, and it writes no field, static or array
+/// element.
+#[pliron_op(
+    name = "java.native_store",
+    format = "$java_native_store_kind $0 `,` $1",
+    interfaces = [NOpdsInterface<2>, NResultsInterface<0>],
+    attributes = (java_native_store_kind: StringAttr),
+    verifier = "succ",
+)]
+pub struct JavaNativeStoreOp;
+
+impl JavaNativeStoreOp {
+    pub fn new(ctx: &mut Context, kind: NativeKind, address: Value, value: Value) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![],
+            vec![address, value],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_java_native_store_kind(ctx, StringAttr::new(kind.as_str().to_owned()));
+        op
+    }
+
+    pub fn kind(&self, ctx: &Context) -> NativeKind {
+        let s = self
+            .get_attr_java_native_store_kind(ctx)
+            .expect("java.native_store must carry java_native_store_kind");
+        NativeKind::parse(s.as_str())
+    }
+}
+
+/// A type a C function takes or returns: the C type that a Java carrier of `java.lang.foreign`
+/// stands for. An address travels as [`CType::I64`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CType {
+    Bool,
+    I8,
+    U16,
+    I16,
+    I32,
+    I64,
+    F32,
+    F64,
+}
+
+impl CType {
+    pub fn from_letter(letter: u8) -> Option<Self> {
+        Some(match letter {
+            b'Z' => Self::Bool,
+            b'B' => Self::I8,
+            b'C' => Self::U16,
+            b'S' => Self::I16,
+            b'I' => Self::I32,
+            b'J' => Self::I64,
+            b'F' => Self::F32,
+            b'D' => Self::F64,
+            _ => return None,
+        })
+    }
+
+    pub fn letter(self) -> char {
+        match self {
+            Self::Bool => 'Z',
+            Self::I8 => 'B',
+            Self::U16 => 'C',
+            Self::I16 => 'S',
+            Self::I32 => 'I',
+            Self::I64 => 'J',
+            Self::F32 => 'F',
+            Self::F64 => 'D',
+        }
+    }
+
+    /// Whether `ty` is the type of the Java value that stands for this C type: `int` for the
+    /// narrow ones, as everywhere in Java code.
+    pub fn is_carried_by(self, ctx: &Context, ty: TypeHandle) -> bool {
+        let ty = ty.deref(ctx);
+        let integer = |width| {
+            ty.downcast_ref::<IntegerType>()
+                .is_some_and(|i| i.width() == width)
+        };
+        match self {
+            Self::Bool | Self::I8 | Self::U16 | Self::I16 | Self::I32 => integer(32),
+            Self::I64 => integer(64),
+            Self::F32 => ty.downcast_ref::<FP32Type>().is_some(),
+            Self::F64 => ty.downcast_ref::<FP64Type>().is_some(),
+        }
+    }
+}
+
+/// A C function's signature, written as a method descriptor over the letters of [`CType`] and
+/// `V`, such as `(JIF)D`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CSignature {
+    pub params: Vec<CType>,
+    pub result: Option<CType>,
+}
+
+impl CSignature {
+    pub fn parse(text: &str) -> Option<Self> {
+        let (params, result) = text.strip_prefix('(')?.split_once(')')?;
+        let params = params
+            .bytes()
+            .map(CType::from_letter)
+            .collect::<Option<Vec<_>>>()?;
+        let result = match result.as_bytes() {
+            [b'V'] => None,
+            [letter] => Some(CType::from_letter(*letter)?),
+            _ => return None,
+        };
+        Some(Self { params, result })
+    }
+
+    pub fn text(&self) -> String {
+        let params: String = self.params.iter().map(|t| t.letter()).collect();
+        format!("({params}){}", self.result.map_or('V', CType::letter))
+    }
+
+    /// Whether `op` calls such a function: its operands are an address and then the arguments,
+    /// and it has a result where the function returns one.
+    pub fn describes(&self, ctx: &Context, op: Ptr<Operation>) -> bool {
+        let op = op.deref(ctx);
+        let operands: Vec<_> = op.operands().map(|v| v.get_type(ctx)).collect();
+        let mut takes = std::iter::once(CType::I64).chain(self.params.iter().copied());
+        let results: Vec<_> = op.results().map(|v| v.get_type(ctx)).collect();
+        operands.len() == self.params.len() + 1
+            && operands
+                .iter()
+                .all(|&ty| takes.next().is_some_and(|c| c.is_carried_by(ctx, ty)))
+            && match (self.result, results.as_slice()) {
+                (None, []) => true,
+                (Some(c), &[ty]) => c.is_carried_by(ctx, ty),
+                _ => false,
+            }
+    }
+}
+
+/// Calls the C function at the address in operand 0 with the other operands, under the
+/// platform's C calling convention.
+///
+/// What may be assumed about it: nothing but its signature. It may read and write any memory
+/// outside the heap, and whatever else the process holds, and it has effects even when its result
+/// is unused, so no pass may remove, merge, repeat or move it across a load or store. It counts
+/// as a call to the load eliminator. It leaves no exception pending, runs no Java code, allocates
+/// nothing in the heap and switches no Java thread, so no collection happens during it and C is
+/// given no heap address. What makes the address and the arguments safe runs before it.
+#[pliron_op(
+    name = "java.c_call",
+    format = "$java_c_call_signature `(` operands(CharSpace(`,`)) `)`",
+    attributes = (java_c_call_signature: StringAttr),
+)]
+pub struct JavaCCallOp;
+
+impl Verify for JavaCCallOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        let signature = self.get_attr_java_c_call_signature(ctx);
+        let signature = signature.and_then(|s| CSignature::parse(s.as_str()));
+        if !signature.is_some_and(|s| s.describes(ctx, self.get_operation())) {
+            return verify_err!(
+                self.loc(ctx),
+                "java.c_call takes an address and arguments, and gives a result, as its signature says"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl JavaCCallOp {
+    pub fn new(
+        ctx: &mut Context,
+        signature: &CSignature,
+        address: Value,
+        args: Vec<Value>,
+        result_ty: Option<TypeHandle>,
+    ) -> Self {
+        let results = result_ty.into_iter().collect();
+        let operands = std::iter::once(address).chain(args).collect();
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            results,
+            operands,
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_java_c_call_signature(ctx, StringAttr::new(signature.text()));
+        op
+    }
+
+    pub fn signature(&self, ctx: &Context) -> CSignature {
+        let text = self
+            .get_attr_java_c_call_signature(ctx)
+            .expect("java.c_call must carry java_c_call_signature");
+        CSignature::parse(text.as_str()).expect("java.c_call verifies its signature")
     }
 }
 
@@ -3337,6 +3662,28 @@ impl Verify for JavaCheckExceptionOp {
     }
 }
 
+/// The attribute on a function whose callers should take in its body.
+const INLINE_REQUEST: &str = "java_inline_requested";
+
+/// Marks `func` as a method that asks to be inlined (`@brolga.internal.Inline`).
+pub fn request_inline(ctx: &mut Context, func: FuncOp) {
+    let key: Identifier = INLINE_REQUEST.try_into().expect("an identifier");
+    func.get_operation()
+        .deref_mut(ctx)
+        .attributes
+        .set(key, BoolAttr::new(true));
+}
+
+/// Whether `func` asks to be inlined.
+pub fn inline_requested(ctx: &Context, func: FuncOp) -> bool {
+    let key: Identifier = INLINE_REQUEST.try_into().expect("an identifier");
+    func.get_operation()
+        .deref(ctx)
+        .attributes
+        .get::<BoolAttr>(&key)
+        .is_some()
+}
+
 /// Whether `op` may leave an exception pending: integer division and remainder by zero, and
 /// every op `may_throw_ops!` lists. Allocation throws `OutOfMemoryError` past the maximum heap.
 pub fn may_throw(ctx: &Context, op: Ptr<Operation>) -> bool {
@@ -3502,6 +3849,34 @@ mod tests {
     }
 
     #[test]
+    fn a_call_to_c_takes_and_gives_what_its_signature_says() {
+        use super::{CSignature, JavaCCallOp, JavaConstIntOp, JavaConstLongOp};
+        use pliron::{
+            builtin::op_interfaces::OneResultInterface, common_traits::Verify, context::Context,
+            op::Op, operation::Operation,
+        };
+
+        let ctx = &mut Context::new();
+        let address = JavaConstLongOp::new(ctx, 0).get_result(ctx);
+        let int = JavaConstIntOp::new(ctx, 0).get_result(ctx);
+        let signature = CSignature::parse("(I)V").expect("a signature");
+        let call = JavaCCallOp::new(ctx, &signature, address, vec![int], None);
+        call.verify(ctx).unwrap();
+        // An argument of another width, then an address that is no address.
+        Operation::replace_operand(call.get_operation(), ctx, 1, address);
+        assert!(call.verify(ctx).is_err());
+        Operation::replace_operand(call.get_operation(), ctx, 1, int);
+        Operation::replace_operand(call.get_operation(), ctx, 0, int);
+        assert!(call.verify(ctx).is_err());
+        // A missing argument and a missing result.
+        let missing = JavaCCallOp::new(ctx, &signature, address, vec![], None);
+        assert!(missing.verify(ctx).is_err());
+        let returns = CSignature::parse("()I").expect("a signature");
+        let without = JavaCCallOp::new(ctx, &returns, address, vec![], None);
+        assert!(without.verify(ctx).is_err());
+    }
+
+    #[test]
     fn high_products_reject_int_operands() {
         use super::{JavaBinOp, JavaBinOpKind, JavaConstIntOp, JavaConstLongOp};
         use pliron::{
@@ -3542,6 +3917,9 @@ mod tests {
         "JavaLocalLoadOp",
         "JavaLocalStoreOp",
         "JavaUnaryOp",
+        "JavaNativeLoadOp",
+        "JavaNativeStoreOp",
+        "JavaCCallOp",
         "JavaICmpOp",
         "JavaRefCmpOp",
         "JavaGetStaticOp",
