@@ -13,6 +13,7 @@ Bugs we have run into in OpenJDK, in the libraries the compiler is built from, a
 | OpenJDK 25.0.5.1 | The index and the caret of a `PatternSyntaxException` are off when a `\Q...\E` quotation stands before the error. The message about an unknown character property gives a quoted name with added backslashes. The documentation calls the index approximate | Counts in the pattern as written and gives the name as written ([0209](decisions/0209-a-syntax-error-after-a-quotation-is-counted-in-the-pattern-as-written.md)) | None found | Not reported | 2026-12-24 |
 | OpenJDK 25.0.5.1 | `String.toLowerCase` picks the final sigma by an older rule than Unicode's | Follows Unicode ([0113](decisions/0113-final-sigma-follows-unicode.md)) | [JDK-8133167](https://bugs.openjdk.org/browse/JDK-8133167) | Fixed in 28 | 2026-12-24 |
 | regalloc2 0.15.4 | A value that lives across a call after a loop is spilled inside the loop | Accepts the slower code ([0055](decisions/0055-regalloc2-spill-fix-not-carried.md)) | [regalloc2#271](https://github.com/bytecodealliance/regalloc2/issues/271), [regalloc2#272](https://github.com/bytecodealliance/regalloc2/pull/272) | Fixed on their main branch on 2026-12-16, in no release yet | 2026-12-24 |
+| Cranelift 0.139.1 | Slower code since [wasmtime#15205](https://github.com/bytecodealliance/wasmtime/pull/15205), which computes more values again at each use: 2.7% to 3.6% more cycles in four programs with `HashMap`, `ArrayList` and text, over nine layouts each on an i9-13900HX | Accepts the slower code; no patched Cranelift ([0171](decisions/0171-cranelift-is-not-patched-to-keep-addresses-in-loops.md)) | [wasmtime#15210](https://github.com/bytecodealliance/wasmtime/issues/15210) | Known. Closed there on 2026-11-18, because real cycles on a Ryzen 9950X showed no difference. Our figures are not reported | 2026-12-24 |
 | clippy 1.101.0 | `redundant_closure` asks to pass an `extern "C"` function where a `fn()` is wanted, which does not compile | Expects the lint at the one place, in a test of the runtime | [rust-clippy#7881](https://github.com/rust-lang/rust-clippy/issues/7881) | Known | 2026-12-24 |
 | krates (inside cargo-deny) | Panics on a renamed dev-dependency of a package on itself | Has no such dependency ([0072](decisions/0072-test-build-jit-compile-cache.md)) | [krates#127](https://github.com/EmbarkStudios/krates/issues/127) | Reported | 2026-12-24 |
 
@@ -20,8 +21,8 @@ Bugs we have run into in OpenJDK, in the libraries the compiler is built from, a
 
 | Project | What happened | Upstream | Fixed in | Here |
 | --- | --- | --- | --- | --- |
-| ristretto_classfile | Every successful read made and dropped an error value, about 20% of the time to parse a class file | [ristretto#1326](https://github.com/theseus-rs/ristretto/issues/1326) | 0.37.0 | We use 0.36.0; the upgrade is still to do |
-| cranelift-frontend 0.132 | Two live references could share one stack slot around a loop, which gave a wrong value | Not identified | 0.133 | We use 0.138.1 |
+| ristretto_classfile | Every successful read made and dropped an error value, about 20% of the time to parse a class file | [ristretto#1326](https://github.com/theseus-rs/ristretto/issues/1326) | 0.37.0 | We use 0.37.0 |
+| cranelift-frontend 0.132 | Two live references could share one stack slot around a loop, which gave a wrong value | Not identified | 0.133 | We use 0.139.1 |
 
 ## Adding a row
 
