@@ -41,6 +41,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "replace.h"
+
 #define EVENTS 2048
 #define NO_VALUE (-1L)
 static struct {
@@ -63,10 +65,12 @@ static void record(const char *name, long value, int error) {
 }
 
 static ssize_t (*real_write)(int, const void *, size_t);
+#ifdef __linux__
 static ssize_t (*real_pwritev2)(int, const struct iovec *, int, off_t, int);
 static int (*real_fstat)(int, struct stat *);
 static int (*real_fstat64)(int, struct stat64 *);
 static int (*real_timer_settime)(timer_t, int, const struct itimerspec *, struct itimerspec *);
+#endif
 
 static struct {
     const char *nowait, *raise;
@@ -100,8 +104,8 @@ static void report(void) {
         }
     }
     ssize_t length;
-    char first;
-    while (reader >= 0 && (length = recv(reader, &first, 1, MSG_DONTWAIT | MSG_TRUNC)) >= 0) {
+    static char message[1 << 16];
+    while (reader >= 0 && (length = recv(reader, message, sizeof message, MSG_DONTWAIT)) >= 0) {
         print(line, snprintf(line, sizeof line, "shim: message %zd\n", length));
     }
 }
@@ -111,13 +115,14 @@ __attribute__((constructor)) static void prepare(void) {
     if (__atomic_exchange_n(&prepared, 1, __ATOMIC_SEQ_CST)) {
         return;
     }
-    real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, "write");
-    real_pwritev2 = (ssize_t (*)(int, const struct iovec *, int, off_t, int))dlsym(RTLD_NEXT,
-                                                                                   "pwritev2");
-    real_fstat = (int (*)(int, struct stat *))dlsym(RTLD_NEXT, "fstat");
-    real_fstat64 = (int (*)(int, struct stat64 *))dlsym(RTLD_NEXT, "fstat64");
+    real_write = (ssize_t (*)(int, const void *, size_t))SYSTEMS(write);
+#ifdef __linux__
+    real_pwritev2 = (ssize_t (*)(int, const struct iovec *, int, off_t, int))SYSTEMS(pwritev2);
+    real_fstat = (int (*)(int, struct stat *))SYSTEMS(fstat);
+    real_fstat64 = (int (*)(int, struct stat64 *))SYSTEMS(fstat64);
     real_timer_settime = (int (*)(timer_t, int, const struct itimerspec *,
-                                  struct itimerspec *))dlsym(RTLD_NEXT, "timer_settime");
+                                  struct itimerspec *))SYSTEMS(timer_settime);
+#endif
     const char *signo = getenv("WRITE_WINDOW_SIGNAL");
     const char *refused = getenv("WRITE_WINDOW_REFUSE");
     wanted.nowait = getenv("WRITE_WINDOW_NOWAIT");
@@ -156,8 +161,13 @@ static void drain_the_datagrams(void) {
     }
 }
 
-/* Puts a datagram socket with a full queue where `fd` was. */
+/* Puts a datagram socket with a full queue where `fd` was. On macOS a write to one fails and never
+   waits, so nothing asks for it there. */
 static void make_a_full_datagram(int fd) {
+#ifdef __APPLE__
+    (void)fd;
+    _exit(97);
+#else
     int ends[2];
     if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, ends) != 0 ||
         fcntl(ends[1], F_SETFL, O_NONBLOCK) != 0) {
@@ -170,6 +180,7 @@ static void make_a_full_datagram(int fd) {
     }
     close(ends[1]);
     reader = ends[0];
+#endif
 }
 
 static int refused_nowait;
@@ -189,7 +200,9 @@ static void notice_the_hook(const void *bytes, size_t length) {
     }
 }
 
-ssize_t pwritev2(int fd, const struct iovec *part, int count, off_t offset, int flags) {
+#ifdef __linux__
+ssize_t REPLACEMENT(pwritev2)(int fd, const struct iovec *part, int count, off_t offset,
+                              int flags) {
     prepare();
     if (count == 1) {
         notice_the_hook(part->iov_base, part->iov_len);
@@ -223,15 +236,16 @@ static int fails_the_fstat(void) {
     return 1;
 }
 
-int fstat(int fd, struct stat *out) {
+int REPLACEMENT(fstat)(int fd, struct stat *out) {
     prepare();
     return fails_the_fstat() ? -1 : real_fstat(fd, out);
 }
 
-int fstat64(int fd, struct stat64 *out) {
+int REPLACEMENT(fstat64)(int fd, struct stat64 *out) {
     prepare();
     return fails_the_fstat() ? -1 : real_fstat64(fd, out);
 }
+#endif
 
 static int returned;
 
@@ -257,7 +271,7 @@ static void *rescue(void *pipe_end) {
 /* A blocking pipe with no room. */
 static void full_pipe(int ends[2]) {
     static const char filler[4096];
-    if (pipe2(ends, O_CLOEXEC) != 0 || fcntl(ends[1], F_SETFL, O_NONBLOCK) != 0) {
+    if (private_pipe(ends) != 0 || fcntl(ends[1], F_SETFL, O_NONBLOCK) != 0) {
         _exit(97);
     }
     while (real_write(ends[1], filler, sizeof filler) > 0) {
@@ -307,7 +321,7 @@ static pthread_t start_helper(void *(*run)(void *), void *argument) {
     return helper;
 }
 
-ssize_t write(int fd, const void *bytes, size_t length) {
+ssize_t REPLACEMENT(write)(int fd, const void *bytes, size_t length) {
     prepare();
     static int held, faked;
     notice_the_hook(bytes, length);
@@ -362,20 +376,21 @@ ssize_t write(int fd, const void *bytes, size_t length) {
     }
     return write_and_record(fd, bytes, length);
 }
+REPLACE(write);
 
 #define WRAP_OPEN(name)                                                          \
-    int name(const char *path, int flags, ...) {                                 \
+    int REPLACEMENT(name)(const char *path, int flags, ...) {                    \
         static int (*real)(const char *, int, ...);                              \
         mode_t mode = 0;                                                         \
-        if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) {             \
+        if (MAKES_A_FILE(flags)) {                                               \
             va_list rest;                                                        \
             va_start(rest, flags);                                               \
-            mode = va_arg(rest, mode_t);                                         \
+            mode = (mode_t)va_arg(rest, int);                                    \
             va_end(rest);                                                        \
         }                                                                        \
         prepare();                                                               \
         if (!real) {                                                             \
-            real = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, #name);     \
+            real = (int (*)(const char *, int, ...))SYSTEMS(name);               \
         }                                                                        \
         int fd = real(path, flags, mode);                                        \
         if (fd >= 0 && wanted.datagram_at_open && reader < 0 &&                  \
@@ -383,12 +398,17 @@ ssize_t write(int fd, const void *bytes, size_t length) {
             make_a_full_datagram(fd);                                            \
         }                                                                        \
         return fd;                                                               \
-    }
+    }                                                                            \
+    REPLACE(name)
 
-WRAP_OPEN(open)
-WRAP_OPEN(open64)
+WRAP_OPEN(open);
+#ifdef __linux__
+WRAP_OPEN(open64);
+#endif
 
-int timer_settime(timer_t id, int flags, const struct itimerspec *value, struct itimerspec *old) {
+#ifdef __linux__
+int REPLACEMENT(timer_settime)(timer_t id, int flags, const struct itimerspec *value,
+                               struct itimerspec *old) {
     prepare();
     int stop = value->it_value.tv_sec == 0 && value->it_value.tv_nsec == 0;
     if (!stop && wanted.refuse_arm) {
@@ -400,3 +420,4 @@ int timer_settime(timer_t id, int flags, const struct itimerspec *value, struct 
     record(stop ? "stop" : "arm", NO_VALUE, result == 0 ? 0 : errno);
     return result;
 }
+#endif

@@ -42,6 +42,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "replace.h"
+
 enum kind {
     NONE,
     CREATE_OK,
@@ -129,12 +131,14 @@ static int mode_is(const char *mode) { return wanted.mode && strcmp(wanted.mode,
 
 typedef int (*open_call)(const char *, int, ...);
 
-static open_call real_open, real_open64;
+static open_call real_open;
+#ifdef __linux__
+static open_call real_open64;
 static int (*real_timer_create)(clockid_t, struct sigevent *, timer_t *);
 static int (*real_timer_settime)(timer_t, int, const struct itimerspec *, struct itimerspec *);
-
 static int (*real_stat)(const char *, struct stat *);
 static int (*real_stat64)(const char *, struct stat64 *);
+#endif
 
 /* Looks the real functions up and reads the settings before any signal, since both may be
    needed inside a handler. */
@@ -143,14 +147,16 @@ __attribute__((constructor)) static void prepare(void) {
     if (__atomic_exchange_n(&prepared, 1, __ATOMIC_SEQ_CST)) {
         return;
     }
-    real_open = (open_call)dlsym(RTLD_NEXT, "open");
-    real_open64 = (open_call)dlsym(RTLD_NEXT, "open64");
-    real_stat = (int (*)(const char *, struct stat *))dlsym(RTLD_NEXT, "stat");
-    real_stat64 = (int (*)(const char *, struct stat64 *))dlsym(RTLD_NEXT, "stat64");
+    real_open = (open_call)SYSTEMS(open);
+#ifdef __linux__
+    real_open64 = (open_call)SYSTEMS(open64);
+    real_stat = (int (*)(const char *, struct stat *))SYSTEMS(stat);
+    real_stat64 = (int (*)(const char *, struct stat64 *))SYSTEMS(stat64);
     real_timer_create =
-        (int (*)(clockid_t, struct sigevent *, timer_t *))dlsym(RTLD_NEXT, "timer_create");
+        (int (*)(clockid_t, struct sigevent *, timer_t *))SYSTEMS(timer_create);
     real_timer_settime = (int (*)(timer_t, int, const struct itimerspec *,
-                                  struct itimerspec *))dlsym(RTLD_NEXT, "timer_settime");
+                                  struct itimerspec *))SYSTEMS(timer_settime);
+#endif
     const char *number = getenv("OPEN_WINDOW_SIGNAL");
     const char *refused = getenv("OPEN_WINDOW_REFUSE");
     const char *broken = getenv("OPEN_WINDOW_BREAK");
@@ -168,6 +174,7 @@ __attribute__((constructor)) static void prepare(void) {
     }
 }
 
+#ifdef __linux__
 /* The timer of each followed signal, in the order SIGHUP, SIGINT, SIGTERM. */
 static struct {
     timer_t id;
@@ -186,7 +193,7 @@ static int signal_of(timer_t id) {
     return 0;
 }
 
-int timer_create(clockid_t clock, struct sigevent *event, timer_t *id) {
+int REPLACEMENT(timer_create)(clockid_t clock, struct sigevent *event, timer_t *id) {
     prepare();
     int slot = -1;
     if (event && event->sigev_notify == SIGEV_SIGNAL) {
@@ -218,13 +225,17 @@ int timer_create(clockid_t clock, struct sigevent *event, timer_t *id) {
     return result;
 }
 
+#endif
+
 static void pause_for(long milliseconds) {
     struct timespec left = {0, milliseconds * 1000 * 1000};
     while (nanosleep(&left, &left) != 0 && errno == EINTR) {
     }
 }
 
-int timer_settime(timer_t id, int flags, const struct itimerspec *value, struct itimerspec *old) {
+#ifdef __linux__
+int REPLACEMENT(timer_settime)(timer_t id, int flags, const struct itimerspec *value,
+                               struct itimerspec *old) {
     int signo = signal_of(id);
     if (!signo) {
         return real_timer_settime(id, flags, value, old);
@@ -313,7 +324,7 @@ static void leaves_a_stale_errno(const char *path) {
     errno = EINTR;
 }
 
-int stat(const char *path, struct stat *out) {
+int REPLACEMENT(stat)(const char *path, struct stat *out) {
     prepare();
     if (interrupts_the_stat(path)) {
         errno = EINTR;
@@ -326,7 +337,7 @@ int stat(const char *path, struct stat *out) {
     return result;
 }
 
-int stat64(const char *path, struct stat64 *out) {
+int REPLACEMENT(stat64)(const char *path, struct stat64 *out) {
     prepare();
     if (interrupts_the_stat(path)) {
         errno = EINTR;
@@ -339,7 +350,8 @@ int stat64(const char *path, struct stat64 *out) {
     return result;
 }
 
-static pid_t opener;
+#endif
+
 static int entered_target;
 
 static _Noreturn void give_up(const char *missing) {
@@ -351,6 +363,9 @@ static _Noreturn void give_up(const char *missing) {
     report();
     _exit(96);
 }
+
+#ifdef __linux__
+static pid_t opener;
 
 /* Whether the opener is in openat, which after ENTER is the open of the target. */
 static int waits_in_the_open(void) {
@@ -411,6 +426,10 @@ static void start_observer(void) {
     pthread_sigmask(SIG_SETMASK, &before, NULL);
 }
 
+#else
+static void start_observer(void) { give_up("way to see that a thread waits in a call here"); }
+#endif
+
 /* Volatile, since a compiler may take `raise` never to call back into this file. */
 static __thread volatile int raising;
 
@@ -421,10 +440,10 @@ static void raise_in_the_window(void) {
     raising = 0;
 }
 
-ssize_t write(int fd, const void *bytes, size_t length) {
+ssize_t REPLACEMENT(write)(int fd, const void *bytes, size_t length) {
     static ssize_t (*real)(int, const void *, size_t);
     if (!real) {
-        real = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, "write");
+        real = (ssize_t (*)(int, const void *, size_t))SYSTEMS(write);
     }
     ssize_t result = real(fd, bytes, length);
     if (raising && length == 1 && *(const char *)bytes == 't') {
@@ -433,6 +452,7 @@ ssize_t write(int fd, const void *bytes, size_t length) {
     }
     return result;
 }
+REPLACE(write);
 
 /* Raises the signal, holds it back until the timer it armed has sent it again, and sets errno
    to ENOENT before letting that tick in. */
@@ -511,12 +531,12 @@ static int in_the_window(const char *path) {
 }
 
 #define WRAP(name)                                                     \
-    int name(const char *path, int flags, ...) {                       \
+    int REPLACEMENT(name)(const char *path, int flags, ...) {          \
         mode_t mode = 0;                                               \
-        if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) {   \
+        if (MAKES_A_FILE(flags)) {                                     \
             va_list rest;                                              \
             va_start(rest, flags);                                     \
-            mode = va_arg(rest, mode_t);                               \
+            mode = (mode_t)va_arg(rest, int);                          \
             va_end(rest);                                              \
         }                                                              \
         prepare();                                                     \
@@ -524,7 +544,10 @@ static int in_the_window(const char *path) {
             return -1;                                                 \
         }                                                              \
         return real_##name(path, flags, mode);                         \
-    }
+    }                                                                  \
+    REPLACE(name)
 
-WRAP(open)
-WRAP(open64)
+WRAP(open);
+#ifdef __linux__
+WRAP(open64);
+#endif

@@ -784,9 +784,18 @@ fn end_watcher(program: libc::pid_t) {
     unsafe { libc::kill(group, libc::SIGKILL) };
 }
 
-/// macOS cannot be asked how much a pipe holds, and the program's end alone does not show it.
+/// How many bytes a pipe holds once a write that waits has filled it. macOS cannot be asked. A new
+/// pipe holds less and grows up to this, unless the system is short of room for pipes.
 pub fn pipe_capacity(_fd: BorrowedFd<'_>) -> usize {
-    panic!("tests/platform has no macos form of `pipe_capacity`")
+    64 * 1024
+}
+
+/// Loads `library` into the program that is added to `cmd` next. macOS takes the variable away
+/// from a program of its own, such as `env` or `sh`, so another `env` sets it as the last step.
+pub fn preload(cmd: &mut Command, library: &Path) {
+    let mut setting = std::ffi::OsString::from("DYLD_INSERT_LIBRARIES=");
+    setting.push(library);
+    cmd.arg("env").arg(setting);
 }
 
 /// Writes to the pipe `write`, which is left not blocking, until it is full.

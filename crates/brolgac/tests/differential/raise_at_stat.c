@@ -7,19 +7,22 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "replace.h"
+
 static int (*real_stat)(const char *, struct stat *);
 static const char *marker;
 static int raised;
 
 __attribute__((constructor)) static void find(void) {
-    real_stat = (int (*)(const char *, struct stat *))dlsym(RTLD_NEXT, "stat");
+    real_stat = (int (*)(const char *, struct stat *))SYSTEMS(stat);
     marker = getenv("RAISE_AT_STAT");
 }
 
-int stat(const char *path, struct stat *out) {
+int REPLACEMENT(stat)(const char *path, struct stat *out) {
     if (marker != NULL && !raised && strcmp(path, marker) == 0) {
         raised = 1;
         raise(SIGTERM);
     }
     return real_stat(path, out);
 }
+REPLACE(stat);
