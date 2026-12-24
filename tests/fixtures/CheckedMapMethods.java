@@ -232,6 +232,16 @@ public class CheckedMapMethods {
         each("compute null function", m -> m.compute(2, null));
         each("computeIfAbsent null function", m -> m.computeIfAbsent(1, null));
         each("computeIfPresent null function", m -> m.computeIfPresent(2, null));
+        each("replace wrong old", m -> m.replace(1, 5, "v"));
+        each("merge wrong key, null function", m -> m.merge("k", "v", null));
+        each("forEach entry setValue bad value", m -> {
+            m.entrySet().forEach(e -> ((Map.Entry) e).setValue(5));
+            return "done";
+        });
+        each("stream entry setValue bad value", m -> {
+            m.entrySet().stream().forEach(e -> ((Map.Entry) e).setValue(5));
+            return "done";
+        });
         each("replaceAll", m -> {
             m.replaceAll(gives("r"));
             return "done";
@@ -269,6 +279,23 @@ public class CheckedMapMethods {
             });
             one("wrong key setValue", kind.get(), m -> ((Map.Entry) m.entrySet().iterator().next()).setValue("z"));
         }
+    }
+
+    /** An empty TreeMap has no key to compare a new one with, so only the wrapper can refuse it. */
+    static void wrongKeyIntoEmpty() {
+        one("emptyNavigable wrong key compute", navigable(new TreeMap<>()), m -> m.compute("k", gives("z")));
+        one("emptyNavigable wrong key computeIfAbsent", navigable(new TreeMap<>()),
+                m -> m.computeIfAbsent("k", givesFor("z")));
+    }
+
+    static void wrongKeyThroughViews() {
+        Function<Function<NavigableMap, Object>, Function<Map, Object>> on = op -> m -> op.apply((NavigableMap) m);
+        one("subMap wrong key put", navigable(new TreeMap<>(Map.of(1, "a"))),
+                on.apply(m -> m.subMap(0, true, 9, true).put("k", "z")));
+        one("descendingMap wrong key put", navigable(new TreeMap<>(Map.of(1, "a"))),
+                on.apply(m -> m.descendingMap().put("k", "z")));
+        one("emptyNavigable descendingMap wrong key compute", navigable(new TreeMap<>()),
+                on.apply(m -> m.descendingMap().compute("k", gives("z"))));
     }
 
     /** Says which of its methods was called, and changes nothing. */
@@ -380,6 +407,8 @@ public class CheckedMapMethods {
         views();
         mapMethods();
         wrongKeyInside();
+        wrongKeyIntoEmpty();
+        wrongKeyThroughViews();
         delegation();
     }
 }
