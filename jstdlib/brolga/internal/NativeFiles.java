@@ -231,9 +231,11 @@ public final class NativeFiles {
 
     /**
      * Gives {@code to}, made by {@link #createPrivate}, the owner, mode, extended attributes and
-     * times of {@code from}. It keeps the {@code granted} mode where the owner cannot be set.
+     * times of {@code from}. It keeps the {@code granted} mode where the owner cannot be set. For a
+     * {@code move} it fails when a resource fork does not arrive. Returns the flags for {@link
+     * #lockFile} that {@code to} still lacks.
      */
-    public static native int copyMetadata(int from, int to, long[] attributes, int granted);
+    public static native int copyMetadata(int from, int to, long[] attributes, int granted, int move);
 
     public static native int copyLinkOwner(int folder, byte[] path, long[] attributes);
 
@@ -578,4 +580,20 @@ public final class NativeFiles {
         System.arraycopy(buf, 0, terminated, 0, n);
         return terminated;
     }
+
+    /**
+     * Marks {@code to} as quarantined if {@code from} is, as macOS does for a copy. The mark makes
+     * the system check a downloaded program before it runs.
+     */
+    public static native void copyQuarantine(int from, int to);
+
+    /** Gives the open file the {@code flags} that {@link #copyMetadata} returned. */
+    public static native void lockFile(int fd, int flags);
+
+    /**
+     * Whether the JVM names both files when a copy with attributes cannot be made at {@code target}.
+     * On macOS it tries a clone first, which does, unless it finds that the source is on another
+     * {@code device}.
+     */
+    public static native int cloneNamesBoth(byte[] target, long device);
 }
