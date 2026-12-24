@@ -61,13 +61,17 @@ public class ForeignCalls {
 
     // C reads the whole register, or stack slot, that a narrow argument came in. A JVM fills its
     // low 32 bits, by the sign for a byte and a short and with zeros for a char and a boolean,
-    // and leaves anything above.
+    // and leaves anything above. Apple's convention for arm64 gives a narrow argument on the stack
+    // only the bytes of its own size. The other bytes of the slot are unspecified there and differ
+    // from run to run, so they are not compared.
     static void extensions() {
+        boolean packed = System.getProperty("os.name").startsWith("Mac");
         int[] values = {-1, -128, 127, 1, -32768, 32767, 0x1234fedc, 0x12345681, 0};
         for (ValueLayout layout : new ValueLayout[] {JAVA_BYTE, JAVA_SHORT, JAVA_CHAR, JAVA_BOOLEAN}) {
             MethodHandle first = handle("whole", FunctionDescriptor.of(JAVA_LONG, layout));
             MethodHandle stacked = handle("whole_on_stack", FunctionDescriptor.of(JAVA_LONG,
                     JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_LONG, layout));
+            int ofArgument = packed ? (1 << 8 * (int) layout.byteSize()) - 1 : -1;
             for (int value : values) {
                 t("whole " + layout + " " + value, () -> {
                     long a, b;
@@ -84,7 +88,7 @@ public class ForeignCalls {
                         a = (long) first.invokeExact(value != 0);
                         b = (long) stacked.invokeExact(-1L, -1L, -1L, -1L, -1L, -1L, -1L, -1L, value != 0);
                     }
-                    return Integer.toHexString((int) a) + " " + Integer.toHexString((int) b);
+                    return Integer.toHexString((int) a) + " " + Integer.toHexString((int) b & ofArgument);
                 });
             }
         }
