@@ -709,6 +709,7 @@ mod tests {
                 descriptor: "I".to_owned(),
                 jvm_type: JvmType::Int,
                 visibility: Visibility::Public,
+                is_final: false,
             }],
             static_fields: Vec::new(),
             methods: Vec::new(),
@@ -2119,6 +2120,7 @@ mod tests {
                 descriptor: (*desc).to_owned(),
                 jvm_type: ty.clone(),
                 visibility: Visibility::Public,
+                is_final: false,
             })
             .collect();
         meta.classes.push(narrow);

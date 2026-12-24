@@ -13,8 +13,12 @@
 //! Which class a site names is read from the bytecode, before anything is optimized: a class
 //! literal, or a parameter of a private or static method whose every call passes one.
 
-mod flow;
+pub(crate) mod assembler;
+pub(crate) mod classes;
+pub(crate) mod flow;
 mod generate;
+pub(crate) mod var_handles;
+pub use var_handles::is_search_class;
 
 use rustc_hash::FxHashMap;
 use std::{collections::BTreeSet, sync::LazyLock};
@@ -59,7 +63,7 @@ const CHOOSER_PREFIX: &str = "brolga/internal/AnyLookup$";
 const NAMED_LOOKUP_PREFIX: &str = "brolga/internal/NamedLookup$";
 const NAMED_CHOOSER_PREFIX: &str = "brolga/internal/NamedChooser$";
 
-/// The public and protected members of the JDK's classes that our library lacks, one per line:
+/// The public and protected methods and fields of the JDK's classes that our library lacks, one per line:
 /// class, name, descriptor, `static` or `virtual`, and `public` or `protected`. `jdk_members_are_current` in brolgac keeps it.
 const MISSING_MEMBERS: &str = include_str!("jdk_members.txt");
 
@@ -148,7 +152,10 @@ pub fn lacking_members(metadata: &ProgramMetadata, class: &str) -> usize {
     let mut count = 0;
     let mut current = Some(class);
     while let Some(name) = current {
-        count += missing_members(name).len();
+        count += missing_members(name)
+            .iter()
+            .filter(|member| member.descriptor.starts_with('('))
+            .count();
         current = metadata
             .get(name)
             .and_then(|info| info.super_name.as_deref());
@@ -188,6 +195,15 @@ pub(crate) struct Site {
     pub(crate) descriptor: String,
     /// The index of the call among the method's instructions.
     pub(crate) instruction: usize,
+}
+
+/// What the lifter does at each site of a program's method handles and `VarHandle`s.
+#[derive(Debug, Default)]
+pub(crate) struct Sites {
+    /// The generated class each `findStatic` or `findVirtual` call goes to.
+    pub(crate) lookups: FxHashMap<Site, String>,
+    pub(crate) var_finds: FxHashMap<Site, var_handles::Find>,
+    pub(crate) var_accesses: FxHashMap<Site, var_handles::Access>,
 }
 
 /// The constants a lookup site names its member by.
@@ -336,6 +352,8 @@ pub(crate) fn answered_at_call(class: &str, name: &str) -> Option<&'static str> 
         (METHOD_HANDLES, "lookup") => "MethodHandles.lookup",
         (LOOKUP, FIND_STATIC) => "Lookup.findStatic",
         (LOOKUP, FIND_VIRTUAL) => "Lookup.findVirtual",
+        (LOOKUP, "findVarHandle") => "Lookup.findVarHandle",
+        (LOOKUP, "findStaticVarHandle") => "Lookup.findStaticVarHandle",
         _ => return None,
     })
 }

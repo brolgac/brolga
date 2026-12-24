@@ -965,7 +965,7 @@ mod tests {
     /// answer from, is what the probe prints now. `UPDATE_JDK_MEMBERS=1` writes it.
     #[test]
     fn jdk_members_list_is_current() {
-        use ristretto_classfile::{ClassFile, MethodAccessFlags};
+        use ristretto_classfile::{ClassFile, FieldAccessFlags, MethodAccessFlags};
         use std::collections::BTreeSet;
         use std::io::Write;
 
@@ -992,6 +992,16 @@ mod tests {
                     let descriptor = cp
                         .try_get_utf8(method.descriptor_index)
                         .expect("descriptor");
+                    ours.insert(format!("{class} {name} {descriptor}"));
+                }
+            }
+            for field in &cf.fields {
+                let visible = field
+                    .access_flags
+                    .intersects(FieldAccessFlags::PUBLIC | FieldAccessFlags::PROTECTED);
+                if visible {
+                    let name = cp.try_get_utf8(field.name_index).expect("name");
+                    let descriptor = cp.try_get_utf8(field.descriptor_index).expect("descriptor");
                     ours.insert(format!("{class} {name} {descriptor}"));
                 }
             }

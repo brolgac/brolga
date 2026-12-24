@@ -17,12 +17,15 @@ use crate::{
     FrontendError,
     descriptor::{JvmType, MethodSignature, parse_field_descriptor, parse_method_descriptor},
     finding::{Finding, FindingKind},
-    handles,
+    handles::{
+        self,
+        var_handles::{self, Access, Find},
+    },
     java_dialect::{
         CSignature, CType, JavaBrOp, JavaCCallOp, JavaCondBrOp, JavaConstClassOp,
         JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp, JavaConstNullOp,
         JavaConstStringOp, JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeStaticOp,
-        JavaInvokeVirtualOp, JavaUpcastOp, ReceiverRule, jvm_type_to_pliron,
+        JavaInvokeVirtualOp, JavaNullCheckOp, JavaUpcastOp, ReceiverRule, jvm_type_to_pliron,
     },
 };
 
@@ -240,13 +243,8 @@ impl<'a> MethodLifter<'a> {
         pc: usize,
         site: ResolvedCallSite<'a>,
     ) -> Result<StepOutcome, FrontendError> {
-        let at = handles::Site {
-            class: self.method_id.class.clone(),
-            name: self.method_id.name.clone(),
-            descriptor: self.method_id.descriptor.clone(),
-            instruction: pc,
-        };
-        let Some(owner) = self.lookup_sites.get(&at) else {
+        let at = self.site_at(pc);
+        let Some(owner) = self.handle_sites.lookups.get(&at) else {
             return Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
                 FindingKind::DynamicMethodLookup {
                     method: site.name.to_string(),
@@ -264,6 +262,172 @@ impl<'a> MethodLifter<'a> {
         )?;
         stack.extend(handle);
         Ok(StepOutcome::Continue)
+    }
+
+    /// `findVarHandle` or `findStaticVarHandle`, which a generated method answers.
+    pub(super) fn lift_find_var(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        stack: &mut Vec<Value>,
+        pc: usize,
+        site: ResolvedCallSite<'a>,
+    ) -> Result<StepOutcome, FrontendError> {
+        let at = self.site_at(pc);
+        let owner = match self.handle_sites.var_finds.get(&at) {
+            Some(Find::Call(owner)) => owner,
+            Some(Find::Lacking {
+                owner,
+                name,
+                descriptor,
+                is_static,
+            }) => {
+                return Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
+                    FindingKind::UnresolvedField {
+                        owner: owner.clone(),
+                        name: name.clone(),
+                        descriptor: descriptor.clone(),
+                        is_static: *is_static,
+                        missing_class: None,
+                    },
+                    self.location_for_pc(pc),
+                ))));
+            }
+            None => panic!("every lookup of a program class is planned"),
+        };
+        let handle = self.emit_static(
+            bb,
+            pc,
+            owner,
+            var_handles::GENERATED_FIND,
+            var_handles::GENERATED_FIND_DESCRIPTOR,
+            site.args.clone(),
+        )?;
+        stack.extend(handle);
+        Ok(StepOutcome::Continue)
+    }
+
+    /// An access of a `VarHandle`, with the handle as the first of the site's arguments.
+    pub(super) fn lift_var_access(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        stack: &mut Vec<Value>,
+        pc: usize,
+        site: ResolvedCallSite<'a>,
+    ) -> Result<StepOutcome, FrontendError> {
+        let (&handle, args) = site.args.split_first().expect("an access has a receiver");
+        let result = self.returned_type(&site.descriptor)?;
+        let at = self.site_at(pc);
+        let access = self
+            .handle_sites
+            .var_accesses
+            .get(&at)
+            .expect("every access of a program class is planned");
+        match access {
+            Access::Direct { owner, name } => {
+                let (owner, name) = (owner.clone(), name.clone());
+                self.emit_handle_check(bb, handle, pc)?;
+                let call = JavaInvokeStaticOp::new(
+                    self.ctx,
+                    owner,
+                    name,
+                    site.descriptor.to_string(),
+                    args.to_vec(),
+                    result,
+                )
+                .get_operation();
+                call.insert_at_back(*bb, self.ctx);
+                if result.is_some() {
+                    stack.push(call.deref(self.ctx).get_result(0));
+                }
+                self.emit_exception_check_if_guarded(bb, pc)?;
+            }
+            Access::Virtual {
+                interface,
+                method,
+                refusal,
+            } => {
+                let (interface, method, refusal) =
+                    (interface.clone(), method.clone(), refusal.clone());
+                self.emit_handle_check(bb, handle, pc)?;
+                let served_bb = BasicBlock::new(self.ctx, None, vec![]);
+                let refused_bb = BasicBlock::new(self.ctx, None, vec![]);
+                let join_bb = BasicBlock::new(self.ctx, None, result.into_iter().collect());
+                for block in [served_bb, refused_bb, join_bb] {
+                    block.insert_at_back(self.func_region, self.ctx);
+                }
+                let test = JavaInstanceOfOp::new(self.ctx, handle, &interface);
+                test.get_operation().insert_at_back(*bb, self.ctx);
+                let test = test.get_result(self.ctx);
+                let branch =
+                    JavaCondBrOp::new(self.ctx, test, served_bb, vec![], refused_bb, vec![]);
+                branch.get_operation().insert_at_back(*bb, self.ctx);
+
+                let mut cur = served_bb;
+                self.emit_receiver_check(
+                    &mut cur,
+                    handle,
+                    &interface,
+                    ReceiverRule::InterfaceCall,
+                    pc,
+                )?;
+                let call = JavaInvokeInterfaceOp::new(
+                    self.ctx,
+                    interface,
+                    method,
+                    site.descriptor.to_string(),
+                    site.args.clone(),
+                    result,
+                );
+                call.get_operation().insert_at_back(cur, self.ctx);
+                let value = result.map(|_| call.get_operation().deref(self.ctx).get_result(0));
+                self.emit_exception_check_if_guarded(&mut cur, pc)?;
+                let out = JavaBrOp::new(self.ctx, join_bb, value.into_iter().collect());
+                out.get_operation().insert_at_back(cur, self.ctx);
+
+                let mut cur = refused_bb;
+                let taking = format!("(L{};{}", var_handles::VAR_HANDLE, &site.descriptor[1..]);
+                let call = JavaInvokeStaticOp::new(
+                    self.ctx,
+                    refusal,
+                    var_handles::REFUSE,
+                    taking,
+                    site.args.clone(),
+                    result,
+                );
+                call.get_operation().insert_at_back(cur, self.ctx);
+                let value = result.map(|_| call.get_operation().deref(self.ctx).get_result(0));
+                self.emit_exception_check_if_guarded(&mut cur, pc)?;
+                let out = JavaBrOp::new(self.ctx, join_bb, value.into_iter().collect());
+                out.get_operation().insert_at_back(cur, self.ctx);
+
+                *bb = join_bb;
+                if result.is_some() {
+                    stack.push(join_bb.deref(self.ctx).get_argument(0));
+                }
+            }
+        }
+        Ok(StepOutcome::Continue)
+    }
+
+    /// Throws here if the handle of an access is null.
+    fn emit_handle_check(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        handle: Value,
+        pc: usize,
+    ) -> Result<(), FrontendError> {
+        let check = JavaNullCheckOp::new(self.ctx, handle);
+        check.get_operation().insert_at_back(*bb, self.ctx);
+        self.emit_exception_check_if_guarded(bb, pc)
+    }
+
+    fn site_at(&self, pc: usize) -> handles::Site {
+        handles::Site {
+            class: self.method_id.class.clone(),
+            name: self.method_id.name.clone(),
+            descriptor: self.method_id.descriptor.clone(),
+            instruction: pc,
+        }
     }
 
     /// The call of a site whose first argument is a segment: the handle may hold its function,

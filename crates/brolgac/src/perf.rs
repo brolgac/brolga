@@ -71,6 +71,9 @@ pub enum PerfKind {
     /// A method handle lookup whose name is not a constant, so every method it could name is
     /// kept.
     ComputedLookup,
+    /// A field lookup whose class, name or type is not a constant, so the field is found when the
+    /// program runs.
+    ComputedFieldLookup,
 }
 
 /// A feature's status, with the reason a reader can challenge.
@@ -131,6 +134,15 @@ pub const FEATURE_TABLE: &[FeatureEntry] = &[
                  of the public JDK methods the standard library lacks ends the lookup with an \
                  Error. A judgment: the cost is size, and a constant name keeps only the methods \
                  of that name, only one of them when the type is constant too",
+    },
+    FeatureEntry {
+        kind: PerfKind::ComputedFieldLookup,
+        category: FindingCategory::InherentlySlow,
+        reason: "Lookup.findVarHandle and findStaticVarHandle with a class, name or type that is \
+                 not a constant search a table when the program runs, which keeps every field \
+                 they could name, and each access through the handle is an interface call. A \
+                 judgment: constant arguments and a static final handle compile to the field \
+                 access",
     },
 ];
 
@@ -425,6 +437,19 @@ pub(crate) fn written_features(ctx: &Context, lifted: &LiftedProgram) -> Vec<Raw
                 let Some((owner, name, descriptor)) = callee(ctx, op) else {
                     continue;
                 };
+                if brolga_frontend::handles::is_search_class(&owner) {
+                    sites.push(RawSite {
+                        kind: PerfKind::ComputedFieldLookup,
+                        location: location_of(lifted, &func_sym, op),
+                        loop_depth: depth,
+                        reason: "the class, name or type of this lookup is computed, so the field \
+                                 is found when the program runs and each access through the \
+                                 handle is an interface call"
+                            .to_owned(),
+                        blocker: None,
+                    });
+                    continue;
+                }
                 if let Some(reason) = computed_lookup(lifted, &owner) {
                     sites.push(RawSite {
                         kind: PerfKind::ComputedLookup,

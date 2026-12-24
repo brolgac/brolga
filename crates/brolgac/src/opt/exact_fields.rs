@@ -283,6 +283,7 @@ mod tests {
             descriptor: descriptor.to_owned(),
             jvm_type: JvmType::Reference(descriptor.to_owned()),
             visibility: Visibility::Public,
+            is_final: false,
         }
     }
 
