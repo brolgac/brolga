@@ -13,6 +13,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 MANIFEST = REPO / "tests" / "corpus" / "manifest.toml"
 SCHEMA_VERSION = 2
 MAVEN_CENTRAL = "https://repo1.maven.org/maven2"
+MAVEN_CENTRAL_COPY = "https://maven-central.storage-download.googleapis.com/maven2"
 # The first two are for the JVM javac runs on: C1 alone halves javac's CPU and writes the same
 # class files, and a JVM that does not know the flag ignores it instead of refusing to start.
 JAVAC_FLAGS = ["-J-XX:+IgnoreUnrecognizedVMOptions", "-J-XX:TieredStopAtLevel=1",
@@ -141,9 +142,11 @@ def verify_digest(path, expected, name):
         raise SystemExit(f"{name}: sha256 {actual} does not match {expected}: {path}")
 
 
-def jar_url(jar):
+def jar_urls(jar):
+    """Where `jar` is: at Maven Central, then in Google's copy of it."""
     group, artifact, version = jar["coordinates"].split(":")
-    return f"{MAVEN_CENTRAL}/{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.jar"
+    path = f"{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.jar"
+    return f"{MAVEN_CENTRAL}/{path}", f"{MAVEN_CENTRAL_COPY}/{path}"
 
 
 def jars_by_name(manifest):
