@@ -231,6 +231,17 @@ def selftest():
             stale = recalled_code.changed_java(base, merged, rewritten_main)
         assert stale['jstdlib/Main.java'][2] == set()
         assert stale['jstdlib/Branch.java'][2]
+        inner = 'class Two { static class In { %s } %s }'
+        value, other = 'int value(){ return 3; }', 'int other(){ return 5; }'
+        (root / 'jstdlib/Two.java').write_text(inner % (value, other))
+        setup('add', '-A')
+        setup('commit', '-qm', 'two classes')
+        (root / 'jstdlib/Two.java').write_text(inner % ('', other + value))
+        setup('commit', '-qam', 'a method moves to the outer class')
+        with mock.patch.dict(recalled_code.__dict__, ROOT=root):
+            _text, _lines, new_text, new_in_class = recalled_code.changed_java(
+                'HEAD^', 'HEAD')['jstdlib/Two.java']
+        assert new_text == set() and [owner for owner, _digest in new_in_class] == ['Two']
         setup('checkout', '-qb', 'skipped', base)
         (root / 'docs.txt').write_text('changed')
         setup('add', '-A')

@@ -18,6 +18,8 @@ A method or a block that reaches a cutoff fails the check. Two ways lead on: it 
 | Initializer, lambda or other block | 55 |
 | Sum over the short methods a change adds to one class | 300 |
 
+The comparison of a merge also adds up all short methods of each class the merge touched, so a copy that arrives in several merges adds up. Some classes are over 300 although each of their short methods is below its own cutoff, because the documentation leaves only one way to write most of them. Such a class fails when what the merge changed took it over 300, or when the changed short methods alone reach 40 against any one class of OpenJDK. A method that moved from another class counts as changed.
+
 The comparison reports our own paths, lines and scores. Nobody reads OpenJDK's text for it, and only one build machine keeps the archive.
 
 ## Context
@@ -55,6 +57,7 @@ Two reviews by a model from another company tried to get a copy past the check. 
 
 - **Time.** Honest code sometimes reaches a cutoff and then has to be judged or written again.
 - **Certainty about short methods.** More than half of single short copies stay below the cutoff. Five of them in one change are likely to trip it once.
+- **Small additions to a class over 300.** A merge whose changed short methods together stay below 40 against every class of OpenJDK passes this check. The nightly comparison of the whole library compares each class with its recorded sum.
 - **A few places have no score of their own**, such as an initializer inside an anonymous class that is an argument in a field. The library has none today.
 
 A low score doesn't prove where code comes from. The rules of 0002 hold for every author as before.
