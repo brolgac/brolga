@@ -21,6 +21,8 @@ UNOPT_SAMPLE = [
     "io::a_system_property_that_names_utf_32_does_not_select_it",
     "io::closing_secure_stream_during_permission_iteration_does_not_use_its_descriptor",
     "io::delete_on_exit_runs_after_hooks_and_not_after_halt",
+    "language::a_constant_lookup_finds_an_overload_beside_one_the_library_lacks",
+    "language::a_lookup_of_a_method_the_library_lacks_ends_with_an_error_naming_it",
     "language::a_null_argument_to_a_library_method_gives_no_message",
     "language::arrays_and_strings_match_openjdk",
     "language::control_flow_switches_and_ternary_match_openjdk",

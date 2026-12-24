@@ -77,14 +77,14 @@ class CheckedMap<K, V> implements Map<K, V> {
 
     @Override
     public void putAll(Map<? extends K, ? extends V> m) {
-        // Every entry is checked before the first is added, in the order m gives them.
-        List<Entry<K, V>> checked = new ArrayList<>(m.size());
-        for (Entry<? extends K, ? extends V> entry : m.entrySet()) {
-            checked.add(new AbstractMap.SimpleImmutableEntry<>(checkKey(entry.getKey()), checkValue(entry.getValue())));
-        }
-        for (Entry<K, V> entry : checked) {
-            innerMap.put(entry.getKey(), entry.getValue());
-        }
+        // brolgac: the first walk refuses a bad entry before anything is added. The second goes
+        // through this map's put, which checks what the argument gives this time, so nothing has
+        // to be held between the two.
+        m.forEach((key, value) -> {
+            checkKey(key);
+            checkValue(value);
+        });
+        m.forEach(this::put);
     }
 
     @Override

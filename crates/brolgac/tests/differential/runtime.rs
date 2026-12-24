@@ -6101,6 +6101,12 @@ fn calls_to_c_match_openjdk() {
     assert_fixture_parity_all_modes("ForeignCalls", &foreign_env());
 }
 
+/// A downcall handle bound to its function calls it, beside a handle of a Java method.
+#[test]
+fn bound_downcall_handles_match_openjdk() {
+    assert_fixture_parity_all_modes("MethodHandleForeign", &foreign_env());
+}
+
 /// Each handle type, argument, function and descriptor is checked before C runs.
 #[test]
 fn checks_before_a_call_to_c_match_openjdk() {

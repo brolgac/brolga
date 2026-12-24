@@ -9,6 +9,7 @@ pub mod facts;
 pub mod finding;
 pub mod frames;
 mod glue_references;
+pub mod handles;
 pub mod hierarchy;
 pub mod index;
 pub mod indy;

@@ -371,6 +371,12 @@ pub enum FindingKind {
     /// `ServiceLoader.load` with a service that is not a class literal. The compiler resolves
     /// services from the class path at compile time, so it must know the class.
     DynamicServiceLoad { descriptor: String },
+    /// `Lookup.findStatic` or `findVirtual` whose class the bytecode does not name. The compiler
+    /// resolves lookups at compile time, so a class only known at run time cannot be served.
+    DynamicMethodLookup { method: String },
+    /// A method reference to `MethodHandles.lookup`, `findStatic` or `findVirtual`, each of
+    /// which the compiler answers where it is called.
+    MethodLookupReference { method: String },
     /// A `provides` of a `module-info.class` on the class path, for a service the program can
     /// load, whose provider no `META-INF/services` file lists. `ServiceLoader` does not find it,
     /// on the class path of a JVM or in the built program, though a JVM running the module path
@@ -1032,6 +1038,17 @@ impl fmt::Display for FindingKind {
                  providers are resolved at compile time, so pass a class literal such as \
                  Greeter.class"
             ),
+            Self::MethodLookupReference { method } => write!(
+                f,
+                "a method reference to {method}, which the compiler answers only where it is \
+                 called; call it in a lambda"
+            ),
+            Self::DynamicMethodLookup { method } => write!(
+                f,
+                "Lookup.{method} with a class that the program does not name; pass a class literal \
+                 such as Greeter.class, or take it as a parameter of a private or static method \
+                 whose every call passes a class literal"
+            ),
             Self::UnreadModuleProvides {
                 source,
                 module,
@@ -1532,6 +1549,12 @@ mod tests {
                 major: 70,
                 minor: 0,
                 source: Some(s("lib/new.jar")),
+            },
+            FindingKind::DynamicMethodLookup {
+                method: s("findStatic"),
+            },
+            FindingKind::MethodLookupReference {
+                method: s("Lookup.findStatic"),
             },
             FindingKind::DynamicServiceLoad {
                 descriptor: s("(Ljava/lang/Class;)Ljava/util/ServiceLoader;"),
