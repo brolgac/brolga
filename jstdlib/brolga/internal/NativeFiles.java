@@ -72,6 +72,8 @@ public final class NativeFiles {
     public static final int TIMES_NOFOLLOW = 1;
     public static final int TIMES_MODIFIED = 2;
     public static final int TIMES_ACCESSED = 4;
+    /** The creation time, which Linux ignores. */
+    public static final int TIMES_CREATED = 8;
 
     public static final int ACCESS_READ = 4;
     public static final int ACCESS_WRITE = 2;
@@ -96,6 +98,20 @@ public final class NativeFiles {
 
     /** Available bytes on the file store holding {@code path}, or negated errno. */
     public static native long usableSpace(byte[] path);
+
+    /**
+     * Fills {@code out} with the file store that holds {@code path}: mount point, device, type and
+     * {@code ro} or {@code rw}, each followed by a NUL. Returns the length or a negated errno, and
+     * 0 on Linux, where the mount table has them.
+     */
+    public static native int store(byte[] path, byte[] out);
+
+    /**
+     * Fills {@code out} with the absolute {@code path} and each name in it as its folder stores it.
+     * Returns the length, or a negated errno with the folder that cannot be listed in {@code out}
+     * and a NUL after it. On Linux, where only the stored name finds a file, it returns 0.
+     */
+    public static native int storedNames(byte[] path, byte[] out);
 
     public static native long openDirectory(byte[] path);
 
@@ -184,7 +200,7 @@ public final class NativeFiles {
 
     /**
      * Sets the times {@code flags} names from {@code times}: modified seconds and nanoseconds, then
-     * accessed.
+     * accessed and, with {@link #TIMES_CREATED}, created. The nanoseconds are never negative.
      */
     public static native int setTimes(byte[] path, int flags, long[] times);
 

@@ -153,8 +153,7 @@ final class CheckedNavigableMap<K, V> implements NavigableMap<K, V> {
 
     @Override
     public void replaceAll(BiFunction<? super K, ? super V, ? extends V> function) {
-        Objects.requireNonNull(function);
-        map.replaceAll((k, v) -> checkValue(function.apply(k, v)));
+        checked.replaceAll(function);
     }
 
     @Override
@@ -165,20 +164,17 @@ final class CheckedNavigableMap<K, V> implements NavigableMap<K, V> {
 
     @Override
     public V compute(K key, BiFunction<? super K, ? super V, ? extends V> function) {
-        Objects.requireNonNull(function);
-        return map.compute(key, (k, v) -> checkValue(function.apply(k, v)));
+        return checked.compute(key, function);
     }
 
     @Override
     public V computeIfAbsent(K key, Function<? super K, ? extends V> function) {
-        Objects.requireNonNull(function);
-        return map.computeIfAbsent(key, k -> checkValue(function.apply(k)));
+        return checked.computeIfAbsent(key, function);
     }
 
     @Override
     public V computeIfPresent(K key, BiFunction<? super K, ? super V, ? extends V> function) {
-        Objects.requireNonNull(function);
-        return map.computeIfPresent(key, (k, v) -> checkValue(function.apply(k, v)));
+        return checked.computeIfPresent(key, function);
     }
 
     @Override
