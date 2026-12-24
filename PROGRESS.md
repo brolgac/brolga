@@ -270,6 +270,29 @@ A function declares each data item once, so a loop holds one copy of its address
 - `BenchInterfaceCall table` took 457 ms before and 523 ms after. That is code placement: moving all code by 0 to 56 bytes takes the old build from 454 to 930 ms, and the medians over 8 offsets are 576 and 580 ms.
 - `BenchLibrary stdout` has two speeds with the same bytes, 337 and 368 ms.
 
+### Targets: a Request Handler and a Frame Loop (2026-12-23)
+
+`scripts/target_bench.py` (#156), i9-13900HX, one pinned core, OpenJDK 25.0.5.1 on its own choice of collector there (Serial). Each figure is the median of five fresh processes after one discarded. The driver's own table also has the JVM with a small heap and the JVM on all cores (G1).
+
+| Request handler, 10,000 requests | brolgac | java | native-image |
+| --- | ---: | ---: | ---: |
+| First answer, ms | 1.31 | 38.50 | 1.93 |
+| Resident at 1 and at 10,000 answers, MiB | 4.6, 8.6 | 43.3, 117.2 | 7.0, 55.7 |
+| Request median, p99.9, longest, µs | 13.0, 518, 550 | 16.2, 3,700, 5,110 | 12.1, 23, 1,950 |
+
+| Frame loop, 3,600 steps back to back: step p99.9 / longest, ms | brolgac | java | native-image |
+| --- | ---: | ---: | ---: |
+| 8 MB world | 2.17 / 2.26 | 5.71 / 8.27 | 6.33 / 7.34 |
+| 50 MB | 12.62 / 13.07 | 7.71 / 29.32 | 9.07 / 52.46 |
+| 200 MB | 47.73 / 49.03 | 9.13 / 40.93 | 7.21 / 287.00 |
+| 800 MB | 176.75 / 180.59 | 11.56 / 44.78 | 93.14 / 797.99 |
+
+- brolgac's longest step grows with the world. It is 0.24 to 0.29 ms per MiB of the heap in use after `System.gc()`. Its median passes 16.7 ms between the 50 and 200 MB worlds, and one of the five runs at 50 MB reached 17.0 ms.
+- The longest step with no fall in heap use is at most 3.4 ms. A collection can hide in such a step or fall between two, so this is not the longest step without a collection.
+- With `-Xms` and `-Xmx` at brolgac's peak resident memory, the JVM's longest step at 800 MB is 159 ms, and 49 ms after step 600.
+- The median step is 1.3 to 1.9 times `java`'s.
+- The handler's p99.9 is not attributed to a cause on any of the three.
+
 ## Direction
 
 Stated by the owner on 2026-12-11.

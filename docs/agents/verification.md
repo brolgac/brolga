@@ -1,6 +1,19 @@
 # Verification reference
 
-How the suites work. The rules, the four suites and the change tier are in [`AGENTS.md`](../../AGENTS.md), under Verification. Numbered principles are the design principles there.
+How the suites work. The rules are in [`AGENTS.md`](../../AGENTS.md), under Verification. Numbered principles are the design principles there.
+
+## The suites and the change tier
+
+A merge runs the full `just verify`, which covers the four suites below together with the `unopt` and `notrap` samples, corpus checks, the compile-time budget, table checks, evidence checks, `dist` and a `TMPDIR` leak check. An implementer runs `just verify-change` (below) before reporting:
+
+| Command | What it covers |
+| --- | --- |
+| `just check` | `cargo fmt --check`, `clippy -D warnings` (with `brolgac/test-jit-cache`), `classlib_import.py lint`, the script selftests, all tests, including differential tests against OpenJDK 25 |
+| `just gc-stress` | Every test with a collection on every allocation and swept-slot poisoning |
+| `just asan` | Runtime tests and all differential binaries under AddressSanitizer and LeakSanitizer |
+| `just miri` | Runtime unit tests under Stacked Borrows and Tree Borrows |
+
+- **The change tier.** `just verify-change` runs only the parts a change needs, chosen from the paths it touches by the table `RULES` in `scripts/verify_tier.py` (`--base REV`; `--changed FILE` where there is no `.git`, with the file written by `python3 scripts/verify_tier.py paths`). An implementer runs the change tier before reporting. The merge still runs the full `just verify`, given the same `--changed` or `--base`, and its last line compares the two tiers; a `MISSED` line is reported to the owner and its part goes back into the table. One exception (decision 0108): when every path in a merge needs only the parts that run for any change, which is the case for records such as `docs/`, `AGENTS.md` and `COSTS.md`, the merge runs the change tier and not the full run. Whoever decides that a merge qualifies reads `RULES` on `main`, not on the branch being merged.
 
 ## The full run
 
