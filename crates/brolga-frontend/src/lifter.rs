@@ -66,6 +66,7 @@ use crate::{
     linkage::{EmptySlot, Invoke, Mismatch, emit_empty_slot_stub},
     locking, logging_format, mangle_field_symbol, mangle_method_symbol,
     message_format::{self, MESSAGE_FORMAT},
+    null_messages::{self, LocalName, LocalNames, NullAction, NullMessage, Sources},
     services, spliterator_streams,
 };
 
@@ -1195,6 +1196,9 @@ fn lift_method(
         this_is_local_zero: !is_static && !stores_local_zero(instructions),
         entry_origins: FxHashMap::default(),
         pending_init: None,
+        describes: !is_library_class(class_name),
+        dereferences: Vec::new(),
+        defined_at: FxHashMap::default(),
         findings,
     };
 
@@ -1210,6 +1214,7 @@ fn lift_method(
             lifter.lift_block(block_pc)?;
         }
         lifter.report_absent_catch_types();
+        lifter.describe_dereferences(code_attrs, is_static, next_slot, &full_jvm_params)?;
         Ok(())
     })();
     if let Err(err) = lift_res {
@@ -1358,6 +1363,12 @@ struct MethodLifter<'a> {
     entry_origins: FxHashMap<usize, Vec<UninitOrigin>>,
     /// Findings that leave the body liftable, so that a check also reports what follows them.
     findings: &'a mut Vec<Finding>,
+    /// Whether the method's `NullPointerException`s take messages: it is program code.
+    describes: bool,
+    /// Each instruction that dereferences a reference, with what it does and the reference.
+    dereferences: Vec<(usize, NullAction, Value)>,
+    /// The instruction that first pushed each value, which describes it.
+    defined_at: FxHashMap<Value, usize>,
 }
 
 enum StepOutcome {
@@ -1457,6 +1468,7 @@ impl<'a> MethodLifter<'a> {
             method,
             line: site.line,
             caller: None,
+            message: None,
         });
         let no_line = BytecodeSite {
             bytecode_offset: 0,
@@ -1579,7 +1591,18 @@ impl<'a> MethodLifter<'a> {
             let prev_tail_op = bb.deref(self.ctx).get_tail();
             let prev_last_bb = self.func_region.deref(self.ctx).get_tail();
             let instr = &self.instructions[pc];
+            if self.describes
+                && let Some((action, below)) = null_messages::dereference(self.cp, instr)
+                && let Some(&reference) = stack.iter().rev().nth(below)
+            {
+                self.dereferences.push((pc, action, reference));
+            }
             let outcome = self.lift_instruction(&mut bb, &mut stack, pc, instr)?;
+            if self.describes
+                && let Some(&top) = stack.last()
+            {
+                self.defined_at.entry(top).or_insert(pc);
+            }
             if matches!(outcome, StepOutcome::MayThrow) {
                 self.emit_exception_check_if_guarded(&mut bb, pc)?;
             }
@@ -1612,6 +1635,85 @@ impl<'a> MethodLifter<'a> {
         Err(FrontendError::Verification(format!(
             "basic block at pc {start_pc} fell off end of bytecode without terminator"
         )))
+    }
+
+    /// Records the message of each dereference in `op_frames`.
+    fn describe_dereferences(
+        &mut self,
+        code_attrs: &[Attribute],
+        is_static: bool,
+        parameter_slots: u16,
+        params: &[JvmType],
+    ) -> Result<(), FrontendError> {
+        if self.dereferences.is_empty() {
+            return Ok(());
+        }
+        let mut local_names = Vec::new();
+        for attribute in code_attrs {
+            let Attribute::LocalVariableTable { variables, .. } = attribute else {
+                continue;
+            };
+            for local in variables {
+                let start = u32::from(local.start_pc);
+                local_names.push(LocalName {
+                    range: start..start + u32::from(local.length),
+                    slot: local.index,
+                    name_index: local.name_index,
+                });
+                self.cp.try_get_utf8(local.name_index)?;
+            }
+        }
+        let mut parameters = FxHashMap::default();
+        let mut slot = 0;
+        for (i, ty) in params.iter().enumerate() {
+            // `this` is not numbered.
+            if is_static || i > 0 {
+                parameters.insert(slot, i + usize::from(is_static));
+            }
+            slot += ty.slot_width();
+        }
+        let offsets = &self.offsets;
+        let written = null_messages::written_parameters(
+            self.instructions,
+            parameter_slots,
+            |pc, instruction| {
+                instruction
+                    .branch_offsets()
+                    .filter_map(|d| offsets.branch_target(pc, d).ok())
+                    .collect()
+            },
+        );
+        // Many edges can pass one value.
+        for incoming in self.merge_incoming.values_mut() {
+            let mut seen = FxHashSet::default();
+            incoming.retain(|value| seen.insert(*value));
+        }
+        let defined_at = &self.defined_at;
+        let sources = Sources {
+            ctx: self.ctx,
+            cp: self.cp,
+            instructions: self.instructions,
+            defined_at: &|v| defined_at.get(&v).copied(),
+            merge_incoming: &self.merge_incoming,
+            byte_offset: &|pc| offsets.byte_offset(pc),
+            local_names: &LocalNames::new(&local_names),
+            is_static,
+            parameters: &parameters,
+            written: &written,
+            resolved: Default::default(),
+        };
+        let method = self.op_frames.chains.method_index(self.method_id);
+        for (pc, action, reference) in std::mem::take(&mut self.dereferences) {
+            let source = sources.source(reference, pc);
+            let message = self
+                .op_frames
+                .chains
+                .message_index(NullMessage { action, source });
+            self.op_frames
+                .null_messages
+                .insert((method, offsets.byte_offset(pc)), message);
+        }
+        Ok(())
     }
 
     fn lift_instruction(

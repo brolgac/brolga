@@ -1117,7 +1117,11 @@ fn clone_java_op(
     } else if Operation::is_op::<JavaMonitorExitOp>(src_op, ctx) {
         JavaMonitorExitOp::new(ctx, opds[0]).get_operation()
     } else if Operation::is_op::<JavaThrowOp>(src_op, ctx) {
-        JavaThrowOp::new(ctx, opds[0]).get_operation()
+        let throw = JavaThrowOp::new(ctx, opds[0]);
+        if Operation::get_op::<JavaThrowOp>(src_op, ctx).is_some_and(|op| op.is_nonnull(ctx)) {
+            throw.set_nonnull(ctx);
+        }
+        throw.get_operation()
     } else if Operation::is_op::<JavaUnwindReturnOp>(src_op, ctx) {
         JavaUnwindReturnOp::new(ctx).get_operation()
     } else if Operation::is_op::<JavaBrOp>(src_op, ctx) {
@@ -1224,6 +1228,7 @@ mod tests {
                 method: caller,
                 line: Some(1),
                 caller: None,
+                message: None,
             })
         });
         let mut provenance = OpProvenance {

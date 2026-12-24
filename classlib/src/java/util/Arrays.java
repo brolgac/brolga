@@ -351,8 +351,17 @@ public final class Arrays {
         return sb.toString();
     }
 
+    // A longer primitive fill is one runtime call, which stores several elements at a time.
+    private static final int LOOP_FILL = 8;
+
+    private static native void fillElements(Object array, int fromIndex, int toIndex, long bits);
+
     public static void fill(long[] a, int fromIndex, int toIndex, long val) {
         checkArrayRange(a.length, fromIndex, toIndex);
+        if (toIndex - fromIndex > LOOP_FILL) {
+            fillElements(a, fromIndex, toIndex, val);
+            return;
+        }
         while (fromIndex < toIndex) {
             a[fromIndex++] = val;
         }
@@ -364,6 +373,10 @@ public final class Arrays {
 
     public static void fill(int[] a, int fromIndex, int toIndex, int val) {
         checkArrayRange(a.length, fromIndex, toIndex);
+        if (toIndex - fromIndex > LOOP_FILL) {
+            fillElements(a, fromIndex, toIndex, val);
+            return;
+        }
         while (fromIndex < toIndex) {
             a[fromIndex++] = val;
         }
@@ -375,6 +388,10 @@ public final class Arrays {
 
     public static void fill(short[] a, int fromIndex, int toIndex, short val) {
         checkArrayRange(a.length, fromIndex, toIndex);
+        if (toIndex - fromIndex > LOOP_FILL) {
+            fillElements(a, fromIndex, toIndex, val);
+            return;
+        }
         while (fromIndex < toIndex) {
             a[fromIndex++] = val;
         }
@@ -386,6 +403,10 @@ public final class Arrays {
 
     public static void fill(char[] a, int fromIndex, int toIndex, char val) {
         checkArrayRange(a.length, fromIndex, toIndex);
+        if (toIndex - fromIndex > LOOP_FILL) {
+            fillElements(a, fromIndex, toIndex, val);
+            return;
+        }
         while (fromIndex < toIndex) {
             a[fromIndex++] = val;
         }
@@ -397,6 +418,10 @@ public final class Arrays {
 
     public static void fill(byte[] a, int fromIndex, int toIndex, byte val) {
         checkArrayRange(a.length, fromIndex, toIndex);
+        if (toIndex - fromIndex > LOOP_FILL) {
+            fillElements(a, fromIndex, toIndex, val);
+            return;
+        }
         while (fromIndex < toIndex) {
             a[fromIndex++] = val;
         }
@@ -408,6 +433,10 @@ public final class Arrays {
 
     public static void fill(boolean[] a, int fromIndex, int toIndex, boolean val) {
         checkArrayRange(a.length, fromIndex, toIndex);
+        if (toIndex - fromIndex > LOOP_FILL) {
+            fillElements(a, fromIndex, toIndex, val ? 1 : 0);
+            return;
+        }
         while (fromIndex < toIndex) {
             a[fromIndex++] = val;
         }
@@ -419,6 +448,10 @@ public final class Arrays {
 
     public static void fill(float[] a, int fromIndex, int toIndex, float val) {
         checkArrayRange(a.length, fromIndex, toIndex);
+        if (toIndex - fromIndex > LOOP_FILL) {
+            fillElements(a, fromIndex, toIndex, Float.floatToRawIntBits(val));
+            return;
+        }
         while (fromIndex < toIndex) {
             a[fromIndex++] = val;
         }
@@ -430,6 +463,10 @@ public final class Arrays {
 
     public static void fill(double[] a, int fromIndex, int toIndex, double val) {
         checkArrayRange(a.length, fromIndex, toIndex);
+        if (toIndex - fromIndex > LOOP_FILL) {
+            fillElements(a, fromIndex, toIndex, Double.doubleToRawLongBits(val));
+            return;
+        }
         while (fromIndex < toIndex) {
             a[fromIndex++] = val;
         }

@@ -2,6 +2,7 @@
 
 use std::{fs, path::Path, process::Command};
 
+use brolgac::opt::ProofChecks;
 use brolgac::{Assertions, CompileArtifacts, OptConfig, ProgramSettings};
 use tempfile::TempDir;
 
@@ -11,9 +12,9 @@ use super::common::{
     assert_fixture_parity_keeping_ir, assert_fixture_parity_with_stdin,
     assert_reachability_fixture, assert_same_output, collect_files_with_ext, compile_java_stages,
     compile_program_to_executable_with_opts, fixture, fixtures_dir,
-    iso_8859_15_locale_is_installed, javac_sources_dir, jit_repeats_plain_run, join_rethrowing,
-    method_code, optimizer_runs, replace_first_instruction, run_tool, runtime_staticlib,
-    spawn_in_test, stdlib_classes, stdlib_dir, workspace_root,
+    iso_8859_15_locale_is_installed, javac_class_dir, javac_sources_dir, javac_with_stdlib,
+    jit_repeats_plain_run, join_rethrowing, method_code, optimizer_runs, replace_first_instruction,
+    run_tool, runtime_staticlib, spawn_in_test, stdlib_classes, stdlib_dir, workspace_root,
 };
 use crate::{oracle, test_program::TestProgram};
 
@@ -315,6 +316,73 @@ fn exceptions_and_unwinding_match_openjdk() {
         "{}",
         artifacts.jrt_ir()
     );
+}
+
+#[test]
+fn helpful_null_pointer_messages_match_openjdk() {
+    assert_fixture_parity_all_modes("NullMessages", &[]);
+}
+
+#[test]
+fn null_pointer_messages_name_locals_the_class_file_names() {
+    let classes = javac_class_dir(&[fixture("NullMessages.java")]);
+    assert_class_dir_parity_all_modes(classes.path(), "NullMessages", &[], None);
+}
+
+/// A JVM describes the library's own code here, which is not this library's, so the exception
+/// has no message.
+#[test]
+fn a_null_argument_to_a_library_method_gives_no_message() {
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("NullMessagesLibrary.java")]);
+    let exe = workdir.path().join("NullMessagesLibrary");
+    compile_program_to_executable_with_opts(
+        &binaries,
+        "NullMessagesLibrary",
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+    )
+    .expect("the fixture compiles");
+    let run = Command::new(&exe).output().expect("the program runs");
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "builder: null\ncompareTo: null\ncontains: null\ntreeMap: null\naddAll: null\n\
+         sort: null\n"
+    );
+}
+
+#[test]
+fn a_place_proven_non_null_stores_no_message() {
+    if !optimizer_runs() {
+        return;
+    }
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("NullMessagesProven.java")]);
+    let exe = workdir.path().join("NullMessagesProven");
+    // A build that traps removed checks names the call in the check's report.
+    let trusting = OptConfig {
+        proof_checks: ProofChecks::Trust,
+        ..OptConfig::all_enabled()
+    };
+    compile_program_to_executable_with_opts(
+        &binaries,
+        "NullMessagesProven",
+        runtime_staticlib(),
+        &exe,
+        trusting,
+    )
+    .expect("the fixture compiles");
+    let binary = std::fs::read(&exe).expect("the executable is readable");
+    let holds = |text: &str| binary.windows(text.len()).any(|w| w == text.as_bytes());
+    assert!(
+        holds("checkedCounter"),
+        "the check that remains has its text"
+    );
+    assert!(
+        !holds("provenOnlyCounter"),
+        "a proven field access has none"
+    );
+    assert!(!holds("Holder.provenOnlyCall()"), "a proven call has none");
 }
 
 #[test]

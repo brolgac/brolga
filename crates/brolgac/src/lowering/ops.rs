@@ -98,7 +98,10 @@ pub(super) struct LowerCx<'a> {
     pub calls: &'a mut Vec<CallTarget>,
     /// The frame chain of the current `java` op, which every op it emits takes.
     pub chain: Option<ChainId>,
+    /// The chain of the current `java` op's report of a null reference, when it has a message.
+    pub null_chain: Option<ChainId>,
     pub op_chains: &'a mut FxHashMap<Ptr<Operation>, ChainId>,
+    pub null_chains: &'a mut FxHashMap<Ptr<Operation>, ChainId>,
     /// What each call signature runs, shared by every function lowering lowers.
     pub call_targets: &'a mut CallTargets,
     /// What a receiver check tests inline, by interface id.
@@ -164,6 +167,9 @@ impl<'a> LowerCx<'a> {
         op.insert_at_back(self.dst_bb, self.ctx);
         if let Some(chain) = self.chain {
             self.op_chains.insert(op, chain);
+        }
+        if let Some(chain) = self.null_chain {
+            self.null_chains.insert(op, chain);
         }
         if self.emitted > 0 {
             self.continuations.insert(op);
