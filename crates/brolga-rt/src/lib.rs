@@ -55,13 +55,14 @@ use std::{
 use crate::gc::{
     ARRAY_PAYLOAD_OFFSET, CLASS_FLAG_ARRAY, CLASS_FLAG_INTERFACE, CLASS_FLAG_PRIMITIVE,
     CLASS_FLAG_STRING, CLASS_MODIFIERS_SHIFT, ClassMeta, EMPTY_EULER_INTERVAL, EnumValues,
-    ITableEntry, JrtArrayHeader, JrtClassHeader, JrtObjectHeader, RuntimeClassMetas,
-    THROWABLE_CAUSE_OFFSET, THROWABLE_CAUSE_SET_OFFSET, THROWABLE_DETAIL_MSG_OFFSET,
-    THROWABLE_STACK_TRACE_DISABLED_OFFSET, THROWABLE_SUPPRESSED_OFFSET,
-    THROWABLE_SUPPRESSION_DISABLED_OFFSET, alloc_string_from_utf16, alloc_string_with,
-    get_or_alloc_class_object, get_pending_exception, intern_string_utf16, jrt_alloc_array,
-    jrt_alloc_object, lookup_enum_values, register_enum_values, runtime_class_meta,
-    set_pending_exception, set_runtime_class_metas, string_utf16_slice, with_gc_roots,
+    ITableEntry, JrtArrayHeader, JrtClassHeader, JrtObjectHeader, JrtStringHeader,
+    RuntimeClassMetas, THROWABLE_CAUSE_OFFSET, THROWABLE_CAUSE_SET_OFFSET,
+    THROWABLE_DETAIL_MSG_OFFSET, THROWABLE_STACK_TRACE_DISABLED_OFFSET,
+    THROWABLE_SUPPRESSED_OFFSET, THROWABLE_SUPPRESSION_DISABLED_OFFSET, alloc_string_from_utf16,
+    alloc_string_with, get_or_alloc_class_object, get_pending_exception, intern_string_utf16,
+    jrt_alloc_array, jrt_alloc_object, lookup_enum_values, register_enum_values,
+    runtime_class_meta, set_pending_exception, set_runtime_class_metas, string_utf16_slice,
+    with_gc_roots,
 };
 use crate::runtime_writes::{debug_assert_runtime_class, write_field};
 use crate::stack_text::{NumberText, StackText, integer_text};
@@ -3062,7 +3063,7 @@ pub unsafe extern "C" fn jrt_string_equals(
     }
 }
 
-/// Returns `String.hashCode()`.
+/// Returns `String.hashCode()`, which the string keeps once computed.
 ///
 /// # Safety
 /// If non-null, `this` must point to a valid `JrtStringHeader`.
@@ -3072,13 +3073,17 @@ pub unsafe extern "C" fn jrt_string_hash_code(this: *const JrtObjectHeader) -> i
     if jrt_check_null(this) == 0 {
         return 0;
     }
-    // SAFETY: `this` is a non-null `JrtStringHeader`.
-    let units = unsafe { string_utf16_slice(this) };
-    let mut h: i32 = 0;
-    for &u in units {
-        h = h.wrapping_mul(31).wrapping_add(i32::from(u));
+    // SAFETY: `this` is a non-null `JrtStringHeader`, on the writable heap.
+    unsafe {
+        let header = this.cast_mut().cast::<JrtStringHeader>();
+        if (*header).hash != 0 {
+            return (*header).hash;
+        }
+        let hash = gc::string_hash(string_utf16_slice(this));
+        // A plain store: every thread that gets here computes the same value.
+        (*header).hash = hash;
+        hash
     }
-    h
 }
 
 /// Returns `String.concat(String)`.

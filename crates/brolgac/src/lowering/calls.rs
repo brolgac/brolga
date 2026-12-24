@@ -65,6 +65,7 @@ pub(crate) enum InlineStringCall {
     Length,
     IsEmpty,
     CharAt,
+    HashCode,
 }
 
 /// Runtime implementation of a built-in exception constructor.
@@ -198,6 +199,7 @@ pub(crate) fn classify_virtual(
             ("length", "()I") => return CallTarget::Inline(InlineStringCall::Length),
             ("isEmpty", "()Z") => return CallTarget::Inline(InlineStringCall::IsEmpty),
             ("charAt", "(I)C") => return CallTarget::Inline(InlineStringCall::CharAt),
+            ("hashCode", "()I") => return CallTarget::Inline(InlineStringCall::HashCode),
             _ => {}
         }
     }

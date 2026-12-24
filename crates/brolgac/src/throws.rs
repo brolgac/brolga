@@ -2088,6 +2088,9 @@ fn build_function_model(
                             target: target.clone(),
                         });
                     }
+                    CallTarget::Inline(InlineStringCall::HashCode) => {
+                        record_runtime!("jrt_string_hash_code", recv_handled);
+                    }
                     CallTarget::Runtime(rt_sym) => {
                         record_runtime!(rt_sym, recv_handled);
                     }

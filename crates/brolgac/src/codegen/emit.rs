@@ -40,12 +40,12 @@ use super::{
     GC_ALLOC_FREE_LIST_STRIDE, GC_ALLOC_FREE_LISTS_OFFSET, GC_FREE_SLOT_HEADER_OFFSET,
     GC_FREE_SLOT_NEXT_OFFSET, GC_HEADER_BYTES, ITABLE_ENTRY_ID_OFFSET, ITABLE_ENTRY_METHODS_OFFSET,
     ITABLE_ENTRY_SIZE, IndexError, OBJECT_CLASS_META_OFFSET, OBJECT_HEADER_SIZE,
-    RUNTIME_CLASS_METAS_SYMBOL, SafepointTables, StringLiteralSlot, StringLiteralTable,
-    cmp_pred_to_intcc, compute_array_elem_addr, declare_runtime_import, emit_binop,
-    emit_euler_interval_check, emit_inline_bounds_check, emit_inline_null_check, emit_int_div,
-    emit_typed_load, emit_typed_store, emit_unary, emit_zero_array, emit_zero_payload_tail,
-    get_or_declare_local, get_or_define_string_data, inline_array_max_len, is_jrt_ptr,
-    pliron_to_clif_type, record_ssa_value,
+    RUNTIME_CLASS_METAS_SYMBOL, STRING_HASH_FIELD_OFFSET, SafepointTables, StringLiteralSlot,
+    StringLiteralTable, cmp_pred_to_intcc, compute_array_elem_addr, declare_runtime_import,
+    emit_binop, emit_euler_interval_check, emit_inline_bounds_check, emit_inline_null_check,
+    emit_int_div, emit_typed_load, emit_typed_store, emit_unary, emit_zero_array,
+    emit_zero_payload_tail, get_or_declare_local, get_or_define_string_data, inline_array_max_len,
+    is_jrt_ptr, pliron_to_clif_type, record_ssa_value,
 };
 use crate::{
     CompilerError,
@@ -62,8 +62,9 @@ use crate::{
         JrtMainArgsOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
         JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp,
         JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp, JrtPtrCmpOp,
-        JrtRegisterGlobalRootOp, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp, JrtSwitchOp,
-        JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp, JrtVTableCallOp, TypeTestTarget,
+        JrtRegisterGlobalRootOp, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
+        JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp,
+        JrtVTableCallOp, TypeTestTarget,
     },
     layout::{ProgramLayout, offset_i32},
     lowering::JrtFrames,
@@ -1761,6 +1762,50 @@ impl EmitCranelift for JrtStoreFieldOp {
     }
 }
 
+// --- Strings ---
+
+#[op_interface_impl]
+impl EmitCranelift for JrtStringHashCodeOp {
+    fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        let string = cx.operand(self, 0);
+        let load_bb = cx.builder.create_block();
+        let slow_bb = cx.builder.create_block();
+        let merge_bb = cx.builder.create_block();
+        cx.builder.append_block_param(merge_bb, types::I32);
+        cx.builder.set_cold_block(slow_bb);
+        if self.is_nonnull(cx.ctx) {
+            cx.trap_removed_null_check(string)?;
+            cx.builder.ins().jump(load_bb, &[]);
+        } else {
+            // The runtime throws for a null receiver.
+            cx.builder.ins().brif(string, load_bb, &[], slow_bb, &[]);
+        }
+
+        cx.builder.switch_to_block(load_bb);
+        let stored = cx.builder.ins().load(
+            types::I32,
+            MemFlagsData::trusted(),
+            string,
+            STRING_HASH_FIELD_OFFSET,
+        );
+        cx.builder
+            .ins()
+            .brif(stored, merge_bb, &[BlockArg::Value(stored)], slow_bb, &[]);
+
+        cx.builder.switch_to_block(slow_bb);
+        let computed = cx.call_runtime_helper("jrt_string_hash_code", &[string], types::I32)?;
+        cx.check_thrown_in_slow_path();
+        cx.builder
+            .ins()
+            .jump(merge_bb, &[BlockArg::Value(computed)]);
+
+        cx.builder.switch_to_block(merge_bb);
+        let hash = cx.builder.block_params(merge_bb)[0];
+        cx.bind(self.get_result(cx.ctx), hash);
+        Ok(())
+    }
+}
+
 // --- Arrays ---
 
 #[op_interface_impl]
@@ -3028,6 +3073,7 @@ mod tests {
         assert!(op_impls_static::<JrtLoadFieldOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtStoreFieldOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtArrayLengthOp, dyn EmitCranelift>());
+        assert!(op_impls_static::<JrtStringHashCodeOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtArrayLoadOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtArrayStoreOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtVTableCallOp, dyn EmitCranelift>());

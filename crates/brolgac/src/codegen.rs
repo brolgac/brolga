@@ -95,7 +95,7 @@ use brolga_rt::{
         CLASS_FLAG_UNCOUNTED, CLASS_MODIFIERS_SHIFT, ClassMeta, EMPTY_EULER_INTERVAL, FreeSlot,
         GC_ALIGN, GC_ALLOC_SYMBOL, GC_HEADER_SIZE, GcFastAllocState, GcHeader,
         INLINE_ARRAY_MAX_TOTAL_SIZE, ITABLE_HOLE, ITableEntry, JrtArrayHeader, JrtObjectHeader,
-        RuntimeClassMetas, SafepointEntry,
+        RuntimeClassMetas, STRING_HASH_OFFSET, SafepointEntry,
     },
 };
 
@@ -120,6 +120,7 @@ const ITABLE_ENTRY_SIZE: usize = size_of::<ITableEntry>();
 const ARRAY_CLASS_META_OFFSET: i32 = offset_i32(offset_of!(JrtArrayHeader, class_meta));
 const ARRAY_LENGTH_OFFSET: i32 = offset_i32(offset_of!(JrtArrayHeader, length));
 const ARRAY_DATA_OFFSET: i64 = ARRAY_PAYLOAD_OFFSET as i64;
+const STRING_HASH_FIELD_OFFSET: i32 = offset_i32(STRING_HASH_OFFSET);
 const SAFEPOINT_ENTRY_SIZE: usize = size_of::<SafepointEntry>();
 
 const GC_FREE_SLOT_HEADER_OFFSET: i32 = offset_i32(offset_of!(FreeSlot, header));

@@ -1911,6 +1911,46 @@ impl JrtArrayLengthOp {
     }
 }
 
+/// `String.hashCode()` (`checked` or `nonnull`): loads the string's stored hash, and calls
+/// `jrt_string_hash_code` when it is 0 or the receiver is null. May throw.
+#[pliron_op(
+    name = "jrt.string_hash_code",
+    format = "$0 $jrt_string_hash_code_check",
+    interfaces = [NOpdsInterface<1>, OneResultInterface],
+    attributes = (jrt_string_hash_code_check: StringAttr),
+    verifier = "succ",
+)]
+pub struct JrtStringHashCodeOp;
+
+impl JrtStringHashCodeOp {
+    pub fn new(ctx: &mut Context, string: Value) -> Self {
+        let i32_ty = IntegerType::get(ctx, 32, Signedness::Signed);
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![i32_ty.into()],
+            vec![string],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_jrt_string_hash_code_check(ctx, StringAttr::new("checked".to_owned()));
+        op
+    }
+
+    pub fn is_nonnull(&self, ctx: &Context) -> bool {
+        self.get_attr_jrt_string_hash_code_check(ctx)
+            .is_some_and(|s| s.as_str() == "nonnull")
+    }
+
+    pub fn set_nonnull(&self, ctx: &mut Context, nonnull: bool) {
+        self.set_attr_jrt_string_hash_code_check(
+            ctx,
+            StringAttr::new(if nonnull { "nonnull" } else { "checked" }.to_owned()),
+        );
+    }
+}
+
 /// Element load from a heap array (`checked`, `nonnull`, or `inbounds`). A load from a
 /// `String`'s code units reports a bad index as `StringIndexOutOfBoundsException`.
 #[pliron_op(
