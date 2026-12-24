@@ -1,7 +1,7 @@
-# Written by scripts/classlib_import.py. `edited` is true when the committed file differs
+# Written by scripts/guards/classlib_import.py. `edited` is true when the committed file differs
 # from the tool's output. `header_sha256` is the hash of the upstream licence header, which
 # every file must still start with. `licences` names every licence header before the code,
-# in order. `scripts/classlib_import.py lint` checks all three. A `derived` entry is a file
+# in order. `scripts/guards/classlib_import.py lint` checks all three. A `derived` entry is a file
 # split from a recorded one: it keeps that file's headers and licences, and lint checks them.
 
 source = "teavm-classlib"

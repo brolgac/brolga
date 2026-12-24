@@ -75,7 +75,7 @@ import tempfile
 import threading
 import time
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+REPO = pathlib.Path(__file__).resolve().parents[2]
 # A line of verify's summary.
 SUMMARY_LINE = re.compile(r"^([a-z][a-z-]*)\s+(PASS\*?|FAIL|SKIP)\s+\S", re.M)
 HISTORY_FIELDS = ["finished", "commit", "result", "seconds", "failed"]

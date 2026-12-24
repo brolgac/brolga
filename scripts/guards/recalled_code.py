@@ -50,7 +50,7 @@ import urllib.request
 from unittest import mock
 
 sys.dont_write_bytecode = True
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 COMMIT = "6c48f4ed707bf0b15f9b6098de30db8aae6fa40f"
 ARCHIVE_SHA256 = "829e6bae36579c46a3f9222355abe0b0ca7d66b3bfc8659eaf784fa002529692"
 URL = f"https://codeload.github.com/openjdk/jdk/tar.gz/{COMMIT}"

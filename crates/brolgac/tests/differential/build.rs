@@ -141,7 +141,7 @@ fn status_page_quotes_the_library_packages() {
 #[test]
 fn the_library_adds_no_unlisted_public_surface() {
     let output = Command::new("python3")
-        .arg(workspace_root().join("scripts/public_surface.py"))
+        .arg(workspace_root().join("scripts/guards/public_surface.py"))
         .arg("library")
         .arg(test_stdlib::dir())
         .output()

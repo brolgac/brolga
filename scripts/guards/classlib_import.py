@@ -18,9 +18,9 @@ Commands:
                     notice naming SOURCE. lint checks it as it checks an import
   record            after a deliberate change to the tool's output, rerun the tool and record the
                     new output's hashes; then run mark, and check that no `edited` flag changed
-  selftest          run the renamer on the synthetic cases in scripts/classlib_import/selftest
+  selftest          run the renamer on the synthetic cases in scripts/guards/classlib_import/selftest
 
-The TeaVM checkout comes from `scripts/corpus_fetch.py --only teavm-classlib`, under the corpus
+The TeaVM checkout comes from `scripts/guards/corpus_fetch.py --only teavm-classlib`, under the corpus
 cache (JCL_CORPUS_CACHE, default target/corpus-cache).
 """
 
@@ -41,7 +41,7 @@ CLASSLIB = REPO / "classlib"
 SRC = CLASSLIB / "src"
 RECORD = CLASSLIB / "imported.toml"
 JSTDLIB = REPO / "jstdlib"
-TOOL_DIR = REPO / "scripts" / "classlib_import"
+TOOL_DIR = REPO / "scripts" / "guards" / "classlib_import"
 RENAMER = TOOL_DIR / "ClasslibImport.java"
 SELFTEST = TOOL_DIR / "selftest"
 SOURCE_NAME = "teavm-classlib"
@@ -167,10 +167,10 @@ def derived_notice(source):
 def write_record(commit, entries, derived=None):
     derived = load_derived() if derived is None else derived
     lines = [
-        "# Written by scripts/classlib_import.py. `edited` is true when the committed file differs",
+        "# Written by scripts/guards/classlib_import.py. `edited` is true when the committed file differs",
         "# from the tool's output. `header_sha256` is the hash of the upstream licence header, which",
         "# every file must still start with. `licences` names every licence header before the code,",
-        "# in order. `scripts/classlib_import.py lint` checks all three. A `derived` entry is a file",
+        "# in order. `scripts/guards/classlib_import.py lint` checks all three. A `derived` entry is a file",
         "# split from a recorded one: it keeps that file's headers and licences, and lint checks them.",
         "",
         f'source = "{SOURCE_NAME}"',
@@ -217,7 +217,7 @@ def checkout(cache):
     source, manifest = teavm_source()
     root = corpus_lib.source_dir(cache, source)
     if not root.exists():
-        raise SystemExit(f"no TeaVM checkout at {root}; run scripts/corpus_fetch.py --only {SOURCE_NAME}")
+        raise SystemExit(f"no TeaVM checkout at {root}; run scripts/guards/corpus_fetch.py --only {SOURCE_NAME}")
     head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"],
                           capture_output=True, text=True, check=True).stdout.strip()
     if head != source["commit"]:
@@ -232,7 +232,7 @@ def checkout(cache):
     classpath = [corpus_lib.jar_path(cache, jars_by_name[name]) for name in unit["jars"]]
     for jar in classpath:
         if not jar.exists():
-            raise SystemExit(f"missing {jar}; run scripts/corpus_fetch.py --only {SOURCE_NAME}")
+            raise SystemExit(f"missing {jar}; run scripts/guards/corpus_fetch.py --only {SOURCE_NAME}")
     return root, source["commit"], sourcepath, classpath
 
 
@@ -435,7 +435,7 @@ def lint_errors(classlib, jstdlib):
         if edited != e["edited"]:
             errors.append(f"{cls}: edited = {str(e['edited']).lower()} in classlib/imported.toml, "
                           f"but the file {'differs from' if edited else 'matches'} the import; "
-                          "run scripts/classlib_import.py mark")
+                          "run scripts/guards/classlib_import.py mark")
     for cls, e in sorted(derived.items()):
         source = entries.get(e["derived_from"])
         if source is None:

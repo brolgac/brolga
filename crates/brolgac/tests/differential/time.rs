@@ -404,7 +404,7 @@ struct ZoneCase {
 }
 
 /// Why bwrap cannot sandbox a program on this machine, or `None` when it can.
-/// `scripts/verify.py` runs the same probe.
+/// `scripts/guards/verify.py` runs the same probe.
 fn bwrap_unavailable() -> Option<String> {
     if !on_linux("needs a macOS port: `bwrap` gives a run its own `/etc` and zone files") {
         return Some("this system has no bwrap".to_owned());
@@ -477,7 +477,7 @@ fn sandbox_output(what: &str, out: std::process::Output) -> std::process::Output
 }
 
 /// Reports cases skipped for want of bwrap. It writes to stderr directly, so the line shows even
-/// when the test harness captures output. `scripts/verify.py` reads these lines from its logs.
+/// when the test harness captures output. `scripts/guards/verify.py` reads these lines from its logs.
 fn skip_bwrap(part: &str, reason: &str) {
     use std::io::Write as _;
     writeln!(std::io::stderr(), "SKIP bwrap: {part}: {reason}").expect("write to stderr");

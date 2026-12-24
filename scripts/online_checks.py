@@ -10,7 +10,7 @@ compiler, and no step needs credentials. Steps, in order:
                 interprets and fetches the crates that needs
   data          scripts/data_fetch.py: the tz database and CLDR archives and the Unicode
                 Character Database files against their sha256
-  corpus        scripts/corpus_fetch.py: verification corpus sources and jars at their pins
+  corpus        scripts/guards/corpus_fetch.py: verification corpus sources and jars at their pins
                 against its sha256, and the jars of tests/status/demand-libraries.toml
   image         the container image the corpus runner pins, pulled when it is not present
   quotes        the documentation sentences that the status page's allowed differences quote
@@ -40,6 +40,7 @@ import unittest.mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / "guards"))
 import corpus_lib  # noqa: E402
 import corpus_run  # noqa: E402
 import nightly  # noqa: E402

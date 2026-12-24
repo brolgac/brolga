@@ -1,4 +1,4 @@
-# The public surface of brolgac and who agreed to it. `scripts/public_surface.py` compares this list
+# The public surface of brolgac and who agreed to it. `scripts/guards/public_surface.py` compares this list
 # with the compiler, the runtime and the library, and fails on an item that is missing here and on an
 # entry that matches nothing. The owner agrees to each addition (decision 0150).
 #
