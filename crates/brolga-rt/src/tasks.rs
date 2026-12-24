@@ -2635,6 +2635,10 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore = "inline assembly")]
+    #[expect(
+        clippy::redundant_closure,
+        reason = "an `extern \"C\"` function does not coerce to `fn()`"
+    )]
     fn finished_stacks_are_reused_up_to_the_pool_cap() {
         with_runner(|| {
             let many = POOL_CAP + 8;
