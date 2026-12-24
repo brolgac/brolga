@@ -2,9 +2,9 @@
 """Fetch every corpus source in tests/corpus/manifest.toml at its pinned commit.
 
 Each source becomes a sparse, shallow, detached checkout under <cache>/sources/<name>, holding only
-the manifest's `fetch` patterns. Jars come from Maven Central into <cache>/jars and are checked
-against their sha256. A release jar source also fetches its binary by sha256. Running it again
-verifies the existing tree and changes nothing.
+the manifest's `fetch` patterns. Jars come from Maven Central into <cache>/jars, or from Google's
+copy of it while Central refuses, and are checked against their sha256. A release jar source also
+fetches its binary by sha256. Running it again verifies the existing tree and changes nothing.
 
 usage: corpus_fetch.py [--cache DIR] [--only NAME ...] [--tier TIER] [--exclude-tier TIER]
                        [--jars-file FILE]
@@ -29,6 +29,9 @@ import urllib.request
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import corpus_lib  # noqa: E402
+
+# The answers of a server that takes no more requests for now.
+BUSY = (429, 503)
 
 
 def git(repo, *args, capture=False):
@@ -79,16 +82,16 @@ def current_head(repo):
     return probe.stdout.strip() if probe.returncode == 0 else None
 
 
-def download(url):
-    """The bytes at `url`. A server that is busy (429 or 503) is asked again twice, after the time
-    it names, or half a minute, and never after more than two minutes."""
+def download(url, tries=3):
+    """The bytes at `url`. A server that is busy (429 or 503) is asked up to `tries` times, after the
+    time it names, or half a minute, and never after more than two minutes."""
     request = urllib.request.Request(url, headers={"User-Agent": "corpus-fetch"})
-    for tries_left in (2, 1, 0):
+    for tries_left in reversed(range(tries)):
         try:
             with urllib.request.urlopen(request) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
-            if error.code not in (429, 503) or tries_left == 0:
+            if error.code not in BUSY or tries_left == 0:
                 raise
             named = error.headers.get("Retry-After", "")
             wait = min(int(named), 120) if named.isdigit() else 30
@@ -97,14 +100,26 @@ def download(url):
     raise AssertionError("the last try returns or raises")
 
 
+def download_jar(jar):
+    """The bytes of `jar` from Maven Central, or from its copy when Central is busy (429 or 503).
+    Central refuses GitHub's machines now and then."""
+    central, copy = corpus_lib.jar_urls(jar)
+    print(f"{jar['name']}: downloading {central}", flush=True)
+    try:
+        return download(central, tries=1)
+    except urllib.error.HTTPError as error:
+        if error.code not in BUSY:
+            raise
+        print(f"{jar['name']}: HTTP {error.code}, downloading {copy}", flush=True)
+        return download(copy)
+
+
 def fetch_jar(cache, jar):
     path = corpus_lib.jar_path(cache, jar)
     if path.exists():
         data = path.read_bytes()
     else:
-        url = corpus_lib.jar_url(jar)
-        print(f"{jar['name']}: downloading {url}", flush=True)
-        data = download(url)
+        data = download_jar(jar)
     digest = hashlib.sha256(data).hexdigest()
     if digest != jar["sha256"]:
         raise SystemExit(f"{jar['name']}: sha256 {digest} does not match the manifest's {jar['sha256']}")
