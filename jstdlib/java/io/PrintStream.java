@@ -24,6 +24,8 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
     private final TextEncoder text;
     private boolean failed;
     private boolean inClose;
+    /** Whether {@link #close} has ended the encoder and has not yet reached the stream below. */
+    private boolean encoderEnded;
 
     public PrintStream(OutputStream out) {
         this(out, false);
@@ -104,6 +106,11 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
         }
     }
 
+    /**
+     * Writes what the encoder still holds, calls {@link #flush} and closes the stream below. A
+     * call during this one, or after one that threw, does nothing. As on the JVM, printing any
+     * text before the stream below is asked to close throws {@code IllegalStateException}.
+     */
     @Override
     public void close() {
         synchronized (this) {
@@ -111,11 +118,20 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
                 return;
             }
             inClose = true;
+            encoderEnded = true;
             try {
-                text.finish(this);
+                try {
+                    text.finish(this);
+                } catch (IOException e) {
+                    failed = true;
+                }
                 flush();
-                // Subclasses see a nested close() call here, as on the JVM.
+                // As on the JVM, an override of close is called again before the target closes.
                 close();
+            } finally {
+                encoderEnded = false;
+            }
+            try {
                 out.close();
             } catch (IOException e) {
                 failed = true;
@@ -180,8 +196,16 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
 
     private void writeText(CharBuffer chars, boolean endLine) {
         synchronized (this) {
+            // Once close has begun the encoder takes no more text, even if close threw.
+            if (inClose) {
+                if (!encoderEnded) {
+                    failed = true;
+                } else if (endLine || chars.hasRemaining()) {
+                    throw new IllegalStateException("Current state = FLUSHED, new state = CODING");
+                }
+                return;
+            }
             try {
-                ensureOpen();
                 boolean flush = autoFlush && (endLine || indexOfNewLine(chars));
                 text.encode(chars, this);
                 if (endLine) {

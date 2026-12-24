@@ -51,18 +51,20 @@ public class FileInputStream extends InputStream {
 
     @Override
     public int read(byte[] b, int off, int len) throws IOException {
-        if (off < 0 || len < 0 || len > b.length - off) {
+        Objects.requireNonNull(b);
+        if (off < 0 || len < 0 || off > b.length - len) {
             throw new IndexOutOfBoundsException();
         }
-        ensureOpen();
+        // As on the JVM, a read of nothing answers 0 once the stream is closed too.
         if (len == 0) {
             return 0;
         }
-        int n = NativeFiles.read(descriptor.number(), b, off, len);
-        if (n < 0) {
-            throw new IOException(NativeFiles.message(-n));
+        ensureOpen();
+        int result = NativeFiles.read(descriptor.number(), b, off, len);
+        if (result < 0) {
+            throw new IOException(NativeFiles.message(-result));
         }
-        return n == 0 ? -1 : n;
+        return result > 0 ? result : -1;
     }
 
     @Override

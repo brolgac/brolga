@@ -1,10 +1,11 @@
 package java.io;
 
-import java.util.Iterator;
-import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Spliterator;
+import java.util.Spliterators;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 /**
  * A reader that buffers another. A line ends at '\n', '\r' or "\r\n"; after a line that ends with
@@ -50,35 +51,39 @@ public class BufferedReader extends Reader {
      * its read-ahead limit. Returns false at end of input.
      */
     private boolean fill() throws IOException {
-        int dst = 0;
-        if (mark >= 0) {
-            int kept = pos - mark;
-            if (kept >= readAheadLimit) {
-                mark = -1;
-                markInvalidated = true;
-            } else {
-                if (readAheadLimit > buf.length) {
-                    char[] larger = new char[readAheadLimit];
-                    System.arraycopy(buf, mark, larger, 0, kept);
-                    buf = larger;
-                } else {
-                    System.arraycopy(buf, mark, buf, 0, kept);
-                }
-                mark = 0;
-                dst = kept;
-            }
-        }
-        pos = dst;
-        count = dst;
-        int n;
+        int kept = keepMarked();
+        pos = kept;
+        count = kept;
+        int added;
         do {
-            n = in.read(buf, dst, buf.length - dst);
-        } while (n == 0);
-        if (n > 0) {
-            count = dst + n;
-            return true;
+            added = in.read(buf, kept, buf.length - kept);
+        } while (added == 0);
+        if (added < 0) {
+            return false;
         }
-        return false;
+        count += added;
+        return true;
+    }
+
+    /**
+     * Moves the marked chars to the front of a buffer that holds the read-ahead limit, and
+     * returns how many there are. Drops a mark that reading further would take past its limit.
+     */
+    private int keepMarked() {
+        if (mark < 0) {
+            return 0;
+        }
+        int held = pos - mark;
+        if (held >= readAheadLimit) {
+            mark = -1;
+            markInvalidated = true;
+            return 0;
+        }
+        char[] target = buf.length < readAheadLimit ? new char[readAheadLimit] : buf;
+        System.arraycopy(buf, mark, target, 0, held);
+        buf = target;
+        mark = 0;
+        return held;
     }
 
     private boolean available() throws IOException {
@@ -87,16 +92,17 @@ public class BufferedReader extends Reader {
 
     /** Drops a '\n' that ends a "\r\n" pair whose '\r' ended the last line. */
     private boolean skipPendingLF() throws IOException {
-        if (afterCR) {
+        while (available()) {
+            if (!afterCR) {
+                return true;
+            }
             afterCR = false;
-            if (!available()) {
-                return false;
+            if (buf[pos] != '\n') {
+                return true;
             }
-            if (buf[pos] == '\n') {
-                pos++;
-            }
+            pos++;
         }
-        return available();
+        return false;
     }
 
     @Override
@@ -110,40 +116,58 @@ public class BufferedReader extends Reader {
         }
     }
 
+    /**
+     * Reads until one of the three ends the documentation names: {@code len} chars, the source's
+     * -1, or a source that is not ready. A source's answer of 0 ends the call too when the source
+     * read into {@code cbuf} (BrReadProbe "0 first, direct", "0 after chars, direct"). When the
+     * source throws, the chars already copied count as read ("source throws after chars").
+     */
     @Override
     public int read(char[] cbuf, int off, int len) throws IOException {
         synchronized (lock) {
-            Objects.checkFromIndexSize(off, len, cbuf.length);
             ensureOpen();
+            Objects.checkFromIndexSize(off, len, cbuf.length);
             if (len == 0) {
                 return 0;
             }
-            int n = readOnce(cbuf, off, len);
-            if (n <= 0) {
-                return n;
-            }
-            while (n < len && in.ready()) {
-                int k = readOnce(cbuf, off + n, len - n);
-                if (k <= 0) {
-                    break;
+            if (afterCR) {
+                // afterCR stays set until there is a char to look at (BrReadProbe "pending CR, end
+                // first" and "source throws"). The first char after the '\n' is buffered even for
+                // a large len ("LF alone then more, len 9").
+                if (!available()) {
+                    return -1;
                 }
-                n += k;
+                if (buf[pos] == '\n') {
+                    pos++;
+                }
+                afterCR = false;
+                if (!available()) {
+                    return -1;
+                }
             }
-            return n;
+            int copied = 0;
+            do {
+                if (pos == count) {
+                    int wanted = len - copied;
+                    if (mark < 0 && wanted >= buf.length) {
+                        int got = in.read(cbuf, off + copied, wanted);
+                        if (got <= 0) {
+                            return copied > 0 ? copied : got;
+                        }
+                        copied += got;
+                        continue;
+                    }
+                    if (!fill()) {
+                        return copied > 0 ? copied : -1;
+                    }
+                }
+                int n = Math.min(len - copied, count - pos);
+                System.arraycopy(buf, pos, cbuf, off + copied, n);
+                pos += n;
+                copied += n;
+            } while (copied < len && in.ready());
+            return copied;
         }
-    }
-
-    private int readOnce(char[] cbuf, int off, int len) throws IOException {
-        if (pos >= count && len >= buf.length && mark < 0 && !afterCR) {
-            return in.read(cbuf, off, len);
-        }
-        if (!skipPendingLF()) {
-            return -1;
-        }
-        int n = Math.min(len, count - pos);
-        System.arraycopy(buf, pos, cbuf, off, n);
-        pos += n;
-        return n;
     }
 
     public String readLine() throws IOException {
@@ -183,21 +207,18 @@ public class BufferedReader extends Reader {
 
     @Override
     public long skip(long n) throws IOException {
+        if (n < 0) {
+            throw new IllegalArgumentException("skip value is negative");
+        }
         synchronized (lock) {
-            if (n < 0L) {
-                throw new IllegalArgumentException("skip value is negative");
-            }
             ensureOpen();
-            long left = n;
-            while (left > 0) {
-                if (!skipPendingLF()) {
-                    break;
-                }
-                int k = (int) Math.min(left, count - pos);
-                pos += k;
-                left -= k;
+            long skipped = 0;
+            while (skipped < n && skipPendingLF()) {
+                int step = (int) Math.min(n - skipped, count - pos);
+                pos += step;
+                skipped += step;
             }
-            return n - left;
+            return skipped;
         }
     }
 
@@ -205,15 +226,11 @@ public class BufferedReader extends Reader {
     public boolean ready() throws IOException {
         synchronized (lock) {
             ensureOpen();
-            if (afterCR) {
-                if (pos >= count && in.ready()) {
-                    fill();
-                }
-                if (pos < count) {
-                    afterCR = false;
-                    if (buf[pos] == '\n') {
-                        pos++;
-                    }
+            // A '\n' that ends a "\r\n" pair is not input, so drop it if that cannot block.
+            if (afterCR && (pos < count || in.ready() && fill())) {
+                afterCR = false;
+                if (buf[pos] == '\n') {
+                    pos++;
                 }
             }
             return pos < count || in.ready();
@@ -268,30 +285,24 @@ public class BufferedReader extends Reader {
 
     /** Reads each line when the stream asks for it. */
     public Stream<String> lines() {
-        return Stream.__jrtFromIterator(() -> new Iterator<String>() {
-            private String line;
-
+        Spliterator<String> source = new Spliterators.AbstractSpliterator<String>(
+                Long.MAX_VALUE, Spliterator.ORDERED | Spliterator.NONNULL) {
             @Override
-            public boolean hasNext() {
+            public boolean tryAdvance(Consumer<? super String> action) {
+                Objects.requireNonNull(action);
+                String line;
+                try {
+                    line = readLine();
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
                 if (line == null) {
-                    try {
-                        line = readLine();
-                    } catch (IOException e) {
-                        throw new UncheckedIOException(e);
-                    }
+                    return false;
                 }
-                return line != null;
+                action.accept(line);
+                return true;
             }
-
-            @Override
-            public String next() {
-                if (!hasNext()) {
-                    throw new NoSuchElementException();
-                }
-                String next = line;
-                line = null;
-                return next;
-            }
-        }, Spliterator.ORDERED | Spliterator.NONNULL);
+        };
+        return StreamSupport.stream(source, false);
     }
 }

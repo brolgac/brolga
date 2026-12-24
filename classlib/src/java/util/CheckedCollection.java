@@ -131,10 +131,11 @@ class CheckedCollection<E> implements Collection<E> {
 
     /** Returns {@code o}, or throws the JDK's exception when it is not an instance of {@code type}. */
     static <T> T check(Class<T> type, Object o) {
-        if (o != null && !type.isInstance(o)) {
+        try {
+            return type.cast(o);
+        } catch (ClassCastException e) {
             throw new ClassCastException("Attempt to insert " + o.getClass()
                     + " element into collection with element type " + type);
         }
-        return type.cast(o);
     }
 }

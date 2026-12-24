@@ -30,6 +30,7 @@ public class Executors {
     }
 
     public static ExecutorService newCachedThreadPool(ThreadFactory threadFactory) {
+        // A task is handed straight to an idle thread, or a new thread is made for it.
         return new ThreadPoolExecutor(0, Integer.MAX_VALUE, 60, TimeUnit.SECONDS, new SynchronousQueue<>(),
                 threadFactory);
     }

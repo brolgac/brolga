@@ -256,7 +256,40 @@ public class FilesPermissions {
     record Custom(String name, Object value) implements FileAttribute<Object> {
     }
 
+    /** An attribute that says when it is asked for its name and for its value. */
+    static FileAttribute<Object> logged(StringBuilder calls, String id, String name, Object value) {
+        return new FileAttribute<Object>() {
+            @Override
+            public String name() {
+                calls.append(id).append(".name ");
+                return name;
+            }
+
+            @Override
+            public Object value() {
+                calls.append(id).append(".value ");
+                return value;
+            }
+        };
+    }
+
+    static void attributeCalls() {
+        StringBuilder calls = new StringBuilder();
+        FileAttribute<Object> read = logged(calls, "read", "unix:permissions", Set.of(PosixFilePermission.OWNER_READ));
+        FileAttribute<Object> write = logged(calls, "write", "posix:permissions", Set.of(PosixFilePermission.OWNER_WRITE));
+        check("a repeated attribute", () -> mode(Files.createFile(Path.of("logged1"), read, write, read)));
+        System.out.println(calls);
+        calls.setLength(0);
+        check("a refused attribute after a good one",
+                () -> Files.createDirectory(Path.of("logged2"), read, logged(calls, "owner", "posix:owner", "x"), write));
+        System.out.println(calls);
+        calls.setLength(0);
+        check("an attribute without a name", () -> Files.createFile(Path.of("logged3"), logged(calls, "none", null, "x")));
+        System.out.println(calls);
+    }
+
     static void initialAttributes() {
+        attributeCalls();
         String[] texts = { "rwxrwxrwx", "rwx------", "rw-r-----", "---------", "r--r--r--", "rwxr-xr-x", "-w--w--w-",
             "rwxrwx---", "--x------" };
         int n = 0;

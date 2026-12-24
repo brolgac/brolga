@@ -67,18 +67,18 @@ sealed interface Rx {
      */
     static boolean fixedLength(Rx rx) {
         return switch (rx) {
-            case Empty e -> true;
-            case One o -> o.test() != LookBehindLimit.UNMEASURED;
-            case Literal l -> true;
-            case LineBreak b -> true;
-            case Anchor a -> true;
-            case Look l -> true;
+            case Choice c -> false;
             case BackReference b -> false;
+            case Repeat r -> r.min() == r.max() && fixedLength(r.body());
             case Sequence s -> allFixedLength(s.items());
             case Capture c -> fixedLength(c.body());
-            case Choice c -> false;
             case Atomic a -> fixedLength(a.body());
-            case Repeat r -> r.min() == r.max() && fixedLength(r.body());
+            case Empty e -> true;
+            case One o -> true;
+            case Literal l -> true;
+            case Look l -> true;
+            case Anchor a -> true;
+            case LineBreak b -> true;
         };
     }
 
@@ -89,7 +89,7 @@ sealed interface Rx {
      */
     static boolean choiceFree(Rx rx) {
         return switch (rx) {
-            case Choice c -> false;
+            case Choice _ -> false;
             case Repeat r -> r.min() == r.max() && choiceFree(r.body());
             case Sequence s -> allChoiceFree(s.items());
             case Capture c -> choiceFree(c.body());

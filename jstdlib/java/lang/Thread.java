@@ -327,27 +327,17 @@ public class Thread implements Runnable {
     }
 
     public State getState() {
-        if (life == UNSTARTED) {
-            return State.NEW;
-        }
-        if (life == ENDED) {
-            return State.TERMINATED;
-        }
         if (Threads.cooperative()) {
-            switch (Scheduler.state(handle)) {
-                case 1:
-                    return State.RUNNABLE;
-                case 2:
-                    return State.BLOCKED;
-                case 3:
-                    return State.WAITING;
-                case 4:
-                    return State.TIMED_WAITING;
-                default:
-                    return State.TERMINATED;
+            if (life == ALIVE) {
+                return State.values()[Scheduler.state(handle)];
             }
+        } else if (this == currentThread()) {
+            return State.RUNNABLE;
+        } else if (life == ALIVE) {
+            // Only "main" can be alive and not running: `exit` or a signal stopped it for the hooks.
+            return State.WAITING;
         }
-        return State.RUNNABLE;
+        return life == UNSTARTED ? State.NEW : State.TERMINATED;
     }
 
     public final String getName() {
@@ -518,13 +508,17 @@ public class Thread implements Runnable {
     }
 
     public static void sleep(long millis, int nanos) throws InterruptedException {
+        checkTimeout(millis, nanos);
+        sleepNanos(toNanos(millis, nanos));
+    }
+
+    private static void checkTimeout(long millis, int nanos) {
         if (millis < 0) {
             throw new IllegalArgumentException("timeout value is negative");
         }
         if (nanos < 0 || nanos > 999_999) {
             throw new IllegalArgumentException("nanosecond timeout value out of range");
         }
-        sleepNanos(toNanos(millis, nanos));
     }
 
     /** A negative duration returns at once, interrupted or not. */
@@ -567,12 +561,7 @@ public class Thread implements Runnable {
     }
 
     public final void join(long millis, int nanos) throws InterruptedException {
-        if (millis < 0) {
-            throw new IllegalArgumentException("timeout value is negative");
-        }
-        if (nanos < 0 || nanos > 999_999) {
-            throw new IllegalArgumentException("nanosecond timeout value out of range");
-        }
+        checkTimeout(millis, nanos);
         joinNanos(toNanos(millis, nanos), millis == 0 && nanos == 0);
     }
 

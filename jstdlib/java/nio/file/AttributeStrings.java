@@ -144,6 +144,7 @@ final class AttributeStrings {
         return map.get(namesOf(attribute));
     }
 
+    @SuppressWarnings("unchecked")
     static void set(Path path, String attribute, Object value, LinkOption[] options) throws IOException {
         UnixPath.of(path);
         Objects.requireNonNull(attribute);
@@ -168,7 +169,8 @@ final class AttributeStrings {
                 // The file system takes no creation time to set.
                 FileTime ignored = (FileTime) value;
             }
-            case "permissions" -> AttributeViews.setPermissions(path, follow, permissions(value));
+            // Each element is checked as the mode is made, before the file changes.
+            case "permissions" -> AttributeViews.setPermissions(path, follow, (Set<PosixFilePermission>) value);
             case "owner" -> AttributeViews.setOwner(path, follow, (UserPrincipal) value);
             case "group" -> AttributeViews.setGroup(path, follow, (GroupPrincipal) value);
             case "mode" -> AttributeViews.setMode(path, follow, (Integer) value);
@@ -176,14 +178,5 @@ final class AttributeStrings {
             case "gid" -> AttributeViews.setOwnerAndGroup(path, follow, -1, (Integer) value);
             default -> throw new AssertionError(name);
         }
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Set<PosixFilePermission> permissions(Object value) {
-        Set<PosixFilePermission> set = (Set<PosixFilePermission>) value;
-        for (Object element : set) {
-            PosixFilePermission checked = (PosixFilePermission) element;
-        }
-        return set;
     }
 }

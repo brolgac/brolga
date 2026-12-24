@@ -107,18 +107,20 @@ public interface CompletionStage<T> {
 
     default CompletionStage<T> exceptionallyComposeAsync(
             Function<Throwable, ? extends CompletionStage<T>> fn) {
+        // As exceptionallyAsync, with one more thenCompose for the stage that fn returns.
         return handle((value, thrown) -> thrown == null
                 ? this
-                : this.handleAsync((v, t) -> fn.apply(t)).thenCompose(stage -> stage))
-                .thenCompose(stage -> stage);
+                : handleAsync((v, t) -> fn.apply(t)).thenCompose(stage -> stage)).thenCompose(stage -> stage);
     }
 
     default CompletionStage<T> exceptionallyComposeAsync(
             Function<Throwable, ? extends CompletionStage<T>> fn, Executor executor) {
-        return handle((value, thrown) -> thrown == null
-                ? this
-                : this.handleAsync((v, t) -> fn.apply(t), executor).thenCompose(stage -> stage))
-                .thenCompose(stage -> stage);
+        // handle only reports the failure; thenCompose then picks the stage to continue with, and
+        // the second thenCompose takes off the layer handleAsync puts around fn's stage.
+        return handle((value, thrown) -> thrown)
+                .thenCompose(thrown -> thrown == null
+                        ? this
+                        : handleAsync((v, t) -> fn.apply(t), executor).thenCompose(stage -> stage));
     }
 
     CompletionStage<T> exceptionally(Function<Throwable, ? extends T> fn);

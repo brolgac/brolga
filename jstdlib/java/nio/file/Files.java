@@ -488,18 +488,7 @@ public final class Files {
     private static int initialMode(FileAttribute<?>[] attrs, int defaultMode) {
         int mode = defaultMode;
         for (FileAttribute<?> attribute : attrs) {
-            String name = Objects.requireNonNull(attribute).name();
-            if (!name.equals("posix:permissions") && !name.equals("unix:permissions")) {
-                throw new UnsupportedOperationException("'" + name + "' not supported as initial attribute");
-            }
-            Object value = Objects.requireNonNull(attribute.value());
-            @SuppressWarnings("unchecked")
-            Set<PosixFilePermission> permissions = (Set<PosixFilePermission>) value;
-            int bits = 0;
-            for (Object element : permissions) {
-                bits |= 0400 >> ((PosixFilePermission) element).ordinal();
-            }
-            mode = bits;
+            mode = StatAttributes.initialBits(attribute);
         }
         return mode;
     }
@@ -782,14 +771,21 @@ public final class Files {
         return Stream.<Path>__jrtFromIterator(() -> matches, 0).onClose(walk::close);
     }
 
+    /**
+     * The failure to list {@code dir} when a name in it does not decode. The JVM keeps such names
+     * as raw bytes; paths here are strings, so the listing fails.
+     */
+    static IOException undecodableName(Path dir) {
+        return new IOException(dir + ": an entry name cannot be represented as a path in the "
+                + "file system's charset");
+    }
+
     static List<Path> entries(Path dir) throws IOException {
         int[] errno = new int[1];
         String[] names = NativeFiles.listExact(UnixPath.of(dir).systemPath(), errno);
         if (names == null) {
             if (errno[0] == NativeFiles.EILSEQ) {
-                // The JVM keeps such names as raw bytes; paths here are strings, so the listing fails.
-                throw new IOException(dir + ": an entry name cannot be represented as a path in the "
-                        + "file system's charset");
+                throw undecodableName(dir);
             }
             if (errno[0] == NativeFiles.ENOTDIR) {
                 throw new NotDirectoryException(dir.toString());

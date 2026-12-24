@@ -30,6 +30,11 @@ fn a_hand_driven_clock_runs_window_and_expiry_logic_like_openjdk() {
 }
 
 #[test]
+fn logging_source_text_matches_openjdk() {
+    assert_fixture_parity_all_modes("LoggingSourceText", &[]);
+}
+
+#[test]
 fn logging_matches_openjdk() {
     for zone in ["America/Los_Angeles", "Asia/Kathmandu"] {
         assert_fixture_parity_all_modes("LoggingBasics", &[("TZ", zone)]);
@@ -313,6 +318,20 @@ fn system_logger_matches_openjdk() {
     ] {
         assert_fixture_parity_all_modes(fixture, &[]);
     }
+}
+
+/// Period.parse's numbers at their limits, what each refusal carries, and which of two faults in
+/// one text is reported.
+#[test]
+fn period_numbers_are_refused_as_the_jvm_refuses_them() {
+    assert_fixture_parity_all_modes("TimePeriodNumbers", &[]);
+}
+
+/// Formatter.formatMessage: what it asks of a program's record and bundle, what a failure of
+/// each call leads to, and that it holds no monitor.
+#[test]
+fn format_message_asks_and_fails_as_the_jvm_does() {
+    assert_fixture_parity_all_modes("LoggingFormatCalls", &[]);
 }
 
 /// java.time's dates, local times and durations, with the English text tables, every chronology's
@@ -1176,6 +1195,16 @@ fn time_providers_match_java_cp() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn chronology_resolves_months_and_days_as_openjdk() {
+    assert_fixture_parity_all_modes("TimeResolveDate", &[]);
+}
+
+#[test]
+fn chronology_resolves_years_of_era_as_openjdk() {
+    assert_fixture_parity_all_modes("TimeResolveEra", &[]);
 }
 
 #[test]
