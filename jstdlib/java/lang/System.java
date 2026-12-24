@@ -47,7 +47,7 @@ public final class System {
     private static final int HOST_PROPERTIES = 1;
 
     static {
-        Charset charset = localeCharset();
+        Charset charset = charset(localeEncoding());
         in = new BufferedInputStream(new DescriptorInputStream(0));
         // A 128-byte buffer: write(int) bytes reach the descriptor when 128 accumulate, at a
         // newline, or at the next print, write(byte[]) or flush. They are lost at exit.
@@ -214,12 +214,12 @@ public final class System {
         return environment;
     }
 
-    /** A runtime block of NUL-terminated strings, decoded in the locale's charset. */
+    /** A runtime block of NUL-terminated strings, decoded in the charset of the host's text. */
     private static String[] hostStrings(int which) {
         // A call with no room returns the length to ask for.
         byte[] block = new byte[fillHost(which, new byte[0])];
         fillHost(which, block);
-        Charset charset = localeCharset();
+        Charset charset = charset(hostEncoding());
         List<String> strings = new ArrayList<>();
         int start = 0;
         for (int i = 0; i < block.length; i++) {
@@ -235,8 +235,8 @@ public final class System {
         return which == ENVIRONMENT ? environmentBlock(buf) : hostPropertiesBlock(buf);
     }
 
-    private static Charset localeCharset() {
-        return switch (localeEncoding()) {
+    private static Charset charset(int encoding) {
+        return switch (encoding) {
             case 0 -> StandardCharsets.UTF_8;
             case 1 -> StandardCharsets.US_ASCII;
             case 2 -> StandardCharsets.ISO_8859_1;
@@ -271,6 +271,12 @@ public final class System {
 
     /** The charset the locale selects: 0 for UTF-8, 1 for US-ASCII, 2 for ISO-8859-1, 3 for ISO-8859-15. */
     private static native int localeEncoding();
+
+    /**
+     * The charset of the environment and the host's properties, by the same numbers: the locale's,
+     * and UTF-8 on macOS, where the JVM reads both so in every locale (fixture HostText547).
+     */
+    private static native int hostEncoding();
 
     /** Copies the environment block into {@code buf}; returns the block's full length. */
     private static native int environmentBlock(byte[] buf);
