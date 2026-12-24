@@ -4344,3 +4344,314 @@ verdict = "ours"
 ground = "ours"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
 reason = "Pair recognition follows Pattern. Retaining a decoded non-low unit for nextCodePoint and hiding it from syntax is a choice specific to this parser."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntrySet.add(Map.Entry<K,V>)"
+sha256 = "384c362af784c90fdf89fb0091f407ec3c80ff439dcfe47f20301bc85c5638aa"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Map.entrySet excludes add. The probe confirms refusal even for null, while a raw non-entry fails the entry cast."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntrySet.addAll(Collection<?extendsMap.Entry<K,V>>)"
+sha256 = "5563afdc6f8cacde870067ecec4fd7683ed14b77fccdc6f4ff099b1baa4346b1"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Map.entrySet excludes addAll. Empty, null and malformed collections all give the same refusal, making an unconditional throw natural."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntrySet.remove(Object)"
+sha256 = "86460ad0211bd690c94e165a7243d7b691815a9880a01b64752915e088de44f6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "CheckedEntryRemove observes eager key then value reads even on empty and bypasses hostile equals. A standard immutable entry is a routine snapshot also used in putAll."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.checked(BiFunction<?superK,?superV,?extendsV>)"
+sha256 = "51a52bf8189b9f24009b5a9eef982c268db303f5138a5f8c9950168da5d43e15"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "CheckedMapMethods shows the callback precedes the bad-key error even with a bad result. Reusing a BiFunction across three callers is routine."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.compute(K,BiFunction<?superK,?superV,?extendsV>)"
+sha256 = "36351078545871982bf0091cb0040b6dbe50cf8acd69a7453b46d11a4943b84f"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The inner compute marker, null rejection on Map.of and callback before key failure constrain the wrapper. Sharing the result check is routine."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.computeIfAbsent(K,Function<?superK,?extendsV>)"
+sha256 = "959794ae5548d87ecbc21e5a1bd86634d24d03b8d8b9b6463bea1b740cd6a083"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Null callbacks fail even on immutable maps. CheckedMapMethods shows backing-map rejection or callback then key check, depending on the map."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.computeIfPresent(K,BiFunction<?superK,?superV,?extendsV>)"
+sha256 = "b212c510cbab10f2297cf368d8be2a1ed3c0b8a649ca58f6df66c487b2d667c9"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "An absent wrong key can pass untouched, but a present wrong key fails after the callback even for a null result. The inner override runs."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.forEach(BiConsumer<?superK,?superV>)"
+sha256 = "e0c671e72480fa086108ff231dc430d542a6b14ee45a517a60247797b429b565"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Direct forwarding is a standard wrapper idiom. The inner forEach marker distinguishes it from iteration over entries."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.keySet()"
+sha256 = "e64190f15b4166cb5996f0f7f3f196c1295bb8a713b59f96c67983af5b198959"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The own key set identity test returns true. Returning the backing set directly is the simplest way to preserve that result."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.merge(K,V,BiFunction<?superV,?superV,?extendsV>)"
+sha256 = "3fee1663eceb19906bf753b3ee5680cffeceef32f523a1fbdf04aa29b87cf038"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Null function wins over bad key, bad key wins over bad value, and an invalid callback result fails after invocation. The inner merge marker confirms dispatch."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.putIfAbsent(K,V)"
+sha256 = "a7e4253c5dd67429e2c16de75123a132a7895da154b0eb0b381912551635d75c"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "An existing key does not spare a bad value from rejection. The inner override runs on valid input and the checks follow this class’s put idiom."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.replace(K,V)"
+sha256 = "2a45904aa46d6a93b96be5119c13344c0541f06f4a9a1f88c93ff4b8699fc9ea"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The absent key case 2,5 still fails the value check. The recording map observes two-argument replace and k,5 reports the key first."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.replace(K,V,V)"
+sha256 = "27143ffcb5c58cfb22a7f4fcc0d6f36b26cd650835ef33081931bda1df3c9850"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Wrong old value returns false, while a mismatching old value does not hide a bad replacement. The recording map observes the three-argument overload."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.replaceAll(BiFunction<?superK,?superV,?extendsV>)"
+sha256 = "a3870d4cacad046340ee4a319efce80a0c75778661333e3bdc16843a6354882e"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The inner replaceAll override runs. Null fails even on empty maps, and callback output precedes both wrong-key and bad-result failures."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.values()"
+sha256 = "db4decced3483337d837534e69e39ed1c89c2533f5883e86dd99a9e963e45c60"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The own values comparison proves reference identity on the probe map. Direct forwarding naturally preserves it."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntry.CheckedEntry(Map.Entry<K,V>)"
+sha256 = "cf7c1bef597070a523073caa4d53e3c33d0c3d7652061371d938ce5e21aea499"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Saving the sole delegate is routine constructor wiring."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntry.equals(Object)"
+sha256 = "aedf9d61bbbd3b832592976967e59052a00413a3d7ab08a8eddb4312e51336fd"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Forwarding equality is ordinary wrapper code."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntry.getKey()"
+sha256 = "4a4464935ec39230b53de67bace62010c463d5b8cafa5560c9008e52d65e3cb1"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "A single getter call is the conventional way to preserve the backing key."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntry.getValue()"
+sha256 = "3409ce4931e49247d45db5abb150e3b541753ad967756896eea8f96ad952ecac"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "A live value read naturally uses the delegate getter."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntry.hashCode()"
+sha256 = "aebd14179c6b509dd5c5d859ee04c8709d817973b4e0cdaa16c3c5bd86cc0714"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Reusing the entry hash is standard delegation."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntry.setValue(V)"
+sha256 = "8f45faa4b4906645e87f02e0d70162183e449f4cacc0afbef90d41f044d05e20"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Immediate type rejection and write-through with the old value returned explain the entire operation."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntry.toString()"
+sha256 = "945f36aeb811ae28d57f83165d57898cdd16b34f95253c7fae3e4026bc532e38"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Passing through the entry display is routine."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntrySet.<anonymous1>.hasNext()"
+sha256 = "cdf6c7f8d2b1e2a9da4b72e9dae6f421c9b320445ec6691cb26c6602cc930bbc"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The backing iterator already tracks availability."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntrySet.<anonymous1>.next()"
+sha256 = "1242d2d278a856ae2e3dec738b5fbb18df9f048ce696084dafc58aa69f9e1285"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The checkedMap guarantee extends to writes through each returned entry."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntrySet.<anonymous1>.remove()"
+sha256 = "6efb2323b09031bc4ba9eb111a2dd00ef83c7e2da1568bc62644e0cc998ac3c7"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Map.entrySet explicitly requires removal via the iterator."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntrySet.clear()"
+sha256 = "95d7b30ed3e41cb1c3cc7fb55b89d0a8bc59a388c39fda2f14d8f69d6c7cd856"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Forwarding clear to the backing set is routine."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntrySet.iterator()"
+sha256 = "792d0273541ebb590de27fba5490c1a9001caa8c6030cf3910985d8cb273ca35"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The anonymous iterator is a standard adapter with only one transformed result."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntrySet.size()"
+sha256 = "3e5729a8dfb4c9b17b6db014be792139954f69c172046b581ae414b5687f42d9"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Reading the backing set size is ordinary delegation."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.checkKey(Object)"
+sha256 = "b250ff4d4390e73ecc67f6587761955c49fdff62122ac141b0672d2c9d295f3d"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Casting to obtain a typed key and translating a failed cast fits the local call sites."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.checkValue(Object)"
+sha256 = "1d528f92a378b140fba97cc766ad07ac55db984e031e44da5c811cc8aac60fd9"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The typed value helper serves both map writes and entry writes independently of the key."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.entrySet()"
+sha256 = "6aa86c11a640ddcb21a39ebbc71efdb38dac094116c491faed9bb0cb20d545e8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Constructing a view in its accessor is conventional."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.equals(Object)"
+sha256 = "9cbb364713734c91c42a4fb16913544dd9ba8050ed18ed998a621e8ced9c8f2e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "An identity shortcut followed by delegated equality is a standard idiom."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.hashCode()"
+sha256 = "046cb37903096b5931e205a274421676787a3242142a42587be8ed58e4b3cec0"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The backing map already computes the hash for these mappings."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.put(K,V)"
+sha256 = "95b77a167b1afdf892a0e7a1a5b7a013b7b75cfc5152ef8475f34beff8649010"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Checking both arguments before insertion and returning the prior value follows checkedMap and Map.put."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.remove(Object,Object)"
+sha256 = "f60dd6b8b2d42b2efd70363cb0978b557112d46d894e86aace8b17db5b142d6e"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "CheckedMapMethods records the backing two-argument remove call and its true result."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.toString()"
+sha256 = "5dc5f7d5a94b0d1b45002a8406dfcdd4c6c9af4f4e126d78b5b391569c64b68a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Delegating display is standard for a transparent map view."
