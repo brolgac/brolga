@@ -73,6 +73,13 @@ fn rewritten_library_callbacks_match_openjdk() {
     assert_fixture_parity_all_modes("Rewrite464Callbacks", &[]);
 }
 
+/// What `Files.copy` from a stream refuses first, calls on the stream and the options, leaves at
+/// the target and returns.
+#[test]
+fn files_copy_from_a_stream_matches_openjdk() {
+    assert_fixture_parity_all_modes("FilesCopyStream", &[]);
+}
+
 #[test]
 fn checksum_values_match_openjdk() {
     assert_fixture_parity_all_modes("ChecksumValues", &[]);

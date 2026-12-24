@@ -2857,6 +2857,21 @@ fn future_outcomes_match_openjdk() {
     assert_fixture_parity_all_modes("FutureOutcomes", &[]);
 }
 
+/// `ExecutorCompletionService` on executors that hold their tasks: tasks that finish, fail, are
+/// cancelled, are run twice or are rejected, the executor's own futures, a queue the program
+/// gives, null arguments, and an interrupt before `take` or `poll`.
+#[test]
+fn completion_service_methods_match_openjdk() {
+    assert_fixture_parity_all_modes("CompletionServiceMethods", &[]);
+}
+
+/// `ExecutorCompletionService` with threads: waiters served in arrival order, an interrupt in
+/// `take` and in a timed `poll`, and a cancelled, a failed and a rejected task.
+#[test]
+fn completion_service_threads_match_openjdk() {
+    assert_fixture_parity_all_modes("CompletionServiceThreads", &[]);
+}
+
 /// The `CHAIN_LENGTH` of the fixtures that complete long chains of stages. A collection on every
 /// allocation takes time in proportion to the live heap, so under GC stress they are shorter.
 fn chain_length() -> &'static str {
