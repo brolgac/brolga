@@ -3,8 +3,10 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 use brolgac::{
@@ -14,9 +16,10 @@ use tempfile::TempDir;
 
 use super::common::{
     CachedJavac, assert_same_output, collect_files_with_ext, compile_java_stages,
-    compile_program_to_executable_with_opts, copy_dir, fixture, javac_class_dir, javac_command,
-    javac_with_stdlib, jspecify_annotations_cp, run_tool, runtime_staticlib, stdlib_classes,
-    stdlib_dir, test_build, workspace_root,
+    compile_program_to_executable_with_opts, copy_dir, fixture, fixtures_dir, javac_class_dir,
+    javac_command, javac_with_stdlib, join_rethrowing, jspecify_annotations_cp, run_tool,
+    runtime_staticlib, spawn_in_test, stdlib_classes, stdlib_dir, test_build, under_asan,
+    workspace_root,
 };
 use crate::{
     compile_cache, javac_cache, oracle,
@@ -4200,4 +4203,130 @@ fn a_refused_build_is_answered_as_the_agents_guide_says() {
     let out = run_as_written(dir, &all);
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).contains("error["));
+}
+
+/// The executables of the program `source` built on one thread and on eight.
+fn built_on_one_thread_and_on_eight(source: &Path) -> [Vec<u8>; 2] {
+    let ann_cp = jspecify_annotations_cp();
+    let workdir = TempDir::new().expect("temp folder");
+    let classes = workdir.path().join("classes");
+    let javac = javac_command()
+        .arg("-cp")
+        .arg(ann_cp)
+        .arg("-d")
+        .arg(&classes)
+        .arg(source)
+        .cached_output()
+        .expect("run javac");
+    assert!(
+        javac.status.success(),
+        "{}",
+        String::from_utf8_lossy(&javac.stderr)
+    );
+    let mut paths = Vec::new();
+    collect_files_with_ext(&classes, "class", &mut paths);
+    paths.sort();
+    let mut binaries = stdlib_classes().to_vec();
+    binaries.extend(paths.iter().map(|p| fs::read(p).expect("a class file")));
+    let entry = source
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .expect("a fixture has a UTF-8 stem");
+    [1, 8].map(|threads| {
+        let exe = workdir.path().join(format!("{entry}-{threads}"));
+        compile_program_to_executable_with_opts(
+            &binaries,
+            entry,
+            runtime_staticlib(),
+            &exe,
+            OptConfig {
+                jobs: NonZeroUsize::new(threads),
+                ..OptConfig::all_enabled()
+            },
+        )
+        .unwrap_or_else(|e| panic!("{entry} does not build: {e}"));
+        fs::read(&exe).expect("the built program")
+    })
+}
+
+#[test]
+fn a_build_is_the_same_bytes_on_one_thread_and_on_many() {
+    // Every 29th fixture, so that the sample spans the areas the names group.
+    let mut fixtures = Vec::new();
+    for entry in fs::read_dir(fixtures_dir()).expect("the fixtures folder") {
+        let path = entry.expect("a folder entry").path();
+        if path.extension().is_some_and(|e| e == "java") {
+            fixtures.push(path);
+        }
+    }
+    fixtures.sort();
+    let mut programs: Vec<PathBuf> = fixtures.into_iter().step_by(29).collect();
+    assert!(programs.len() >= 20, "{} fixtures", programs.len());
+    let benchmarks = workspace_root().join("tests").join("benchmarks");
+    let largest = fs::read_dir(&benchmarks)
+        .expect("the benchmarks folder")
+        .map(|entry| entry.expect("a folder entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "java"))
+        .max_by_key(|path| {
+            (
+                fs::metadata(path).expect("a source file").len(),
+                path.clone(),
+            )
+        })
+        .expect("a benchmark");
+    programs.push(largest);
+    programs.push(fixtures_dir().join("CompileThreadsUneven.java"));
+
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let builders: Vec<_> = (0..4)
+            .map(|_| {
+                spawn_in_test(scope, || {
+                    while let Some(source) = programs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let [one, many] = built_on_one_thread_and_on_eight(source);
+                        assert!(one == many, "{}: the builds differ", source.display());
+                    }
+                })
+            })
+            .collect();
+        builders.into_iter().for_each(join_rethrowing);
+    });
+}
+
+/// Threads map far more memory than they use, so a build under a limit on it starts none.
+#[test]
+fn a_build_under_a_memory_limit_passes_however_many_threads_are_asked_for() {
+    // Only Linux holds a process to such a limit, and a sanitized compiler cannot start in one.
+    if !on_linux("Linux only: other systems do not hold a process to a memory limit")
+        || under_asan()
+    {
+        return;
+    }
+    let classes = javac_class_dir(&[fixture("CompileThreadsUneven.java")]);
+    let out = TempDir::new().expect("output folder");
+    // In KiB. The limit is far above what the build takes on one thread, and far below what 64
+    // threads map for a program of this size.
+    for limit in ["-v", "-d"] {
+        let build = Command::new("sh")
+            .arg("-c")
+            .arg(format!("ulimit {limit} 1048576 && exec \"$@\""))
+            .arg("sh")
+            .arg(env!("CARGO_BIN_EXE_brolgac"))
+            .args(["--no-project", "-j64", "--main=CompileThreadsUneven"])
+            .arg("-cp")
+            .arg(classes.path())
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib())
+            .arg("-o")
+            .arg(out.path().join("program"))
+            .output()
+            .expect("run brolgac");
+        assert!(
+            build.status.success(),
+            "ulimit {limit}: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+    }
 }

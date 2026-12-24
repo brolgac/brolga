@@ -5,6 +5,7 @@ both lists; paste them here. The `check` part fails when they have drifted too f
 # compile their programs with the optimizer off. It may lack up to 10 of the printed list, and
 # every test it names must still compile something.
 UNOPT_SAMPLE = [
+    "build::a_build_is_the_same_bytes_on_one_thread_and_on_many",
     "build::the_codegen_verifier_is_on_in_a_test_build_and_changes_no_byte",
     "collections::blocking_queues_differ_from_openjdk_only_where_listed",
     "collections::collections_and_optional_match_openjdk",
