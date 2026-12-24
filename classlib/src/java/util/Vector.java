@@ -45,9 +45,15 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
         if (capacity < 0) {
             throw new IllegalArgumentException("Illegal Capacity: " + capacity);
         }
-        elementData = new Object[capacity];
-        elementCount = 0;
+        startWith(new Object[capacity], 0);
         this.capacityIncrement = capacityIncrement;
+    }
+
+    // Gives the vector an array of its own, holding count elements, with no modification counted.
+    private void startWith(Object[] storage, int count) {
+        elementData = storage;
+        elementCount = count;
+        modCount = 0;
     }
 
     public Vector(Collection<? extends E> collection) {
@@ -120,7 +126,7 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     @Override
     public synchronized boolean add(E object) {
         if (elementCount == elementData.length) {
-            growByOne();
+            growTo(elementCount + 1);
         }
         elementData[elementCount++] = object;
         modCount++;
@@ -148,27 +154,29 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
 
     /** Inserts {@code added} at {@code location}, under the lock. */
     private boolean insertAll(int location, Object[] added) {
+        // Counts as a modification even when there is nothing to add.
         modCount++;
-        int size = added.length;
-        if (size == 0) {
-            return false;
+        openGap(location, added.length);
+        System.arraycopy(added, 0, elementData, location, added.length);
+        return added.length != 0;
+    }
+
+    // Frees count slots at location, growing the array as needed, and adds them to the count.
+    private void openGap(int location, int count) {
+        // The sum may not fit an int, which growTo() refuses.
+        if (count > elementData.length - elementCount) {
+            growTo(elementCount + count);
         }
-        int required = size - (elementData.length - elementCount);
-        if (required > 0) {
-            growBy(required);
+        // An append moves nothing. arraycopy refuses a negative location.
+        if (location != elementCount) {
+            System.arraycopy(elementData, location, elementData, location + count, elementCount - location);
         }
-        int count = elementCount - location;
-        if (count > 0) {
-            System.arraycopy(elementData, location, elementData, location + size, count);
-        }
-        System.arraycopy(added, 0, elementData, location, size);
-        elementCount += size;
-        return true;
+        elementCount += count;
     }
 
     public synchronized void addElement(E object) {
         if (elementCount == elementData.length) {
-            growByOne();
+            growTo(elementCount + 1);
         }
         elementData[elementCount++] = object;
         modCount++;
@@ -187,10 +195,9 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     @SuppressWarnings("unchecked")
     public synchronized Object clone() {
         try {
-            Vector<E> vector = (Vector<E>) super.clone();
-            vector.elementData = Arrays.copyOf(elementData, elementCount);
-            vector.modCount = 0;
-            return vector;
+            Vector<E> copy = (Vector<E>) super.clone();
+            copy.startWith(Arrays.copyOf(elementData, elementCount), elementCount);
+            return copy;
         } catch (CloneNotSupportedException e) {
             throw new InternalError(e);
         }
@@ -220,19 +227,19 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
 
     public Enumeration<E> elements() {
         return new Enumeration<E>() {
-            int pos;
+            private int next;
 
             @Override
             public boolean hasMoreElements() {
-                return pos < elementCount;
+                return next < elementCount;
             }
 
             @Override
             @SuppressWarnings("unchecked")
             public E nextElement() {
                 synchronized (Vector.this) {
-                    if (pos < elementCount) {
-                        return (E) elementData[pos++];
+                    if (next < elementCount) {
+                        return (E) elementData[next++];
                     }
                 }
                 throw new NoSuchElementException("Vector Enumeration");
@@ -243,10 +250,9 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     public synchronized void ensureCapacity(int minimumCapacity) {
         if (minimumCapacity > 0) {
             modCount++;
-        }
-        if (elementData.length < minimumCapacity) {
-            int next = (capacityIncrement <= 0 ? elementData.length : capacityIncrement) + elementData.length;
-            grow(Math.max(minimumCapacity, next));
+            if (minimumCapacity > elementData.length) {
+                growTo(minimumCapacity);
+            }
         }
     }
 
@@ -298,31 +304,15 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
         elementData = newData;
     }
 
-    /**
-     * JIT optimization
-     */
-    private void growByOne() {
-        int adding = 0;
-        if (capacityIncrement <= 0) {
-            adding = elementData.length;
-            if (adding == 0) {
-                adding = 1;
-            }
-        } else {
-            adding = capacityIncrement;
+    /** Moves to an array of at least {@code minimum} slots, and of at least one increment more. */
+    private void growTo(int minimum) {
+        // A sum that no int holds has wrapped to a negative number.
+        if (minimum < 0) {
+            throw new OutOfMemoryError("Requested array size exceeds VM limit");
         }
-
-        Object[] newData = new Object[elementData.length + adding];
-        System.arraycopy(elementData, 0, newData, 0, elementCount);
-        elementData = newData;
-    }
-
-    private void growBy(int required) {
-        // The usual growth step, or the shortfall when that is larger.
-        int adding = Math.max(required, capacityIncrement > 0 ? capacityIncrement : elementData.length);
-        Object[] newData = new Object[elementData.length + adding];
-        System.arraycopy(elementData, 0, newData, 0, elementCount);
-        elementData = newData;
+        int step = capacityIncrement > 0 ? capacityIncrement : elementData.length;
+        int stepped = elementData.length + step;
+        grow(Math.max(minimum, stepped < 0 ? Integer.MAX_VALUE - 8 : stepped));
     }
 
     @Override
@@ -357,17 +347,12 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     }
 
     public synchronized void insertElementAt(E object, int location) {
-        modCount++;
         if (location > elementCount) {
             throw new ArrayIndexOutOfBoundsException(location + " > " + elementCount);
         }
-        if (elementCount == elementData.length) {
-            growByOne();
-        }
-        // A negative location fails in the copy, as on the JDK.
-        System.arraycopy(elementData, location, elementData, location + 1, elementCount - location);
+        openGap(location, 1);
         elementData[location] = object;
-        elementCount++;
+        modCount++;
     }
 
     @Override
@@ -458,17 +443,15 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
         if (location >= elementCount) {
             throw new ArrayIndexOutOfBoundsException(location + " >= " + elementCount);
         }
-        if (location >= 0) {
-            elementCount--;
-            int size = elementCount - location;
-            if (size > 0) {
-                System.arraycopy(elementData, location + 1, elementData, location, size);
-            }
-            elementData[elementCount] = null;
-            modCount++;
-        } else {
+        if (location < 0) {
             throw new ArrayIndexOutOfBoundsException(location);
         }
+        elementCount--;
+        if (location != elementCount) {
+            System.arraycopy(elementData, location + 1, elementData, location, elementCount - location);
+        }
+        elementData[elementCount] = null;
+        modCount++;
     }
 
     @Override
@@ -517,18 +500,17 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     }
 
     public synchronized void setSize(int length) {
+        // One change for every call on the JVM, also for the present size and for a rejected one.
+        modCount++;
         if (length < 0) {
             throw new ArrayIndexOutOfBoundsException();
         }
-        if (length == elementCount) {
-            return;
-        }
-        ensureCapacity(length);
-        if (elementCount > length) {
+        if (length > elementData.length) {
+            growTo(length);
+        } else if (length < elementCount) {
             Arrays.fill(elementData, length, elementCount, null);
         }
         elementCount = length;
-        modCount++;
     }
 
     @Override
@@ -664,18 +646,19 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
 
         @Override
         public void remove() {
+            // A call with no element to act on is refused before the vector is locked.
             if (last == -1) {
                 throw new IllegalStateException();
             }
             synchronized (Vector.this) {
                 checkModification();
                 Vector.this.remove(last);
+                if (last < cursor) {
+                    --cursor;
+                }
                 expectedModCount = modCount;
+                last = -1;
             }
-            if (last < cursor) {
-                cursor--;
-            }
-            last = -1;
         }
 
         @Override
@@ -693,10 +676,11 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
         public void add(E e) {
             synchronized (Vector.this) {
                 checkModification();
-                Vector.this.add(cursor++, e);
+                Vector.this.add(cursor, e);
+                ++cursor;
                 expectedModCount = modCount;
+                last = -1;
             }
-            last = -1;
         }
 
         @Override
@@ -723,13 +707,13 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     @SuppressWarnings("unchecked")
     public synchronized void forEach(Consumer<? super E> action) {
         Objects.requireNonNull(action);
-        int expectedModCount = modCount;
-        int end = elementCount;
-        for (int i = 0; i < end; i++) {
+        int expected = modCount;
+        int count = elementCount;
+        for (int i = 0; modCount == expected && i < count; i++) {
             action.accept((E) elementData[i]);
-            if (modCount != expectedModCount) {
-                throw new ConcurrentModificationException();
-            }
+        }
+        if (modCount != expected) {
+            throw new ConcurrentModificationException();
         }
     }
 
@@ -738,30 +722,16 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     @SuppressWarnings("unchecked")
     public synchronized boolean removeIf(Predicate<? super E> filter) {
         Objects.requireNonNull(filter);
-        int expectedModCount = modCount;
-        int end = elementCount;
-        boolean[] matched = new boolean[end];
-        int count = 0;
-        for (int i = 0; i < end; i++) {
-            if (filter.test((E) elementData[i])) {
-                matched[i] = true;
-                count++;
-            }
-        }
-        if (modCount != expectedModCount) {
+        int expected = modCount;
+        int count = elementCount;
+        int[] rejected = Arrays.matchingIndexes(elementData, count, filter);
+        if (modCount != expected) {
             throw new ConcurrentModificationException();
         }
-        if (count == 0) {
+        if (rejected == null) {
             return false;
         }
-        int kept = 0;
-        for (int i = 0; i < end; i++) {
-            if (!matched[i]) {
-                elementData[kept++] = elementData[i];
-            }
-        }
-        Arrays.fill(elementData, kept, end, null);
-        elementCount = kept;
+        elementCount = Arrays.closeGaps(elementData, count, rejected);
         modCount++;
         return true;
     }
@@ -770,11 +740,11 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     @SuppressWarnings("unchecked")
     public synchronized void replaceAll(UnaryOperator<E> operator) {
         Objects.requireNonNull(operator);
-        int expectedModCount = modCount;
-        int end = elementCount;
-        for (int i = 0; i < end; i++) {
+        int expected = modCount;
+        for (int i = 0; i < elementCount; i++) {
+            // The result goes into the array as it was before the call, which the operator may replace.
             elementData[i] = operator.apply((E) elementData[i]);
-            if (modCount != expectedModCount) {
+            if (modCount != expected) {
                 throw new ConcurrentModificationException();
             }
         }
@@ -784,12 +754,9 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     @Override
     @SuppressWarnings("unchecked")
     public synchronized void sort(Comparator<? super E> c) {
-        int expectedModCount = modCount;
+        int expected = modCount;
         Arrays.sort((E[]) elementData, 0, elementCount, c);
-        if (modCount != expectedModCount) {
-            throw new ConcurrentModificationException();
-        }
-        modCount++;
+        endBulkEdit(expected);
     }
 
     public synchronized void trimToSize() {

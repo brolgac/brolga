@@ -40,7 +40,10 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     transient HashEntry<K, V>[] elementData;
     transient int modCount;
     private static final int DEFAULT_SIZE = 16;
+    private static final int MAX_CAPACITY = 1 << 30;
     private static final float DEFAULT_LOAD_FACTOR = 0.75f;
+    // The searches findAfterChange() makes before it gives up. One addition by equals() needs two.
+    private static final int MAX_WALKS = 16;
     final float loadFactor;
     int threshold;
 
@@ -64,11 +67,6 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         HashEntry(K theKey, int hash) {
             super(theKey, null);
             this.origKeyHash = hash;
-        }
-
-        HashEntry(K theKey, V theValue) {
-            super(theKey, theValue);
-            origKeyHash = hashOf(theKey);
         }
 
         @Override
@@ -100,10 +98,11 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
             return futureEntry != null;
         }
 
+        // The head of the next bucket that holds anything, or null past the last one.
         private HashEntry<K, V> nextBucketHead() {
-            HashEntry<K, V>[] data = associatedMap.elementData;
-            while (position < data.length) {
-                HashEntry<K, V> head = data[position++];
+            HashEntry<K, V>[] table = associatedMap.elementData;
+            while (position < table.length) {
+                HashEntry<K, V> head = table[position++];
                 if (head != null) {
                     return head;
                 }
@@ -123,7 +122,10 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
                 throw new NoSuchElementException();
             }
             currentEntry = futureEntry;
-            futureEntry = currentEntry.next != null ? currentEntry.next : nextBucketHead();
+            futureEntry = currentEntry.next;
+            if (futureEntry == null) {
+                futureEntry = nextBucketHead();
+            }
         }
 
         public final void remove() {
@@ -133,7 +135,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
             checkConcurrentMod();
             associatedMap.removeEntry(currentEntry);
             currentEntry = null;
-            expectedModCount = associatedMap.modCount;
+            expectedModCount++;
         }
     }
 
@@ -200,17 +202,16 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         public boolean remove(Object object) {
             if (object instanceof Map.Entry) {
                 var oEntry = (Map.Entry<?, ?>) object;
-                var entry = associatedMap.entryByKey(oEntry.getKey());
-                int found = associatedMap.modCount;
-                if (entry != null && Objects.equals(oEntry.getValue(), entry.getValue())) {
-                    // brolgac: as in remove(key, value).
-                    if (associatedMap.modCount == found) {
-                        associatedMap.removeEntry(entry);
-                    } else {
-                        associatedMap.removeByKey(entry.key);
-                    }
-                    return true;
+                // Both are asked before the look-up, also for a key the map lacks, as on the JVM.
+                Object key = oEntry.getKey();
+                Object value = oEntry.getValue();
+                var entry = associatedMap.entryByKey(key);
+                if (entry == null || !Objects.equals(value, entry.getValue())) {
+                    return false;
                 }
+                // brolgac: as in remove(key, value).
+                associatedMap.removeEntry(entry);
+                return true;
             }
             return false;
         }
@@ -249,14 +250,19 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         @Override
         public void forEach(Consumer<? super Entry<K, V>> action) {
             Objects.requireNonNull(action);
-            int prevModCount = associatedMap.modCount;
-            for (HashEntry<K, V> head : associatedMap.elementData) {
-                for (HashEntry<K, V> entry = head; entry != null; entry = entry.next) {
-                    action.accept(entry);
+            if (associatedMap.elementCount > 0) {
+                HashEntry<K, V>[] table = associatedMap.elementData;
+                int prevModCount = associatedMap.modCount;
+                for (int i = 0, slots = table.length; i < slots; i++) {
+                    HashEntry<K, V> entry = table[i];
+                    while (entry != null) {
+                        action.accept(entry);
+                        entry = entry.next;
+                    }
                 }
-            }
-            if (prevModCount != associatedMap.modCount) {
-                throw new ConcurrentModificationException();
+                if (prevModCount != associatedMap.modCount) {
+                    throw new ConcurrentModificationException();
+                }
             }
         }
     }
@@ -379,8 +385,8 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     }
 
     private static int calculateCapacity(int x) {
-        if (x >= 1 << 30) {
-            return 1 << 30;
+        if (x >= MAX_CAPACITY) {
+            return MAX_CAPACITY;
         }
         if (x == 0) {
             return 1;
@@ -414,9 +420,9 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         if (!(loadFactor > 0)) {
             throw new IllegalArgumentException("Illegal load factor: " + loadFactor);
         }
+        this.loadFactor = loadFactor;
         firstCapacity = calculateCapacity(capacity);
         elementData = (HashEntry<K, V>[]) NO_TABLE;
-        this.loadFactor = loadFactor;
     }
 
     @SuppressWarnings("this-escape")
@@ -438,24 +444,22 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     @SuppressWarnings("unchecked")
     public Object clone() {
         try {
-            HashMap<K, V> map = (HashMap<K, V>) super.clone();
-            map.elementCount = 0;
-            map.elementData = (HashEntry<K, V>[]) NO_TABLE;
-            map.firstCapacity = 0;
-            map.threshold = 0;
-            map.modCount = 0;
-            map.cachedKeySet = null;
-            map.cachedValues = null;
-            map.cachedEntrySet = null;
-            map.putAllImpl(this);
-            return map;
+            HashMap<K, V> copy = (HashMap<K, V>) super.clone();
+            copy.elementData = (HashEntry<K, V>[]) NO_TABLE;
+            copy.elementCount = 0;
+            copy.modCount = 0;
+            copy.threshold = 0;
+            copy.firstCapacity = 0;
+            copy.cachedEntrySet = null;
+            copy.putAllImpl(this);
+            return copy;
         } catch (CloneNotSupportedException e) {
-            throw new InternalError(e);
+            throw new AssertionError(e);
         }
     }
 
     // The table of a map that has never held an entry is created on first insertion.
-    private void ensureTable() {
+    final void ensureTable() {
         if (elementData == NO_TABLE) {
             elementData = newElementArray(firstCapacity == 0 ? DEFAULT_SIZE : firstCapacity);
             computeThreshold();
@@ -466,12 +470,10 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         threshold = (int) (elementData.length * loadFactor);
     }
 
+    // Folds the high half of the hash code into the low half, which picks the bucket.
     static int hashOf(Object key) {
-        if (key == null) {
-            return 0;
-        }
-        int h = key.hashCode();
-        return h ^ (h >>> 16);
+        int hash = Objects.hashCode(key);
+        return hash ^ (hash >>> 16);
     }
 
     @Override
@@ -566,43 +568,63 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     public Set<K> keySet() {
         if (cachedKeySet == null) {
             cachedKeySet = new AbstractSet<K>() {
-                @Override public boolean contains(Object object) {
+                @Override
+                public boolean contains(Object object) {
                     return containsKey(object);
                 }
-                @Override public int size() {
+
+                @Override
+                public int size() {
                     return HashMap.this.size();
                 }
-                @Override public void clear() {
+
+                @Override
+                public void clear() {
                     HashMap.this.clear();
                 }
-                @Override public boolean remove(Object key) {
-                    HashEntry<K, V> entry = HashMap.this.removeByKey(key);
-                    return entry != null;
+
+                @Override
+                public boolean remove(Object key) {
+                    return removeByKey(key) != null;
                 }
-                @Override public Iterator<K> iterator() {
+
+                @Override
+                public Iterator<K> iterator() {
                     return new KeyIterator<>(HashMap.this);
                 }
-                @Override public Spliterator<K> spliterator() {
+
+                @Override
+                public Spliterator<K> spliterator() {
                     return new TableSpliterator<K, V, K>(HashMap.this, entry -> entry.key, __jrtCharacteristics());
                 }
-                @Override public int __jrtCharacteristics() {
+
+                @Override
+                public int __jrtCharacteristics() {
                     return Spliterator.DISTINCT | Spliterator.SIZED;
                 }
-                /** forEach walks the table as the JVM's spliterator does, so a stream that cannot stop early uses it. */
-                @Override public Stream<K> stream() {
-                    return Stream.__jrtFromTraversal(this, this::forEach);
-                }
-                @Override public void forEach(Consumer<? super K> action) {
+
+                @Override
+                public void forEach(Consumer<? super K> action) {
                     Objects.requireNonNull(action);
-                    int prevModCount = modCount;
-                    for (HashEntry<K, V> head : elementData) {
-                        for (HashEntry<K, V> entry = head; entry != null; entry = entry.next) {
-                            action.accept(entry.key);
+                    if (elementCount > 0) {
+                        HashEntry<K, V>[] table = elementData;
+                        int prevModCount = modCount;
+                        for (int i = 0, slots = table.length; i < slots; i++) {
+                            HashEntry<K, V> entry = table[i];
+                            while (entry != null) {
+                                action.accept(entry.key);
+                                entry = entry.next;
+                            }
+                        }
+                        if (prevModCount != modCount) {
+                            throw new ConcurrentModificationException();
                         }
                     }
-                    if (prevModCount != modCount) {
-                        throw new ConcurrentModificationException();
-                    }
+                }
+
+                @Override
+                public Stream<K> stream() {
+                    return Stream.__jrtFromTraversal(this, this::forEach);
                 }
             };
         }
@@ -611,58 +633,140 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
 
     @Override
     public V put(K key, V value) {
-        int oldSize = elementCount;
-        V result = putImpl(key, value, false);
-        if (elementCount > oldSize) {
-            entryAdded();
-        }
-        return result;
+        return putImpl(key, value, false);
     }
 
     @Override
     public V putIfAbsent(K key, V value) {
-        int oldSize = elementCount;
-        V result = putImpl(key, value, true);
-        if (elementCount > oldSize) {
-            entryAdded();
-        }
-        return result;
+        return putImpl(key, value, true);
     }
 
     final V putImpl(K key, V value, boolean ifAbsent) {
+        ensureTable();
         int hash = hashOf(key);
-        int index = hash & (elementData.length - 1);
-        HashEntry<K, V> last = null;
+        HashEntry<K, V>[] table = elementData;
+        int changes = modCount;
+        // A search that misses ends at the bucket's last entry, which the new one is linked to.
+        HashEntry<K, V> tail = null;
         int length = 0;
-        for (HashEntry<K, V> entry = elementData[index]; entry != null; entry = entry.next) {
-            if (entry.origKeyHash == hash && (entry.key == key || key != null && key.equals(entry.key))) {
-                V result = entry.value;
-                if (!ifAbsent || result == null) {
-                    entry.value = value;
-                }
-                entryUsed(entry);
-                return result;
-            }
-            last = entry;
-            length++;
-        }
-        if (elementData == NO_TABLE) {
-            ensureTable();
-            index = hash & (elementData.length - 1);
-        }
-        HashEntry<K, V> entry = newEntry(key, hash);
-        entry.value = value;
-        if (last == null) {
-            elementData[index] = entry;
+        HashEntry<K, V> entry;
+        if (key == null) {
+            entry = findNullKeyEntry();
         } else {
-            last.next = entry;
+            entry = table[hash & (table.length - 1)];
+            while (entry != null && (entry.origKeyHash != hash || !areEqualKeys(key, entry.key))) {
+                tail = entry;
+                length++;
+                entry = entry.next;
+            }
         }
-        growIfBucketLong(length, LONG_BUCKET);
+        if (entry == null) {
+            // equals() may have changed the map, and then the search says nothing about what is in it.
+            if (table != elementData || changes != modCount) {
+                return putAfterChange(key, value, hash, ifAbsent);
+            }
+            append(key, hash, tail, length).value = value;
+            entryAdded();
+            return null;
+        }
+        V old = entry.value;
+        if (!ifAbsent || old == null) {
+            entry.value = value;
+        }
+        entryUsed(entry);
+        return old;
+    }
+
+    // putImpl() for a search that missed while equals() changed the map.
+    private V putAfterChange(K key, V value, int hash, boolean ifAbsent) {
+        HashEntry<K, V> entry = findAfterChange(key, hash);
+        if (entry == null) {
+            append(key, hash, null, 0).value = value;
+            entryAdded();
+            return null;
+        }
+        V old = entry.value;
+        if (!ifAbsent || old == null) {
+            entry.value = value;
+        }
+        entryUsed(entry);
+        return old;
+    }
+
+    /**
+     * Looks up a non-null key after a search that missed while equals() changed the map, for a
+     * caller that adds it on a miss. equals() can change the map again here. Short of a new table,
+     * an entry joins a bucket only at its head or at its end, so a search has passed all that the
+     * bucket holds when the table, the head and the last entry are the same after it as before.
+     * equals() that prevents this on every search ends the call in ConcurrentModificationException,
+     * with nothing added by the caller.
+     */
+    final HashEntry<K, V> findAfterChange(Object key, int hash) {
+        for (int walk = 0; walk < MAX_WALKS; walk++) {
+            HashEntry<K, V>[] table = elementData;
+            int index = hash & (table.length - 1);
+            HashEntry<K, V> head = table[index];
+            HashEntry<K, V> last = lastOf(head);
+            HashEntry<K, V> entry = findNonNullKeyEntry(key, index, hash);
+            if (entry != null || table == elementData && table[index] == head && lastOf(head) == last) {
+                return entry;
+            }
+        }
+        throw new ConcurrentModificationException();
+    }
+
+    private static <K, V> HashEntry<K, V> lastOf(HashEntry<K, V> entry) {
+        while (entry != null && entry.next != null) {
+            entry = entry.next;
+        }
+        return entry;
+    }
+
+    /** The key's entry, appended to its bucket with no value when the map has none. */
+    final HashEntry<K, V> entryFor(K key) {
+        ensureTable();
+        int hash = hashOf(key);
+        HashEntry<K, V> entry = find(key, hash);
+        return entry != null ? entry : append(key, hash, null, 0);
+    }
+
+    // A caller whose search ended at the bucket's last entry passes it with the bucket's length, and any other
+    // passes null and 0.
+    final HashEntry<K, V> append(K key, int hash, HashEntry<K, V> tail, int before) {
+        HashEntry<K, V> added = newEntry(key, hash);
+        int length;
+        if (tail == null) {
+            length = linkLast(added);
+        } else {
+            tail.next = added;
+            length = before + 1;
+        }
         modCount++;
+        growIfBucketLong(length, LONG_BUCKET + 1);
         if (++elementCount > threshold) {
             rehash();
         }
-        return null;
+        return added;
+    }
+
+    final HashEntry<K, V> find(Object key, int hash) {
+        return key == null ? findNullKeyEntry() : findNonNullKeyEntry(key, hash & (elementData.length - 1), hash);
+    }
+
+    // Appends the entry to its bucket and returns the bucket's new length.
+    private int linkLast(HashEntry<K, V> added) {
+        int index = added.origKeyHash & (elementData.length - 1);
+        HashEntry<K, V> last = elementData[index];
+        if (last == null) {
+            elementData[index] = added;
+            return 1;
+        }
+        int length = 2;
+        for (; last.next != null; last = last.next) {
+            length++;
+        }
+        last.next = added;
+        return length;
     }
 
     /** Creates the entry for a new key. LinkedHashMap also chains it into its order. */
@@ -693,55 +797,73 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
 
     // Compute-style insertions create or grow the table before they look for the key.
     private void prepareForCompute() {
-        if (elementData == NO_TABLE) {
-            ensureTable();
-        } else if (elementCount > threshold) {
+        ensureTable();
+        if (elementCount > threshold) {
             rehash();
         }
     }
 
     // Links a new entry at the head of its bucket for a compute-style insertion.
-    private void linkFirst(K key, int hash, V value, int length) {
+    private void linkFirst(K key, int hash, V value) {
+        HashEntry<K, V> added = newEntry(key, hash);
+        added.value = value;
         int index = hash & (elementData.length - 1);
-        HashEntry<K, V> entry = newEntry(key, hash);
-        entry.value = value;
-        entry.next = elementData[index];
-        elementData[index] = entry;
-        growIfBucketLong(length, LONG_BUCKET - 1);
+        added.next = elementData[index];
+        elementData[index] = added;
+        modCount++;
+        elementCount++;
+        int length = 0;
+        for (HashEntry<K, V> entry = added; entry != null; entry = entry.next) {
+            length++;
+        }
+        growIfBucketLong(length, LONG_BUCKET);
+        entryAdded();
+    }
+
+    // Gives an existing entry the result of a remapping, where null removes it.
+    private V update(HashEntry<K, V> entry, V value) {
+        if (value == null) {
+            removeEntry(entry);
+        } else {
+            entry.value = value;
+            entryUsed(entry);
+        }
+        return value;
+    }
+
+    final void checkModCount(int expected) {
+        if (modCount != expected) {
+            throw new ConcurrentModificationException();
+        }
     }
 
     @Override
     public V computeIfAbsent(K key, Function<? super K, ? extends V> mappingFunction) {
         Objects.requireNonNull(mappingFunction);
-        int hash = hashOf(key);
         prepareForCompute();
-        int length = 0;
-        HashEntry<K, V> entry = elementData[hash & (elementData.length - 1)];
-        while (entry != null && !(entry.origKeyHash == hash && Objects.equals(key, entry.key))) {
-            entry = entry.next;
-            length++;
+        int hash = hashOf(key);
+        HashEntry<K, V>[] table = elementData;
+        int changes = modCount;
+        HashEntry<K, V> entry = find(key, hash);
+        // As in putImpl(), a miss counts only if equals() left the map alone.
+        if (entry == null && (table != elementData || changes != modCount)) {
+            entry = findAfterChange(key, hash);
         }
         if (entry != null && entry.value != null) {
             entryUsed(entry);
             return entry.value;
         }
-        int expectedModCount = modCount;
+        int expected = modCount;
         V value = mappingFunction.apply(key);
-        if (modCount != expectedModCount) {
-            throw new ConcurrentModificationException();
+        checkModCount(expected);
+        if (value != null) {
+            if (entry == null) {
+                linkFirst(key, hash, value);
+            } else {
+                entry.value = value;
+                entryUsed(entry);
+            }
         }
-        if (value == null) {
-            return null;
-        }
-        if (entry != null) {
-            entry.value = value;
-            entryUsed(entry);
-            return value;
-        }
-        linkFirst(key, hash, value, length);
-        modCount++;
-        elementCount++;
-        entryAdded();
         return value;
     }
 
@@ -752,48 +874,32 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         if (entry == null || entry.value == null) {
             return null;
         }
-        int expectedModCount = modCount;
+        int expected = modCount;
         V value = remappingFunction.apply(key, entry.value);
-        if (modCount != expectedModCount) {
-            throw new ConcurrentModificationException();
-        }
-        if (value == null) {
-            removeEntry(entry);
-        } else {
-            entry.value = value;
-            entryUsed(entry);
-        }
-        return value;
+        checkModCount(expected);
+        return update(entry, value);
     }
 
     @Override
     public V compute(K key, BiFunction<? super K, ? super V, ? extends V> remappingFunction) {
         Objects.requireNonNull(remappingFunction);
-        int hash = hashOf(key);
         prepareForCompute();
-        int length = 0;
-        HashEntry<K, V> entry = elementData[hash & (elementData.length - 1)];
-        while (entry != null && !(entry.origKeyHash == hash && Objects.equals(key, entry.key))) {
-            entry = entry.next;
-            length++;
+        int hash = hashOf(key);
+        HashEntry<K, V>[] table = elementData;
+        int changes = modCount;
+        HashEntry<K, V> entry = find(key, hash);
+        // As in putImpl(), a miss counts only if equals() left the map alone.
+        if (entry == null && (table != elementData || changes != modCount)) {
+            entry = findAfterChange(key, hash);
         }
-        int expectedModCount = modCount;
+        int expected = modCount;
         V value = remappingFunction.apply(key, entry == null ? null : entry.value);
-        if (modCount != expectedModCount) {
-            throw new ConcurrentModificationException();
-        }
+        checkModCount(expected);
         if (entry != null) {
-            if (value == null) {
-                removeEntry(entry);
-            } else {
-                entry.value = value;
-                entryUsed(entry);
-            }
-        } else if (value != null) {
-            linkFirst(key, hash, value, length);
-            modCount++;
-            elementCount++;
-            entryAdded();
+            return update(entry, value);
+        }
+        if (value != null) {
+            linkFirst(key, hash, value);
         }
         return value;
     }
@@ -802,36 +908,26 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     public V merge(K key, V value, BiFunction<? super V, ? super V, ? extends V> remappingFunction) {
         Objects.requireNonNull(value);
         Objects.requireNonNull(remappingFunction);
-        int hash = hashOf(key);
         prepareForCompute();
-        int length = 0;
-        HashEntry<K, V> entry = elementData[hash & (elementData.length - 1)];
-        while (entry != null && !(entry.origKeyHash == hash && Objects.equals(key, entry.key))) {
-            entry = entry.next;
-            length++;
+        int hash = hashOf(key);
+        HashEntry<K, V>[] table = elementData;
+        int changes = modCount;
+        HashEntry<K, V> entry = find(key, hash);
+        // As in putImpl(), a miss counts only if equals() left the map alone.
+        if (entry == null && (table != elementData || changes != modCount)) {
+            entry = findAfterChange(key, hash);
         }
         if (entry == null) {
-            linkFirst(key, hash, value, length);
-            modCount++;
-            elementCount++;
-            entryAdded();
+            linkFirst(key, hash, value);
             return value;
         }
-        V result = value;
+        V merged = value;
         if (entry.value != null) {
-            int expectedModCount = modCount;
-            result = remappingFunction.apply(entry.value, value);
-            if (modCount != expectedModCount) {
-                throw new ConcurrentModificationException();
-            }
+            int expected = modCount;
+            merged = remappingFunction.apply(entry.value, value);
+            checkModCount(expected);
         }
-        if (result == null) {
-            removeEntry(entry);
-        } else {
-            entry.value = result;
-            entryUsed(entry);
-        }
-        return result;
+        return update(entry, merged);
     }
 
     @Override
@@ -851,48 +947,45 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         if (entry == null) {
             return null;
         }
-        V result = entry.value;
+        V old = entry.value;
         entry.value = value;
         entryUsed(entry);
-        return result;
+        return old;
     }
 
     @Override
     public boolean remove(Object key, Object value) {
         HashEntry<K, V> entry = entryByKey(key);
-        int found = modCount;
         if (entry == null || !Objects.equals(value, entry.value)) {
             return false;
         }
-        // brolgac: the comparison runs the caller's code, which may have removed the entry. A map
-        // that changed since the lookup is searched again.
-        if (modCount == found) {
-            removeEntry(entry);
-        } else {
-            removeByKey(entry.key);
-        }
+        // equals() may have changed the map. removeEntry takes out this entry only if the map still
+        // holds it, and the answer is that it matched either way, as on the JVM.
+        removeEntry(entry);
         return true;
     }
 
     @Override
     public void putAll(Map<? extends K, ? extends V> map) {
-        reserve(map.size());
-        for (var it = map.entrySet().iterator(); it.hasNext();) {
-            Map.Entry<? extends K, ? extends V> entry = it.next();
-            int oldSize = elementCount;
-            putImpl(entry.getKey(), entry.getValue(), false);
-            if (elementCount > oldSize) {
-                entryAdded();
+        int count = map.size();
+        if (count > 0) {
+            reserve(count);
+            for (Map.Entry<? extends K, ? extends V> entry : map.entrySet()) {
+                putImpl(entry.getKey(), entry.getValue(), false);
             }
         }
     }
 
     // Copies entries in for a constructor or clone, without entryAdded.
     void putAllImpl(Map<? extends K, ? extends V> map) {
-        reserve(map.size());
-        for (var it = map.entrySet().iterator(); it.hasNext();) {
-            Map.Entry<? extends K, ? extends V> entry = it.next();
-            putImpl(entry.getKey(), entry.getValue(), false);
+        int count = map.size();
+        if (count > 0) {
+            reserve(count);
+            for (Map.Entry<? extends K, ? extends V> entry : map.entrySet()) {
+                K key = entry.getKey();
+                V value = entry.getValue();
+                entryFor(key).value = value;
+            }
         }
     }
 
@@ -902,59 +995,41 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
      * incoming count alone fits under its threshold.
      */
     final void reserve(int count) {
-        if (count == 0) {
-            return;
-        }
         if (elementData == NO_TABLE) {
-            int needed = (int) Math.min(Math.ceil(count / loadFactor), 1 << 30);
-            if (needed > firstCapacity) {
-                firstCapacity = calculateCapacity(needed);
-            }
+            firstCapacity = Math.max(firstCapacity, calculateCapacity((int) Math.ceil(count / loadFactor)));
         } else {
-            while (count > threshold && elementData.length < 1 << 30) {
+            while (count > threshold) {
                 rehash();
             }
         }
     }
 
-    /** Doubles the table. Entries that share a bucket keep their relative order. */
+    /** Doubles a table below MAX_CAPACITY. Entries that share a bucket keep their relative order. */
     void rehash() {
-        int oldLength = elementData.length;
-        int length = oldLength << 1;
-
-        HashEntry<K, V>[] newData = newElementArray(length);
-        for (int i = 0; i < oldLength; i++) {
-            // Prepending reverses a chain, so reverse it first.
-            HashEntry<K, V> entry = reversed(elementData[i]);
-            elementData[i] = null;
-            while (entry != null) {
-                int index = entry.origKeyHash & (length - 1);
-                HashEntry<K, V> next = entry.next;
-                entry.next = newData[index];
-                newData[index] = entry;
-                entry = next;
-            }
+        HashEntry<K, V>[] old = elementData;
+        if (old.length >= MAX_CAPACITY) {
+            threshold = Integer.MAX_VALUE;
+            return;
         }
-        elementData = newData;
-
-        // From 16 buckets up OpenJDK doubles the threshold instead of recomputing it.
-        int doubled = threshold << 1;
-        if (oldLength >= DEFAULT_SIZE && doubled > 0) {
-            threshold = doubled;
+        elementData = newElementArray(old.length << 1);
+        // The serialized form of a JVM's map shows its threshold: from a table of the default size
+        // or more it doubles, and otherwise, or from zero, it follows from the new length.
+        if (old.length >= DEFAULT_SIZE && threshold > 0) {
+            threshold = (int) Math.min(2L * threshold, Integer.MAX_VALUE);
         } else {
             computeThreshold();
         }
-    }
-
-    private static <K, V> HashEntry<K, V> reversed(HashEntry<K, V> entry) {
-        HashEntry<K, V> result = null;
-        while (entry != null) {
-            HashEntry<K, V> next = entry.next;
-            entry.next = result;
-            result = entry;
-            entry = next;
+        for (int i = 0; i < old.length; i++) {
+            HashEntry<K, V> entry = old[i];
+            // A walk still holding the old table ends early.
+            old[i] = null;
+            while (entry != null) {
+                HashEntry<K, V> follower = entry.next;
+                entry.next = null;
+                linkLast(entry);
+                entry = follower;
+            }
         }
-        return result;
     }
 
     @Override
@@ -966,24 +1041,29 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         return null;
     }
 
-    /** Unlinks an entry that is in the map. */
-    final void removeEntry(HashEntry<K, V> entry) {
+    /** Unlinks the entry if its bucket still holds it, and says whether it did. */
+    final boolean removeEntry(HashEntry<K, V> entry) {
         int index = entry.origKeyHash & (elementData.length - 1);
-        var m = elementData[index];
-        if (m == entry) {
-            elementData[index] = entry.next;
-        } else {
-            while (m.next != entry) {
-                m = m.next;
+        HashEntry<K, V> before = null;
+        for (var m = elementData[index]; m != null; before = m, m = m.next) {
+            if (m == entry) {
+                if (before == null) {
+                    elementData[index] = entry.next;
+                } else {
+                    before.next = entry.next;
+                }
+                modCount++;
+                elementCount--;
+                entryRemoved(entry);
+                return true;
             }
-            m.next = entry.next;
         }
-        modCount++;
-        elementCount--;
-        entryRemoved(entry);
+        return false;
     }
 
     final HashEntry<K, V> removeByKey(Object key) {
+        HashEntry<K, V>[] table = elementData;
+        int changes = modCount;
         int index = 0;
         HashEntry<K, V> entry;
         HashEntry<K, V> last = null;
@@ -1005,6 +1085,12 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         if (entry == null) {
             return null;
         }
+        // equals() may have changed the map, and then `last` says nothing about where the entry is,
+        // or whether it is still there.
+        if (table != elementData || changes != modCount) {
+            removeEntry(entry);
+            return entry;
+        }
         if (last == null) {
             elementData[index] = entry.next;
         } else {
@@ -1025,70 +1111,102 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     public Collection<V> values() {
         if (cachedValues == null) {
             cachedValues = new AbstractCollection<V>() {
-                @Override public boolean contains(Object object) {
+                @Override
+                public boolean contains(Object object) {
                     return containsValue(object);
                 }
-                @Override public int size() {
+
+                @Override
+                public int size() {
                     return HashMap.this.size();
                 }
-                @Override public void clear() {
+
+                @Override
+                public void clear() {
                     HashMap.this.clear();
                 }
-                @Override public Iterator<V> iterator() {
+
+                @Override
+                public Iterator<V> iterator() {
                     return new ValueIterator<>(HashMap.this);
                 }
-                @Override public Spliterator<V> spliterator() {
+
+                @Override
+                public Spliterator<V> spliterator() {
                     return new TableSpliterator<K, V, V>(HashMap.this, entry -> entry.value, __jrtCharacteristics());
                 }
-                @Override public int __jrtCharacteristics() {
+
+                @Override
+                public int __jrtCharacteristics() {
                     return Spliterator.SIZED;
                 }
-                /** forEach walks the table as the JVM's spliterator does, so a stream that cannot stop early uses it. */
-                @Override public Stream<V> stream() {
-                    return Stream.__jrtFromTraversal(this, this::forEach);
-                }
-                @Override public void forEach(Consumer<? super V> action) {
+
+                @Override
+                public void forEach(Consumer<? super V> action) {
                     Objects.requireNonNull(action);
-                    int prevModCount = modCount;
-                    for (HashEntry<K, V> head : elementData) {
-                        for (HashEntry<K, V> entry = head; entry != null; entry = entry.next) {
-                            action.accept(entry.value);
+                    if (elementCount > 0) {
+                        HashEntry<K, V>[] table = elementData;
+                        int prevModCount = modCount;
+                        for (int i = 0, slots = table.length; i < slots; i++) {
+                            HashEntry<K, V> entry = table[i];
+                            while (entry != null) {
+                                action.accept(entry.value);
+                                entry = entry.next;
+                            }
+                        }
+                        if (prevModCount != modCount) {
+                            throw new ConcurrentModificationException();
                         }
                     }
-                    if (prevModCount != modCount) {
-                        throw new ConcurrentModificationException();
-                    }
+                }
+
+                @Override
+                public Stream<V> stream() {
+                    return Stream.__jrtFromTraversal(this, this::forEach);
                 }
             };
         }
         return cachedValues;
     }
 
+    // The walks over the table hold on to it and report a structural change only after the last
+    // entry. A resize empties the old table, which ends a walk early.
+
     @Override
     public void forEach(BiConsumer<? super K, ? super V> action) {
         Objects.requireNonNull(action);
-        int prevModCount = modCount;
-        for (HashEntry<K, V> head : elementData) {
-            for (HashEntry<K, V> entry = head; entry != null; entry = entry.next) {
-                action.accept(entry.key, entry.value);
+        if (elementCount > 0) {
+            HashEntry<K, V>[] table = elementData;
+            int prevModCount = modCount;
+            for (int i = 0, slots = table.length; i < slots; i++) {
+                HashEntry<K, V> entry = table[i];
+                while (entry != null) {
+                    action.accept(entry.key, entry.value);
+                    entry = entry.next;
+                }
             }
-        }
-        if (prevModCount != modCount) {
-            throw new ConcurrentModificationException();
+            if (prevModCount != modCount) {
+                throw new ConcurrentModificationException();
+            }
         }
     }
 
     @Override
     public void replaceAll(BiFunction<? super K, ? super V, ? extends V> function) {
         Objects.requireNonNull(function);
-        int prevModCount = modCount;
-        for (HashEntry<K, V> head : elementData) {
-            for (HashEntry<K, V> entry = head; entry != null; entry = entry.next) {
-                entry.value = function.apply(entry.key, entry.value);
+        if (elementCount > 0) {
+            HashEntry<K, V>[] table = elementData;
+            int prevModCount = modCount;
+            for (int i = 0, slots = table.length; i < slots; i++) {
+                HashEntry<K, V> entry = table[i];
+                while (entry != null) {
+                    entry.value = function.apply(entry.key, entry.value);
+                    entry = entry.next;
+                }
             }
-        }
-        if (prevModCount != modCount) {
-            throw new ConcurrentModificationException();
+            if (prevModCount != modCount) {
+                throw new ConcurrentModificationException();
+            }
         }
     }
 

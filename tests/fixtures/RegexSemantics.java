@@ -136,6 +136,11 @@ public class RegexSemantics {
         find("\\p{gc=Lu}", "aB");
         find("\\p{general_category=Ll}+", "aBc");
         find("\\p{IsWhite_Space}", "a b");
+        find("\\p{IsWhiteSpace}", "a b");
+        find("\\p{IsWhite Space}", "a b");
+        find("\\p{Is_Alphabetic}", "a b");
+        find("\\p{IsAlpha_betic}", "a b");
+        find("\\p{IsNoncharacterCode_Point}", "a b");
         find("\\p{IsDigit}", "a1");
         find("\\p{IsEmoji}", "a😀");
         find("[\\p{L}&&[^a-z]]+", "abCDé");

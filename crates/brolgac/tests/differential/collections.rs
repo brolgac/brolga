@@ -546,9 +546,10 @@ fn skip_list_maps_and_sets_stay_whole_when_a_callback_changes_them() {
 
 /// Where the two classes differ from OpenJDK 25 on purpose. No public method of
 /// `ConcurrentSkipListMap` or `ConcurrentSkipListSet` calls another one that a subclass can
-/// override, and a view works on the mappings and not through the map; OpenJDK 25's reach an
-/// overridden method in 61 of the 182 calls the fixture makes. The spliterators of range and
-/// descending views report what the documentation gives for the map's own views. A spliterator
+/// override, apart from the set's `equals`, which does as on the JVM. A view works on the
+/// mappings and not through the map. OpenJDK 25's reach an overridden method in 61 of the 182
+/// calls the fixture makes. The spliterators of range and descending views report what the
+/// documentation gives for the map's own views. A spliterator
 /// looks for its first element at its first use. An iterator's `next` that a comparison ended
 /// with an exception has passed nothing. `values().remove` does not report a mapping that the
 /// `equals` it called removed, and `removeAll` and `retainAll` of the values and the entry set
@@ -557,7 +558,8 @@ fn skip_list_maps_and_sets_stay_whole_when_a_callback_changes_them() {
 #[test]
 fn skip_list_maps_and_sets_differ_from_openjdk_where_intended() {
     let expected = [
-        "0 of 182 calls reached a method of the subclass they are not",
+        "set equals called 10",
+        "1 of 182 calls reached a method of the subclass they are not",
         "a range's key set: ORDERED DISTINCT SORTED NONNULL CONCURRENT",
         "a range's values: ORDERED NONNULL CONCURRENT",
         "a range's entry set: ORDERED DISTINCT SORTED NONNULL CONCURRENT",
@@ -846,6 +848,11 @@ fn collections_binary_search_matches_openjdk() {
 }
 
 #[test]
+fn maps_and_lists_that_grow_or_change_under_a_call_match_openjdk() {
+    assert_fixture_parity_all_modes("MapListChangeEdges", &[]);
+}
+
+#[test]
 fn collections_reverse_and_rotate_match_openjdk() {
     assert_fixture_parity_all_modes("CollectionsReverseRotate", &[]);
 }
@@ -966,4 +973,234 @@ fn stream_interface_defaults_match_openjdk() {
 #[test]
 fn arrays_fill_writes_its_range_as_openjdk_does() {
     assert_fixture_parity_all_modes("ArraysFill", &[]);
+}
+
+/// What a PriorityQueue holds after its comparator threw halfway through a sift, and which
+/// element remove() still takes after next() has thrown.
+#[test]
+fn priority_queue_state_after_a_throw_matches_openjdk() {
+    assert_fixture_parity_all_modes("PriorityQueueAfterThrow", &[]);
+}
+
+/// LinkedList's iterators, after modCount fell as well as after it rose.
+#[test]
+fn linked_list_iterators_fail_on_any_change_of_mod_count() {
+    assert_fixture_parity_all_modes("LinkedListVersionChecks", &[]);
+}
+
+/// Removal from a HashMap, a LinkedHashMap and their views when equals() changes the map during
+/// the call.
+#[test]
+fn map_removal_during_equals_matches_openjdk() {
+    assert_fixture_parity_all_modes("MapRemoveDuringEquals", &[]);
+}
+
+/// Where the same removals part from OpenJDK 25 on purpose: the entry that matched leaves the map
+/// if it is still there, no other does, and the size stays the number of entries. The JVM reports a
+/// size of -1 after `clear`, counts an entry out twice, keeps the entry of a map that grew or that
+/// lost the one ahead of it, and drops the mapping that replaced the matched one.
+#[test]
+fn map_removal_during_equals_differs_from_openjdk_where_intended() {
+    let mut expected = Vec::new();
+    for kind in ["hash", "linked"] {
+        expected.push(format!("{kind} clear, remove: B size 0 {{}}"));
+        expected.push(format!("{kind} then put:  size 1 {{x=X}}"));
+        expected.push(format!("{kind} clear, remove pair: true size 0 {{}}"));
+        expected.push(format!(
+            "{kind} remove it, keySet: true size 2 {{a=A, c=C}}"
+        ));
+        expected.push(format!(
+            "{kind} remove the one ahead, remove: B size 1 {{c=C}}"
+        ));
+        expected.push(format!(
+            "{kind} replace it, remove: C size 3 {{a=A, b=B, c=new}}"
+        ));
+        expected.push(format!("{kind} grow, remove: B size 2 {{a=A, c=C}}"));
+    }
+    assert_eq!(
+        run_fixture_natively("MapRemoveDuringEqualsDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// The calls that add a key, when equals() changes the map while the key is looked for.
+#[test]
+fn map_insertion_during_equals_matches_openjdk() {
+    assert_fixture_parity_all_modes("MapPutDuringEquals", &[]);
+}
+
+/// Where the same calls part from OpenJDK 25 on purpose: each key ends in the map once, where the
+/// JVM counts a mapping it does not have or lists a key twice. When equals() adds to the bucket
+/// during a search that misses, the bucket is searched again, so the calls find a key that equals()
+/// brought, and give up when it adds on every search.
+#[test]
+fn map_insertion_during_equals_differs_from_openjdk_where_intended() {
+    // The result and the map for each call of CALLS, in a LinkedHashMap that held a and c.
+    let calls = [
+        "put",
+        "putIfAbsent",
+        "computeIfAbsent",
+        "compute",
+        "merge",
+        "putFirst",
+        "putLast",
+    ];
+    // The key the call brings is there already, under the value 2.
+    let found = [
+        "2 {b=3}",
+        "2 {b=2}",
+        "2 {b=2}",
+        "12 {b=12}",
+        "5 {b=5}",
+        "2 {b=3}",
+        "2 {b=3}",
+    ];
+    let found_after_a = [
+        "2 {a=1, b=3}",
+        "2 {a=1, b=2}",
+        "2 {a=1, b=2}",
+        "12 {a=1, b=12}",
+        "5 {a=1, b=5}",
+        "2 {b=3, a=1}",
+        "2 {a=1, b=3}",
+    ];
+    // An equal key is there, under the value 7.
+    let found_equal = [
+        "7 {b=3}",
+        "7 {b=7}",
+        "7 {b=7}",
+        "17 {b=17}",
+        "10 {b=10}",
+        "7 {b=3}",
+        "7 {b=3}",
+    ];
+    let found_in_front = [
+        "7 {a=1, c=4, b=3}",
+        "7 {a=1, c=4, b=7}",
+        "7 {a=1, c=4, b=7}",
+        "17 {a=1, c=4, b=17}",
+        "10 {a=1, c=4, b=10}",
+        "7 {b=3, a=1, c=4}",
+        "7 {a=1, c=4, b=3}",
+    ];
+    let found_for_last = [
+        "7 {a=1, b=3}",
+        "7 {a=1, b=7}",
+        "7 {a=1, b=7}",
+        "17 {a=1, b=17}",
+        "10 {a=1, b=10}",
+        "7 {b=3, a=1}",
+        "7 {a=1, b=3}",
+    ];
+    let into_empty = [
+        "null {b=3}",
+        "null {b=3}",
+        "3 {b=3}",
+        "3 {b=3}",
+        "3 {b=3}",
+        "null {b=3}",
+        "null {b=3}",
+    ];
+    let beside_c = [
+        "null {c=4, b=3}",
+        "null {c=4, b=3}",
+        "3 {c=4, b=3}",
+        "3 {c=4, b=3}",
+        "3 {c=4, b=3}",
+        "null {b=3, c=4}",
+        "null {c=4, b=3}",
+    ];
+    let gave_up = ["gave up {a=1, c=4}"; 7];
+    let mut expected = vec!["0 of 171 calls left the map broken".to_owned()];
+    for (change, results) in [
+        ("clear and put it", found),
+        ("clear", into_empty),
+        ("clear and refill", found_after_a),
+        ("remove one", beside_c),
+        ("clear and put its equal", found_equal),
+        ("put its equal during the second search", found_equal),
+        ("clear and refill every time", gave_up),
+        ("compute its equal in front", found_in_front),
+        ("swap the last for its equal", found_for_last),
+    ] {
+        for (call, result) in calls.iter().zip(results) {
+            expected.push(format!("{change}, {call}: {result}"));
+        }
+    }
+    expected.push("set add: false 1 [b]".to_owned());
+    assert_eq!(
+        run_fixture_natively("MapPutDuringEqualsDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// The calls that move an entry of a LinkedHashMap, when equals(), hashCode() or the function
+/// changes the map during them, and what removeEldestEntry is offered then.
+#[test]
+fn linked_hash_map_moves_during_changes_match_openjdk() {
+    assert_fixture_parity_all_modes("LinkedHashMapMoves", &[]);
+}
+
+/// Where the same calls part from OpenJDK 25 on purpose: an entry taken out of the map during the
+/// call is not linked back into the order, and the JVM leaves its map broken in all 192 such cases.
+/// What is added during `putFirst` goes to the end, where the JVM sends it to the front, and a
+/// `get` whose `hashCode` grows the table finds its key, where the JVM does not.
+#[test]
+fn linked_hash_map_moves_differ_from_openjdk_where_intended() {
+    let expected = [
+        "0 of 192 calls left the map broken",
+        "get, clear: B size 0 [] backward []",
+        "get, remove it: B size 2 [a=A, c=C] backward [c=C, a=A]",
+        "put, replace it: B size 3 [a=A, c=C, b=again] backward [b=again, c=C, a=A]",
+        "compute, remove it: new size 2 [a=A, c=C] backward [c=C, a=A]",
+        "putFirst, remove it: B size 2 [a=A, c=C] backward [c=C, a=A]",
+        "putLast, clear and put: B size 1 [x=X] backward [x=X]",
+        "set addLast, remove it: 1 [a] [a]",
+        "putFirst, put: B [b=new, a=A, c=C, x=X]",
+        "get, hashCode grows: found",
+    ];
+    assert_eq!(
+        run_fixture_natively("LinkedHashMapMovesDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// LinkedList removal when equals() changes the list, the calls between its removal methods,
+/// what add() calls in a subclass, and clone() of a list, a subclass and a reversed view.
+#[test]
+fn linked_list_removal_and_clone_match_openjdk() {
+    assert_fixture_parity_all_modes("LinkedListRemovalAndClone", &[]);
+}
+
+/// The streams of a RandomAccess AbstractList and of its sublists: changes during the traversal,
+/// the positions read, and the calls to size().
+#[test]
+fn random_access_list_streams_match_openjdk_under_changes() {
+    assert_fixture_parity_all_modes("ListStreamChanges", &[]);
+}
+
+/// Random PriorityQueue iteration and removal, and random ArrayList and Vector bulk edits.
+#[test]
+fn random_queue_and_list_edits_match_openjdk() {
+    assert_fixture_parity_all_modes("ListQueueRandomRounds", &[]);
+}
+
+/// ArrayList's and Vector's bulk edits when the callback changes the list, and that their own
+/// edits call no overridden ensureCapacity.
+#[test]
+fn array_backed_list_edits_match_openjdk_on_capacity_and_replacement() {
+    assert_fixture_parity_all_modes("ListCapacityAndReplace", &[]);
+}
+
+/// The calls maps make on keys, values, entries and source maps, when a walk fails, and the
+/// iteration order after a map grows.
+#[test]
+fn map_calls_and_order_match_openjdk() {
+    assert_fixture_parity_all_modes("MapUserCalls", &[]);
+}
+
+/// The messages of the exceptions that maps, sets and collection factories throw.
+#[test]
+fn map_exception_messages_match_openjdk() {
+    assert_fixture_parity_all_modes("MapMessages", &[]);
 }

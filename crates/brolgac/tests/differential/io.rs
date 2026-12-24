@@ -64,6 +64,11 @@ fn streams_lock_what_the_jvm_locks() {
 }
 
 #[test]
+fn utf8_encoding_and_line_counting_match_openjdk_at_every_boundary() {
+    assert_fixture_parity_all_modes("TextLoops", &[]);
+}
+
+#[test]
 fn rewritten_library_callbacks_match_openjdk() {
     assert_fixture_parity_all_modes("Rewrite464Callbacks", &[]);
 }
@@ -95,6 +100,14 @@ fn stream_tokenizer_matches_openjdk() {
 #[test]
 fn printed_lines_stay_whole_when_the_target_yields() {
     assert_fixture_parity_all_modes("PrintWhole", &[]);
+}
+
+/// What a `PrintWriter` asks of the writer it wraps and of its own overridable methods, under
+/// which monitor, and what `checkError` says after failures, after `close` and over another
+/// `PrintWriter` or a `PrintStream`.
+#[test]
+fn print_writer_calls_what_the_jvm_calls() {
+    assert_fixture_parity_all_modes("PrintWriterCalls", &[]);
 }
 
 #[test]
@@ -663,10 +676,29 @@ fn closing_secure_stream_during_permission_iteration_does_not_use_its_descriptor
     assert_eq!(output.stdout, b"closed\n");
 }
 
+/// `Reader.of`, `Reader.nullReader` and `Writer.nullWriter`: what each answers open and closed,
+/// which calls a sequence gets, and what a call back into the reader leaves behind.
+#[test]
+fn empty_streams_and_sequence_readers_match_openjdk() {
+    assert_fixture_parity_all_modes("EmptyStreamsAndCursors", &[]);
+}
+
+/// A `StreamHandler` whose formatter publishes, closes or switches streams, and which of its
+/// calls run under its lock; what `SimpleFormatter` asks a record and a level.
+#[test]
+fn handler_callbacks_match_openjdk() {
+    assert_fixture_parity_all_modes("HandlerCallbacks", &[]);
+}
+
 #[test]
 fn glob_generated_errors_match_openjdk() {
     assert_fixture_parity_all_modes("GlobRandom412", &[]);
     assert_fixture_parity_all_modes("GlobClasses412", &[]);
+}
+
+#[test]
+fn glob_bracket_expressions_match_openjdk() {
+    assert_fixture_parity_all_modes("GlobBrackets", &[]);
 }
 
 #[test]
@@ -773,6 +805,12 @@ fn delete_on_exit_runs_after_hooks_and_not_after_halt() {
 #[test]
 fn text_streams_write_what_and_when_the_jvm_does() {
     assert_fixture_parity_all_modes("IoText", &[]);
+}
+
+/// What a block read asks of its source, and what it leaves behind when the source throws.
+#[test]
+fn a_buffered_block_read_calls_its_source_as_openjdks_does() {
+    assert_fixture_parity_all_modes("BufferedReaderBlockReads", &[]);
 }
 
 #[test]

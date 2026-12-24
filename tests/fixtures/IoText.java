@@ -11,6 +11,75 @@ public class IoText {
         P11.main(args);
         P12.main(args);
         Lines.main(args);
+        PrintWhileClosing.main(args);
+    }
+
+    /** Which prints made during a PrintStream's close throw, and which only set the error flag. */
+    static class PrintWhileClosing {
+        static final StringBuilder log = new StringBuilder();
+        static PrintStream stream;
+        static String at;
+        static Runnable action;
+
+        static void hook(String here) {
+            if (here.equals(at)) {
+                at = "";
+                log.append(" {");
+                action.run();
+                log.append(" }");
+            }
+        }
+
+        static class Target extends OutputStream {
+            public void write(int b) { log.append(" w(" + b + ")"); }
+            public void write(byte[] b, int off, int len) { log.append(" wa" + len); hook("write"); }
+            public void flush() { log.append(" F"); hook("flush"); }
+            public void close() { log.append(" C"); hook("close"); }
+        }
+
+        static class Overriding extends PrintStream {
+            int closes;
+            Overriding() { super(new Target()); }
+            @Override public void close() {
+                if (++closes == 2) hook("second close");
+                super.close();
+            }
+        }
+
+        static void attempt(String label, Runnable run) {
+            String result = "ok";
+            try {
+                run.run();
+            } catch (IllegalStateException e) {
+                result = e.getMessage();
+            }
+            System.out.println(label + " " + result + ":" + log);
+            log.setLength(0);
+        }
+
+        public static void main(String[] args) {
+            for (String where : new String[] {"write", "flush", "second close", "close"}) {
+                for (String what : new String[] {"print", "println", "empty", "byte"}) {
+                    stream = new Overriding();
+                    // The close writes the replacement for the lone surrogate.
+                    stream.print("a\ud800");
+                    log.setLength(0);
+                    action = switch (what) {
+                        case "print" -> () -> stream.print("y");
+                        case "println" -> () -> stream.println("");
+                        case "empty" -> () -> stream.print("");
+                        default -> () -> stream.write('y');
+                    };
+                    at = where;
+                    attempt(where + " " + what, stream::close);
+                    at = "";
+                    System.out.println("  checkError " + stream.checkError());
+                    log.setLength(0);
+                    attempt("  print after", () -> stream.print("z"));
+                    attempt("  close again", stream::close);
+                }
+            }
+        }
     }
 
     /** lines() reads as the stream is consumed, and LineNumberReader counts an unterminated last line. */

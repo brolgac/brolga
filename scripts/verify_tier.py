@@ -109,7 +109,7 @@ RULES = [
     *((f"scripts/{name}.py", NOTHING_MORE) for name in
       ["agent_signal", "bot_endorsement", "classlib_import", "compare_builds", "github_checks", "demand_coverage", "demand_history", "fuzz_generators", "github_wait", "idea",
        "main_verify", "member_tests", "native_image_compare", "outside_items",
-       "recalled_code", "release_probes", "status", "weaker_check", "web_page", "ziggurat_tables"]),
+       "recalled_code", "release_probes", "status", "target_bench", "weaker_check", "web_page", "ziggurat_tables"]),
     ("scripts/classlib_import/", NOTHING_MORE),
     # No part runs these.
     *((f"scripts/{name}", NOTHING_MORE) for name in

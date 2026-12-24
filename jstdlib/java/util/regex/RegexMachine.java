@@ -763,15 +763,8 @@ final class RegexMachine {
 
     /** Sets a group's two registers, as two calls of set would. */
     private void setSpan(int register, int start, int end) {
-        if (undoTop + 4 > undo.length) {
-            growUndo();
-        }
-        undo[undoTop++] = register;
-        undo[undoTop++] = registers[register];
-        registers[register] = start;
-        undo[undoTop++] = register + 1;
-        undo[undoTop++] = registers[register + 1];
-        registers[register + 1] = end;
+        set(register, start);
+        set(register + 1, end);
     }
 
     private void growUndo() {

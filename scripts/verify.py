@@ -729,6 +729,7 @@ def check_static(part):
     part.run([sys.executable, "scripts/bot_endorsement.py", "selftest"])
     part.run([sys.executable, "scripts/native_image_compare.py", "selftest"])
     part.run([sys.executable, "scripts/compare_builds.py", "selftest"])
+    part.run([sys.executable, "scripts/target_bench.py", "selftest"])
     part.run([sys.executable, "scripts/weaker_check.py", "selftest"])
     part.run([sys.executable, "scripts/github_checks.py", "selftest"])
     part.run([sys.executable, "scripts/public_surface.py", "selftest"])

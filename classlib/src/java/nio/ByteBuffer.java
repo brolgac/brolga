@@ -376,7 +376,7 @@ public abstract class ByteBuffer extends Buffer implements Comparable<ByteBuffer
         if (index < 0) {
             throw new IllegalArgumentException("Index less than zero: " + index);
         }
-        if (unitSize < 1 || (unitSize & (unitSize - 1)) != 0) {
+        if (unitSize < 1 || Integer.bitCount(unitSize) != 1) {
             throw new IllegalArgumentException("Unit size not a power of two: " + unitSize);
         }
         if (unitSize > 1) {
@@ -386,16 +386,8 @@ public abstract class ByteBuffer extends Buffer implements Comparable<ByteBuffer
     }
 
     public final ByteBuffer alignedSlice(int unitSize) {
-        int pos = position();
-        int lim = limit();
-        int posMod = alignmentOffset(pos, unitSize);
-        int limMod = alignmentOffset(lim, unitSize);
-        int alignedPos = posMod > 0 ? pos + (unitSize - posMod) : pos;
-        int alignedLim = lim - limMod;
-        if (alignedPos > lim || alignedLim < pos) {
-            alignedPos = pos;
-            alignedLim = pos;
-        }
-        return slice(alignedPos, alignedLim - alignedPos);
+        // Called for its checks. Only one-byte units pass them, and those need no rounding.
+        alignmentOffset(position, unitSize);
+        return slice();
     }
 }

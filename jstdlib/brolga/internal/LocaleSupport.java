@@ -263,30 +263,22 @@ public final class LocaleSupport {
 
     /** Whether an item from our row also gives the JVM's answer for an explicit other script. */
     public static boolean hasDateTimeItem(Locale locale, DateTimeItem item) {
-        String script = locale.getScript();
-        if (script.isEmpty() || locale.getLanguage().equals("en") && script.equals("Latn")) {
+        if (!hasUnmatchedDateScript(locale)) {
             return true;
         }
-        if (locale.getLanguage().isEmpty()) {
-            return switch (item) {
-                case MONTH_SHORT, MONTH_NARROW, DAY_SHORT, DAY_NARROW, ERA_FULL, ERA_NARROW,
-                        QUARTER_FULL, QUARTER_SHORT, QUARTER_NARROW, AM_PM, DAY_PERIOD,
-                        LEGACY_DAY_FULL,
-                        SYMBOLS_MONTH_FULL, SYMBOLS_DAY_FULL, SYMBOLS_ERA_SHORT, MINGUO_ERA,
-                        JAPANESE_ERA_NARROW, NON_ISO_ERA -> true;
-                default -> false;
-            };
-        }
-        if (locale.getLanguage().equals("en")) {
-            return switch (item) {
-                case DAY_SHORT, DAY_NARROW, QUARTER_SHORT, QUARTER_NARROW,
-                        THAI_SHORT_ERA, JAPANESE_ERA, JAPANESE_ERA_NARROW, NON_ISO_ERA -> true;
-                case MONTH_SHORT -> !locale.getCountry().equals("GB");
-                case AM_PM -> !locale.getCountry().equals("GB");
-                default -> false;
-            };
-        }
-        return false;
+        // Which items OpenJDK 25 gives the same for every such script as without one.
+        boolean english = locale.getLanguage().equals("en");
+        return switch (item) {
+            case DAY_SHORT, DAY_NARROW, QUARTER_SHORT, QUARTER_NARROW, JAPANESE_ERA_NARROW,
+                    NON_ISO_ERA -> true;
+            case MONTH_SHORT, AM_PM -> !(english && locale.getCountry().equals("GB"));
+            case MONTH_NARROW, ERA_FULL, ERA_NARROW, QUARTER_FULL, QUARTER_SHORT_STANDALONE,
+                    DAY_PERIOD, LEGACY_DAY_FULL, SYMBOLS_MONTH_FULL, SYMBOLS_DAY_FULL,
+                    SYMBOLS_ERA_SHORT, MINGUO_ERA -> !english;
+            case THAI_SHORT_ERA, JAPANESE_ERA -> english;
+            case MONTH_FULL, DAY_FULL, ERA_SHORT, AM_PM_NARROW, DAY_PERIOD_NARROW,
+                    LEGACY_MONTH_FULL, LEGACY_ERA_PARSE -> false;
+        };
     }
 
     /** A few values agree even though their surrounding table item does not. */
@@ -391,22 +383,26 @@ public final class LocaleSupport {
         if (display != null) {
             return;
         }
-        byte[] buf = new byte[256];
-        int length;
-        while ((length = defaultLocales(buf)) > buf.length) {
-            buf = new byte[length];
-        }
+        // A call with no room returns the length to ask for.
+        byte[] block = new byte[defaultLocales(new byte[0])];
+        defaultLocales(block);
+        // Five fields for the display locale, then five for the format locale.
         String[] fields = new String[10];
         int start = 0;
-        int n = 0;
-        for (int i = 0; i < length; i++) {
-            if (buf[i] == 0) {
-                fields[n++] = ascii(buf, start, i);
-                start = i + 1;
+        for (int i = 0; i < fields.length; i++) {
+            int end = start;
+            while (block[end] != 0) {
+                end++;
             }
+            fields[i] = ascii(block, start, end);
+            start = end + 1;
         }
-        format = new Setting(fields[5], fields[6], fields[7], fields[8], fields[9]);
-        display = new Setting(fields[0], fields[1], fields[2], fields[3], fields[4]);
+        format = setting(fields, 5);
+        display = setting(fields, 0);
+    }
+
+    private static Setting setting(String[] fields, int at) {
+        return new Setting(fields[at], fields[at + 1], fields[at + 2], fields[at + 3], fields[at + 4]);
     }
 
     /**

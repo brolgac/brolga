@@ -1653,10 +1653,29 @@ impl ModalFixture {
     /// `signal_setup`, which sets the signal dispositions both sides inherit whatever the test
     /// process's own are.
     fn command(&self, how: Option<Compiled<'_>>, mode: &str, signal_setup: &[&str]) -> Command {
-        let Some(how) = how else {
-            return self.jvm_command(mode, signal_setup, &[]);
-        };
+        self.finish(Self::env_command(mode, signal_setup), how)
+    }
+
+    /// [`Self::command`] with `library`, which [`build_library`] made, loaded into the program.
+    fn command_with(
+        &self,
+        library: &Path,
+        how: Option<Compiled<'_>>,
+        mode: &str,
+        signal_setup: &[&str],
+    ) -> Command {
         let mut cmd = Self::env_command(mode, signal_setup);
+        platform::preload(&mut cmd, library);
+        allow_preload(&mut cmd);
+        self.finish(cmd, how)
+    }
+
+    /// Adds the program itself to `cmd`.
+    fn finish(&self, mut cmd: Command, how: Option<Compiled<'_>>) -> Command {
+        let Some(how) = how else {
+            self.add_jvm(&mut cmd, &[]);
+            return cmd;
+        };
         match how {
             Compiled::Binary(_, exe) => {
                 cmd.arg(exe);
@@ -1673,13 +1692,17 @@ impl ModalFixture {
     /// [`Self::command`] on the JVM, with further options for it.
     fn jvm_command(&self, mode: &str, signal_setup: &[&str], options: &[&str]) -> Command {
         let mut cmd = Self::env_command(mode, signal_setup);
+        self.add_jvm(&mut cmd, options);
+        cmd
+    }
+
+    fn add_jvm(&self, cmd: &mut Command, options: &[&str]) {
         cmd.arg(java_launcher())
             .args(oracle::java().get_args())
             .args(options)
             .arg("-cp")
             .arg(self.classes.path())
             .arg(self.class);
-        cmd
     }
 
     fn env_command(mode: &str, signal_setup: &[&str]) -> Command {
@@ -2182,9 +2205,7 @@ fn the_shutdown_sequence_matches_openjdk_in_each_case() {
     }
     let program = ModalFixture::new("ShutdownSequence");
     assert_signal_parity(&program, &cases);
-    if on_linux("needs a macOS port: an `LD_PRELOAD` library raises the signal inside `stat`") {
-        assert_removal_after_a_signal_is_refused(&program);
-    }
+    assert_removal_after_a_signal_is_refused(&program);
 }
 
 /// A hook cannot be removed once a signal has arrived. The JVM, which starts its shutdown on
@@ -2195,25 +2216,11 @@ fn assert_removal_after_a_signal_is_refused(program: &ModalFixture) {
     const MODE: &str = "removesAfterSignal";
 
     let work = TempDir::new().expect("create a temp dir");
-    fs::write(
-        work.path().join("raise_at_stat.c"),
-        include_str!("raise_at_stat.c"),
-    )
-    .expect("write the shim");
-    run_tool(
+    let shim = build_library(
         work.path(),
-        "cc",
-        &[
-            "-shared",
-            "-fPIC",
-            "-O1",
-            "-o",
-            "raise_at_stat.so",
-            "raise_at_stat.c",
-            "-ldl",
-        ],
+        "raise_at_stat",
+        include_str!("raise_at_stat.c"),
     );
-    let shim = work.path().join("raise_at_stat.so");
     let marker = work.path().join("marker");
     let marker_setting = format!("MARKER={}", marker.to_str().expect("a UTF-8 path"));
     for stress in ["JRT_GC_STRESS=0", "JRT_GC_STRESS=1"] {
@@ -2224,11 +2231,8 @@ fn assert_removal_after_a_signal_is_refused(program: &ModalFixture) {
         let jvm = signalled_process(on_jvm, &steps, "removesAfterSignal on the JVM");
         for how in program.compiled(false) {
             let what = format!("{} {stress}", program.what(how, MODE));
-            let mut cmd = program.command(Some(how), MODE, &setup);
-            cmd.env_remove("AWAIT_HOOK")
-                .env("LD_PRELOAD", &shim)
-                .env("RAISE_AT_STAT", &marker);
-            allow_preload(&mut cmd);
+            let mut cmd = program.command_with(&shim, Some(how), MODE, &setup);
+            cmd.env_remove("AWAIT_HOOK").env("RAISE_AT_STAT", &marker);
             let (stdout, mut actual) =
                 test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
                     follow_steps(output, input, signal, stop, &[])
@@ -2237,6 +2241,29 @@ fn assert_removal_after_a_signal_is_refused(program: &ModalFixture) {
             assert_same_output(&what, &actual, &jvm);
         }
     }
+}
+
+/// Builds the library `name` from `source` in `work`. It puts its own functions in front of the
+/// system's, as `replace.h` says, once `ModalFixture::command_with` loads it into a program.
+fn build_library(work: &Path, name: &str, source: &str) -> PathBuf {
+    let (code, library) = (format!("{name}.c"), format!("{name}.so"));
+    fs::write(work.join("replace.h"), include_str!("replace.h")).expect("write replace.h");
+    fs::write(work.join(&code), source).expect("write the library's source");
+    run_tool(
+        work,
+        "cc",
+        &[
+            "-shared",
+            "-fPIC",
+            "-O1",
+            "-o",
+            &library,
+            &code,
+            "-ldl",
+            "-lpthread",
+        ],
+    );
+    work.join(library)
 }
 
 /// Lets a preloaded library into a program that an ASan build made, whose runtime checks that it
@@ -2779,6 +2806,28 @@ fn a_virtual_thread_executor_matches_openjdk() {
 #[test]
 fn thread_pool_executor_matches_openjdk() {
     assert_fixture_parity_all_modes("ThreadPoolMethods", &[]);
+}
+
+/// `setCorePoolSize`: its errors, how many threads a larger core size starts for the queued
+/// tasks, with a factory that answers null, throws or empties the queue, and when the idle and
+/// busy threads a smaller one leaves over end.
+#[test]
+fn a_new_core_size_starts_and_ends_threads_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ThreadPoolCoreSize", &[]);
+}
+
+/// `ExecutorService.close`, the default method: the calls it makes on a program's executor, with
+/// interrupts before and during the wait and each call throwing.
+#[test]
+fn closing_an_executor_calls_it_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ExecutorClose", &[]);
+}
+
+/// `invokeAll` of `AbstractExecutorService`: the calls on the tasks, the executor and its
+/// futures, the states left after a time limit or an interrupt, and each call throwing.
+#[test]
+fn invoke_all_calls_and_cancels_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ExecutorInvokeAll", &[]);
 }
 
 /// A cached pool that `main` never shuts down ends its idle thread when the keep-alive time,
@@ -4759,26 +4808,7 @@ impl OpenWindow {
 
     fn on(waits: Waits) -> Self {
         let work = TempDir::new().expect("scratch dir");
-        fs::write(
-            work.path().join("open_window.c"),
-            include_str!("open_window.c"),
-        )
-        .expect("write the shim");
-        run_tool(
-            work.path(),
-            "cc",
-            &[
-                "-shared",
-                "-fPIC",
-                "-O1",
-                "-o",
-                "open_window.so",
-                "open_window.c",
-                "-ldl",
-                "-lpthread",
-            ],
-        );
-        let shim = work.path().join("open_window.so");
+        let shim = build_library(work.path(), "open_window", include_str!("open_window.c"));
         let fifo = work.path().join("fifo");
         let path = std::ffi::CString::new(fifo.to_str().expect("a UTF-8 path"))
             .expect("a path holds no NUL");
@@ -4804,11 +4834,10 @@ impl OpenWindow {
         steps: &[Step],
     ) -> std::process::Output {
         let what = format!("{} {env:?}", self.fixture.what(how, ""));
-        let mut cmd = self.fixture.command(Some(how), "", signal_setup);
-        cmd.env("LD_PRELOAD", &self.shim)
-            .env("OPEN_WINDOW_PATH", path)
-            .envs(env.iter().copied());
-        allow_preload(&mut cmd);
+        let mut cmd = self
+            .fixture
+            .command_with(&self.shim, Some(how), "", signal_setup);
+        cmd.env("OPEN_WINDOW_PATH", path).envs(env.iter().copied());
         let (stdout, mut output) =
             test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
                 follow_steps(output, input, signal, stop, steps)
@@ -4829,11 +4858,8 @@ impl OpenWindow {
             || "OpenWindow on the JVM".to_owned(),
             |how| format!("{} {env:?}", self.fixture.what(how, "")),
         );
-        let mut cmd = self.fixture.command(how, "", &[]);
-        cmd.env("LD_PRELOAD", &self.shim)
-            .env("OPEN_WINDOW_PATH", path)
-            .envs(env.iter().copied());
-        allow_preload(&mut cmd);
+        let mut cmd = self.fixture.command_with(&self.shim, how, "", &[]);
+        cmd.env("OPEN_WINDOW_PATH", path).envs(env.iter().copied());
         if how.is_none() {
             return signalled_process(cmd, steps, &what);
         }
@@ -5373,26 +5399,7 @@ impl WriteWindow {
 
     fn on(waits: Waits) -> Self {
         let work = TempDir::new().expect("scratch dir");
-        fs::write(
-            work.path().join("write_window.c"),
-            include_str!("write_window.c"),
-        )
-        .expect("write the shim");
-        run_tool(
-            work.path(),
-            "cc",
-            &[
-                "-shared",
-                "-fPIC",
-                "-O1",
-                "-o",
-                "write_window.so",
-                "write_window.c",
-                "-ldl",
-                "-lpthread",
-            ],
-        );
-        let shim = work.path().join("write_window.so");
+        let shim = build_library(work.path(), "write_window", include_str!("write_window.c"));
         Self {
             fixture: ModalFixture::on("WriteWindow", waits),
             _work: work,
@@ -5415,12 +5422,12 @@ impl WriteWindow {
         steps: &[Step],
     ) -> WriteRun {
         let what = format!("{} {env:?}", self.fixture.what(how, mode));
-        let mut cmd = self.fixture.command(Some(how), mode, signal_setup);
-        cmd.env("LD_PRELOAD", &self.shim)
-            .env("WRITE_WINDOW_LOG", "1")
+        let mut cmd = self
+            .fixture
+            .command_with(&self.shim, Some(how), mode, signal_setup);
+        cmd.env("WRITE_WINDOW_LOG", "1")
             .env("WRITE_WINDOW_SIGNAL", libc::SIGTERM.to_string())
             .envs(env.iter().copied());
-        allow_preload(&mut cmd);
         let (stdout, mut output) =
             test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
                 follow_steps(output, input, signal, stop, steps)

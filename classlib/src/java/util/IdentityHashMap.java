@@ -609,37 +609,17 @@ public class IdentityHashMap<K, V> extends AbstractMap<K, V> implements Map<K, V
 
     @Override
     public boolean equals(Object o) {
-        if (o == this) {
+        if (this == o) {
             return true;
         }
-        if (!(o instanceof IdentityHashMap<?, ?> other)) {
-            return o instanceof Map<?, ?> map && entrySet().equals(map.entrySet());
-        }
-        if (other.size() != size()) {
-            return false;
-        }
-        for (Map.Entry<K, V> entry : entrySet()) {
-            HashEntry<?, ?> match = other.getEntry(entry.getKey());
-            if (match == null || match.value != entry.getValue()) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    @Override
-    public int hashCode() {
-        int hash = 0;
-        for (Map.Entry<K, V> entry : entrySet()) {
-            hash += System.identityHashCode(entry.getKey()) ^ System.identityHashCode(entry.getValue());
-        }
-        return hash;
+        // The documented definition, which compares by identity through this map's entry set.
+        return o instanceof Map<?, ?> other && entrySet().equals(other.entrySet());
     }
 
     @Override
     public boolean remove(Object key, Object value) {
         HashEntry<K, V> entry = getEntry(key);
-        if (entry == null || entry.value != value) {
+        if (entry == null || !areSameValues(value, entry.value)) {
             return false;
         }
         removeEntry(entry);
@@ -649,7 +629,7 @@ public class IdentityHashMap<K, V> extends AbstractMap<K, V> implements Map<K, V
     @Override
     public boolean replace(K key, V oldValue, V newValue) {
         HashEntry<K, V> entry = getEntry(key);
-        if (entry == null || entry.value != oldValue) {
+        if (entry == null || !areSameValues(oldValue, entry.value)) {
             return false;
         }
         entry.value = newValue;

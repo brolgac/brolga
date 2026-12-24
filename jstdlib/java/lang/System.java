@@ -9,8 +9,10 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
@@ -118,9 +120,7 @@ public final class System {
     }
 
     private static void checkKey(String key) {
-        if (key == null) {
-            throw new NullPointerException("key can't be null");
-        }
+        Objects.requireNonNull(key, "key can't be null");
         if (key.isEmpty()) {
             throw new IllegalArgumentException("key can't be empty");
         }
@@ -128,11 +128,7 @@ public final class System {
 
     private static Properties props() {
         if (props == null) {
-            // Making them can wait for a class initialization and so switch threads.
-            Properties initial = initialProperties();
-            if (props == null) {
-                props = initial;
-            }
+            props = initialProperties();
         }
         return props;
     }
@@ -218,28 +214,19 @@ public final class System {
 
     /** A runtime block of NUL-terminated strings, decoded in the locale's charset. */
     private static String[] hostStrings(int which) {
-        byte[] buf = new byte[4096];
-        int length;
-        while ((length = fillHost(which, buf)) > buf.length) {
-            buf = new byte[length];
-        }
+        // A call with no room returns the length to ask for.
+        byte[] block = new byte[fillHost(which, new byte[0])];
+        fillHost(which, block);
         Charset charset = localeCharset();
-        int count = 0;
-        for (int i = 0; i < length; i++) {
-            if (buf[i] == 0) {
-                count++;
-            }
-        }
-        String[] strings = new String[count];
+        List<String> strings = new ArrayList<>();
         int start = 0;
-        int n = 0;
-        for (int i = 0; i < length; i++) {
-            if (buf[i] == 0) {
-                strings[n++] = new String(buf, start, i - start, charset);
+        for (int i = 0; i < block.length; i++) {
+            if (block[i] == 0) {
+                strings.add(new String(block, start, i - start, charset));
                 start = i + 1;
             }
         }
-        return strings;
+        return strings.toArray(new String[0]);
     }
 
     private static int fillHost(int which, byte[] buf) {
