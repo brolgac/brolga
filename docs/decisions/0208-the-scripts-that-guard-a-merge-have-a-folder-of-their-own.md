@@ -18,7 +18,7 @@ The folder holds:
 
 Three rules keep the folder meaningful:
 
-- **A GitHub workflow runs no script from outside the folder.** `github_checks.py` fails when one is named.
+- **A GitHub workflow runs no script from outside the folder.** `github_checks.py` fails when one is named. A workflow that is only started by hand and whose token can only read is exempt, because its result decides no merge. `mac-suite.yml` is one, and it runs `scripts/dist_check.py`.
 - **`CODEOWNERS` and the list in `weaker_check.py` agree.** `github_checks.py` compares them.
 - **A change to a script outside the folder that a check runs is still listed** by `weaker_check.py`, for the reviewer to answer. When an agent wrote the change, a model from another company reviews it.
 
@@ -41,6 +41,7 @@ A folder also closes a gap. Python looks for an import beside the running script
 - The self-tests of all scripts pass from their new places.
 - `weaker_check.py selftest` plants a guard that moves out of the folder, a file in it that hides a module of the standard library, and a changed and a deleted script outside it.
 - `github_checks.py selftest` plants workflows that run a script outside the folder, directly and by a path through it.
+- It also gives the workflow that is started by hand another trigger, wider permissions and a secret. Each one ends the exemption.
 
 ## What is given up
 
