@@ -88,8 +88,12 @@ public class CheckedMapMethods {
         each("contains", m -> m.entrySet().contains(Map.entry(1, "a")));
         each("contains null", m -> m.entrySet().contains(null));
         each("contains no entry", m -> m.entrySet().contains("z"));
+        each("contains null key", m -> m.entrySet().contains(new AbstractMap.SimpleEntry<>(null, "a")));
+        each("contains null key and value", m -> m.entrySet().contains(new AbstractMap.SimpleEntry<>(null, null)));
         each("remove", m -> m.entrySet().remove(Map.entry(1, "a")));
         each("remove null", m -> m.entrySet().remove(null));
+        each("remove null key", m -> m.entrySet().remove(new AbstractMap.SimpleEntry<>(null, "a")));
+        each("remove null key and value", m -> m.entrySet().remove(new AbstractMap.SimpleEntry<>(null, null)));
         each("remove no entry", m -> m.entrySet().remove("z"));
         each("removeAll none", m -> m.entrySet().removeAll(List.of()));
         each("removeAll null", m -> m.entrySet().removeAll(null));
