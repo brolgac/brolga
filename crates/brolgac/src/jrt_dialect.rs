@@ -6,7 +6,7 @@ use brolga_frontend::java_dialect::{
     CSignature, DispatchCall, DispatchCallAttr, ElemKind, JavaBinOpKind, JavaCmpPred,
     JavaStringAttr, JavaUnaryOpKind, NativeKind, ReceiverRule,
 };
-use brolga_frontend::mangle_field_symbol;
+use brolga_frontend::{mangle_class_meta_symbol, mangle_field_symbol};
 use pliron::{
     basic_block::BasicBlock,
     builtin::{
@@ -21,6 +21,7 @@ use pliron::{
     context::{Context, Ptr},
     derive::{op_interface_impl, pliron_attr, pliron_op, pliron_type},
     irfmt::{parsers::quoted_string_parser, printers::quoted},
+    location::Location,
     op::Op,
     operation::Operation,
     parsable::{Parsable, ParseResult, StateStream},
@@ -255,6 +256,31 @@ impl JrtConstF64Op {
 pub struct JrtConstNullOp;
 
 impl JrtConstNullOp {
+    pub fn new(ctx: &mut Context) -> Self {
+        let ptr_ty = JrtPtrType::get(ctx).into();
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![ptr_ty],
+            vec![],
+            vec![],
+            0,
+        );
+        Self { op }
+    }
+}
+
+/// Loads the running task's `Thread`, null before the thread first asks for one. A call may
+/// switch tasks, so the load is never carried over one (see `emit_current_thread`).
+#[pliron_op(
+    name = "jrt.current_thread",
+    format = "`:` type($0)",
+    interfaces = [NOpdsInterface<0>, OneResultInterface],
+    verifier = "succ",
+)]
+pub struct JrtCurrentThreadOp;
+
+impl JrtCurrentThreadOp {
     pub fn new(ctx: &mut Context) -> Self {
         let ptr_ty = JrtPtrType::get(ctx).into();
         let op = Operation::new(
@@ -735,15 +761,36 @@ impl JrtMultiNewArrayOp {
     }
 }
 
+/// Whether `meta` is the `ClassMeta` symbol of an array of a primitive type. No other class is
+/// assignable to such a type, so comparing the header's class pointer with it decides a type test.
+pub fn is_primitive_array_meta(meta: &str) -> bool {
+    ["[Z", "[B", "[C", "[S", "[I", "[J", "[F", "[D"]
+        .iter()
+        .any(|descriptor| mangle_class_meta_symbol(descriptor) == meta)
+}
+
+/// Fails unless `meta` is the `ClassMeta` symbol of an array type.
+fn verify_array_meta(loc: Location, meta: &str) -> PlironResult<()> {
+    if !meta.starts_with(&mangle_class_meta_symbol("[")) {
+        return verify_err!(loc, "an array type test names a class that is not an array");
+    }
+    Ok(())
+}
+
 /// `instanceof` against an array type, named by its `ClassMeta` symbol.
 #[pliron_op(
     name = "jrt.instanceof_array",
     format = "$0 `is` $jrt_ioa_meta",
     interfaces = [NOpdsInterface<1>, OneResultInterface],
     attributes = (jrt_ioa_meta: StringAttr),
-    verifier = "succ",
 )]
 pub struct JrtInstanceOfArrayOp;
+
+impl Verify for JrtInstanceOfArrayOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        verify_array_meta(self.loc(ctx), &self.meta(ctx))
+    }
+}
 
 impl JrtInstanceOfArrayOp {
     pub fn new(ctx: &mut Context, object: Value, meta: impl Into<String>) -> Self {
@@ -775,9 +822,14 @@ impl JrtInstanceOfArrayOp {
     format = "$0 `to` $jrt_cca_meta",
     interfaces = [NOpdsInterface<1>, OneResultInterface],
     attributes = (jrt_cca_meta: StringAttr),
-    verifier = "succ",
 )]
 pub struct JrtCheckCastArrayOp;
+
+impl Verify for JrtCheckCastArrayOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        verify_array_meta(self.loc(ctx), &self.meta(ctx))
+    }
+}
 
 impl JrtCheckCastArrayOp {
     pub fn new(ctx: &mut Context, object: Value, meta: impl Into<String>) -> Self {
@@ -1732,6 +1784,64 @@ impl JrtMainArgsOp {
             .expect("jrt.main_args must carry jrt_main_args_meta")
             .as_str()
             .to_owned()
+    }
+}
+
+/// Loads the `Class` object of a primitive type or `void`, which C `main` fetches once before
+/// any Java code runs.
+#[pliron_op(
+    name = "jrt.const_primitive_class",
+    format = "$jrt_primitive_class_descriptor",
+    interfaces = [NOpdsInterface<0>, OneResultInterface],
+    attributes = (jrt_primitive_class_descriptor: StringAttr),
+)]
+pub struct JrtConstPrimitiveClassOp;
+
+impl Verify for JrtConstPrimitiveClassOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        let letter = self
+            .get_attr_jrt_primitive_class_descriptor(ctx)
+            .expect("jrt.const_primitive_class must carry jrt_primitive_class_descriptor");
+        let mut chars = letter.as_str().chars();
+        if !matches!(
+            (chars.next(), chars.next()),
+            (
+                Some('Z' | 'B' | 'C' | 'S' | 'I' | 'J' | 'F' | 'D' | 'V'),
+                None
+            )
+        ) {
+            return verify_err!(
+                self.loc(ctx),
+                "jrt.const_primitive_class names no primitive type"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl JrtConstPrimitiveClassOp {
+    pub fn new(ctx: &mut Context, descriptor: char) -> Self {
+        let ptr_ty = JrtPtrType::get(ctx).into();
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![ptr_ty],
+            vec![],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_jrt_primitive_class_descriptor(ctx, StringAttr::new(descriptor.to_string()));
+        op
+    }
+
+    pub fn descriptor(&self, ctx: &Context) -> char {
+        self.get_attr_jrt_primitive_class_descriptor(ctx)
+            .expect("jrt.const_primitive_class must carry jrt_primitive_class_descriptor")
+            .as_str()
+            .chars()
+            .next()
+            .expect("a verified descriptor is one letter")
     }
 }
 
@@ -3200,5 +3310,39 @@ impl JrtReturnOp {
             0,
         );
         Self { op }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_arrays_of_primitives_are_decided_by_their_class_record() {
+        let meta = mangle_class_meta_symbol;
+        for descriptor in ["[Z", "[B", "[C", "[S", "[I", "[J", "[F", "[D"] {
+            assert!(is_primitive_array_meta(&meta(descriptor)), "{descriptor}");
+        }
+        for descriptor in ["[[I", "[Ljava/lang/Object;", "[LZ;", "Z", "I"] {
+            assert!(!is_primitive_array_meta(&meta(descriptor)), "{descriptor}");
+        }
+    }
+
+    #[test]
+    fn type_tests_and_primitive_classes_verify_what_they_name() {
+        let ctx = &mut Context::new();
+        let null = JrtConstNullOp::new(ctx);
+        let value = null.get_result(ctx);
+        for (name, valid) in [("[I", true), ("java/lang/Object", false)] {
+            let meta = mangle_class_meta_symbol(name);
+            let test = JrtInstanceOfArrayOp::new(ctx, value, meta.clone());
+            let cast = JrtCheckCastArrayOp::new(ctx, value, meta);
+            assert_eq!(test.verify(ctx).is_ok(), valid, "{name}");
+            assert_eq!(cast.verify(ctx).is_ok(), valid, "{name}");
+        }
+        for (descriptor, valid) in [('F', true), ('V', true), ('L', false), ('[', false)] {
+            let literal = JrtConstPrimitiveClassOp::new(ctx, descriptor);
+            assert_eq!(literal.verify(ctx).is_ok(), valid, "{descriptor}");
+        }
     }
 }

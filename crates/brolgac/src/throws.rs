@@ -2078,6 +2078,7 @@ fn build_function_model(
 
                 match call_target {
                     CallTarget::Erased
+                    | CallTarget::CurrentThread
                     | CallTarget::Inline(InlineStringCall::Length | InlineStringCall::IsEmpty) => {}
                     CallTarget::Inline(InlineStringCall::CharAt) => {
                         runtime_sites.push(RuntimeSite {
