@@ -316,7 +316,7 @@ impl Loop<'_> {
 }
 
 /// What `bb` weighs against [`MAX_PEELED_OPS`].
-fn work(ctx: &Context, bb: Ptr<BasicBlock>) -> usize {
+pub(crate) fn work(ctx: &Context, bb: Ptr<BasicBlock>) -> usize {
     bb.deref(ctx)
         .iter(ctx)
         .filter(|&op| counts_as_work(ctx, op, true))
@@ -324,7 +324,12 @@ fn work(ctx: &Context, bb: Ptr<BasicBlock>) -> usize {
 }
 
 /// Makes every edge of `bb`'s terminator that goes to `from` go to `to`.
-fn retarget(ctx: &mut Context, bb: Ptr<BasicBlock>, from: Ptr<BasicBlock>, to: Ptr<BasicBlock>) {
+pub(crate) fn retarget(
+    ctx: &mut Context,
+    bb: Ptr<BasicBlock>,
+    from: Ptr<BasicBlock>,
+    to: Ptr<BasicBlock>,
+) {
     let term = bb
         .deref(ctx)
         .get_terminator(ctx)

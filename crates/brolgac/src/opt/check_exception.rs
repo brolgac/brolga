@@ -44,6 +44,8 @@ pub enum Pass {
     Polls,
     LoadElim,
     BoundsCheck,
+    /// Loops copied without bounds checks.
+    LoopBounds,
     /// The whole optimizer, when it verifies only at the end.
     All,
 }
@@ -65,6 +67,7 @@ impl fmt::Display for Pass {
             Pass::Polls => "signal poll placement",
             Pass::LoadElim => "load elimination",
             Pass::BoundsCheck => "bounds check elimination",
+            Pass::LoopBounds => "loop bounds versioning",
             Pass::All => "the optimizer (`--verify-each-pass` names the pass)",
         })
     }

@@ -869,6 +869,7 @@ fn prepare<'a>(
                 exact_fields: wrong_analysis.exact_fields,
                 guards_erased_by_order: wrong_analysis.guards_erased_by_order,
                 loop_writes_ignored: wrong_analysis.loop_writes_ignored,
+                loop_bounds_widened: wrong_analysis.loop_bounds_widened,
                 field_writes_unwatched: wrong_analysis.field_writes_unwatched,
             },
         )
@@ -1376,6 +1377,8 @@ pub struct WrongAnalysis<'a> {
     /// Functions in which load elimination takes a loop to write nothing, so it keeps a value
     /// loaded before the loop across a write inside it.
     pub loop_writes_ignored: &'a [&'a str],
+    /// Functions in which the tests before a versioned loop allow one element past each array.
+    pub loop_bounds_widened: &'a [&'a str],
     /// Functions whose field writes the constant field facts overlook.
     pub field_writes_unwatched: &'a [&'a str],
     /// Lazy classes whose initialization guards the compiler erases everywhere, as a wrong
