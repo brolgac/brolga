@@ -31,6 +31,9 @@ const HANDLE_PREFIX: &str = "brolga/internal/VarHandle$";
 const FIELD_PREFIX: &str = "brolga/internal/VarField$";
 const INTERFACE_PREFIX: &str = "brolga/internal/Access$";
 const REFUSAL_PREFIX: &str = "brolga/internal/Refusal$";
+/// How many constants a class of a search takes before the rest of it goes into another. A class
+/// file holds 65,535, and one more class to search adds far fewer than are left.
+const FULL: usize = 30_000;
 /// The method of every refusal class.
 pub(crate) const REFUSE: &str = "refuse";
 const CONSTRUCTOR: &str = "(Ljava/lang/Class;Ljava/lang/Class;ZZ)V";
@@ -561,20 +564,38 @@ impl Generator<'_, '_> {
     }
 
     /// The class `name` whose `find` searches `candidates`, choosing among them by the class
-    /// argument when the query names none.
-    fn search_class(
+    /// argument when the query names none. A class file holds only so many constants, so a long
+    /// list goes on in further classes, each of which the `find` before it ends in.
+    fn search_classes(
         &self,
         name: &str,
         query: &Query,
         candidates: &[Candidates],
-    ) -> Result<ClassFile<'static>, FrontendError> {
-        let mut builder = Builder::final_class(name, OBJECT, &[])?;
+    ) -> Result<Vec<ClassFile<'static>>, FrontendError> {
         let arguments = |code: &mut Code| {
             code.push(Instruction::Aload_0);
             code.push(Instruction::Aload_1);
             code.push(Instruction::Aload_2);
             code.push(Instruction::Aload_3);
         };
+        let go_on = |builder: &mut Builder, owner: &str, method: &str| {
+            let mut call = Code::default();
+            arguments(&mut call);
+            builder.call_static(&mut call, owner, method, GENERATED_FIND_DESCRIPTOR)?;
+            call.push(Instruction::Areturn);
+            Ok::<_, FrontendError>(call)
+        };
+        let add = |builder: &mut Builder, method: &str, code: Code| {
+            builder.method(
+                MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
+                method,
+                GENERATED_FIND_DESCRIPTOR,
+                Some((code, 4)),
+            )
+        };
+        let mut classes = Vec::new();
+        let mut own = name.to_owned();
+        let mut builder = Builder::final_class(name, OBJECT, &[])?;
         let mut code = Code::default();
         arguments(&mut code);
         builder.call_static(
@@ -589,19 +610,19 @@ impl Generator<'_, '_> {
                 .extend(self.search(&mut builder, candidates, query)?.0);
         } else {
             for (i, candidates) in candidates.iter().enumerate() {
+                if builder.class.constant_pool.len() > FULL {
+                    let next = format!("{name}${}", classes.len() + 1);
+                    code.0.extend(go_on(&mut builder, &next, GENERATED_FIND)?.0);
+                    add(&mut builder, GENERATED_FIND, std::mem::take(&mut code))?;
+                    let started = Builder::final_class(&next, OBJECT, &[])?;
+                    classes.push(std::mem::replace(&mut builder, started).class);
+                    own = next;
+                }
                 let method = format!("in{i}");
                 let mut body = self.search(&mut builder, candidates, query)?;
                 Self::absent(&mut builder, &mut body, query.is_static)?;
-                builder.method(
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                    &method,
-                    GENERATED_FIND_DESCRIPTOR,
-                    Some((body, 4)),
-                )?;
-                let mut call = Code::default();
-                arguments(&mut call);
-                builder.call_static(&mut call, name, &method, GENERATED_FIND_DESCRIPTOR)?;
-                call.push(Instruction::Areturn);
+                add(&mut builder, &method, body)?;
+                let call = go_on(&mut builder, &own, &method)?;
                 code.push(Instruction::Aload_1);
                 let class = builder.class(&candidates.class)?;
                 code.push(Instruction::Ldc_w(class));
@@ -618,13 +639,9 @@ impl Generator<'_, '_> {
             )?;
         }
         Self::absent(&mut builder, &mut code, query.is_static)?;
-        builder.method(
-            MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-            GENERATED_FIND,
-            GENERATED_FIND_DESCRIPTOR,
-            Some((code, 4)),
-        )?;
-        Ok(builder.class)
+        add(&mut builder, GENERATED_FIND, code)?;
+        classes.push(builder.class);
+        Ok(classes)
     }
 }
 
@@ -770,7 +787,7 @@ pub(super) fn generate(
         };
         let name = format!("{prefix}{i}");
         plan.classes
-            .push(generator.search_class(&name, query, candidates)?);
+            .extend(generator.search_classes(&name, query, candidates)?);
         owners.insert(query.clone(), name);
     }
     for (site, query) in finds {
