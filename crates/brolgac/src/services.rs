@@ -44,6 +44,7 @@ use crate::{
 };
 
 pub(crate) const FACTORY: &str = "brolga/internal/ServiceFactory";
+const BUNDLE_FACTORY: &str = "brolga/internal/BundleFactory";
 const ERROR: &str = "brolga/internal/ServiceError";
 const OBJECT: &str = "java/lang/Object";
 const SERVICES: &str = "META-INF/services/";
@@ -669,7 +670,32 @@ fn generate<'t>(tables: &'t BTreeMap<&str, Vec<Entry>>) -> Result<Generated<'t>,
 
 /// A class `name` implementing `ServiceFactory` for `provider`.
 pub(crate) fn factory_class(name: &str, provider: &str) -> Result<Vec<u8>, CompilerError> {
-    let mut b = Builder::new(name, &[FACTORY])?;
+    factory_builder(name, provider, FACTORY)?.finish()
+}
+
+/// A [`factory_class`] that also implements `BundleFactory`: its `initialize` runs the provider's
+/// static initializer and no constructor.
+pub(crate) fn bundle_factory_class(name: &str, provider: &str) -> Result<Vec<u8>, CompilerError> {
+    let mut b = factory_builder(name, provider, BUNDLE_FACTORY)?;
+    let class = b.class(provider)?;
+    b.method(
+        MethodAccessFlags::PUBLIC,
+        "initialize",
+        "()V",
+        1,
+        1,
+        vec![
+            Instruction::New(class),
+            Instruction::Pop,
+            Instruction::Return,
+        ],
+    )?;
+    b.finish()
+}
+
+/// The constructor, `create` and `type` of a factory that implements `interface`.
+fn factory_builder(name: &str, provider: &str, interface: &str) -> Result<Builder, CompilerError> {
+    let mut b = Builder::new(name, &[interface])?;
     let object_init = b.method_ref(OBJECT, "<init>", "()V")?;
     b.method(
         MethodAccessFlags::PUBLIC,
@@ -706,7 +732,7 @@ pub(crate) fn factory_class(name: &str, provider: &str) -> Result<Vec<u8>, Compi
         1,
         vec![Instruction::Ldc_w(class), Instruction::Areturn],
     )?;
-    b.finish()
+    Ok(b)
 }
 
 /// Builds one class file.

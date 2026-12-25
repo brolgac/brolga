@@ -345,6 +345,50 @@ fn bundle_classes_load_parents_first_and_keep_their_failure() {
     );
 }
 
+/// The default `newBundle` tries the legacy code of a language, for bundle classes and properties
+/// files, and wraps what a bundle's constructor throws. The JVM's wrapper is an
+/// `InvocationTargetException`, which `newBundle` does not declare; ours is the documented
+/// `InstantiationException`.
+#[test]
+fn default_new_bundle_tries_legacy_codes_and_wraps_constructor_failures() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let source = fixtures_dir().join("BundleLegacyCalls.java");
+    run_tool(
+        work,
+        "javac",
+        &["-d", "classes", source.to_str().expect("UTF-8 path")],
+    );
+    for name in [
+        "file",
+        "file_iw",
+        "file_iw_IL",
+        "file_in",
+        "file_ji",
+        "both",
+        "both_he",
+        "both_iw",
+        "shape",
+        "shape_iw",
+        "shape_iw_x",
+        "shape_iwx",
+        "other_iw",
+        "iw_shape",
+        "shape_iw_he",
+    ] {
+        let path = work.join("classes").join(format!("{name}.properties"));
+        fs::write(path, format!("{name}=\n")).expect("write a bundle");
+    }
+    let jvm = java_classpath(work, "classes", "BundleLegacyCalls").replace(
+        "java.lang.reflect.InvocationTargetException",
+        "java.lang.InstantiationException",
+    );
+    assert_eq!(
+        compile_and_run_classpath(work, "classes", Some("BundleLegacyCalls")),
+        jvm
+    );
+}
+
 /// `ResourceBundle` over class path bundles: properties files in a directory and a jar, and
 /// bundle classes. A base name counts as constant when the call's argument is a string constant,
 /// which includes a constant variable and a concatenation that javac folds. A blank `static
