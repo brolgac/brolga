@@ -21,16 +21,6 @@ import brolga.internal.ZoneTextNames;
  */
 public class SimpleDateFormat extends DateFormat {
 
-    /** The pattern letters. The first 18 are at their DateFormat field id. */
-    private static final String LETTERS = "GyMdkHmsSEDFwWahKzZYuXL";
-    private static final int[] FIELD_IDS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 17, 1, 9, 17, 2};
-    private static final DateFormat.Field[] FIELDS = {
-        Field.ERA, Field.YEAR, Field.MONTH, Field.DAY_OF_MONTH, Field.HOUR_OF_DAY1, Field.HOUR_OF_DAY0,
-        Field.MINUTE, Field.SECOND, Field.MILLISECOND, Field.DAY_OF_WEEK, Field.DAY_OF_YEAR,
-        Field.DAY_OF_WEEK_IN_MONTH, Field.WEEK_OF_YEAR, Field.WEEK_OF_MONTH, Field.AM_PM, Field.HOUR1,
-        Field.HOUR0, Field.TIME_ZONE,
-    };
-
     // BEGIN generated: long-eras
     // Written by scripts/text_tables.py; do not edit.
     // CLDR 47 (Unicode License v3): main/root.xml, main/en.xml, main/en_001.xml, main/en_GB.xml,
@@ -236,7 +226,7 @@ public class SimpleDateFormat extends DateFormat {
         for (int i = 0; i < elements.length; i++) {
             char letter = elements[i].letter;
             if (letter != 0 && ends[i] < ends[i + 1]) {
-                DateFormat.Field field = FIELDS[FIELD_IDS[LETTERS.indexOf(letter)]];
+                DateFormat.Field field = attributeOf(letter);
                 result.addAttribute(field, field, ends[i], ends[i + 1]);
             }
         }
@@ -304,7 +294,7 @@ public class SimpleDateFormat extends DateFormat {
                 }
                 i = end + 1;
             } else if (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
-                if (LETTERS.indexOf(c) < 0) {
+                if (attributeOf(c) == null) {
                     throw new IllegalArgumentException("Illegal pattern character '" + c + "'");
                 }
                 int count = 1;
@@ -337,6 +327,59 @@ public class SimpleDateFormat extends DateFormat {
         return elements;
     }
 
+    /**
+     * The attribute of the pattern letter {@code letter}, or null when no pattern has that letter.
+     * What Y, L, u, Z and X stand for is as fixture TextDateFieldLetters shows on the JVM.
+     */
+    private static DateFormat.Field attributeOf(char letter) {
+        return switch (letter) {
+            case 'G' -> DateFormat.Field.ERA;
+            case 'y', 'Y' -> DateFormat.Field.YEAR;
+            case 'M', 'L' -> DateFormat.Field.MONTH;
+            case 'w' -> DateFormat.Field.WEEK_OF_YEAR;
+            case 'W' -> DateFormat.Field.WEEK_OF_MONTH;
+            case 'D' -> DateFormat.Field.DAY_OF_YEAR;
+            case 'd' -> DateFormat.Field.DAY_OF_MONTH;
+            case 'F' -> DateFormat.Field.DAY_OF_WEEK_IN_MONTH;
+            case 'E', 'u' -> DateFormat.Field.DAY_OF_WEEK;
+            case 'a' -> DateFormat.Field.AM_PM;
+            case 'H' -> DateFormat.Field.HOUR_OF_DAY0;
+            case 'k' -> DateFormat.Field.HOUR_OF_DAY1;
+            case 'K' -> DateFormat.Field.HOUR0;
+            case 'h' -> DateFormat.Field.HOUR1;
+            case 'm' -> DateFormat.Field.MINUTE;
+            case 's' -> DateFormat.Field.SECOND;
+            case 'S' -> DateFormat.Field.MILLISECOND;
+            case 'z', 'Z', 'X' -> DateFormat.Field.TIME_ZONE;
+            default -> null;
+        };
+    }
+
+    /** The field constant of {@code DateFormat} for the pattern letter {@code letter}. */
+    private static int fieldOf(char letter) {
+        return switch (letter) {
+            case 'G' -> ERA_FIELD;
+            case 'y', 'Y' -> YEAR_FIELD;
+            case 'M', 'L' -> MONTH_FIELD;
+            case 'w' -> WEEK_OF_YEAR_FIELD;
+            case 'W' -> WEEK_OF_MONTH_FIELD;
+            case 'D' -> DAY_OF_YEAR_FIELD;
+            case 'd' -> DATE_FIELD;
+            case 'F' -> DAY_OF_WEEK_IN_MONTH_FIELD;
+            case 'E', 'u' -> DAY_OF_WEEK_FIELD;
+            case 'a' -> AM_PM_FIELD;
+            case 'H' -> HOUR_OF_DAY0_FIELD;
+            case 'k' -> HOUR_OF_DAY1_FIELD;
+            case 'K' -> HOUR0_FIELD;
+            case 'h' -> HOUR1_FIELD;
+            case 'm' -> MINUTE_FIELD;
+            case 's' -> SECOND_FIELD;
+            case 'S' -> MILLISECOND_FIELD;
+            case 'z', 'Z', 'X' -> TIMEZONE_FIELD;
+            default -> throw new IllegalStateException("not a pattern letter: " + letter);
+        };
+    }
+
     // --- Formatting ---
 
     @Override
@@ -350,8 +393,8 @@ public class SimpleDateFormat extends DateFormat {
                 continue;
             }
             formatField(e.letter, e.count, toAppendTo);
-            int id = FIELD_IDS[LETTERS.indexOf(e.letter)];
-            boolean match = pos.getFieldAttribute() != null ? pos.getFieldAttribute() == FIELDS[id] : pos.getField() == id;
+            boolean match = pos.getFieldAttribute() != null
+                ? pos.getFieldAttribute() == attributeOf(e.letter) : pos.getField() == fieldOf(e.letter);
             if (match && !found) {
                 pos.setBeginIndex(begin);
                 pos.setEndIndex(toAppendTo.length());
