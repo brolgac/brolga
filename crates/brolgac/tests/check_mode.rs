@@ -2,6 +2,7 @@ use std::{
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     os::unix::fs::PermissionsExt,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -30,6 +31,8 @@ mod javac_cache;
 mod oracle;
 mod platform;
 mod test_stdlib;
+
+use platform::on_linux;
 
 use gated::{
     check_program_bytes_with_stdlib, check_reachable_program_bytes_with_stdlib,
@@ -697,6 +700,32 @@ fn assert_classes_check_clean(class_paths: &[PathBuf], what: &str) {
     let report = check_program_bytes_with_stdlib(&program_binaries, stdlib_classes())
         .expect("check mode must not fail with hard error");
     assert_report_clean(&report, what);
+}
+
+/// Checks that `report` holds findings, all of a kind that `expected` accepts.
+fn assert_only_refused(report: &CheckReport, what: &str, expected: impl Fn(&FindingKind) -> bool) {
+    let findings: Vec<&Finding> = report
+        .program_classes
+        .iter()
+        .chain(&report.stdlib_issues)
+        .flat_map(|class| &class.methods)
+        .flat_map(|method| &method.findings)
+        .collect();
+    assert!(
+        !findings.is_empty() && findings.iter().all(|finding| expected(&finding.kind)),
+        "expected {what} to be refused for this system alone, got:\n{}",
+        report.format_text()
+    );
+}
+
+fn is_socket_refusal(kind: &FindingKind) -> bool {
+    matches!(kind, FindingKind::SocketsUnsupported { .. })
+}
+
+/// C calls back into Java on x86-64 only.
+fn is_callback_refusal(kind: &FindingKind) -> bool {
+    matches!(kind, FindingKind::MissingImplementation { owner, name, .. }
+        if owner == "java/lang/foreign/Linker" && name == "upcallStub")
 }
 
 fn assert_report_clean(report: &CheckReport, what: &str) {
@@ -1416,6 +1445,7 @@ fn check_mode_clean_on_all_differential_fixtures() {
         tasks_dir.join("lib/Tasks.java"),
         tasks_dir.join("jvm/brolga/internal/TestHooks.java"),
     ];
+    let sockets = on_linux("needs a macOS port: sockets are refused there");
     let check_fixture = |fixture: &Path| {
         let task = fixture.starts_with(&tasks_dir);
         let mut sources = vec![fixture.to_path_buf()];
@@ -1431,19 +1461,33 @@ fn check_mode_clean_on_all_differential_fixtures() {
             .map(|p| fs::read(p).expect("failed to read .class"))
             .collect();
         let what = fixture.display().to_string();
+        let entry = fixture.file_stem().and_then(|s| s.to_str()).expect("stem");
+        let calls_back = entry.starts_with("ForeignUpcall") && !cfg!(target_arch = "x86_64");
+        let opens_sockets =
+            !sockets && (entry.starts_with("Socket") || entry == "ForeignUpcallSockets");
         // Fixtures under `gaps/` have gaps only in code that cannot execute.
         if !fixture.starts_with(&gaps_dir) {
             let whole = check_program_bytes_with_stdlib(&binaries, stdlib_classes())
                 .expect("check mode must not fail with hard error");
-            assert_report_clean(&whole, &what);
+            if calls_back {
+                assert_only_refused(&whole, &what, is_callback_refusal);
+            } else {
+                assert_report_clean(&whole, &what);
+            }
         }
-        let entry = fixture.file_stem().and_then(|s| s.to_str()).expect("stem");
         // With `--why`, reachability records its edges and asserts that every item it reached
         // has a recorded path from the root, so an edge added without recording fails here.
         let reachable =
             check_reachable_program_why_with_stdlib(&binaries, stdlib_classes(), entry, entry)
                 .expect("reachable check must not fail with hard error");
-        assert_report_clean(&reachable, &format!("{what} (reachable)"));
+        let what_reached = format!("{what} (reachable)");
+        if calls_back || opens_sockets {
+            assert_only_refused(&reachable, &what_reached, |kind| {
+                calls_back && is_callback_refusal(kind) || opens_sockets && is_socket_refusal(kind)
+            });
+        } else {
+            assert_report_clean(&reachable, &what_reached);
+        }
         assert!(
             matches!(reachable.why, Some(brolgac::why::WhyAnswer::Reached { .. })),
             "{what}: the entry class is reached: {:?}",
@@ -1488,15 +1532,22 @@ fn check_mode_clean_on_all_differential_fixtures() {
 fn run_in_parallel(jobs: &[Box<dyn Fn() + Sync + '_>]) {
     const WORKERS: usize = 8;
     let next = AtomicUsize::new(0);
+    let failed = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..WORKERS.min(jobs.len()) {
             scope.spawn(|| {
                 while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    job();
+                    // A job's panic has printed its message. The worker goes on, so that one run
+                    // shows every failure.
+                    if catch_unwind(AssertUnwindSafe(job)).is_err() {
+                        failed.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
             });
         }
     });
+    let failed = failed.into_inner();
+    assert_eq!(failed, 0, "{failed} of {} jobs failed", jobs.len());
 }
 
 /// Compiles the `java.base` sources under `root`, which change classes of the JDK. Returns the
