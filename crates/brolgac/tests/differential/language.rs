@@ -11,11 +11,11 @@ use super::common::{
     assert_class_dir_parity_in, assert_differential_parity, assert_fixture_parity_all_modes,
     assert_fixture_parity_keeping_every_body, assert_fixture_parity_keeping_ir,
     assert_fixture_parity_with_stdin, assert_reachability_fixture, assert_same_output,
-    collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_opts, fixture,
-    fixtures_dir, iso_8859_15_locale_is_installed, javac_class_dir, javac_sources_dir,
-    javac_with_stdlib, jit_repeats_plain_run, join_rethrowing, method_code, optimizer_runs,
-    replace_first_instruction, run_fixture_natively, run_tool, runtime_staticlib, spawn_in_test,
-    stdlib_classes, stdlib_dir, workspace_root,
+    collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_opts,
+    extract_func_ir, fixture, fixtures_dir, iso_8859_15_locale_is_installed, javac_class_dir,
+    javac_sources_dir, javac_with_stdlib, jit_repeats_plain_run, join_rethrowing, method_code,
+    optimizer_runs, replace_first_instruction, run_fixture_natively, run_tool, runtime_staticlib,
+    spawn_in_test, stdlib_classes, stdlib_dir, workspace_root,
 };
 use crate::{oracle, test_program::TestProgram};
 
@@ -689,6 +689,49 @@ fn a_lookup_of_a_field_the_library_lacks_ends_with_an_error_naming_it() {
          this standard library cannot look up java.util.logging.Logger.global on a class of the \
          JDK that is only known at run time\n"
     );
+}
+
+/// Views of a `byte[]`: every type, byte order and offset, and what is thrown.
+#[test]
+fn a_byte_array_view_reads_and_writes_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("ByteViewAccess", &[]);
+}
+
+/// A field of the program named like a constant of `ByteOrder` is read for what it holds.
+#[test]
+fn a_program_field_named_like_a_byte_order_keeps_its_own_order() {
+    assert_fixture_parity_all_modes("ByteViewOrder", &[]);
+}
+
+/// A read or write through a handle in a `static final` field becomes the load or store itself,
+/// and an element read on both sides of a write is read twice.
+#[test]
+fn a_byte_array_view_in_a_static_field_is_read_and_written_in_place() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("ByteViewFacts");
+    if !optimizer_runs() {
+        return;
+    }
+    for method in ["intWrite", "shortWrite", "longWrite", "conditional", "loop"] {
+        let ir = extract_func_ir(opt.java_ir(), &format!("ByteViewFacts__{method}_"));
+        assert_eq!(ir.matches("java.view_store").count(), 1, "{method}\n{ir}");
+        assert_eq!(ir.matches("java.array_get").count(), 2, "{method}\n{ir}");
+        assert!(
+            !ir.contains("java.invoke_static builtin.string \"brolga"),
+            "{method}\n{ir}"
+        );
+    }
+}
+
+/// Views whose type and order are computed, every access mode, and the sites' conversions.
+#[test]
+fn a_computed_byte_array_view_answers_and_refuses_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("ByteViewHandles", &[]);
+}
+
+/// A write through a view is a write of the array's elements to every analysis.
+#[test]
+fn a_write_through_a_byte_array_view_changes_the_elements_read_after_it() {
+    assert_fixture_parity_all_modes("ByteViewFacts", &[]);
 }
 
 /// `VarHandle`s of fields: every access mode on every field type, and what a JVM throws.

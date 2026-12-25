@@ -61,7 +61,8 @@ use brolga_frontend::{
         JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
         JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaPollSignalOp,
         JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaReturnOp,
-        JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp,
+        JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp, JavaViewLoadOp,
+        JavaViewStoreOp,
     },
 };
 use pliron::{
@@ -858,6 +859,9 @@ impl<'a> FuncPass<'a> {
             ))
         } else if let Some(set) = Operation::get_op::<JavaArraySetOp>(op, ctx) {
             Effect::Writes(Class::Elem(ArrayClass::of(set.elem_kind(ctx))))
+        } else if Operation::is_op::<JavaViewStoreOp>(op, ctx) {
+            // Its elements are the bytes, whatever the type of what it stores.
+            Effect::Writes(Class::Elem(ArrayClass::of(ElemKind::Byte)))
         } else if let Some(store) = Operation::get_op::<JavaLocalStoreOp>(op, ctx) {
             Effect::Writes(Class::Local(store.slot(ctx)))
         } else if is_effect_free(ctx, op, self.stability.fields.java_threads)
@@ -1082,6 +1086,7 @@ effect_free_ops!(
     JavaGetStaticOp,
     JavaArrayGetOp,
     JavaArrayLengthOp,
+    JavaViewLoadOp,
     JavaLocalLoadOp,
     JavaConstIntOp,
     JavaConstLongOp,
@@ -1155,6 +1160,7 @@ mod tests {
         "JavaPutFieldOp",
         "JavaPutStaticOp",
         "JavaArraySetOp",
+        "JavaViewStoreOp",
         "JavaLocalStoreOp",
     ];
 

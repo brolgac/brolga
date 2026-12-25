@@ -895,6 +895,104 @@ impl JavaUnaryOp {
     }
 }
 
+/// Reads a number of `kind` from the bytes of a `byte[]` at an index, which need not be aligned.
+/// It checks nothing, so what proves the array non-null and the bytes inside it runs before it.
+#[pliron_op(
+    name = "java.view_load",
+    format = "$java_view_load_kind $java_view_load_order $0 `[` $1 `]` `:` type($0)",
+    interfaces = [NOpdsInterface<2>, OneResultInterface],
+    attributes = (java_view_load_kind: StringAttr, java_view_load_order: StringAttr),
+    verifier = "succ",
+)]
+pub struct JavaViewLoadOp;
+
+impl JavaViewLoadOp {
+    pub fn new(
+        ctx: &mut Context,
+        kind: ElemKind,
+        order: ByteOrder,
+        array: Value,
+        index: Value,
+        result_ty: TypeHandle,
+    ) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![result_ty],
+            vec![array, index],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_java_view_load_kind(ctx, StringAttr::new(kind.as_str().to_owned()));
+        op.set_attr_java_view_load_order(ctx, StringAttr::new(order.as_str().to_owned()));
+        op
+    }
+
+    pub fn elem_kind(&self, ctx: &Context) -> ElemKind {
+        let s = self
+            .get_attr_java_view_load_kind(ctx)
+            .expect("java.view_load must carry java_view_load_kind");
+        ElemKind::parse(s.as_str())
+    }
+
+    pub fn order(&self, ctx: &Context) -> ByteOrder {
+        let s = self
+            .get_attr_java_view_load_order(ctx)
+            .expect("java.view_load must carry java_view_load_order");
+        ByteOrder::parse(s.as_str())
+    }
+}
+
+/// Writes a number of `kind` over the bytes of a `byte[]` at an index, which need not be aligned:
+/// it changes elements of the array. It checks nothing, as `java.view_load` does not.
+#[pliron_op(
+    name = "java.view_store",
+    format = "$java_view_store_kind $java_view_store_order $0 `[` $1 `]` `,` $2",
+    interfaces = [NOpdsInterface<3>, NResultsInterface<0>],
+    attributes = (java_view_store_kind: StringAttr, java_view_store_order: StringAttr),
+    verifier = "succ",
+)]
+pub struct JavaViewStoreOp;
+
+impl JavaViewStoreOp {
+    pub fn new(
+        ctx: &mut Context,
+        kind: ElemKind,
+        order: ByteOrder,
+        array: Value,
+        index: Value,
+        value: Value,
+    ) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![],
+            vec![array, index, value],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_java_view_store_kind(ctx, StringAttr::new(kind.as_str().to_owned()));
+        op.set_attr_java_view_store_order(ctx, StringAttr::new(order.as_str().to_owned()));
+        op
+    }
+
+    pub fn elem_kind(&self, ctx: &Context) -> ElemKind {
+        let s = self
+            .get_attr_java_view_store_kind(ctx)
+            .expect("java.view_store must carry java_view_store_kind");
+        ElemKind::parse(s.as_str())
+    }
+
+    pub fn order(&self, ctx: &Context) -> ByteOrder {
+        let s = self
+            .get_attr_java_view_store_order(ctx)
+            .expect("java.view_store must carry java_view_store_order");
+        ByteOrder::parse(s.as_str())
+    }
+}
+
 /// Loads from an address outside the heap. It cannot throw, so what makes the address safe to
 /// read runs before it. It reads no field, static or array element.
 #[pliron_op(
@@ -1691,6 +1789,30 @@ impl BranchOpInterface for JavaSwitchOp {
         arg_idx: usize,
     ) -> Value {
         Operation::remove_operand(self.get_operation(), ctx, 1 + arg_idx)
+    }
+}
+
+/// The order of a number's bytes in memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ByteOrder {
+    Big,
+    Little,
+}
+
+impl ByteOrder {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Big => "big",
+            Self::Little => "little",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "big" => Self::Big,
+            "little" => Self::Little,
+            other => panic!("invalid ByteOrder attribute: {other}"),
+        }
     }
 }
 
@@ -4040,6 +4162,8 @@ mod tests {
         "JavaUnaryOp",
         "JavaNativeLoadOp",
         "JavaNativeStoreOp",
+        "JavaViewLoadOp",
+        "JavaViewStoreOp",
         "JavaCCallOp",
         "JavaICmpOp",
         "JavaRefCmpOp",

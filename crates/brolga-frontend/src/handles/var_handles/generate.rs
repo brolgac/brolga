@@ -11,8 +11,9 @@ use ristretto_classfile::{
 use super::{
     Access, AccessSite, Answer, FIELD_DESCRIPTOR, Field, Fields, Find, GENERATED_FIND,
     GENERATED_FIND_DESCRIPTOR, Held, LOOKUP_PREFIX, Query, SEARCH_PREFIX, Scan, Target, VAR_HANDLE,
-    VarPlan,
+    VarPlan, View,
     access::{self, Adapter},
+    views::{BYTE_VIEW, BYTE_VIEWS, MAKE, MAKE_DESCRIPTOR},
 };
 use crate::{
     FrontendError,
@@ -33,6 +34,8 @@ const REFUSAL_PREFIX: &str = "brolga/internal/Refusal$";
 /// The method of every refusal class.
 pub(crate) const REFUSE: &str = "refuse";
 const CONSTRUCTOR: &str = "(Ljava/lang/Class;Ljava/lang/Class;ZZ)V";
+const VIEW_CONSTRUCTOR: &str = "(Ljava/lang/Class;Z)V";
+const VIEW_FACTORY: &str = "brolga/internal/ByteViewFactory";
 
 /// A generated class and the methods it has so far.
 struct Made {
@@ -88,14 +91,18 @@ impl Generator<'_, '_> {
         site: &str,
         exact: bool,
     ) -> Result<(String, String), FrontendError> {
-        let core_owner = match self.cores.get(&target.field) {
-            Some(made) => made.name.clone(),
-            None => {
-                let name = format!("{FIELD_PREFIX}{}", self.cores.len());
-                let made = Made::new(name.clone(), OBJECT, &[])?;
-                self.cores.insert(target.field.clone(), made);
-                name
-            }
+        let core_owner = match target {
+            Target::Field { field, .. } => match self.cores.get(field) {
+                Some(made) => made.name.clone(),
+                None => {
+                    let name = format!("{FIELD_PREFIX}{}", self.cores.len());
+                    let made = Made::new(name.clone(), OBJECT, &[])?;
+                    self.cores.insert(field.clone(), made);
+                    name
+                }
+            },
+            // The library has the methods that read and write a view.
+            Target::View(_) => BYTE_VIEWS.to_owned(),
         };
         let handle = self
             .handles
@@ -111,16 +118,15 @@ impl Generator<'_, '_> {
             exact,
         )?;
         let kind = access::kind(mode).expect("the site is an access");
-        if !matches!(adapter, Adapter::Throws(_)) {
-            let core = self
-                .cores
-                .get_mut(&target.field)
-                .expect("the class was just made");
-            let (descriptor, code, locals) = access::core(&mut core.builder, &target.field, kind)?;
+        if let Target::Field { field, .. } = target
+            && !matches!(adapter, Adapter::Throws(_))
+        {
+            let core = self.cores.get_mut(field).expect("the class was just made");
+            let (descriptor, code, locals) = access::core(&mut core.builder, field, kind)?;
             core.add(kind.method_name(), &descriptor, (code, locals))?;
         }
         Ok(match adapter {
-            Adapter::Core => (core_owner, kind.method_name().to_owned()),
+            Adapter::Core => (core_owner, access::core_name(kind, target)),
             Adapter::Converts(name) | Adapter::Throws(name) => {
                 if let Some(body) = body {
                     handle.add(&name, site, body)?;
@@ -193,24 +199,34 @@ fn refusal_class(mode: &str, descriptor: &str) -> Result<ClassFile<'static>, Fro
 
 /// The class of handles of `target`, with its constructor and `__jrtWith`.
 fn handle_class(name: String, target: &Target, interfaces: &[&str]) -> Result<Made, FrontendError> {
-    let mut made = Made::new(name, VAR_HANDLE, interfaces)?;
+    let superclass = match target {
+        Target::Field { .. } => VAR_HANDLE,
+        Target::View(_) => BYTE_VIEW,
+    };
+    let mut made = Made::new(name, superclass, interfaces)?;
     let name = made.name.clone();
     let builder = &mut made.builder;
 
     let mut code = Code::default();
     code.push(Instruction::Aload_0);
-    builder.class_object(&mut code, &target.field.descriptor)?;
-    match &target.coordinate {
-        Some(coordinate) => builder.class_object(&mut code, &descriptor_of(coordinate))?,
-        None => code.push(Instruction::Aconst_null),
-    }
-    code.push(if target.field.is_final {
-        Instruction::Iconst_1
-    } else {
-        Instruction::Iconst_0
-    });
+    builder.class_object(&mut code, target.value())?;
+    let constructor = match target {
+        Target::Field { field, coordinate } => {
+            match coordinate {
+                Some(coordinate) => builder.class_object(&mut code, &descriptor_of(coordinate))?,
+                None => code.push(Instruction::Aconst_null),
+            }
+            code.push(if field.is_final {
+                Instruction::Iconst_1
+            } else {
+                Instruction::Iconst_0
+            });
+            CONSTRUCTOR
+        }
+        Target::View(_) => VIEW_CONSTRUCTOR,
+    };
     code.push(Instruction::Iload_1);
-    builder.call_special(&mut code, VAR_HANDLE, "<init>", CONSTRUCTOR)?;
+    builder.call_special(&mut code, superclass, "<init>", constructor)?;
     code.push(Instruction::Return);
     builder.method(MethodAccessFlags::PUBLIC, "<init>", "(Z)V", Some((code, 2)))?;
 
@@ -228,6 +244,42 @@ fn handle_class(name: String, target: &Target, interfaces: &[&str]) -> Result<Ma
         Some((code, 2)),
     )?;
     Ok(made)
+}
+
+/// The class that makes a handle of the view that a component type and a byte order name.
+fn view_factory(handles: &BTreeMap<Target, Made>) -> Result<ClassFile<'static>, FrontendError> {
+    let mut builder = Builder::final_class(VIEW_FACTORY, OBJECT, &[])?;
+    let mut code = Code::default();
+    for view in View::all() {
+        let name = &handles[&Target::View(view)].name;
+        let mut new = Code::default();
+        let class = builder.class(name)?;
+        new.push(Instruction::New(class));
+        new.push(Instruction::Dup);
+        new.push(Instruction::Iconst_0);
+        builder.call_special(&mut new, name, "<init>", "(Z)V")?;
+        new.push(Instruction::Areturn);
+        let mut typed = Code::default();
+        typed.push(Instruction::Iload_1);
+        if view.big_endian {
+            typed.when(new);
+        } else {
+            typed.guarded(Instruction::Ifne, new);
+        }
+        code.push(Instruction::Aload_0);
+        builder.class_object(&mut code, view.descriptor())?;
+        code.when_same(typed);
+    }
+    // The library passes one of the six types.
+    code.push(Instruction::Aconst_null);
+    code.push(Instruction::Areturn);
+    builder.method(
+        MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
+        MAKE,
+        MAKE_DESCRIPTOR,
+        Some((code, 2)),
+    )?;
+    Ok(builder.class)
 }
 
 /// The method of an access interface with `descriptor`, in the class of `target`'s handles:
@@ -591,6 +643,7 @@ pub(super) fn generate(
     program: &[String],
     held: &Held,
     scan: Scan,
+    views: bool,
 ) -> Result<VarPlan, FrontendError> {
     let mut plan = VarPlan::default();
 
@@ -650,6 +703,10 @@ pub(super) fn generate(
         }
     }
     targets.extend(direct.iter().map(|(_, _, _, target, _)| target.clone()));
+    // The type and the order can be computed, so a program that asks for a view can get any.
+    if views {
+        targets.extend(View::all().map(Target::View));
+    }
 
     let interfaces: Vec<String> = virtual_shapes
         .iter()
@@ -735,6 +792,10 @@ pub(super) fn generate(
         plan.finds.insert(site, find);
     }
 
+    if views {
+        plan.classes.push(view_factory(&generator.handles)?);
+        plan.view_factory = Some(VIEW_FACTORY.to_owned());
+    }
     plan.classes.extend(
         generator
             .handles

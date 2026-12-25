@@ -6,7 +6,9 @@ use std::{collections::BTreeMap, sync::Arc};
 use brolga_frontend::java_dialect::CType;
 use brolga_frontend::{
     ChainId,
-    java_dialect::{DispatchCall, ElemKind, JavaBinOpKind, JavaCmpPred, NativeKind, ReceiverRule},
+    java_dialect::{
+        ByteOrder, DispatchCall, ElemKind, JavaBinOpKind, JavaCmpPred, NativeKind, ReceiverRule,
+    },
     mangle_method_symbol,
 };
 use brolga_rt::RemovedCheck;
@@ -70,7 +72,7 @@ use crate::{
         JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp,
         JrtPtrCmpOp, JrtRegisterGlobalRootOp, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
         JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp,
-        JrtVTableCallOp, TypeTestTarget, is_primitive_array_meta,
+        JrtVTableCallOp, JrtViewLoadOp, JrtViewStoreOp, TypeTestTarget, is_primitive_array_meta,
     },
     layout::{ProgramLayout, offset_i32},
     lowering::JrtFrames,
@@ -2951,6 +2953,67 @@ fn native_flags() -> MemFlagsData {
     MemFlagsData::new()
 }
 
+/// The flags of an access to an array's bytes at any index: inside the object, as the checks
+/// before it prove, and unaligned.
+fn view_flags() -> MemFlagsData {
+    MemFlagsData::new().with_notrap()
+}
+
+#[op_interface_impl]
+impl EmitCranelift for JrtViewLoadOp {
+    fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        let ptr_ty = cx.ptr_ty();
+        let array = cx.operand(self, 0);
+        let index = cx.operand(self, 1);
+        let (kind, swap) = (self.elem_kind(cx.ctx), self.order(cx.ctx) == ByteOrder::Big);
+        let address =
+            compute_array_elem_addr(&mut cx.builder, array, index, ElemKind::Byte, ptr_ty);
+        let bits = match kind {
+            ElemKind::Short | ElemKind::Char => types::I16,
+            ElemKind::Int | ElemKind::Float => types::I32,
+            ElemKind::Long | ElemKind::Double => types::I64,
+            other => panic!("no view of {other:?}"),
+        };
+        let mut v = cx.builder.ins().load(bits, view_flags(), address, 0);
+        if swap {
+            v = cx.builder.ins().bswap(v);
+        }
+        v = match kind {
+            ElemKind::Short => cx.builder.ins().sextend(types::I32, v),
+            ElemKind::Char => cx.builder.ins().uextend(types::I32, v),
+            ElemKind::Float => cx.builder.ins().bitcast(types::F32, MemFlagsData::new(), v),
+            ElemKind::Double => cx.builder.ins().bitcast(types::F64, MemFlagsData::new(), v),
+            _ => v,
+        };
+        cx.bind(self.get_result(cx.ctx), v);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
+impl EmitCranelift for JrtViewStoreOp {
+    fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        let ptr_ty = cx.ptr_ty();
+        let array = cx.operand(self, 0);
+        let index = cx.operand(self, 1);
+        let mut v = cx.operand(self, 2);
+        let (kind, swap) = (self.elem_kind(cx.ctx), self.order(cx.ctx) == ByteOrder::Big);
+        let address =
+            compute_array_elem_addr(&mut cx.builder, array, index, ElemKind::Byte, ptr_ty);
+        v = match kind {
+            ElemKind::Short | ElemKind::Char => cx.builder.ins().ireduce(types::I16, v),
+            ElemKind::Float => cx.builder.ins().bitcast(types::I32, MemFlagsData::new(), v),
+            ElemKind::Double => cx.builder.ins().bitcast(types::I64, MemFlagsData::new(), v),
+            _ => v,
+        };
+        if swap {
+            v = cx.builder.ins().bswap(v);
+        }
+        cx.builder.ins().store(view_flags(), v, address, 0);
+        Ok(())
+    }
+}
+
 #[op_interface_impl]
 impl EmitCranelift for JrtNativeLoadOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
@@ -3640,6 +3703,8 @@ mod tests {
         assert!(op_impls_static::<JrtUnaryOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtNativeLoadOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtNativeStoreOp, dyn EmitCranelift>());
+        assert!(op_impls_static::<JrtViewLoadOp, dyn EmitCranelift>());
+        assert!(op_impls_static::<JrtViewStoreOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtCCallOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtICmpOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtPtrCmpOp, dyn EmitCranelift>());

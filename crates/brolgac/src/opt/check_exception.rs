@@ -21,7 +21,10 @@ use pliron::{
 };
 use rustc_hash::FxHashSet;
 
-use crate::{CompilerError, opt::receiver_check};
+use crate::{
+    CompilerError,
+    opt::{receiver_check, view_check},
+};
 
 /// The step after which the module is verified, named in a verification error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,7 +131,8 @@ fn reachable_blocks(ctx: &Context, func: FuncOp) -> FxHashSet<Ptr<BasicBlock>> {
 
 /// Verifies `module` after `pass`: pliron's checks, the `java.check_exception` rule, that every
 /// block is reachable from its function's entry, that every interface call's receiver was
-/// checked (see [`receiver_check`]), and that no branch on a program fact is left.
+/// checked (see [`receiver_check`]), that every access of a `byte[]` view follows its bounds
+/// check (see [`view_check`]), and that no branch on a program fact is left.
 pub fn verify_after(ctx: &Context, module: ModuleOp, pass: Pass) -> Result<(), CompilerError> {
     let fail = |msg: String| CompilerError::Verification(format!("after {pass}: {msg}"));
     verify_op(&module, ctx).map_err(|e| fail(e.to_string()))?;
@@ -138,7 +142,24 @@ pub fn verify_after(ctx: &Context, module: ModuleOp, pass: Pass) -> Result<(), C
         };
         all_blocks_reachable(ctx, func).map_err(fail)?;
         receiver_check::verify(ctx, func).map_err(fail)?;
+        view_check::verify(ctx, func).map_err(fail)?;
         crate::program_facts::verify_folded(ctx, func).map_err(fail)?;
+    }
+    Ok(())
+}
+
+/// The view rule of [`verify_after`] alone (see [`view_check`]), for a build that runs no other
+/// check of its end.
+pub(crate) fn verify_views(
+    ctx: &Context,
+    module: ModuleOp,
+    pass: Pass,
+) -> Result<(), CompilerError> {
+    for op in module.get_body(ctx, 0).deref(ctx).iter(ctx) {
+        if let Some(func) = Operation::get_op::<FuncOp>(op, ctx) {
+            view_check::verify(ctx, func)
+                .map_err(|msg| CompilerError::Verification(format!("after {pass}: {msg}")))?;
+        }
     }
     Ok(())
 }
@@ -155,6 +176,7 @@ pub fn verify_funcs_after(
         all_blocks_reachable(ctx, func).map_err(fail)?;
         verify_op(&func, ctx).map_err(|e| fail(e.to_string()))?;
         receiver_check::verify(ctx, func).map_err(fail)?;
+        view_check::verify(ctx, func).map_err(fail)?;
         crate::program_facts::verify_folded(ctx, func).map_err(fail)?;
     }
     Ok(())

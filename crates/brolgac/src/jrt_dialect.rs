@@ -3,7 +3,7 @@
 use std::{ops::Range, sync::Arc};
 
 use brolga_frontend::java_dialect::{
-    CSignature, DispatchCall, DispatchCallAttr, ElemKind, JavaBinOpKind, JavaCmpPred,
+    ByteOrder, CSignature, DispatchCall, DispatchCallAttr, ElemKind, JavaBinOpKind, JavaCmpPred,
     JavaStringAttr, JavaUnaryOpKind, NativeKind, ReceiverRule,
 };
 use brolga_frontend::{mangle_class_meta_symbol, mangle_field_symbol};
@@ -445,6 +445,102 @@ impl JrtUnaryOp {
             .get_attr_jrt_unary_kind(ctx)
             .expect("jrt.unaryop must carry jrt_unary_kind");
         JavaUnaryOpKind::parse(s.as_str())
+    }
+}
+
+/// `java.view_load`: a number from the bytes of an array, unchecked and unaligned.
+#[pliron_op(
+    name = "jrt.view_load",
+    format = "$jrt_view_load_kind $jrt_view_load_order $0 `[` $1 `]` `:` type($0)",
+    interfaces = [NOpdsInterface<2>, OneResultInterface],
+    attributes = (jrt_view_load_kind: StringAttr, jrt_view_load_order: StringAttr),
+    verifier = "succ",
+)]
+pub struct JrtViewLoadOp;
+
+impl JrtViewLoadOp {
+    pub fn new(
+        ctx: &mut Context,
+        kind: ElemKind,
+        order: ByteOrder,
+        array: Value,
+        index: Value,
+        result_ty: TypeHandle,
+    ) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![result_ty],
+            vec![array, index],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_jrt_view_load_kind(ctx, StringAttr::new(kind.as_str().to_owned()));
+        op.set_attr_jrt_view_load_order(ctx, StringAttr::new(order.as_str().to_owned()));
+        op
+    }
+
+    pub fn elem_kind(&self, ctx: &Context) -> ElemKind {
+        let s = self
+            .get_attr_jrt_view_load_kind(ctx)
+            .expect("jrt.view_load must carry jrt_view_load_kind");
+        ElemKind::parse(s.as_str())
+    }
+
+    pub fn order(&self, ctx: &Context) -> ByteOrder {
+        let s = self
+            .get_attr_jrt_view_load_order(ctx)
+            .expect("jrt.view_load must carry jrt_view_load_order");
+        ByteOrder::parse(s.as_str())
+    }
+}
+
+/// `java.view_store`: a number over the bytes of an array, unchecked and unaligned.
+#[pliron_op(
+    name = "jrt.view_store",
+    format = "$jrt_view_store_kind $jrt_view_store_order $0 `[` $1 `]` `,` $2",
+    interfaces = [NOpdsInterface<3>, NResultsInterface<0>],
+    attributes = (jrt_view_store_kind: StringAttr, jrt_view_store_order: StringAttr),
+    verifier = "succ",
+)]
+pub struct JrtViewStoreOp;
+
+impl JrtViewStoreOp {
+    pub fn new(
+        ctx: &mut Context,
+        kind: ElemKind,
+        order: ByteOrder,
+        array: Value,
+        index: Value,
+        value: Value,
+    ) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![],
+            vec![array, index, value],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_jrt_view_store_kind(ctx, StringAttr::new(kind.as_str().to_owned()));
+        op.set_attr_jrt_view_store_order(ctx, StringAttr::new(order.as_str().to_owned()));
+        op
+    }
+
+    pub fn elem_kind(&self, ctx: &Context) -> ElemKind {
+        let s = self
+            .get_attr_jrt_view_store_kind(ctx)
+            .expect("jrt.view_store must carry jrt_view_store_kind");
+        ElemKind::parse(s.as_str())
+    }
+
+    pub fn order(&self, ctx: &Context) -> ByteOrder {
+        let s = self
+            .get_attr_jrt_view_store_order(ctx)
+            .expect("jrt.view_store must carry jrt_view_store_order");
+        ByteOrder::parse(s.as_str())
     }
 }
 

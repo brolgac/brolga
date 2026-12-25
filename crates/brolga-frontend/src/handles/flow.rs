@@ -7,7 +7,10 @@ use ristretto_classfile::{
     attributes::{ExceptionTableEntry, Instruction},
 };
 
-use super::LOOKUP;
+use super::{
+    LOOKUP, METHOD_HANDLES,
+    var_handles::{FACTORY, View},
+};
 use crate::{
     FrontendError,
     descriptor::{JvmType, parse_field_descriptor, parse_method_descriptor},
@@ -15,6 +18,7 @@ use crate::{
 };
 
 const VAR_HANDLE: &str = "java/lang/invoke/VarHandle";
+const BYTE_ORDER: &str = "java/nio/ByteOrder";
 
 /// One local or operand stack entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +48,10 @@ pub(super) enum Value {
     Held(String, String),
     /// What a `findVarHandle` or `findStaticVarHandle` with constant arguments returns.
     Found(Box<Found>),
+    /// A constant of `ByteOrder`: whether it is the big-endian one.
+    Order(bool),
+    /// What `byteArrayViewVarHandle` with constant arguments returns, and whether it is exact.
+    View(View, bool),
 }
 
 /// The arguments of a `VarHandle` lookup that are all constants, and the behaviour asked of the
@@ -363,12 +371,15 @@ fn handle_made(class: &str, name: &str, stack: &[Value]) -> Option<Value> {
             "withInvokeBehavior" => false,
             _ => return None,
         };
-        let Value::Found(found) = stack.last()? else {
-            return None;
+        return match stack.last()? {
+            Value::Found(found) => {
+                let mut found = found.clone();
+                found.exact = exact;
+                Some(Value::Found(found))
+            }
+            Value::View(view, _) => Some(Value::View(*view, exact)),
+            _ => None,
         };
-        let mut found = found.clone();
-        found.exact = exact;
-        return Some(Value::Found(found));
     }
     let is_static = match name {
         "findVarHandle" => false,
@@ -387,6 +398,35 @@ fn handle_made(class: &str, name: &str, stack: &[Value]) -> Option<Value> {
             exact: false,
         })))
     })?
+}
+
+/// What a call of `ByteOrder.nativeOrder` or `MethodHandles.byteArrayViewVarHandle` on `stack`
+/// returns, when the constants say.
+fn view_made(
+    cp: &ConstantPool<'_>,
+    index: u16,
+    stack: &[Value],
+) -> Result<Option<Value>, FrontendError> {
+    let Ok((class, name_and_type)) = cp.try_get_method_ref(index) else {
+        return Ok(None);
+    };
+    let name = cp.try_get_name_and_type(*name_and_type)?.0;
+    let class = cp.try_get_class(*class)?.to_str_lossy();
+    let name = cp.try_get_utf8(*name)?.to_str_lossy();
+    // Every target the compiler supports is little-endian, as `nativeOrder` says.
+    if class == BYTE_ORDER && name == "nativeOrder" {
+        return Ok(Some(Value::Order(false)));
+    }
+    if class != METHOD_HANDLES || name != FACTORY {
+        return Ok(None);
+    }
+    let [.., Value::Class(array), Value::Order(big_endian)] = stack else {
+        return Ok(None);
+    };
+    Ok(array
+        .strip_prefix('[')
+        .and_then(|of| View::of(of, *big_endian))
+        .map(|view| Value::View(view, false)))
 }
 
 /// What `instruction` does to the locals and the stack.
@@ -598,6 +638,16 @@ fn step(
                         cp.try_get_utf8(name)?.to_str_lossy().into_owned(),
                     ));
                 }
+                // A field of another class with a constant's name holds whatever it holds.
+                None if cp.try_get_class(*class)?.to_str_lossy() == BYTE_ORDER
+                    && matches!(&ty, JvmType::Reference(of) if of == BYTE_ORDER) =>
+                {
+                    match &*cp.try_get_utf8(name)?.to_str_lossy() {
+                        "BIG_ENDIAN" => state.push(Value::Order(true)),
+                        "LITTLE_ENDIAN" => state.push(Value::Order(false)),
+                        _ => state.push_of(&ty),
+                    }
+                }
                 None => state.push_of(&ty),
             }
         }
@@ -628,6 +678,7 @@ fn step(
             }
         }
         I::Invokestatic(index) => {
+            let made = view_made(cp, *index, &state.stack)?;
             let name_and_type = match cp.try_get(*index)? {
                 Constant::InterfaceMethodRef {
                     class_index,
@@ -680,6 +731,10 @@ fn step(
                 }
             };
             invoke(state, name_and_type, false)?;
+            if let Some(made) = made {
+                state.pop();
+                state.push(made);
+            }
         }
         I::Invokeinterface(index, _) => {
             invoke(state, *cp.try_get_interface_method_ref(*index)?.1, true)?;

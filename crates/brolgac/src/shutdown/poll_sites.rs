@@ -26,7 +26,7 @@ use brolga_frontend::java_dialect::{
     JavaFieldValueFactCheckOp, JavaGetFieldOp, JavaGetStaticOp, JavaICmpOp, JavaInitClassCheckOp,
     JavaLoadCheckOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaNonnullFoldCheckOp, JavaPutFieldOp,
     JavaPutStaticOp, JavaRefCmpOp, JavaRefType, JavaSwitchOp, JavaUnaryOp, JavaUnaryOpKind,
-    JavaUpcastOp,
+    JavaUpcastOp, JavaViewLoadOp, JavaViewStoreOp,
 };
 use pliron::{
     basic_block::BasicBlock,
@@ -391,7 +391,11 @@ fn cost(ctx: &Context, op: Ptr<Operation>) -> Option<u32> {
         let stored = op.deref(ctx).get_operand(2);
         return (!stored.get_type(ctx).deref(ctx).is::<JavaRefType>()).then_some(1);
     }
+    if Operation::is_op::<JavaViewStoreOp>(op, ctx) {
+        return Some(1);
+    }
     if is_one_of!(
+        JavaViewLoadOp,
         JavaGetFieldOp,
         JavaGetStaticOp,
         JavaArrayLengthOp,
@@ -432,7 +436,7 @@ fn cost(ctx: &Context, op: Ptr<Operation>) -> Option<u32> {
 }
 
 /// The predicate that holds with the operands exchanged.
-fn mirror(pred: JavaCmpPred) -> JavaCmpPred {
+pub(crate) fn mirror(pred: JavaCmpPred) -> JavaCmpPred {
     match pred {
         JavaCmpPred::Eq => JavaCmpPred::Eq,
         JavaCmpPred::Ne => JavaCmpPred::Ne,

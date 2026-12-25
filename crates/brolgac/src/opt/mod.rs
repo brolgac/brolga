@@ -27,6 +27,7 @@ pub mod peel;
 mod receiver_check;
 pub mod singleton_fields;
 pub mod type_check;
+mod view_check;
 
 use brolga_frontend::{
     BytecodeSite, ChainId, Frame, MethodId, OpFrames, ProgramMetadata,
@@ -46,7 +47,7 @@ use pliron::{
 };
 use rustc_hash::FxHashMap;
 
-use self::check_exception::{Pass, verify_after};
+use self::check_exception::{Pass, verify_after, verify_views};
 use crate::{
     CompilerError, class_init::ClassInitStats, codegen::TargetCpu, opt::decisions::DecisionLog,
     reach::Reachability,
@@ -416,11 +417,14 @@ pub fn optimize_java_module(
     verify_pass(ctx, module, config, Pass::ClassInit)?;
     if !config.opt_java {
         // Placing polls is the one change this build makes, so the end verification follows it.
+        // A build that places none still has its view accesses to verify.
         if crate::shutdown::place_polls(ctx, module, reach, provenance, planted) > 0 {
             verify_pass(ctx, module, config, Pass::Polls)?;
             if config.verify_ir == VerifyIr::AtEnd {
                 verify_after(ctx, module, Pass::All)?;
             }
+        } else if config.verify_ir == VerifyIr::AtEnd {
+            verify_views(ctx, module, Pass::All)?;
         }
         stats.class_init = ClassInitStats::of(&reach.class_init, ctx, module);
         return Ok(stats);

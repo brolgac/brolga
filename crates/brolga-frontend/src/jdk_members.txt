@@ -234,7 +234,6 @@ java/lang/invoke/MethodHandles arrayElementGetter (Ljava/lang/Class;)Ljava/lang/
 java/lang/invoke/MethodHandles arrayElementSetter (Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle; static public
 java/lang/invoke/MethodHandles arrayElementVarHandle (Ljava/lang/Class;)Ljava/lang/invoke/VarHandle; static public
 java/lang/invoke/MethodHandles arrayLength (Ljava/lang/Class;)Ljava/lang/invoke/MethodHandle; static public
-java/lang/invoke/MethodHandles byteArrayViewVarHandle (Ljava/lang/Class;Ljava/nio/ByteOrder;)Ljava/lang/invoke/VarHandle; static public
 java/lang/invoke/MethodHandles byteBufferViewVarHandle (Ljava/lang/Class;Ljava/nio/ByteOrder;)Ljava/lang/invoke/VarHandle; static public
 java/lang/invoke/MethodHandles catchException (Ljava/lang/invoke/MethodHandle;Ljava/lang/Class;Ljava/lang/invoke/MethodHandle;)Ljava/lang/invoke/MethodHandle; static public
 java/lang/invoke/MethodHandles classData (Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/Class;)Ljava/lang/Object; static public

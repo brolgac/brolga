@@ -1311,6 +1311,8 @@ mod tests {
         "JavaUnaryOp",
         "JavaUnwindReturnOp",
         "JavaUpcastOp",
+        "JavaViewLoadOp",
+        "JavaViewStoreOp",
     ];
 
     /// A new op is inert to both until it is listed, so it is looked at here.

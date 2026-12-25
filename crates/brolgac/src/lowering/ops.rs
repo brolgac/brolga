@@ -22,6 +22,7 @@ use brolga_frontend::{
         JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaPollSignalOp,
         JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType,
         JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp,
+        JavaViewLoadOp, JavaViewStoreOp,
     },
     mangle_method_symbol,
 };
@@ -69,7 +70,7 @@ use crate::{
         JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp,
         JrtPollSignalOp, JrtPtrCmpOp, JrtPtrType, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
         JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp,
-        JrtVTableCallOp, TypeTestTarget,
+        JrtVTableCallOp, JrtViewLoadOp, JrtViewStoreOp, TypeTestTarget,
     },
     layout::{ArrayMetaLayout, Layouts},
     opt::{
@@ -503,6 +504,33 @@ impl LowerToJrt for JavaUnaryOp {
         let kind = self.kind(cx.ctx);
         let lowered = JrtUnaryOp::new(cx.ctx, kind, input, ty);
         cx.emit_and_bind(src_res, lowered);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
+impl LowerToJrt for JavaViewLoadOp {
+    fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        let array = cx.operand(self, 0);
+        let index = cx.operand(self, 1);
+        let src_res = self.get_result(cx.ctx);
+        let ty = lower_type(cx.ctx, src_res.get_type(cx.ctx));
+        let (kind, order) = (self.elem_kind(cx.ctx), self.order(cx.ctx));
+        let lowered = JrtViewLoadOp::new(cx.ctx, kind, order, array, index, ty);
+        cx.emit_and_bind(src_res, lowered);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
+impl LowerToJrt for JavaViewStoreOp {
+    fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        let array = cx.operand(self, 0);
+        let index = cx.operand(self, 1);
+        let value = cx.operand(self, 2);
+        let (kind, order) = (self.elem_kind(cx.ctx), self.order(cx.ctx));
+        let lowered = JrtViewStoreOp::new(cx.ctx, kind, order, array, index, value);
+        cx.emit(lowered);
         Ok(())
     }
 }
@@ -1723,6 +1751,8 @@ mod tests {
         assert!(op_impls_static::<JavaUnaryOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaNativeLoadOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaNativeStoreOp, dyn LowerToJrt>());
+        assert!(op_impls_static::<JavaViewLoadOp, dyn LowerToJrt>());
+        assert!(op_impls_static::<JavaViewStoreOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaCCallOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaICmpOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaRefCmpOp, dyn LowerToJrt>());

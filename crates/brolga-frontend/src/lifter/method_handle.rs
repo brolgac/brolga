@@ -19,13 +19,14 @@ use crate::{
     finding::{Finding, FindingKind},
     handles::{
         self,
-        var_handles::{self, Access, Find},
+        var_handles::{self, Access, Find, ViewAccess},
     },
     java_dialect::{
-        CSignature, CType, JavaBrOp, JavaCCallOp, JavaCondBrOp, JavaConstClassOp,
-        JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp, JavaConstNullOp,
-        JavaConstStringOp, JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeStaticOp,
-        JavaInvokeVirtualOp, JavaNullCheckOp, JavaUpcastOp, ReceiverRule, jvm_type_to_pliron,
+        ByteOrder, CSignature, CType, ElemKind, JavaBrOp, JavaCCallOp, JavaCondBrOp,
+        JavaConstClassOp, JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp,
+        JavaConstNullOp, JavaConstStringOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
+        JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaNullCheckOp, JavaUpcastOp, JavaViewLoadOp,
+        JavaViewStoreOp, ReceiverRule, jvm_type_to_pliron,
     },
 };
 
@@ -313,6 +314,41 @@ impl<'a> MethodLifter<'a> {
         )?;
         stack.extend(handle);
         Ok(StepOutcome::Continue)
+    }
+
+    /// The access that a placeholder of `ByteViews` stands for, with the array, the index and
+    /// for a store the value as its arguments.
+    pub(super) fn lift_view_access(
+        &mut self,
+        bb: Ptr<BasicBlock>,
+        stack: &mut Vec<Value>,
+        access: ViewAccess,
+        site: &ResolvedCallSite<'a>,
+    ) {
+        let kind = match access.view.descriptor() {
+            "S" => ElemKind::Short,
+            "C" => ElemKind::Char,
+            "I" => ElemKind::Int,
+            "J" => ElemKind::Long,
+            "F" => ElemKind::Float,
+            "D" => ElemKind::Double,
+            other => panic!("no view of {other}"),
+        };
+        let order = if access.view.big_endian {
+            ByteOrder::Big
+        } else {
+            ByteOrder::Little
+        };
+        let (array, index) = (site.args[0], site.args[1]);
+        if access.store {
+            let op = JavaViewStoreOp::new(self.ctx, kind, order, array, index, site.args[2]);
+            op.get_operation().insert_at_back(bb, self.ctx);
+        } else {
+            let ty = site.ret_ty.expect("a load returns its value");
+            let op = JavaViewLoadOp::new(self.ctx, kind, order, array, index, ty);
+            op.get_operation().insert_at_back(bb, self.ctx);
+            stack.push(op.get_result(self.ctx));
+        }
     }
 
     /// An access of a `VarHandle`, with the handle as the first of the site's arguments.
