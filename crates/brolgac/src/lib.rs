@@ -863,6 +863,9 @@ fn prepare<'a>(
                 unpolled_entries: wrong_analysis.unpolled_entries,
                 unpolled_adapters: wrong_analysis.unpolled_adapters,
                 exact_fields: wrong_analysis.exact_fields,
+                guards_erased_by_order: wrong_analysis.guards_erased_by_order,
+                loop_writes_ignored: wrong_analysis.loop_writes_ignored,
+                field_writes_unwatched: wrong_analysis.field_writes_unwatched,
             },
         )
     })?;
@@ -1342,6 +1345,15 @@ pub struct WrongAnalysis<'a> {
     /// Fields, by owner, name and descriptor, that the optimizer treats as holding only objects
     /// of the given class, whether or not they do.
     pub exact_fields: &'a [(&'a str, &'a str, &'a str, &'a str)],
+    /// Functions in which guard erasure after inlining takes a guard in an earlier block for a
+    /// dominating one, so a guard that only one branch leads to stands for the code after the
+    /// branches.
+    pub guards_erased_by_order: &'a [&'a str],
+    /// Functions in which load elimination takes a loop to write nothing, so it keeps a value
+    /// loaded before the loop across a write inside it.
+    pub loop_writes_ignored: &'a [&'a str],
+    /// Functions whose field writes the constant field facts overlook.
+    pub field_writes_unwatched: &'a [&'a str],
     /// Lazy classes whose initialization guards the compiler erases everywhere, as a wrong
     /// readiness fact would.
     pub ready_classes: &'a [&'a str],
@@ -1419,8 +1431,8 @@ fn mark_checks_proven(
     use brolga_frontend::java_dialect::{
         JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaCastProofCheckOp, JavaCheckCastOp,
         JavaConstIntOp, JavaGetFieldOp, JavaInstanceOfFoldCheckOp, JavaInstanceOfOp,
-        JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeVirtualOp, JavaPutFieldOp,
-        JavaUpcastOp,
+        JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeVirtualOp, JavaNullCheckOp,
+        JavaPutFieldOp, JavaUpcastOp,
     };
     use pliron::{
         builtin::{
@@ -1466,6 +1478,8 @@ fn mark_checks_proven(
                 get.set_nonnull(ctx, true);
             } else if let Some(put) = Operation::get_op::<JavaPutFieldOp>(op, ctx) {
                 put.set_nonnull(ctx, true);
+            } else if let Some(check) = Operation::get_op::<JavaNullCheckOp>(op, ctx) {
+                check.set_nonnull(ctx, true);
             } else if let Some(call) = Operation::get_op::<JavaInvokeVirtualOp>(op, ctx) {
                 call.set_nonnull(ctx, true);
             } else if let Some(call) = Operation::get_op::<JavaInvokeInterfaceOp>(op, ctx) {

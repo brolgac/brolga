@@ -46,8 +46,8 @@ use brolga_frontend::{
         JavaConstIntOp, JavaConstNullOp, JavaConstPrimitiveClassOp, JavaConstStringOp,
         JavaGetFieldOp, JavaGetStaticOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp,
         JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaNewArrayOp,
-        JavaNewOp, JavaNonnullFoldCheckOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp,
-        JavaRefType, JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUpcastOp,
+        JavaNewOp, JavaNonnullFoldCheckOp, JavaNullCheckOp, JavaPutFieldOp, JavaPutStaticOp,
+        JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUpcastOp,
     },
     mangle_method_symbol,
 };
@@ -834,6 +834,12 @@ fn process_block(
                 let nonnull = is_known_nonnull(ctx, after.nonnull, value);
                 returns.facts.write_field(key, nonnull);
             }
+            if after.dereference(ctx, obj) && !op.is_nonnull(ctx) {
+                op.set_nonnull(ctx, true);
+                *eliminated += 1;
+            }
+        } else if let Some(op) = Operation::get_op::<JavaNullCheckOp>(op_ptr, ctx) {
+            let obj = op_ptr.deref(ctx).get_operand(0);
             if after.dereference(ctx, obj) && !op.is_nonnull(ctx) {
                 op.set_nonnull(ctx, true);
                 *eliminated += 1;

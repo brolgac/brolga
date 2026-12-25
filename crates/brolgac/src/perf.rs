@@ -555,6 +555,9 @@ pub(crate) fn final_findings(
             let depth = loops.depth(bb);
             let in_loop = depth > 0;
             for op in bb.deref(ctx).iter(ctx) {
+                if log.peeled.contains(&op) {
+                    continue;
+                }
                 let mut push = |kind: PerfKind, reason: String, blocker: Option<Blocker>| {
                     sites.push(RawSite {
                         kind,

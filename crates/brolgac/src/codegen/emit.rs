@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use brolga_frontend::java_dialect::CType;
 use brolga_frontend::{
     ChainId,
-    java_dialect::{DispatchCall, ElemKind, JavaBinOpKind, NativeKind, ReceiverRule},
+    java_dialect::{DispatchCall, ElemKind, JavaBinOpKind, JavaCmpPred, NativeKind, ReceiverRule},
     mangle_method_symbol,
 };
 use brolga_rt::RemovedCheck;
@@ -20,7 +20,8 @@ use brolga_rt::tasks::{THIN_COUNT_SHIFT, THIN_MAX};
 use cranelift_codegen::ir::{
     AbiParam, Block as ClifBlock, BlockArg, GlobalValue, Inst, InstBuilder, MemFlagsData,
     Signature, StackSlotData, StackSlotKind, Type as ClifType, Value as ClifValue,
-    condcodes::IntCC, types,
+    condcodes::{FloatCC, IntCC},
+    types,
 };
 use cranelift_frontend::{FunctionBuilder, Switch, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
@@ -63,11 +64,11 @@ use crate::{
         JrtCurrentThreadOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp,
         JrtGlobalAddrOp, JrtICmpOp, JrtITableCallOp, JrtInitClassCheckOp, JrtInitClassOp,
         JrtInstanceOfArrayOp, JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp,
-        JrtInstanceOfInterfaceOp, JrtLoadFieldOp, JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp,
-        JrtMainArgsOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp, JrtNativeLoadOp,
-        JrtNativeStoreOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp,
-        JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp, JrtPtrCmpOp,
-        JrtRegisterGlobalRootOp, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
+        JrtInstanceOfInterfaceOp, JrtLoadCheckOp, JrtLoadFieldOp, JrtLoadGlobalOp, JrtLocalLoadOp,
+        JrtLocalStoreOp, JrtMainArgsOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
+        JrtNativeLoadOp, JrtNativeStoreOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp,
+        JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp,
+        JrtPtrCmpOp, JrtRegisterGlobalRootOp, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
         JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp,
         JrtVTableCallOp, TypeTestTarget, is_primitive_array_meta,
     },
@@ -1884,7 +1885,7 @@ impl EmitCranelift for JrtMultiNewArrayOp {
 impl EmitCranelift for JrtNullCheckOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
         let obj = cx.operand(self, 0);
-        cx.emit_null_check(obj)
+        cx.null_check_unless_proven(obj, self.is_nonnull(cx.ctx))
     }
 }
 
@@ -3051,13 +3052,7 @@ impl EmitCranelift for JrtCCallOp {
 impl EmitCranelift for JrtUnaryOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
         let input = cx.operand(self, 0);
-        let v = emit_unary(
-            &mut cx.builder,
-            cx.module,
-            &mut cx.state.runtime_funcs,
-            self.kind(cx.ctx),
-            input,
-        )?;
+        let v = emit_unary(&mut cx.builder, self.kind(cx.ctx), input);
         cx.value_map.insert(self.get_result(cx.ctx), v);
         Ok(())
     }
@@ -3066,13 +3061,69 @@ impl EmitCranelift for JrtUnaryOp {
 #[op_interface_impl]
 impl EmitCranelift for JrtICmpOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
-        let lhs = cx.operand(self, 0);
-        let rhs = cx.operand(self, 1);
-        let cc = cmp_pred_to_intcc(self.pred(cx.ctx));
-        let flag = cx.builder.ins().icmp(cc, lhs, rhs);
+        let pred = self.pred(cx.ctx);
+        let flag = match three_way_source(cx.ctx, self) {
+            Some(source) => emit_fused_compare(cx, source, pred),
+            _ => {
+                let lhs = cx.operand(self, 0);
+                let rhs = cx.operand(self, 1);
+                cx.builder.ins().icmp(cmp_pred_to_intcc(pred), lhs, rhs)
+            }
+        };
         let ext = cx.builder.ins().uextend(types::I32, flag);
         cx.value_map.insert(self.get_result(cx.ctx), ext);
         Ok(())
+    }
+}
+
+/// The `lcmp`, `fcmp` or `dcmp` that `compare` tests against zero, with its kind.
+fn three_way_source(ctx: &Context, compare: &JrtICmpOp) -> Option<(Ptr<Operation>, JavaBinOpKind)> {
+    let op = compare.get_operation().deref(ctx);
+    let zero = Operation::get_op::<JrtConstI32Op>(op.get_operand(1).defining_op()?, ctx)?;
+    let source = op.get_operand(0).defining_op()?;
+    let kind = Operation::get_op::<JrtBinOp>(source, ctx)?.kind(ctx);
+    let three_way = matches!(
+        kind,
+        JavaBinOpKind::Lcmp
+            | JavaBinOpKind::Fcmpl
+            | JavaBinOpKind::Fcmpg
+            | JavaBinOpKind::Dcmpl
+            | JavaBinOpKind::Dcmpg
+    );
+    (zero.value(ctx) == 0 && three_way).then_some((source, kind))
+}
+
+/// One comparison of the two values, for `compare(a, b) <pred> 0`. An unordered pair counts as
+/// less for `fcmpl` and `dcmpl`, and as greater for `fcmpg` and `dcmpg`.
+fn emit_fused_compare(
+    cx: &mut CodegenCx<'_, '_>,
+    (source, kind): (Ptr<Operation>, JavaBinOpKind),
+    pred: JavaCmpPred,
+) -> ClifValue {
+    let source = source.deref(cx.ctx);
+    let lhs = cx.value_map[&source.get_operand(0)];
+    let rhs = cx.value_map[&source.get_operand(1)];
+    if kind == JavaBinOpKind::Lcmp {
+        return cx.builder.ins().icmp(cmp_pred_to_intcc(pred), lhs, rhs);
+    }
+    let unordered_is_less = matches!(kind, JavaBinOpKind::Fcmpl | JavaBinOpKind::Dcmpl);
+    let cc = fused_float_cc(pred, unordered_is_less);
+    cx.builder.ins().fcmp(cc, lhs, rhs)
+}
+
+/// The condition on two floats that holds when `fcmp(a, b) <pred> 0` does.
+fn fused_float_cc(pred: JavaCmpPred, unordered_is_less: bool) -> FloatCC {
+    match (pred, unordered_is_less) {
+        (JavaCmpPred::Eq, _) => FloatCC::Equal,
+        (JavaCmpPred::Ne, _) => FloatCC::NotEqual,
+        (JavaCmpPred::Lt, true) => FloatCC::UnorderedOrLessThan,
+        (JavaCmpPred::Lt, false) => FloatCC::LessThan,
+        (JavaCmpPred::Le, true) => FloatCC::UnorderedOrLessThanOrEqual,
+        (JavaCmpPred::Le, false) => FloatCC::LessThanOrEqual,
+        (JavaCmpPred::Gt, true) => FloatCC::GreaterThan,
+        (JavaCmpPred::Gt, false) => FloatCC::UnorderedOrGreaterThan,
+        (JavaCmpPred::Ge, true) => FloatCC::GreaterThanOrEqual,
+        (JavaCmpPred::Ge, false) => FloatCC::UnorderedOrGreaterThanOrEqual,
     }
 }
 
@@ -3251,6 +3302,32 @@ impl EmitCranelift for JrtFieldFactCheckOp {
 }
 
 #[op_interface_impl]
+impl EmitCranelift for JrtLoadCheckOp {
+    fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        assert_eq!(
+            cx.state.proof_checks,
+            ProofChecks::Trap,
+            "load checks exist only when proof checks trap"
+        );
+        let mut values = [cx.operand(self, 0), cx.operand(self, 1)];
+        for value in &mut values {
+            // A NaN is compared by its bits, as every other value is.
+            let ty = cx.builder.func.dfg.value_type(*value);
+            let bits = match ty {
+                types::F32 => types::I32,
+                types::F64 => types::I64,
+                _ => continue,
+            };
+            *value = cx.builder.ins().bitcast(bits, MemFlagsData::new(), *value);
+        }
+        let differ = cx.builder.ins().icmp(IntCC::NotEqual, values[0], values[1]);
+        let what = self.what(cx.ctx);
+        let name = format!("{}, reading {what}", cx.func_name);
+        cx.abort_naming(differ, RemovedCheck::Load, &name)
+    }
+}
+
+#[op_interface_impl]
 impl EmitCranelift for JrtNonnullParamCheckOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
         if cx.state.proof_checks == ProofChecks::Trust {
@@ -3389,6 +3466,56 @@ impl EmitCranelift for JrtInstanceOfFoldCheckOp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Bytecode from `javac` uses only some pairs of compare and branch; other class files may use
+    // any of them.
+    #[test]
+    fn a_fused_float_compare_holds_exactly_when_the_three_way_result_does() {
+        use JavaCmpPred::{Eq, Ge, Gt, Le, Lt, Ne};
+        for pred in [Eq, Ne, Lt, Ge, Gt, Le] {
+            for unordered_is_less in [false, true] {
+                let cc = fused_float_cc(pred, unordered_is_less);
+                let unordered = if unordered_is_less { -1_i32 } else { 1 };
+                for (a, b, result) in [
+                    (1.0_f64, 2.0_f64, -1),
+                    (2.0, 2.0, 0),
+                    (2.0, 1.0, 1),
+                    (f64::NAN, 1.0, unordered),
+                    (1.0, f64::NAN, unordered),
+                    (f64::NAN, f64::NAN, unordered),
+                ] {
+                    let holds = match pred {
+                        Eq => result == 0,
+                        Ne => result != 0,
+                        Lt => result < 0,
+                        Ge => result >= 0,
+                        Gt => result > 0,
+                        Le => result <= 0,
+                    };
+                    use std::cmp::Ordering::{Equal, Greater, Less};
+                    let order = a.partial_cmp(&b);
+                    let fused = match cc {
+                        FloatCC::Equal => matches!(order, Some(Equal)),
+                        FloatCC::NotEqual => !matches!(order, Some(Equal)),
+                        FloatCC::LessThan => matches!(order, Some(Less)),
+                        FloatCC::LessThanOrEqual => matches!(order, Some(Less | Equal)),
+                        FloatCC::GreaterThan => matches!(order, Some(Greater)),
+                        FloatCC::GreaterThanOrEqual => matches!(order, Some(Greater | Equal)),
+                        FloatCC::UnorderedOrLessThan => matches!(order, None | Some(Less)),
+                        FloatCC::UnorderedOrLessThanOrEqual => {
+                            matches!(order, None | Some(Less | Equal))
+                        }
+                        FloatCC::UnorderedOrGreaterThan => matches!(order, None | Some(Greater)),
+                        FloatCC::UnorderedOrGreaterThanOrEqual => {
+                            matches!(order, None | Some(Greater | Equal))
+                        }
+                        other => panic!("{other:?} is not a condition a fused compare uses"),
+                    };
+                    assert_eq!(fused, holds, "{cc:?} on {a} and {b}");
+                }
+            }
+        }
+    }
     use crate::jrt_dialect::JrtGlobalOp;
     use cranelift_frontend::FunctionBuilderContext;
     use pliron::op::op_impls_static;
@@ -3461,6 +3588,7 @@ mod tests {
         assert!(op_impls_static::<JrtNonnullResultCheckOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtNonnullFieldCheckOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtFieldFactCheckOp, dyn EmitCranelift>());
+        assert!(op_impls_static::<JrtLoadCheckOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtNonnullParamCheckOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtNonnullFoldCheckOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtCastProofCheckOp, dyn EmitCranelift>());

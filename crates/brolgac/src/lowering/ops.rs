@@ -8,17 +8,17 @@ use std::mem::{offset_of, size_of};
 use brolga_frontend::{
     BytecodeSite, ChainId, Finding, FindingKind, MethodId, ProgramMetadata,
     java_dialect::{
-        ElemKind, JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaBinOp, JavaBrOp,
-        JavaCCallOp, JavaCastProofCheckOp, JavaCatchExceptionOp, JavaCheckCastOp,
+        CheckedLocation, ElemKind, JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaBinOp,
+        JavaBrOp, JavaCCallOp, JavaCastProofCheckOp, JavaCatchExceptionOp, JavaCheckCastOp,
         JavaCheckExceptionOp, JavaCheckReceiverOp, JavaClearExceptionOp, JavaCmpPred, JavaCondBrOp,
         JavaConstClassOp, JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp,
         JavaConstNullOp, JavaConstPrimitiveClassOp, JavaConstStringOp, JavaDispatchCheckOp,
         JavaEnumLabelOp, JavaFieldFactCheckOp, JavaFieldValueFactCheckOp, JavaGetFieldOp,
         JavaGetStaticOp, JavaICmpOp, JavaInitClassCheckOp, JavaInitClassOp,
         JavaInstanceOfFoldCheckOp, JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp,
-        JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLocalLoadOp, JavaLocalStoreOp,
-        JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp, JavaNativeLoadOp,
-        JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
+        JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaLoadCheckOp, JavaLocalLoadOp,
+        JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp,
+        JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
         JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaPollSignalOp,
         JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType,
         JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp,
@@ -63,11 +63,11 @@ use crate::{
         JrtConstNullOp, JrtConstPrimitiveClassOp, JrtConstStringOp, JrtCurrentThreadOp,
         JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp, JrtICmpOp, JrtITableCallOp,
         JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp, JrtInstanceOfClassOp,
-        JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadFieldOp, JrtLoadGlobalOp,
-        JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
-        JrtNativeLoadOp, JrtNativeStoreOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp,
-        JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp,
-        JrtPtrCmpOp, JrtPtrType, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
+        JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadCheckOp, JrtLoadFieldOp,
+        JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp,
+        JrtMultiNewArrayOp, JrtNativeLoadOp, JrtNativeStoreOp, JrtNonnullFieldCheckOp,
+        JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp,
+        JrtPollSignalOp, JrtPtrCmpOp, JrtPtrType, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
         JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp,
         JrtVTableCallOp, TypeTestTarget,
     },
@@ -1329,6 +1329,65 @@ impl LowerToJrt for JavaFieldValueFactCheckOp {
 }
 
 #[op_interface_impl]
+impl LowerToJrt for JavaLoadCheckOp {
+    fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        let used = cx.operand(self, 0);
+        let source = self.get_operation().deref(cx.ctx).get_operand(0);
+        let ty = lower_type(cx.ctx, source.get_type(cx.ctx));
+        // The load's operands were dereferenced where it stood, so it needs no check of them: a
+        // wrong fact faults rather than throwing.
+        let (load, what) = match self.location(cx.ctx) {
+            CheckedLocation::Field {
+                owner,
+                name,
+                descriptor,
+            } => {
+                let layout =
+                    resolve_field_layout(cx.metadata, cx.layout, &owner, &name, &descriptor)
+                        .expect("a field that was loaded has a layout");
+                let obj = cx.operand(self, 1);
+                let load = JrtLoadFieldOp::new(cx.ctx, obj, layout.offset, layout.kind, ty);
+                load.set_nonnull(cx.ctx, true);
+                let load_op = load.get_operation();
+                cx.emit(load);
+                (load_op, format!("field {owner}.{name}"))
+            }
+            CheckedLocation::Static {
+                owner,
+                name,
+                descriptor,
+            } => {
+                let sym = resolve_static_field_global(
+                    cx.metadata,
+                    cx.defined_globals,
+                    &owner,
+                    &name,
+                    &descriptor,
+                )
+                .expect("a static field that was loaded has a global");
+                let load = JrtLoadGlobalOp::new(cx.ctx, sym, ty);
+                let load_op = load.get_operation();
+                cx.emit(load);
+                (load_op, format!("static field {owner}.{name}"))
+            }
+            CheckedLocation::Element(kind) => {
+                let array = cx.operand(self, 1);
+                let index = cx.operand(self, 2);
+                let load = JrtArrayLoadOp::new(cx.ctx, kind, array, index, ty);
+                load.set_check_mode(cx.ctx, true, true);
+                let load_op = load.get_operation();
+                cx.emit(load);
+                (load_op, "an array element".to_owned())
+            }
+        };
+        let loaded = load.deref(cx.ctx).get_result(0);
+        let check = JrtLoadCheckOp::new(cx.ctx, loaded, used, what);
+        cx.emit(check);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
 impl LowerToJrt for JavaNonnullReturnCheckOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
         if cx.checks_class_word(self.get_operation()) {
@@ -1437,7 +1496,11 @@ fn lower_class_word_call(cx: &mut LowerCx<'_>, call: Ptr<Operation>) {
 impl LowerToJrt for JavaNullCheckOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
         let object = cx.operand(self, 0);
+        let nonnull = self.is_nonnull(cx.ctx);
         let check = JrtNullCheckOp::new(cx.ctx, object);
+        if nonnull {
+            check.set_nonnull(cx.ctx, true);
+        }
         cx.emit(check);
         Ok(())
     }

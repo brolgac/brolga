@@ -135,6 +135,11 @@ fn control_flow_switches_and_ternary_match_openjdk() {
 }
 
 #[test]
+fn comparisons_of_long_values_match_openjdk() {
+    assert_fixture_parity_all_modes("LongCompares", &[]);
+}
+
+#[test]
 fn primitives_and_bitwise_match_openjdk() {
     let artifacts = assert_differential_parity("PrimitivesAndBitwise");
     assert!(
@@ -1949,4 +1954,14 @@ fn a_constant_lookup_finds_an_overload_beside_one_the_library_lacks() {
 #[test]
 fn lookups_find_program_methods_whatever_their_names() {
     assert_fixture_parity_all_modes("LookupOfInternalLookingNames", &[]);
+}
+
+#[test]
+fn branches_on_compared_longs_and_floats_match_openjdk() {
+    assert_fixture_parity_all_modes("ThreeWayBranches", &[]);
+}
+
+#[test]
+fn compared_and_converted_values_keep_their_other_uses() {
+    assert_fixture_parity_all_modes("CompareAndConvertValues", &[]);
 }
