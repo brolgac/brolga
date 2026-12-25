@@ -76,7 +76,6 @@ use crate::{
         null_check::{CallTargets, Callee, with_call},
         unwrap_upcast,
     },
-    platform,
 };
 
 /// Per-function lowering context passed to every `LowerToJrt` implementation.
@@ -111,6 +110,9 @@ pub(super) struct LowerCx<'a> {
     /// What a receiver check tests inline, by interface id.
     pub implementers: &'a InterfaceClasses,
     pub java_threads: JavaThreads,
+    /// The system the program is built for, when it has no sockets and a check starts from an
+    /// entry point.
+    pub no_sockets: Option<&'static str>,
     pub class_words: ClassWords,
 }
 
@@ -220,8 +222,7 @@ impl<'a> LowerCx<'a> {
             layout: self.layout,
             funcs: self.callable_funcs(),
             globals: self.defined_globals,
-            // Only a check asks for gaps while it lowers, and it checks for this system.
-            no_sockets: platform::host().without_sockets(),
+            no_sockets: self.no_sockets,
         }
     }
 

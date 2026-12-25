@@ -6178,6 +6178,10 @@ fn foreign_env() -> [(&'static str, &'static str); 1] {
     [("FOREIGN_LIB", foreign_library())]
 }
 
+/// Whether C can call back into Java here. A build for another processor refuses `upcallStub`, which
+/// `check_mode` tests.
+const CALLBACKS: bool = cfg!(target_arch = "x86_64");
+
 /// The C library of the `ForeignUpcall*` fixtures, built without frame pointers.
 fn upcall_env() -> [(&'static str, &'static str); 1] {
     static LIBRARY: OnceLock<String> = OnceLock::new();
@@ -6193,11 +6197,17 @@ fn upcall_env() -> [(&'static str, &'static str); 1] {
 
 #[test]
 fn c_calls_back_into_java() {
+    if !CALLBACKS {
+        return;
+    }
     assert_fixture_parity_all_modes("ForeignUpcalls", &upcall_env());
 }
 
 #[test]
 fn a_thousand_callbacks_nest() {
+    if !CALLBACKS {
+        return;
+    }
     let [library] = upcall_env();
     // A JVM takes the size from the fixture's thread. Plain builds fit the default one, and
     // a runtime with AddressSanitizer does not.
@@ -6209,6 +6219,9 @@ fn a_thousand_callbacks_nest() {
 /// another hook, sleeps, yields, collects and calls C again.
 #[test]
 fn a_shutdown_hook_takes_a_callback() {
+    if !CALLBACKS {
+        return;
+    }
     assert_fixture_parity_all_modes("ForeignUpcallHooks", &upcall_env());
 }
 
@@ -6216,7 +6229,7 @@ fn a_shutdown_hook_takes_a_callback() {
 /// time is up, also while another thread could run.
 #[test]
 fn a_callback_waits_for_sockets() {
-    if on_linux("needs a macOS port: sockets are refused there") {
+    if on_linux("needs a macOS port: sockets are refused there") && CALLBACKS {
         assert_fixture_parity_all_modes("ForeignUpcallSockets", &upcall_env());
     }
 }
@@ -6225,7 +6238,7 @@ fn a_callback_waits_for_sockets() {
 /// another thread's read of the same socket. That one ends by its time limit or with a report.
 #[test]
 fn a_callback_waits_for_a_socket_alone() {
-    if !on_linux("needs a macOS port: sockets are refused there") {
+    if !on_linux("needs a macOS port: sockets are refused there") || !CALLBACKS {
         return;
     }
     let (folder, program) = build_fixture_natively("ForeignUpcallSockets");
@@ -6266,6 +6279,9 @@ fn a_callback_waits_for_a_socket_alone() {
 /// `upcallStub` refuses a target that declares exceptions, among its other checks.
 #[test]
 fn checks_before_a_callback_stub_match_openjdk() {
+    if !CALLBACKS {
+        return;
+    }
     assert_fixture_parity_all_modes("ForeignUpcallChecks", &[]);
 }
 
@@ -6273,6 +6289,9 @@ fn checks_before_a_callback_stub_match_openjdk() {
 /// code that called C runs, and nothing hangs.
 #[test]
 fn a_callback_that_breaks_a_rule_ends_with_a_report() {
+    if !CALLBACKS {
+        return;
+    }
     let (_folder, program) = build_fixture_natively("ForeignUpcallReports");
     let cases = [
         (
@@ -6393,6 +6412,9 @@ fn a_callback_that_breaks_a_rule_ends_with_a_report() {
 
 #[test]
 fn an_exception_that_leaves_a_callback_ends_as_on_a_jvm() {
+    if !CALLBACKS {
+        return;
+    }
     let cases = [
         "plain",
         "cause",
