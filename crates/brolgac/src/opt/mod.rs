@@ -24,6 +24,7 @@ pub mod load_elim;
 pub mod local_promote;
 pub mod loop_bounds;
 pub mod null_check;
+mod often;
 pub mod peel;
 mod receiver_check;
 mod referent_check;
@@ -489,6 +490,8 @@ pub fn optimize_java_module(
 
     if config.inline {
         let marks_entries = crate::shutdown::polls_for_signals(reach);
+        // Found once: inlining moves no call out of a loop.
+        let often = often::Often::of(ctx, module, metadata, provenance);
         // The second round sees calls exposed by devirtualization after the first.
         // It can also inline checked calls even if the first round did no work.
         // The last takes the callees that ask, once their bodies have the shape the others
@@ -508,6 +511,7 @@ pub fn optimize_java_module(
                 param_facts,
                 round,
                 marks_entries,
+                &often,
             );
             stats.calls_inlined += n;
             if n == 0 {

@@ -383,6 +383,37 @@ fn inlined_throws_match_openjdk() {
     assert_fixture_parity_all_modes("InlinedThrows", &[]);
 }
 
+/// A callee over the size limits that calls nothing is inlined where it runs often: in a method
+/// a loop calls, and in the methods that one calls. Elsewhere it stays a call.
+#[test]
+fn inlined_often_run_leaves_match_openjdk() {
+    assert_fixture_parity_all_modes("InlinedOftenLeaf", &[]);
+    let opt = assert_differential_parity("InlinedOftenLeaf");
+    if !optimizer_runs() {
+        return;
+    }
+    let calls_grad = |name: &str, descriptor: &str| {
+        let sym = brolga_frontend::mangle_method_symbol("InlinedOftenLeaf", name, descriptor);
+        extract_func_ir(opt.java_ir(), &sym).contains("\"grad\"")
+    };
+    assert!(!calls_grad("cell", "(IDDD)D"));
+    assert!(!calls_grad("corner", "(ID)D"));
+    assert!(calls_grad("once", "(ID)D"));
+}
+
+/// A larger callee with a switch, a loop, a class initialization and a division that can throw,
+/// inlined where it runs often, prints and traces as on the JVM.
+#[test]
+fn inlined_often_run_leaf_that_throws_matches_openjdk() {
+    assert_fixture_parity_all_modes("InlinedOftenLeafThrows", &[]);
+    let opt = assert_differential_parity("InlinedOftenLeafThrows");
+    if !optimizer_runs() {
+        return;
+    }
+    let sym = brolga_frontend::mangle_method_symbol("InlinedOftenLeafThrows", "run", "(I)I");
+    assert!(!extract_func_ir(opt.java_ir(), &sym).contains("\"wide\""));
+}
+
 #[test]
 fn loop_spill_slots_match_openjdk() {
     assert_fixture_parity_all_modes("LoopSpillSlots", &[]);
