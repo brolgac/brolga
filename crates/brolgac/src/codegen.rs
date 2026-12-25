@@ -29,8 +29,9 @@ use brolga_frontend::{
     java_dialect::{DispatchCall, ElemKind, JavaBinOpKind, JavaCmpPred, JavaUnaryOpKind},
     mangle_class_meta_symbol, mangle_method_symbol,
 };
+use brolga_rt::upcalls::CSite;
 use cranelift_codegen::{
-    CodegenError, Context as ClifContext,
+    CodegenError, CompiledCode, Context as ClifContext,
     control::ControlPlane,
     ir::{
         AbiParam, Block as ClifBlock, BlockArg, Function, InstBuilder, InstructionData,
@@ -675,6 +676,9 @@ fn emit_to_module<M: Module>(
         calls_c: false,
         watches_c_calls: false,
         task_data: None,
+        upcalls: false,
+        c_sites: Vec::new(),
+        c_site_count: 0,
         no_switch_data: None,
         no_switch_names: FxHashMap::default(),
         gc_alloc_data,
@@ -784,6 +788,10 @@ fn emit_to_module<M: Module>(
             func.get_symbol_name(ctx).to_string() == "main" && keeps_c_stack(ctx, func)
         })
     });
+
+    state.upcalls = state
+        .internal_funcs
+        .contains_key(crate::upcalls::RUN_SYMBOL.as_str());
 
     // A program with the hooks' runner polls for signals.
     if state
@@ -944,6 +952,7 @@ fn emit_to_module<M: Module>(
                         symbol,
                         func_id,
                         check,
+                        c_sites: std::mem::take(&mut state.c_sites),
                     };
                     let func = std::mem::replace(&mut clif_ctx.func, Function::new());
                     (lowered, function, func)
@@ -971,11 +980,14 @@ fn emit_to_module<M: Module>(
                     symbol,
                     func_id,
                     mut check,
+                    mut c_sites,
                 } = function;
                 // Only a function that checks may have a frame this large.
                 if !check && code.frame > MAX_UNCHECKED_FRAME {
                     check = true;
                     clif_ctx.func.signature = code.func.signature.clone();
+                    // The calls to C keep the data objects declared for them.
+                    state.c_sites = c_sites;
                     lower_function_body(
                         ctx,
                         jrt_func,
@@ -987,6 +999,7 @@ fn emit_to_module<M: Module>(
                         &mut fn_builder_ctx,
                     )?;
                     let func = std::mem::replace(&mut clif_ctx.func, Function::new());
+                    c_sites = std::mem::take(&mut state.c_sites);
                     code = compilers.compile_here(symbol.clone(), func).finish()?;
                 }
                 if check {
@@ -998,11 +1011,12 @@ fn emit_to_module<M: Module>(
                         .expect("a size fits in u64");
                     sizes.insert(symbol.clone(), bytes);
                 }
-                let (sites, to_c) = define_and_collect_safepoints(
+                let frame_table::CallSites { sites, to_c, .. } = define_and_collect_safepoints(
                     module,
                     func_id,
                     &symbol,
                     &state.frames,
+                    &c_sites,
                     &code,
                     &mut emitted.safepoints,
                     &mut emitted.safepoint_offsets,
@@ -1931,6 +1945,8 @@ struct PendingFunction {
     symbol: String,
     func_id: FuncId,
     check: bool,
+    /// Its calls to C, as [`ModuleCodegenState::c_sites`] has them.
+    c_sites: Vec<(ChainId, Option<DataId>)>,
 }
 
 /// What the Java functions' code gives the tables that follow them.
@@ -1987,6 +2003,8 @@ fn lower_function_body<M: Module>(
         .map(|p| p.value_type);
     let ptr_ty = state.ptr_ty;
     let frontend_config = module.target_config();
+    // A function compiled again numbers its calls to C as before.
+    state.c_site_count = 0;
     frame_table::pin_srcloc_base(&mut clif_ctx.func);
     let mut builder = FunctionBuilder::new(&mut clif_ctx.func, fn_builder_ctx);
 
@@ -2929,6 +2947,52 @@ fn declare_runtime_import<M: ModuleEmitter + ?Sized>(
     Ok(id)
 }
 
+/// Defines the [`CSite`] `data` of the call to C of `func_id` that returns to `return_offset`,
+/// or of one that the compiled code does not have, which then matches no address.
+fn define_c_site<M: Module>(
+    module: &mut M,
+    data: DataId,
+    func_id: FuncId,
+    compiled: &CompiledCode,
+    return_offset: Option<u32>,
+) -> Result<(), CompilerError> {
+    let frame_span = compiled
+        .buffer
+        .frame_layout()
+        .expect("compiled code knows its frame")
+        .frame_to_fp_offset;
+    let map = return_offset.and_then(|at| {
+        compiled
+            .buffer
+            .user_stack_maps()
+            .iter()
+            .find(|&&(offset, _, _)| offset == at)
+    });
+    let has_map = map.is_some_and(|(_, span, map)| {
+        assert_eq!(*span, frame_span, "a function has one frame");
+        map.entries().next().is_some()
+    });
+    let mut raw = vec![0u8; size_of::<CSite>()];
+    for (offset, value) in [
+        (
+            offset_of!(CSite, return_offset),
+            return_offset.unwrap_or(u32::MAX),
+        ),
+        (offset_of!(CSite, frame_span), frame_span),
+        (offset_of!(CSite, has_map), u32::from(has_map)),
+    ] {
+        raw[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let mut desc = DataDescription::new();
+    desc.set_align(8);
+    desc.define(raw.into_boxed_slice());
+    let function = module.declare_func_in_data(func_id, &mut desc);
+    desc.write_function_addr(offset_u32(offset_of!(CSite, function)), function);
+    module
+        .define_data(data, &desc)
+        .map_err(|e| CompilerError::Codegen(e.to_string()))
+}
+
 /// Defines a compiled function, collects its stack maps, and returns its call sites with
 /// their frame chains.
 #[allow(
@@ -2940,6 +3004,7 @@ fn define_and_collect_safepoints<M: Module>(
     func_id: FuncId,
     symbol: &str,
     frames: &JrtFrames,
+    c_sites: &[(ChainId, Option<DataId>)],
     code: &compilers::Code,
     safepoints: &mut Vec<EmittedSafepoint>,
     safepoint_offsets: &mut Vec<u32>,
@@ -2960,7 +3025,13 @@ fn define_and_collect_safepoints<M: Module>(
         )
         .map_err(|e| CompilerError::Codegen(e.to_string()))?;
 
-    let sites = frame_table::call_sites(compiled, symbol, frames);
+    let c_chains: Vec<_> = c_sites.iter().map(|&(chain, _)| chain).collect();
+    let sites = frame_table::call_sites(compiled, symbol, frames, &c_chains);
+    for (&(_, data), &return_offset) in c_sites.iter().zip(&sites.numbered) {
+        if let Some(data) = data {
+            define_c_site(module, data, func_id, compiled, return_offset)?;
+        }
+    }
     {
         for (code_offset, frame_span, stack_map) in compiled.buffer.user_stack_maps() {
             let start = u32::try_from(safepoint_offsets.len())
@@ -3256,6 +3327,9 @@ mod tests {
             calls_c: false,
             watches_c_calls: false,
             task_data: None,
+            upcalls: false,
+            c_sites: Vec::new(),
+            c_site_count: 0,
             no_switch_data: None,
             no_switch_names: FxHashMap::default(),
             gc_alloc_data,
@@ -3319,6 +3393,7 @@ mod tests {
             func_id,
             &sym,
             &JrtFrames::default(),
+            &[],
             &code,
             &mut safepoints,
             &mut offsets,

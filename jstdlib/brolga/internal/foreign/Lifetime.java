@@ -12,8 +12,9 @@ import java.util.ArrayList;
  * actions that end with it.
  *
  * <p>Nothing that runs between {@link #checkOpen()} and the load, store or call to C it guards may
- * run Java code of the program, so the check still holds at the access. A call to C has no way
- * back into Java, so it holds until C returns.
+ * run Java code of the program, so the check still holds at the access. A callback from C does
+ * run Java code during the call, so a program that makes callbacks acquires the lifetimes a call
+ * uses.
  */
 public final class Lifetime implements MemorySegment.Scope {
     public static final Lifetime GLOBAL = new Lifetime(null, false);
@@ -24,6 +25,8 @@ public final class Lifetime implements MemorySegment.Scope {
     private final Thread hook;
     private final boolean closable;
     private boolean closed;
+    /** How many calls to C that run are using what this lifetime covers. */
+    private int acquired;
     private long[] blocks;
     private int blockCount;
     private ArrayList<Runnable> cleanups;
@@ -116,6 +119,24 @@ public final class Lifetime implements MemorySegment.Scope {
         cleanups.add(cleanup);
     }
 
+    /**
+     * Keeps a closable lifetime open until {@link #release()}. A program that makes callbacks
+     * does this around each call to C, because a callback could otherwise free what C reads.
+     */
+    @Inline
+    void acquire() {
+        if (closable) {
+            acquired++;
+        }
+    }
+
+    @Inline
+    void release() {
+        if (closable) {
+            acquired--;
+        }
+    }
+
     void close() {
         checkThread();
         if (!closable) {
@@ -123,6 +144,9 @@ public final class Lifetime implements MemorySegment.Scope {
         }
         if (closed) {
             throw alreadyClosed();
+        }
+        if (acquired > 0) {
+            throw new IllegalStateException("Session is acquired by " + acquired + " clients");
         }
         // Every access fails from here on, so no cleanup can reach a block through a segment.
         closed = true;

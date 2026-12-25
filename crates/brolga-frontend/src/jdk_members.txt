@@ -182,7 +182,6 @@ java/lang/ThreadGroup parentOf (Ljava/lang/ThreadGroup;)Z virtual public
 java/lang/ThreadGroup setDaemon (Z)V virtual public
 java/lang/ThreadGroup setMaxPriority (I)V virtual public
 java/lang/foreign/Arena ofAuto ()Ljava/lang/foreign/Arena; static public
-java/lang/foreign/Linker upcallStub (Ljava/lang/invoke/MethodHandle;Ljava/lang/foreign/FunctionDescriptor;Ljava/lang/foreign/Arena;[Ljava/lang/foreign/Linker$Option;)Ljava/lang/foreign/MemorySegment; virtual public
 java/lang/foreign/Linker$Option captureCallState ([Ljava/lang/String;)Ljava/lang/foreign/Linker$Option; static public
 java/lang/foreign/Linker$Option captureStateLayout ()Ljava/lang/foreign/StructLayout; static public
 java/lang/foreign/Linker$Option critical (Z)Ljava/lang/foreign/Linker$Option; static public

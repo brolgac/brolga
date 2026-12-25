@@ -12,7 +12,7 @@ A program calls C through the JDK's foreign function API: `Linker`, `SymbolLooku
 - **The only method handles are those of the linker.** Their type is one interned descriptor, so one comparison of references finds a handle of another type.
 - **C has 1 MiB of stack below every Java frame,** in programs that can reach a call to C. Stacks of tasks also get a guard of 64 KiB. Other programs keep their limits.
 - **Between a segment's check and the call no Java code runs.** So nothing can close its arena there.
-- **No collection happens during a call.** C has no way back into Java yet and gets no address in the heap.
+- **C gets no address in the heap.** A collection happens during a call only when C calls back into Java (decision 0202).
 - **A struct or union by value is refused** when the handle is made, with a message that names #379.
 
 ## Context

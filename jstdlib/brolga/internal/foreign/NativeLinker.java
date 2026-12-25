@@ -2,6 +2,7 @@ package brolga.internal.foreign;
 
 import brolga.internal.NativeLibraries;
 import java.lang.foreign.AddressLayout;
+import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.GroupLayout;
 import java.lang.foreign.Linker;
@@ -35,6 +36,55 @@ public final class NativeLinker implements Linker {
             throw nullSymbol(region);
         }
         return handle(region, signature, options);
+    }
+
+    /**
+     * A stub in {@code arena} that C calls to run {@code target}. ForeignUpcallChecks holds the
+     * order of the checks: null arguments, layouts, declared exceptions, options, type, arena.
+     */
+    @Override
+    public MemorySegment upcallStub(MethodHandle target, FunctionDescriptor function, Arena arena,
+            Linker.Option... options) {
+        Objects.requireNonNull(target);
+        Signature signature = (Signature) Objects.requireNonNull(function);
+        Objects.requireNonNull(arena);
+        boolean passable = true;
+        MemoryLayout result = signature.result();
+        if (result != null) {
+            passable = !check(result) && !(result instanceof AddressLayout);
+        }
+        for (int i = 0; i < signature.arity(); i++) {
+            MemoryLayout argument = signature.argument(i);
+            passable &= !check(argument) && !(argument instanceof AddressLayout);
+        }
+        if (target instanceof DeclaresExceptions declaring) {
+            throw new IllegalArgumentException(
+                    "Target handle may throw exceptions: " + declaring.__jrtExceptions());
+        }
+        Objects.requireNonNull(options);
+        for (Linker.Option option : options) {
+            Objects.requireNonNull(option);
+        }
+        MethodType type = signature.toMethodType();
+        if (!type.equals(target.type())) {
+            throw new IllegalArgumentException("Wrong method handle type: " + target.type());
+        }
+        if (!passable) {
+            throw new UnsupportedOperationException(
+                    "brolgac does not pass addresses, structs or unions to a callback yet (#379): " + signature);
+        }
+        if (!(target instanceof Upcallable)) {
+            throw new UnsupportedOperationException(
+                    "brolgac makes callbacks only of handles of Java methods, not of C functions");
+        }
+        Lifetime lifetime = (Lifetime) arena.scope();
+        lifetime.checkOpen();
+        long address = Upcalls.open(target, type.descriptorString());
+        if (address == 0) {
+            throw new OutOfMemoryError("Unable to make a callback stub");
+        }
+        lifetime.onClose(() -> Upcalls.close(address));
+        return new Region(address, 0, lifetime, false);
     }
 
     public static MethodHandle unbound(FunctionDescriptor function, Linker.Option[] options) {

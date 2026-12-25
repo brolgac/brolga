@@ -555,6 +555,11 @@ pub extern "C" fn jrt_arm_native_stack() {
     ARMED_RESERVE.store(reserve, Ordering::Relaxed);
 }
 
+/// The lowest address of the OS thread's stack, after [`jrt_arm_native_stack`].
+pub(crate) fn native_stack_low() -> usize {
+    STACK_LOW.load(Ordering::Relaxed) - C_STACK
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
