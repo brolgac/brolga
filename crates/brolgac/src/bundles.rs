@@ -24,7 +24,7 @@ use ristretto_classfile::{
 
 use crate::{
     CompilerError,
-    services::{Builder, Generated, build_index, factory_class, is_subtype},
+    services::{Builder, Generated, build_index, bundle_factory_class, is_subtype},
 };
 
 /// The classes a compile adds for resource bundles, and what they stand for.
@@ -210,7 +210,7 @@ fn generate<'t>(tables: &BTreeMap<&str, Vec<&'t str>>) -> Result<Generated<'t>, 
     }
     let mut classes = vec![table.finish()?];
     for (class, factory) in &factories {
-        classes.push(factory_class(factory, class)?);
+        classes.push(bundle_factory_class(factory, class)?);
     }
     Ok((classes, factories))
 }

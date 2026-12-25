@@ -2,8 +2,8 @@ package java.util;
 
 import java.io.IOException;
 import java.io.InputStream;
+import brolga.internal.BundleFactory;
 import brolga.internal.Resources;
-import brolga.internal.ServiceFactory;
 import brolga.internal.Threads;
 
 /**
@@ -68,7 +68,7 @@ public abstract class ResourceBundle {
     }
 
     /**
-     * The class bundles the running {@code getBundle} call may create, as {@code ServiceFactory}s.
+     * The class bundles the running {@code getBundle} call may create, as {@code BundleFactory}s.
      * A program whose threads take turns keeps one list per thread in {@link PerThread}, because
      * loading a bundle can switch threads.
      */
@@ -611,32 +611,84 @@ public abstract class ResourceBundle {
 
         /**
          * A {@code java.class} bundle is one of the classes the compiler found for the base name;
-         * a {@code java.properties} bundle is an embedded resource.
+         * a {@code java.properties} bundle is an embedded resource. Where the name of a Hebrew,
+         * Indonesian or Yiddish bundle finds nothing, the legacy code is tried
+         * (BundleLegacyCalls, "names").
          */
         public ResourceBundle newBundle(String baseName, Locale locale, String format,
                 ClassLoader loader, boolean reload)
                 throws IllegalAccessException, InstantiationException, IOException {
             Objects.requireNonNull(loader);
-            String bundleName = toBundleName(baseName, locale);
-            if (format.equals("java.class")) {
-                for (Object entry : classes()) {
-                    ServiceFactory factory = (ServiceFactory) entry;
-                    if (factory.type().getName().equals(bundleName)) {
-                        return (ResourceBundle) factory.create();
-                    }
+            String bundleName = Objects.requireNonNull(toBundleName(baseName, locale));
+            boolean fromClass = format.equals("java.class");
+            if (!fromClass && !format.equals("java.properties")) {
+                throw new IllegalArgumentException("unknown format: " + format);
+            }
+            ResourceBundle bundle = fromClass ? instantiate(bundleName) : read(bundleName);
+            if (bundle == null) {
+                String legacyName = legacyName(bundleName, baseName, locale.getLanguage());
+                if (legacyName != null) {
+                    bundle = fromClass ? instantiate(legacyName) : read(legacyName);
                 }
+            }
+            return bundle;
+        }
+
+        /**
+         * {@code bundleName} with the legacy code in place of the language that follows the base
+         * name; null if the language has none or the name is not of that form, as an overridden
+         * {@code toBundleName} may give (BundleLegacyCalls, "shapes").
+         */
+        private static String legacyName(String bundleName, String baseName, String language) {
+            String legacy = switch (language) {
+                case "he" -> "iw";
+                case "id" -> "in";
+                case "yi" -> "ji";
+                default -> null;
+            };
+            if (legacy == null) {
                 return null;
             }
-            if (format.equals("java.properties")) {
-                InputStream stream = Resources.open(toResourceName(bundleName, "properties"));
-                if (stream == null) {
-                    return null;
-                }
-                try (stream) {
-                    return new PropertyResourceBundle(stream);
+            String head = baseName + "_" + language;
+            int end = head.length();
+            if (!bundleName.startsWith(head)
+                    || bundleName.length() > end && bundleName.charAt(end) != '_') {
+                return null;
+            }
+            return baseName + "_" + legacy + bundleName.substring(end);
+        }
+
+        /**
+         * A new instance of the class bundle of this name, or null. What the constructor throws
+         * is the cause of an {@code InstantiationException}; a failure to initialize the class
+         * is thrown as it is (BundleLegacyCalls, "failures").
+         */
+        private static ResourceBundle instantiate(String bundleName)
+                throws InstantiationException {
+            for (Object entry : classes()) {
+                BundleFactory factory = (BundleFactory) entry;
+                if (factory.type().getName().equals(bundleName)) {
+                    factory.initialize();
+                    try {
+                        return (ResourceBundle) factory.create();
+                    } catch (Throwable thrown) {
+                        InstantiationException failed = new InstantiationException();
+                        failed.initCause(thrown);
+                        throw failed;
+                    }
                 }
             }
-            throw new IllegalArgumentException("unknown format: " + format);
+            return null;
+        }
+
+        private ResourceBundle read(String bundleName) throws IOException {
+            InputStream stream = Resources.open(toResourceName(bundleName, "properties"));
+            if (stream == null) {
+                return null;
+            }
+            try (stream) {
+                return new PropertyResourceBundle(stream);
+            }
         }
 
         public long getTimeToLive(String baseName, Locale locale) {
