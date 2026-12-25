@@ -32,6 +32,7 @@ pub mod peel;
 mod receiver_check;
 mod referent_check;
 pub mod singleton_fields;
+mod sole_caller;
 pub mod type_check;
 mod view_check;
 
@@ -556,6 +557,30 @@ pub fn optimize_java_module(
                     log,
                 );
                 verify_pass(ctx, module, config, Pass::NullCheck)?;
+            }
+        }
+        // Last, so that each method is moved in the shape the rounds gave it.
+        let changed = sole_caller::run(
+            ctx,
+            module,
+            sole_caller::Sole {
+                metadata,
+                provenance: &mut *provenance,
+                log: &mut *log,
+                param_facts: (config.proof_checks == ProofChecks::Trap).then_some(&field_facts),
+                marks_entries,
+                often: &often,
+            },
+        );
+        stats.calls_inlined += changed.calls;
+        if changed.calls > 0 {
+            verify_pass(ctx, module, config, Pass::Inline)?;
+            if config.local_promote {
+                for func in changed.callers {
+                    stats.locals_promoted +=
+                        local_promote::promote_locals_in_func(ctx, func, metadata);
+                }
+                verify_pass(ctx, module, config, Pass::LocalPromote)?;
             }
         }
     }

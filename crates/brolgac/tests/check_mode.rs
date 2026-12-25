@@ -4010,6 +4010,81 @@ fn line_of(lines: &[String], text: &str) -> u32 {
     found[0] as u32 + 1
 }
 
+/// A method inlined into its one call leaves no finding that says it is not, or that what was
+/// passed to it escapes, also in the copies that are left without a caller. A method with two
+/// calls keeps both findings.
+#[test]
+fn a_method_inlined_into_its_one_call_has_no_finding_that_says_otherwise() {
+    let filler: String = (0..14)
+        .map(|i| {
+            format!(
+                "        h = h * {} + p.a;\n        h ^= h >>> {};\n",
+                31 + 2 * i,
+                i + 3
+            )
+        })
+        .collect();
+    let source = format!(
+        "\
+public class SoleCallerFindings {{
+    // Too large for a frame, so that one passed to a call has to be allocated.
+    record P(int a, int b, long c, long d, long e, long f, long g, long h) {{
+        P(int a, int b) {{
+            this(a, b, 0, 0, 0, 0, 0, 0);
+        }}
+    }}
+    static int once(P p) {{
+        int h = p.b;
+{filler}        return h;
+    }}
+    static int twice(P p) {{
+        int h = p.a;
+{filler}        return h;
+    }}
+    static int run(int n) {{
+        int s = 0;
+        for (int i = 0; i < n; i++) {{
+            s += once(new P(i, s));
+            s += twice(new P(s, 1));
+            s += twice(new P(s, 2));
+        }}
+        return s;
+    }}
+    public static void main(String[] args) {{
+        System.out.println(run(args.length + 100));
+    }}
+}}
+"
+    );
+    let dir = TempDir::new().expect("failed to create temp dir");
+    let path = dir.path().join("SoleCallerFindings.java");
+    fs::write(&path, &source).expect("write generated source");
+    let (_out, class_paths) = compile_java_sources(&[path], &[]);
+    let binaries: Vec<Vec<u8>> = class_paths.iter().map(|p| fs::read(p).unwrap()).collect();
+    let report = check_reachable_program_performance_with_stdlib(
+        &binaries,
+        stdlib_classes(),
+        "SoleCallerFindings",
+    )
+    .expect("performance check succeeds");
+    let lines: Vec<String> = source.lines().map(str::to_owned).collect();
+    let kinds_at = |text: &str| {
+        let line = line_of(&lines, text);
+        analyzed(&report)
+            .program_findings
+            .iter()
+            .filter(|f| f.location.line == Some(line))
+            .map(|f| f.kind)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kinds_at("s += once(new P(i, s));"), []);
+    for text in ["s += twice(new P(s, 1));", "s += twice(new P(s, 2));"] {
+        let kinds = kinds_at(text);
+        assert!(kinds.contains(&PerfKind::CallNotInlined), "{kinds:?}");
+        assert!(kinds.contains(&PerfKind::AllocationEscapes), "{kinds:?}");
+    }
+}
+
 /// Every program finding of the paired fixture is on a line whose `perf:` comment lists its
 /// kind, and every listed kind is found there. Each optimized method of a pair has no comment,
 /// so it must produce nothing.

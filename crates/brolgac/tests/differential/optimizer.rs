@@ -414,6 +414,124 @@ fn inlined_often_run_leaf_that_throws_matches_openjdk() {
     assert!(!extract_func_ir(opt.java_ir(), &sym).contains("\"wide\""));
 }
 
+/// A method over the size limits is inlined into its one call where the call runs often and
+/// handles a new object, and prints and traces as on the JVM. Each other method keeps its call.
+#[test]
+fn a_large_method_with_one_call_is_inlined_there() {
+    assert_fixture_parity_all_modes("SoleCaller", &[]);
+    let opt = assert_differential_parity("SoleCaller");
+    if !optimizer_runs() {
+        return;
+    }
+    let calls = |host: &str, descriptor: &str, callee: &str| {
+        let sym = brolga_frontend::mangle_method_symbol("SoleCaller", host, descriptor);
+        extract_func_ir(opt.java_ir(), &sym).contains(&format!("\"{callee}\""))
+    };
+    for (host, callee) in [
+        ("takenHost", "taken"),
+        ("madeHost", "made"),
+        ("throwingHost", "throwing"),
+    ] {
+        assert!(!calls(host, "(I)I", callee), "{host} still calls {callee}");
+    }
+    assert!(!calls("builtHost", "(I)I", "<init>"));
+    for (host, callee) in [
+        // Two calls, one of them through a method reference in the second.
+        ("twoSitesHost", "twoSites"),
+        ("referencedHost", "referenced"),
+        // A method handle that was looked up by name calls it too.
+        ("lookedUpHost", "lookedUp"),
+        // The call does not run often, or passes and returns no new object.
+        ("onceHost", "once"),
+        ("plainHost", "plain"),
+        // The caller is on a cycle of calls, or the callee is.
+        ("recursiveHost", "fromRecursive"),
+        ("lambdaHost", "fromLambdaRecursive"),
+        ("selfHost", "recursive"),
+        // The call is on the way to a throw.
+        ("checkHost", "beforeThrow"),
+        // A class initializer calls it too, or a table names it.
+        ("initializedHost", "initializedToo"),
+        ("tableHost", "inTable"),
+    ] {
+        assert!(
+            calls(host, "(I)I", callee),
+            "{host} no longer calls {callee}"
+        );
+    }
+    let visit = brolga_frontend::mangle_method_symbol("SoleCaller$Node", "visit", "(I)I");
+    assert!(extract_func_ir(opt.java_ir(), &visit).contains("\"fromVirtuallyRecursive\""));
+    // A chain of single callers stops at the caller's limit.
+    let link = |n: u32| {
+        let sym = brolga_frontend::mangle_method_symbol(
+            "SoleCaller",
+            &format!("link{n}"),
+            "(LSoleCaller$P;)I",
+        );
+        extract_func_ir(opt.java_ir(), &sym)
+    };
+    assert!(!link(0).contains("\"link1\""));
+    assert!((2..30).any(|n| link(0).contains(&format!("\"link{n}\""))));
+}
+
+/// Proof checks watch a returned object wherever it goes, and the same calls are taken with them
+/// as without.
+#[test]
+fn proof_checks_leave_the_taken_calls_as_they_are() {
+    assert_fixture_parity_all_modes("SoleCallerChecks", &[]);
+    if !optimizer_runs() {
+        return;
+    }
+    let [trusted, trapping] = [ProofChecks::Trust, ProofChecks::Trap].map(|proof_checks| {
+        let opts = OptConfig {
+            proof_checks,
+            ..OptConfig::all_enabled()
+        };
+        assert_differential_parity_with_opts("SoleCallerChecks", opts)
+    });
+    // Where the result is widened to another type or comes out of an inlined wrapper, the call
+    // is left, with the checks and without.
+    for (name, taken) in [
+        ("Param", true),
+        ("Accessor", true),
+        ("Method", true),
+        ("Private", true),
+        ("Constructor", true),
+        ("Compare", true),
+        ("Interface", false),
+        ("Instance", false),
+        ("Cast", false),
+        ("Wrapped", false),
+    ] {
+        let host = format!("{}Host", name.to_lowercase());
+        let sym = brolga_frontend::mangle_method_symbol("SoleCallerChecks", &host, "(I)I");
+        let callee = format!("\"for{name}\"");
+        for (build, artifacts) in [("without", &trusted), ("with", &trapping)] {
+            let calls = extract_func_ir(artifacts.java_ir(), &sym).contains(&callee);
+            assert_eq!(calls, !taken, "{host} {build} proof checks");
+        }
+    }
+}
+
+/// A caller that C calls back into is on a cycle of calls, and takes nothing.
+#[test]
+fn a_caller_that_c_calls_back_into_takes_nothing() {
+    if !cfg!(target_arch = "x86_64") {
+        return;
+    }
+    assert_fixture_parity_all_modes("SoleCallerCallbacks", &[]);
+    let opt = assert_differential_parity("SoleCallerCallbacks");
+    if !optimizer_runs() {
+        return;
+    }
+    for name in ["Direct", "Bound", "Lambda", "Itself", "Apart"] {
+        let host = format!("{}Host", name.to_lowercase());
+        let sym = brolga_frontend::mangle_method_symbol("SoleCallerCallbacks", &host, "(I)I");
+        let calls = extract_func_ir(opt.java_ir(), &sym).contains(&format!("\"for{name}\""));
+        assert_eq!(calls, name != "Apart", "{host}");
+    }
+}
+
 #[test]
 fn loop_spill_slots_match_openjdk() {
     assert_fixture_parity_all_modes("LoopSpillSlots", &[]);
