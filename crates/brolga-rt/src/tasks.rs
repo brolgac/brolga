@@ -36,7 +36,7 @@ use std::{
 
 use crate::{
     gc::{self, JrtObjectHeader, StackState, TaskRoot},
-    limits, proof_checks,
+    limits, poller, proof_checks,
     sched::{
         Clock, HookId, IdsExhausted, InitKey, InitStart, Nanos, Next, NotOwner, ObjRef, Outcome,
         Scheduler, ShutdownCause, Stop, TaskRef, Timeout, WaitFor, Waiting, Wake, tag_of,
@@ -45,6 +45,9 @@ use crate::{
     stack_trace,
     throw_guard::{self, TaskEntries},
 };
+
+#[cfg(target_os = "linux")]
+use crate::{poller::Direction, sched::IoWait};
 
 // The thin word's limit and count position, which compiled code's inline monitor paths use.
 pub use crate::sched::{THIN_COUNT_SHIFT, THIN_MAX};
@@ -261,7 +264,7 @@ pub extern "C" fn jrt_set_current_thread(thread: *mut JrtObjectHeader) {
     (paths.set_current_thread)(thread);
 }
 
-struct Monotonic;
+pub(crate) struct Monotonic;
 
 impl Clock for Monotonic {
     fn now(&self) -> Nanos {
@@ -1105,6 +1108,7 @@ fn report_deadlock(t: &Tasks, waits: &[(TaskRef, Waiting)]) {
             Waiting::Stopped(Stop::Halt) => {
                 unreachable!("a halt ends the process before anything else is scheduled")
             }
+            Waiting::Io => unreachable!("a task that waits for I/O keeps a deadlock unreported"),
         };
         if let Some(frame) = t.waiting_frame(task) {
             let _ = writeln!(err, "      at {frame}");
@@ -1305,8 +1309,14 @@ impl Tasks {
                     self.ending = Some(status);
                     return Ctx::Os;
                 }
+                Next::Poll => self.wait_for_io(Some(0)),
                 Next::Idle(deadline) => {
-                    if let Some(signal) = shutdown::idle_until(deadline, || Monotonic.now()) {
+                    if poller::hooks().is_some() {
+                        self.wait_for_io(deadline);
+                    } else if let Some(signal) = shutdown::idle_until(
+                        deadline.expect("only I/O is waited for with no deadline"),
+                        || Monotonic.now(),
+                    ) {
                         self.begin(Begin::Unpolled(signal));
                     }
                 }
@@ -1336,6 +1346,15 @@ impl Tasks {
                     self.begin(Begin::Unpolled(i32::from(signal)));
                 }
             }
+        }
+    }
+
+    /// Waits in the poller until `until`, readies the tasks whose I/O may have progressed, and
+    /// begins the shutdown for a signal that is pending.
+    fn wait_for_io(&mut self, until: Option<Nanos>) {
+        let hooks = poller::hooks().expect("a task waits for I/O through the registered paths");
+        if let Some(signal) = (hooks.wait)(until, &mut |task| self.sched.io_ready(task)) {
+            self.begin(Begin::Unpolled(signal));
         }
     }
 
@@ -1718,6 +1737,7 @@ pub(crate) fn reset() {
         !BORROWED.load(Ordering::Relaxed),
         "no scheduler borrow is live"
     );
+    poller::reset();
     // SAFETY: One thread runs the runtime, and no borrow is live.
     let tasks = unsafe { (*TASKS.0.get()).take() };
     if let Some(tasks) = tasks {
@@ -2260,11 +2280,99 @@ fn give_way(now: Nanos) {
 }
 
 /// Runs `switch`, which lets other tasks run, with `root` and the pending exception kept alive.
-fn rooted(root: *mut gc::JrtObjectHeader, switch: impl FnOnce()) {
+pub(crate) fn rooted<R>(root: *mut gc::JrtObjectHeader, switch: impl FnOnce() -> R) -> R {
     let pending = gc::get_pending_exception();
     gc::set_pending_exception(ptr::null_mut());
-    gc::with_gc_roots([root, pending], |_| switch());
+    let result = gc::with_gc_roots([root, pending], |_| switch());
     gc::set_pending_exception(pending);
+    result
+}
+
+/// The running task, in a program that can start one.
+#[cfg(target_os = "linux")]
+pub(crate) fn current_task() -> TaskRef {
+    with_tasks(|t| t.sched.running())
+}
+
+/// Parks the running task until its I/O may have progressed, its time comes, or, for a virtual
+/// thread, it is interrupted. Returns which.
+#[cfg(target_os = "linux")]
+pub(crate) fn park_io(wait: IoWait, timeout: Timeout) -> Wake {
+    with_tasks(|t| match t.sched.io_block(wait, timeout) {
+        Outcome::Done(wake) => Ok(wake),
+        Outcome::Blocked => Err(t.decide()),
+    })
+    .unwrap_or_else(block_on)
+}
+
+/// [`park_io`] in a callback from C, which keeps the thread: the whole program waits until `fd`
+/// may have progressed in `direction`, or its time comes. A call that is `queued` waits for the
+/// call of another task, which cannot run, so only its time ends that. A signal waits for C.
+#[cfg(target_os = "linux")]
+pub(crate) fn hold_for_io(
+    fd: i32,
+    direction: Direction,
+    queued: bool,
+    wait: IoWait,
+    timeout: Timeout,
+) -> Wake {
+    if !queued
+        && wait == IoWait::Virtual
+        && with_tasks(|t| t.sched.is_interrupted(t.sched.running()))
+    {
+        return Wake::Interrupted;
+    }
+    if queued && timeout == Timeout::Never {
+        crate::upcalls::cannot_switch();
+    }
+    // `poll` leaves out an entry with a negative descriptor.
+    let mut poll = libc::pollfd {
+        fd: if queued { -1 } else { fd },
+        events: match direction {
+            Direction::In => libc::POLLIN,
+            Direction::Out => libc::POLLOUT,
+        },
+        revents: 0,
+    };
+    loop {
+        let millis = match timeout {
+            Timeout::Never => -1,
+            Timeout::At(until) => {
+                let left = until.saturating_sub(Monotonic.now());
+                if left == 0 {
+                    return Wake::TimedOut;
+                }
+                // Rounded up, so the wait does not end early.
+                i32::try_from(left.div_ceil(1_000_000)).unwrap_or(i32::MAX)
+            }
+        };
+        // SAFETY: One `pollfd`, a live local.
+        match unsafe { libc::poll(&mut poll, 1, millis) } {
+            0 => {}
+            1.. => return Wake::Io,
+            _ => assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::EINTR),
+                "poll on one entry succeeds"
+            ),
+        }
+    }
+}
+
+/// Readies a task parked by [`park_io`].
+#[cfg(target_os = "linux")]
+pub(crate) fn io_ready(task: TaskRef) {
+    with_tasks(|t| t.sched.io_ready(task));
+}
+
+/// Lets the others run when the running slice has ended, so that a task whose calls never wait
+/// does not keep the only thread.
+#[cfg(target_os = "linux")]
+pub(crate) fn give_way_if_due() {
+    let now = Monotonic.now();
+    if now >= SLICE_END.load(Ordering::Relaxed) {
+        give_way(now);
+    }
 }
 
 fn switch_slice(now: Nanos) {

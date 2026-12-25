@@ -4629,6 +4629,7 @@ pub fn reset_runtime() {
     case_locale::reset();
     shutdown::reset();
     tasks::reset();
+    net::reset();
     proof_checks::forget_no_switch();
     stack_trace::reset_frame_table();
     gc::reset_runtime();
@@ -4827,7 +4828,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 379 } else { 378 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 400 } else { 399 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -5102,6 +5103,32 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 tasks::jrt_live_thread_slot,
                 MayThrow::No,
             ),
+            rt1("jrt_set_io_paths", net::jrt_set_io_paths, MayThrow::No),
+            // Socket calls report failure as a code, which Java turns into the exception.
+            rt1("jrt_net_open", net::jrt_net_open, MayThrow::No),
+            rt4("jrt_net_bind", net::jrt_net_bind, MayThrow::No),
+            rt2("jrt_net_listen", net::jrt_net_listen, MayThrow::No),
+            rt5("jrt_net_accept", net::jrt_net_accept, MayThrow::No).switching(),
+            rt6("jrt_net_connect", net::jrt_net_connect, MayThrow::No).switching(),
+            rt6("jrt_net_read", net::jrt_net_read, MayThrow::No).switching(),
+            rt5("jrt_net_write", net::jrt_net_write, MayThrow::No).switching(),
+            rt3("jrt_net_urgent", net::jrt_net_urgent, MayThrow::No).switching(),
+            rt2("jrt_net_shutdown", net::jrt_net_shutdown, MayThrow::No),
+            rt1("jrt_net_available", net::jrt_net_available, MayThrow::No),
+            rt1("jrt_net_close", net::jrt_net_close, MayThrow::No).switching(),
+            rt4("jrt_net_name", net::jrt_net_name, MayThrow::No),
+            rt3("jrt_net_set_option", net::jrt_net_set_option, MayThrow::No),
+            rt2("jrt_net_get_option", net::jrt_net_get_option, MayThrow::No),
+            rt2(
+                "jrt_interface_scope",
+                net::jrt_interface_scope,
+                MayThrow::No,
+            ),
+            rt2("jrt_names_lookup", net::jrt_names_lookup, MayThrow::No).switching(),
+            rt2("jrt_names_reverse", net::jrt_names_reverse, MayThrow::No).switching(),
+            rt1("jrt_names_answer", net::jrt_names_answer, MayThrow::No),
+            rt1("jrt_names_host", net::jrt_names_host, MayThrow::No),
+            rt2("jrt_names_error", net::jrt_names_error, MayThrow::No),
             rt1("jrt_task_sleep", tasks::jrt_task_sleep, MayThrow::No).switching(),
             rt2("jrt_task_join", tasks::jrt_task_join, MayThrow::No).switching(),
             rt1("jrt_task_park", tasks::jrt_task_park, MayThrow::No).switching(),
@@ -6223,6 +6250,11 @@ pub fn for_each_runtime_symbol(mut f: impl FnMut(&'static str, *const u8)) {
             "JRT_HOOK_TASK_PATHS",
             std::ptr::addr_of!(tasks::JRT_HOOK_TASK_PATHS).cast(),
         ),
+        #[cfg(target_os = "linux")]
+        (
+            "JRT_IO_PATHS",
+            std::ptr::addr_of!(poller::paths::JRT_IO_PATHS).cast(),
+        ),
         (
             "JRT_MONITOR_TAG",
             std::ptr::addr_of!(tasks::JRT_MONITOR_TAG).cast(),
@@ -6318,6 +6350,13 @@ pub fn hook_entries() -> &'static [HookEntry] {
 /// Counts the Rust heap allocations each test thread makes, and can refuse them all, so a test
 /// can assert that a path makes none or copes when the allocator refuses. Under refusal an
 /// infallible allocation calls `handle_alloc_error`, which aborts the test binary.
+pub mod net;
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "no backend waits for I/O on this system")
+)]
+mod poller;
+
 #[cfg(test)]
 mod rust_heap {
     use std::alloc::{GlobalAlloc, Layout, System};

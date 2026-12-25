@@ -2307,6 +2307,45 @@ fn allow_preload(cmd: &mut Command) {
     }
 }
 
+/// A lookup the resolver never answers holds up no other thread, no stop signal with its hooks,
+/// no `System.exit` and no end of `main`.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn a_lookup_that_never_returns_holds_up_nothing() {
+    let fixture = ModalFixture::new("SocketStuck");
+    let work = TempDir::new().expect("scratch dir");
+    let library = build_library(work.path(), "resolver", include_str!("resolver.c"));
+    let signalled = [
+        Step::Await("ready"),
+        Step::Settle,
+        Step::Signal(libc::SIGTERM),
+    ];
+    for (mode, steps) in [
+        ("signalInMain", &signalled[..]),
+        ("signalInThread", &signalled),
+        ("exit", &[]),
+        ("mainEnds", &[]),
+        ("others", &[]),
+    ] {
+        let command = |how| fixture.command_with(&library, how, mode, &[]);
+        let what = format!("{mode} on the JVM");
+        let jvm = signalled_process(command(None), steps, &what);
+        for how in fixture.compiled(true) {
+            let what = fixture.what(how, mode);
+            let (stdout, mut actual) = test_program::signalled_output(
+                &command(Some(how)),
+                &what,
+                |output, input, stop, signal| follow_steps(output, input, signal, stop, steps),
+            );
+            actual.stdout = stdout;
+            assert_same_output(&what, &actual, &jvm);
+        }
+    }
+}
+
 /// Runs the program with standard error on the channel of standard output.
 const ONE_CHANNEL: [&str; 3] = ["sh", "-c", "exec \"$0\" \"$@\" 2>&1"];
 
@@ -2628,6 +2667,22 @@ fn a_low_soft_limit_on_open_files_is_raised_as_on_openjdk() {
     // Room below the hard limit for the descriptors a JVM holds for itself.
     let wanted = 2000.min(hard_open_file_limit() - 100);
     let fixture = ModalFixture::new("OpenFileLimit");
+    assert_open_files_parity(
+        &fixture,
+        "ulimit -Sn 256 && exec \"$0\" \"$@\"",
+        wanted,
+        &format!("opened {wanted}\n"),
+    );
+}
+
+/// The raised limit counts for sockets too: two descriptors for each connection.
+#[test]
+fn a_program_holds_more_connections_than_the_soft_limit_on_open_files() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let wanted = 500.min((hard_open_file_limit() - 100) / 2);
+    let fixture = ModalFixture::new("SocketOpenFiles");
     assert_open_files_parity(
         &fixture,
         "ulimit -Sn 256 && exec \"$0\" \"$@\"",
@@ -6155,6 +6210,57 @@ fn a_thousand_callbacks_nest() {
 #[test]
 fn a_shutdown_hook_takes_a_callback() {
     assert_fixture_parity_all_modes("ForeignUpcallHooks", &upcall_env());
+}
+
+/// A callback that waits for a socket holds the whole program until the socket is ready or the
+/// time is up, also while another thread could run.
+#[test]
+fn a_callback_waits_for_sockets() {
+    if on_linux("needs a macOS port: sockets are refused there") {
+        assert_fixture_parity_all_modes("ForeignUpcallSockets", &upcall_env());
+    }
+}
+
+/// Cases that a JVM with one carrier can't show: a virtual thread's callback, and a read behind
+/// another thread's read of the same socket. That one ends by its time limit or with a report.
+#[test]
+fn a_callback_waits_for_a_socket_alone() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (folder, program) = build_fixture_natively("ForeignUpcallSockets");
+    let run = |mode: &str| {
+        Command::new(&program)
+            .arg(mode)
+            .envs(upcall_env())
+            .output()
+            .expect("run the program")
+    };
+    let jvm = oracle::java()
+        .args([
+            "-Djdk.virtualThreadScheduler.parallelism=2",
+            "-Djdk.virtualThreadScheduler.maxPoolSize=2",
+            "-cp",
+        ])
+        .arg(folder.path())
+        .args(["ForeignUpcallSockets", "virtual"])
+        .envs(upcall_env())
+        .output()
+        .expect("run java");
+    assert_same_output("virtual", &run("virtual"), &jvm);
+
+    let limited = run("queued-with-a-limit");
+    assert_eq!(
+        String::from_utf8_lossy(&limited.stdout),
+        "queued: Read timed out\nread -2\n"
+    );
+    let refused = run("queued");
+    assert_eq!(refused.status.code(), Some(1));
+    let report = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        report.contains("had to wait for another thread"),
+        "{report}"
+    );
 }
 
 /// `upcallStub` refuses a target that declares exceptions, among its other checks.

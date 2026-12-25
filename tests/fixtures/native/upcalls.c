@@ -1,5 +1,6 @@
 // C that calls Java back. It is built without frame pointers, so that a walk that follows
 // one through C reads whatever C keeps in that register.
+#include <arpa/inet.h>
 #include <fenv.h>
 #include <pthread.h>
 #include <setjmp.h>
@@ -9,7 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <ucontext.h>
+#include <unistd.h>
 
 typedef int (*compare)(long, long);
 
@@ -210,4 +213,29 @@ void call_on_thread(void (*f)(void)) {
     pthread_t thread;
     pthread_create(&thread, 0, on_thread, (void *)f);
     pthread_join(thread, 0);
+}
+
+static void *send_slowly(void *port) {
+    struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((uint16_t)(intptr_t)port)};
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    usleep(50000);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (connect(fd, (struct sockaddr *)&to, sizeof to) == 0) {
+        usleep(50000);
+        // A write that fails shows in what Java reads.
+        ssize_t sent = write(fd, "hi", 2);
+        (void)sent;
+    }
+    close(fd);
+    return NULL;
+}
+
+// Calls f(port) while a thread of C's connects to that port of this machine, and sends two bytes
+// after a while.
+long apply_with_a_peer(long (*f)(long), long port) {
+    pthread_t peer;
+    pthread_create(&peer, NULL, send_slowly, (void *)(intptr_t)port);
+    long result = f(port);
+    pthread_join(peer, NULL);
+    return result;
 }

@@ -816,7 +816,7 @@ REFUSAL_ABSENCES = {
     "Reflection": "method java/lang/Class.getDeclaredMethods",
     "Security": "method java/lang/System.getSecurityManager",
     "Serialization": "class java/io/ObjectOutputStream",
-    "Socket": "class java/net/Socket",
+    "Socket": "method java/net/Socket.getChannel",
     "Watching": "class java/nio/file/WatchEvent$Kind",
     "WeakRef": "class java/lang/ref/WeakReference",
     "ConcurrentAbsent[ForkJoinPool]": "class java/util/concurrent/ForkJoinPool",
@@ -1299,7 +1299,7 @@ def probes():
             ("Reflection", "Class.getDeclaredMethods("),
             ("Security", "System.getSecurityManager("),
             ("Serialization", "java.io.ObjectOutputStream"),
-            ("Socket", "java.net.Socket"),
+            ("Socket", "Socket.getChannel("),
             ("Watching", "java.nio.file.WatchEvent$Kind"),
             ("WeakRef", "java.lang.ref.WeakReference")):
         source = f"tests/status/{name}.java" if name in {"ScheduledExecutors", "DelayedExecutor", "ModuleQueries", "Rmi", "Observable"} else own(name)

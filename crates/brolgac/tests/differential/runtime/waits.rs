@@ -258,6 +258,80 @@ fn signal_just_before_waits(program: &WaitWindow, waits: &[(&str, &str)]) {
     });
 }
 
+/// What a peer does between the try of a socket call and its wait is not lost, and neither is a
+/// stop signal that lands there. The shim is the peer in the compiled runs; on the JVM the
+/// program is its own.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are supported on Linux only"
+)]
+fn what_reaches_a_socket_between_a_try_and_a_wait_is_not_lost() {
+    let program = WaitWindow::of("SocketWindow");
+    for (mode, call, times) in [
+        ("read", "recv", 3),
+        ("accept", "accept4", 2),
+        ("write", "send", 1),
+    ] {
+        let mut jvm = program.fixture.command(None, mode, &[]);
+        jvm.env("PEER", "1");
+        let jvm = jvm.output().expect("the JVM runs");
+        assert!(jvm.status.success(), "{mode}: {jvm:?}");
+        for how in program.fixture.compiled(true) {
+            let what = program.fixture.what(how, mode);
+            let run = program.run(how, mode, &[], &[("WAIT_WINDOW_FEED", call)]);
+            assert_eq!(
+                run.events,
+                vec![format!("fed {call}"); times],
+                "{what}: {:?}",
+                run.output
+            );
+            assert_same_output(&what, &run.output, &jvm);
+        }
+    }
+    for signal in STOP_SIGNALS {
+        let jvm = program.jvm("signal", signal);
+        let number = signal.to_string();
+        let raise = format!("raise {signal}");
+        for how in builds(&program.fixture, signal) {
+            let what = format!("{} signal {signal}", program.fixture.what(how, "signal"));
+            let mut env = vec![
+                ("WAIT_WINDOW_SIGNAL", number.as_str()),
+                ("WAIT_WINDOW_RAISE", "before"),
+            ];
+            let run = program.run(how, "signal", &[], &env);
+            // The descriptor waited for is the poller's.
+            let [wait, rest @ ..] = run.events.as_slice() else {
+                panic!("{what}: no wait: {:?}", run.output);
+            };
+            assert!(
+                wait.starts_with("wait fd ") && wait.ends_with(" in"),
+                "{what}: {wait}"
+            );
+            assert_eq!(
+                rest,
+                [raise.as_str(), "interrupted"],
+                "{what}: {:?}",
+                run.output
+            );
+            assert_same_output(&what, &run.output, &jvm);
+
+            let site = run.site.expect("the shim says where the wait blocked");
+            env.pop();
+            env.extend([("WAIT_WINDOW_RAISE", "block"), ("WAIT_WINDOW_SITE", &site)]);
+            let what = format!("{what} before the block");
+            let run = program.run(how, "signal", &[], &env);
+            assert_eq!(
+                run.events,
+                [&raise, "unblocked"],
+                "{what}: {:?}",
+                run.output
+            );
+            assert_same_output(&what, &run.output, &jvm);
+        }
+    }
+}
+
 /// A signal that lands as a wait ends by itself still begins the shutdown, in the wait. A sleep
 /// that ran out has no later look for it, so the wait has to look once more, also when the
 /// sleep's time was up before the wait began. A read that became ready is looked at again by the

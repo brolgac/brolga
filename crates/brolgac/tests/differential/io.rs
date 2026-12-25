@@ -1,8 +1,10 @@
 //! Files, descriptors, byte and character streams, standard input and scanners.
 
 use std::{
+    ffi::CString,
     fs,
     io::Write,
+    os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -1525,4 +1527,209 @@ fn a_reader_reads_on_after_an_end_of_input() {
 #[test]
 fn a_failed_read_leaves_a_buffered_reader_as_on_openjdk() {
     assert_fixture_parity_all_modes("FailedReadBuffering", &[]);
+}
+
+/// Reads literals and bytes, classifies and compares addresses, with no socket.
+#[test]
+fn socket_addresses_are_read_and_compared_as_on_openjdk() {
+    if on_linux("needs a macOS port: name lookups are refused there") {
+        assert_fixture_parity_all_modes("SocketAddresses", &[]);
+    }
+}
+
+/// Runs a fixture with the library built from `source` in front of the system, in a fresh working
+/// directory that `setup` fills, once for each of `invocations`.
+fn assert_preload_parity(
+    class: &str,
+    source: &str,
+    invocations: &[&[&str]],
+    env: &[(&str, &str)],
+    setup: fn(&Path),
+) {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join(format!("{class}.java"))]],
+        workdir.path(),
+    );
+    fs::write(workdir.path().join("preload.c"), source).expect("write the library's source");
+    run_tool(
+        workdir.path(),
+        "cc",
+        &["-shared", "-fPIC", "-o", "preload.so", "preload.c", "-ldl"],
+    );
+    let library = workdir.path().join("preload.so");
+    let mut all = vec![("LD_PRELOAD", library.to_str().expect("a UTF-8 temp dir"))];
+    let asan;
+    if under_asan() {
+        asan = match std::env::var("ASAN_OPTIONS") {
+            Ok(options) => format!("{options}:verify_asan_link_order=0"),
+            Err(_) => "verify_asan_link_order=0".to_owned(),
+        };
+        all.push(("ASAN_OPTIONS", &asan));
+    }
+    all.extend_from_slice(env);
+    let invocations: Vec<_> = invocations
+        .iter()
+        .map(|&args| Invocation {
+            env: &all,
+            args,
+            ..Default::default()
+        })
+        .collect();
+    assert_class_dir_parity_in(
+        workdir.path(),
+        class,
+        &invocations,
+        Default::default(),
+        Some(setup),
+        IrText::Drop,
+    );
+}
+
+/// [`assert_preload_parity`] with `resolver.c`, in a folder with the FIFOs its lookups wait on,
+/// on a machine named `hostname`.
+fn assert_resolver_parity(
+    class: &str,
+    hostname: &str,
+    invocations: &[&[&str]],
+    env: &[(&str, &str)],
+) {
+    let mut all = vec![("RESOLVER_DIR", "."), ("RESOLVER_HOSTNAME", hostname)];
+    all.extend_from_slice(env);
+    assert_preload_parity(
+        class,
+        include_str!("resolver.c"),
+        invocations,
+        &all,
+        resolver_fifos,
+    );
+}
+
+fn resolver_fifos(dir: &Path) {
+    for name in ["a", "av", "f", "fv", "c", "cv", "reverse"] {
+        let path = CString::new(dir.join(name).into_os_string().into_vec()).expect("no NUL");
+        // SAFETY: The path is a C string.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0, "{name}");
+    }
+}
+
+/// Names, literals, scopes, reverse lookups and the sockets made from names, with the calls that
+/// reach the resolver counted by what it logs.
+#[test]
+fn names_are_looked_up_as_on_openjdk() {
+    if on_linux("needs a macOS port: name lookups are refused there") {
+        assert_resolver_parity(
+            "SocketNames",
+            "two.invalid",
+            &[&[], &["ipv6"]],
+            &[("RESOLVER_LOG", "1")],
+        );
+    }
+}
+
+/// A connect to `0.0.0.0` or `::` goes to the address of the machine's name, on machines whose name
+/// resolves as it does here, to another address than loopback's, and not at all.
+#[test]
+fn a_connect_to_the_wildcard_address_goes_where_it_does_on_openjdk() {
+    if on_linux("needs a macOS port: sockets are refused there") {
+        assert_fixture_parity_all_modes("SocketWildcard", &[]);
+        assert_resolver_parity("SocketWildcard", "two.invalid", &[&[]], &[]);
+        assert_resolver_parity("SocketWildcard", "nosuch.invalid", &[&[]], &[]);
+        // The lookup is kept a while, so each of these has a run of its own.
+        assert_resolver_parity(
+            "SocketWildcard",
+            "hold-a.invalid",
+            &[
+                &["wait", "platform"],
+                &["wait", "virtual"],
+                &["timeout", "platform"],
+                &["timeout", "virtual"],
+                &["close", "platform"],
+                &["close", "virtual"],
+                &["interrupt", "platform"],
+                &["interrupt", "virtual"],
+            ],
+            &[],
+        );
+    }
+}
+
+#[test]
+fn a_lookup_holds_only_the_threads_that_want_its_answer_as_on_openjdk() {
+    if on_linux("needs a macOS port: name lookups are refused there") {
+        assert_resolver_parity("SocketLookups", "two.invalid", &[&[]], &[]);
+        assert_resolver_parity(
+            "SocketLookups",
+            "two.invalid",
+            &[&[]],
+            &[("JRT_GC_STRESS", "1")],
+        );
+    }
+}
+
+#[test]
+fn socket_options_read_back_as_on_openjdk() {
+    if on_linux("needs a macOS port: sockets are refused there") {
+        assert_fixture_parity_all_modes("SocketOptionValues", &[]);
+    }
+}
+
+#[test]
+fn an_option_the_system_refuses_throws_as_on_openjdk() {
+    if on_linux("needs a macOS port: sockets are refused there") {
+        assert_preload_parity(
+            "SocketRefused",
+            include_str!("refused_options.c"),
+            &[&[]],
+            &[("REFUSE_OPTIONS", "1")],
+            |_| {},
+        );
+    }
+}
+
+#[test]
+fn shut_down_streams_and_urgent_data_behave_as_on_openjdk() {
+    if on_linux("needs a macOS port: sockets are refused there") {
+        assert_fixture_parity_all_modes("SocketShutdown", &[]);
+        assert_fixture_parity_all_modes("SocketShutdown", &[("JRT_GC_STRESS", "1")]);
+    }
+}
+
+/// A program with no threads makes plain blocking calls.
+#[test]
+fn one_thread_talks_to_itself_over_loopback_as_on_openjdk() {
+    if on_linux("needs a macOS port: sockets are refused there") {
+        assert_fixture_parity_all_modes("SocketLoopback", &[]);
+    }
+}
+
+#[test]
+fn socket_calls_that_cannot_be_made_throw_as_on_openjdk() {
+    if on_linux("needs a macOS port: sockets are refused there") {
+        assert_fixture_parity_all_modes("SocketErrors", &[]);
+    }
+}
+
+/// Waits for connections, bytes and room, beside a thread that keeps running.
+#[test]
+fn threads_wait_on_sockets_beside_running_threads_as_on_openjdk() {
+    if on_linux("needs a macOS port: sockets are refused there") {
+        assert_fixture_parity_all_modes("SocketThreads", &[]);
+    }
+}
+
+#[test]
+fn a_close_an_interrupt_and_a_time_limit_end_socket_calls_as_on_openjdk() {
+    if on_linux("needs a macOS port: sockets are refused there") {
+        assert_fixture_parity_all_modes("SocketEnds", &[]);
+    }
+}
+
+/// A collection moves nothing and frees nothing that a waiting call uses.
+#[test]
+fn a_collection_beside_waiting_socket_calls_leaves_their_arrays() {
+    if on_linux("needs a macOS port: sockets are refused there") {
+        assert_fixture_parity_all_modes("SocketCollect", &[]);
+        assert_fixture_parity_all_modes("SocketCollect", &[("JRT_GC_STRESS", "1")]);
+    }
 }

@@ -1424,6 +1424,10 @@ const REGEX_PARSER: &str = "java/util/regex/RegexParser";
 pub(crate) const CLS_SYSTEM: &str = "java/lang/System";
 const CLS_JRT_SB: &str = "__jrt/StringBuilder";
 
+/// Owner of the socket natives in `net.rs`, and of no other member.
+const NATIVE_SOCKETS: &str = "brolga/internal/NativeSockets";
+const NATIVE_NAMES: &str = "brolga/internal/NativeNames";
+
 /// Owner of the file system natives in `fs.rs`.
 const NATIVE_FILES: &str = "brolga/internal/NativeFiles";
 /// The runtime function that names the encoding of file names, the environment and the host's
@@ -1669,6 +1673,31 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "(Ljava/lang/Class;)Ljava/lang/String;",
         "jrt_class_declared_canonical_name",
     ),
+    static_rt(NATIVE_SOCKETS, "open", "(Z)J", "jrt_net_open"),
+    static_rt(NATIVE_SOCKETS, "urgent", "(J[BZ)I", "jrt_net_urgent"),
+    static_rt(NATIVE_SOCKETS, "shutdown", "(JZ)I", "jrt_net_shutdown"),
+    static_rt(
+        "brolga/internal/NativeInterfaces",
+        "scope",
+        "([BI)I",
+        "jrt_interface_scope",
+    ),
+    static_rt(NATIVE_NAMES, "lookup", "([BZ)I", "jrt_names_lookup"),
+    static_rt(NATIVE_NAMES, "reverse", "([BI)I", "jrt_names_reverse"),
+    static_rt(NATIVE_NAMES, "answer", "([B)V", "jrt_names_answer"),
+    static_rt(NATIVE_NAMES, "hostName", "([B)I", "jrt_names_host"),
+    static_rt(NATIVE_NAMES, "errorText", "(I[B)I", "jrt_names_error"),
+    static_rt(NATIVE_SOCKETS, "bind", "(J[BII)I", "jrt_net_bind"),
+    static_rt(NATIVE_SOCKETS, "listen", "(JI)I", "jrt_net_listen"),
+    static_rt(NATIVE_SOCKETS, "accept", "(JIZ[B[I)J", "jrt_net_accept"),
+    static_rt(NATIVE_SOCKETS, "connect", "(J[BIIIZ)I", "jrt_net_connect"),
+    static_rt(NATIVE_SOCKETS, "read", "(J[BIIIZ)I", "jrt_net_read"),
+    static_rt(NATIVE_SOCKETS, "write", "(J[BIIZ)I", "jrt_net_write"),
+    static_rt(NATIVE_SOCKETS, "available", "(J)I", "jrt_net_available"),
+    static_rt(NATIVE_SOCKETS, "close", "(J)I", "jrt_net_close"),
+    static_rt(NATIVE_SOCKETS, "name", "(JZ[B[I)I", "jrt_net_name"),
+    static_rt(NATIVE_SOCKETS, "setOption", "(JII)I", "jrt_net_set_option"),
+    static_rt(NATIVE_SOCKETS, "getOption", "(JI)J", "jrt_net_get_option"),
     static_rt(NATIVE_FILES, "open", "([BI)I", "jrt_fs_open"),
     static_rt(NATIVE_FILES, "read", "(I[BII)I", "jrt_fs_read"),
     static_rt(NATIVE_FILES, "write", "(I[BII)I", "jrt_fs_write"),

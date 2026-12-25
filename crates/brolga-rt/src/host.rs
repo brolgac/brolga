@@ -102,8 +102,8 @@ pub unsafe extern "C" fn jrt_system_host_properties(buf: *mut JrtObjectHeader) -
     }
 
     let codeset = stdio::locale_codeset();
-    put("native.encoding", &codeset);
-    let streams = stdio::stream_encoding_name(&codeset);
+    put("native.encoding", codeset);
+    let streams = stdio::stream_encoding_name(codeset);
     for key in ["stdout.encoding", "stderr.encoding", "stdin.encoding"] {
         put(key, streams);
     }

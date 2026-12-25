@@ -3484,6 +3484,98 @@ fn an_unwritable_standard_stream_never_ends_the_run_with_a_panic() {
     assert!(work.path().join("hello").is_file(), "the binary stays");
 }
 
+/// A program with sockets and no threads makes blocking calls, so it takes nothing of the poller
+/// from the system. One with threads does.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn a_program_with_sockets_links_only_what_it_uses() {
+    use object::{Object, ObjectSymbol};
+
+    // A sanitizer's runtime stands in front of the system's calls whatever the program does.
+    if super::common::under_asan() {
+        return;
+    }
+    for (class, polls, resolves) in [
+        // A program that only listens has no name to look up. One that connects may be given the
+        // wildcard address, which it looks its own name up for.
+        ("SocketListenOnly", false, false),
+        ("SocketLoopback", false, true),
+        ("SocketThreads", true, true),
+        ("SocketStuck", true, true),
+    ] {
+        let (_classes, binaries) = javac_with_stdlib(&[fixture(&format!("{class}.java"))]);
+        let dir = TempDir::new().unwrap();
+        let exe = dir.path().join(class);
+        brolgac::compile_program_to_executable_with_options(
+            &binaries,
+            class,
+            super::common::runtime_staticlib(),
+            &exe,
+            super::common::test_build(OptConfig::default()),
+            Default::default(),
+        )
+        .expect("the program builds");
+        let bytes = fs::read(&exe).unwrap();
+        let file = object::File::parse(&*bytes).expect("the binary is an object file");
+        let imports = |name| {
+            file.dynamic_symbols()
+                .any(|symbol| symbol.is_undefined() && symbol.name() == Ok(name))
+        };
+        assert_eq!(imports("epoll_create1"), polls, "{class}");
+        // The entry the program's own object asks the runtime for: a runtime built without
+        // optimizing keeps every entry in every binary.
+        let object_path = dir.path().join("program.o");
+        brolgac::testing::compile_program_to_object(
+            &binaries,
+            class,
+            &object_path,
+            super::common::test_build(OptConfig::default()),
+            Default::default(),
+        )
+        .expect("the program compiles");
+        let bytes = fs::read(&object_path).unwrap();
+        let object = object::File::parse(&*bytes).expect("an object");
+        let looks_up = object
+            .symbols()
+            .any(|symbol| symbol.is_undefined() && symbol.name() == Ok("jrt_names_lookup"));
+        assert_eq!(looks_up, resolves, "{class}");
+    }
+}
+
+/// macOS has no sockets yet: a program that can reach one is refused, and each finding says so.
+#[test]
+fn a_program_that_can_reach_a_socket_is_refused_for_macos() {
+    // One with sockets, and one that only looks names up.
+    for class in ["SocketLoopback", "SocketStuck"] {
+        let (_classes, binaries) = javac_with_stdlib(&[fixture(&format!("{class}.java"))]);
+        let dir = TempDir::new().unwrap();
+        let error = brolgac::testing::compile_program_to_apple_object(
+            &binaries,
+            class,
+            &dir.path().join("apple.o"),
+            OptConfig::default(),
+            b"",
+        )
+        .expect_err("a program with sockets");
+        let brolgac::CompilerError::Unsupported(findings) = error else {
+            panic!("{error}");
+        };
+        for finding in &findings {
+            assert_eq!(
+                finding.kind.to_string(),
+                "sockets are not supported on macOS yet; java.net works on Linux",
+                "{finding}"
+            );
+        }
+        // Every socket call the program reaches, where it is made.
+        let listed: Vec<_> = findings.iter().map(ToString::to_string).collect();
+        println!("{}", listed.join("\n"));
+    }
+}
+
 /// This links nothing. It reads the object back against what Apple's linker needs, and against
 /// the ELF object of the same program.
 #[test]

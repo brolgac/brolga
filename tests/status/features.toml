@@ -730,6 +730,19 @@ probes = [{ file = "MethodHandlesUse", finding = { type = "UnresolvedMethod", ow
 gap_answer = "planned"
 
 [[runtime]]
+covers = { members = [], classes = ["java/net/Socket", "java/net/ServerSocket", "java/net/InetAddress", "java/net/Inet4Address", "java/net/Inet6Address", "java/net/InetSocketAddress", "java/net/SocketAddress", "java/net/SocketException", "java/net/ConnectException", "java/net/BindException", "java/net/NoRouteToHostException", "java/net/SocketTimeoutException", "java/net/UnknownHostException", "java/net/SocketOption", "java/net/StandardSocketOptions"] }
+explain_name = "Sockets"
+library_issues = [163]
+gap_answer = "planned"
+name = "TCP sockets"
+status = "partial"
+size = "M"
+decision = "0182"
+note = "`ServerSocket` and `Socket` listen, connect, accept, read and write over TCP, with every option of the two classes, `shutdownInput`, `shutdownOutput` and urgent data. `InetAddress` and `InetSocketAddress` take bytes, literals and names: a lookup asks the system's resolver and keeps the answer 30 seconds, a failure 10 and the machine's own address 5, as on the JVM. With threads, a lookup or a call that waits lets the others run, and a stop signal runs the hooks during a lookup. The `java.net` preferences for IPv4 and IPv6 are read as the program first uses `InetAddress`, set by `System.setProperty`. A failed `getLocalHost` says `name: reason`, where the JVM's message has an internal object's text in front. Linux only: on macOS every use of a socket or a name is a finding. `getChannel`, `isReachable`, `NetworkInterface`, a `Proxy`, and `SocketImpl` with its factories do not exist (issue #163)."
+fixtures = ["SocketAddresses", "SocketNames", "SocketLookups", "SocketStuck", "SocketOptionValues", "SocketShutdown", "SocketRefused", "SocketWildcard", "SocketListenOnly", "SocketLoopback", "SocketErrors", "SocketThreads", "SocketEnds", "SocketOpenFiles", "SocketCollect"]
+probes = [{ file = "SocketChannels", finding = { type = "UnresolvedMethod", owner = "java/net/Socket", name = "getChannel" } }]
+
+[[runtime]]
 covers = { members = [], classes = ["java/net/URI", "java/net/URL", "java/net/URISyntaxException", "java/net/MalformedURLException", "java/net/URLEncoder", "java/net/URLDecoder", "java/net/IDN"], excluded_members = ["java/net/URL.openConnection", "java/net/URL.openStream", "java/net/URL.getContent", "java/net/URL.setURLStreamHandlerFactory"] }
 explain_name = "URIAndURL"
 name = "`java.net`, `URI` and `URL`"
@@ -737,7 +750,7 @@ status = "missing"
 size = "M"
 library_issues = [438]
 decision = "0153"
-note = "`java.net` (including `URI` and `URL`) and members whose signatures name a `java.net` type do not exist (deferred past 0.1 under decisions 0060 and 0153)."
+note = "`URI`, `URL` and the rest of `java.net` beyond TCP sockets do not exist, and neither do members of other classes whose signatures name them (deferred past 0.1 under decisions 0060 and 0153)."
 probes = [{ file = "UriAndUrl", finding = { type = "UnresolvedMethod", owner = "java/net/URI", name = "create" } }]
 
 [[runtime]]
@@ -1592,6 +1605,13 @@ note = "Plain array accesses. Atomic because threads switch only in blocking cal
 class = "java.util.concurrent.ConcurrentHashMap"
 feature = "Atomics and `ConcurrentHashMap`"
 note = "A chained table in insertion order. A write waits for another thread's compute of its key, and a lookup answers from what the map holds after its callbacks. Iteration order differs from the JVM's."
+
+[[difference]]
+row = "TCP sockets"
+category = "unsupported"
+text = "`supportedOptions` of `Socket` and `ServerSocket` lists the options of `StandardSocketOptions` that they take, and none of the `jdk.net` options the JVM adds."
+decision = "0182"
+run_probes = ["SocketExtendedOptions"]
 
 [[difference]]
 row = "Atomics and `ConcurrentHashMap`"
