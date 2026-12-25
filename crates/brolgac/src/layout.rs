@@ -4,6 +4,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{cell::OnceCell, collections::BTreeSet, mem::size_of, ops::Deref};
 
+use crate::lowering::CLS_REFERENCE;
 use brolga_frontend::{
     ClassOrigin, EmptySlot, ProgramMetadata, Visibility,
     descriptor::{ArrayComponent, array_component, parse_field_descriptor},
@@ -18,8 +19,8 @@ use brolga_frontend::{
 pub use brolga_rt::runtime_writes::RUNTIME_CLASSES;
 use brolga_rt::{
     CLASS_VTABLE_METHODS,
-    gc::{JrtObjectHeader, STRING_PAYLOAD_OFFSET},
-    runtime_writes::{RUNTIME_WRITTEN_FIELDS, RuntimeField},
+    gc::{JrtObjectHeader, REFERENCE_QUEUE_OFFSET, STRING_PAYLOAD_OFFSET},
+    runtime_writes::RUNTIME_WRITTEN_FIELDS,
 };
 use pliron::{
     builtin::{
@@ -334,6 +335,30 @@ pub fn array_types_in(ctx: &Context, module: ModuleOp) -> BTreeSet<String> {
     types
 }
 
+/// Asserts that the fields of `class` that `brolga-rt` reads or writes sit where it does. Asked
+/// only of a class being laid out: asking for a layout would give the program the class's record.
+fn check_runtime_fields(class: &str, fields: &FxHashMap<(String, String, String), FieldLayout>) {
+    let at = |name: &str, descriptor: &str| {
+        let key = (class.to_owned(), name.to_owned(), descriptor.to_owned());
+        fields[&key].offset as usize
+    };
+    for field in RUNTIME_WRITTEN_FIELDS.iter().filter(|f| f.class == class) {
+        assert_eq!(
+            at(field.name, field.descriptor),
+            field.offset,
+            "{class}.{} must sit where brolga-rt writes it",
+            field.name
+        );
+    }
+    if class == CLS_REFERENCE {
+        assert_eq!(
+            at("queue", "Ljava/lang/Object;"),
+            REFERENCE_QUEUE_OFFSET,
+            "Reference.queue must sit where the collector reads it"
+        );
+    }
+}
+
 impl ProgramLayout {
     /// Lays out `metadata`'s classes and the array types in `array_types`, with their
     /// component types. An array type whose innermost element class is not in the program
@@ -471,26 +496,10 @@ impl ProgramLayout {
             );
         }
 
-        let throwable = classes
+        // Laid out in every program, so that its fields are checked in every build.
+        classes
             .class("java/lang/Throwable")
             .expect("Throwable has a layout");
-        for &RuntimeField {
-            class,
-            name,
-            descriptor,
-            offset,
-        } in RUNTIME_WRITTEN_FIELDS
-        {
-            assert_eq!(
-                class, "java/lang/Throwable",
-                "only Throwable's fields are laid out here"
-            );
-            let key = (class.to_owned(), name.to_owned(), descriptor.to_owned());
-            assert_eq!(
-                throwable.fields[&key].offset as usize, offset,
-                "Throwable.{name} must sit where brolga-rt reads it"
-            );
-        }
 
         layout
     }
@@ -533,11 +542,15 @@ impl ProgramLayout {
                 ),
                 FieldLayout { offset, kind },
             );
-            if kind == ElemKind::Ref {
+            // The collector does not trace a reference's referent. The test names the declaring
+            // class, so a subclass's own field of that name is traced.
+            let weak = info.name == CLS_REFERENCE && field.name == "referent";
+            if kind == ElemKind::Ref && !weak {
                 ref_field_offsets.push(offset);
             }
             offset += align;
         }
+        check_runtime_fields(&info.name, &fields);
         let instance_size = if info.name == STRING_CLASS {
             // A string's UTF-16 units follow its header inline, so the record gives the
             // header size and the runtime sizes each string from its length.

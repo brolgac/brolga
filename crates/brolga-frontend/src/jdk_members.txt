@@ -6,7 +6,6 @@ java/io/ByteArrayOutputStream close ()V virtual public
 java/io/File getFreeSpace ()J virtual public
 java/io/File getTotalSpace ()J virtual public
 java/io/File getUsableSpace ()J virtual public
-java/io/File toURI ()Ljava/net/URI; virtual public
 java/io/File toURL ()Ljava/net/URL; virtual public
 java/io/FileDescriptor sync ()V virtual public
 java/io/FileInputStream getChannel ()Ljava/nio/channels/FileChannel; virtual public
@@ -368,6 +367,8 @@ java/lang/invoke/VarHandle weakCompareAndSet ([Ljava/lang/Object;)Z virtual publ
 java/lang/invoke/VarHandle weakCompareAndSetAcquire ([Ljava/lang/Object;)Z virtual public
 java/lang/invoke/VarHandle weakCompareAndSetPlain ([Ljava/lang/Object;)Z virtual public
 java/lang/invoke/VarHandle weakCompareAndSetRelease ([Ljava/lang/Object;)Z virtual public
+java/lang/ref/ReferenceQueue remove ()Ljava/lang/ref/Reference; virtual public
+java/lang/ref/ReferenceQueue remove (J)Ljava/lang/ref/Reference; virtual public
 java/net/Inet4Address equals (Ljava/lang/Object;)Z virtual public
 java/net/Inet4Address getAddress ()[B virtual public
 java/net/Inet4Address isMCNodeLocal ()Z virtual public
@@ -384,6 +385,7 @@ java/net/ServerSocket setSocketFactory (Ljava/net/SocketImplFactory;)V static pu
 java/net/Socket getChannel ()Ljava/nio/channels/SocketChannel; virtual public
 java/net/Socket setSocketImplFactory (Ljava/net/SocketImplFactory;)V static public
 java/net/StandardSocketOptions IP_MULTICAST_IF Ljava/net/SocketOption; static public
+java/net/URI toURL ()Ljava/net/URL; virtual public
 java/nio/ByteBuffer allocateDirect (I)Ljava/nio/ByteBuffer; static public
 java/nio/charset/StandardCharsets UTF_32 Ljava/nio/charset/Charset; static public
 java/nio/charset/StandardCharsets UTF_32BE Ljava/nio/charset/Charset; static public
@@ -409,13 +411,10 @@ java/nio/file/FileSystems newFileSystem (Ljava/nio/file/Path;Ljava/util/Map;Ljav
 java/nio/file/Files mismatch (Ljava/nio/file/Path;Ljava/nio/file/Path;)J static public
 java/nio/file/Files newByteChannel (Ljava/nio/file/Path;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel; static public
 java/nio/file/Files newByteChannel (Ljava/nio/file/Path;[Ljava/nio/file/OpenOption;)Ljava/nio/channels/SeekableByteChannel; static public
-java/nio/file/Path of (Ljava/net/URI;)Ljava/nio/file/Path; static public
 java/nio/file/Path register (Ljava/nio/file/WatchService;[Ljava/nio/file/WatchEvent$Kind;)Ljava/nio/file/WatchKey; virtual public
 java/nio/file/Path register (Ljava/nio/file/WatchService;[Ljava/nio/file/WatchEvent$Kind;[Ljava/nio/file/WatchEvent$Modifier;)Ljava/nio/file/WatchKey; virtual public
 java/nio/file/Path resolve (Ljava/lang/String;[Ljava/lang/String;)Ljava/nio/file/Path; virtual public
 java/nio/file/Path resolve (Ljava/nio/file/Path;[Ljava/nio/file/Path;)Ljava/nio/file/Path; virtual public
-java/nio/file/Path toUri ()Ljava/net/URI; virtual public
-java/nio/file/Paths get (Ljava/net/URI;)Ljava/nio/file/Path; static public
 java/nio/file/SecureDirectoryStream newByteChannel (Ljava/lang/Object;Ljava/util/Set;[Ljava/nio/file/attribute/FileAttribute;)Ljava/nio/channels/SeekableByteChannel; virtual public
 java/nio/file/spi/FileSystemProvider checkAccess (Ljava/nio/file/Path;[Ljava/nio/file/AccessMode;)V virtual public
 java/nio/file/spi/FileSystemProvider copy (Ljava/nio/file/Path;Ljava/nio/file/Path;[Ljava/nio/file/CopyOption;)V virtual public
@@ -790,4 +789,6 @@ java/util/logging/Logger logrb (Ljava/util/logging/Level;Ljava/util/ResourceBund
 java/util/logging/Logger logrb (Ljava/util/logging/Level;Ljava/util/ResourceBundle;Ljava/lang/String;[Ljava/lang/Object;)V virtual public
 java/util/logging/Logger setResourceBundle (Ljava/util/ResourceBundle;)V virtual public
 java/util/logging/StreamHandler setEncoding (Ljava/lang/String;)V virtual public
-java/util/stream/Stream gather (Ljava/util/stream/Gatherer;)Ljava/util/stream/Stream; virtual public
+java/util/zip/Inflater inflate (Ljava/nio/ByteBuffer;)I virtual public
+java/util/zip/Inflater setDictionary (Ljava/nio/ByteBuffer;)V virtual public
+java/util/zip/Inflater setInput (Ljava/nio/ByteBuffer;)V virtual public

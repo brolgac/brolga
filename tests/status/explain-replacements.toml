@@ -1,10 +1,6 @@
 # Each code page has a complete Java example matching a marked, executed fixture region.
 # The shared fixture calls each example from main and compares all modes with OpenJDK.
 [[replacement]]
-page = "StreamGatherers"
-code = true
-
-[[replacement]]
 page = "References"
 code = true
 
@@ -154,7 +150,7 @@ none = "No GUI toolkit."
 
 [[replacement]]
 page = "FileSystem"
-none = "No Path.toUri implementation; path text does not encode a URI."
+none = "No URL type; File.toURI and Path.toUri give the address as a URI."
 
 [[replacement]]
 page = "ForeignMemory"

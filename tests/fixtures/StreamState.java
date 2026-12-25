@@ -1,5 +1,8 @@
 import java.util.List;
 import java.util.stream.Collectors;
+import java.util.stream.DoubleStream;
+import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 /** A stream refuses any operation after a terminal operation, after linking, or after close. */
@@ -16,7 +19,64 @@ public class StreamState {
         }
     }
 
+    /** A null predicate is refused first and leaves the stream usable. */
+    static void matchRefusals() {
+        Stream<String> s = Stream.of("x");
+        check("anyMatch null", () -> s.anyMatch(null));
+        check("anyMatch after null", () -> s.anyMatch(v -> true));
+        check("allMatch null on used", () -> s.allMatch(null));
+        Stream<String> source = Stream.of("x");
+        Stream<String> derived = source.map(v -> v);
+        source.close();
+        check("noneMatch null on closed source", () -> derived.noneMatch(null));
+        check("noneMatch on closed source", () -> derived.noneMatch(v -> true));
+        IntStream ints = IntStream.of(1);
+        check("int allMatch null", () -> ints.allMatch(null));
+        check("int allMatch after null", () -> ints.allMatch(v -> false));
+        LongStream longs = LongStream.of(1);
+        check("long noneMatch null", () -> longs.noneMatch(null));
+        check("long noneMatch after null", () -> longs.noneMatch(v -> false));
+        DoubleStream doubles = DoubleStream.of(1);
+        check("double anyMatch null", () -> doubles.anyMatch(null));
+        check("double anyMatch after null", () -> doubles.anyMatch(v -> false));
+        Stream<String> thrown = Stream.of("x").onClose(() -> System.out.println("closed"));
+        check("predicate throws", () -> thrown.anyMatch(v -> {
+            throw new ArithmeticException("in predicate");
+        }));
+        check("after throw", () -> thrown.anyMatch(v -> true));
+        thrown.close();
+    }
+
+    /** concat is parallel when either input is, as the inputs are when it is called. */
+    static void concatMode() {
+        for (int m = 0; m < 4; m++) {
+            Stream<String> a = (m & 1) != 0 ? Stream.of("a").parallel() : Stream.of("a");
+            Stream<String> b = (m & 2) != 0 ? Stream.of("b").parallel() : Stream.of("b");
+            Stream<String> c = Stream.concat(a, b);
+            System.out.println("concat " + m + " " + c.isParallel() + " " + c.sequential().isParallel() + " "
+                    + c.parallel().isParallel() + " " + c.toList());
+            IntStream i = IntStream.concat((m & 1) != 0 ? IntStream.of(1).parallel() : IntStream.of(1),
+                    (m & 2) != 0 ? IntStream.of(2).parallel() : IntStream.of(2));
+            LongStream l = LongStream.concat((m & 1) != 0 ? LongStream.of(1).parallel() : LongStream.of(1),
+                    (m & 2) != 0 ? LongStream.of(2).parallel() : LongStream.of(2));
+            DoubleStream d = DoubleStream.concat((m & 1) != 0 ? DoubleStream.of(1).parallel() : DoubleStream.of(1),
+                    (m & 2) != 0 ? DoubleStream.of(2).parallel() : DoubleStream.of(2));
+            System.out.println("primitive concat " + m + " " + i.isParallel() + " " + l.isParallel() + " "
+                    + d.isParallel() + " " + i.sum() + " " + l.sum() + " " + d.sum());
+        }
+        Stream<String> a = Stream.of("a");
+        Stream<String> b = Stream.of("b").parallel();
+        Stream<String> c = Stream.concat(a, b);
+        b.sequential();
+        a.parallel();
+        System.out.println("inputs changed later " + c.isParallel());
+        c.sequential();
+        System.out.println("inputs after result changed " + a.isParallel() + " " + b.isParallel());
+    }
+
     public static void main(String[] args) {
+        matchRefusals();
+        concatMode();
         Stream<String> closed = Stream.of("a", "b");
         closed.close();
         closed.close();

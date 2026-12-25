@@ -15,6 +15,9 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BinaryOperator;
 import java.util.function.Consumer;
+import java.util.function.DoubleConsumer;
+import java.util.function.IntConsumer;
+import java.util.function.LongConsumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.Predicate;
@@ -114,6 +117,34 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
     }
 
     @Override
+    public <R> Stream<R> mapMulti(BiConsumer<? super T, ? super Consumer<R>> mapper) {
+        Objects.requireNonNull(mapper);
+        link();
+        return new ObjStages.MapMulti<>(this, mapper);
+    }
+
+    @Override
+    public IntStream mapMultiToInt(BiConsumer<? super T, ? super IntConsumer> mapper) {
+        Objects.requireNonNull(mapper);
+        link();
+        return new IntStages.MapMultiFromObj<>(this, mapper);
+    }
+
+    @Override
+    public LongStream mapMultiToLong(BiConsumer<? super T, ? super LongConsumer> mapper) {
+        Objects.requireNonNull(mapper);
+        link();
+        return new LongStages.MapMultiFromObj<>(this, mapper);
+    }
+
+    @Override
+    public DoubleStream mapMultiToDouble(BiConsumer<? super T, ? super DoubleConsumer> mapper) {
+        Objects.requireNonNull(mapper);
+        link();
+        return new DoubleStages.MapMultiFromObj<>(this, mapper);
+    }
+
+    @Override
     public Stream<T> distinct() {
         link();
         return new ObjStages.Distinct<>(this);
@@ -166,6 +197,24 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
         return new ObjStages.DropWhile<>(this, predicate);
     }
 
+    @Override
+    public <R> Stream<R> gather(Gatherer<? super T, ?, R> gatherer) {
+        linkGather(gatherer);
+        return new Gathering<>(this, gatherer);
+    }
+
+    /**
+     * Marks this stage used by gather. The JVM asks for the integrator first, so a null gatherer
+     * leaves the stream usable. Only a greedy integrator never ends the source early.
+     */
+    final void linkGather(Gatherer<?, ?, ?> gatherer) {
+        boolean greedy = gatherer.integrator() instanceof Gatherer.Integrator.Greedy;
+        link();
+        if (!greedy) {
+            state.shortCircuit = true;
+        }
+    }
+
     // BaseStream
 
     /** Sets the flag isParallel() reports. Pipelines always run sequentially, which the API allows. */
@@ -202,26 +251,29 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
 
     @Override
     public Spliterator<T> spliterator() {
-        linkTerminal();
-        Queue<T> queue = new Queue<>();
-        Cursor cursor = cursor(queue);
+        Iterator<T> it = iterator();
         Report report = new Report();
-        return new Spliterator<T>() {
-            private boolean exhausted;
-
+        return new Spliterator<>() {
             @Override
             public boolean tryAdvance(Consumer<? super T> action) {
                 Objects.requireNonNull(action);
                 report.start();
-                while (queue.isEmpty()) {
-                    if (exhausted) {
-                        return false;
-                    }
-                    exhausted = !cursor.step();
+                if (!it.hasNext()) {
+                    return false;
                 }
                 report.taken();
-                action.accept(queue.poll());
+                action.accept(it.next());
                 return true;
+            }
+
+            @Override
+            public void forEachRemaining(Consumer<? super T> action) {
+                Objects.requireNonNull(action);
+                report.start();
+                it.forEachRemaining(item -> {
+                    report.taken();
+                    action.accept(item);
+                });
             }
 
             @Override
@@ -373,29 +425,33 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
         return c.n;
     }
 
+    /**
+     * Whether the predicate gives {@code outcome} for some element, which all three matches can be
+     * put as. A null predicate is refused before the stage is looked at or used, and the source
+     * runs as for any pipeline that stops early (probe StreamMatch).
+     */
+    private boolean exists(Predicate<? super T> predicate, boolean outcome) {
+        Objects.requireNonNull(predicate);
+        linkTerminal();
+        state.shortCircuit = true;
+        Search<T> search = new Search<>(predicate, outcome);
+        push(search);
+        return search.found;
+    }
+
     @Override
     public boolean anyMatch(Predicate<? super T> predicate) {
-        return match(predicate, true, true);
+        return exists(predicate, true);
     }
 
     @Override
     public boolean allMatch(Predicate<? super T> predicate) {
-        return match(predicate, false, false);
+        return !exists(predicate, false);
     }
 
     @Override
     public boolean noneMatch(Predicate<? super T> predicate) {
-        return !match(predicate, true, true);
-    }
-
-    /** Stops at the first element whose test is {@code stopOn}, and returns {@code result} then. */
-    private boolean match(Predicate<? super T> predicate, boolean stopOn, boolean result) {
-        Objects.requireNonNull(predicate);
-        linkTerminal();
-        state.shortCircuit = true;
-        Match<T> m = new Match<>(predicate, stopOn);
-        push(m);
-        return m.stopped == result;
+        return !exists(predicate, true);
     }
 
     @Override
@@ -537,23 +593,26 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
         }
     }
 
-    private static final class Match<T> implements Receiver<T> {
+    private static final class Search<T> implements Receiver<T> {
         private final Predicate<? super T> predicate;
-        private final boolean stopOn;
-        boolean stopped;
+        private final boolean outcome;
+        boolean found;
 
-        Match(Predicate<? super T> predicate, boolean stopOn) {
+        Search(Predicate<? super T> predicate, boolean outcome) {
             this.predicate = predicate;
-            this.stopOn = stopOn;
+            this.outcome = outcome;
         }
 
         @Override
         public boolean take(T item) {
-            if (predicate.test(item) == stopOn) {
-                stopped = true;
-                return false;
-            }
-            return true;
+            found = predicate.test(item) == outcome;
+            return !found;
+        }
+
+        /** A mapMulti mapper can emit after the answer is known; the predicate is then left alone. */
+        @Override
+        public boolean offer(T item) {
+            return !found && take(item);
         }
 
         @Override
@@ -573,20 +632,36 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
         }
 
         @Override
+        public boolean offer(T item) {
+            if (!found) {
+                take(item);
+            }
+            return false;
+        }
+
+        @Override
         public void done() {
         }
     }
 
     /** Holds the elements one cursor step produced, for the iterator to hand out. */
     private static final class Queue<T> implements Receiver<T> {
-        private Object[] items = new Object[4];
+        /** Where the values go instead of being held, during a forEachRemaining. */
+        Consumer<? super T> direct;
+
+        /** No array until the first value is held, which forEachRemaining on a fresh iterator relies on. */
+        private Object[] items = new Object[0];
         private int head;
         private int size;
 
         @Override
         public boolean take(T item) {
             if (size == items.length) {
-                Object[] grown = new Object[items.length * 2];
+                if (direct != null) {
+                    direct.accept(item);
+                    return true;
+                }
+                Object[] grown = new Object[Math.max(4, items.length * 2)];
                 for (int i = 0; i < size; i++) {
                     grown[i] = items[(head + i) % items.length];
                 }
@@ -640,6 +715,34 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
                 throw new NoSuchElementException();
             }
             return queue.poll();
+        }
+
+        /**
+         * On an iterator not yet used, each value reaches the action as the stages give it, and the
+         * action finds the iterator empty. A used one hands values out as next() does (fixture
+         * StreamStageOrder).
+         */
+        @Override
+        public void forEachRemaining(Consumer<? super T> action) {
+            Objects.requireNonNull(action);
+            if (exhausted || queue.items.length != 0) {
+                while (hasNext()) {
+                    action.accept(next());
+                }
+                return;
+            }
+            exhausted = true;
+            queue.direct = action;
+            boolean finished = false;
+            try {
+                while (cursor.step()) {
+                }
+                finished = true;
+            } finally {
+                // A throw leaves the rest of the source to be read.
+                queue.direct = null;
+                exhausted = finished;
+            }
         }
     }
 }

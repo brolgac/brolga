@@ -23,7 +23,7 @@ use rustc_hash::FxHashSet;
 
 use crate::{
     CompilerError,
-    opt::{receiver_check, view_check},
+    opt::{receiver_check, referent_check, view_check},
 };
 
 /// The step after which the module is verified, named in a verification error.
@@ -142,6 +142,7 @@ pub fn verify_after(ctx: &Context, module: ModuleOp, pass: Pass) -> Result<(), C
         };
         all_blocks_reachable(ctx, func).map_err(fail)?;
         receiver_check::verify(ctx, func).map_err(fail)?;
+        referent_check::verify(ctx, func).map_err(fail)?;
         view_check::verify(ctx, func).map_err(fail)?;
         crate::program_facts::verify_folded(ctx, func).map_err(fail)?;
     }
@@ -176,6 +177,7 @@ pub fn verify_funcs_after(
         all_blocks_reachable(ctx, func).map_err(fail)?;
         verify_op(&func, ctx).map_err(|e| fail(e.to_string()))?;
         receiver_check::verify(ctx, func).map_err(fail)?;
+        referent_check::verify(ctx, func).map_err(fail)?;
         view_check::verify(ctx, func).map_err(fail)?;
         crate::program_facts::verify_folded(ctx, func).map_err(fail)?;
     }

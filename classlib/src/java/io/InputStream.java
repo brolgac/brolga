@@ -19,6 +19,7 @@
  */
 package java.io;
 
+import brolga.internal.Streams;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -68,16 +69,7 @@ public abstract class InputStream extends Object implements Closeable {
         if (n <= 0) {
             return 0;
         }
-        byte[] discard = new byte[(int) Math.min(n, BUFFER_SIZE)];
-        long skipped = 0;
-        while (skipped < n) {
-            int bytesRead = read(discard, 0, (int) Math.min(n - skipped, discard.length));
-            if (bytesRead < 0) {
-                break;
-            }
-            skipped += bytesRead;
-        }
-        return skipped;
+        return Streams.discard(this, n);
     }
 
     public int available() throws IOException {

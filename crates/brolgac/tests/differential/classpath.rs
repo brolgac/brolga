@@ -1969,17 +1969,22 @@ fn check_keeps_its_resource_report_through_failures() {
     fs::write(
         work.join("App.java"),
         r#"
-import java.nio.file.*;
 public class App {
     public static void main(String[] args) throws Exception {
         System.out.println(App.class.getResourceAsStream("/data.txt") != null);
-        Path.of("a").toUri();
+        Gone.away();
     }
 }
 "#,
     )
     .expect("write source");
-    run_tool(work, "javac", &["-d", "classes", "App.java"]);
+    fs::write(
+        work.join("Gone.java"),
+        "class Gone { static void away() {} }",
+    )
+    .expect("write source");
+    run_tool(work, "javac", &["-d", "classes", "App.java", "Gone.java"]);
+    fs::remove_file(work.join("classes/Gone.class")).expect("remove the class");
     fs::create_dir(work.join("res")).expect("res dir");
     fs::write(work.join("res/data.txt"), "data").expect("data");
     fs::set_permissions(work.join("res/data.txt"), fs::Permissions::from_mode(0o000))
@@ -1993,7 +1998,7 @@ public class App {
         .expect("failed to run brolgac --check");
     let report = String::from_utf8_lossy(&check.stdout);
     let stderr = String::from_utf8_lossy(&check.stderr);
-    assert!(report.contains("toUri"), "{report}\n{stderr}");
+    assert!(report.contains("Gone.away"), "{report}\n{stderr}");
     assert!(
         report.contains("Class path resources:"),
         "{report}\n{stderr}"

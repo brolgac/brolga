@@ -1,10 +1,14 @@
 package java.nio.file;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import brolga.internal.FileUris;
 import brolga.internal.NativeFiles;
 import brolga.internal.RealPaths;
 import brolga.internal.StartDirectory;
@@ -40,6 +44,21 @@ final class UnixPath implements Path {
             throw new InvalidPathException(text, "Malformed input or input contains unmappable characters");
         }
         return new UnixPath(text);
+    }
+
+    /** The path a {@code file:} URI names; no other scheme has a file system here. */
+    static UnixPath ofUri(URI uri) {
+        String scheme = uri.getScheme();
+        if (scheme == null) {
+            throw new IllegalArgumentException("Missing scheme");
+        }
+        if (!scheme.equalsIgnoreCase("file")) {
+            throw new FileSystemNotFoundException("Provider \"" + scheme + "\" not installed");
+        }
+        if (uri.isOpaque()) {
+            throw new IllegalArgumentException("URI is not hierarchical");
+        }
+        return of(FileUris.path(uri));
     }
 
     private static boolean isPathText(String s) {
@@ -311,6 +330,50 @@ final class UnixPath implements Path {
         return new UnixPath(follow
                 ? RealPaths.real(absolute.path, path)
                 : RealPaths.unresolved(absolute.path));
+    }
+
+    /**
+     * The {@code file:} URI of the absolute path, its bytes escaped where the path component does
+     * not allow them as they are, ending in {@code /} when it names a directory.
+     */
+    @Override
+    public URI toUri() {
+        // java.net.URI's constructor knows what a path may hold, but takes text, and the bytes of
+        // a name need not be UTF-8. So each byte goes in as one char: an ASCII byte as itself,
+        // which the constructor quotes where needed, and any other 0x100 higher, among letters,
+        // which it leaves alone.
+        byte[] bytes = ((UnixPath) toAbsolutePath()).bytes();
+        char[] standIns = new char[bytes.length];
+        for (int i = 0; i < bytes.length; i++) {
+            int b = bytes[i] & 0xff;
+            standIns[i] = (char) (b < 0x80 ? b : 0x100 + b);
+        }
+        String quoted;
+        try {
+            quoted = new URI("file", null, new String(standIns), null).getRawPath();
+        } catch (URISyntaxException e) {
+            throw new AssertionError(e);
+        }
+        // The empty authority is written out, as in file:/// (fixture UriFiles).
+        StringBuilder text = new StringBuilder("file://");
+        for (int i = 0; i < quoted.length(); i++) {
+            char c = quoted.charAt(i);
+            if (c < 0x80) {
+                text.append(c);
+            } else {
+                // The byte is 0x80 or more, so it has two hexadecimal digits.
+                text.append('%').append(Integer.toHexString(c - 0x100).toUpperCase(Locale.ROOT));
+            }
+        }
+        // The file system is asked about the path as it was given, which can be examined where the
+        // absolute one is too long (fixture UriFiles). A failure means no slash.
+        long[] attributes = new long[NativeFiles.ATTR_SLOTS];
+        if (NativeFiles.status(systemPath(), true, attributes) == 0
+                && attributes[NativeFiles.ATTR_KIND] == NativeFiles.KIND_DIRECTORY
+                && text.charAt(text.length() - 1) != '/') {
+            text.append('/');
+        }
+        return URI.create(text.toString());
     }
 
     private byte[] bytes() {

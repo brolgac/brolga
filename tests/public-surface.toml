@@ -623,7 +623,6 @@ names = [
     "SecureRandom",
     "SecurityManager",
     "StackWalker",
-    "StreamGatherers",
     "StringConstructionThroughLocal",
     "TextSegmentation",
     "ThreadControl",

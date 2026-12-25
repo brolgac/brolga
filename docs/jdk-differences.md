@@ -38,14 +38,13 @@ A program that uses a missing class or member does not build, and the compiler n
 
 | Planned | Issue |
 | --- | --- |
-| Stream gatherers | [#470](https://github.com/brolgac/brolga/issues/470) |
 | Class-File API | [#469](https://github.com/brolgac/brolga/issues/469) |
 | Key derivation function API | [#471](https://github.com/brolgac/brolga/issues/471) |
 | KEM and quantum-resistant algorithms | [#471](https://github.com/brolgac/brolga/issues/471) |
 | Module path | [#472](https://github.com/brolgac/brolga/issues/472) |
 | `java.util.zip` compression and archives | [#398](https://github.com/brolgac/brolga/issues/398) |
 | `java.util.jar` | [#423](https://github.com/brolgac/brolga/issues/423) |
-| References and `Cleaner` | [#127](https://github.com/brolgac/brolga/issues/127) |
+| Soft references, `Cleaner` and `WeakHashMap` | [#127](https://github.com/brolgac/brolga/issues/127) |
 | `Class` metadata, `Package` and `ClassValue` | [#448](https://github.com/brolgac/brolga/issues/448), [#451](https://github.com/brolgac/brolga/issues/451) |
 | Atomic field updaters | [#449](https://github.com/brolgac/brolga/issues/449) |
 | Class path resource URLs | [#416](https://github.com/brolgac/brolga/issues/416) |
@@ -62,7 +61,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | `SecureRandom` | [#430](https://github.com/brolgac/brolga/issues/430) |
 | File watching | [#428](https://github.com/brolgac/brolga/issues/428) |
 | ACL and DOS file attributes | [#429](https://github.com/brolgac/brolga/issues/429) |
-| `java.net`, `URI` and `URL` | [#438](https://github.com/brolgac/brolga/issues/438) |
+| `java.net.URL` and `IDN` | [#438](https://github.com/brolgac/brolga/issues/438) |
 | `javax.crypto` | [#439](https://github.com/brolgac/brolga/issues/439) |
 | XML (DOM, SAX and JAXP) | [#440](https://github.com/brolgac/brolga/issues/440) |
 | JNDI (`javax.naming`) | [#441](https://github.com/brolgac/brolga/issues/441) |

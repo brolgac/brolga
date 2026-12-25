@@ -2567,7 +2567,16 @@ impl EmitCranelift for JrtCallRuntimeOp {
         {
             sym = entry.into();
         }
-        let args = cx.operands(self);
+        let mut args = cx.operands(self);
+        if let Some(&(_, table)) = crate::lowering::RUNTIME_TABLE_ARGUMENTS
+            .iter()
+            .find(|&&(function, _)| function == sym)
+        {
+            let table = cx
+                .module
+                .declare_data(table, Linkage::Import, false, false)?;
+            args.push(cx.data_address(table));
+        }
         let arg_tys: Vec<ClifType> = args
             .iter()
             .map(|&v| cx.builder.func.dfg.value_type(v))

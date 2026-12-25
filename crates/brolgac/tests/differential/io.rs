@@ -57,6 +57,109 @@ fn assert_fixture_parity_in_scratch_dir(class_name: &str, env: &[(&str, &str)], 
     );
 }
 
+/// The environment of the URI fixtures, which print text outside US-ASCII and name files by it.
+const UTF_8_LOCALE: &[(&str, &str)] = &[("LC_ALL", "C.UTF-8")];
+
+/// Runs a URI fixture with all of its generated cases, or one in fifty under GC stress and ASan.
+fn assert_uri_fixture_parity(class_name: &str) {
+    let step = if under_gc_stress() || under_asan() {
+        "50"
+    } else {
+        "1"
+    };
+    assert_fixture_parity_all_modes(class_name, &[("LC_ALL", "C.UTF-8"), ("URI_STEP", step)]);
+}
+
+#[test]
+fn a_uri_reads_the_same_parts_from_a_string_as_on_the_jvm() {
+    assert_uri_fixture_parity("UriParsing");
+}
+
+#[test]
+fn uri_constructors_and_operations_match_the_jvm() {
+    assert_uri_fixture_parity("UriOperations");
+}
+
+#[test]
+fn url_encoding_and_decoding_match_the_jvm() {
+    assert_uri_fixture_parity("UrlCoding");
+}
+
+#[test]
+fn files_and_paths_convert_to_and_from_file_uris_as_on_the_jvm() {
+    assert_fixture_parity_in_scratch_dir("UriFiles", UTF_8_LOCALE, |dir| {
+        use std::os::unix::{ffi::OsStrExt, fs::symlink};
+        fs::create_dir_all(dir.join("folder/inner")).expect("create folders");
+        for name in [
+            "plain.txt",
+            "with space",
+            "a%b",
+            "a#b",
+            "a?b",
+            "a[1]",
+            "a:b",
+            "back\\slash",
+            "\u{e9} \u{fc}",
+            "\u{65e5}\u{672c}",
+            "emoji \u{1f600}",
+            "e\u{301}",
+            "new\nline",
+        ] {
+            fs::write(dir.join(name), name).expect("create file");
+        }
+        // Linux names are bytes; these two are not UTF-8.
+        if on_linux("needs a macOS port: a name that is not UTF-8 cannot be created") {
+            let raw = std::ffi::OsStr::from_bytes;
+            fs::write(dir.join(raw(b"bad-\xff")), "bytes").expect("create file");
+            fs::create_dir(dir.join(raw(b"dir-\xfe"))).expect("create folder");
+        }
+        symlink("folder", dir.join("link-to-folder")).expect("link a folder");
+        symlink("plain.txt", dir.join("link-to-file")).expect("link a file");
+        symlink("nowhere", dir.join("dangling")).expect("link nothing");
+    });
+}
+
+#[test]
+fn a_path_uri_escapes_each_byte_of_a_name_as_on_the_jvm() {
+    if !iso_8859_15_locale_is_installed() {
+        eprintln!("SKIP locale: {ISO_8859_15_LOCALE} is not installed");
+        return;
+    }
+    assert_fixture_parity_all_modes(
+        "UriFiles",
+        &[("LC_ALL", ISO_8859_15_LOCALE), ("URI_BYTES", "1")],
+    );
+}
+
+/// `File` and `Path` convert to and from `URI`, and a program that uses neither conversion links
+/// none of `java.net`.
+#[test]
+fn a_program_using_files_without_uris_links_no_uri_code() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("UriUnused.java")]],
+        workdir.path(),
+    );
+    let (unopt, opt) = assert_class_dir_parity_in(
+        workdir.path(),
+        "UriUnused",
+        &[Invocation::default()],
+        Default::default(),
+        Some(|_| {}),
+        IrText::Keep,
+    );
+    for artifacts in [unopt, opt] {
+        let ir = artifacts.java_ir_before_opt();
+        for prefix in [
+            "jm_java_net_",
+            "jm_brolga_internal_FileUris_",
+            "jm_brolga_internal_Normalization",
+        ] {
+            assert!(!ir.contains(prefix), "{prefix}");
+        }
+    }
+}
+
 /// Which monitor each public method of the print, buffered and character streams takes, and
 /// whether its callbacks into the stream below run under it, row for row against the JVM's lock
 /// map.
@@ -97,6 +200,43 @@ fn checksum_values_match_openjdk() {
 #[test]
 fn checksums_over_buffers_match_openjdk() {
     assert_fixture_parity_all_modes("ChecksumBuffers", &[]);
+}
+
+#[test]
+fn inflater_calls_match_openjdk() {
+    assert_fixture_parity_all_modes("InflaterCalls", &[]);
+}
+
+/// Headers, trailers and members, and the calls each stream makes on the one below it.
+#[test]
+fn gzip_and_inflater_streams_match_openjdk() {
+    assert_fixture_parity_all_modes("GzipStreams", &[]);
+}
+
+#[test]
+fn inflater_stream_skip_matches_openjdk() {
+    assert_fixture_parity_all_modes("InflaterSkip", &[]);
+}
+
+#[test]
+fn closing_an_inflater_stream_that_fails_matches_openjdk() {
+    assert_fixture_parity_all_modes("InflaterClose", &[]);
+}
+
+/// Streams written bit by bit: each error message, the limits of codes and distances, copies that
+/// wrap the window, and random streams.
+#[test]
+fn crafted_deflate_streams_decode_as_openjdk_does() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let folder = fixtures_dir().join("packages/inflate");
+    compile_java_stages(
+        &[vec![
+            folder.join("InflateStreams.java"),
+            folder.join("deflate/Bits.java"),
+        ]],
+        workdir.path(),
+    );
+    assert_class_dir_parity_all_modes(workdir.path(), "InflateStreams", &[], None);
 }
 
 #[test]

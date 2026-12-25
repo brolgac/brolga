@@ -25,6 +25,7 @@ pub mod loop_bounds;
 pub mod null_check;
 pub mod peel;
 mod receiver_check;
+mod referent_check;
 pub mod singleton_fields;
 pub mod type_check;
 mod view_check;

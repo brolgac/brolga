@@ -5174,7 +5174,6 @@ fn explanation_selectors_cover_missing_calls_beyond_the_status_probes() {
     for cause in [
         "HijrahCalendar",
         "URIAndURL",
-        "StreamGatherers",
         "ScheduledExecutors",
         "CompletableFuture",
         "ClassLookup",
