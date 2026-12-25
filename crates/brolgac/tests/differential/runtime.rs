@@ -6592,8 +6592,7 @@ fn a_callback_opens_a_file_after_a_stop_signal() {
     let (_folder, program) = build_fixture_natively("ForeignUpcallSignal");
     let output = Command::new(&program)
         .envs(upcall_env())
-        .output()
-        .expect("run the program");
+        .test_output("ForeignUpcallSignal");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "raised 0, read -1\nhook\n"
