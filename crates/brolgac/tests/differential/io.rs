@@ -128,10 +128,12 @@ fn files_and_paths_convert_to_and_from_file_uris_as_on_the_jvm() {
             "\u{e9} \u{fc}",
             "\u{65e5}\u{672c}",
             "emoji \u{1f600}",
-            "e\u{301}",
             "new\nline",
         ] {
             fs::write(dir.join(name), name).expect("create file");
+        }
+        if on_linux("needs a macOS port: the JVM lists a decomposed name in its composed form") {
+            fs::write(dir.join("e\u{301}"), "decomposed").expect("create file");
         }
         // Linux names are bytes; these two are not UTF-8.
         if on_linux("needs a macOS port: a name that is not UTF-8 cannot be created") {

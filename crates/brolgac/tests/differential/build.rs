@@ -4451,7 +4451,11 @@ fn a_build_is_the_same_bytes_on_one_thread_and_on_many() {
     let callbacks = cfg!(target_arch = "x86_64");
     let refused = |path: &Path| {
         let name = path.file_name().expect("a file name").to_string_lossy();
-        name.starts_with("Socket") && !sockets || name.starts_with("ForeignUpcall") && !callbacks
+        name.starts_with("Socket") && !sockets
+            || !callbacks
+                && fs::read_to_string(path)
+                    .expect("a fixture's source")
+                    .contains("upcallStub")
     };
     let mut fixtures = Vec::new();
     for entry in fs::read_dir(fixtures_dir()).expect("the fixtures folder") {
