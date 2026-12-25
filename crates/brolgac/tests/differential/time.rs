@@ -984,6 +984,11 @@ fn date_formats_after_a_zone_was_parsed_match_openjdk() {
 }
 
 #[test]
+fn simple_date_format_letters_name_the_fields_openjdk_names() {
+    assert_fixture_parity_all_modes("TextDateFieldLetters", &[]);
+}
+
+#[test]
 fn java_util_calendar_matches_openjdk() {
     let stress = std::env::var("JRT_GC_STRESS").is_ok_and(|v| !matches!(v.trim(), "" | "0"));
     let light = stress || under_asan();
