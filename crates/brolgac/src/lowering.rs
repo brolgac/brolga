@@ -2125,13 +2125,13 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     static_rt(CLS_CHARACTER, "isMirrored", "(I)Z", "jrt_char_is_mirrored"),
     static_rt(
         CLS_CHARACTER,
-        "isUpperCase",
+        "isUnicodeUpperCase",
         "(I)Z",
         "jrt_char_is_upper_case",
     ),
     static_rt(
         CLS_CHARACTER,
-        "isLowerCase",
+        "isUnicodeLowerCase",
         "(I)Z",
         "jrt_char_is_lower_case",
     ),

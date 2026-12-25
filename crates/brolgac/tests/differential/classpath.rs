@@ -5,8 +5,9 @@ use std::{fs, path::Path, process::Command};
 use tempfile::TempDir;
 
 use super::common::{
-    compile_and_run_classpath, compile_classpath, fixtures_dir, java_classpath, locale_environment,
-    locales_take_effect, run_tool, runtime_staticlib, stdlib_dir,
+    assert_fixture_parity_all_modes, compile_and_run_classpath, compile_classpath, fixtures_dir,
+    java_classpath, locale_environment, locales_take_effect, run_tool, runtime_staticlib,
+    stdlib_dir,
 };
 use crate::{oracle, test_program::TestProgram};
 
@@ -317,6 +318,31 @@ fn resources_match_java_cp() {
         };
         assert_eq!(String::from_utf8_lossy(&stdout), expected, "{extra:?}");
     }
+}
+
+/// A `Control` of the program's own is called as on the JVM: each call, its arguments and its
+/// place among the others, through the cache, expiry, reloading and whatever a method throws.
+#[test]
+fn get_bundle_calls_a_control_as_the_jvm_does() {
+    assert_fixture_parity_all_modes("BundleControlCalls", &[]);
+}
+
+/// Bundle classes are initialized parents first, and one that fails to load is the cause of the
+/// `MissingResourceException`. Only the compiler's command line finds bundle classes.
+#[test]
+fn bundle_classes_load_parents_first_and_keep_their_failure() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let source = fixtures_dir().join("BundleClassCalls.java");
+    run_tool(
+        work,
+        "javac",
+        &["-d", "classes", source.to_str().expect("UTF-8 path")],
+    );
+    assert_eq!(
+        compile_and_run_classpath(work, "classes", Some("BundleClassCalls")),
+        java_classpath(work, "classes", "BundleClassCalls")
+    );
 }
 
 /// `ResourceBundle` over class path bundles: properties files in a directory and a jar, and
