@@ -628,6 +628,7 @@ pub fn optimize_java_module(
             load_elim::LoadElimConfig {
                 java_threads: reach.java_threads,
                 checks_trap: config.proof_checks == ProofChecks::Trap,
+                c_calls_run_java: reach.methods.contains(crate::upcalls::RUN_SYMBOL.as_str()),
                 poll_effect_free: planted.poll_effect_free,
                 loop_writes_ignored: planted.loop_writes_ignored,
             },
@@ -636,6 +637,7 @@ pub fn optimize_java_module(
         );
         stats.loads_eliminated += loads.loads_eliminated;
         stats.loads_hoisted += loads.loads_hoisted;
+        stats.type_checks_eliminated += loads.casts_eliminated;
         verify_pass(ctx, module, config, Pass::LoadElim)?;
     }
 
@@ -2328,6 +2330,84 @@ mod tests {
             }
             assert_eq!(def.deref(ctx).get_operand(0), wide.get_result(ctx));
         }
+    }
+
+    /// A field that Java code writes keeps its value through a call to C only where C runs no
+    /// Java code. Returns how many of the two loads around the call went.
+    fn loads_reused_across_a_c_call(c_calls_run_java: bool) -> usize {
+        use brolga_frontend::java_dialect::{CSignature, JavaCCallOp};
+
+        let ctx = &mut Context::new();
+        let meta = test_metadata_with_holder();
+        let module = ModuleOp::new(ctx, "c_call_mod".try_into().unwrap());
+        let i32_ty: TypeHandle = IntegerType::get(ctx, 32, Signedness::Signed).into();
+        let i64_ty: TypeHandle = IntegerType::get(ctx, 64, Signedness::Signed).into();
+        let holder_ty: TypeHandle = JavaRefType::get(ctx, "Holder".to_owned()).into();
+
+        let store_ty = FunctionType::get(ctx, vec![holder_ty, i32_ty], vec![]);
+        let store = FuncOp::new(ctx, "store".try_into().unwrap(), store_ty);
+        let bb = store.get_entry_block(ctx);
+        let (holder, value) = (bb.deref(ctx).get_argument(0), bb.deref(ctx).get_argument(1));
+        let put = JavaPutFieldOp::new(ctx, holder, value, "Holder", "x", "I");
+        let ret = JavaReturnOp::new(ctx, None);
+        put.get_operation().insert_at_back(bb, ctx);
+        ret.get_operation().insert_at_back(bb, ctx);
+        module.append_operation(ctx, store.get_operation(), 0);
+
+        let read_ty = FunctionType::get(ctx, vec![holder_ty, i64_ty], vec![i32_ty]);
+        let read = FuncOp::new(ctx, "read".try_into().unwrap(), read_ty);
+        let bb = read.get_entry_block(ctx);
+        let (holder, address) = (bb.deref(ctx).get_argument(0), bb.deref(ctx).get_argument(1));
+        let before = JavaGetFieldOp::new(ctx, holder, "Holder", "x", "I", i32_ty);
+        let signature = CSignature::parse("()V").expect("a signature");
+        let call = JavaCCallOp::new(ctx, &signature, address, vec![], None);
+        let after = JavaGetFieldOp::new(ctx, holder, "Holder", "x", "I", i32_ty);
+        let (first, second) = (before.get_result(ctx), after.get_result(ctx));
+        let sum = JavaBinOp::new(ctx, JavaBinOpKind::Add, first, second, i32_ty);
+        let ret = JavaReturnOp::new(ctx, Some(sum.get_result(ctx)));
+        for op in [
+            before.get_operation(),
+            call.get_operation(),
+            after.get_operation(),
+            sum.get_operation(),
+            ret.get_operation(),
+        ] {
+            op.insert_at_back(bb, ctx);
+        }
+        module.append_operation(ctx, read.get_operation(), 0);
+        verify_op(&module, ctx).unwrap();
+
+        let (mut locations, mut methods) = (FxHashMap::default(), FxHashMap::default());
+        let mut frames = OpFrames::default();
+        let mut provenance = OpProvenance {
+            locations: &mut locations,
+            methods: &mut methods,
+            func_methods: &FxHashMap::default(),
+            frames: &mut frames,
+        };
+        let stats = load_elim::run_load_elim(
+            ctx,
+            module,
+            &meta,
+            &Reachability::default().class_init,
+            load_elim::LoadElimConfig {
+                java_threads: JavaThreads::One,
+                checks_trap: false,
+                c_calls_run_java,
+                poll_effect_free: false,
+                loop_writes_ignored: &[],
+            },
+            &mut provenance,
+            &mut DecisionLog::off(),
+        );
+        verify_op(&module, ctx).unwrap();
+        stats.loads_eliminated
+    }
+
+    #[test]
+    fn a_field_is_read_again_after_a_c_call_that_can_run_java() {
+        assert_eq!(loads_reused_across_a_c_call(true), 0);
+        assert_eq!(loads_reused_across_a_c_call(false), 1);
     }
 
     /// Local promotion replaces a reference load only with a value whose type is a subtype of
