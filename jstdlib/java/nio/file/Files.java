@@ -41,6 +41,7 @@ import java.util.Spliterator;
 import java.util.function.BiPredicate;
 import java.util.stream.Stream;
 import brolga.internal.NativeFiles;
+import brolga.internal.Pieces;
 import brolga.internal.StartDirectory;
 import brolga.internal.StartupProperties;
 
@@ -946,7 +947,7 @@ public final class Files {
             throw NativeFiles.nioException(-length, path.toString(), null);
         }
         if (length > 0) {
-            String[] fields = new String(store, 0, length, NativeFiles.pathCharset()).split("\0");
+            String[] fields = Pieces.of(new String(store, 0, length, NativeFiles.pathCharset()), '\0');
             long device = StatAttributes.read(path, true).value(NativeFiles.ATTR_DEVICE);
             return new UnixFileStore(fields[0], fields[1], fields[2], fields[3].equals("ro"), device);
         }
@@ -962,8 +963,8 @@ public final class Files {
                 if (separator < 0) {
                     continue;
                 }
-                String[] mountFields = line.substring(0, separator).split(" ");
-                String[] typeFields = line.substring(separator + 3).split(" ");
+                String[] mountFields = Pieces.of(line.substring(0, separator), ' ');
+                String[] typeFields = Pieces.of(line.substring(separator + 3), ' ');
                 if (mountFields.length < 6 || typeFields.length < 3) {
                     continue;
                 }

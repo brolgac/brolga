@@ -139,27 +139,36 @@ sealed interface Rx {
 
     /** The fewest chars a match of `rx` spans. */
     static int minLength(Rx rx) {
+        return fewest(rx, true);
+    }
+
+    /** The fewest code points a match of `rx` spans, the unit a lookbehind's lengths are in. */
+    static int minCodePoints(Rx rx) {
+        return fewest(rx, false);
+    }
+
+    private static int fewest(Rx rx, boolean chars) {
         return switch (rx) {
             case Empty e -> 0;
             case One o -> 1;
-            case Literal l -> Character.charCount(l.cp());
+            case Literal l -> chars ? Character.charCount(l.cp()) : 1;
             case Sequence s -> {
                 int total = 0;
                 for (Rx item : s.items()) {
-                    total = saturatingAdd(total, minLength(item));
+                    total = saturatingAdd(total, fewest(item, chars));
                 }
                 yield total;
             }
             case Choice c -> {
                 int least = Integer.MAX_VALUE;
                 for (Rx option : c.options()) {
-                    least = Math.min(least, minLength(option));
+                    least = Math.min(least, fewest(option, chars));
                 }
                 yield least;
             }
-            case Capture c -> minLength(c.body());
-            case Repeat r -> saturatingMultiply(minLength(r.body()), r.min());
-            case Atomic a -> minLength(a.body());
+            case Capture c -> fewest(c.body(), chars);
+            case Repeat r -> saturatingMultiply(fewest(r.body(), chars), r.min());
+            case Atomic a -> fewest(a.body(), chars);
             case Look l -> 0;
             case Anchor a -> 0;
             case BackReference b -> 0;

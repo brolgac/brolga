@@ -82,7 +82,7 @@ public final class RealPaths {
     public static String unresolved(String absolute) throws IOException {
         List<String> names = new ArrayList<>();
         long[] attributes = new long[NativeFiles.ATTR_SLOTS];
-        for (String name : absolute.split("/")) {
+        for (String name : Pieces.of(absolute, '/')) {
             if (name.isEmpty() || name.equals(".")) {
                 continue;
             }

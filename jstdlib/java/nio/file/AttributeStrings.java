@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import brolga.internal.NativeFiles;
+import brolga.internal.Pieces;
 
 /**
  * Attributes named by text, {@code "view:name,name"}. The views are {@code basic}, {@code posix},
@@ -89,7 +90,7 @@ final class AttributeStrings {
         Objects.requireNonNull(attributes);
         String view = viewOf(attributes);
         String[] known = viewNames(view);
-        String[] wanted = namesOf(attributes).split(",");
+        String[] wanted = Pieces.of(namesOf(attributes), ',');
         boolean all = false;
         for (String name : wanted) {
             if (name.equals("*")) {
