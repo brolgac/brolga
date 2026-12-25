@@ -3,7 +3,11 @@ package java.nio.file;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.URLDecoder;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -58,7 +62,46 @@ final class UnixPath implements Path {
         if (uri.isOpaque()) {
             throw new IllegalArgumentException("URI is not hierarchical");
         }
-        return of(FileUris.path(uri));
+        String path = FileUris.path(uri);
+        // A URI written with an empty authority is read from its raw path (fixtures UriConversions
+        // and PathFromUriBytes); the other forms keep what URI decoded.
+        if (uri.toString().startsWith("file:///")) {
+            String raw = uri.getRawPath();
+            refuseUnescaped(raw);
+            path = textOfEscapes(raw);
+        }
+        return of(path);
+    }
+
+    /**
+     * The text that the bytes of a raw ASCII path spell in the charset of file names. Refuses bytes
+     * that would come back changed, where a JVM keeps them (test PathFromUriNotText).
+     */
+    private static String textOfEscapes(String raw) {
+        // ISO-8859-1 gives each byte its own char. '+' would read as a blank, which it is not here.
+        byte[] bytes = URLDecoder.decode(raw.replace("+", "%2B"), StandardCharsets.ISO_8859_1)
+                .getBytes(StandardCharsets.ISO_8859_1);
+        Charset charset = NativeFiles.pathCharset();
+        String text = new String(bytes, charset);
+        if (!Arrays.equals(text.getBytes(charset), bytes)) {
+            throw new IllegalArgumentException(
+                    "Escaped bytes are not " + charset.name() + " text, so a path cannot hold them");
+        }
+        return text;
+    }
+
+    /** Refuses a char outside ASCII or an escaped NUL, whichever stands first. */
+    private static void refuseUnescaped(String raw) {
+        int nul = raw.indexOf("%00");
+        int end = nul < 0 ? raw.length() : nul;
+        for (int i = 0; i < end; i++) {
+            if (raw.charAt(i) >= 0x80) {
+                throw new IllegalArgumentException("Bad escape");
+            }
+        }
+        if (nul >= 0) {
+            throw new IllegalArgumentException("Nul character not allowed");
+        }
     }
 
     private static boolean isPathText(String s) {

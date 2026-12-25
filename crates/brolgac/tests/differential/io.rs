@@ -82,6 +82,16 @@ fn uri_constructors_and_operations_match_the_jvm() {
 }
 
 #[test]
+fn a_file_takes_and_refuses_the_uris_the_jvm_does() {
+    assert_fixture_parity_all_modes("UriConversions", UTF_8_LOCALE);
+}
+
+#[test]
+fn readers_and_writers_end_close_and_fail_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("ReadersAndWriters", &[]);
+}
+
+#[test]
 fn url_encoding_and_decoding_match_the_jvm() {
     assert_uri_fixture_parity("UrlCoding");
 }
@@ -130,6 +140,82 @@ fn a_path_uri_escapes_each_byte_of_a_name_as_on_the_jvm() {
         "UriFiles",
         &[("LC_ALL", ISO_8859_15_LOCALE), ("URI_BYTES", "1")],
     );
+}
+
+#[test]
+fn a_path_uri_escape_is_read_in_the_charset_of_file_names_as_on_the_jvm() {
+    if !iso_8859_15_locale_is_installed() {
+        eprintln!("SKIP locale: {ISO_8859_15_LOCALE} is not installed");
+        return;
+    }
+    assert_fixture_parity_all_modes("PathFromUriBytes", &[("LC_ALL", ISO_8859_15_LOCALE)]);
+}
+
+/// A path holds text, so `Path.of(URI)` refuses escaped bytes that are none, where a JVM keeps
+/// them.
+#[test]
+fn a_path_uri_that_is_not_text_is_refused() {
+    let forms = |uri: &str, result: &str| {
+        ["Path.of", "Paths.get", "File"].map(|call| format!("{call} {uri} {result}"))
+    };
+    let replaced = "file:///no/%EF%BF%BD";
+    let mut locales = vec![("C.UTF-8", "UTF-8")];
+    if on_linux("needs a macOS expectation: file names there are UTF-8 in every locale") {
+        locales.push(("C", "US-ASCII"));
+    }
+    for (locale, charset) in locales {
+        let ascii = charset == "US-ASCII";
+        let refused = format!(
+            "IllegalArgumentException: Escaped bytes are not {charset} text, \
+             so a path cannot hold them"
+        );
+        // `File` decodes as `URI` does, and US-ASCII has no U+FFFD to hold the result.
+        let decoded = if ascii {
+            "InvalidPathException"
+        } else {
+            replaced
+        };
+        let kept = |uri: &'static str| if ascii { refused.as_str() } else { uri };
+        let mut expected = Vec::new();
+        for uri in [
+            "file:///no/%FF",
+            "file:///no/%FE",
+            "file:///no/%E9",
+            "file:///no/%ED%A0%80",
+            "file:///no/%C0%AF",
+            "file:///no/%FF/",
+            "file:////no/%FF",
+        ] {
+            let file = if uri == "file:///no/%C0%AF" && !ascii {
+                "file:///no/%EF%BF%BD%EF%BF%BD"
+            } else {
+                decoded
+            };
+            let [path, paths, _] = forms(uri, &refused);
+            let [.., of_file] = forms(uri, file);
+            expected.extend([path, paths, of_file]);
+        }
+        let nul = "file:///%FF/%00";
+        let [path, paths, _] = forms(nul, "IllegalArgumentException: Nul character not allowed");
+        let [.., of_file] = forms(nul, "InvalidPathException");
+        expected.extend([path, paths, of_file]);
+        for (uri, text) in [
+            ("file:///no/%C3%A9", "file:///no/%C3%A9"),
+            ("file:///no/%EF%BF%BD", replaced),
+        ] {
+            let [path, paths, _] = forms(uri, kept(text));
+            let [.., of_file] = forms(uri, if ascii { "InvalidPathException" } else { text });
+            expected.extend([path, paths, of_file]);
+        }
+        expected.extend(forms("file:///no/a+%41", "file:///no/a+A"));
+        expected.extend(forms("file:/no/%FF", decoded));
+        expected.extend(forms("FILE:///no/%FF", decoded));
+        assert_eq!(
+            run_fixture_natively("PathFromUriNotText", &[("LC_ALL", locale)], &[]).trim_end(),
+            expected.join("\n"),
+            "{locale}"
+        );
+    }
 }
 
 /// `File` and `Path` convert to and from `URI`, and a program that uses neither conversion links
@@ -1952,4 +2038,9 @@ fn a_collection_beside_waiting_socket_calls_leaves_their_arrays() {
         assert_fixture_parity_all_modes("SocketCollect", &[]);
         assert_fixture_parity_all_modes("SocketCollect", &[("JRT_GC_STRESS", "1")]);
     }
+}
+
+#[test]
+fn line_number_marks_match_openjdk() {
+    assert_fixture_parity_all_modes("LineNumberMarks", &[]);
 }

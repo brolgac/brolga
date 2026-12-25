@@ -1310,6 +1310,72 @@ fn week_dates_follow_the_documentation_where_openjdk_does_not() {
     );
 }
 
+/// `JapaneseChronology.resolveDate` documents that strict mode refuses an aligned week whose day
+/// is in another month or year, and that a named day is the next or same one. A JVM refuses the
+/// fields in strict and smart mode.
+#[test]
+fn japanese_week_dates_follow_the_documentation() {
+    // The fields, the strict answer, and the smart and lenient one.
+    let cases = [
+        ("2024-2 week 2 aligned 3", "Reiwa 6-02-10", "Reiwa 6-02-10"),
+        ("2024-2 week 2 day 3", "Reiwa 6-02-14", "Reiwa 6-02-14"),
+        ("2024-2 week 5 aligned 1", "Reiwa 6-02-29", "Reiwa 6-02-29"),
+        ("2024-2 week 5 day 4", "Reiwa 6-02-29", "Reiwa 6-02-29"),
+        (
+            "2024-2 week 5 aligned 2",
+            "refused: different month",
+            "Reiwa 6-03-01",
+        ),
+        (
+            "2024-2 week 5 day 3",
+            "refused: different month",
+            "Reiwa 6-03-06",
+        ),
+        ("2024 week 2 aligned 3", "Reiwa 6-01-10", "Reiwa 6-01-10"),
+        ("2024 week 2 day 3", "Reiwa 6-01-10", "Reiwa 6-01-10"),
+        ("2024 week 53 aligned 2", "Reiwa 6-12-31", "Reiwa 6-12-31"),
+        ("2024 week 53 day 2", "Reiwa 6-12-31", "Reiwa 6-12-31"),
+        (
+            "2024 week 53 aligned 3",
+            "refused: different year",
+            "Reiwa 7-01-01",
+        ),
+        (
+            "2024 week 53 day 3",
+            "refused: different year",
+            "Reiwa 7-01-01",
+        ),
+        (
+            "2019-4 week 5 aligned 2",
+            "Heisei 31-04-30",
+            "Heisei 31-04-30",
+        ),
+        (
+            "2019-4 week 5 day 3",
+            "refused: different month",
+            "Reiwa 1-05-01",
+        ),
+        ("2019 week 18 aligned 3", "Reiwa 1-05-02", "Reiwa 1-05-02"),
+        ("2019 week 18 day 3", "Reiwa 1-05-01", "Reiwa 1-05-01"),
+    ];
+    let expected: Vec<String> = cases
+        .iter()
+        .flat_map(|(fields, strict, other)| {
+            [("STRICT", strict), ("SMART", other), ("LENIENT", other)]
+                .map(|(style, date)| format!("{fields} {style} {date}"))
+        })
+        .collect();
+    assert_eq!(
+        run_fixture_natively("TimeJapaneseWeeksDocumented", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+#[test]
+fn japanese_lenient_week_dates_with_aligned_days_match_openjdk() {
+    assert_fixture_parity_all_modes("TimeJapaneseAlignedDays", &[]);
+}
+
 #[test]
 fn chronology_resolves_years_of_era_as_openjdk() {
     assert_fixture_parity_all_modes("TimeResolveEra", &[]);

@@ -487,7 +487,6 @@ java/text/DecimalFormat setMinimumFractionDigits (I)V virtual public
 java/text/DecimalFormat setMinimumIntegerDigits (I)V virtual public
 java/text/DecimalFormat setRoundingMode (Ljava/math/RoundingMode;)V virtual public
 java/text/DecimalFormat setStrict (Z)V virtual public
-java/text/MessageFormat toString ()Ljava/lang/String; virtual public
 java/text/MessageFormat$Field readResolve ()Ljava/lang/Object; virtual protected
 java/text/NumberFormat getCompactNumberInstance ()Ljava/text/NumberFormat; static public
 java/text/NumberFormat getCompactNumberInstance (Ljava/util/Locale;Ljava/text/NumberFormat$Style;)Ljava/text/NumberFormat; static public
