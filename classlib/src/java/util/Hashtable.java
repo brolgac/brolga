@@ -140,8 +140,9 @@ public class Hashtable<K, V> extends Dictionary<K, V> implements Map<K, V>,
             return false;
         }
 
-        public boolean equalsKey(Object aKey, @SuppressWarnings("unused") int hash) {
-            return hashcode == aKey.hashCode() && key.equals(aKey);
+        // `hash` is aKey's. A lookup asks for it once, as `HashtableDefaults` shows for the JVM.
+        public boolean equalsKey(Object aKey, int hash) {
+            return hashcode == hash && key.equals(aKey);
         }
 
         @Override

@@ -3584,11 +3584,29 @@ pub unsafe extern "C" fn jrt_string_equals_ignore_case(
     if check_call_receiver(this) == 0 || other.is_null() {
         return 0;
     }
+    if this == other {
+        return 1;
+    }
     // SAFETY: Both are valid `String`s.
     let (a, b) = unsafe { (string_utf16_slice(this), string_utf16_slice(other)) };
-    i32::from(
-        a.len() == b.len() && compare_ignore_case(a, b, || !is_latin1(a) && !is_latin1(b)) == 0,
-    )
+    i32::from(a.len() == b.len() && equal_ignore_case(a, b))
+}
+
+/// Whether two strings of one length are equal ignoring case. Equal units and ASCII units are
+/// settled here; any other difference compares the whole strings again, with the case tables.
+fn equal_ignore_case(a: &[u16], b: &[u16]) -> bool {
+    for (&x, &y) in a.iter().zip(b) {
+        if x == y {
+            continue;
+        }
+        if x >= 0x80 || y >= 0x80 {
+            return compare_ignore_case(a, b, || !is_latin1(a) && !is_latin1(b)) == 0;
+        }
+        if ascii_lower(x) != ascii_lower(y) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Returns `String.compareToIgnoreCase(String)`.
