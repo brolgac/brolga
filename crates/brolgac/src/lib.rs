@@ -1129,13 +1129,17 @@ pub(crate) fn run_lifted_jit_with(
         settings,
         prepared.uncalled,
     )?;
+    let mut opt_stats = prepared.opt_stats;
+    if opt_config.opt_java {
+        opt_stats.class_switches = opt::class_switch::run_class_switch(ctx, lowered.module)?;
+    }
     let jrt_ir = ir_text(ctx, lowered.module, opt_config.keep_ir_text, &mut times);
     let artifacts = CompileArtifacts {
         warnings: lifted.finalizer_warnings(&prepared.reach.instantiated),
         java_ir_before_opt: prepared.java_ir_before_opt,
         java_ir,
         jrt_ir,
-        opt_stats: prepared.opt_stats,
+        opt_stats,
         phase_times: times,
         resources: prepared.resource_plan,
         why: why::WhyReport::default(),
@@ -1273,6 +1277,12 @@ fn compile_lifted_to_object<'c>(
             prepared.uncalled,
         )
     })?;
+    let mut opt_stats = prepared.opt_stats;
+    if opt_config.opt_java {
+        opt_stats.class_switches = times.time(Phase::Optimize, || {
+            opt::class_switch::run_class_switch(ctx, lowered.module)
+        })?;
+    }
     let jrt_ir = ir_text(ctx, lowered.module, opt_config.keep_ir_text, &mut times);
 
     let mut code_sizes = opt_config
@@ -1331,7 +1341,7 @@ fn compile_lifted_to_object<'c>(
         java_ir_before_opt: prepared.java_ir_before_opt,
         java_ir,
         jrt_ir,
-        opt_stats: prepared.opt_stats,
+        opt_stats,
         phase_times: times,
         resources: prepared.resource_plan,
         why,

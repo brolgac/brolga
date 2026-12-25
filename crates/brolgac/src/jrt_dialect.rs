@@ -1790,6 +1790,121 @@ impl BranchOpInterface for JrtSwitchOp {
     }
 }
 
+/// The most cases a `jrt.class_switch` has.
+pub const CLASS_SWITCH_MAX_CASES: usize = 256;
+
+/// Branches to the first case whose class id interval holds the class of an object. Successor 0
+/// is the default, taken for null and for a class no interval holds; successor `1 + i` belongs
+/// to interval `i`. The intervals are in case order and may overlap.
+///
+/// Code generation loads the id once and compares it with each interval in turn, so the verifier
+/// requires one non-empty interval for each case, and successors that take no arguments.
+#[pliron_op(
+    name = "jrt.class_switch",
+    format = "$0 `classes` $jrt_class_switch_intervals",
+    interfaces = [IsTerminatorInterface],
+    attributes = (jrt_class_switch_intervals: StringAttr),
+)]
+pub struct JrtClassSwitchOp;
+
+impl Verify for JrtClassSwitchOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        let op = self.get_operation().deref(ctx);
+        let cases = op.get_num_successors().saturating_sub(1);
+        if op.get_num_operands() != 1
+            || !op
+                .get_operand(0)
+                .get_type(ctx)
+                .deref(ctx)
+                .is::<JrtPtrType>()
+            || !(1..=CLASS_SWITCH_MAX_CASES).contains(&cases)
+        {
+            return verify_err!(
+                self.loc(ctx),
+                "jrt.class_switch takes a jrt.ptr and has cases"
+            );
+        }
+        if op
+            .successors()
+            .any(|bb| bb.deref(ctx).get_num_arguments() != 0)
+        {
+            return verify_err!(self.loc(ctx), "jrt.class_switch passes no block arguments");
+        }
+        let intervals = self.intervals(ctx);
+        if intervals.len() != cases || intervals.iter().any(|(low, high)| low > high) {
+            return verify_err!(
+                self.loc(ctx),
+                "jrt.class_switch needs one id interval for each case"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl JrtClassSwitchOp {
+    /// Each case is its `(low, high)` id interval and its target.
+    pub fn new(
+        ctx: &mut Context,
+        object: Value,
+        default_target: Ptr<BasicBlock>,
+        cases: &[((u32, u32), Ptr<BasicBlock>)],
+    ) -> Self {
+        let mut successors = vec![default_target];
+        successors.extend(cases.iter().map(|&(_, target)| target));
+        let text: Vec<String> = cases
+            .iter()
+            .map(|((low, high), _)| format!("{low}-{high}"))
+            .collect();
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![],
+            vec![object],
+            successors,
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_jrt_class_switch_intervals(ctx, StringAttr::new(text.join(",")));
+        op
+    }
+
+    pub fn intervals(&self, ctx: &Context) -> Vec<(u32, u32)> {
+        let text = self
+            .get_attr_jrt_class_switch_intervals(ctx)
+            .expect("jrt.class_switch must carry its intervals");
+        let number = |s: &str| s.parse::<u32>().expect("a class interval holds numbers");
+        text.as_str()
+            .split(',')
+            .filter(|part| !part.is_empty())
+            .map(|part| {
+                let (low, high) = part.split_once('-').expect("a class interval has two ends");
+                (number(low), number(high))
+            })
+            .collect()
+    }
+}
+
+#[op_interface_impl]
+impl BranchOpInterface for JrtClassSwitchOp {
+    fn verify_successor_operand_layout(&self, _ctx: &Context) -> PlironResult<()> {
+        Ok(())
+    }
+
+    fn successor_operand_range(&self, ctx: &Context, succ_idx: usize) -> Range<usize> {
+        let num_succs = self.get_operation().deref(ctx).get_num_successors();
+        assert!(succ_idx < num_succs, "successor index out of bounds");
+        1..1
+    }
+
+    fn add_successor_operand(&self, _ctx: &mut Context, _succ_idx: usize, _: Value) -> usize {
+        panic!("jrt.class_switch passes no block arguments")
+    }
+
+    fn remove_successor_operand(&self, _ctx: &mut Context, _: usize, _: usize) -> Value {
+        panic!("jrt.class_switch passes no block arguments")
+    }
+}
+
 /// Allocates a heap object initialized with the given `ClassMeta` symbol and byte size.
 #[pliron_op(
     name = "jrt.alloc_object",

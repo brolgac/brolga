@@ -2396,6 +2396,22 @@ fn const_int(builder: &FunctionBuilder, v: ClifValue) -> Option<i64> {
     }
 }
 
+/// The class id of the non-null `obj`, which type tests compare with class intervals.
+fn emit_class_id(builder: &mut FunctionBuilder, obj: ClifValue, ptr_ty: ClifType) -> ClifValue {
+    let meta = builder.ins().load(
+        ptr_ty,
+        MemFlagsData::trusted(),
+        obj,
+        OBJECT_CLASS_META_OFFSET,
+    );
+    builder.ins().load(
+        types::I32,
+        MemFlagsData::trusted(),
+        meta,
+        CLASS_META_EULER_IN_OFFSET,
+    )
+}
+
 /// Loads `obj->class_meta->euler_in` and returns a 1-bit flag for `target_in <= euler_in <= target_out`.
 fn emit_euler_interval_check(
     builder: &mut FunctionBuilder,
@@ -2404,27 +2420,26 @@ fn emit_euler_interval_check(
     target_out: u32,
     ptr_ty: ClifType,
 ) -> ClifValue {
-    let meta = builder.ins().load(
-        ptr_ty,
-        MemFlagsData::trusted(),
-        obj,
-        OBJECT_CLASS_META_OFFSET,
-    );
-    let ein = builder.ins().load(
-        types::I32,
-        MemFlagsData::trusted(),
-        meta,
-        CLASS_META_EULER_IN_OFFSET,
-    );
+    let id = emit_class_id(builder, obj, ptr_ty);
+    emit_id_in_interval(builder, id, target_in, target_out)
+}
+
+/// Whether the class id `id` lies in `target_in..=target_out`.
+fn emit_id_in_interval(
+    builder: &mut FunctionBuilder,
+    id: ClifValue,
+    target_in: u32,
+    target_out: u32,
+) -> ClifValue {
     if target_in == target_out {
         let expected = builder.ins().iconst(types::I32, i64::from(target_in));
-        builder.ins().icmp(IntCC::Equal, ein, expected)
+        builder.ins().icmp(IntCC::Equal, id, expected)
     } else {
         let base = builder.ins().iconst(types::I32, i64::from(target_in));
         let span = builder
             .ins()
             .iconst(types::I32, i64::from(target_out - target_in));
-        let diff = builder.ins().isub(ein, base);
+        let diff = builder.ins().isub(id, base);
         builder
             .ins()
             .icmp(IntCC::UnsignedLessThanOrEqual, diff, span)

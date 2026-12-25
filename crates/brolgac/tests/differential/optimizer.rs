@@ -1468,6 +1468,31 @@ fn array_store_checks_are_elided_only_where_proven() {
     assert!(store.contains("\"typechecked\""), "{store}");
 }
 
+/// Runs of class tests load the class id once, and the first matching case still wins.
+#[test]
+fn class_switches_with_nested_guards_match_openjdk() {
+    assert_fixture_parity_all_modes("ClassSwitchNestedGuards", &[]);
+}
+
+#[test]
+fn class_switches_match_openjdk() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("ClassSwitch");
+    if !optimizer_runs() {
+        return;
+    }
+    assert!(opt.opt_stats.class_switches > 0, "{:?}", opt.opt_stats);
+    for name in [
+        "_hierarchy_",
+        "_withNull_",
+        "_guarded_",
+        "_chain_",
+        "_chainValue_",
+    ] {
+        let ir = extract_func_ir(opt.jrt_ir(), name);
+        assert!(ir.contains("jrt.class_switch"), "{name}: {ir}");
+    }
+}
+
 #[test]
 fn null_to_string_matches_openjdk() {
     assert_fixture_parity_all_modes("NullToString", &[]);
