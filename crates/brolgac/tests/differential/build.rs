@@ -2161,6 +2161,80 @@ fn a_failed_copy_keeps_the_previous_output() {
     });
 }
 
+/// An output that is one of the inputs is refused, and the input keeps its bytes.
+#[test]
+fn an_output_that_is_an_input_is_refused() {
+    let folder = OutputFolder::new();
+    let jar = folder.path("out").join("app.jar");
+    let packed = Command::new("jar")
+        .args(["--create", "--file"])
+        .arg(&jar)
+        .arg("-C")
+        .arg(folder.path("classes"))
+        .arg(".")
+        .output()
+        .expect("run jar");
+    assert!(packed.status.success(), "{packed:?}");
+    let project = folder.path("out").join("brolga.toml");
+    fs::write(
+        &project,
+        "[program]\nclasspath = [\"app.jar\"]\nmain = \"First\"\n",
+    )
+    .expect("write");
+
+    let class = folder.path("classes").join("First.class");
+    let build = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(folder.path("out"))
+            .args(args)
+            .arg("--runtime")
+            .arg(runtime_staticlib())
+            .output()
+            .expect("run brolgac")
+    };
+    let cases: [(&Path, &[&str]); 4] = [
+        (
+            &jar,
+            &[
+                "--no-project",
+                "--main=First",
+                "-cp",
+                "app.jar",
+                "-o",
+                "app.jar",
+            ],
+        ),
+        (
+            &class,
+            &[
+                "--no-project",
+                "--main=First",
+                "-cp",
+                "../classes",
+                "-o",
+                "../classes/First.class",
+            ],
+        ),
+        (&project, &["-o", "brolga.toml"]),
+        (&jar, &["-o", "../out/app.jar"]),
+    ];
+    for (input, args) in cases {
+        let before = fs::read(input).expect("read the input");
+        let refused = build(args);
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert_eq!(refused.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains("would overwrite an input of this build"),
+            "{args:?}: {stderr}"
+        );
+        assert!(
+            fs::read(input).expect("read the input") == before,
+            "{args:?} changed {}",
+            input.display()
+        );
+    }
+}
+
 /// A build treats an output that is not a plain file as `cc -o` does: a symlink to a file with
 /// contents is replaced, a device takes the bytes, and a directory or a missing folder is an
 /// error.

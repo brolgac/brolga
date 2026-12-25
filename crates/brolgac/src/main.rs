@@ -336,6 +336,22 @@ fn walk_dir_class_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String
     Ok(())
 }
 
+/// The input among `read` that writing `output` would destroy: the file itself, or a folder that
+/// holds it as a class file.
+fn input_overwritten_by<'a>(
+    output: &Path,
+    read: impl Iterator<Item = &'a PathBuf>,
+) -> Option<&'a PathBuf> {
+    // An output that doesn't exist yet overwrites nothing.
+    let output = output.canonicalize().ok()?;
+    let is_class = output.extension().is_some_and(|e| e == "class");
+    read.into_iter().find(|input| {
+        input
+            .canonicalize()
+            .is_ok_and(|input| input == output || is_class && output.starts_with(&input))
+    })
+}
+
 /// Writes a report to standard output.
 fn print_report(report: &str) {
     write_to(Stream::Out("the report"), report);
@@ -956,6 +972,20 @@ fn main() {
     let loaded = classpath
         .as_deref()
         .map(brolgac::classpath::Classpath::load);
+    if !check_only && !run_jit {
+        let read = class_paths
+            .iter()
+            .chain(classpath.iter().flatten())
+            .chain(loaded.iter().flat_map(|cp| &cp.followed_manifest_entries))
+            .chain(&project.file);
+        if let Some(input) = input_overwritten_by(&output, read) {
+            usage_error(&format!(
+                "-o {} would overwrite an input of this build: {}",
+                output.display(),
+                input.display()
+            ));
+        }
+    }
     let loose_binaries = read_class_binaries(&class_paths);
     let mut findings = FindingOutput::new(check_format);
     // Every class that is too new is named before the build stops.

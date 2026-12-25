@@ -799,8 +799,9 @@ struct Leaving {
 /// such as loop peeling, leave a block behind them reachable from both copies of a guard, so no
 /// single guard dominates it.
 ///
-/// Bound: a block's set only shrinks after its first visit, so a function is swept at most once
-/// more than its sets hold classes, and once when it has no loop.
+/// Bound: a block's set only shrinks after its first visit. A function is swept once to fill the
+/// sets, at most once for each class they then hold, and once to see that nothing changed. One
+/// sweep is enough without a loop.
 fn ready_at_block_starts(
     ctx: &Context,
     dom: &DomTree,
