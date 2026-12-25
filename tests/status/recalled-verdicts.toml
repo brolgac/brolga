@@ -4864,3 +4864,385 @@ ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
 reason = "I recognise textbook Kahan summation. Once that algorithm is chosen, the previous sum must survive until the rounding error is measured."
 
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.PropertiesEntry.equals(Object)"
+sha256 = "490f9bd9f58eb10b697657219e69f517dcde1fffd42cd237b889b86dabef3290"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Map.Entry.equals gives the type condition and the key-then-value conjunction. A non-null key and a nullable value explain the two ordinary comparison idioms."
+
+[[verdict]]
+file = "classlib/src/java/util/stream/Stream.java"
+method = "Stream.gather(Gatherer<?superT,?,R>)"
+sha256 = "eb741dc6f3404898a64a04c5bcea33c8813b1ecee4898fdf9b44e346545a9db2"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The default specifies spliterator access, preserved mode and close propagation. Re-entering gather on a StreamSupport stream lets the ObjPipe override supply traversal."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.complete()"
+sha256 = "cee431c139360bcb4c3930399254716eb1effbac32437bca7d97885204ea27cb"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The specification orders time before fields. Retained offsets and the extra record handling reflect this library’s state model."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.computeFieldsKeepingRecord()"
+sha256 = "2dfe4be65ec9c7b6186b573b83ccacef4bf1cb6db4adf60c83440e0f25b6bb98"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Case 5 shows a time read with an empty mask. Saving a nested freeze flag around a callback fits the local record design."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.forgetSetOffsets()"
+sha256 = "ff65171f2cc7ab88ad3966ecc13f94195971a6dc2f296056d0c0b510896ed206"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "calorder reports that zone offsets can lose priority without losing presence. Two removals follow from the order list."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.getAvailableLocales()"
+sha256 = "718d1991b430bc0170aa9543b8c8073ef5e4b05f7e9172ec08368bae016e7fe4"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "A single delegation to the local locale inventory is routine. CalendarAvailableLocales shows equal sets and independent arrays, leaving the choice of supplier open."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.getTimeInMillis()"
+sha256 = "334be6f158cdb85caf4b8db26decefbdaf8ac478e708b7da509c51f752b48535"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Case 5 and CalendarHourAfterMillis constrain presence and subsequent hour resolution. The frozen-record computation is a local choice."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.isSet(int)"
+sha256 = "8c18abbcf721b5839d078c169a4bd7c4d7de48e5585f60cd3acf123604cfc6e4"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Computed values count per API. Case 6 shows the mask change on get. The private presence array fits the reported subclass distinction."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.keepStaleFields()"
+sha256 = "eab1051d11c86888d76858d8c0c54554ab9db93dbc129c6172c028a9c124bdee"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Preserving pending inputs while marking a known instant for reinterpretation explains the paired flags. Case 5 distinguishes known time from field presence."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.recomputeFields()"
+sha256 = "4b8641d26f8a0315242c459fbec9e3b7aa7fc1636e05eb2bc685540cf5d35820"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The callback and two flag updates fit retained fields. calorder attributes presence marking to the subclass, a detail I cannot verify directly."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.recordComputed()"
+sha256 = "ab1d1e0aef14a76798a7ce43e794d63eaded42ef716cfd320a343bca057272dc"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Case 6 shows all fields present after get. The freeze gate, order reset and dual arrays fit the local model."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.setComputed(int,int)"
+sha256 = "a89e3fe22e450c3546e7271a03d06497a4610ae6a61ba4bc464bac7c5064adca"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "calorder reports constructor fields present without explicit priority. Removing from the order while marking both arrays expresses that distinction."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.setPlace(int)"
+sha256 = "c4dbfbd3b573e5a4b3b6dd522247493774e34d4092da0f6800b08d4eba970091"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Relative priority explains the search. One-based positions with zero for absence suit a bounded ordered list."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.setSinceComputed(int)"
+sha256 = "2fa5eaa78a177ac481aeb5afd4c0bb31d478adafd0b2f7e274e366ee188c2f32"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Positive rank means explicit membership by the local setPlace convention."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.setTimeInMillis(long)"
+sha256 = "4df940220b87c7db317e913c3cfdfd4e44530482c6228bd12c7622be77ababe3"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Equal-value cache checks are familiar but the exact guard is uncertain. Case 4 shows instant replacement fills fields. Offset removal fits the local order model."
+
+[[verdict]]
+file = "jstdlib/java/util/Calendar.java"
+method = "Calendar.setTimeZone(TimeZone)"
+sha256 = "00b5de5a776eeb8a9aed18a647ad8276878dbd2ce01f549a201efe3eba34c7ef"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The contract names the zone update. Retaining stale fields reflects the local distinction between pending input and known time."
+
+[[verdict]]
+file = "jstdlib/java/util/GregorianCalendar.java"
+method = "GregorianCalendar.askedDayOfWeek(int)"
+sha256 = "0178bdafd63f37e06e14cad2b4f4e175f94e0185b31c0a249fbe1513d641d68d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Reducing a Sunday-based index modulo seven is standard arithmetic. Extreme int subtraction could affect wrapping."
+
+[[verdict]]
+file = "jstdlib/java/util/GregorianCalendar.java"
+method = "GregorianCalendar.fieldDay()"
+sha256 = "e420d31b9b4d94148d9be7f5c20525196fc4d64501b49bbc3142846b1f8fba93"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "A one-based ordinal gives the displacement from January 1. calweek reports rolls can preserve displayed dates, explaining separate field arithmetic."
+
+[[verdict]]
+file = "jstdlib/java/util/GregorianCalendar.java"
+method = "GregorianCalendar.fieldTime()"
+sha256 = "47dc566bc602ccccd91d24265ae46365d3726d65b8292aad9f1f07d757ccb58e"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The units dictate the multipliers. Rebuilding from displayed fields fits the reported roll discrepancies. The traces do not isolate every offset case."
+
+[[verdict]]
+file = "jstdlib/java/util/GregorianCalendar.java"
+method = "GregorianCalendar.getActualMinimum(int)"
+sha256 = "bb4ea3e5d7ce3b23283e46cf8de595b3b4ea07381a57c5a3a68aba093e9ccbc5"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "calweek reports invalid-era rejection specifically for the day minimum. CalendarWeekDates exercises it but lacks saved output. A resolve-only branch fits this restricted table."
+
+[[verdict]]
+file = "jstdlib/java/util/GregorianCalendar.java"
+method = "GregorianCalendar.getWeekYear()"
+sha256 = "2356fee554e04a0c281237789a0220d058f7bf6f4d02ed734bfca524ec82f67f"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The method documentation explicitly calls for complete before calculation. Sharing shownWeekYear with validation fits this library."
+
+[[verdict]]
+file = "jstdlib/java/util/GregorianCalendar.java"
+method = "GregorianCalendar.isCutoverYear(long)"
+sha256 = "a6519ee1fb7bdbcc775c5a0308307c8609de6ea25afbd7ea548e18a0618d296d"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Only the default mode has a finite transition here. Testing its year directly fits the restricted cutover set."
+
+[[verdict]]
+file = "jstdlib/java/util/GregorianCalendar.java"
+method = "GregorianCalendar.julianReading(long)"
+sha256 = "56c4f796034b82440460d362dc48c800af38fd991fc1c168818f7f021ce420e1"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The comparison trace includes the nonexistent-date diagnostic. This guard serves both monthly and yearly Julian candidates, a local factoring choice."
+
+[[verdict]]
+file = "jstdlib/java/util/GregorianCalendar.java"
+method = "GregorianCalendar.lastRolledYear()"
+sha256 = "5addc5aa8f64dab12a9f5564a34ac1323d3bd6ba0c1e330c65000f4ea6bea164"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "calweek reports wrapping at 292278994. Deriving it from the final epoch day through LegacyCalendar is a local arithmetic choice."
+
+[[verdict]]
+file = "jstdlib/java/util/GregorianCalendar.java"
+method = "GregorianCalendar.setDayOfMonth(long)"
+sha256 = "54bb8c230ac7b4b83eea8fdcf25cf819af1bda8d9919132274aff5b14fd79328"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Extracting the day component from LegacyCalendar and using set fits the reported visibility of changed fields after rolls."
+
+[[verdict]]
+file = "jstdlib/java/util/GregorianCalendar.java"
+method = "GregorianCalendar.setWeekDate(int,int,int)"
+sha256 = "2bc47e71b44413cfbd7f58d3814efe85e73662031d5274018a17fc4251753d25"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The API requires weekday validation and leniency handling. The small forwarding wrapper shares placement with another caller."
+
+[[verdict]]
+file = "jstdlib/java/util/GregorianCalendar.java"
+method = "GregorianCalendar.value(int,int)"
+sha256 = "1acf76c47666fd12d0c6d0368347700ac5e449e2601e05757d9d70de8cba8e40"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "An optional field with a caller-supplied fallback naturally uses a conditional. Case 5 shows unset fields despite a resolved time."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/ObjPipe.java"
+method = "ObjPipe.allMatch(Predicate<?superT>)"
+sha256 = "1a8ce0b6e904d43d9cdd4ce2d3dd6bd7410e3959f11a2f9d105fcf56bbf97dc8"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The universal quantifier is equivalent to absence of a counterexample. Negating a search for false gives the documented empty result too."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/ObjPipe.java"
+method = "ObjPipe.anyMatch(Predicate<?superT>)"
+sha256 = "6674fe21c89a8c15d1728027c6f1d43532aa9043d10ae6d2622a17d24df6952a"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The API explicitly asks whether a satisfying element exists. Searching for true gives false on empty input without a special case."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/ObjPipe.java"
+method = "ObjPipe.gather(Gatherer<?superT,?,R>)"
+sha256 = "130b875ab6b0bab2b4dfedcd734f8808a6ec46520c042a3f6376c9317d7ff0c4"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "GatherOrder lazy shows work at construction. Separating linkGather from creation of Gathering fits the local stage design."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/ObjPipe.java"
+method = "ObjPipe.linkGather(Gatherer<?,?,?>)"
+sha256 = "b0e0e3c8c3afd8f0840f28eb9857e1ef7446e93334c2bdc7137bc6e963ce597c"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "GatherOrder lazy and GatherEdges lines 14–17 require early integrator access before rejecting reuse or consuming the input. Lines 36–38 distinguish greedy traversal on mutation."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/ObjPipe.java"
+method = "ObjPipe.mapMulti(BiConsumer<?superT,?superConsumer<R>>)"
+sha256 = "237f71ea941651b4958df4a9039fda946e10cc50e6d9ea48d984b61f2cc030e2"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "MapMultiStops shows null wins on a used stream and leaves a fresh one usable. Its forEach events occur inside the mapper. These explain early validation and direct emission."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/ObjPipe.java"
+method = "ObjPipe.mapMultiToDouble(BiConsumer<?superT,?superDoubleConsumer>)"
+sha256 = "0045c26f9899ca8f007d920cd69025393255fbba5c1a5098fce41251c054b545"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "MapMultiStops null mapper double requires immediate failure and toDouble findFirst shows both emissions. The double stage split is local."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/ObjPipe.java"
+method = "ObjPipe.mapMultiToInt(BiConsumer<?superT,?superIntConsumer>)"
+sha256 = "86db7d84649639bca4af8ae06a7b81fd94feba89c187e3b2629b90d85f840d1f"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "MapMultiStops null mapper int requires immediate failure and toInt findFirst shows both emissions. The int stage split is local."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/ObjPipe.java"
+method = "ObjPipe.mapMultiToLong(BiConsumer<?superT,?superLongConsumer>)"
+sha256 = "77b996e0fbcee45823eb8c2735cc9fafa5285f717f6344c4348db9da98ef7c7c"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "MapMultiStops null mapper long requires immediate failure and toLong findFirst shows both emissions. The long stage split is local."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/ObjPipe.java"
+method = "ObjPipe.noneMatch(Predicate<?superT>)"
+sha256 = "c07a98fe9bc7ecf2e98004e43f29c0ebf73f8d835988e9c6407770298894b13b"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The documented universal negation is equivalent to negating existence of a true result. Reusing the any-match search is elementary logic."
+
+[[verdict]]
+file = "jstdlib/java/util/Scanner.java"
+method = "Scanner.Elements.checkUnused()"
+sha256 = "66f1d38b7acb93e5604bf95537c2271e154cbc5facca293ed7b0bf493a2130eb"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "A saved counter comparison and a ConcurrentModificationException are a standard fail-fast guard."
+
+[[verdict]]
+file = "jstdlib/java/util/Scanner.java"
+method = "Scanner.Snapshot.at(int)"
+sha256 = "8c11061e8f024dbccd7d13a36058dde70fcec374ca713437ae7eac5805471d6e"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The documented index range and ScannerMatchResult failures explain both bounds and the exact diagnostic. The array guard is conventional."
+
+[[verdict]]
+file = "jstdlib/java/util/Scanner.java"
+method = "Scanner.Snapshot.number(String)"
+sha256 = "1a1c58fe9ce780c5c4faed4e36819a3921eb6c579e7d20503d8479a850d010e3"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "ScannerMatchResult distinguishes null names from unknown names across all three accessors and supplies the messages. A checked map lookup is ordinary."
+
+[[verdict]]
+file = "jstdlib/java/util/regex/RegexCompiler.java"
+method = "RegexCompiler.resizedTests(int)"
+sha256 = "07596cc24d0f74c202afa39dd74d0cdf2b7bf3c2657bbd5fb10b81f68627a5eb"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "Reusing an exact fit and copying the live prefix otherwise is standard array management."
+
+[[verdict]]
+file = "jstdlib/java/util/regex/RegexParser.java"
+method = "RegexParser.trimmed(Rx[],int)"
+sha256 = "a8af5a95e31d1d338d0e2b45e2dbe652c2ad4ce8b180dc96817754c33bbd0a1b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "An exact-fit test and Arrays.copyOf are the usual way to discard spare capacity."
+
+[[verdict]]
+file = "jstdlib/java/util/regex/Rx.java"
+method = "Rx.allChoiceFree(Rx[])"
+sha256 = "8e7618f195a6612184d91d8a68ed3b85df5a7a2a950453aae60c4f1996e08cff"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "A universal predicate over sequence items with early exit is routine."
+
+[[verdict]]
+file = "jstdlib/java/util/regex/Rx.java"
+method = "Rx.allFixedLength(Rx[])"
+sha256 = "d80e86747c081c7c2724c729c0ebd55a05927fef3140fa45fe72950b9a501d08"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
+reason = "The first child that fails the fixed-length test settles this ordinary conjunction."
