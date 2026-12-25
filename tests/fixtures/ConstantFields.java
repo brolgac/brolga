@@ -90,6 +90,33 @@ public class ConstantFields {
         }
     }
 
+    /** A constructor writes the field of another object of its class. */
+    static final class Peer {
+        static final Peer FIRST = new Peer();
+
+        int rank;
+
+        Peer() {
+            rank = 1;
+        }
+
+        Peer(Peer older) {
+            older.rank = 5;
+        }
+    }
+
+    /** A constructor writes one field twice. */
+    static final class Twice {
+        static final Twice ONE = new Twice();
+
+        int rank;
+
+        Twice() {
+            rank = 1;
+            rank = 2;
+        }
+    }
+
     static final class Settings {
         final int size;
 
@@ -131,6 +158,14 @@ public class ConstantFields {
 
     static int moons() {
         return Planet.NEAR.moons * 10 + Planet.FAR.moons + Planet.FAR.ordinal();
+    }
+
+    static int peers() {
+        return Peer.FIRST.rank;
+    }
+
+    static int twice() {
+        return Twice.ONE.rank;
     }
 
     static int size() {
@@ -181,6 +216,10 @@ public class ConstantFields {
         }
         Gauge.other = new Gauge(30, 7);
         System.out.println("replaced " + gauges());
+        System.out.println("peer " + peers());
+        new Peer(Peer.FIRST);
+        System.out.println("peer " + peers());
+        System.out.println("twice " + twice());
         System.out.println("computed " + computed());
         System.out.println("moons " + moons());
         System.out.println("early " + Early.SEEN + " then " + size());

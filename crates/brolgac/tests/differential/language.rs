@@ -656,6 +656,20 @@ fn a_lookup_by_a_constant_name_keeps_only_that_method() {
     }
 }
 
+/// A field handle's access on no object throws what the JVM throws when a value also has the
+/// wrong class.
+#[test]
+fn a_var_handle_access_on_no_object_with_a_wrong_value_matches_openjdk() {
+    assert_fixture_parity_all_modes("VarHandleNullReceiver", &[]);
+}
+
+/// A write on a path that throws does not reach the code after it, so a null message still
+/// names the parameter there.
+#[test]
+fn a_null_message_after_a_path_that_writes_and_throws_matches_openjdk() {
+    assert_fixture_parity_all_modes("NullParameterAfterThrow", &[]);
+}
+
 /// A lookup that matches a public JDK method the library lacks ends there with an `Error` that
 /// names it, where a JVM finds the method.
 #[test]

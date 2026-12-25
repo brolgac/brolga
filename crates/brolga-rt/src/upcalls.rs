@@ -430,6 +430,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::gc::JrtStringHeader;
 
     /// What the hooks do in a child process of [`a_callback_inside_the_entry_is_reported`].
     const CHILD: &str = "JRT_TEST_UPCALL_CASE";
@@ -514,6 +515,36 @@ mod tests {
             );
             assert_eq!(slots().slots[0].running, 0);
         });
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "maps executable pages")]
+    fn a_closed_stub_that_is_still_running_is_not_given_out_again() {
+        let _guard = gc::TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        // SAFETY: `run` has the type of the runner, and nothing here calls a stub.
+        unsafe { jrt_upcalls_init(run as Run as *const c_void) };
+        // A `String` of `()V` made by hand: the header, then the characters.
+        let mut words = [0u64; 3];
+        let descriptor = words.as_mut_ptr().cast::<JrtObjectHeader>();
+        // SAFETY: The words hold the string's header and, after it, three characters.
+        unsafe {
+            (*descriptor.cast::<JrtStringHeader>()).length = 3;
+            let characters = words.as_mut_ptr().add(2).cast::<[u16; 3]>();
+            characters.write(['(', ')', 'V'].map(|c| c as u16));
+        }
+        // SAFETY: The string is live, and no collection runs to trace the handle.
+        let open = || unsafe { jrt_upcall_open(descriptor, descriptor) };
+        let running = open();
+        slots().slots[0].running = 1;
+        jrt_upcall_close(running);
+        // Enough closes after it that a closed slot is used again.
+        for _ in 0..KEPT_CLOSED + 2 {
+            let stub = open();
+            assert_ne!(stub, running);
+            jrt_upcall_close(stub);
+        }
+        slots().slots.clear();
+        slots().closed.clear();
     }
 
     /// A stub that a signal handler calls while the entry holds the table's lock, on the way in

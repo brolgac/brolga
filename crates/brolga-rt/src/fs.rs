@@ -3427,4 +3427,45 @@ mod tests {
         .join()
         .expect("the directory test thread finishes");
     }
+
+    /// How many of this process's descriptors are open on `path`.
+    #[cfg(target_os = "linux")]
+    fn open_on(path: &Path) -> usize {
+        let wanted = fs::canonicalize(path).expect("the path exists");
+        fs::read_dir("/proc/self/fd")
+            .expect("the descriptors are listed")
+            .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
+            .filter(|target| *target == wanted)
+            .count()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no fdopendir")]
+    fn a_file_refused_as_a_directory_keeps_no_descriptor() {
+        let file = std::env::temp_dir().join(format!("brolga-not-dir-{}", std::process::id()));
+        fs::write(&file, b"x").expect("a fresh file");
+        let path = java_path(&file);
+        // SAFETY: `java_path` makes a live NUL-terminated byte array.
+        let result = unsafe { jrt_fs_open_directory(path.as_ptr().cast()) };
+        let held = open_on(&file);
+        fs::remove_file(&file).expect("the file is removed");
+        assert_eq!(result, -i64::from(libc::ENOTDIR));
+        assert_eq!(held, 0);
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[cfg_attr(miri, ignore = "reads /proc")]
+    fn a_directory_refused_by_an_open_keeps_no_descriptor() {
+        let dir = std::env::temp_dir().join(format!("brolga-dir-open-{}", std::process::id()));
+        fs::create_dir(&dir).expect("a fresh directory");
+        let path = java_path(&dir);
+        // SAFETY: `java_path` makes a live NUL-terminated byte array.
+        let result =
+            unsafe { jrt_fs_open(path.as_ptr().cast(), OPEN_READ | OPEN_REJECT_DIRECTORY) };
+        let held = open_on(&dir);
+        fs::remove_dir(&dir).expect("the directory is removed");
+        assert_eq!(result, -libc::EISDIR);
+        assert_eq!(held, 0);
+    }
 }
