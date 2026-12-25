@@ -1020,7 +1020,8 @@ public class BigDecimal extends Number implements Comparable<BigDecimal> {
         }
         /* Let be: this = [u1,s1] and multiplicand = [u2,s2] so:
          * this x multiplicand = [ s1 * s2 , s1 + s2 ] */
-        if (this.bitLength + multiplicand.bitLength < 64) {
+        // brolgac: two negative powers of two reach +2^(sum of bit lengths), so 63 does not fit a long.
+        if (this.bitLength + multiplicand.bitLength < 63) {
             return valueOf(this.smallValue * multiplicand.smallValue, toIntScale(newScale));
         }
         return new BigDecimal(this.getUnscaledValue().multiply(

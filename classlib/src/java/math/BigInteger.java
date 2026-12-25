@@ -1263,7 +1263,8 @@ public class BigInteger extends Number implements Comparable<BigInteger> {
         if (bitLength() < 64) {
             // Estimate using existing sqrt implementation for double
             long val = longValueExact();
-            long candidate = (long) Math.floor(Math.sqrt(val));
+            // brolgac: Newton's steps only come down, so the start is one above the double's root.
+            long candidate = (long) Math.sqrt(val) + 1;
 
             // Improve estimate using Newton's method
             do {
@@ -1290,7 +1291,8 @@ public class BigInteger extends Number implements Comparable<BigInteger> {
         }
 
         double shiftedVal = shiftRight((int) shiftCount).doubleValue();
-        BigInteger candidate = valueOf((long) Math.ceil(Math.sqrt(shiftedVal)));
+        // brolgac: two above, because the shift dropped low bits and the start must not lie below the root.
+        BigInteger candidate = valueOf((long) Math.sqrt(shiftedVal) + 2);
 
         candidate = candidate.shiftLeft((int) shiftCount >> 1);
 
