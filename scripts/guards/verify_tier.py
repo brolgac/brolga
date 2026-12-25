@@ -5,8 +5,10 @@
 the union over its paths. A path no rule matches runs every part, and so does a library source
 that declares a native method or that the runtime knows by name (`library_reason`).
 
-A change that leaves out the parts in `FOCUSED` still runs them on the differential tests it adds,
-edits or gives a fixture to (`scripts/changed_tests.py`).
+The parts in `FOCUSED` run in full only for a change to the runtime, the collector or code
+generation (`memory_causes`). Every other change runs them on the differential tests it adds, edits
+or gives a fixture to (`scripts/changed_tests.py`), and GitHub runs them in full after the merge
+(`.github/workflows/stress-suite.yml`).
 
 usage: verify_tier.py paths [--base REV]    print the changed paths, to carry to a machine
                                             with no .git
@@ -36,6 +38,22 @@ EVERYTHING = None
 
 # The memory checkers that run a change's own differential tests when they do not run in full.
 FOCUSED = ("gc-stress", "asan")
+
+# Paths that are in no program's machine code and not in the runtime. Any other path runs the
+# memory checkers in full, so a new file does until it is listed here. A change to a library source
+# with a new `native` method brings its runtime half along, which is not listed. The scripts that
+# choose the parts run them in full too.
+CHOOSES_MEMORY_PARTS = ("scripts/guards/verify.py", "scripts/guards/verify_tier.py", "scripts/changed_tests.py")
+NOT_IN_MACHINE_CODE = (
+    ".claude/", ".github/", "classlib/", "docs/", "examples/", "jstdlib/", "scripts/", "tests/",
+    "crates/brolga-frontend/src/", "crates/brolga-fuzz/", "crates/brolgac/tests/",
+    *(f"crates/brolgac/src/{name}" for name in
+      ["agents.md", "agents.rs", "bundles.rs", "check.rs", "classpath.rs", "cli.rs", "explain.rs", "main.rs",
+       "output.rs", "perf.rs", "project.rs", "services.rs", "why.rs"]),
+    ".gitignore", "AGENTS.md", "CODEOWNERS", "CONTRIBUTING.md", "COSTS.md", "CREDITS.md", "INSTALL.md",
+    "LICENSE-APACHE", "LICENSE-MIT", "PERFORMANCE.md", "PROGRESS.md", "README.md", "SECURITY.md", "clippy.toml",
+    "deny.toml", "justfile",
+)
 
 # Parts that take seconds and run for every change.
 ALWAYS = ("static", "tz-tables", "week-tables", "text-tables", "unicode-tables")
@@ -205,6 +223,12 @@ def select(paths, repo=REPO):
     return (EVERYTHING, causes) if causes else (chosen, [])
 
 
+def memory_causes(paths):
+    """The changed paths for which the parts in `FOCUSED` run in full."""
+    return [path for path in paths if not clean_path(path) or path in CHOOSES_MEMORY_PARTS or not any(
+        path == known or known.endswith("/") and path.startswith(known) for known in NOT_IN_MACHINE_CODE)]
+
+
 def git(*args):
     return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, check=True).stdout
 
@@ -299,8 +323,25 @@ def selftest():
                      "./docs/x.md", "docs//x.md", "/docs/x.md", "docs/./x.md", "docs/x.md/"]:
             assert chosen("docs/x.md", path) is EVERYTHING, f"{path} must run every part"
         assert chosen() is EVERYTHING
+    memory_selftest()
     focus_selftest()
     print("verify_tier selftest: ok")
+
+
+def memory_selftest():
+    for path in ["crates/brolga-rt/src/gc.rs", "crates/brolga-rt/Cargo.toml", "crates/brolgac/src/codegen/emit.rs",
+                 "crates/brolgac/src/lowering.rs", "crates/brolgac/src/opt/inline.rs", "crates/brolgac/src/new.rs",
+                 "crates/brolgac/build.rs", "Cargo.lock", "Cargo.toml", ".cargo/config.toml",
+                 "rust-toolchain.toml", "nightly-toolchain.toml", "crates/brolgac/src/cli.rs.new",
+                 *CHOOSES_MEMORY_PARTS]:
+        assert memory_causes(["docs/a.md", path]) == [path], f"{path} must run the memory checkers"
+    assert memory_causes(["jstdlib/java/util/Date.java", "tests/fixtures/A.java", "crates/brolga-frontend/src/lifter.rs",
+                          "crates/brolgac/tests/differential.rs", "crates/brolgac/src/cli.rs", "README.md"]) == []
+    for path, _ in RULES:
+        inside = f"{path}a" if path.endswith("/") else path
+        assert memory_causes([inside]) == [], f"{path} leaves out parts and needs the memory checkers"
+    for known in NOT_IN_MACHINE_CODE:
+        assert (REPO / known).exists() and (REPO / known).is_dir() == known.endswith("/"), known
 
 
 def focus_selftest():

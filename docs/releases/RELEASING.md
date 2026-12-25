@@ -20,7 +20,8 @@ How a version of `brolgac` is cut. Each step names who does it; "owner" steps pu
 | Release audit for compiler, runtime or library changes | the four parts under "The release audit" | all four reports complete before cutting the release base, with the initial fault counts and the results of retests |
 | Version | `brolgac --version`, `[workspace.package]` in `Cargo.toml` | the version being released |
 | Light tier | `just online-checks --fresh` | pass (advisories, licences, every pinned input downloaded again) |
-| Heavy tier | `just verify` on the release commit | every part PASS, no `PASS*` |
+| Heavy tier | `just verify` on the release commit, without `--base` or `--changed` | every part PASS, no `PASS*` |
+| Memory tests on GitHub | the newest run of the Stress suite on `main` | every job passes |
 | Library recall comparison | `python3 scripts/guards/recalled_code.py legacy-scan --out reports/recalled-release.md` on the release commit, on a build host with network access | exits 0 for the whole library; a reviewer resolves every unjudged place before the tag. The comparison misses short pieces, so the reviewer still asks of each new method which document or probe settled its steps. The JDK archive remains private to the run. |
 | Status page | `just status`, then commit any change to `docs/jdk-differences.md` before the release commit. Run it again on the release commit and copy `target/status/index.html` to `status.html`, which the release attaches | `docs/jdk-differences.md` has the generated tables, and `status.html` is the page with the release counts |
 | Install guide | read `INSTALL.md`, which ships as the archive's `README.md`, against every issue closed since the last release | no gap listed that has since closed; a sentence that names a known difference is wrong once its issue is closed |

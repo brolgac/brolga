@@ -228,3 +228,4 @@ One file per decision that shapes the project, whether the answer was yes or no.
 | [0197](0197-a-socket-has-no-replaceable-implementation.md) | `SocketImpl` and the socket factories are not provided; a program extends `Socket` or `ServerSocket` | Declined |
 | [0211](0211-byte-arrays-are-sorted-in-one-plain-counting-pass.md) | `byte` arrays are sorted in one plain counting pass; four tables and block copies gain half a millisecond on a million values and lose on short arrays (issue 691) | Dropped after measurement |
 | [0212](0212-a-loops-bounds-are-tested-once-before-a-copy-without-checks.md) | A loop over arrays is compiled twice, and a test of its bounds before it chooses the copy without checks (issue 711) | Adopted |
+| [0214](0214-github-runs-the-whole-memory-tests-after-a-merge.md) | `just verify` runs gc-stress and asan in full only for changes to the runtime, the collector or code generation; GitHub runs both after each merge | Adopted |
