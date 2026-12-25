@@ -359,11 +359,11 @@ public class Thread implements Runnable {
         for (long i = 0; i < slots; i++) {
             Thread thread = Scheduler.liveThreadSlot(i);
             if (thread != null && thread.isAlive() && !thread.isVirtual()) {
-                traces.put(thread, thread.stackTrace(current));
+                traces.put(thread, thread.__jrtStackTrace(current));
             }
         }
         if (!current.isVirtual() && !traces.containsKey(current)) {
-            traces.put(current, current.stackTrace(current));
+            traces.put(current, current.__jrtStackTrace(current));
         }
         return traces;
     }
@@ -439,10 +439,10 @@ public class Thread implements Runnable {
 
     /** The running thread's stack, or an empty array when its stack is unavailable. */
     public StackTraceElement[] getStackTrace() {
-        return stackTrace(currentThread());
+        return __jrtStackTrace(currentThread());
     }
 
-    private StackTraceElement[] stackTrace(Thread current) {
+    private StackTraceElement[] __jrtStackTrace(Thread current) {
         if (this == current) {
             return new Throwable().getStackTrace();
         }

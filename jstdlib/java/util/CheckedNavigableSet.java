@@ -4,27 +4,12 @@ package java.util;
  * The wrapper of {@code Collections.checkedNavigableSet}. Every navigable view of it, whatever
  * its bounds or direction, checks the elements it is given against the same type.
  */
-final class CheckedNavigableSet<E> extends CheckedSet<E> implements NavigableSet<E> {
+final class CheckedNavigableSet<E> extends CheckedSortedSet<E> implements NavigableSet<E> {
     private final NavigableSet<E> set;
 
     CheckedNavigableSet(NavigableSet<E> set, Class<E> type) {
-        super(Objects.requireNonNull(set, "c"), Objects.requireNonNull(type, "type"));
+        super(set, type);
         this.set = set;
-    }
-
-    @Override
-    public Comparator<? super E> comparator() {
-        return set.comparator();
-    }
-
-    @Override
-    public E first() {
-        return set.first();
-    }
-
-    @Override
-    public E last() {
-        return set.last();
     }
 
     @Override
@@ -69,7 +54,7 @@ final class CheckedNavigableSet<E> extends CheckedSet<E> implements NavigableSet
 
     @Override
     public Iterator<E> descendingIterator() {
-        return set.descendingIterator();
+        return new Elements<>(set.descendingIterator());
     }
 
     @Override

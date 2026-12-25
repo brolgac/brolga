@@ -201,8 +201,14 @@ public class SimpleDateFormat extends DateFormat {
         } catch (UnsupportedOperationException e) {
             // No date data for the locale: no named style can equal this format.
         }
+        // No pattern element names the empty pattern: an empty style reads back as the default one,
+        // so type and style are left out, as MessageFormat.toPattern documents.
+        if (pattern.isEmpty()) {
+            return null;
+        }
         buffer.append(",date,");
-        return pattern;
+        // A pattern of blanks alone would read back as the default style, so it is quoted.
+        return pattern.trim().isEmpty() ? "'" + pattern + "'" : pattern;
     }
 
     /**

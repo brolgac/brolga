@@ -936,6 +936,13 @@ fn a_calendar_clone_shares_nothing_with_the_original() {
     assert_fixture_parity_all_modes("CalendarCloneZone", &[]);
 }
 
+/// getTimeInMillis leaves what the JVM leaves in the fields, so a later clear or set reads the same
+/// values, and the constructors split an hour into AM_PM and HOUR as the JVM does.
+#[test]
+fn a_calendar_holds_pending_fields_as_openjdk() {
+    assert_fixture_parity_all_modes("CalendarPendingCompare", &[]);
+}
+
 #[test]
 fn calendar_week_dates_and_week_counts_match_openjdk() {
     assert_fixture_parity_all_modes("CalendarWeekDates", &[]);
@@ -1238,6 +1245,135 @@ fn time_providers_match_java_cp() {
 #[test]
 fn chronology_resolves_months_and_days_as_openjdk() {
     assert_fixture_parity_all_modes("TimeResolveDate", &[]);
+}
+
+#[test]
+fn week_pattern_letters_and_aligned_weeks_match_openjdk() {
+    assert_fixture_parity_all_modes("TimeWeekDates", &[]);
+}
+
+/// `resolveDate` documents that the day of the week is the next or same one once the weeks are
+/// added, and `WeekFields` that smart mode takes a week 53 into the following year. A JVM counts
+/// the day of the week as days and refuses the week.
+#[test]
+fn week_dates_follow_the_documentation_where_openjdk_does_not() {
+    let expected = [
+        "1: 2024-02-12 | 2024-01-08",
+        "4: 2024-02-08 | 2024-01-11",
+        "7: 2024-02-11 | 2024-01-14",
+        "8: 2024-02-19 | 2024-01-15",
+        "15: 2024-02-26 | 2024-01-22",
+        "0: 2024-02-04 | 2024-01-07",
+        "-6: 2024-02-05 | 2024-01-01",
+        "-7: 2024-01-28 | 2023-12-31",
+        "-9223372036854775808: ArithmeticException | ArithmeticException",
+        "9223372036854775807: ArithmeticException | ArithmeticException",
+        "2025-02-05",
+        "1: ThaiBuddhist BE 2567-02-12 | ThaiBuddhist BE 2567-01-08",
+        "4: ThaiBuddhist BE 2567-02-08 | ThaiBuddhist BE 2567-01-11",
+        "7: ThaiBuddhist BE 2567-02-11 | ThaiBuddhist BE 2567-01-14",
+        "8: ThaiBuddhist BE 2567-02-19 | ThaiBuddhist BE 2567-01-15",
+        "15: ThaiBuddhist BE 2567-02-26 | ThaiBuddhist BE 2567-01-22",
+        "0: ThaiBuddhist BE 2567-02-04 | ThaiBuddhist BE 2567-01-07",
+        "-6: ThaiBuddhist BE 2567-02-05 | ThaiBuddhist BE 2567-01-01",
+        "-7: ThaiBuddhist BE 2567-01-28 | ThaiBuddhist BE 2566-12-31",
+        "-9223372036854775808: ArithmeticException | ArithmeticException",
+        "9223372036854775807: ArithmeticException | ArithmeticException",
+        "ThaiBuddhist BE 2568-02-05",
+        "1: Minguo ROC 113-02-12 | Minguo ROC 113-01-08",
+        "4: Minguo ROC 113-02-08 | Minguo ROC 113-01-11",
+        "7: Minguo ROC 113-02-11 | Minguo ROC 113-01-14",
+        "8: Minguo ROC 113-02-19 | Minguo ROC 113-01-15",
+        "15: Minguo ROC 113-02-26 | Minguo ROC 113-01-22",
+        "0: Minguo ROC 113-02-04 | Minguo ROC 113-01-07",
+        "-6: Minguo ROC 113-02-05 | Minguo ROC 113-01-01",
+        "-7: Minguo ROC 113-01-28 | Minguo ROC 112-12-31",
+        "-9223372036854775808: ArithmeticException | ArithmeticException",
+        "9223372036854775807: ArithmeticException | ArithmeticException",
+        "Minguo ROC 114-02-05",
+        "1: Japanese Reiwa 6-02-12 | Japanese Reiwa 6-01-08",
+        "4: Japanese Reiwa 6-02-08 | Japanese Reiwa 6-01-11",
+        "7: Japanese Reiwa 6-02-11 | Japanese Reiwa 6-01-14",
+        "8: Japanese Reiwa 6-02-19 | Japanese Reiwa 6-01-15",
+        "15: Japanese Reiwa 6-02-26 | Japanese Reiwa 6-01-22",
+        "0: Japanese Reiwa 6-02-04 | Japanese Reiwa 6-01-07",
+        "-6: Japanese Reiwa 6-02-05 | Japanese Reiwa 6-01-01",
+        "-7: Japanese Reiwa 6-01-28 | Japanese Reiwa 5-12-31",
+        "-9223372036854775808: ArithmeticException | ArithmeticException",
+        "9223372036854775807: ArithmeticException | ArithmeticException",
+        "Japanese Reiwa 7-02-05",
+        "2021-12-26",
+    ];
+    assert_eq!(
+        run_fixture_natively("TimeWeekDatesDocumented", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// `JapaneseChronology.resolveDate` documents that strict mode refuses an aligned week whose day
+/// is in another month or year, and that a named day is the next or same one. A JVM refuses the
+/// fields in strict and smart mode.
+#[test]
+fn japanese_week_dates_follow_the_documentation() {
+    // The fields, the strict answer, and the smart and lenient one.
+    let cases = [
+        ("2024-2 week 2 aligned 3", "Reiwa 6-02-10", "Reiwa 6-02-10"),
+        ("2024-2 week 2 day 3", "Reiwa 6-02-14", "Reiwa 6-02-14"),
+        ("2024-2 week 5 aligned 1", "Reiwa 6-02-29", "Reiwa 6-02-29"),
+        ("2024-2 week 5 day 4", "Reiwa 6-02-29", "Reiwa 6-02-29"),
+        (
+            "2024-2 week 5 aligned 2",
+            "refused: different month",
+            "Reiwa 6-03-01",
+        ),
+        (
+            "2024-2 week 5 day 3",
+            "refused: different month",
+            "Reiwa 6-03-06",
+        ),
+        ("2024 week 2 aligned 3", "Reiwa 6-01-10", "Reiwa 6-01-10"),
+        ("2024 week 2 day 3", "Reiwa 6-01-10", "Reiwa 6-01-10"),
+        ("2024 week 53 aligned 2", "Reiwa 6-12-31", "Reiwa 6-12-31"),
+        ("2024 week 53 day 2", "Reiwa 6-12-31", "Reiwa 6-12-31"),
+        (
+            "2024 week 53 aligned 3",
+            "refused: different year",
+            "Reiwa 7-01-01",
+        ),
+        (
+            "2024 week 53 day 3",
+            "refused: different year",
+            "Reiwa 7-01-01",
+        ),
+        (
+            "2019-4 week 5 aligned 2",
+            "Heisei 31-04-30",
+            "Heisei 31-04-30",
+        ),
+        (
+            "2019-4 week 5 day 3",
+            "refused: different month",
+            "Reiwa 1-05-01",
+        ),
+        ("2019 week 18 aligned 3", "Reiwa 1-05-02", "Reiwa 1-05-02"),
+        ("2019 week 18 day 3", "Reiwa 1-05-01", "Reiwa 1-05-01"),
+    ];
+    let expected: Vec<String> = cases
+        .iter()
+        .flat_map(|(fields, strict, other)| {
+            [("STRICT", strict), ("SMART", other), ("LENIENT", other)]
+                .map(|(style, date)| format!("{fields} {style} {date}"))
+        })
+        .collect();
+    assert_eq!(
+        run_fixture_natively("TimeJapaneseWeeksDocumented", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+#[test]
+fn japanese_lenient_week_dates_with_aligned_days_match_openjdk() {
+    assert_fixture_parity_all_modes("TimeJapaneseAlignedDays", &[]);
 }
 
 #[test]

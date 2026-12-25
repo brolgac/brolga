@@ -143,20 +143,27 @@ public class DecimalFormat extends NumberFormat {
 
         /**
          * The text this affix takes in a pattern, with the special characters localized when asked.
-         * Like the JDK, it splits literal text at specials and apostrophes, quotes each run that holds a
-         * special character as a whole, and writes apostrophes outside the quotes.
+         * An apostrophe is written as two, and a run that holds another special character stands in
+         * quotes as a whole.
          */
-        String toPattern(DecimalFormatSymbols symbols, boolean localized) {
+        String toPattern(DecimalFormatSymbols symbols, boolean localized, boolean suffix, boolean exponent) {
             if (literal != null) {
-                boolean special = false;
+                // A suffix that starts with a bare E reads as an exponent (fixture MessageUnwritable).
+                boolean quote = suffix && literal.startsWith("E");
                 for (int i = 0; i < literal.length(); i++) {
-                    special |= AFFIX_SPECIALS.indexOf(literal.charAt(i)) >= 0;
+                    char c = literal.charAt(i);
+                    quote |= c != '\'' && AFFIX_SPECIALS.indexOf(c) >= 0;
                 }
-                return special ? "'" + literal.replace("'", "''") + "'" : literal;
+                String doubled = literal.replace("'", "''");
+                return quote ? "'" + doubled + "'" : doubled;
             }
             StringBuilder text = new StringBuilder();
             StringBuilder run = new StringBuilder();
-            for (int i = 0; i < pattern.length(); i++) {
+            // Outside an exponent format an E that starts a suffix was quoted, and stays so.
+            if (suffix && !exponent && pattern.startsWith("E")) {
+                text.append("'E'");
+            }
+            for (int i = text.isEmpty() ? 0 : 1; i < pattern.length(); i++) {
                 char c = pattern.charAt(i);
                 if (c == '\'') {
                     char escaped = pattern.charAt(++i);
@@ -190,7 +197,18 @@ public class DecimalFormat extends NumberFormat {
                 special |= AFFIX_SPECIALS.indexOf(run.charAt(i)) >= 0;
             }
             if (special) {
-                text.append('\'').append(run).append('\'');
+                // Only apostrophes since a closing quote: that quotation goes on, since a new one would
+                // make the two quotes read as an apostrophe (fixture MessageUnwritable).
+                int end = text.length();
+                while (end >= 2 && text.charAt(end - 1) == '\'' && text.charAt(end - 2) == '\'') {
+                    end -= 2;
+                }
+                if (end > 0 && text.charAt(end - 1) == '\'') {
+                    text.deleteCharAt(end - 1);
+                } else {
+                    text.append('\'');
+                }
+                text.append(run).append('\'');
             } else {
                 text.append(run);
             }
@@ -592,14 +610,14 @@ public class DecimalFormat extends NumberFormat {
             }
         }
         StringBuilder text = new StringBuilder();
-        text.append(positivePrefix.toPattern(symbols, localized)).append(number)
-                .append(positiveSuffix.toPattern(symbols, localized));
+        text.append(positivePrefix.toPattern(symbols, localized, false, useExponent)).append(number)
+                .append(positiveSuffix.toPattern(symbols, localized, true, useExponent));
         String defaultNegative = symbols.getMinusSign() + positivePrefix.expand(symbols);
         if (!negativePrefix.expand(symbols).equals(defaultNegative)
                 || !negativeSuffix.expand(symbols).equals(positiveSuffix.expand(symbols))) {
             text.append(localized ? symbols.getPatternSeparator() : ';')
-                    .append(negativePrefix.toPattern(symbols, localized)).append(number)
-                    .append(negativeSuffix.toPattern(symbols, localized));
+                    .append(negativePrefix.toPattern(symbols, localized, false, useExponent)).append(number)
+                    .append(negativeSuffix.toPattern(symbols, localized, true, useExponent));
         }
         return text.toString();
     }

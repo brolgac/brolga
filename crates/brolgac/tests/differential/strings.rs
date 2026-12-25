@@ -12,8 +12,8 @@ use tempfile::TempDir;
 use super::common::{
     CachedJavac, assert_fixture_parity_all_modes, assert_fixture_parity_with_stdin,
     collect_files_with_ext, compile_and_run_classpath, compile_program_to_executable_with_opts,
-    java_classpath, javac_command, run_tool, runtime_staticlib, stdin_file, stdlib_classes,
-    under_asan, under_gc_stress, workspace_root,
+    java_classpath, javac_command, run_fixture_natively, run_tool, runtime_staticlib, stdin_file,
+    stdlib_classes, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{oracle, regex_battery, test_program};
 
@@ -201,6 +201,53 @@ fn format_specifiers_match_openjdk() {
 #[test]
 fn text_formats_match_openjdk() {
     assert_fixture_parity_all_modes("TextFormats", &[]);
+}
+
+#[test]
+fn a_message_formats_to_pattern_reads_back_as_the_same_format() {
+    // All of the generated cases, or one in two hundred under GC stress and ASan.
+    let step = if under_gc_stress() || under_asan() {
+        "200"
+    } else {
+        "1"
+    };
+    assert_fixture_parity_all_modes("MessagePatterns", &[("MESSAGE_STEP", step)]);
+}
+
+#[test]
+fn quoted_message_patterns_match_openjdk() {
+    assert_fixture_parity_all_modes("MessageQuoting", &[]);
+}
+
+#[test]
+fn message_patterns_keep_the_affixes_of_a_decimal_format() {
+    assert_fixture_parity_all_modes("MessageAffixes", &[]);
+}
+
+/// The JVM writes some subformats so that they read back otherwise: an empty date pattern as
+/// `{0,date,}`, a suffix starting with `E` bare, and two quoted specials in a row with their
+/// apostrophe doubled twice. Here the empty pattern is left unnamed, as `MessageFormat.toPattern`
+/// documents, and the others are written to read back.
+#[test]
+fn message_patterns_the_jvm_cannot_read_back_differ_from_openjdk_where_intended() {
+    let expected = [
+        "<{0}> | <> | false",
+        "<{0,date,'  '}> | <  > | true",
+        "<{0,number,#0'E';-#0}> | <12E> | true",
+        "<{0,number,#0;-#0'E'}> | <-12E> | true",
+        "<{0,number,#0'E''';-#0}> | <12E'> | true",
+        "<{0,number,#0;-#0'E'''}> | <-12E'> | true",
+        "<{0,number,#0'E{';-#0}> | <12E{> | true",
+        "<{0,number,#0;-#0'E{'}> | <-12E{> | true",
+        "<{0,number,#0'E'}> | <12E> | true",
+        "<{0,number,'#''#'#0}> | <#'#12> | true",
+        "<{0,number,#0'#''#'}> | <-12#'#> | true",
+        "<{0,number,#0'%''-'}> | <-12%'-> | true",
+    ];
+    assert_eq!(
+        run_fixture_natively("MessageUnwritable", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
 }
 
 #[test]
@@ -519,4 +566,9 @@ fn natives_reached_through_object_run() {
 #[test]
 fn string_natives_reached_through_method_references_run() {
     assert_fixture_parity_all_modes("NativeThroughMethodRef", &[]);
+}
+
+#[test]
+fn primality_answers_hold_for_numbers_built_to_pass_fixed_bases() {
+    assert_fixture_parity_all_modes("PrimeChecks", &[]);
 }

@@ -543,6 +543,11 @@ final class IntSources {
             return bind().estimateSize();
         }
 
+        @Override
+        void forEachNull() {
+            bind().forEachRemaining((IntConsumer) null);
+        }
+
         /** With no operation on it, the stream hands back the spliterator it was given. */
         @Override
         public Spliterator.OfInt spliterator() {

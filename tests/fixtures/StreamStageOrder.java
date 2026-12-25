@@ -299,6 +299,17 @@ public class StreamStageOrder {
             DoubleStream.of(3).spliterator().forEachRemaining((double x) -> say("got" + x));
             return "";
         });
+        // A value the action has been given is no longer in a fresh iterator.
+        run("asks", () -> {
+            Iterator<Integer> it = Stream.of(1, 2, 3).iterator();
+            it.forEachRemaining(x -> say("got" + x + " " + it.hasNext()));
+            return it.hasNext();
+        });
+        run("asks int", () -> {
+            PrimitiveIterator.OfInt it = IntStream.of(1, 2, 3).iterator();
+            it.forEachRemaining((int x) -> say("got" + x + " " + it.hasNext()));
+            return it.hasNext();
+        });
         // A source that is read on demand goes on after the action threw.
         thrown("generate", () -> {
             int[] n = {0};

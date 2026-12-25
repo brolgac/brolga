@@ -163,10 +163,15 @@ public class TextFormats {
                 String neg = f.format(-12);
                 ParsePosition p = new ParsePosition(0);
                 Number parsed = f.parse(neg, p);
+                String common = pos + " | " + neg + " | " + parsed + "@" + p.getIndex() + "/" + p.getErrorIndex()
+                        + " | " + f.getMultiplier() + " | " + f.getPositiveSuffix() + "/" + f.getNegativeSuffix();
+                // The JVM's text for two quoted specials in a row reads back as another format, which
+                // MessageUnwritable covers.
+                if (pattern.contains("'#''#'")) {
+                    return common;
+                }
                 DecimalFormat round = new DecimalFormat(f.toPattern(), us);
-                return f.toPattern() + " | " + f.toLocalizedPattern() + " | " + pos + " | " + neg + " | " + parsed
-                        + "@" + p.getIndex() + "/" + p.getErrorIndex() + " | " + round.format(-12) + " | "
-                        + f.getMultiplier() + " | " + f.getPositiveSuffix() + "/" + f.getNegativeSuffix();
+                return f.toPattern() + " | " + f.toLocalizedPattern() + " | " + round.format(-12) + " | " + common;
             });
         }
     }

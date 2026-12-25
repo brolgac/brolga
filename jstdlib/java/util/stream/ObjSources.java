@@ -170,6 +170,7 @@ final class ObjSources {
                 private int size;
                 private int expected;
                 private int i;
+                private boolean unchecked;
 
                 @Override
                 @SuppressWarnings("unchecked")
@@ -180,10 +181,17 @@ final class ObjSources {
                         expected = list.__jrtModCount();
                     }
                     if (i == size) {
+                        if (unchecked) {
+                            check(expected);
+                        }
                         return false;
                     }
                     boolean more = r.take((T) items[i++]);
-                    check(expected);
+                    if (state.draining) {
+                        unchecked = true;
+                    } else {
+                        check(expected);
+                    }
                     return more;
                 }
             };
@@ -275,23 +283,36 @@ final class ObjSources {
                 while (it.hasNext() && r.take(it.next())) {
                 }
             } else {
-                traversal.accept(element -> {
-                    if (!r.take(element)) {
-                        throw new IllegalStateException("a pipeline that cannot stop early refused an element");
-                    }
-                });
+                traverse(r);
             }
             r.done();
+        }
+
+        private void traverse(Receiver<? super T> r) {
+            traversal.accept(element -> {
+                if (!r.take(element)) {
+                    throw new IllegalStateException("a pipeline that cannot stop early refused an element");
+                }
+            });
         }
 
         @Override
         Cursor cursor(Receiver<? super T> r) {
             return new Step(r::done) {
                 private Iterator<T> it;
+                private boolean walked;
 
                 @Override
                 boolean advance() {
+                    if (walked) {
+                        return false;
+                    }
                     if (it == null) {
+                        if (state.draining) {
+                            walked = true;
+                            traverse(r);
+                            return false;
+                        }
                         it = collection.iterator();
                     }
                     return it.hasNext() && r.take(it.next());
@@ -632,6 +653,11 @@ final class ObjSources {
         @Override
         long estimate() {
             return bind().estimateSize();
+        }
+
+        @Override
+        void forEachNull() {
+            bind().forEachRemaining((Consumer<? super T>) null);
         }
 
         /** With no operation on it, the stream hands back the spliterator it was given. */

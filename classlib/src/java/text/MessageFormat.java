@@ -396,24 +396,6 @@ public class MessageFormat extends Format {
         return locale;
     }
 
-    @Override
-    public int hashCode() {
-        int hashCode = 0;
-        for (int i = 0; i <= maxOffset; i++) {
-            hashCode += argumentNumbers[i] + strings[i].hashCode();
-            if (formats[i] != null) {
-                hashCode += formats[i].hashCode();
-            }
-        }
-        if (maxOffset + 1 < strings.length) {
-            hashCode += strings[maxOffset + 1].hashCode();
-        }
-        if (locale != null) {
-            return hashCode + locale.hashCode();
-        }
-        return hashCode;
-    }
-
     public Object[] parse(String string) throws ParseException {
         ParsePosition position = new ParsePosition(0);
         Object[] result = parse(string, position);
@@ -569,11 +551,12 @@ public class MessageFormat extends Format {
                     case "integer":
                         return NumberFormat.getIntegerInstance(locale);
                     default:
-                        return new DecimalFormat(style, DecimalFormatSymbols.getInstance(locale));
+                        // A pattern keeps its blanks (fixture MessagePatterns).
+                        return new DecimalFormat(untrimmed, DecimalFormatSymbols.getInstance(locale));
                 }
             case "choice":
                 try {
-                    return new ChoiceFormat(style);
+                    return new ChoiceFormat(untrimmed);
                 } catch (IllegalArgumentException e) {
                     throw new IllegalArgumentException("Choice pattern incorrect: " + style, e);
                 }
@@ -637,7 +620,7 @@ public class MessageFormat extends Format {
     public String toPattern() {
         StringBuffer buffer = new StringBuffer();
         for (int i = 0; i <= maxOffset; i++) {
-            appendQuoted(buffer, strings[i]);
+            appendText(buffer, strings[i]);
             buffer.append('{');
             buffer.append(argumentNumbers[i]);
             Format format = formats[i];
@@ -651,51 +634,48 @@ public class MessageFormat extends Format {
                 pattern = format.messageElement(buffer, locale);
             }
             if (pattern != null) {
-                boolean quote = false;
-                int index = 0;
-                int length = pattern.length();
-                int count = 0;
-                while (index < length) {
-                    char ch = pattern.charAt(index++);
-                    if (ch == '\'') {
-                        quote = !quote;
-                    }
-                    if (!quote) {
-                        if (ch == '{') {
-                            count++;
-                        }
-                        if (ch == '}') {
-                            if (count > 0) {
-                                count--;
-                            } else {
-                                buffer.append("'}");
-                                ch = '\'';
-                            }
-                        }
-                    }
-                    buffer.append(ch);
-                }
+                appendStyle(buffer, pattern);
             }
             buffer.append('}');
         }
         if (maxOffset + 1 < strings.length) {
-            appendQuoted(buffer, strings[maxOffset + 1]);
+            appendText(buffer, strings[maxOffset + 1]);
         }
         return buffer.toString();
     }
 
-    private void appendQuoted(StringBuffer buffer, String string) {
-        int length = string.length();
-        for (int i = 0; i < length; i++) {
-            char ch = string.charAt(i);
-            if (ch == '{' || ch == '}') {
-                buffer.append('\'');
-                buffer.append(ch);
-                buffer.append('\'');
-            } else {
-                buffer.append(ch);
+    /** Appends literal text so that it reads back as the same text. */
+    private static void appendText(StringBuffer buffer, String text) {
+        QuotedPattern pattern = new QuotedPattern();
+        pattern.addText(text);
+        pattern.writeTo(buffer);
+    }
+
+    /** Appends a subformat's pattern so that it reads back as the same pattern. */
+    private static void appendStyle(StringBuffer buffer, String style) {
+        QuotedPattern pattern = new QuotedPattern();
+        pattern.addSubformatPattern(style);
+        pattern.writeTo(buffer);
+    }
+
+    // brolgac: what the API documentation says the hash is made from.
+    @Override
+    public int hashCode() {
+        return toPattern().hashCode();
+    }
+
+    /** The text of the JVM's (fixture MessagePatterns); a locale with no display name here shows its id. */
+    @Override
+    public String toString() {
+        String name = null;
+        if (locale != null) {
+            try {
+                name = '"' + locale.getDisplayName() + '"';
+            } catch (UnsupportedOperationException e) {
+                name = '"' + locale.toString() + '"';
             }
         }
+        return "MessageFormat [locale: " + name + ", pattern: \"" + toPattern() + "\"]\n";
     }
 
     /**

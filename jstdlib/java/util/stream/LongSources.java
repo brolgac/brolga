@@ -419,6 +419,11 @@ final class LongSources {
             return bind().estimateSize();
         }
 
+        @Override
+        void forEachNull() {
+            bind().forEachRemaining((LongConsumer) null);
+        }
+
         /** With no operation on it, the stream hands back the spliterator it was given. */
         @Override
         public Spliterator.OfLong spliterator() {

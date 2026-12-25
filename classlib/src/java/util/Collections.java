@@ -824,6 +824,10 @@ public final class Collections {
         return new CheckedCollection<>(c, type);
     }
 
+    public static <E> Queue<E> checkedQueue(Queue<E> queue, Class<E> type) {
+        return new CheckedQueue<>(queue, type);
+    }
+
     public static <E> Set<E> checkedSet(Set<E> s, Class<E> type) {
         return new CheckedSet<>(s, type);
     }
@@ -836,13 +840,25 @@ public final class Collections {
         return new CheckedMap<>(m, keyType, valueType);
     }
 
+    public static <E> SortedSet<E> checkedSortedSet(SortedSet<E> s, Class<E> type) {
+        return new CheckedSortedSet<>(s, type);
+    }
+
     public static <E> NavigableSet<E> checkedNavigableSet(NavigableSet<E> s, Class<E> type) {
         return new CheckedNavigableSet<>(s, type);
+    }
+
+    public static <K, V> SortedMap<K, V> checkedSortedMap(SortedMap<K, V> m, Class<K> keyType, Class<V> valueType) {
+        return new CheckedSortedMap<>(m, keyType, valueType);
     }
 
     public static <K, V> NavigableMap<K, V> checkedNavigableMap(NavigableMap<K, V> m, Class<K> keyType,
             Class<V> valueType) {
         return new CheckedNavigableMap<>(m, keyType, valueType);
+    }
+
+    public static <T> Queue<T> asLifoQueue(Deque<T> deque) {
+        return new LifoQueue<>(deque);
     }
 
     public static int frequency(Collection<?> c, Object o) {

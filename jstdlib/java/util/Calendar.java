@@ -101,8 +101,6 @@ public abstract class Calendar implements Serializable, Cloneable, Comparable<Ca
     private int[] setOrder = new int[FIELD_COUNT];
     private int setCount;
 
-    /** Whether a run of {@link #computeFields} is to leave the record alone. */
-    private boolean recordFrozen;
     private int firstDayOfWeek;
     private int minimalDaysInFirstWeek;
 
@@ -180,14 +178,14 @@ public abstract class Calendar implements Serializable, Cloneable, Comparable<Ca
     }
 
     /**
-     * Computes the time from pending fields. The field values are recomputed too, but which fields
-     * count as set stays as it was, as on the JDK by probe.
+     * Computes the time from pending fields, without {@link #computeFields}: reading a field does
+     * that. Which fields count as set stays as it was, as on the JDK by probe
+     * (tests/fixtures/CalendarPendingCompare.java).
      */
     public long getTimeInMillis() {
         if (!isTimeSet) {
             computeTime();
             isTimeSet = true;
-            computeFieldsKeepingRecord();
         }
         return time;
     }
@@ -323,22 +321,9 @@ public abstract class Calendar implements Serializable, Cloneable, Comparable<Ca
      * after it, and a calendar whose computation never gets there keeps its record.
      */
     final void recordComputed() {
-        if (!recordFrozen) {
-            setCount = 0;
-            Arrays.fill(holds, true);
-            Arrays.fill(isSet, true);
-        }
-    }
-
-    /** {@link #computeFields}, for a caller that wants the values and no change to the record. */
-    final void computeFieldsKeepingRecord() {
-        boolean outer = recordFrozen;
-        recordFrozen = true;
-        try {
-            computeFields();
-        } finally {
-            recordFrozen = outer;
-        }
+        setCount = 0;
+        Arrays.fill(holds, true);
+        Arrays.fill(isSet, true);
     }
 
     protected void complete() {
@@ -561,8 +546,6 @@ public abstract class Calendar implements Serializable, Cloneable, Comparable<Ca
             copy.isSet = isSet.clone();
             copy.holds = holds.clone();
             copy.setOrder = setOrder.clone();
-            // A copy made in the middle of a computation is not in one.
-            copy.recordFrozen = false;
             copy.zone = (TimeZone) zone.clone();
             return copy;
         } catch (CloneNotSupportedException e) {
