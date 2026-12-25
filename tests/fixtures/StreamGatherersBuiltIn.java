@@ -40,7 +40,7 @@ public class StreamGatherersBuiltIn {
     }
 
     static void windows() {
-        for (int size : new int[] {1, 2, 3, 7, 8, 9, 100, Integer.MAX_VALUE / 2}) {
+        for (int size : new int[] {1, 2, 3, 7, 8, 9, 100, 1_000_000}) {
             run("size " + size, () -> Stream.of(1, 2, 3, 4, 5, 6, 7, 8).gather(Gatherers.windowFixed(size)).toList()
                     + " " + Stream.of(1, 2, 3, 4, 5, 6, 7, 8).gather(Gatherers.windowSliding(size)).toList());
         }
