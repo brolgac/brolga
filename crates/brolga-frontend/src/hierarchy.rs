@@ -1266,6 +1266,7 @@ const fn native(
 }
 
 const STRING: &str = "java/lang/String";
+const ARRAYS: &str = "java/util/Arrays";
 
 /// The native methods the null-check pass trusts never to return null. A test checks that
 /// lowering sends every call of each to the runtime.
@@ -1305,6 +1306,27 @@ pub const NATIVE_NONNULL_RETURNS: &[NativeNonnullReturn] = &[
         true,
     ),
     native(STRING, "replace", "(CC)Ljava/lang/String;", false),
+    native(STRING, "charsOf", "(Ljava/lang/String;)[C", true),
+    native(
+        STRING,
+        "repeated",
+        "(Ljava/lang/String;I)Ljava/lang/String;",
+        true,
+    ),
+    native(ARRAYS, "copyElements", "([ZII)[Z", true),
+    native(ARRAYS, "copyElements", "([BII)[B", true),
+    native(ARRAYS, "copyElements", "([CII)[C", true),
+    native(ARRAYS, "copyElements", "([SII)[S", true),
+    native(ARRAYS, "copyElements", "([III)[I", true),
+    native(ARRAYS, "copyElements", "([JII)[J", true),
+    native(ARRAYS, "copyElements", "([FII)[F", true),
+    native(ARRAYS, "copyElements", "([DII)[D", true),
+    native(
+        ARRAYS,
+        "copyElements",
+        "([Ljava/lang/Object;II)[Ljava/lang/Object;",
+        true,
+    ),
 ];
 
 fn seed_native_nonnull_returns(nullness: &mut NullnessMetadata) {

@@ -1624,3 +1624,15 @@ fn bounded_random_draws_match_openjdk() {
 fn random_calls_the_overridable_methods_openjdk_calls() {
     assert_fixture_parity_all_modes("RandomCalls", &[]);
 }
+
+#[test]
+fn copied_arrays_and_strings_match_the_jvm() {
+    assert_fixture_parity_all_modes("FreshCopies", &[]);
+}
+
+/// A collection at every allocation, in a debug build, which also fills the memory a copy is
+/// handed with a pattern.
+#[test]
+fn copies_show_no_old_memory_when_every_allocation_collects() {
+    assert_fixture_parity_all_modes("FreshCopies", &[("JRT_GC_STRESS", "1")]);
+}

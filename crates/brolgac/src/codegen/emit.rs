@@ -13,15 +13,16 @@ use brolga_frontend::{
 };
 use brolga_rt::RemovedCheck;
 use brolga_rt::gc::{
-    ARRAY_PAYLOAD_OFFSET, CLASS_FLAG_BOOLEAN_ARRAY, FRAME_HEADER_WORD, GC_ALIGN, GC_HEADER_SIZE,
-    GC_HEADER_SIZE_SHIFT, GC_HEADER_WORD_OFFSET, INLINE_ARRAY_MAX_TOTAL_SIZE, align_gc_payload,
-    size_class_for, slab_header_word,
+    ARRAY_PAYLOAD_OFFSET, CLASS_FLAG_ARRAY, CLASS_FLAG_BOOLEAN_ARRAY, FRAME_HEADER_WORD, GC_ALIGN,
+    GC_HEADER_SIZE, GC_HEADER_SIZE_SHIFT, GC_HEADER_WORD_OFFSET, INLINE_ARRAY_MAX_TOTAL_SIZE,
+    align_gc_payload, size_class_for, slab_header_word,
 };
 use brolga_rt::proof_checks::DISPATCH_VTABLE;
 use brolga_rt::tasks::{THIN_COUNT_SHIFT, THIN_MAX};
 use cranelift_codegen::ir::{
-    AbiParam, Block as ClifBlock, BlockArg, GlobalValue, Inst, InstBuilder, MemFlagsData,
-    Signature, StackSlotData, StackSlotKind, Type as ClifType, Value as ClifValue,
+    AbiParam, Block as ClifBlock, BlockArg, GlobalValue, Inst, InstBuilder, InstructionData,
+    MemFlagsData, Opcode, Signature, StackSlotData, StackSlotKind, Type as ClifType,
+    Value as ClifValue, ValueDef,
     condcodes::{FloatCC, IntCC},
     types,
 };
@@ -742,6 +743,86 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
 
     fn null_locations(&self) -> NullLocations {
         NullLocations::new(self.chain, self.null_chain)
+    }
+
+    /// Branches around a `System.arraycopy` of no elements that the runtime would return from
+    /// without doing anything: both arrays are of one array class and both positions lie within
+    /// theirs. Leaves the builder in the block for the call, which is to jump to the returned
+    /// block. `None`, and no code, for a constant length other than 0.
+    fn skip_empty_arraycopy(&mut self, args: &[ClifValue]) -> Option<ClifBlock> {
+        let &[src, src_pos, dst, dst_pos, length] = args else {
+            unreachable!("arraycopy takes five arguments");
+        };
+        let dfg = &self.builder.func.dfg;
+        if let ValueDef::Result(inst, _) = dfg.value_def(length)
+            && let InstructionData::UnaryImm {
+                opcode: Opcode::Iconst,
+                imm,
+            } = dfg.insts[inst]
+            && imm.bits() != 0
+        {
+            return None;
+        }
+        let ptr_ty = self.ptr_ty();
+        let trusted = MemFlagsData::trusted();
+        let checks = self.builder.create_block();
+        let classes = self.builder.create_block();
+        let ranges = self.builder.create_block();
+        let call = self.builder.create_block();
+        let done = self.builder.create_block();
+        self.builder.ins().brif(length, call, &[], checks, &[]);
+
+        self.builder.switch_to_block(checks);
+        let has_src = self.builder.ins().icmp_imm_u(IntCC::NotEqual, src, 0);
+        let has_dst = self.builder.ins().icmp_imm_u(IntCC::NotEqual, dst, 0);
+        let both = self.builder.ins().band(has_src, has_dst);
+        self.builder.ins().brif(both, classes, &[], call, &[]);
+
+        self.builder.switch_to_block(classes);
+        let meta = self
+            .builder
+            .ins()
+            .load(ptr_ty, trusted, src, OBJECT_CLASS_META_OFFSET);
+        let dst_meta = self
+            .builder
+            .ins()
+            .load(ptr_ty, trusted, dst, OBJECT_CLASS_META_OFFSET);
+        let flags = self
+            .builder
+            .ins()
+            .load(types::I32, trusted, meta, CLASS_META_FLAGS_OFFSET);
+        let array = self
+            .builder
+            .ins()
+            .band_imm_u(flags, i64::from(CLASS_FLAG_ARRAY));
+        let same = self.builder.ins().icmp(IntCC::Equal, meta, dst_meta);
+        let none = self.builder.ins().iconst(types::I32, 0);
+        let kind = self.builder.ins().select(same, array, none);
+        self.builder.ins().brif(kind, ranges, &[], call, &[]);
+
+        // Unsigned, so that a negative position is out of range too.
+        self.builder.switch_to_block(ranges);
+        let src_length = self
+            .builder
+            .ins()
+            .load(types::I32, trusted, src, ARRAY_LENGTH_OFFSET);
+        let dst_length = self
+            .builder
+            .ins()
+            .load(types::I32, trusted, dst, ARRAY_LENGTH_OFFSET);
+        let in_src = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThanOrEqual, src_pos, src_length);
+        let in_dst = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThanOrEqual, dst_pos, dst_length);
+        let within = self.builder.ins().band(in_src, in_dst);
+        self.builder.ins().brif(within, done, &[], call, &[]);
+
+        self.builder.switch_to_block(call);
+        Some(done)
     }
 
     /// Calls `symbol`, which raises `NullPointerException` for a null reference, with the
@@ -2661,8 +2742,13 @@ impl EmitCranelift for JrtCallRuntimeOp {
             ret_ty,
         )?;
         let callee_ref = cx.module.declare_func_in_func(callee_id, cx.builder.func);
+        let skip = (sym == "jrt_system_arraycopy").then(|| cx.skip_empty_arraycopy(&args));
         // An instance method the runtime implements checks its own receiver.
         let call_inst = cx.call_reporting_null(|cx| cx.builder.ins().call(callee_ref, &args));
+        if let Some(Some(done)) = skip {
+            cx.builder.ins().jump(done, &[]);
+            cx.builder.switch_to_block(done);
+        }
         if ret_ty.is_some() {
             let res = cx.builder.inst_results(call_inst)[0];
             let pliron_res = src_op.deref(cx.ctx).get_result(0);
