@@ -1075,9 +1075,10 @@ impl CSignature {
 /// What may be assumed about it: nothing but its signature. It may read and write any memory
 /// outside the heap, and whatever else the process holds, and it has effects even when its result
 /// is unused, so no pass may remove, merge, repeat or move it across a load or store. It counts
-/// as a call to the load eliminator. It leaves no exception pending, runs no Java code, allocates
-/// nothing in the heap and switches no Java thread, so no collection happens during it and C is
-/// given no heap address. What makes the address and the arguments safe runs before it.
+/// as a call to the load eliminator. It leaves no exception pending. C can call Java back, which
+/// runs any code and collects, so the references live across it are in its stack map; no Java
+/// thread switches during it, and C is given no heap address. What makes the address and the
+/// arguments safe runs before it.
 #[pliron_op(
     name = "java.c_call",
     format = "$java_c_call_signature `(` operands(CharSpace(`,`)) `)`",

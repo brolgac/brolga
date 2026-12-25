@@ -44,6 +44,15 @@ struct CShape {
     returns_segment: bool,
 }
 
+/// What a call to C uses that a lifetime covers.
+#[derive(Clone, Copy)]
+enum InUse {
+    /// The function that the handle, this value, holds.
+    Held(Value),
+    /// A segment that the call passes.
+    Passed(Value),
+}
+
 /// The C type that stands for `ty`, and whether it is a segment. `None` for a type no layout
 /// carries, which no handle has.
 fn carried(ty: &JvmType) -> Option<(CType, bool)> {
@@ -464,7 +473,8 @@ impl<'a> MethodLifter<'a> {
                 vec![args[0]],
             )?
             .expect("passedFunction gives an address");
-        let value = self.emit_c_call(&mut cur, pc, function, args, shape, 1)?;
+        let library = InUse::Passed(args[0]);
+        let value = self.emit_c_call(&mut cur, pc, (function, library), args, shape, 1)?;
         let out = JavaBrOp::new(self.ctx, join_bb, value.into_iter().collect());
         out.get_operation().insert_at_back(cur, self.ctx);
 
@@ -490,7 +500,7 @@ impl<'a> MethodLifter<'a> {
         let function = self
             .emit_virtual(bb, pc, "function", "()J", vec![call])?
             .expect("function gives an address");
-        self.emit_c_call(bb, pc, function, args, shape, first)
+        self.emit_c_call(bb, pc, (function, InUse::Held(call)), args, shape, first)
     }
 
     /// Calls C at `function` with the site's arguments from `first` on, each segment checked and
@@ -499,7 +509,7 @@ impl<'a> MethodLifter<'a> {
         &mut self,
         bb: &mut Ptr<BasicBlock>,
         pc: usize,
-        function: Value,
+        (function, library): (Value, InUse),
         args: &[Value],
         shape: &CShape,
         first: usize,
@@ -520,6 +530,22 @@ impl<'a> MethodLifter<'a> {
                 arg
             });
         }
+        // A callback runs Java during the call, which must not free what C uses. Every check has
+        // been made, so nothing here throws.
+        let mut held = Vec::new();
+        if self.upcalls {
+            held.push(library);
+            held.extend(
+                args.iter()
+                    .zip(&shape.segments)
+                    .skip(first)
+                    .filter(|&(_, &segment)| segment)
+                    .map(|(&arg, _)| InUse::Passed(arg)),
+            );
+        }
+        for &what in &held {
+            self.emit_lifetime(bb, pc, what, true)?;
+        }
         let signature = CSignature {
             params: shape.signature.params[first..].to_vec(),
             result: shape.signature.result,
@@ -527,7 +553,37 @@ impl<'a> MethodLifter<'a> {
         let result = signature.result.map(|c| self.c_value_type(c));
         let op = JavaCCallOp::new(self.ctx, &signature, function, passed, result);
         op.get_operation().insert_at_back(*bb, self.ctx);
-        Ok(result.map(|_| op.get_operation().deref(self.ctx).get_result(0)))
+        let value = result.map(|_| op.get_operation().deref(self.ctx).get_result(0));
+        for &what in held.iter().rev() {
+            self.emit_lifetime(bb, pc, what, false)?;
+        }
+        Ok(value)
+    }
+
+    /// Acquires or releases the lifetime of what one call to C uses.
+    fn emit_lifetime(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        pc: usize,
+        what: InUse,
+        acquire: bool,
+    ) -> Result<(), FrontendError> {
+        match what {
+            InUse::Passed(segment) => {
+                let name = if acquire { "acquire" } else { "release" };
+                let descriptor = format!("(L{MEMORY_SEGMENT};)V");
+                self.emit_static(bb, pc, REGION, name, &descriptor, vec![segment])?;
+            }
+            InUse::Held(call) => {
+                let name = if acquire {
+                    "acquireFunction"
+                } else {
+                    "releaseFunction"
+                };
+                self.emit_virtual(bb, pc, name, "()V", vec![call])?;
+            }
+        }
+        Ok(())
     }
 
     /// The type of the Java value that stands for `ty`.

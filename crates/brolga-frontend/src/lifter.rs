@@ -186,6 +186,8 @@ struct MethodBodies<'c> {
     lambda_sites: LambdaSiteMap,
     /// The generated class that each call of `findStatic` or `findVirtual` goes to.
     handle_sites: handles::Sites,
+    /// Whether the program makes stubs through which C calls Java.
+    upcalls: bool,
     /// How the entry class is launched, when the program has one.
     launch: Option<Launch>,
     sources: ConcreteMethods,
@@ -587,6 +589,7 @@ impl<'a> BodyLifter<'a, '_> {
                     symbol,
                     &bodies.lambda_sites,
                     &bodies.handle_sites,
+                    bodies.upcalls,
                     self.metadata,
                     self.op_locations,
                     self.op_methods,
@@ -1036,6 +1039,7 @@ fn load_program<'c>(
                 var_finds: vars.finds,
                 var_accesses: vars.accesses,
             },
+            upcalls: handles.upcalls,
             launch,
             sources: ConcreteMethods(sources),
             order,
@@ -1107,6 +1111,7 @@ fn lift_method(
     mangled_sym: &str,
     lambda_sites: &LambdaSiteMap,
     handle_sites: &handles::Sites,
+    upcalls: bool,
     metadata: &ProgramMetadata,
     op_locations: &mut FxHashMap<Ptr<Operation>, BytecodeSite>,
     op_methods: &mut FxHashMap<Ptr<Operation>, MethodId>,
@@ -1223,6 +1228,7 @@ fn lift_method(
         overpass: None,
         lambda_sites,
         handle_sites,
+        upcalls,
         func_region,
         instructions,
         handlers,
@@ -1373,6 +1379,7 @@ struct MethodLifter<'a> {
     overpass: Option<OverpassFrame>,
     lambda_sites: &'a LambdaSiteMap,
     handle_sites: &'a handles::Sites,
+    upcalls: bool,
     func_region: Ptr<Region>,
     instructions: &'a [Instruction],
     handlers: Vec<ResolvedHandler>,
@@ -2931,6 +2938,21 @@ impl<'a> MethodLifter<'a> {
                 let (class_idx, nat_idx) = self.cp.try_get_interface_method_ref(*idx)?;
                 let site =
                     self.resolve_call_site(*class_idx, *nat_idx, true, "invokeinterface", stack)?;
+                // The runtime has the code that C enters for x86-64 only.
+                if !cfg!(target_arch = "x86_64")
+                    && site.owner == "java/lang/foreign/Linker"
+                    && site.name == "upcallStub"
+                {
+                    return Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
+                        FindingKind::MissingImplementation {
+                            class: site.owner.to_string(),
+                            owner: site.owner.to_string(),
+                            name: site.name.to_string(),
+                            descriptor: site.descriptor.to_string(),
+                        },
+                        self.location_for_pc(pc),
+                    ))));
+                }
                 if let Some(thrown) =
                     self.lift_mismatched_call(bb, Invoke::Interface, true, &site, pc)?
                 {

@@ -64,7 +64,7 @@ use crate::{
     },
     lowering::{SYSTEM_STREAM_FIELDS, UNCAUGHT_HANDLER},
     program_facts::{self, ProgramFact, ProgramFacts},
-    shutdown,
+    shutdown, upcalls,
     why::{DispatchPair, EdgeKind, GraphNode, ReachGraph},
 };
 
@@ -944,6 +944,10 @@ impl Analysis<'_> {
                 || RawNode::Method(symbol.to_owned()),
                 EdgeKind::Registration,
             );
+            // The runtime calls the method that runs callbacks, in a program that makes stubs.
+            if symbol == *upcalls::OPEN_SYMBOL {
+                self.reach(&upcalls::RUN_SYMBOL);
+            }
             // The runtime calls the hooks' runner, in a program that can register a hook.
             if symbol == *shutdown::ADD_SYMBOL {
                 self.reach(&shutdown::RUNNER_SYMBOL);

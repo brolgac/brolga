@@ -35,6 +35,11 @@ const METHOD_HANDLE: &str = "java/lang/invoke/MethodHandle";
 const LOOKUPS: &str = "brolga/internal/Lookups";
 const HANDLE_PREFIX: &str = "brolga/internal/Handle$";
 const BOUND: &str = "__jrtBound";
+const UPCALLABLE: &str = "brolga/internal/foreign/Upcallable";
+const DECLARES_EXCEPTIONS: &str = "brolga/internal/foreign/DeclaresExceptions";
+const UPCALLS: &str = "brolga/internal/foreign/Upcalls";
+const UPCALL: &str = "__jrtUpcall";
+const NATIVE_MEMORY: &str = "brolga/internal/NativeMemory";
 const BOUND_DESCRIPTOR: &str = "(Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;";
 
 /// How a handle calls its target.
@@ -64,6 +69,8 @@ struct Member {
     invoke: Invoke,
     /// The class the call instruction names.
     owner: String,
+    /// The internal names in its `throws` clause.
+    exceptions: Vec<String>,
 }
 
 impl Classes<'_> {
@@ -85,6 +92,7 @@ impl Classes<'_> {
                 visibility: Visibility::Public,
                 invoke: Invoke::Virtual,
                 owner: class.to_owned(),
+                exceptions: Vec::new(),
             });
         }
         for declarer in self.search_order(class) {
@@ -137,6 +145,7 @@ impl Classes<'_> {
                     visibility: method.visibility,
                     invoke,
                     owner,
+                    exceptions: method.declared_exceptions.clone(),
                 });
             }
         }
@@ -148,6 +157,7 @@ impl Classes<'_> {
                 visibility: Visibility::Public,
                 invoke: Invoke::Virtual,
                 owner: OBJECT.to_owned(),
+                exceptions: Vec::new(),
             });
         }
         members
@@ -210,6 +220,8 @@ struct Generator<'a> {
     classes: Classes<'a>,
     /// The descriptor of every `invokeExact`.
     called: &'a BTreeSet<String>,
+    /// Whether the program makes stubs, so that C can call a handle of primitives.
+    upcalls: bool,
     lookup_classes: &'a BTreeSet<String>,
     generated: Vec<ClassFile<'static>>,
     handles: usize,
@@ -249,11 +261,20 @@ impl Generator<'_> {
             .take_while(|p| is_reference(p))
             .count();
         // The number of bound values that the last handle with code holds.
-        let last = (0..=bindable)
-            .rev()
-            .find(|&bound| self.called.contains(&target.type_after(bound)));
+        let last = (0..=bindable).rev().find(|&bound| {
+            self.called.contains(&target.type_after(bound)) || self.upcallable(target, bound)
+        });
         let Some(last) = last else {
             builder.method_type(code, &target.type_after(0))?;
+            if let Some(exceptions) = self.declared(target, 0) {
+                code.push(builder.text(&exceptions)?);
+                return builder.call_static(
+                    code,
+                    METHOD_HANDLE,
+                    "__jrtThrowing",
+                    "(Ljava/lang/invoke/MethodType;Ljava/lang/String;)Ljava/lang/invoke/MethodHandle;",
+                );
+            }
             return builder.call_static(
                 code,
                 METHOD_HANDLE,
@@ -290,6 +311,27 @@ impl Generator<'_> {
         builder.call_special(code, &name, "<init>", "()V")
     }
 
+    /// Whether C can call the handle of `target` with `bound` leading values held.
+    fn upcallable(&self, target: &Target<'_>, bound: usize) -> bool {
+        self.upcalls
+            && !target.parameters[bound..].iter().any(|p| is_reference(p))
+            && !is_reference(&target.result)
+    }
+
+    /// What `upcallStub` refuses the handle of `target` with `bound` leading values held for: the
+    /// exceptions its method declares, as a JVM lists them. A bound handle declares none.
+    fn declared(&self, target: &Target<'_>, bound: usize) -> Option<String> {
+        let exceptions = &target.member.exceptions;
+        if !self.upcalls || bound != 0 || exceptions.is_empty() {
+            return None;
+        }
+        let classes: Vec<String> = exceptions
+            .iter()
+            .map(|name| format!("class {}", name.replace('/', ".")))
+            .collect();
+        Some(format!("[{}]", classes.join(", ")))
+    }
+
     /// The class `name` of the handle of `target` with `bound` leading values held, which
     /// `bindTo` turns into one of the class `next`.
     fn handle_class(
@@ -302,7 +344,15 @@ impl Generator<'_> {
         let descriptor = target.type_after(bound);
         let invokable = self.called.contains(&descriptor);
         let invoker = invoker_name(&descriptor);
-        let interfaces: &[&str] = if invokable { &[&invoker] } else { &[] };
+        let upcallable = self.upcallable(target, bound);
+        let declared = self.declared(target, bound);
+        let interfaces: Vec<&str> = invokable
+            .then_some(invoker.as_str())
+            .into_iter()
+            .chain(upcallable.then_some(UPCALLABLE))
+            .chain(declared.is_some().then_some(DECLARES_EXCEPTIONS))
+            .collect();
+        let interfaces = interfaces.as_slice();
         let mut builder = Builder::final_class(name, METHOD_HANDLE, interfaces)?;
         let held = &target.parameters[..bound];
         for (i, ty) in held.iter().enumerate() {
@@ -335,7 +385,29 @@ impl Generator<'_> {
             Some((code, slot)),
         )?;
 
-        if invokable {
+        if upcallable {
+            let (code, locals) = Self::upcall_body(&mut builder, name, bound, target)?;
+            builder.method(
+                MethodAccessFlags::PUBLIC,
+                UPCALL,
+                "(J)J",
+                Some((code, locals)),
+            )?;
+        }
+
+        if let Some(exceptions) = declared {
+            let mut code = Code::default();
+            code.push(builder.text(&exceptions)?);
+            code.push(Instruction::Areturn);
+            builder.method(
+                MethodAccessFlags::PUBLIC,
+                "__jrtExceptions",
+                "()Ljava/lang/String;",
+                Some((code, 1)),
+            )?;
+        }
+
+        if invokable || upcallable {
             let (code, locals) = self.invoke_body(&mut builder, name, bound, target)?;
             builder.method(
                 MethodAccessFlags::PUBLIC,
@@ -374,6 +446,69 @@ impl Generator<'_> {
             )?;
         }
         Ok(builder.class)
+    }
+
+    /// `__jrtUpcall(long words)`: reads each argument from its word, calls `invoke`, and makes
+    /// the result a word.
+    fn upcall_body(
+        builder: &mut Builder,
+        name: &str,
+        bound: usize,
+        target: &Target<'_>,
+    ) -> Result<(Code, u16), FrontendError> {
+        let mut code = Code::default();
+        code.push(Instruction::Aload_0);
+        for (i, ty) in target.parameters[bound..].iter().enumerate() {
+            code.push(Instruction::Lload_1);
+            let offset = builder
+                .class
+                .constant_pool
+                .add_long(i64::try_from(8 * i).expect("a method takes at most 255 arguments"))?;
+            code.push(Instruction::Ldc2_w(offset));
+            code.push(Instruction::Ladd);
+            builder.call_static(&mut code, NATIVE_MEMORY, "getLong", "(J)J")?;
+            match ty.as_str() {
+                "J" => {}
+                "Z" => builder.call_static(&mut code, UPCALLS, "truth", "(J)Z")?,
+                "D" => builder.call_static(
+                    &mut code,
+                    "java/lang/Double",
+                    "longBitsToDouble",
+                    "(J)D",
+                )?,
+                narrow => {
+                    code.push(Instruction::L2i);
+                    match narrow {
+                        "B" => code.push(Instruction::I2b),
+                        "C" => code.push(Instruction::I2c),
+                        "S" => code.push(Instruction::I2s),
+                        "F" => builder.call_static(
+                            &mut code,
+                            "java/lang/Float",
+                            "intBitsToFloat",
+                            "(I)F",
+                        )?,
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let method = builder.method_ref(name, INVOKE, &target.type_after(bound), false)?;
+        code.push(Instruction::Invokevirtual(method));
+        match target.result.as_str() {
+            "J" => {}
+            "V" => code.push(Instruction::Lconst_0),
+            "D" => {
+                builder.call_static(&mut code, "java/lang/Double", "doubleToRawLongBits", "(D)J")?
+            }
+            "F" => {
+                builder.call_static(&mut code, "java/lang/Float", "floatToRawIntBits", "(F)I")?;
+                code.push(Instruction::I2l);
+            }
+            _ => code.push(Instruction::I2l),
+        }
+        code.push(Instruction::Lreturn);
+        Ok((code, 3))
     }
 
     fn invoke_body(
@@ -668,6 +803,8 @@ impl Generator<'_> {
         reference: &str,
     ) -> Result<Code, FrontendError> {
         let member = Member {
+            // It gives no handle, so its `throws` clause is not asked for.
+            exceptions: Vec::new(),
             name: member.name.to_owned(),
             descriptor: member.descriptor.to_owned(),
             declarer: declarer.to_owned(),
@@ -783,6 +920,7 @@ pub(super) fn generate(
     program: &[&ClassFile],
     facts: &[ClassFacts],
     called: &BTreeSet<String>,
+    upcalls: bool,
     lookup_classes: &BTreeSet<String>,
     lookups: Vec<Lookup>,
 ) -> Result<Plan, FrontendError> {
@@ -800,6 +938,7 @@ pub(super) fn generate(
             nest_hosts,
         },
         called,
+        upcalls,
         lookup_classes,
         generated: Vec::new(),
         handles: 0,
@@ -828,7 +967,10 @@ pub(super) fn generate(
         generator.lookup_class(&name, class, named)?;
         names.insert((class, named), name);
     }
-    let mut plan = Plan::default();
+    let mut plan = Plan {
+        upcalls,
+        ..Plan::default()
+    };
     let mut choosers = BTreeMap::new();
     let (mut any, mut narrowed) = (0, 0);
     for lookup in &lookups {
