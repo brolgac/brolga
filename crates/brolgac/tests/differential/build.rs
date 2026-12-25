@@ -3147,6 +3147,34 @@ fn why_steps(work: &Path, classes: &str, target: &str) -> Vec<serde_json::Value>
     why["chain"].as_array().expect("steps").clone()
 }
 
+/// Paths and files take text apart without `String.split`, so a program that uses them links no
+/// regex engine.
+#[test]
+fn a_program_with_paths_and_files_links_no_regex_engine() {
+    let work = TempDir::new().expect("temp dir");
+    let work = work.path();
+    let main = r#"package app;
+import java.nio.file.*;
+public class Main {
+    public static void main(String[] args) throws Exception {
+        Path file = Path.of(".").resolve("hello.txt");
+        System.out.println(file.getFileName() + " " + file.getNameCount() + file.endsWith("x"));
+        Files.writeString(file, "hi");
+        System.out.println(Files.readString(file) + Files.exists(file));
+        System.out.println(file.toRealPath(LinkOption.NOFOLLOW_LINKS));
+        System.out.println(Files.getFileStore(file).type());
+        System.out.println(Files.readAttributes(file, "size,isDirectory"));
+        try (var list = Files.list(Path.of("."))) {
+            System.out.println(list.count());
+        }
+    }
+}
+"#;
+    why_sources(work, "paths", &[("Main", main)], &[]);
+    let why = why_report(work, "paths", "java.util.regex.RegexCompiler");
+    assert_eq!(why["status"], "not_reached", "{why}");
+}
+
 /// Every generated factory implements one `create`, so each call to it dispatches to every
 /// provider and bundle class. A chain to a provider or a bundle's neighbour still runs through
 /// the lookup that lists it, and names no shared call beside it: with two services, one

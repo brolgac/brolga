@@ -798,7 +798,8 @@ public class RegexSemantics {
                 "\\x{d83d}\\ude00", "\\ud83d \\ude00", "\\ud83d # c\n \\ude00", "\\ud83d\\ x", "\\ud83d\\#\\ude00",
                 "\\ud83d \\u de0 0", "\\ud83d\\u", "\\ud83d\\u004", "\\ud83d\\ug", "\\ud83d\\", "\\ud83d\\U",
                 "\\ud83d\\\\Q\\Eude00", "[\\ud83d\\u]", "[a-\\ud83d\\ude00]", "\\ud83d\\u0041{2}",
-                "\\ud83d\\ude00{2}", "(?x)\\ud83d(?-x) \\ude00", "\\ud83d\\#", "(?<=\\ud83d\\ude00)A",
+                "\\ud83d\\ude00{2}", "(?x)\\ud83d(?-x) \\ude00", "\\ud83d\\#",
+                // A lookbehind over an escaped pair is in RegexLookbehindDocumented: the JVM misses it.
                 "\\ud83d\\udbff\\udc00",
                 // Three and four escapes in a row.
                 "\\ud83d\\ud83d\\ud83d\\ude00", "\\ud83d\\ud83d\\ud83d\\ud83d", "\\ud83d\\ude00\\ud83d\\ude00",

@@ -176,6 +176,23 @@ fn regex_semantics_match_openjdk() {
     assert_fixture_parity_all_modes("RegexSemantics", &[]);
 }
 
+#[test]
+fn regex_lookbehind_over_supplementary_characters_matches_openjdk() {
+    assert_fixture_parity_all_modes("RegexLookbehindSupplementary", &[]);
+}
+
+/// Where the JVM's lookbehind contradicts the documentation, the answer is checked against the
+/// same body matched forward, within one program.
+#[test]
+fn regex_lookbehind_agrees_with_a_forward_match() {
+    let out = run_fixture_natively("RegexLookbehindDocumented", &[], &[]);
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(
+        matches!(lines.as_slice(), ["captured 2 at 2", checked] if checked.starts_with("checked ")),
+        "{out}"
+    );
+}
+
 /// The group lookups by name refuse a null name, a name that no group has and a result with no
 /// match as the JVM does.
 #[test]

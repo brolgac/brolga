@@ -14,6 +14,7 @@ import java.util.Locale;
 import java.util.Objects;
 import brolga.internal.FileUris;
 import brolga.internal.NativeFiles;
+import brolga.internal.Pieces;
 import brolga.internal.RealPaths;
 import brolga.internal.StartDirectory;
 
@@ -168,7 +169,8 @@ final class UnixPath implements Path {
             if (path.equals("/")) {
                 names = new String[0];
             } else {
-                names = (isAbsolute() ? path.substring(1) : path).split("/", -1);
+                // The text has no trailing '/', so no name is dropped from the end.
+                names = Pieces.of(isAbsolute() ? path.substring(1) : path, '/');
             }
         }
         return names;

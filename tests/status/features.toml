@@ -855,9 +855,9 @@ name = "Regular expressions"
 status = "partial"
 size = "M"
 library_issues = [37]
-note = "`Pattern`, `Matcher` and the regex methods of `String`: flags, classes with intersections, Unicode properties and scripts, look-around, back references, named groups, regions, replacement and splitting. 53,835 generated cases compile, match, refuse and report as on the JVM, except for what this row lists. `\\X`, `\\b{g}`, `\\N{...}` and `Pattern.CANON_EQ` throw `UnsupportedOperationException` when the pattern is compiled."
-fixtures = ["RegexSemantics", "MatchResultNames"]
-tests = ["crates/brolgac/tests/differential/strings.rs::regex_battery_matches_openjdk"]
+note = "`Pattern`, `Matcher` and the regex methods of `String`: flags, classes with intersections, Unicode properties and scripts, look-around, back references, named groups, regions, replacement and splitting. 53,835 generated cases compile, match, refuse and report as on the JVM, except for what this row lists. `\\X`, `\\b{g}`, `\\N{...}` and `Pattern.CANON_EQ` throw `UnsupportedOperationException` when the pattern is compiled. A lookbehind counts in code points and never starts its body inside a surrogate pair, as the documentation reads. The JVM counts and steps by chars where no surrogate is written at or after the lookbehind, so there `(?<=\\x{1F600})`, `(?<=\\p{So})` or `(?<=..)` can miss after such characters, and `(?<=(.))` can capture half of one; it can also start inside a pair where surrogates are written."
+fixtures = ["RegexSemantics", "MatchResultNames", "RegexLookbehindSupplementary"]
+tests = ["crates/brolgac/tests/differential/strings.rs::regex_battery_matches_openjdk", "crates/brolgac/tests/differential/strings.rs::regex_lookbehind_agrees_with_a_forward_match"]
 run_probes = ["RegexConstructs"]
 
 [[runtime]]
@@ -1148,6 +1148,7 @@ note = "`File` (temporary files, delete-on-exit, permission and modification-tim
 fixtures = ["JavaIoFiles", "ReadersAndWriters", "UriConversions", "PathFromUriBytes", "PathFromUriNotText", "FileOutputCalls", "StandardStreamsClosed", "FileGaps415", "NioFiles", "FileDescriptorReuse", "NioFileSafety", "FilesCopyMove", "FilesMore", "FileRandomAccess", "FilePathResolution", "FilesWalkTree", "FilesAttributes", "FilesPermissions", "FilesLinks", "FileSizeLimit", "DefaultFileSystem412", "FileTime412", "ContentType412", "FileStore412", "DirectoryStream412", "SecureDirectoryStream466", "SecureDirectoryEdges466", "SecureDirectorySwap466", "SecureDirectoryCrossDevice466", "SecureClosingSet466", "AttributeTypes", "ForeignPaths", "GlobRandom412", "GlobClasses412", "CommonContentTypes412", "FileTimeRandom412", "FileAttributes548", "FileTimesSet548", "FileDifferences548", "RealNames548", "ClosedElement412", "UriFiles", "FilesWalkGone", "FilesAvailable"]
 tests = [
     "crates/brolgac/tests/differential/io.rs::a_path_uri_that_is_not_text_is_refused",
+    "crates/brolgac/tests/differential/build.rs::a_program_with_paths_and_files_links_no_regex_engine",
     "crates/brolgac/tests/differential/runtime.rs::a_low_soft_limit_on_open_files_is_raised_as_on_openjdk",
     "crates/brolgac/tests/differential/runtime.rs::a_low_hard_limit_on_open_files_is_reached_as_on_openjdk",
     "crates/brolgac/tests/differential/runtime.rs::the_limits_on_open_files_are_those_of_openjdk",
