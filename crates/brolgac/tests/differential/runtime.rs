@@ -2469,9 +2469,15 @@ fn the_shutdown_sequence_matches_openjdk_in_each_case() {
     // `main` has to wait in the stream before the signal comes.
     let waiting = [Step::Await("ready"), Step::Settle, Step::Signal(SIGTERM)];
     let ready = [Step::Await("ready"), Step::Signal(SIGTERM)];
+    // The hook has to close the stream before `main` can go on.
+    let [await_ready, settle, signal] = waiting;
+    let then_read = [await_ready, settle, signal, settle];
+    let then_typed = [await_ready, settle, signal, settle, Step::Input("typed\n")];
     for (mode, steps) in [
         ("closedWhileReading", &waiting[..]),
         ("closedWhileWriting", &waiting),
+        ("closedStandardIn", &then_typed),
+        ("closedStandardOut", &then_read),
         ("closedOnlyReader", &waiting),
         ("closedOnlyWriter", &waiting),
         ("arrayChangedWhileWriting", &waiting),

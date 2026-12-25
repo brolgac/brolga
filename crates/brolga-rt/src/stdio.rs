@@ -158,6 +158,7 @@ pub unsafe extern "C" fn jrt_fd_read(
     }
     // SAFETY: The caller checked the range.
     let data = unsafe { byte_range(bytes, off) };
+    let _transfer = shutdown::Transfer::begin(fd);
     loop {
         before_read(fd, bytes);
         // SAFETY: `data` points to `len` writable bytes.
@@ -367,6 +368,7 @@ pub unsafe extern "C" fn jrt_fd_write_hooked(
     let _entry = crate::throw_guard::enter_runtime_entry!(jrt_fd_write);
     // SAFETY: The caller checked the range.
     let mut data = unsafe { (bytes as *const u8).add(ARRAY_PAYLOAD_OFFSET + off as usize) };
+    let _transfer = shutdown::Transfer::begin(fd);
     let mut left = len as usize;
     while left > 0 {
         // SAFETY: `data` points to `left` readable bytes.
