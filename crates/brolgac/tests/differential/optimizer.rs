@@ -2348,12 +2348,14 @@ fn loops_are_peeled_where_a_first_iteration_gives_the_rest_something() {
         let symbol = mangle_method_symbol(entry, method, descriptor);
         extract_func_ir(opt.java_ir(), &symbol).matches(op).count()
     };
-    assert_eq!(count("uncaught", box_and_int, "java.array_get "), 2);
+    // Its bound is not the length, so the loop has a copy without checks beside the peeled
+    // iteration.
+    assert_eq!(count("uncaught", box_and_int, "java.array_get "), 3);
     assert_eq!(count("twoLatches", box_and_int, "java.array_get "), 2);
     assert_eq!(
         count("nested", "(LPeeledLoops$Box;II)I", "java.array_get "),
-        2,
-        "only the inner loop is peeled"
+        3,
+        "only the inner loop is peeled, and it has a copy without checks"
     );
     // Every loop that runs what could make a fact from its first iteration stale is peeled, or
     // its cases would test nothing: the close, and the call that lets another thread run, are
@@ -4240,4 +4242,64 @@ fn a_gap_the_optimizer_would_remove_stops_every_build() {
             assert_eq!(error.findings(), listed, "{entry}, {label}");
         }
     }
+}
+
+/// The loops whose bounds are tested once before them throw where the JVM throws, with every
+/// element before it written.
+#[test]
+fn a_loop_with_its_bounds_tested_before_it_runs_as_it_did() {
+    let (_, opt) = assert_fixture_parity_keeping_every_body("LoopBounds");
+    if optimizer_runs() {
+        assert!(opt.opt_stats.loops_versioned > 0, "{:?}", opt.opt_stats);
+    }
+}
+
+/// With the tests before a versioned loop allowing one element past the array, as a wrong
+/// optimizer would, the copy's access of that element aborts when proof checks trap.
+#[test]
+fn a_loop_bound_tested_too_widely_aborts_at_the_access() {
+    use std::os::unix::process::ExitStatusExt;
+
+    use brolga_frontend::mangle_method_symbol;
+
+    let entry = "LoopBoundsTrap";
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("LoopBoundsTrap.java")]);
+    let fill = mangle_method_symbol(entry, "fill", "([JI)V");
+    let planted = [fill.as_str()];
+    let run = |name: &str, loop_bounds_widened, args: &[&str]| {
+        let exe = workdir.path().join(name);
+        brolgac::testing::compile_program_removing(
+            &binaries,
+            entry,
+            runtime_staticlib(),
+            &exe,
+            OptConfig {
+                proof_checks: ProofChecks::Trap,
+                inline: false,
+                ..OptConfig::all_enabled()
+            },
+            brolgac::testing::WrongAnalysis {
+                loop_bounds_widened,
+                ..Default::default()
+            },
+        )
+        .expect("compilation must succeed");
+        Command::new(&exe).args(args).test_output(entry)
+    };
+    let honest = run("honest", &[], &["past"]);
+    assert_eq!(honest.status.code(), Some(0), "{honest:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&honest.stdout),
+        "Index 4 out of bounds for length 4\n3\n"
+    );
+
+    let trapped = run("trapped", &planted, &["past"]);
+    let stderr = String::from_utf8_lossy(&trapped.stderr);
+    assert_eq!(trapped.status.signal(), Some(libc::SIGABRT), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "an array bounds check the optimizer removed failed in {fill}"
+        )),
+        "{stderr}"
+    );
 }

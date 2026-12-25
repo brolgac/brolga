@@ -7,6 +7,7 @@
 //! - JVM-invariant & dominator-based null-check elimination (`null_check`)
 //! - Exact-type and subtype-check elimination (`type_check`)
 //! - Loop and guarded array bounds-check elimination (`bounds_check`)
+//! - Loop bounds tested once, before a copy of the loop (`loop_bounds`)
 
 pub mod bounds_check;
 pub mod cha;
@@ -20,6 +21,7 @@ pub mod field_facts;
 pub mod inline;
 pub mod load_elim;
 pub mod local_promote;
+pub mod loop_bounds;
 pub mod null_check;
 pub mod peel;
 mod receiver_check;
@@ -246,6 +248,8 @@ pub struct OptStats {
     pub type_checks_eliminated: usize,
     pub store_checks_elided: usize,
     pub bounds_checks_eliminated: usize,
+    /// Loops given a copy without bounds checks.
+    pub loops_versioned: usize,
     pub loads_eliminated: usize,
     pub loads_hoisted: usize,
     /// Static fields proven to hold one object of a known class (`singleton_fields`).
@@ -285,6 +289,9 @@ impl OpProvenance<'_> {
         }
         if let Some(callers) = self.frames.callers.get(&old).copied() {
             self.frames.callers.insert(new, callers);
+        }
+        if let Some(poll) = self.frames.polls.get(&old).copied() {
+            self.frames.polls.insert(new, poll);
         }
         if self.frames.borrowed.contains(&old) {
             self.frames.borrowed.insert(new);
@@ -382,6 +389,8 @@ pub struct Planted<'a> {
     pub guards_erased_by_order: &'a [&'a str],
     /// Functions in which load elimination takes a loop to write nothing in the heap.
     pub loop_writes_ignored: &'a [&'a str],
+    /// Functions in which the tests before a versioned loop allow one element past each array.
+    pub loop_bounds_widened: &'a [&'a str],
     /// Functions whose field writes the constant field facts overlook.
     pub field_writes_unwatched: &'a [&'a str],
 }
@@ -626,6 +635,12 @@ pub fn optimize_java_module(
     if config.bounds_check_elim {
         stats.bounds_checks_eliminated += bounds_check::run_bounds_check_elim(ctx, module, log);
         verify_pass(ctx, module, config, Pass::BoundsCheck)?;
+        // Last, so that it copies loops only for the checks every other proof left.
+        stats.loops_versioned =
+            loop_bounds::run_loop_bounds(ctx, module, planted.loop_bounds_widened, provenance, log);
+        if stats.loops_versioned > 0 {
+            verify_pass(ctx, module, config, Pass::LoopBounds)?;
+        }
     }
 
     match config.verify_ir {
