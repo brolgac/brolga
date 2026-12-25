@@ -85,7 +85,7 @@ A `SIGKILL` or a power cut leaves the folder behind. On Linux only root can reac
 
 A release has one archive for each system: Linux on x86-64, and macOS on Apple silicon. Steps 1 to 3 and 5 are done for both, each on a machine of its own system.
 
-1. Build it twice, from two clean checkouts of the release commit in different folders: `python3 scripts/dist.py --out <dir>`. On a Mac both builds need the same Command Line Tools, because the compiler names the version of their SDK. The release commit is the one that holds the notes, because the version string names it. Build once on a draft commit to rehearse, and again on the final one.
+1. Build it twice, from two clean checkouts of the release commit in different folders: `python3 scripts/dist.py --out <dir>`. On a Mac both builds need the same Command Line Tools, because the compiler names the version of their SDK. The release commit is the one that holds the notes, because the version string names it. Build once on a draft commit to rehearse, and again on the final one. For macOS the workflow "Mac archive", started by hand on the release commit, does steps 1 and 2 on GitHub's macOS 15 and runs every example from the archive. The run's page offers the archive for 14 days, and its log has the sha256.
 2. The two archives must be byte-identical. If they are not, stop; the release is not reproducible and that is a defect.
 3. `python3 scripts/dist_check.py` passes. It checks a test archive that it builds itself, so also compare every example from the real archive with the JVM.
 4. Write `sha256sum brolgac-<version>-*.tar.gz`, in a folder that holds the two final archives and nothing else, to `SHA256SUMS`. The checksum is not in the committed notes, because the archive names the commit that holds them.
