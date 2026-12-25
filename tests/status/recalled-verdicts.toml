@@ -5246,3 +5246,20 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-24"
 reason = "The first child that fails the fixed-length test settles this ordinary conjunction."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/ObjPipe.java"
+method = "ObjPipe.forEach(Consumer<?superT>)"
+sha256 = "93cf0cab8f2e16ee6991dede6db7a7061d8d9cd37c1413e0e362d6d544dbb424"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "StreamState forces the order of the three refusals, and that a spliterator source gets the null itself. Pushing a receiver into the source is this library's own design."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/ObjPipe.java"
+method = "ObjPipe.iterator()"
+sha256 = "2c262b31466deaaf3c48505370cf927795294ee5235338070468ab8504b191ef"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "Marks the stream as used and returns a new iterator over it. StreamState shows that a used stream refuses the call."
