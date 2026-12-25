@@ -19,7 +19,7 @@ use super::common::{
     compile_program_to_executable_with_opts, extract_func_ir, fixture, fixtures_dir,
     javac_class_dir, javac_with_stdlib, javac_with_stdlib_release, method_code,
     optimized_with_every_body, optimizer_runs, runtime_staticlib, stdlib_classes, stdlib_dir,
-    workspace_root,
+    test_build, workspace_root,
 };
 use crate::test_program::TestProgram;
 
@@ -2526,6 +2526,10 @@ fn fields_of_a_static_s_object_that_its_new_makes_constant_are_not_loaded() {
     assert_eq!(loads("gauges", "()I"), 2);
     // Neither a computed value nor one written on one path is a constant.
     assert_eq!(loads("computed", "()I"), 2);
+    // Another object's constructor writes `FIRST.rank`.
+    assert_eq!(loads("peers", "()I"), 1);
+    // A field written twice on the way through the constructor is left to its load.
+    assert_eq!(loads("twice", "()I"), 1);
     // Handles write both fields of `MAIN` and the static `spare`.
     assert_eq!(loads("dials", "()I"), 3);
     // The read of a static before its store still throws.
@@ -4357,5 +4361,63 @@ fn a_loop_bound_tested_too_widely_aborts_at_the_access() {
             "an array bounds check the optimizer removed failed in {fill}"
         )),
         "{stderr}"
+    );
+}
+
+/// A function with a large frame checks the stack even where it cannot recurse. A thread that
+/// calls a chain of them with its stack used up gets a `StackOverflowError`.
+#[test]
+fn a_chain_of_large_frames_at_the_end_of_a_stack_throws_instead_of_crashing() {
+    // Sixteen frames of 2,500 longs are more than the 256 KB a thread keeps below its limit.
+    const METHODS: usize = 16;
+    const LONGS: usize = 2500;
+    let class_name = "DeepBigFrames";
+    let mut source = format!(
+        "public class {class_name} {{
+    static void dive(long[] data) {{
+        try {{
+            dive(data);
+        }} catch (StackOverflowError deepest) {{
+            try {{
+                f0(data);
+            }} catch (StackOverflowError expected) {{
+            }}
+        }}
+    }}
+    public static void main(String[] args) throws InterruptedException {{
+        long[] data = new long[{LONGS}];
+        Thread thread = new Thread(() -> {{
+            dive(data);
+            System.out.println(\"returned\");
+        }});
+        thread.start();
+        thread.join();
+    }}
+"
+    );
+    for method in 0..METHODS {
+        source += &format!("    static long f{method}(long[] data) {{\n");
+        for i in 0..LONGS {
+            source += &format!("        long v{i} = data[{i}];\n");
+        }
+        // The values are loaded before the call and used after it, so the frame holds them.
+        if method + 1 < METHODS {
+            source += &format!("        long sum = f{}(data);\n", method + 1);
+        } else {
+            source += "        long sum = 1;\n";
+        }
+        for i in 0..LONGS {
+            source += &format!("        sum = 31 * sum + v{i};\n");
+        }
+        source += "        return sum;\n    }\n";
+    }
+    source += "}\n";
+    let dir = TempDir::new().expect("failed to create temp dir");
+    let path = dir.path().join(format!("{class_name}.java"));
+    fs::write(&path, source).expect("failed to write the source");
+    assert_multi_source_differential_parity(
+        &[path],
+        class_name,
+        test_build(OptConfig::all_enabled()),
     );
 }

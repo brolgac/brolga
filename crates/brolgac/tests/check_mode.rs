@@ -468,6 +468,25 @@ fn a_lookup_in_a_helper_with_other_callers_is_a_finding() {
     );
 }
 
+/// A helper whose handle a lookup itself can give has a caller that names any class, so its
+/// lookup names none.
+#[test]
+fn a_lookup_in_a_helper_that_a_lookup_can_give_is_a_finding() {
+    let source = workspace_root().join("tests/fixtures/findings/HelperThroughLookup.java");
+    let (_dir, paths) = compile_java_sources(&[source], &[]);
+    let report = check_program_bytes_with_stdlib(&read_classes(&paths), stdlib_classes())
+        .expect("the check runs");
+    let found = all_program_findings(&report);
+    assert!(
+        found.iter().any(|finding| {
+            matches!(finding.kind, FindingKind::DynamicMethodLookup { .. })
+                && finding.location.method_name == "call"
+        }),
+        "{:?}",
+        found.iter().map(|f| &f.kind).collect::<Vec<_>>()
+    );
+}
+
 /// A lookup by a computed name is a performance finding, and one by a constant name is not.
 /// `MethodHandleNames` has a method for each way a name is or is not a constant.
 #[test]

@@ -2045,6 +2045,33 @@ fn shutdown_hooks_match_openjdk() {
     });
 }
 
+/// A file that waits for deletion is still deleted at a signal once every hook has been removed.
+#[test]
+fn a_signal_deletes_a_file_after_the_last_hook_is_removed() {
+    let fixture = ModalFixture::new("DeleteAfterHookRemoved");
+    let steps = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
+    let in_folder = |how| {
+        let folder = TempDir::new().expect("temp dir");
+        let mut cmd = fixture.command(how, "", &[]);
+        cmd.current_dir(folder.path());
+        (folder, cmd)
+    };
+    let (folder, cmd) = in_folder(None);
+    let jvm = signalled_process(cmd, &steps, "DeleteAfterHookRemoved on the JVM");
+    assert!(!folder.path().join("gone").exists(), "the JVM deletes");
+    for how in fixture.compiled(false) {
+        let what = fixture.what(how, "");
+        let (folder, cmd) = in_folder(Some(how));
+        let (stdout, mut actual) =
+            test_program::signalled_output(&cmd, &what, |output, input, stop, signal| {
+                follow_steps(output, input, signal, stop, &steps)
+            });
+        actual.stdout = stdout;
+        assert_same_output(&what, &actual, &jvm);
+        assert!(!folder.path().join("gone").exists(), "{what}");
+    }
+}
+
 /// One step in driving a program that waits to be signalled.
 #[derive(Clone, Copy)]
 enum Step {
@@ -6449,6 +6476,15 @@ fn upcall_env() -> [(&'static str, &'static str); 1] {
         )
     });
     [("UPCALL_LIB", library)]
+}
+
+/// A callback takes each of more than 64 arguments as the kind C passed it.
+#[test]
+fn a_callback_with_more_than_64_arguments_takes_each_as_its_kind() {
+    if !CALLBACKS {
+        return;
+    }
+    assert_fixture_parity_all_modes("ForeignManyArguments", &[]);
 }
 
 #[test]
