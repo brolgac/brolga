@@ -31,6 +31,8 @@ public final class Pattern implements Serializable {
     private final int flags;
     final transient RegexCode code;
     private final transient HashMap<String, Integer> names;
+    /** The names of every pattern without a named group. Nothing writes to it. */
+    private static final HashMap<String, Integer> NO_NAMES = new HashMap<>();
 
     private Pattern(String pattern, int flags) {
         if ((flags & ~ALL_FLAGS) != 0) {
@@ -43,7 +45,8 @@ public final class Pattern implements Serializable {
         RegexParser parser = new RegexParser(pattern, flags);
         Rx tree = parser.parse();
         this.flags = parser.flags();
-        this.names = parser.names();
+        HashMap<String, Integer> named = parser.names();
+        this.names = named == null ? NO_NAMES : named;
         this.code = RegexCompiler.compile(tree, parser.groupCount(), parser.anchored(), parser.hasSurrogates(),
                 parser.hasWideClasses());
     }
