@@ -32,8 +32,6 @@ mod oracle;
 mod platform;
 mod test_stdlib;
 
-use platform::on_linux;
-
 use gated::{
     check_program_bytes_with_stdlib, check_reachable_program_bytes_with_stdlib,
     check_reachable_program_exceptions_with_stdlib,
@@ -716,10 +714,6 @@ fn assert_only_refused(report: &CheckReport, what: &str, expected: impl Fn(&Find
         "expected {what} to be refused for this system alone, got:\n{}",
         report.format_text()
     );
-}
-
-fn is_socket_refusal(kind: &FindingKind) -> bool {
-    matches!(kind, FindingKind::SocketsUnsupported { .. })
 }
 
 /// C calls back into Java on x86-64 only.
@@ -1445,7 +1439,6 @@ fn check_mode_clean_on_all_differential_fixtures() {
         tasks_dir.join("lib/Tasks.java"),
         tasks_dir.join("jvm/brolga/internal/TestHooks.java"),
     ];
-    let sockets = on_linux("needs a macOS port: sockets are refused there");
     let check_fixture = |fixture: &Path| {
         let task = fixture.starts_with(&tasks_dir);
         let mut sources = vec![fixture.to_path_buf()];
@@ -1463,8 +1456,6 @@ fn check_mode_clean_on_all_differential_fixtures() {
         let what = fixture.display().to_string();
         let entry = fixture.file_stem().and_then(|s| s.to_str()).expect("stem");
         let calls_back = entry.starts_with("ForeignUpcall") && !cfg!(target_arch = "x86_64");
-        let opens_sockets =
-            !sockets && (entry.starts_with("Socket") || entry == "ForeignUpcallSockets");
         // Fixtures under `gaps/` have gaps only in code that cannot execute.
         if !fixture.starts_with(&gaps_dir) {
             let whole = check_program_bytes_with_stdlib(&binaries, stdlib_classes())
@@ -1481,10 +1472,8 @@ fn check_mode_clean_on_all_differential_fixtures() {
             check_reachable_program_why_with_stdlib(&binaries, stdlib_classes(), entry, entry)
                 .expect("reachable check must not fail with hard error");
         let what_reached = format!("{what} (reachable)");
-        if calls_back || opens_sockets {
-            assert_only_refused(&reachable, &what_reached, |kind| {
-                calls_back && is_callback_refusal(kind) || opens_sockets && is_socket_refusal(kind)
-            });
+        if calls_back {
+            assert_only_refused(&reachable, &what_reached, is_callback_refusal);
         } else {
             assert_report_clean(&reachable, &what_reached);
         }

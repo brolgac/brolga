@@ -19,10 +19,6 @@ pub(super) struct Linux;
 const SETTINGS_SECTION: &str = ".brolga.settings";
 
 impl Platform for Linux {
-    fn without_sockets(&self) -> Option<&'static str> {
-        None
-    }
-
     fn binary_format(&self) -> BinaryFormat {
         BinaryFormat::Elf
     }

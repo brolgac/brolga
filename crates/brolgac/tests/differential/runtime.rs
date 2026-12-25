@@ -2312,7 +2312,7 @@ fn allow_preload(cmd: &mut Command) {
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
-    ignore = "needs a macOS port: sockets are refused there"
+    ignore = "needs a macOS port: the resolver is stood in for with `LD_PRELOAD`"
 )]
 fn a_lookup_that_never_returns_holds_up_nothing() {
     let fixture = ModalFixture::new("SocketStuck");
@@ -2678,9 +2678,6 @@ fn a_low_soft_limit_on_open_files_is_raised_as_on_openjdk() {
 /// The raised limit counts for sockets too: two descriptors for each connection.
 #[test]
 fn a_program_holds_more_connections_than_the_soft_limit_on_open_files() {
-    if !on_linux("needs a macOS port: sockets are refused there") {
-        return;
-    }
     let wanted = 500.min((hard_open_file_limit() - 100) / 2);
     let fixture = ModalFixture::new("SocketOpenFiles");
     assert_open_files_parity(
@@ -6229,7 +6226,7 @@ fn a_shutdown_hook_takes_a_callback() {
 /// time is up, also while another thread could run.
 #[test]
 fn a_callback_waits_for_sockets() {
-    if on_linux("needs a macOS port: sockets are refused there") && CALLBACKS {
+    if CALLBACKS {
         assert_fixture_parity_all_modes("ForeignUpcallSockets", &upcall_env());
     }
 }
@@ -6238,7 +6235,7 @@ fn a_callback_waits_for_sockets() {
 /// another thread's read of the same socket. That one ends by its time limit or with a report.
 #[test]
 fn a_callback_waits_for_a_socket_alone() {
-    if !on_linux("needs a macOS port: sockets are refused there") || !CALLBACKS {
+    if !CALLBACKS {
         return;
     }
     let (folder, program) = build_fixture_natively("ForeignUpcallSockets");

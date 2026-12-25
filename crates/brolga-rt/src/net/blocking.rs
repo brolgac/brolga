@@ -44,9 +44,9 @@ fn connect(
     if deadline.is_none() {
         return finish_connect(fd, address, deadline);
     }
-    set_blocking(fd, false)?;
+    sys::set_nonblocking(fd, true).map_err(Failure::Os)?;
     let result = finish_connect(fd, address, deadline);
-    set_blocking(fd, true)?;
+    sys::set_nonblocking(fd, false).map_err(Failure::Os)?;
     result
 }
 
@@ -74,15 +74,6 @@ fn finish_connect(
     }
 }
 
-fn set_blocking(fd: RawFd, blocking: bool) -> Result<(), Failure> {
-    let flags = if blocking { 0 } else { libc::O_NONBLOCK };
-    // SAFETY: Setting a socket's status flags has no preconditions.
-    if unsafe { libc::fcntl(fd, libc::F_SETFL, flags) } < 0 {
-        return Err(Failure::Os(sys::errno()));
-    }
-    Ok(())
-}
-
 pub(super) fn call(fd: RawFd, request: Request, timeout: u64) -> Result<Output<OwnedFd>, Failure> {
     let deadline = (timeout > 0).then(|| Instant::now() + Duration::from_millis(timeout));
     let wait = |events| match deadline {
@@ -93,7 +84,7 @@ pub(super) fn call(fd: RawFd, request: Request, timeout: u64) -> Result<Output<O
     match request {
         Request::Accept => {
             wait(libc::POLLIN)?;
-            let (new, peer) = sys::accept(fd, 0).map_err(os)?;
+            let (new, peer) = sys::accept(fd, false).map_err(os)?;
             Ok(Output::Accepted(new, peer))
         }
         Request::Connect(address) => {
