@@ -16,7 +16,7 @@
 | snakeyaml-engine | hard | a3c49d95687c | 137 | 1 / 1 | 225 / 226 | 1068 / 1069 | 1 | 1 | 1 | 0 |
 | commons-cli | hard | d74613321325 | 36 | 1 / 1 | 43 / 47 | 587 / 593 | 10 | 6 | 3 | 0 |
 | jbock | hard | 1ccf59c277d4 | 36 | 1 / 1 | 48 / 49 | 306 / 307 | 1 | 1 | 1 | 0 |
-| gson | hard | fcd416909db2 | 85 | 1 / 1 | 162 / 208 | 1094 / 1217 | 363 | 97 | 23 | 0 |
+| gson | hard | fcd416909db2 | 85 | 1 / 1 | 163 / 208 | 1097 / 1217 | 359 | 94 | 22 | 0 |
 | teavm-classlib | candidate | 96bc6bd76fb9 | 1079 | 1 / 1 | 1328 / 1537 | 11877 / 13129 | 3258 | 825 | 16 | 136 |
 
 ## Failures
@@ -25,7 +25,7 @@ None.
 
 ## Merged Ranked Gaps (Corpus Programs, Top 40)
 
-Across avian, benchmarksgame, are-we-fast-yet, j2cl-integration, commonmark-java, minimal-json, exp4j, snakeyaml-engine, commons-cli, jbock, gson. Ranked by program classes, then sources, methods and occurrences. 108 distinct gaps in all.
+Across avian, benchmarksgame, are-we-fast-yet, j2cl-integration, commonmark-java, minimal-json, exp4j, snakeyaml-engine, commons-cli, jbock, gson. Ranked by program classes, then sources, methods and occurrences. 105 distinct gaps in all.
 
 | # | Gap | Sources | Classes | Methods | Occurrences |
 | --- | --- | --- | --- | --- | --- |
@@ -72,7 +72,7 @@ Across avian, benchmarksgame, are-we-fast-yet, j2cl-integration, commonmark-java
 
 ## Merged Missing JDK Classes (Corpus Programs, Top 40)
 
-25 classes in all.
+24 classes in all.
 
 | # | Class | Sources | Classes | Methods |
 | --- | --- | --- | --- | --- |
@@ -93,14 +93,13 @@ Across avian, benchmarksgame, are-we-fast-yet, j2cl-integration, commonmark-java
 | 15 | `java/lang/reflect/AccessibleObject` | 1 | 3 | 3 |
 | 16 | `java/lang/reflect/InvocationTargetException` | 1 | 3 | 3 |
 | 17 | `java/io/ObjectInputStream` | 2 | 2 | 2 |
-| 18 | `java/net/InetAddress` | 1 | 2 | 4 |
-| 19 | `java/sql/Time` | 1 | 2 | 3 |
-| 20 | `java/io/ObjectStreamClass` | 1 | 1 | 1 |
-| 21 | `java/lang/invoke/SerializedLambda` | 1 | 1 | 1 |
-| 22 | `java/lang/reflect/Member` | 1 | 1 | 1 |
-| 23 | `java/net/MalformedURLException` | 1 | 1 | 1 |
-| 24 | `java/net/URISyntaxException` | 1 | 1 | 1 |
-| 25 | `java/net/URLDecoder` | 1 | 1 | 1 |
+| 18 | `java/sql/Time` | 1 | 2 | 3 |
+| 19 | `java/io/ObjectStreamClass` | 1 | 1 | 1 |
+| 20 | `java/lang/invoke/SerializedLambda` | 1 | 1 | 1 |
+| 21 | `java/lang/reflect/Member` | 1 | 1 | 1 |
+| 22 | `java/net/MalformedURLException` | 1 | 1 | 1 |
+| 23 | `java/net/URISyntaxException` | 1 | 1 | 1 |
+| 24 | `java/net/URLDecoder` | 1 | 1 | 1 |
 
 ## Compiler Gaps (Corpus Programs)
 

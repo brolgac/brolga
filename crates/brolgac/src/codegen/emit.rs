@@ -115,6 +115,18 @@ pub(super) trait ModuleEmitter {
 #[derive(Default)]
 pub(super) struct DataRefs(FxHashMap<DataId, GlobalValue>);
 
+/// The runtime's socket calls and name lookups that can wait.
+const SOCKET_WAITS: [&str; 8] = [
+    "jrt_names_lookup",
+    "jrt_names_reverse",
+    "jrt_net_urgent",
+    "jrt_net_accept",
+    "jrt_net_connect",
+    "jrt_net_read",
+    "jrt_net_write",
+    "jrt_net_close",
+];
+
 impl<M: Module> ModuleEmitter for M {
     fn pointer_type(&self) -> ClifType {
         self.target_config().pointer_type()
@@ -1002,6 +1014,18 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
                 "jrt_set_task_runner",
                 &[address, below_check, paths, name, tid],
             )?;
+            // With threads, a socket call that would block parks its thread instead. Every
+            // method is lowered before `main`, so the imports say which calls the program has.
+            if SOCKET_WAITS
+                .iter()
+                .any(|symbol| self.state.runtime_funcs.contains_key(*symbol))
+            {
+                let paths =
+                    self.module
+                        .declare_data("JRT_IO_PATHS", Linkage::Import, false, false)?;
+                let paths = self.data_address(paths);
+                self.call_runtime_void("jrt_set_io_paths", &[paths])?;
+            }
             if tables.calls_c {
                 self.call_runtime_void("jrt_native_task_guard", &[])?;
             }

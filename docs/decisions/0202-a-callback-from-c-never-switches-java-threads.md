@@ -9,6 +9,7 @@
 `Linker.upcallStub` gives C a function that calls Java, on x86-64, with numbers as arguments and result. All Java threads share one OS thread, and C's frames stay on that thread's stack until C returns. So another Java thread can't run while a callback is open. Agreed with the owner on 2026-12-23:
 
 - **`Thread.sleep` in a callback pauses the whole program, and `Thread.yield` does nothing.**
+- **A socket call or a name lookup in a callback holds the whole program too,** until the socket is ready, the answer is there or the time is up. A call that waits for another Java thread, such as a read whose sender is one, holds the program for good when it has no time limit. A read behind another thread's read of the same socket ends the program with a report.
 - **What could never finish ends the program with a report.** That is a `join`, a `wait` or a park without a time limit, and a monitor or a class initialization that another thread holds.
 - **A stop signal during a callback waits until C has returned,** and the hooks run then. A second signal ends the program without the hooks and names the call.
 

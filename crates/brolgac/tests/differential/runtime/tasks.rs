@@ -9,6 +9,7 @@
 
 use std::{
     fs,
+    os::unix::process::ExitStatusExt as _,
     path::PathBuf,
     process::{Command, Output},
 };
@@ -434,6 +435,53 @@ fn a_task_cannot_change_the_hooks_once_the_shutdown_has_begun() {
 #[test]
 fn tasks_without_a_start_report_none_live() {
     TaskProgram::build("TaskNoStart").assert_parity(&[]);
+}
+
+/// A stop signal ends a program that waits on a socket, after its hooks: beside a thread in
+/// `accept`, inside a `read` on the only thread, and beside a close that a helper thread is still
+/// lingering in. `System.exit` ends it beside waiting threads too. No wait for I/O is reported
+/// as a deadlock.
+#[test]
+fn a_program_that_waits_on_a_socket_ends_at_a_signal_as_on_openjdk() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let program = TaskProgram::build("SocketSignals");
+    let ended = |output: &Output| {
+        let by_signal = output.status.signal().map(|signal| 128 + signal);
+        (
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            output.status.code().or(by_signal),
+        )
+    };
+    for (mode, printed) in [
+        ("accept", ""),
+        ("accept-hook", "hook ran\n"),
+        ("read", ""),
+        ("read-hook", "hook ran\n"),
+        ("linger-hook", "hook ran\n"),
+        ("main-accept-hook", "hook ran\n"),
+        ("hook-closes", "main: Socket closed\nhook ran\n"),
+        ("hook-connects", "hook got 5\nhook ran\n"),
+        ("write-hook", "hook ran\n"),
+        ("connect-hook", "hook ran\n"),
+    ] {
+        let expected = (printed.to_owned(), Some(143));
+        let jvm = signal_once_ready(program.jvm_command(&[mode]), |_| ());
+        assert_eq!(ended(&jvm), expected, "{mode} on the JVM: {jvm:?}");
+        let native = run_signalled_after(&program, &[mode], &[], |pid| {
+            if mode == "linger-hook" {
+                let threads = fs::read_dir(format!("/proc/{pid}/task"))
+                    .expect("the program runs")
+                    .count();
+                assert!(threads > 1, "a helper thread lingers in the close");
+            }
+        });
+        assert_eq!(ended(&native), expected, "{mode}: {native:?}");
+        assert_eq!(String::from_utf8_lossy(&native.stderr), "", "{mode}");
+    }
+    program.assert_parity(&["exit"]);
+    program.assert_parity(&["daemon-write"]);
 }
 
 /// Runs `program` with `args`, sends SIGTERM once it prints "ready", and returns the rest of

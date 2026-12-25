@@ -41,7 +41,7 @@ use pliron::{
 };
 
 use super::{
-    InterfaceClasses, MAX_INLINE_RANGE_TESTS,
+    InterfaceClasses, MAX_INLINE_RANGE_TESTS, NATIVE_NAMES, NATIVE_SOCKETS,
     calls::{
         CallTarget, CallableFuncs, InlineStringCall, SymbolSet, classify_interface,
         classify_special, classify_static, classify_virtual,
@@ -76,6 +76,7 @@ use crate::{
         null_check::{CallTargets, Callee, with_call},
         unwrap_upcast,
     },
+    platform,
 };
 
 /// Per-function lowering context passed to every `LowerToJrt` implementation.
@@ -219,6 +220,8 @@ impl<'a> LowerCx<'a> {
             layout: self.layout,
             funcs: self.callable_funcs(),
             globals: self.defined_globals,
+            // Only a check asks for gaps while it lowers, and it checks for this system.
+            no_sockets: platform::host().without_sockets(),
         }
     }
 
@@ -1169,6 +1172,13 @@ impl LowerToJrt for JavaInvokeStaticOp {
     }
 
     fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
+        if let Some(system) = names.no_sockets
+            && [NATIVE_SOCKETS, NATIVE_NAMES].contains(&self.owner(ctx).as_str())
+        {
+            return Some(FindingKind::SocketsUnsupported {
+                system: system.to_owned(),
+            });
+        }
         self.target(ctx, names).into_gap()
     }
 }

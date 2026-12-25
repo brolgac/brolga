@@ -619,6 +619,7 @@ fn prune_to_reachable(
     proof_checks: ProofChecks,
     wrong_analysis: WrongAnalysis<'_>,
     record_edges: bool,
+    platform: &dyn platform::Platform,
 ) -> Result<(ProgramLayout, Reachability), CompilerError> {
     opt::domtree::clear_cache();
     lowering::bind_runtime_natives(&mut lifted.metadata);
@@ -648,6 +649,7 @@ fn prune_to_reachable(
         lifted,
         layout.view(&lifted.metadata),
         &reach.methods,
+        platform,
     ));
     if !findings.is_empty() {
         return Err(CompilerError::Unsupported(check::in_listing_order(
@@ -770,6 +772,7 @@ fn prepare<'a>(
     opt_config: &OptConfig,
     contents: Contents<'a>,
     times: &mut PhaseTimes,
+    platform: &dyn platform::Platform,
 ) -> Result<Prepared<'a>, CompilerError> {
     let Contents {
         wrong_analysis,
@@ -794,6 +797,7 @@ fn prepare<'a>(
             opt_config.proof_checks,
             wrong_analysis,
             opt_config.why.is_some(),
+            platform,
         )
     })?;
     // Constants are read before optimization moves them between methods.
@@ -940,6 +944,7 @@ pub(crate) fn exception_findings_report(
         ProofChecks::Trust,
         WrongAnalysis::default(),
         false,
+        platform::host(),
     )?;
     let snapshot = unthrown::LocalSnapshot::build(ctx, &lifted);
     let throws_analysis = if scope == ExceptionCheckScope::WholeProgram {
@@ -1007,6 +1012,7 @@ pub fn check_throws_with_stdlib(
         ProofChecks::Trust,
         WrongAnalysis::default(),
         false,
+        platform::host(),
     )?;
     let mut log = DecisionLog::off();
     let mut provenance = OpProvenance {
@@ -1045,6 +1051,7 @@ fn optimize_logged<'c>(
         ProofChecks::Trust,
         WrongAnalysis::default(),
         false,
+        platform::host(),
     )?;
     let mut sites = perf::written_features(ctx, &lifted);
     let mut log = DecisionLog::on();
@@ -1104,7 +1111,14 @@ pub(crate) fn run_lifted_jit_with(
     ) -> Result<FuncId, CompilerError>,
 ) -> Result<(i32, CompileArtifacts), CompilerError> {
     let mut times = PhaseTimes::default();
-    let prepared = prepare(ctx, &mut lifted, opt_config, contents, &mut times)?;
+    let prepared = prepare(
+        ctx,
+        &mut lifted,
+        opt_config,
+        contents,
+        &mut times,
+        platform::host(),
+    )?;
     let java_ir = ir_text(ctx, lifted.module, opt_config.keep_ir_text, &mut times);
     let lowered = lower_java_to_jrt(
         ctx,
@@ -1167,6 +1181,7 @@ fn compile_lifted_to_executable<'c>(
         ObjectOutput {
             path: object.path(),
             target: ObjectTarget::host,
+            platform: platform::host(),
         },
         opt_config,
         settings,
@@ -1223,6 +1238,8 @@ fn text_bytes(path: &Path) -> Result<u64, CompilerError> {
 struct ObjectOutput<'a> {
     path: &'a Path,
     target: fn(TargetCpu, VerifyCodegen) -> Result<ObjectTarget, CompilerError>,
+    /// The system `target` builds for.
+    platform: &'static dyn platform::Platform,
 }
 
 /// Compiles a lifted program to the object file `object`, which `link_executable` links.
@@ -1236,7 +1253,14 @@ fn compile_lifted_to_object<'c>(
     mut times: PhaseTimes,
 ) -> Result<(CompileArtifacts, Leftovers<'c>), CompilerError> {
     let settings_record = contents.settings_record;
-    let mut prepared = prepare(ctx, &mut lifted, opt_config, contents, &mut times)?;
+    let mut prepared = prepare(
+        ctx,
+        &mut lifted,
+        opt_config,
+        contents,
+        &mut times,
+        object.platform,
+    )?;
     let java_ir = ir_text(ctx, lifted.module, opt_config.keep_ir_text, &mut times);
     let lowered = times.time(Phase::Lower, || {
         lower_java_to_jrt(
@@ -1572,6 +1596,7 @@ pub mod testing {
             ObjectOutput {
                 path: obj_path,
                 target: ObjectTarget::apple_silicon,
+                platform: &crate::platform::MacOs,
             },
             &opt_config,
             ProgramSettings::default(),
@@ -1605,6 +1630,7 @@ pub mod testing {
             ObjectOutput {
                 path: obj_path,
                 target: ObjectTarget::host,
+                platform: crate::platform::host(),
             },
             &opt_config,
             settings,
@@ -1639,8 +1665,14 @@ pub mod testing {
     ) -> Result<ClassInitOutcome, CompilerError> {
         let ctx = &mut Context::new();
         let mut lifted = lift_program_bytes(ctx, class_binaries, entry_class)?;
-        let (_, reach) =
-            super::prune_to_reachable(ctx, &mut lifted, ProofChecks::Trust, wrong_analysis, false)?;
+        let (_, reach) = super::prune_to_reachable(
+            ctx,
+            &mut lifted,
+            ProofChecks::Trust,
+            wrong_analysis,
+            false,
+            crate::platform::host(),
+        )?;
         let mut guards = BTreeMap::new();
         let mut function_guards: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
         for (symbol, func) in crate::class_init::functions_by_symbol(ctx, lifted.module) {
@@ -1727,6 +1759,7 @@ pub mod testing {
             ProofChecks::Trap,
             WrongAnalysis::default(),
             false,
+            crate::platform::host(),
         )?;
         assert_eq!(
             reach.java_threads,

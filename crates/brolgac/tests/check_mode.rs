@@ -2133,7 +2133,7 @@ fn first_mistakes_say_what_to_do() {
         (
             "Connects",
             "public class Connects { public static void main(String[] args) throws Exception { \
-             new java.net.Socket().close(); } }",
+             new java.net.DatagramSocket().close(); } }",
         ),
     ]
     .map(|(name, text)| {
@@ -8398,7 +8398,7 @@ fn check_and_run_exit_3_exactly_when_the_build_would_be_refused() {
         (
             "Connects",
             "public class Connects { public static void main(String[] args) throws Exception { \
-             new java.net.Socket().close(); } }",
+             new java.net.DatagramSocket().close(); } }",
         ),
         (
             "Clean",
@@ -8491,7 +8491,7 @@ fn check_and_run_exit_3_exactly_when_the_build_would_be_refused() {
         &["--perf"],
         &["--check-exceptions=immediate"],
         &["--check-exceptions=transitive"],
-        &["--why=java.net.Socket"],
+        &["--why=java.net.DatagramSocket"],
         &["--throws-all"],
         &["--throws=Connects.main"],
     ] {

@@ -8,6 +8,7 @@
 use std::{
     ffi::CStr,
     ptr,
+    sync::OnceLock,
     sync::atomic::{AtomicPtr, Ordering},
 };
 
@@ -187,7 +188,7 @@ pub extern "C" fn jrt_fd_available(fd: i32) -> i32 {
 /// Codesets other than the four below fall back to UTF-8.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_locale_encoding() -> i32 {
-    stream_encoding(&locale_codeset()) as i32
+    stream_encoding(locale_codeset()) as i32
 }
 
 /// The encoding of file names on macOS, which is UTF-8 in every locale. Linux programs ask
@@ -201,7 +202,17 @@ pub extern "C" fn jrt_name_encoding() -> i32 {
 /// The codeset name of the locale the environment selects, such as `UTF-8` or
 /// `ANSI_X3.4-1968`. The C locale's codeset stands in when the machine lacks any locale the
 /// environment names, as `Locale.getDefault` does.
-pub(crate) fn locale_codeset() -> Vec<u8> {
+///
+/// Read once, with the only calls to `setlocale` the runtime makes: it must not run beside a
+/// thread that uses the locale, so the poller reads this before it starts any helper.
+pub(crate) fn locale_codeset() -> &'static [u8] {
+    static CODESET: OnceLock<Vec<u8>> = OnceLock::new();
+    CODESET.get_or_init(read_codeset)
+}
+
+fn read_codeset() -> Vec<u8> {
+    // Its answer is kept too, and the default locales ask for it later.
+    crate::locale::environment_locale_is_installed();
     #[cfg(target_os = "macos")]
     if !crate::locale::selects_a_codeset() {
         return b"UTF-8".to_vec();
@@ -272,8 +283,8 @@ pub(crate) fn decode_locale_bytes(bytes: &[u8]) -> String {
     }
     // Arguments are UTF-8 in every locale on macOS, as file names are.
     #[cfg(target_os = "macos")]
-    let locale_codeset = || b"UTF-8".to_vec();
-    match stream_encoding(&locale_codeset()) {
+    let locale_codeset = || b"UTF-8".as_slice();
+    match stream_encoding(locale_codeset()) {
         StreamEncoding::Ascii => bytes
             .iter()
             .map(|&b| if b.is_ascii() { b as char } else { '\u{fffd}' })
@@ -376,6 +387,38 @@ pub unsafe extern "C" fn jrt_fd_write_hooked(
 
 #[cfg(test)]
 mod tests {
+    /// A helper may be inside the resolver, which reads the locale, when a later caller asks.
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(miri, ignore = "Miri has no setlocale")]
+    fn the_codeset_is_read_without_selecting_the_locale_again() {
+        use std::ffi::CStr;
+
+        let _lock = crate::gc::TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let first = super::locale_codeset();
+        // SAFETY: A null name only queries, and the result is copied at once.
+        let selected = || unsafe {
+            CStr::from_ptr(libc::setlocale(libc::LC_CTYPE, std::ptr::null())).to_owned()
+        };
+        let before = selected();
+        // A locale the environment does not select here, so that selecting again would show.
+        let other = if before.as_c_str() == c"C" {
+            c"C.UTF-8"
+        } else {
+            c"C"
+        };
+        // SAFETY: The lock keeps the other tests of the locale away.
+        assert!(!unsafe { libc::setlocale(libc::LC_CTYPE, other.as_ptr()) }.is_null());
+        let again = super::locale_codeset();
+        let after = selected();
+        // SAFETY: As above.
+        unsafe { libc::setlocale(libc::LC_CTYPE, before.as_ptr()) };
+        assert_eq!(again, first);
+        assert_eq!(after.as_c_str(), other);
+    }
+
     use super::decode_utf8_like_jvm;
 
     #[cfg(target_os = "macos")]

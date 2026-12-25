@@ -1,3 +1,5 @@
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.io.InputStream;
 import java.text.DateFormat;
 import java.math.BigDecimal;
@@ -277,6 +279,13 @@ public class ExplanationReplacements {
     }
     // END replacement: URIAndURL
 
+    // BEGIN replacement: Sockets
+    static void exampleSockets() throws Exception {
+        InetAddress host = InetAddress.ofLiteral("127.0.0.1");
+        System.out.println(new InetSocketAddress(host, 8080));
+    }
+    // END replacement: Sockets
+
     // BEGIN replacement: Jar
     static void exampleJar() throws Exception {
         Path extracted = Files.createTempFile("extracted", ".txt");
@@ -351,6 +360,7 @@ public class ExplanationReplacements {
         exampleFileAttributes();
         exampleLogging();
         exampleURIAndURL();
+        exampleSockets();
         exampleJar();
         exampleJMX();
         exampleObservable();

@@ -305,6 +305,8 @@ pub enum FindingKind {
         name: String,
         descriptor: String,
     },
+    /// A socket operation in a build for a system on which sockets do not work yet.
+    SocketsUnsupported { system: String },
     /// A field accessed on a class that is not declared on that class or its superclasses.
     /// When `missing_class` is `Some`, that class (either `owner` or a missing ancestor in its
     /// hierarchy) is absent from the input and compiler built-ins.
@@ -823,6 +825,10 @@ impl fmt::Display for FindingKind {
                 f,
                 "no implementation for native method {owner}.{name}{descriptor}; JNI is not \
                  supported"
+            ),
+            Self::SocketsUnsupported { system } => write!(
+                f,
+                "sockets are not supported on {system} yet; java.net works on Linux"
             ),
             Self::UnresolvedField {
                 owner,
@@ -1505,6 +1511,7 @@ mod tests {
                 name: s("n"),
                 descriptor: s("()I"),
             },
+            FindingKind::SocketsUnsupported { system: s("macOS") },
             FindingKind::UnresolvedField {
                 owner: s("app/C"),
                 name: s("f"),

@@ -121,6 +121,10 @@ page = "URIAndURL"
 code = true
 
 [[replacement]]
+page = "Sockets"
+code = true
+
+[[replacement]]
 page = "Jar"
 code = true
 
