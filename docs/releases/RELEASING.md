@@ -134,7 +134,7 @@ The reviewer checks the milestone against its theme when adding an issue, and ag
 
 ## Names
 
-Each release has a name from cranes and their dancing or flight, one that anyone would recognise. The private 0.0.x releases used dances. 0.1.0, the first public release, is "First Dance". The name is in the heading of the notes and in the release title.
+Each release has a name from cranes and their dancing or flight, one that anyone would recognise. The private 0.0.x releases used dances. 0.1.0, the first public release, is "First Dance". 0.2.0 is "Taking Wing". The name is in the heading of the notes and in the release title.
 
 ## GitHub protection on the public release day (owner)
 
