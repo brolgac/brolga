@@ -13,8 +13,16 @@ public class ForeignCallLoading {
         } catch (NullPointerException e) {
             System.out.println(name + " ! NullPointerException");
         } catch (Throwable e) {
-            System.out.println(name + " ! " + e.getClass().getName() + ": " + e.getMessage());
+            System.out.println(name + " ! " + e.getClass().getName() + ": " + shown(e.getMessage()));
         }
+    }
+
+    /** The message without the folders it lists, where this JVM's build has others than ours. */
+    static String shown(String message) {
+        int folders = message.indexOf(" in java.library.path: ");
+        return folders < 0 || System.getenv("FOREIGN_HIDE_FOLDERS") == null
+                ? message
+                : message.substring(0, folders);
     }
 
     static void v(String name, Runnable action) {

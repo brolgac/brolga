@@ -6362,8 +6362,23 @@ fn loading_a_c_library_matches_openjdk() {
         .parent()
         .and_then(Path::to_str)
         .expect("the library is in a folder");
-    let env = [("FOREIGN_LIB", library), ("LD_LIBRARY_PATH", folder)];
+    let mut env = vec![("FOREIGN_LIB", library), ("LD_LIBRARY_PATH", folder)];
+    if !jvm_searches_multiarch_folders() {
+        env.push(("FOREIGN_HIDE_FOLDERS", "1"));
+    }
     assert_fixture_parity_all_modes("ForeignCallLoading", &env);
+}
+
+/// Whether this JVM looks for libraries in the host's multiarch folders, as the builds of Debian
+/// and Ubuntu do. A compiled program does so on every host that has them, whichever JVM is there.
+fn jvm_searches_multiarch_folders() -> bool {
+    let settings = oracle::java()
+        .args(["-XshowSettings:properties", "-version"])
+        .output()
+        .expect("run the JVM");
+    let settings = String::from_utf8_lossy(&settings.stderr);
+    assert!(settings.contains("java.library.path"), "{settings}");
+    settings.contains("-linux-gnu/jni")
 }
 
 /// A question about a closed library runs none of its code: it neither loads the library again nor
