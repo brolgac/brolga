@@ -37,6 +37,8 @@ impl RawAddress {
         let len = match address {
             SocketAddr::V4(address) => {
                 let raw = libc::sockaddr_in {
+                    #[cfg(target_os = "macos")]
+                    sin_len: size_of::<libc::sockaddr_in>() as u8,
                     sin_family: libc::AF_INET as libc::sa_family_t,
                     sin_port: address.port().to_be(),
                     sin_addr: libc::in_addr {
@@ -50,6 +52,8 @@ impl RawAddress {
             }
             SocketAddr::V6(address) => {
                 let raw = libc::sockaddr_in6 {
+                    #[cfg(target_os = "macos")]
+                    sin6_len: size_of::<libc::sockaddr_in6>() as u8,
                     sin6_family: libc::AF_INET6 as libc::sa_family_t,
                     sin6_port: address.port().to_be(),
                     sin6_flowinfo: 0,
@@ -111,13 +115,44 @@ fn read_address(
     Ok((result, address))
 }
 
-/// A new stream socket of `family`, with `flags` in its type.
-pub(crate) fn socket(family: i32, flags: i32) -> Result<OwnedFd, Errno> {
+/// A new stream socket of `family`, which no `exec` passes on.
+pub(crate) fn socket(family: i32, nonblocking: bool) -> Result<OwnedFd, Errno> {
+    #[cfg(target_os = "linux")]
+    let kind =
+        libc::SOCK_STREAM | libc::SOCK_CLOEXEC | if nonblocking { libc::SOCK_NONBLOCK } else { 0 };
+    #[cfg(target_os = "macos")]
+    let kind = libc::SOCK_STREAM;
     // SAFETY: `socket` has no preconditions.
-    let fd =
-        done(unsafe { libc::socket(family, libc::SOCK_STREAM | libc::SOCK_CLOEXEC | flags, 0) })?;
+    let fd = done(unsafe { libc::socket(family, kind, 0) })?;
     // SAFETY: The descriptor is new and nothing else owns it.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    #[cfg(target_os = "macos")]
+    set_flags(fd.as_raw_fd(), nonblocking)?;
+    Ok(fd)
+}
+
+/// What Linux sets as it makes a socket.
+#[cfg(target_os = "macos")]
+fn set_flags(fd: RawFd, nonblocking: bool) -> Result<(), Errno> {
+    close_on_exec(fd)?;
+    // SAFETY: Setting a socket's `SIGPIPE` flag has no preconditions.
+    done(unsafe { libc::fcntl(fd, libc::F_SETNOSIGPIPE, 1) })?;
+    set_nonblocking(fd, nonblocking)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn close_on_exec(fd: RawFd) -> Result<(), Errno> {
+    // SAFETY: Setting a descriptor's flags has no preconditions.
+    done(unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) })?;
+    Ok(())
+}
+
+/// Sets the status flags of a socket or a pipe, which has no other that a program sets.
+pub(crate) fn set_nonblocking(fd: RawFd, nonblocking: bool) -> Result<(), Errno> {
+    let flags = if nonblocking { libc::O_NONBLOCK } else { 0 };
+    // SAFETY: Setting a descriptor's status flags has no preconditions.
+    done(unsafe { libc::fcntl(fd, libc::F_SETFL, flags) })?;
+    Ok(())
 }
 
 /// Moves a new descriptor above the three standard ones. A program started with one of those
@@ -160,6 +195,12 @@ pub(crate) fn option(fd: RawFd, level: i32, name: i32) -> Result<i32, Errno> {
     Ok(value)
 }
 
+/// The option whose linger time is in seconds. On macOS `SO_LINGER` is another.
+#[cfg(target_os = "linux")]
+const LINGER: i32 = libc::SO_LINGER;
+#[cfg(target_os = "macos")]
+const LINGER: i32 = libc::SO_LINGER_SEC;
+
 /// How long a close of this socket waits for its data to be sent, in seconds, when it waits.
 pub(crate) fn linger(fd: RawFd) -> Result<Option<i32>, Errno> {
     let mut value = libc::linger {
@@ -172,7 +213,7 @@ pub(crate) fn linger(fd: RawFd) -> Result<Option<i32>, Errno> {
         libc::getsockopt(
             fd,
             libc::SOL_SOCKET,
-            libc::SO_LINGER,
+            LINGER,
             (&raw mut value).cast(),
             &mut len,
         )
@@ -190,7 +231,7 @@ pub(crate) fn set_linger(fd: RawFd, seconds: Option<i32>) -> Result<(), Errno> {
         libc::setsockopt(
             fd,
             libc::SOL_SOCKET,
-            libc::SO_LINGER,
+            LINGER,
             (&raw const value).cast(),
             libc::socklen_t::try_from(size_of::<libc::linger>()).expect("a linger is short"),
         )
@@ -223,18 +264,52 @@ pub(crate) fn peer_address(fd: RawFd) -> Result<SocketAddr, Errno> {
     read_address(|address, len| unsafe { libc::getpeername(fd, address, len) }).map(|(_, a)| a)
 }
 
-/// The next connection of a listening socket, with `flags` on its descriptor. A connection that
+/// One connection, not passed on by `exec`, and as `nonblocking` says.
+///
+/// # Safety
+///
+/// `address` and `len` must be as `accept(2)` takes them.
+#[cfg(target_os = "linux")]
+unsafe fn accept_one(
+    fd: RawFd,
+    address: *mut libc::sockaddr,
+    len: *mut libc::socklen_t,
+    nonblocking: bool,
+) -> i32 {
+    let flags = libc::SOCK_CLOEXEC | if nonblocking { libc::SOCK_NONBLOCK } else { 0 };
+    // SAFETY: The caller's.
+    unsafe { libc::accept4(fd, address, len, flags) }
+}
+
+/// # Safety
+///
+/// `address` and `len` must be as `accept(2)` takes them.
+#[cfg(target_os = "macos")]
+unsafe fn accept_one(
+    fd: RawFd,
+    address: *mut libc::sockaddr,
+    len: *mut libc::socklen_t,
+    _: bool,
+) -> i32 {
+    // SAFETY: The caller's.
+    unsafe { libc::accept(fd, address, len) }
+}
+
+/// The next connection of a listening socket, blocking or not. A connection that
 /// the peer gave up before it was taken is passed over.
-pub(crate) fn accept(fd: RawFd, flags: i32) -> Result<(OwnedFd, SocketAddr), Errno> {
+pub(crate) fn accept(fd: RawFd, nonblocking: bool) -> Result<(OwnedFd, SocketAddr), Errno> {
     loop {
         let accepted = read_address(|address, len| {
             // SAFETY: `read_address` gives room for any address and its length.
-            unsafe { libc::accept4(fd, address, len, libc::SOCK_CLOEXEC | flags) }
+            unsafe { accept_one(fd, address, len, nonblocking) }
         });
         match accepted {
             Ok((new, address)) => {
                 // SAFETY: The descriptor is new and nothing else owns it.
                 let new = unsafe { OwnedFd::from_raw_fd(new) };
+                // The new socket has the listener's status flags, so both are set here.
+                #[cfg(target_os = "macos")]
+                set_flags(new.as_raw_fd(), nonblocking)?;
                 return Ok((above_standard(new)?, address));
             }
             Err(libc::EINTR | libc::ECONNABORTED) => {}
@@ -287,10 +362,17 @@ pub(crate) unsafe fn receive(fd: RawFd, into: *mut u8, len: usize) -> Result<usi
     }
 }
 
-/// Sends some of `bytes`, with `flags` beside the one that keeps `SIGPIPE` away.
+/// Keeps a send from raising `SIGPIPE`.
+#[cfg(target_os = "linux")]
+const NO_SIGPIPE: i32 = libc::MSG_NOSIGNAL;
+/// [`set_flags`] turns the signal off for the whole descriptor (fcntl(2), `F_SETNOSIGPIPE`).
+#[cfg(target_os = "macos")]
+const NO_SIGPIPE: i32 = 0;
+
+/// Sends some of `bytes`, with `flags`. A peer that has gone gives `EPIPE`.
 pub(crate) fn send(fd: RawFd, bytes: &[u8], flags: i32) -> Result<usize, Errno> {
     loop {
-        let flags = libc::MSG_NOSIGNAL | flags;
+        let flags = NO_SIGPIPE | flags;
         // SAFETY: The slice is valid for its length.
         let sent = unsafe { libc::send(fd, bytes.as_ptr().cast(), bytes.len(), flags) };
         match count(sent) {

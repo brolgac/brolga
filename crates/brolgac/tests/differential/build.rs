@@ -3487,10 +3487,6 @@ fn an_unwritable_standard_stream_never_ends_the_run_with_a_panic() {
 /// A program with sockets and no threads makes blocking calls, so it takes nothing of the poller
 /// from the system. One with threads does.
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: sockets are refused there"
-)]
 fn a_program_with_sockets_links_only_what_it_uses() {
     use object::{Object, ObjectSymbol};
 
@@ -3520,11 +3516,17 @@ fn a_program_with_sockets_links_only_what_it_uses() {
         .expect("the program builds");
         let bytes = fs::read(&exe).unwrap();
         let file = object::File::parse(&*bytes).expect("the binary is an object file");
-        let imports = |name| {
-            file.dynamic_symbols()
-                .any(|symbol| symbol.is_undefined() && symbol.name() == Ok(name))
+        // Mach-O puts `_` before every name, and lists what it imports among its other symbols.
+        let (prefix, poller) = if cfg!(target_os = "macos") {
+            ("_", "_kqueue")
+        } else {
+            ("", "epoll_create1")
         };
-        assert_eq!(imports("epoll_create1"), polls, "{class}");
+        let imports = file
+            .symbols()
+            .chain(file.dynamic_symbols())
+            .any(|symbol| symbol.is_undefined() && symbol.name() == Ok(poller));
+        assert_eq!(imports, polls, "{class}");
         // The entry the program's own object asks the runtime for: a runtime built without
         // optimizing keeps every entry in every binary.
         let object_path = dir.path().join("program.o");
@@ -3538,41 +3540,42 @@ fn a_program_with_sockets_links_only_what_it_uses() {
         .expect("the program compiles");
         let bytes = fs::read(&object_path).unwrap();
         let object = object::File::parse(&*bytes).expect("an object");
-        let looks_up = object
-            .symbols()
-            .any(|symbol| symbol.is_undefined() && symbol.name() == Ok("jrt_names_lookup"));
+        let looks_up = object.symbols().any(|symbol| {
+            symbol.is_undefined() && symbol.name() == Ok(&format!("{prefix}jrt_names_lookup"))
+        });
         assert_eq!(looks_up, resolves, "{class}");
     }
 }
 
-/// macOS has no sockets yet: a program that can reach one is refused, and each finding says so.
+/// A program that reaches a socket or only looks names up builds for macOS, and its object asks
+/// the runtime for the entries.
 #[test]
-fn a_program_that_can_reach_a_socket_is_refused_for_macos() {
-    // One with sockets, and one that only looks names up.
-    for class in ["SocketLoopback", "SocketStuck"] {
+fn a_program_that_reaches_a_socket_builds_for_macos() {
+    use object::{Object, ObjectSymbol};
+
+    for (class, entry) in [
+        ("SocketLoopback", "_jrt_net_open"),
+        ("SocketStuck", "_jrt_names_lookup"),
+    ] {
         let (_classes, binaries) = javac_with_stdlib(&[fixture(&format!("{class}.java"))]);
         let dir = TempDir::new().unwrap();
-        let error = brolgac::testing::compile_program_to_apple_object(
+        let path = dir.path().join("apple.o");
+        brolgac::testing::compile_program_to_apple_object(
             &binaries,
             class,
-            &dir.path().join("apple.o"),
+            &path,
             OptConfig::default(),
             b"",
         )
-        .expect_err("a program with sockets");
-        let brolgac::CompilerError::Unsupported(findings) = error else {
-            panic!("{error}");
-        };
-        for finding in &findings {
-            assert_eq!(
-                finding.kind.to_string(),
-                "sockets are not supported on macOS yet; java.net works on Linux",
-                "{finding}"
-            );
-        }
-        // Every socket call the program reaches, where it is made.
-        let listed: Vec<_> = findings.iter().map(ToString::to_string).collect();
-        println!("{}", listed.join("\n"));
+        .expect("the program compiles");
+        let bytes = fs::read(&path).unwrap();
+        let object = object::File::parse(&*bytes).expect("an object");
+        assert!(
+            object
+                .symbols()
+                .any(|symbol| symbol.is_undefined() && symbol.name() == Ok(entry)),
+            "{class}"
+        );
     }
 }
 

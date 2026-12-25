@@ -12,9 +12,8 @@ use std::{
 };
 
 use super::{
-    Direction, Errno, IoHooks, Job, Output, Request, Source,
+    Direction, Errno, IoHooks, Job, Output, Poller, Request, Source,
     calls::{Calls, Failure, Turn},
-    epoll::Epoll,
 };
 use crate::{
     gc::{self, JrtObjectHeader},
@@ -24,14 +23,14 @@ use crate::{
 };
 
 thread_local! {
-    static CALLS: RefCell<Option<Calls<Epoll>>> = const { RefCell::new(None) };
+    static CALLS: RefCell<Option<Calls<Poller>>> = const { RefCell::new(None) };
 }
 
 /// Runs `f` on the calls under way, making the poller when there is none. `f` switches no task.
-fn with_calls<R>(f: impl FnOnce(&mut Calls<Epoll>) -> R) -> Result<R, Errno> {
+fn with_calls<R>(f: impl FnOnce(&mut Calls<Poller>) -> R) -> Result<R, Errno> {
     CALLS.with_borrow_mut(|calls| {
         if calls.is_none() {
-            *calls = Some(Calls::new(Epoll::new()?));
+            *calls = Some(Calls::new(Poller::new()?));
         }
         Ok(f(calls.as_mut().expect("just made")))
     })
