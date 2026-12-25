@@ -1,5 +1,6 @@
 package java.lang.invoke;
 
+import brolga.internal.foreign.Region;
 import java.lang.foreign.AddressLayout;
 import java.lang.foreign.MemorySegment;
 
@@ -26,6 +27,17 @@ final class BoundDowncallHandle extends DowncallHandle {
             throw new NullPointerException();
         }
         return passedFunction(given);
+    }
+
+    // A call asks for the address first, so the segment is one here.
+    @Override
+    public void acquireFunction() {
+        Region.acquire(given);
+    }
+
+    @Override
+    public void releaseFunction() {
+        Region.release(given);
     }
 
     @Override

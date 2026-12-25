@@ -82,6 +82,7 @@ UNOPT_SAMPLE = [
     "runtime::a_callback_waits_for_a_socket_alone",
     "runtime::a_closed_library_is_not_loaded_again",
     "runtime::a_deep_call_with_the_address_space_full_throws_and_runs_hooks",
+    "runtime::a_handle_bound_to_its_function_is_called_beside_callbacks",
     "runtime::a_jvm_option_the_runtime_lacks_is_refused_until_the_flag_skips_it",
     "runtime::a_relative_user_dir_gives_a_canonical_path_as_on_openjdk",
     "runtime::a_runtime_report_that_cannot_be_written_keeps_the_status",

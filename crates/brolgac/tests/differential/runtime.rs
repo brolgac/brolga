@@ -6460,6 +6460,14 @@ fn c_calls_back_into_java() {
 }
 
 #[test]
+fn a_handle_bound_to_its_function_is_called_beside_callbacks() {
+    if !CALLBACKS {
+        return;
+    }
+    assert_fixture_parity_all_modes("ForeignBoundCallback", &upcall_env());
+}
+
+#[test]
 fn a_thousand_callbacks_nest() {
     if !CALLBACKS {
         return;
