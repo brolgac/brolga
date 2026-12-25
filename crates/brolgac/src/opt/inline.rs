@@ -34,7 +34,7 @@ use pliron::{
         ops::{FuncOp, ModuleOp},
     },
     context::{Context, Ptr},
-    linked_list::ContainsLinkedList,
+    linked_list::{ContainsLinkedList, LinkedList},
     op::Op,
     operation::Operation,
     r#type::Typed,
@@ -226,9 +226,8 @@ pub(super) fn inline_round(
                 if best.as_ref().is_some_and(|&(found, ..)| found >= depth) {
                     continue;
                 }
-                let ops: Vec<Ptr<Operation>> = bb.deref(ctx).iter(ctx).collect();
-                for (idx, &op_ptr) in ops.iter().enumerate() {
-                    match site.decide(ctx, &ops, idx, &mut resolved) {
+                for op_ptr in bb.deref(ctx).iter(ctx) {
+                    match site.decide(ctx, op_ptr, &mut resolved) {
                         None => {}
                         Some(Err(blocker)) => log.inline(op_ptr, blocker),
                         Some(Ok(sym)) => {
@@ -296,9 +295,8 @@ pub(super) fn inline_round(
                 round,
             };
             for bb in caller_func.get_region(ctx).deref(ctx).iter(ctx) {
-                let ops: Vec<Ptr<Operation>> = bb.deref(ctx).iter(ctx).collect();
-                for (idx, &op_ptr) in ops.iter().enumerate() {
-                    match site.decide(ctx, &ops, idx, &mut resolved) {
+                for op_ptr in bb.deref(ctx).iter(ctx) {
+                    match site.decide(ctx, op_ptr, &mut resolved) {
                         None => {}
                         Some(Err(blocker)) => log.inline(op_ptr, blocker),
                         Some(Ok(_)) => {
@@ -355,20 +353,20 @@ struct SiteContext<'a> {
 }
 
 impl SiteContext<'_> {
-    /// The callee to inline at `ops[idx]`, why it cannot be inlined, or `None` when the op is
+    /// The callee to inline at `op`, why it cannot be inlined, or `None` when the op is
     /// not a call to a compiled method.
     fn decide(
         &self,
         ctx: &Context,
-        ops: &[Ptr<Operation>],
-        idx: usize,
+        op: Ptr<Operation>,
         resolved: &mut Resolved,
     ) -> Option<Result<String, InlineBlocker>> {
+        if !is_direct_call(ctx, op) {
+            return None;
+        }
         let target = resolved
-            .entry(ops[idx])
-            .or_insert_with(|| {
-                resolve_inlinable_target(ctx, ops[idx], self.metadata, self.summaries)
-            })
+            .entry(op)
+            .or_insert_with(|| resolve_inlinable_target(ctx, op, self.metadata, self.summaries))
             .clone()?;
         // The requested round says nothing about other calls: the round before has.
         if self.round == Round::Requested
@@ -383,10 +381,7 @@ impl SiteContext<'_> {
             Err(blocker) => return Some(Err(blocker)),
         };
         // Never inline at a call site immediately guarded by a local exception check.
-        let next_is_exc_check = ops
-            .get(idx + 1)
-            .is_some_and(|&next| Operation::is_op::<JavaCheckExceptionOp>(next, ctx));
-        if next_is_exc_check {
+        if is_in_try(ctx, op) {
             return Some(Err(InlineBlocker::InsideTryBlock));
         }
         if callee_sym == self.caller_sym {
@@ -431,6 +426,19 @@ impl SiteContext<'_> {
     }
 }
 
+/// Whether `op` is a static or special call, the only ops the inliner considers.
+fn is_direct_call(ctx: &Context, op: Ptr<Operation>) -> bool {
+    Operation::is_op::<JavaInvokeStaticOp>(op, ctx)
+        || Operation::is_op::<JavaInvokeSpecialOp>(op, ctx)
+}
+
+/// Whether a local exception check guards `op`.
+fn is_in_try(ctx: &Context, op: Ptr<Operation>) -> bool {
+    op.deref(ctx)
+        .get_next()
+        .is_some_and(|next| Operation::is_op::<JavaCheckExceptionOp>(next, ctx))
+}
+
 /// The inlinable callees `func`, named `sym`, calls directly, once per call.
 fn inlinable_calls(
     ctx: &Context,
@@ -441,16 +449,12 @@ fn inlinable_calls(
 ) -> Vec<String> {
     let mut calls = Vec::new();
     for bb in func.get_region(ctx).deref(ctx).iter(ctx) {
-        let ops: Vec<Ptr<Operation>> = bb.deref(ctx).iter(ctx).collect();
-        for (idx, &op_ptr) in ops.iter().enumerate() {
+        for op_ptr in bb.deref(ctx).iter(ctx) {
             let Some(Ok(target)) = resolve_inlinable_target(ctx, op_ptr, metadata, summaries)
             else {
                 continue;
             };
-            let in_try = ops
-                .get(idx + 1)
-                .is_some_and(|&next| Operation::is_op::<JavaCheckExceptionOp>(next, ctx));
-            if in_try || target == sym || summaries[&target].blocker.is_some() {
+            if is_in_try(ctx, op_ptr) || target == sym || summaries[&target].blocker.is_some() {
                 continue;
             }
             calls.push(target);
@@ -511,12 +515,8 @@ fn summarize_callee(
     let mut checked_leaf = round != Round::Direct && block_count <= 2;
 
     for bb in blocks {
-        let ops: Vec<Ptr<Operation>> = bb.deref(ctx).iter(ctx).collect();
-        op_count += ops
-            .iter()
-            .filter(|&&op| counts_as_work(ctx, op, traps))
-            .count();
-        for op_ptr in ops {
+        for op_ptr in bb.deref(ctx).iter(ctx) {
+            op_count += usize::from(counts_as_work(ctx, op_ptr, traps));
             if Operation::is_op::<JavaCheckExceptionOp>(op_ptr, ctx)
                 || Operation::is_op::<JavaCatchExceptionOp>(op_ptr, ctx)
                 || Operation::is_op::<JavaClearExceptionOp>(op_ptr, ctx)
