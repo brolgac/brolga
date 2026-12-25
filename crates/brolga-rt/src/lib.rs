@@ -121,6 +121,9 @@ pub enum RemovedCheck {
     /// A class whose initialization guard the compiler removed was neither initialized nor
     /// being initialized. The name is the function and the class.
     ClassInit = 9,
+    /// A load the optimizer removed or moved read a different value than the one used in its
+    /// place. The name is the function and what was read.
+    Load = 10,
 }
 
 impl RemovedCheck {
@@ -136,6 +139,7 @@ impl RemovedCheck {
             7 => Self::CheckCast,
             8 => Self::InstanceOfFold,
             9 => Self::ClassInit,
+            10 => Self::Load,
             _ => panic!("unknown removed check kind {raw}"),
         }
     }
@@ -150,6 +154,11 @@ impl RemovedCheck {
             Self::InstanceOfFold => {
                 return format!(
                     "an instanceof check the optimizer folded gave the wrong result in {name}"
+                );
+            }
+            Self::Load => {
+                return format!(
+                    "a load the optimizer removed would have given another value, in {name}"
                 );
             }
             Self::ClassInit => {
@@ -4591,58 +4600,6 @@ pub extern "C" fn jrt_drem(lhs: f64, rhs: f64) -> f64 {
     lhs % rhs
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn jrt_f2i(v: f32) -> i32 {
-    if v.is_nan() {
-        0
-    } else if v >= i32::MAX as f32 {
-        i32::MAX
-    } else if v <= i32::MIN as f32 {
-        i32::MIN
-    } else {
-        v as i32
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn jrt_f2l(v: f32) -> i64 {
-    if v.is_nan() {
-        0
-    } else if v >= i64::MAX as f32 {
-        i64::MAX
-    } else if v <= i64::MIN as f32 {
-        i64::MIN
-    } else {
-        v as i64
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn jrt_d2i(v: f64) -> i32 {
-    if v.is_nan() {
-        0
-    } else if v >= f64::from(i32::MAX) {
-        i32::MAX
-    } else if v <= f64::from(i32::MIN) {
-        i32::MIN
-    } else {
-        v as i32
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn jrt_d2l(v: f64) -> i64 {
-    if v.is_nan() {
-        0
-    } else if v >= i64::MAX as f64 {
-        i64::MAX
-    } else if v <= i64::MIN as f64 {
-        i64::MIN
-    } else {
-        v as i64
-    }
-}
-
 /// Resets the GC heap, metadata tables and `StringBuilder` pool after a JIT run.
 pub fn reset_runtime() {
     STRING_BUILDERS.with(|pool| pool.borrow_mut().clear());
@@ -4852,7 +4809,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 383 } else { 382 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 379 } else { 378 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -5939,10 +5896,6 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             rt1("jrt_sb_finish", jrt_sb_finish, MayThrow::Yes),
             rt2("jrt_frem", jrt_frem, MayThrow::No),
             rt2("jrt_drem", jrt_drem, MayThrow::No),
-            rt1("jrt_f2i", jrt_f2i, MayThrow::No),
-            rt1("jrt_f2l", jrt_f2l, MayThrow::No),
-            rt1("jrt_d2i", jrt_d2i, MayThrow::No),
-            rt1("jrt_d2l", jrt_d2l, MayThrow::No),
             rt1("jrt_gc_push_frame", gc::jrt_gc_push_frame, MayThrow::No),
             rt1("jrt_gc_pop_frame", gc::jrt_gc_pop_frame, MayThrow::No),
             rt1(
@@ -6878,11 +6831,6 @@ mod tests {
         jrt_throw_div_by_zero();
         assert_eq!(jrt_has_pending_exception(), 1);
         jrt_clear_exception();
-
-        assert_eq!(jrt_f2i(f32::NAN), 0);
-        assert_eq!(jrt_f2l(f32::INFINITY), i64::MAX);
-        assert_eq!(jrt_d2i(f64::NEG_INFINITY), i32::MIN);
-        assert_eq!(jrt_d2l(f64::NAN), 0);
 
         reset_runtime();
     }

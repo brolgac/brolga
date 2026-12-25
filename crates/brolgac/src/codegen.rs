@@ -33,6 +33,7 @@ use brolga_rt::upcalls::CSite;
 use cranelift_codegen::{
     CodegenError, CompiledCode, Context as ClifContext,
     control::ControlPlane,
+    entity::EntityRef,
     ir::{
         AbiParam, Block as ClifBlock, BlockArg, Function, InstBuilder, InstructionData,
         MemFlagsData, Opcode, Signature, SourceLoc, Type as ClifType, Value as ClifValue,
@@ -76,7 +77,7 @@ use crate::{
     jrt_dialect::{
         JrtCheckExceptionOp, JrtClassInitRecordOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtGlobalOp,
         JrtLocalLoadOp, JrtLocalStoreOp, JrtPollSignalOp, JrtPtrType, JrtRemovedMethodOp,
-        JrtUncalledMethodOp,
+        JrtUncalledMethodOp, JrtUnwindReturnOp,
     },
     layout::{
         ArrayMetaLayout, ClassLayout, ProgramLayout, RUNTIME_CLASSES, STRING_CLASS, offset_i32,
@@ -2053,9 +2054,11 @@ fn lower_function_body<M: Module>(
         value_map,
     );
 
+    let throwing = throwing_blocks(ctx, &src_blocks);
     for (bb_idx, &src_bb) in src_blocks.iter().enumerate() {
         let clif_bb = cx.block_map[&src_bb];
         cx.builder.switch_to_block(clif_bb);
+        let first_inner = cx.builder.func.dfg.num_blocks();
 
         if bb_idx == 0 {
             if cx.state.no_switch_data.is_some() && crate::no_switch::cannot_switch(ctx, jrt_func) {
@@ -2113,6 +2116,15 @@ fn lower_function_body<M: Module>(
             emitter.emit(&mut cx)?;
             cx.finish_op();
         }
+
+        // Out of line, so that the way past a throw falls through. The blocks the ops made go
+        // with theirs. The entry stays first.
+        if bb_idx > 0 && throwing.contains(&src_bb) {
+            cx.builder.set_cold_block(clif_bb);
+            for inner in first_inner..cx.builder.func.dfg.num_blocks() {
+                cx.builder.set_cold_block(ClifBlock::new(inner));
+            }
+        }
     }
 
     // Populate the shared abnormal unwind exit block.
@@ -2159,6 +2171,47 @@ fn lower_function_body<M: Module>(
         );
     }
     Ok(())
+}
+
+/// The blocks that can only end in a throw: those that leave by unwinding, and those whose
+/// successors all can only end in a throw.
+///
+/// It is the least such set, so a cycle stays warm, and so does whatever leads into one: a loop
+/// that ends only by throwing is not cold. A throw that a handler catches is cold only when the
+/// handler can only throw too. Each block joins once and each edge is counted once.
+fn throwing_blocks(ctx: &Context, blocks: &[Ptr<BasicBlock>]) -> FxHashSet<Ptr<BasicBlock>> {
+    let mut preds: FxHashMap<Ptr<BasicBlock>, Vec<Ptr<BasicBlock>>> = FxHashMap::default();
+    // The successor edges of each block that lead to a block not yet in the set.
+    let mut open: FxHashMap<Ptr<BasicBlock>, usize> = FxHashMap::default();
+    let mut work = Vec::new();
+    for &bb in blocks {
+        let unwinds = bb
+            .deref(ctx)
+            .get_tail()
+            .is_some_and(|op| Operation::is_op::<JrtUnwindReturnOp>(op, ctx));
+        if unwinds {
+            work.push(bb);
+        }
+        let succs = bb.deref(ctx).succs(ctx);
+        open.insert(bb, succs.len());
+        for succ in succs {
+            preds.entry(succ).or_default().push(bb);
+        }
+    }
+    let mut throwing = FxHashSet::default();
+    while let Some(bb) = work.pop() {
+        throwing.insert(bb);
+        for &pred in preds.get(&bb).into_iter().flatten() {
+            let left = open
+                .get_mut(&pred)
+                .expect("a predecessor is a block of the function");
+            *left -= 1;
+            if *left == 0 {
+                work.push(pred);
+            }
+        }
+    }
+    throwing
 }
 
 fn emit_zero_value(builder: &mut FunctionBuilder, ty: ClifType) -> ClifValue {
@@ -2681,15 +2734,9 @@ fn emit_binop<M: ModuleEmitter + ?Sized>(
     Ok(result)
 }
 
-fn emit_unary<M: ModuleEmitter + ?Sized>(
-    builder: &mut FunctionBuilder,
-    module: &mut M,
-    runtime_funcs: &mut FxHashMap<String, FuncId>,
-    kind: JavaUnaryOpKind,
-    input: ClifValue,
-) -> Result<ClifValue, CompilerError> {
+fn emit_unary(builder: &mut FunctionBuilder, kind: JavaUnaryOpKind, input: ClifValue) -> ClifValue {
     let ty = builder.func.dfg.value_type(input);
-    let result = match kind {
+    match kind {
         JavaUnaryOpKind::Neg => {
             if ty.is_float() {
                 builder.ins().fneg(input)
@@ -2722,38 +2769,13 @@ fn emit_unary<M: ModuleEmitter + ?Sized>(
         JavaUnaryOpKind::L2d => builder.ins().fcvt_from_sint(types::F64, input),
         JavaUnaryOpKind::F2d => builder.ins().fpromote(types::F64, input),
         JavaUnaryOpKind::D2f => builder.ins().fdemote(types::F32, input),
-        JavaUnaryOpKind::F2i => call_runtime_helper(
-            builder,
-            module,
-            runtime_funcs,
-            "jrt_f2i",
-            &[input],
-            types::I32,
-        )?,
-        JavaUnaryOpKind::F2l => call_runtime_helper(
-            builder,
-            module,
-            runtime_funcs,
-            "jrt_f2l",
-            &[input],
-            types::I64,
-        )?,
-        JavaUnaryOpKind::D2i => call_runtime_helper(
-            builder,
-            module,
-            runtime_funcs,
-            "jrt_d2i",
-            &[input],
-            types::I32,
-        )?,
-        JavaUnaryOpKind::D2l => call_runtime_helper(
-            builder,
-            module,
-            runtime_funcs,
-            "jrt_d2l",
-            &[input],
-            types::I64,
-        )?,
+        // Saturating, with NaN as 0, which is what the JVM specifies.
+        JavaUnaryOpKind::F2i | JavaUnaryOpKind::D2i => {
+            builder.ins().fcvt_to_sint_sat(types::I32, input)
+        }
+        JavaUnaryOpKind::F2l | JavaUnaryOpKind::D2l => {
+            builder.ins().fcvt_to_sint_sat(types::I64, input)
+        }
         JavaUnaryOpKind::I2b => {
             let b = builder.ins().ireduce(types::I8, input);
             builder.ins().sextend(types::I32, b)
@@ -2763,8 +2785,7 @@ fn emit_unary<M: ModuleEmitter + ?Sized>(
             let s = builder.ins().ireduce(types::I16, input);
             builder.ins().sextend(types::I32, s)
         }
-    };
-    Ok(result)
+    }
 }
 
 fn call_runtime_helper<M: ModuleEmitter + ?Sized>(
@@ -3470,6 +3491,155 @@ mod tests {
                 .unwrap();
         assert_declares_each_data_item_once(ObjectModule::new(builder));
         assert_declares_each_data_item_once(new_jit_module(VerifyCodegen::On).unwrap());
+    }
+
+    #[test]
+    fn blocks_that_can_only_end_in_a_throw_are_cold() {
+        use crate::jrt_dialect::{JrtBinOp, JrtBrOp, JrtCondBrOp, JrtReturnOp};
+        use pliron::{builtin::types::Signedness, identifier::Identifier, op::Op};
+
+        let ctx = &mut Context::new();
+        let i32_ty: TypeHandle = IntegerType::get(ctx, 32, Signedness::Signed).into();
+        let (mut module, mut state) = make_test_object_module();
+        let fn_ty = FunctionType::get(ctx, vec![i32_ty, i32_ty], vec![i32_ty]);
+        let func = FuncOp::new(ctx, Identifier::try_from("shapes").unwrap(), fn_ty);
+        let entry = func.get_entry_block(ctx);
+        let (a, b) = (
+            entry.deref(ctx).get_argument(0),
+            entry.deref(ctx).get_argument(1),
+        );
+        // In this order, so that a jrt block's number is its CLIF block's.
+        let names = [
+            "raises", "rethrows", "warm", "both", "left", "right", "caught", "handler", "ret",
+            "spin", "again", "out",
+        ];
+        let mut blocks = FxHashMap::default();
+        let region = func.get_region(ctx);
+        for name in names {
+            let bb = BasicBlock::new(ctx, None, vec![]);
+            bb.insert_at_back(region, ctx);
+            blocks.insert(name, bb);
+        }
+        let at = |name: &str| blocks[name];
+        let br = |ctx: &mut Context, from: Ptr<BasicBlock>, to| {
+            JrtBrOp::new(ctx, to, vec![])
+                .get_operation()
+                .insert_at_back(from, ctx);
+        };
+        let fork = |ctx: &mut Context, from: Ptr<BasicBlock>, cond, yes, no| {
+            JrtCondBrOp::new(ctx, cond, yes, vec![], no, vec![])
+                .get_operation()
+                .insert_at_back(from, ctx);
+        };
+        let unwind = |ctx: &mut Context, from: Ptr<BasicBlock>| {
+            JrtUnwindReturnOp::new(ctx)
+                .get_operation()
+                .insert_at_back(from, ctx);
+        };
+
+        fork(ctx, entry, a, at("raises"), at("warm"));
+        // A division by a value that may be zero makes blocks of its own.
+        JrtBinOp::new(ctx, JavaBinOpKind::Div, a, b, i32_ty)
+            .get_operation()
+            .insert_at_back(at("raises"), ctx);
+        br(ctx, at("raises"), at("rethrows"));
+        unwind(ctx, at("rethrows"));
+        fork(ctx, at("warm"), b, at("both"), at("caught"));
+        fork(ctx, at("both"), a, at("left"), at("right"));
+        unwind(ctx, at("left"));
+        unwind(ctx, at("right"));
+        // A throw whose handler returns.
+        fork(ctx, at("caught"), a, at("handler"), at("spin"));
+        br(ctx, at("handler"), at("ret"));
+        JrtReturnOp::new(ctx, Some(a))
+            .get_operation()
+            .insert_at_back(at("ret"), ctx);
+        // A loop whose only way out throws.
+        br(ctx, at("spin"), at("again"));
+        fork(ctx, at("again"), b, at("spin"), at("out"));
+        unwind(ctx, at("out"));
+
+        let ir = compile_jrt_func(ctx, func, &mut module, &mut state).0;
+        let is_cold = |number: usize| {
+            ir.lines().any(|line| {
+                line.ends_with(" cold:")
+                    && (line.starts_with(&format!("block{number} "))
+                        || line.starts_with(&format!("block{number}(")))
+            })
+        };
+        let cold: Vec<&str> = names
+            .iter()
+            .enumerate()
+            .filter(|&(index, _)| is_cold(index + 1))
+            .map(|(_, &name)| name)
+            .collect();
+        assert_eq!(
+            cold,
+            ["raises", "rethrows", "both", "left", "right", "out"],
+            "{ir}"
+        );
+        assert!(!is_cold(0), "the entry stays first:\n{ir}");
+        // Past the jrt blocks and the unwind exit come the two the division made, both cold.
+        let after_unwind_exit = names.len() + 2;
+        assert!(
+            is_cold(after_unwind_exit) && is_cold(after_unwind_exit + 1),
+            "{ir}"
+        );
+    }
+
+    #[test]
+    fn an_lcmp_compared_with_zero_is_one_comparison_of_the_longs() {
+        use crate::jrt_dialect::{JrtBinOp, JrtConstI32Op, JrtICmpOp, JrtReturnOp};
+        use brolga_frontend::java_dialect::JavaCmpPred;
+        use pliron::{builtin::types::Signedness, identifier::Identifier, op::Op};
+
+        let ctx = &mut Context::new();
+        let i32_ty: TypeHandle = IntegerType::get(ctx, 32, Signedness::Signed).into();
+        let i64_ty: TypeHandle = IntegerType::get(ctx, 64, Signedness::Signed).into();
+        let (mut module, mut state) = make_test_object_module();
+        // The CLIF of `lcmp(a, b) <pred> with`, and the operands of each of its comparisons.
+        let mut compile = |name: &str, pred: JavaCmpPred, with: i32| {
+            let fn_ty = FunctionType::get(ctx, vec![i64_ty, i64_ty], vec![i32_ty]);
+            let func = FuncOp::new(ctx, Identifier::try_from(name).unwrap(), fn_ty);
+            let bb = func.get_entry_block(ctx);
+            let (a, b) = (bb.deref(ctx).get_argument(0), bb.deref(ctx).get_argument(1));
+            let lcmp = JrtBinOp::new(ctx, JavaBinOpKind::Lcmp, a, b, i32_ty);
+            lcmp.get_operation().insert_at_back(bb, ctx);
+            let constant = JrtConstI32Op::new(ctx, with);
+            constant.get_operation().insert_at_back(bb, ctx);
+            let icmp = JrtICmpOp::new(ctx, pred, lcmp.get_result(ctx), constant.get_result(ctx));
+            icmp.get_operation().insert_at_back(bb, ctx);
+            JrtReturnOp::new(ctx, Some(icmp.get_result(ctx)))
+                .get_operation()
+                .insert_at_back(bb, ctx);
+            let ir = compile_jrt_func(ctx, func, &mut module, &mut state).0;
+            let compared: Vec<(String, String)> = ir
+                .lines()
+                .filter_map(|line| line.split_once("= icmp "))
+                .map(|(_, rest)| {
+                    let (cc, operands) = rest.split_once(' ').expect("a condition and operands");
+                    (cc.to_owned(), operands.trim().to_owned())
+                })
+                .collect();
+            (ir, compared)
+        };
+
+        for (pred, cc) in [
+            (JavaCmpPred::Eq, "eq"),
+            (JavaCmpPred::Ne, "ne"),
+            (JavaCmpPred::Lt, "slt"),
+            (JavaCmpPred::Ge, "sge"),
+            (JavaCmpPred::Gt, "sgt"),
+            (JavaCmpPred::Le, "sle"),
+        ] {
+            let (ir, compared) = compile(&format!("zero_{cc}"), pred, 0);
+            // The two of the `lcmp`, unused, and the one that is returned.
+            assert_eq!(compared.len(), 3, "{ir}");
+            assert_eq!(compared[2], (cc.to_owned(), "v0, v1".to_owned()), "{ir}");
+        }
+        // With another constant the comparison is of the `lcmp`'s result.
+        let (ir, compared) = compile("one", JavaCmpPred::Eq, 1);
+        assert_ne!(compared[2].1, "v0, v1", "{ir}");
     }
 
     #[test]

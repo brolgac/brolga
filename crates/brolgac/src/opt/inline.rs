@@ -16,12 +16,12 @@ use brolga_frontend::{
         JavaFieldFactCheckOp, JavaFieldValueFactCheckOp, JavaGetFieldOp, JavaGetStaticOp,
         JavaICmpOp, JavaInitClassCheckOp, JavaInitClassOp, JavaInstanceOfFoldCheckOp,
         JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp,
-        JavaInvokeVirtualOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaMonitorEnterOp,
-        JavaMonitorExitOp, JavaMultiNewArrayOp, JavaNativeLoadOp, JavaNativeStoreOp,
-        JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp, JavaNonnullReturnCheckOp,
-        JavaNullCheckOp, JavaParamFactCheckOp, JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp,
-        JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp,
-        JavaUnwindReturnOp, JavaUpcastOp, inline_requested,
+        JavaInvokeVirtualOp, JavaLoadCheckOp, JavaLocalLoadOp, JavaLocalStoreOp,
+        JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp, JavaNativeLoadOp,
+        JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
+        JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaProgramEntryOp,
+        JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaSwitchOp,
+        JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp, inline_requested,
     },
 };
 use pliron::{
@@ -650,7 +650,7 @@ fn count_func_ops(ctx: &Context, func: FuncOp, traps: bool) -> usize {
 /// Nor does a program entry, so a program that can register a hook inlines the same calls.
 /// Nor does a receiver check, which is part of the call after it.
 /// Fact checks exist only when `traps` is set, so other builds skip testing for them.
-fn counts_as_work(ctx: &Context, op: Ptr<Operation>, traps: bool) -> bool {
+pub(super) fn counts_as_work(ctx: &Context, op: Ptr<Operation>, traps: bool) -> bool {
     !Operation::is_op::<JavaDispatchCheckOp>(op, ctx)
         && !Operation::is_op::<JavaProgramEntryOp>(op, ctx)
         && !Operation::is_op::<JavaCheckReceiverOp>(op, ctx)
@@ -659,6 +659,7 @@ fn counts_as_work(ctx: &Context, op: Ptr<Operation>, traps: bool) -> bool {
         && !Operation::is_op::<JavaCastProofCheckOp>(op, ctx)
         && !Operation::is_op::<JavaInstanceOfFoldCheckOp>(op, ctx)
         && !Operation::is_op::<JavaInitClassCheckOp>(op, ctx)
+        && !Operation::is_op::<JavaLoadCheckOp>(op, ctx)
         && !(traps
             && (Operation::is_op::<JavaParamFactCheckOp>(op, ctx)
                 || Operation::is_op::<JavaFieldFactCheckOp>(op, ctx)
@@ -1172,8 +1173,13 @@ fn clone_java_op(
             .get_operation()
     } else if let Some(op) = Operation::get_op::<JavaInitClassCheckOp>(src_op, ctx) {
         JavaInitClassCheckOp::new(ctx, op.class_name(ctx)).get_operation()
-    } else if Operation::is_op::<JavaNullCheckOp>(src_op, ctx) {
-        JavaNullCheckOp::new(ctx, opds[0]).get_operation()
+    } else if let Some(op) = Operation::get_op::<JavaNullCheckOp>(src_op, ctx) {
+        let nonnull = op.is_nonnull(ctx);
+        let cloned = JavaNullCheckOp::new(ctx, opds[0]);
+        if nonnull {
+            cloned.set_nonnull(ctx, true);
+        }
+        cloned.get_operation()
     } else if Operation::is_op::<JavaProgramEntryOp>(src_op, ctx) {
         JavaProgramEntryOp::new(ctx).get_operation()
     } else if Operation::is_op::<JavaMonitorEnterOp>(src_op, ctx) {

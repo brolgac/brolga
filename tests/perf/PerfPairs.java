@@ -68,7 +68,7 @@ public class PerfPairs {
         for (int i = 0; i < n; i++) {
             Pair p = new Pair(i, i + 1); // perf: AllocationEscapes
             sink = p;
-            t += p.a; // perf: RepeatedLoad
+            t += p.a;
         }
         return t;
     }
@@ -254,7 +254,10 @@ public class PerfPairs {
     static int initMissed(Box b, int n) {
         int t = b.v;
         for (int i = 0; i < n; i++) {
-            t += Tally.count;
+            // Not in the first iteration, which therefore leaves the guard in the loop.
+            if (i > 0) {
+                t += Tally.count;
+            }
             t -= b.v; // perf: RepeatedLoad
         }
         return t;

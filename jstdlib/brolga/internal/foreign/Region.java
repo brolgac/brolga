@@ -37,18 +37,14 @@ public final class Region implements MemorySegment {
 
     @Inline
     private long readable(MemoryLayout layout, long alignment, long offset, long size) {
-        // The two tests below are written on sign bits. A comparison of two long values costs
-        // several instructions here, and an access in a loop makes these tests every time.
-        // The first is "offset < 0 || offset > length - size": with neither of the first two
-        // terms negative, the third cannot wrap.
+        // "offset < 0 || offset > length - size" as one test of a sign, since an access in a loop
+        // makes it every time. With neither of the first two terms negative, the third cannot wrap.
         long room = length - size;
         if ((int) ((offset | room | (room - offset)) >>> 63) != 0) {
             throw outOfBounds(offset, size);
         }
         long at = base + offset;
-        // "low != 0", for a low that is never negative.
-        long low = at & (alignment - 1);
-        if ((int) (-low >>> 63) != 0) {
+        if ((at & (alignment - 1)) != 0) {
             throw misaligned(layout, alignment, offset);
         }
         lifetime.checkOpen();

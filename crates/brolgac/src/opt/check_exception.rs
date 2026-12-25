@@ -34,6 +34,10 @@ pub enum Pass {
     Devirtualize,
     NullCheck,
     Inline,
+    Peel,
+    ConstantFields,
+    /// Class initialization guard erasure after inlining and peeling.
+    InlinedGuards,
     ScalarReplace,
     TypeCheck,
     /// The placement of signal polls.
@@ -53,6 +57,9 @@ impl fmt::Display for Pass {
             Pass::Devirtualize => "devirtualization",
             Pass::NullCheck => "null check elimination",
             Pass::Inline => "inlining",
+            Pass::Peel => "loop peeling",
+            Pass::ConstantFields => "constant field loads",
+            Pass::InlinedGuards => "class initialization guard erasure after inlining and peeling",
             Pass::ScalarReplace => "scalar replacement",
             Pass::TypeCheck => "type check elimination",
             Pass::Polls => "signal poll placement",

@@ -8,8 +8,10 @@
 //! elimination merges loads of an unmodified slot into one value, so counted loops still match.
 //!
 //! Slots carry one fact of their own. A slot is non-negative when each of its stores writes a
-//! non-negative constant or `v + 1`, where `v` is a load of that slot and a dominating test
-//! proves `v < a.length`, so the addition cannot overflow. A load reads the last store on its
+//! non-negative constant, `c + 1` for such a constant below the largest `int` (what a peeled
+//! first iteration leaves once load elimination knows the counter's first value), or `v + 1`,
+//! where `v` is a load of that slot and a dominating test proves `v < a.length`, so the addition
+//! cannot overflow. A load reads the last store on its
 //! path, or zero where no store came first (Cranelift defines an unwritten variable as zero), so
 //! by induction every load of the slot is non-negative.
 //!
@@ -116,7 +118,7 @@ fn run_in_func(ctx: &mut Context, func: FuncOp, log: &mut DecisionLog) -> usize 
                     )
                 });
             }
-            false
+            is_constant_inc_by_one(ctx, rhs)
         });
         if all_safe {
             nonneg_slots.insert(slot);
@@ -364,6 +366,25 @@ fn slot_inc_by_one(ctx: &Context, slot: u16, val: Value) -> Option<Value> {
     } else {
         None
     }
+}
+
+/// Whether `val` is `c + 1` for a constant `c >= 0` that the addition does not overflow.
+fn is_constant_inc_by_one(ctx: &Context, val: Value) -> bool {
+    let Some(op_ptr) = val.defining_op() else {
+        return false;
+    };
+    let Some(bin) = Operation::get_op::<JavaBinOp>(op_ptr, ctx) else {
+        return false;
+    };
+    if bin.kind(ctx) != JavaBinOpKind::Add {
+        return false;
+    }
+    let lhs = const_i32(ctx, op_ptr.deref(ctx).get_operand(0));
+    let rhs = const_i32(ctx, op_ptr.deref(ctx).get_operand(1));
+    matches!(
+        (lhs, rhs),
+        (Some(c), Some(1)) | (Some(1), Some(c)) if (0..i32::MAX).contains(&c)
+    )
 }
 
 fn is_nonneg_bitwise(ctx: &Context, val: Value) -> bool {
