@@ -195,7 +195,7 @@ public class File implements Serializable, Comparable<File> {
         if (isInvalid()) {
             return null;
         }
-        return NativeFiles.composed(NativeFiles.list(queryPath(), new int[1]));
+        return NativeFiles.composed(path, NativeFiles.list(queryPath(), new int[1]));
     }
 
     public String[] list(FilenameFilter filter) {
