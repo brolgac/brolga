@@ -1,6 +1,8 @@
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Queue;
 import java.util.Random;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -53,6 +55,9 @@ public class ThreadPoolDrain {
         }
     }
 
+    /** The threads of every pool so far. */
+    static final Queue<Thread> started = new ConcurrentLinkedQueue<>();
+
     static final ThreadFactory THREADS = work -> {
         Thread thread = new Thread(work) {
             @Override
@@ -62,6 +67,7 @@ public class ThreadPoolDrain {
             }
         };
         thread.setDaemon(true);
+        started.add(thread);
         thread.setUncaughtExceptionHandler((t, thrown) -> {
             if (!(thrown instanceof Failure)) {
                 System.out.println("uncaught " + thrown);
@@ -78,8 +84,16 @@ public class ThreadPoolDrain {
         return new ThreadPoolExecutor(core, Math.max(core, 1), 1, TimeUnit.HOURS, queue, THREADS);
     }
 
+    /**
+     * Lets every pool thread get to where it waits. A slow machine can need longer than any fixed
+     * time, above all for the first exception of the program.
+     */
     static void pause() throws InterruptedException {
-        Thread.sleep(20);
+        do {
+            Thread.sleep(20);
+            started.removeIf(thread -> thread.getState() == Thread.State.TERMINATED);
+        } while (started.stream().anyMatch(thread -> thread != Thread.currentThread()
+                && thread.getState() != Thread.State.WAITING && thread.getState() != Thread.State.TIMED_WAITING));
     }
 
     /** A pool whose threads all wait, with {@code tasks} queued. */
