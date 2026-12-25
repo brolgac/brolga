@@ -211,6 +211,11 @@ fn big_numbers_match_openjdk() {
 }
 
 #[test]
+fn big_number_edges_match_openjdk() {
+    assert_fixture_parity_all_modes("BigNumberEdges", &[]);
+}
+
+#[test]
 fn format_specifiers_match_openjdk() {
     assert_fixture_parity_all_modes("FormatSpecifiers", &[]);
 }

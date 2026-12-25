@@ -380,15 +380,15 @@ name = "`BigDecimal` at the ends of the scale range"
 status = "partial"
 size = "S"
 decision = "0014"
-note = "Arithmetic, rounding, `sqrt`, scale moves and conversions match the JVM on the fixtures' values, including `Overflow` and `Underflow` at scales within a few units of ±2³¹: `add`, `subtract` and `divide` with a `MathContext`, `divide` to a given scale, and the scale at which an exact `divide` is called non-terminating (`BigDecimalNearScaleLimits`). Seven jtreg `BigDecimal` tests still fail for causes not yet reproduced: `intValueExact` and `longValueExact` index an array at −8, and `add` rounding, `unscaledValue`'s class, `movePointLeft`, `toPlainString` and zero scaling differ (decision 0014)."
-fixtures = ["BigNumbers", "BigDecimalSqrt", "BigDecimalExtremeScales", "BigDecimalNearScaleLimits"]
+note = "Arithmetic, rounding, `sqrt`, scale moves and conversions match the JVM on the fixtures' values, including `Overflow` and `Underflow` at scales within a few units of ±2³¹: `add`, `subtract` and `divide` with a `MathContext`, `divide` to a given scale, and the scale at which an exact `divide` is called non-terminating (`BigDecimalNearScaleLimits`). Products at the edge of a `long` and square roots next to powers of two match too (`BigNumberEdges`). Seven jtreg `BigDecimal` tests still fail for causes not yet reproduced: `intValueExact` and `longValueExact` index an array at −8, and `add` rounding, `unscaledValue`'s class, `movePointLeft`, `toPlainString` and zero scaling differ (decision 0014)."
+fixtures = ["BigNumbers", "BigDecimalSqrt", "BigDecimalExtremeScales", "BigDecimalNearScaleLimits", "BigNumberEdges"]
 code = [{ file = "docs/decisions/0014-jtreg-unread-tests.md", contains = "Seven `BigDecimal` tests still fail" }]
 
 [[runtime]]
 name = "`BigInteger` primality"
 status = "supported"
-note = "`isProbablePrime(certainty)` keeps its documented bound for any input, also one built to pass chosen bases. A number of at most 81 bits is tested with the first 13 primes as bases, which is exact (Sorenson and Webster, Math. Comp. 86, 2017). A larger one gets `certainty / 2`, rounded up, Miller-Rabin rounds with bases from the kernel's random source, and `nextProbablePrime` does so for 2^-100. `probablePrime` and the constructor test random candidates and use the smaller round counts of Damgard, Landrock and Pomerance (Math. Comp. 61, 1993). A certainty above 512 counts as 512, which is 256 rounds: beyond 2^-512 the documented bound is not kept, on purpose. A passed `Random` gives a candidate of more than 10 bits through `nextBytes`, as on the JVM, and a smaller one through `nextInt(int)`."
-fixtures = ["PrimeChecks"]
+note = "`isProbablePrime(certainty)` keeps its documented bound for any input, also one built to pass chosen bases. A number of at most 81 bits is tested with the first 13 primes as bases, which is exact (Sorenson and Webster, Math. Comp. 86, 2017). A larger one gets `certainty / 2`, rounded up, Miller-Rabin rounds with bases from the kernel's random source, and `nextProbablePrime` does so for 2^-100, also from a start below a power of 2^32 (`BigNumberEdges`). `probablePrime` and the constructor test random candidates and use the smaller round counts of Damgard, Landrock and Pomerance (Math. Comp. 61, 1993). A certainty above 512 counts as 512, which is 256 rounds: beyond 2^-512 the documented bound is not kept, on purpose. A passed `Random` gives a candidate of more than 10 bits through `nextBytes`, as on the JVM, and a smaller one through `nextInt(int)`."
+fixtures = ["PrimeChecks", "BigNumberEdges"]
 
 [[runtime]]
 name = "`Math` transcendental functions"

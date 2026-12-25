@@ -130,8 +130,8 @@ class Primality {
             // primes
             for (j = 0; j < gapSize; j++) {
                 if (!isDivisible[j]) {
-                    probPrime = startPoint.copy();
-                    Elementary.inplaceAdd(probPrime, j);
+                    // brolgac: a sum, which has room for a carry past the start's top limb (BigNumberEdges).
+                    probPrime = startPoint.add(BigInteger.valueOf(j));
 
                     if (millerRabin(probPrime, rounds)) {
                         return probPrime;
