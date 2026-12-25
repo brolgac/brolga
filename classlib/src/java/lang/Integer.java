@@ -94,6 +94,12 @@ public final class Integer extends Number implements Comparable<Integer> {
             throw new NumberFormatException("Cannot parse null string");
         }
         checkRadix(radix);
+        if (radix == 10) {
+            long value = shortDecimal(s, 9);
+            if (value != Long.MIN_VALUE) {
+                return (int) value;
+            }
+        }
         return parse(s, 0, s.length(), radix, false);
     }
 
@@ -107,6 +113,31 @@ public final class Integer extends Number implements Comparable<Integer> {
 
     public static int parseInt(String s) throws NumberFormatException {
         return parseInt(s, 10);
+    }
+
+    /**
+     * The value of an optional sign and 1 to {@code maxDigits} (at most 18) ASCII digits, which no
+     * long overflows. {@code Long.MIN_VALUE} for any other string, which {@code parse} then judges.
+     */
+    static long shortDecimal(String s, int maxDigits) {
+        int length = s.length();
+        if (length == 0) {
+            return Long.MIN_VALUE;
+        }
+        char first = s.charAt(0);
+        int i = first == '-' || first == '+' ? 1 : 0;
+        if (i == length || length - i > maxDigits) {
+            return Long.MIN_VALUE;
+        }
+        long value = 0;
+        do {
+            int digit = s.charAt(i) - '0';
+            if ((digit | 9 - digit) < 0) {
+                return Long.MIN_VALUE;
+            }
+            value = value * 10 + digit;
+        } while (++i < length);
+        return first == '-' ? -value : value;
     }
 
     static void checkRadix(int radix) {
@@ -127,25 +158,31 @@ public final class Integer extends Number implements Comparable<Integer> {
             throw malformed("", radix);
         }
         int i = begin;
-        char first = s.charAt(i);
-        if ((first == '-' || first == '+') && ++i == end) {
-            throw failure(s, begin, end, i, radix, ranged);
+        char first = charAt(s, i);
+        if (first == '-' || first == '+') {
+            i++;
         }
 
-        // A long holds one digit more than the int may, so the limit is tested after each step.
+        // Exact in a long: magnitude <= 2^31 and radix <= 36, so the next value is below 2^37.
+        // Every accepted step ends at or under the limit, so this holds again at the next one.
         long limit = first == '-' ? -(long) MIN_VALUE : MAX_VALUE;
         long magnitude = 0;
-        for (; i < end; ++i) {
-            int digit = Character.digit(s.charAt(i), radix);
-            if (digit < 0) {
+        do {
+            int digit;
+            long next;
+            // One throw for a lone sign, a bad digit and overflow keeps one copy of the failure here.
+            if (i == end || (digit = Character.digit(charAt(s, i), radix)) < 0
+                    || (next = magnitude * radix + digit) > limit) {
                 throw failure(s, begin, end, i, radix, ranged);
             }
-            magnitude = magnitude * radix + digit;
-            if (magnitude > limit) {
-                throw failure(s, begin, end, i, radix, ranged);
-            }
-        }
+            magnitude = next;
+        } while (++i < end);
         return (int) (first == '-' ? -magnitude : magnitude);
+    }
+
+    /** {@code s.charAt(index)}, which for a {@code String} is an inline load and not a call. */
+    static char charAt(CharSequence s, int index) {
+        return s instanceof String string ? string.charAt(index) : s.charAt(index);
     }
 
     static NumberFormatException failure(CharSequence s, int begin, int end, int index, int radix,
@@ -188,7 +225,7 @@ public final class Integer extends Number implements Comparable<Integer> {
             throw malformed("", radix);
         }
         int i = begin;
-        char first = s.charAt(i);
+        char first = charAt(s, i);
         if (first == '-') {
             throw unsignedMinus(s);
         }
@@ -197,7 +234,7 @@ public final class Integer extends Number implements Comparable<Integer> {
         }
         long value = 0;
         for (; i < end; ++i) {
-            int digit = Character.digit(s.charAt(i), radix);
+            int digit = Character.digit(charAt(s, i), radix);
             if (digit < 0) {
                 throw failure(s, begin, end, i, radix, ranged);
             }

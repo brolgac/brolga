@@ -59,6 +59,12 @@ public final class Long extends Number implements Comparable<Long> {
             throw new NumberFormatException("Cannot parse null string");
         }
         Integer.checkRadix(radix);
+        if (radix == 10) {
+            long value = Integer.shortDecimal(s, 18);
+            if (value != MIN_VALUE) {
+                return value;
+            }
+        }
         return parse(s, 0, s.length(), radix, false);
     }
 
@@ -77,13 +83,13 @@ public final class Long extends Number implements Comparable<Long> {
         }
         // Probe LibraryRewrite logs one charAt for each index, so the sign's char is not read again.
         int i = begin;
-        char c = s.charAt(i);
+        char c = Integer.charAt(s, i);
         boolean negative = c == '-';
         if (negative || c == '+') {
             if (++i == end) {
                 throw Integer.failure(s, begin, end, i, radix, ranged);
             }
-            c = s.charAt(i);
+            c = Integer.charAt(s, i);
         }
 
         // The magnitude is unsigned: MIN_VALUE stands for 2^63.
@@ -91,7 +97,8 @@ public final class Long extends Number implements Comparable<Long> {
         long magnitude = 0;
         while (true) {
             int digit = Character.digit(c, radix);
-            // A radix is below 2^6, so a magnitude below 2^57 takes any digit without passing 2^63.
+            // radix <= 36 < 2^6: below 2^57 the next value is under 2^63, so it is within either limit.
+            // Else a product with a high half is past it; one without is compared with limit - digit.
             // The failing index is that of the first digit that passes the limit.
             if (digit < 0 || magnitude >>> 57 != 0 && (Math.unsignedMultiplyHigh(magnitude, radix) != 0
                     || compareUnsigned(magnitude * radix, limit - digit) > 0)) {
@@ -101,7 +108,7 @@ public final class Long extends Number implements Comparable<Long> {
             if (++i == end) {
                 return negative ? -magnitude : magnitude;
             }
-            c = s.charAt(i);
+            c = Integer.charAt(s, i);
         }
     }
 
@@ -135,7 +142,7 @@ public final class Long extends Number implements Comparable<Long> {
             throw Integer.malformed("", radix);
         }
         int i = begin;
-        char first = s.charAt(i);
+        char first = Integer.charAt(s, i);
         if (first == '-') {
             throw Integer.unsignedMinus(s);
         }
@@ -144,7 +151,7 @@ public final class Long extends Number implements Comparable<Long> {
         }
         long value = 0;
         for (; i < end; ++i) {
-            int digit = Character.digit(s.charAt(i), radix);
+            int digit = Character.digit(Integer.charAt(s, i), radix);
             if (digit < 0) {
                 throw Integer.failure(s, begin, end, i, radix, ranged);
             }

@@ -36,6 +36,11 @@ fn util_sorted_collections_match_openjdk() {
 }
 
 #[test]
+fn arrays_sort_orders_every_primitive_type() {
+    assert_fixture_parity_all_modes("UtilPrimitiveSort", &[]);
+}
+
+#[test]
 fn mixed_enum_ordering_and_factories_match_openjdk() {
     assert_fixture_parity_all_modes("MixedEnums", &[]);
 }
