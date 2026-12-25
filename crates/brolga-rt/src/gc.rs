@@ -2,6 +2,9 @@
 //! Euler-tour subtype intervals, compressed interface tables, and GC-rooted pending exceptions.
 
 mod references;
+mod stack_refs;
+
+pub use stack_refs::{JRT_STACK_CHECK, JRT_TASK_STACK_CHECK, StackCheck, jrt_arm_stack_check};
 
 pub use references::{
     JRT_REFERENCE_PATHS, REFERENCE_QUEUE_OFFSET, REFERENCE_REFERENT_OFFSET, ReferencePaths,
@@ -798,6 +801,8 @@ pub(crate) struct GcState {
     collections: usize,
     stress_interval: Option<usize>,
     stress_allocs: usize,
+    /// What a stress collection checks first, in a program built with proof checks.
+    stack_check: Option<&'static StackCheck>,
     /// The most bytes `bytes_live` may reach outside a reserve scope; `usize::MAX` for none.
     heap_max: usize,
     /// Open reserve scopes. Inside one, allocation ignores `heap_max` and `JRT_STACK_LIMIT`
@@ -840,6 +845,7 @@ impl GcState {
             collections: 0,
             stress_interval: None,
             stress_allocs: 0,
+            stack_check: None,
             heap_max: usize::MAX,
             reserve_depth: 0,
             stack_limit: 0,
@@ -1912,17 +1918,30 @@ fn mark_frames(state: &GcState, stack_top_fp: usize, entry_fp: usize, worklist: 
     }
 }
 
+/// The stack pointer of the frame `fp` at the call that returns to `ret_pc`, and where its stack
+/// map says references lie above it.
+#[inline(always)]
+fn frame_roots(state: &GcState, fp: usize, ret_pc: usize) -> Option<(usize, &[u32])> {
+    let idx = state
+        .safepoints
+        .binary_search_by_key(&ret_pc, |s| s.pc)
+        .ok()?;
+    let entry = state.safepoints[idx];
+    let start = entry.offsets_start as usize;
+    let end = start + (entry.offsets_len as usize);
+    Some((
+        fp - (entry.frame_span as usize),
+        &state.safepoint_offsets[start..end],
+    ))
+}
+
 /// Marks the references of the frame `fp` at the call that returns to `ret_pc`, and returns
 /// whether that call has a stack map.
 fn mark_frame(state: &GcState, fp: usize, ret_pc: usize, worklist: &mut Worklist) -> bool {
-    let Ok(idx) = state.safepoints.binary_search_by_key(&ret_pc, |s| s.pc) else {
+    let Some((sp, offsets)) = frame_roots(state, fp, ret_pc) else {
         return false;
     };
-    let entry = state.safepoints[idx];
-    let sp = fp - (entry.frame_span as usize);
-    let start = entry.offsets_start as usize;
-    let end = start + (entry.offsets_len as usize);
-    for &byte_off in &state.safepoint_offsets[start..end] {
+    for &byte_off in offsets {
         let slot_addr = (sp + byte_off as usize) as *const *mut JrtObjectHeader;
         // SAFETY: Cranelift's stack map guarantees `sp + byte_off` holds a live GC reference
         // slot in the caller's active stack frame.
@@ -1996,6 +2015,9 @@ fn assert_no_lock(word: u32) {
 fn collect_locked(state: &mut GcState, entry_fp: usize) {
     if state.stress_interval.unwrap_or(0) > 0 {
         audit_string_hashes(state);
+        if let Some(check) = state.stack_check {
+            (check.run)(state, entry_fp, check.task_stacks);
+        }
     }
     if state.collections == 0 {
         crate::stack_trace::decode_frame_table();
@@ -3074,6 +3096,10 @@ pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub(crate) use references::{
     has_cleared_references, has_registered_references, heap_mark, stressed,
 };
+
+/// The header word of an object in a compiled frame. It is marked for good, so tracing stops at
+/// it, and every other byte of the header is 0.
+pub const FRAME_HEADER_WORD: u64 = SLOT_MARKED as u64;
 
 #[cfg(test)]
 mod tests {

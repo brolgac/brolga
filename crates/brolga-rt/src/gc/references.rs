@@ -49,6 +49,13 @@ impl References {
     }
 }
 
+impl References {
+    /// Every reference either list holds.
+    pub(super) fn listed(&self) -> impl Iterator<Item = &*mut JrtObjectHeader> {
+        self.registered.iter().chain(&self.pending)
+    }
+}
+
 /// What a collection does in a program that constructs references.
 #[repr(C)]
 pub struct ReferencePaths {
@@ -166,7 +173,9 @@ fn is_marked(obj: *mut JrtObjectHeader) -> bool {
 ///
 /// # Safety
 /// `reference` must be a live `Reference`.
-unsafe fn fields(reference: *mut JrtObjectHeader) -> (*mut JrtObjectHeader, *mut JrtObjectHeader) {
+pub(super) unsafe fn fields(
+    reference: *mut JrtObjectHeader,
+) -> (*mut JrtObjectHeader, *mut JrtObjectHeader) {
     // SAFETY: The caller gives a live `Reference`, whose layout this struct is.
     unsafe {
         let reference = reference.cast::<JrtReferenceHeader>();

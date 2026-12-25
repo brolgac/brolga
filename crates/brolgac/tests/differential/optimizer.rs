@@ -6,7 +6,7 @@ use std::{
     process::Command,
 };
 
-use brolgac::{CompileArtifacts, OptConfig, ProgramSettings, ProofChecks};
+use brolgac::{CompileArtifacts, OptConfig, ProgramSettings, ProofChecks, VerifyIr};
 use tempfile::TempDir;
 
 use super::common::{
@@ -2361,6 +2361,91 @@ fn a_guard_erased_after_inlining_on_a_wrong_fact_aborts_and_names_the_class() {
         stderr.contains(&format!("(class {branch})"))
             && stderr.contains("before its initialization began"),
         "{stderr}"
+    );
+}
+
+/// An object no call keeps lives in the frame, and every way of keeping one leaves it on the heap,
+/// also when every allocation collects.
+#[test]
+fn an_object_a_call_only_reads_lives_in_the_frame() {
+    let (_, opt) = assert_fixture_parity_all_modes("FrameObjects", &[]);
+    if optimizer_runs() {
+        assert!(opt.opt_stats.allocs_in_frame > 0, "{:?}", opt.opt_stats);
+    }
+    assert_fixture_parity_all_modes("FrameObjects", &[("JRT_GC_STRESS", "1")]);
+}
+
+/// The object a waiting thread holds across switches and collections lies in its frame.
+#[test]
+fn a_waiting_threads_object_lies_in_its_frame() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("FrameBorrows");
+    if optimizer_runs() {
+        let sites: Vec<&str> = opt
+            .jrt_ir()
+            .lines()
+            .filter(|line| {
+                line.contains("jrt.alloc_object") && line.contains("jmeta_FrameBorrows_24Held")
+            })
+            .collect();
+        assert!(!sites.is_empty());
+        assert!(
+            sites.iter().all(|line| line.contains("in_frame")),
+            "{sites:?}"
+        );
+    }
+    assert_fixture_parity_all_modes("FrameBorrows", &[("JRT_GC_STRESS", "1")]);
+}
+
+/// Recursion with a boxed key in every frame still fits the default stack, and a function that
+/// calls itself directly, or through another, keeps its objects on the heap.
+#[test]
+fn recursion_with_a_boxed_key_in_every_frame_fits_the_default_stack() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("FrameRecursion");
+    if optimizer_runs() {
+        // `pong` is inlined into `ping`, which then calls itself.
+        for name in ["direct", "ping"] {
+            let symbol = brolga_frontend::mangle_method_symbol("FrameRecursion", name, "(I)J");
+            let ir = extract_func_ir(opt.jrt_ir(), &symbol);
+            // The box is allocated here, so the cycle is what keeps it on the heap.
+            assert!(ir.contains("jmeta_java_lang_Long"), "{ir}");
+            assert!(!ir.contains("in_frame"), "{ir}");
+        }
+    }
+}
+
+/// Frame allocation that takes a method's parameter as never kept, when it is, fails the build's
+/// verification instead of leaving a static pointing into a dead frame.
+#[test]
+fn a_wrong_summary_for_a_frame_object_fails_verification() {
+    use brolga_frontend::mangle_method_symbol;
+
+    if !optimizer_runs() {
+        return;
+    }
+
+    let entry = "FrameObjects";
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("FrameObjects.java")]);
+    let exe = workdir.path().join(entry);
+    let function = mangle_method_symbol(entry, "keepsAtTheEnd", "(LFrameObjects$Cell;I)I");
+    let error = brolgac::testing::compile_program_removing(
+        &binaries,
+        entry,
+        runtime_staticlib(),
+        &exe,
+        OptConfig {
+            verify_ir: VerifyIr::EachPass,
+            ..OptConfig::all_enabled()
+        },
+        brolgac::testing::WrongAnalysis {
+            params_assumed_borrowed: &[function.as_str()],
+            ..Default::default()
+        },
+    )
+    .expect_err("verification must reject the frame object");
+    let message = error.to_string();
+    assert!(
+        message.contains("puts a `FrameObjects$Cell` in its frame that may outlive it"),
+        "{message}"
     );
 }
 

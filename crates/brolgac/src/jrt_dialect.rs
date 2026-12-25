@@ -1957,11 +1957,12 @@ impl BranchOpInterface for JrtClassSwitchOp {
 /// Allocates a heap object initialized with the given `ClassMeta` symbol and byte size.
 #[pliron_op(
     name = "jrt.alloc_object",
-    format = "$jrt_alloc_class_meta ` size ` $jrt_alloc_size",
+    format = "$jrt_alloc_class_meta ` size ` $jrt_alloc_size opt_attr($jrt_alloc_in_frame, $BoolAttr, label($in_frame), delimiters(` [`, `]`))",
     interfaces = [NOpdsInterface<0>, OneResultInterface],
     attributes = (
         jrt_alloc_class_meta: StringAttr,
         jrt_alloc_size: IntegerAttr,
+        jrt_alloc_in_frame: BoolAttr,
     ),
     verifier = "succ",
 )]
@@ -1986,6 +1987,15 @@ impl JrtAllocObjectOp {
             IntegerAttr::new(u32_ty, APInt::from_u32(instance_size, bw(32))),
         );
         op
+    }
+
+    /// Puts the object in the frame instead of the heap.
+    pub fn set_in_frame(&self, ctx: &mut Context) {
+        self.set_attr_jrt_alloc_in_frame(ctx, BoolAttr::new(true));
+    }
+
+    pub fn in_frame(&self, ctx: &Context) -> bool {
+        self.get_attr_jrt_alloc_in_frame(ctx).is_some()
     }
 
     pub fn class_meta_symbol(&self, ctx: &Context) -> String {

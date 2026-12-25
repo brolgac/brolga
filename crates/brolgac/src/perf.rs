@@ -46,7 +46,7 @@ use crate::opt::{
 /// What a performance finding is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub enum PerfKind {
-    /// An allocation that escapes, so it is not scalar-replaced. There is no stack allocation.
+    /// An allocation that escapes, so it is on the heap: neither scalar-replaced nor in the frame.
     AllocationEscapes,
     /// A virtual or interface call in a loop that CHA left dispatched.
     CallNotDevirtualized,
@@ -105,8 +105,9 @@ pub const FEATURE_TABLE: &[FeatureEntry] = &[
         kind: PerfKind::Boxing,
         category: FindingCategory::Unoptimized,
         reason: "boxing calls valueOf, which allocates for values outside the box cache (always, \
-                 for Float and Double); there is no box elimination, and escape analysis cannot \
-                 remove a box that valueOf may store in its cache. A constant inside the cache \
+                 for Float and Double); the box is not removed. Where valueOf is inlined and \
+                 nothing keeps the box, it lives in the frame instead of the heap, unless the method is on a \
+                 cycle of calls or its frame's budget for such objects is spent. A constant inside the cache \
                  range the API documentation guarantees is not reported, because it never \
                  allocates",
     },

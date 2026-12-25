@@ -871,6 +871,7 @@ fn prepare<'a>(
                 loop_writes_ignored: wrong_analysis.loop_writes_ignored,
                 loop_bounds_widened: wrong_analysis.loop_bounds_widened,
                 field_writes_unwatched: wrong_analysis.field_writes_unwatched,
+                params_assumed_borrowed: wrong_analysis.params_assumed_borrowed,
             },
         )
     })?;
@@ -1392,6 +1393,8 @@ pub struct WrongAnalysis<'a> {
     pub loop_bounds_widened: &'a [&'a str],
     /// Functions whose field writes the constant field facts overlook.
     pub field_writes_unwatched: &'a [&'a str],
+    /// Functions whose parameters frame allocation takes as never kept.
+    pub params_assumed_borrowed: &'a [&'a str],
     /// Lazy classes whose initialization guards the compiler erases everywhere, as a wrong
     /// readiness fact would.
     pub ready_classes: &'a [&'a str],

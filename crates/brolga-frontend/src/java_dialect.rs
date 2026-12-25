@@ -1948,6 +1948,29 @@ impl JavaNewOp {
     }
 }
 
+/// The attribute on a `java.new` whose object lives in its function's frame.
+const IN_FRAME: &str = "java_new_in_frame";
+
+impl JavaNewOp {
+    /// Puts the object in the frame of its function. Nothing may keep it past the function.
+    pub fn set_in_frame(&self, ctx: &mut Context) {
+        let key: Identifier = IN_FRAME.try_into().expect("an identifier");
+        self.op
+            .deref_mut(ctx)
+            .attributes
+            .set(key, BoolAttr::new(true));
+    }
+
+    pub fn in_frame(&self, ctx: &Context) -> bool {
+        let key: Identifier = IN_FRAME.try_into().expect("an identifier");
+        self.op
+            .deref(ctx)
+            .attributes
+            .get::<BoolAttr>(&key)
+            .is_some()
+    }
+}
+
 /// Initializes a class or interface unless its initialization has already started (JLS 12.4.2).
 /// It precedes each `new`, static field access and static call whose class needs
 /// initialization, and may throw. Initialization in progress on this thread counts as started.

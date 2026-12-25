@@ -2585,7 +2585,7 @@ pub(crate) fn ref_descriptor(ctx: &Context, val: Value) -> Option<String> {
 }
 
 /// Iterative Tarjan SCC in bottom-up topological order (callees before callers).
-fn tarjan_sccs(n: usize, adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub(crate) fn tarjan_sccs(n: usize, adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
     struct State<'a> {
         adj: &'a [Vec<usize>],
         index: usize,
