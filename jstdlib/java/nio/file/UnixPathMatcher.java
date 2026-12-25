@@ -1,5 +1,6 @@
 package java.nio.file;
 
+import brolga.internal.Normalization;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -20,7 +21,35 @@ final class UnixPathMatcher {
             throw new UnsupportedOperationException("Syntax '" + syntax + "' not recognized");
         }
         String body = syntaxAndPattern.substring(colon + 1);
-        Pattern pattern = Pattern.compile(glob ? globRegex(body) : body);
+        return glob ? composed(Pattern.compile(globRegex(body))) : asStored(Pattern.compile(body));
+    }
+
+    /**
+     * A matcher for {@code glob} on macOS, where a file is found by either Unicode form of its name.
+     * It compares the glob and the path in Normalization Form C, so {@code ?} is a letter with its
+     * accent. In a build for Linux the compiler calls {@link #asStored} instead.
+     */
+    private static PathMatcher composed(Pattern glob) {
+        Pattern pattern = composedPattern(glob);
+        return path -> pattern.matcher(Normalization.nfc(path.toString())).matches();
+    }
+
+    private static Pattern composedPattern(Pattern glob) {
+        String composed = Normalization.nfc(glob.pattern());
+        if (composed.equals(glob.pattern())) {
+            return glob;
+        }
+        try {
+            return Pattern.compile(composed);
+        } catch (PatternSyntaxException e) {
+            // Composing put the ends of a range in the wrong order, as in a range from "a" to the
+            // Kelvin sign U+212A, which becomes a K.
+            return glob;
+        }
+    }
+
+    /** A matcher that compares the chars as they are. */
+    private static PathMatcher asStored(Pattern pattern) {
         return path -> pattern.matcher(path.toString()).matches();
     }
 

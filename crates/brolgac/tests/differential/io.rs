@@ -991,6 +991,38 @@ fn glob_generated_errors_match_openjdk() {
     assert_fixture_parity_all_modes("GlobClasses412", &[]);
 }
 
+/// On macOS a glob and a name match in either Unicode form.
+#[test]
+fn globs_match_names_in_either_unicode_form_as_on_the_jvm() {
+    assert_fixture_parity_in_scratch_dir("GlobForms", UTF_8_LOCALE, |_| {});
+}
+
+/// On macOS a glob compares both sides in Normalization Form C, and a regular expression compares
+/// the chars as they are. The JVM there uses rules of its own for both, and refuses the range.
+#[test]
+fn unicode_forms_in_globs_differ_from_openjdk_where_intended() {
+    let composes = !on_linux("Linux only: a glob compares the chars as they are");
+    let expected = [
+        (
+            "a letter and a star match the letter with an accent",
+            !composes,
+        ),
+        ("an omega matches the ohm sign", composes),
+        ("two question marks match three jamo", false),
+        (
+            "two question marks match two marks that do not compose",
+            composes,
+        ),
+        ("a regular expression matches the other form", false),
+        ("a range up to the Kelvin sign matches a letter", true),
+    ]
+    .map(|(what, answer)| format!("{what}: {answer}"));
+    assert_eq!(
+        run_fixture_natively("GlobFormDifferences", UTF_8_LOCALE, &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
 #[test]
 fn glob_bracket_expressions_match_openjdk() {
     assert_fixture_parity_all_modes("GlobBrackets", &[]);
