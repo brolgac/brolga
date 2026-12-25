@@ -385,6 +385,9 @@ java/net/Socket getChannel ()Ljava/nio/channels/SocketChannel; virtual public
 java/net/Socket setSocketImplFactory (Ljava/net/SocketImplFactory;)V static public
 java/net/StandardSocketOptions IP_MULTICAST_IF Ljava/net/SocketOption; static public
 java/nio/ByteBuffer allocateDirect (I)Ljava/nio/ByteBuffer; static public
+java/nio/charset/StandardCharsets UTF_16 Ljava/nio/charset/Charset; static public
+java/nio/charset/StandardCharsets UTF_16BE Ljava/nio/charset/Charset; static public
+java/nio/charset/StandardCharsets UTF_16LE Ljava/nio/charset/Charset; static public
 java/nio/charset/StandardCharsets UTF_32 Ljava/nio/charset/Charset; static public
 java/nio/charset/StandardCharsets UTF_32BE Ljava/nio/charset/Charset; static public
 java/nio/charset/StandardCharsets UTF_32LE Ljava/nio/charset/Charset; static public

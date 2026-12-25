@@ -6,30 +6,31 @@
 margin = 0.05
 
 [cpu."13th Gen Intel(R) Core(TM) i9-13900HX"]
-recorded = "2026-12-14"
+recorded = "2026-12-24"
 
 [cpu."13th Gen Intel(R) Core(TM) i9-13900HX".program.hello]
-instructions = 1955274424
-cpu_seconds = 0.277
-phases = { "lift" = 0.0112, "reach" = 0.0208, "optimize" = 0.0717, "print-ir" = 0.0000, "lower" = 0.0239, "codegen" = 0.0896, "link" = 0.0529 }
+instructions = 1184991853
+cpu_seconds = 0.187
+phases = { "lift" = 0.0154, "reach" = 0.0166, "optimize" = 0.0404, "print-ir" = 0.0000, "lower" = 0.0132, "codegen" = 0.0248, "link" = 0.0532 }
 
 [cpu."13th Gen Intel(R) Core(TM) i9-13900HX".program.snakeyaml]
-instructions = 21482711162
-cpu_seconds = 2.967
-phases = { "lift" = 0.0166, "reach" = 0.2370, "optimize" = 1.1252, "print-ir" = 0.0000, "lower" = 0.3346, "codegen" = 1.1329, "link" = 0.1102 }
+instructions = 19766406329
+cpu_seconds = 4.391
+phases = { "lift" = 0.0219, "reach" = 0.2791, "optimize" = 1.8261, "print-ir" = 0.0000, "lower" = 0.4312, "codegen" = 0.5070, "link" = 0.1183 }
 
 [cpu."13th Gen Intel(R) Core(TM) i9-13900HX".program.exp4j]
-instructions = 3472380986
-cpu_seconds = 0.477
-phases = { "lift" = 0.0125, "reach" = 0.0357, "optimize" = 0.1383, "print-ir" = 0.0000, "lower" = 0.0443, "codegen" = 0.1778, "link" = 0.0603 }
+instructions = 3028642049
+cpu_seconds = 0.512
+phases = { "lift" = 0.0171, "reach" = 0.0389, "optimize" = 0.1316, "print-ir" = 0.0000, "lower" = 0.0411, "codegen" = 0.0670, "link" = 0.0698 }
 
 [cpu."13th Gen Intel(R) Core(TM) i9-13900HX".program.nbody-1]
-instructions = 5217530662
-cpu_seconds = 0.693
-phases = { "lift" = 0.0109, "reach" = 0.0487, "optimize" = 0.2194, "print-ir" = 0.0000, "lower" = 0.0698, "codegen" = 0.2752, "link" = 0.0588 }
+instructions = 4683942451
+cpu_seconds = 0.917
+phases = { "lift" = 0.0246, "reach" = 0.0879, "optimize" = 0.2908, "print-ir" = 0.0000, "lower" = 0.0760, "codegen" = 0.1085, "link" = 0.0640 }
 
 [cpu."AMD EPYC 9R45"]
 recorded = "2026-12-15"
+needs_record = "a program that prints no longer holds a HashMap (#762)"
 
 [cpu."AMD EPYC 9R45".program.hello]
 instructions = 1958483021
@@ -53,6 +54,7 @@ phases = { "lift" = 0.0094, "reach" = 0.0374, "optimize" = 0.1959, "print-ir" = 
 
 [cpu."Neoverse-V2"]
 recorded = "2026-12-14"
+needs_record = "a program that prints no longer holds a HashMap (#762)"
 
 [cpu."Neoverse-V2".program.hello]
 instructions = 2055545995

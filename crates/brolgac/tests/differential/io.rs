@@ -20,6 +20,7 @@ use super::common::{
     collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_opts,
     fixtures_dir, iso_8859_15_locale_is_installed, join_rethrowing, optimizer_runs,
     run_fixture_natively, run_tool, runtime_staticlib, stdlib_classes, under_asan, under_gc_stress,
+    workspace_root,
 };
 use crate::{
     oracle,
@@ -848,6 +849,42 @@ fn a_buffered_block_read_calls_its_source_as_openjdks_does() {
 #[test]
 fn charsets_match_openjdk() {
     assert_fixture_parity_all_modes("Charsets", &[]);
+}
+
+#[test]
+fn coder_results_are_one_object_for_each_kind_and_length() {
+    assert_fixture_parity_all_modes("CoderResults", &[]);
+}
+
+/// What a program that only prints a constant string does not hold: the maps of `java.util`,
+/// which `CoderResult`'s factories have no use for, and the UTF-16 charsets, which no locale
+/// selects.
+#[test]
+fn printing_links_no_hash_map_and_no_utf_16() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![workspace_root().join("tests/budget/Hello.java")]],
+        workdir.path(),
+    );
+    let (unopt, opt) = assert_class_dir_parity_in(
+        workdir.path(),
+        "Hello",
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::Keep,
+    );
+    for artifacts in [&unopt, &opt] {
+        let ir = artifacts.java_ir_before_opt();
+        assert!(ir.contains("jm_java_io_PrintStream__println"), "{ir}");
+        for held in [
+            "jm_java_util_HashMap",
+            "jm_java_util_AbstractMap",
+            "jm_java_nio_charset_Utf16Charset",
+        ] {
+            assert!(!ir.contains(held), "Hello holds {held}");
+        }
+    }
 }
 
 #[test]
