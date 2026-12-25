@@ -83,15 +83,17 @@ public class GregorianCalendar extends Calendar {
 
     /**
      * Sets the date, the hour of the day, the minute and the second, and marks AM_PM and the hour as
-     * computed, as on the JDK by probe.
+     * computed. Only an hour from 12 to 23 is split into PM and the hour past noon; any other is AM
+     * with the hour as given, as on the JDK by probe (tests/fixtures/CalendarPendingCompare.java).
      */
     @SuppressWarnings("this-escape")
     public GregorianCalendar(int year, int month, int dayOfMonth, int hourOfDay, int minute, int second) {
         super(TimeZone.getDefault(), Locale.getDefault(Locale.Category.FORMAT));
         set(year, month, dayOfMonth);
         set(HOUR_OF_DAY, hourOfDay);
-        setComputed(AM_PM, hourOfDay < 12 ? AM : PM);
-        setComputed(HOUR, hourOfDay % 12);
+        boolean afternoon = hourOfDay >= 12 && hourOfDay < 24;
+        setComputed(AM_PM, afternoon ? PM : AM);
+        setComputed(HOUR, afternoon ? hourOfDay - 12 : hourOfDay);
         set(MINUTE, minute);
         set(SECOND, second);
     }
@@ -421,6 +423,12 @@ public class GregorianCalendar extends Calendar {
 
     @Override
     protected void computeFields() {
+        fieldsAt(time, fields);
+        recordComputed();
+    }
+
+    /** Writes every field of an instant into {@code out}, keeping offsets set through the offset fields. */
+    private void fieldsAt(long time, int[] out) {
         TimeZone zone = getTimeZone();
         int standard = setSinceComputed(ZONE_OFFSET) ? fields[ZONE_OFFSET] : zone.standardOffset(time);
         int saving = setSinceComputed(DST_OFFSET) ? fields[DST_OFFSET] : zone.getOffset(time) - zone.standardOffset(time);
@@ -435,25 +443,24 @@ public class GregorianCalendar extends Calendar {
         long monthStart = monthStart(year, month);
         int firstDay = getFirstDayOfWeek();
         int minimalDays = getMinimalDaysInFirstWeek();
-        fields[ERA] = year >= 1 ? AD : BC;
-        fields[YEAR] = (int) (year >= 1 ? year : 1 - year);
-        fields[MONTH] = month;
-        fields[DAY_OF_MONTH] = (int) date[2];
-        fields[DAY_OF_WEEK] = LegacyCalendar.dayOfWeek(day);
-        fields[DAY_OF_YEAR] = (int) (day - yearStart) + 1;
-        fields[DAY_OF_WEEK_IN_MONTH] = (int) (day - monthStart) / 7 + 1;
-        fields[WEEK_OF_MONTH] = LegacyCalendar.week(monthStart, day, firstDay, minimalDays);
+        out[ERA] = year >= 1 ? AD : BC;
+        out[YEAR] = (int) (year >= 1 ? year : 1 - year);
+        out[MONTH] = month;
+        out[DAY_OF_MONTH] = (int) date[2];
+        out[DAY_OF_WEEK] = LegacyCalendar.dayOfWeek(day);
+        out[DAY_OF_YEAR] = (int) (day - yearStart) + 1;
+        out[DAY_OF_WEEK_IN_MONTH] = (int) (day - monthStart) / 7 + 1;
+        out[WEEK_OF_MONTH] = LegacyCalendar.week(monthStart, day, firstDay, minimalDays);
         long weekYear = weekYear(year, day, cutover);
-        fields[WEEK_OF_YEAR] = LegacyCalendar.week(yearStart(weekYear), day, firstDay, minimalDays);
-        fields[AM_PM] = timeOfDay / 43_200_000;
-        fields[HOUR] = timeOfDay / 3_600_000 % 12;
-        fields[HOUR_OF_DAY] = timeOfDay / 3_600_000;
-        fields[MINUTE] = timeOfDay / 60_000 % 60;
-        fields[SECOND] = timeOfDay / 1000 % 60;
-        fields[MILLISECOND] = timeOfDay % 1000;
-        fields[ZONE_OFFSET] = standard;
-        fields[DST_OFFSET] = saving;
-        recordComputed();
+        out[WEEK_OF_YEAR] = LegacyCalendar.week(yearStart(weekYear), day, firstDay, minimalDays);
+        out[AM_PM] = timeOfDay / 43_200_000;
+        out[HOUR] = timeOfDay / 3_600_000 % 12;
+        out[HOUR_OF_DAY] = timeOfDay / 3_600_000;
+        out[MINUTE] = timeOfDay / 60_000 % 60;
+        out[SECOND] = timeOfDay / 1000 % 60;
+        out[MILLISECOND] = timeOfDay % 1000;
+        out[ZONE_OFFSET] = standard;
+        out[DST_OFFSET] = saving;
     }
 
     /**
@@ -496,10 +503,36 @@ public class GregorianCalendar extends Calendar {
             local = (resolveDay(combination, year, carry) + carry) * DAY + Math.floorMod(timeOfDay, DAY);
         }
         long utc = toUtc(local);
+        int[] computed = new int[FIELD_COUNT];
+        fieldsAt(utc, computed);
         if (!isLenient()) {
-            checkFields(utc);
+            checkFields(computed);
         }
+        keepComputed(computed, combination);
         time = utc;
+    }
+
+    /**
+     * Writes what {@link #getTimeInMillis} leaves in the fields, which a later computation reads
+     * where a field is unset. The computed values stay for the era, the year and the time of day;
+     * for the month, day of the month and day of the week if the date was read through the month or
+     * one of them is set; and for the other day and week counts, or the offsets, if one of their
+     * group is set. The rest, all unset, hold 0. By probe (tests/fixtures/CalendarPendingCompare.java).
+     */
+    private void keepComputed(int[] computed, int combination) {
+        boolean month = combination == BY_DAY_OF_MONTH || combination == BY_WEEK_OF_MONTH
+                || combination == BY_DAY_OF_WEEK_IN_MONTH || isSet(MONTH) || isSet(DAY_OF_MONTH) || isSet(DAY_OF_WEEK);
+        boolean counts = isSet(WEEK_OF_YEAR) || isSet(WEEK_OF_MONTH) || isSet(DAY_OF_YEAR) || isSet(DAY_OF_WEEK_IN_MONTH);
+        boolean offsets = isSet(ZONE_OFFSET) || isSet(DST_OFFSET);
+        for (int field = 0; field < FIELD_COUNT; field++) {
+            boolean kept = switch (field) {
+                case MONTH, DAY_OF_MONTH, DAY_OF_WEEK -> month;
+                case WEEK_OF_YEAR, WEEK_OF_MONTH, DAY_OF_YEAR, DAY_OF_WEEK_IN_MONTH -> counts;
+                case ZONE_OFFSET, DST_OFFSET -> offsets;
+                default -> true;
+            };
+            fields[field] = kept ? computed[field] : 0;
+        }
     }
 
     /**
@@ -639,17 +672,10 @@ public class GregorianCalendar extends Calendar {
     }
 
     /** IllegalArgumentException naming the first set field that the time does not reproduce. */
-    private void checkFields(long utc) {
-        int[] given = fields.clone();
-        long saved = time;
-        time = utc;
-        computeFieldsKeepingRecord();
-        time = saved;
-        int[] computed = fields;
-        fields = given;
+    private void checkFields(int[] computed) {
         for (int field = 0; field < FIELD_COUNT; field++) {
-            if (setSinceComputed(field) && given[field] != computed[field]) {
-                throw new IllegalArgumentException(FIELD_NAMES[field] + ": " + given[field] + " -> " + computed[field]);
+            if (setSinceComputed(field) && fields[field] != computed[field]) {
+                throw new IllegalArgumentException(FIELD_NAMES[field] + ": " + fields[field] + " -> " + computed[field]);
             }
         }
     }
@@ -674,8 +700,8 @@ public class GregorianCalendar extends Calendar {
 
     /**
      * A field's value, or a default when unset. The month and the time fields but AM_PM need no
-     * default: they are read as stored, zero after clear() and computed after getTimeInMillis(), as on the JDK by
-     * probe.
+     * default: they are read as stored, zero after clear() and as {@link #keepComputed} leaves them after
+     * getTimeInMillis().
      */
     private int value(int field, int otherwise) {
         return isSet(field) ? fields[field] : otherwise;

@@ -1,6 +1,5 @@
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
-import java.util.Arrays;
 
 /**
  * Every frame of a trace taken on a started thread, library frames included, which the trace rule
@@ -16,10 +15,7 @@ public class ThreadStackTraces {
 
     static void both() {
         print("throwable", new Throwable().getStackTrace());
-        // `Thread.stackTrace` is a helper of ours below `getStackTrace`, which is left out here.
-        print("current thread", Arrays.stream(Thread.currentThread().getStackTrace())
-                .filter(frame -> !frame.getMethodName().equals("stackTrace"))
-                .toArray(StackTraceElement[]::new));
+        print("current thread", Thread.currentThread().getStackTrace());
     }
 
     static void fail() {

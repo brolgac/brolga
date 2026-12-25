@@ -195,8 +195,38 @@ fn sequenced_and_checked_wrappers_match_openjdk() {
     }
 }
 
-/// A program that uses the other `Collections` wrappers links none of the four that wrap
-/// sequenced and navigable collections, nor the classes made for them.
+#[test]
+fn walks_over_a_changed_collection_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectionWalkChanges", &[]);
+}
+
+#[test]
+fn a_queue_refuses_to_add_itself() {
+    assert_fixture_parity_all_modes("QueueAddsItself", &[]);
+}
+
+#[test]
+fn tree_map_updates_of_a_null_key_match_openjdk() {
+    assert_fixture_parity_all_modes("TreeMapNullKeyUpdates", &[]);
+}
+
+#[test]
+fn checked_queues_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectionsCheckedQueues", &[]);
+}
+
+#[test]
+fn checked_sorted_sets_and_maps_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectionsCheckedSorted", &[]);
+}
+
+#[test]
+fn lifo_queue_views_match_openjdk() {
+    assert_fixture_parity_all_modes("CollectionsLifoQueue", &[]);
+}
+
+/// A program that uses the other `Collections` wrappers links none of those that wrap
+/// sequenced, navigable or sorted collections and queues, nor the classes made for them.
 #[test]
 fn only_a_program_that_wraps_sequenced_or_navigable_collections_links_them() {
     let (unoptimized, optimized) =
@@ -210,6 +240,14 @@ fn only_a_program_that_wraps_sequenced_or_navigable_collections_links_them() {
             "checkedNavigableMap",
             "java_util_CheckedNavigableSet",
             "java_util_CheckedNavigableMap",
+            "checkedQueue",
+            "checkedSortedSet",
+            "checkedSortedMap",
+            "asLifoQueue",
+            "java_util_CheckedQueue",
+            "java_util_CheckedSortedSet",
+            "java_util_CheckedSortedMap",
+            "java_util_LifoQueue",
         ] {
             assert!(!ir.contains(item), "links {item}\n{ir}");
         }
@@ -759,6 +797,13 @@ fn sorted_map_reversed_matches_openjdk() {
 #[test]
 fn sorted_map_reversed_meets_ranges_as_openjdk() {
     assert_fixture_parity_all_modes("SortedMapReversedRange", &[]);
+}
+
+/// A callback that adds or removes a key makes the operation throw as on the JVM, a null key on an
+/// empty map reaches the callback, and the operations call the methods of a subclass the JVM calls.
+#[test]
+fn tree_map_callbacks_that_change_the_map_match_openjdk() {
+    assert_fixture_parity_all_modes("TreeMapCallbackCompare", &[]);
 }
 
 #[test]
@@ -1563,4 +1608,9 @@ fn resource_bundle_search_calls_match_openjdk() {
 #[test]
 fn bounded_random_draws_match_openjdk() {
     assert_fixture_parity_all_modes("BoundedRandomDraws", &[]);
+}
+
+#[test]
+fn random_calls_the_overridable_methods_openjdk_calls() {
+    assert_fixture_parity_all_modes("RandomCalls", &[]);
 }

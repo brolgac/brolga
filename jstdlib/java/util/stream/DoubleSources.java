@@ -369,6 +369,11 @@ final class DoubleSources {
             return bind().estimateSize();
         }
 
+        @Override
+        void forEachNull() {
+            bind().forEachRemaining((DoubleConsumer) null);
+        }
+
         /** With no operation on it, the stream hands back the spliterator it was given. */
         @Override
         public Spliterator.OfDouble spliterator() {

@@ -432,6 +432,59 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
             return fullList.get(offset + location);
         }
 
+        // A view of an ArrayList reads its array, and so checks for a change once after a traversal.
+        @Override
+        public Spliterator<E> spliterator() {
+            AbstractList<E> root = fullList;
+            int start = offset;
+            while (root instanceof SubAbstractList<E> sub) {
+                start += sub.offset;
+                root = sub.fullList;
+            }
+            if (!(root instanceof ArrayList<E> array)) {
+                return super.spliterator();
+            }
+            int from = start;
+            return new IndexSpliterator<>(new IndexSpliterator.Source<E>() {
+                // The array the traversal began on, so a list that grows under it is read as before.
+                private Object[] items;
+
+                @Override
+                public int size() {
+                    return SubAbstractList.this.size;
+                }
+
+                @Override
+                public int modCount() {
+                    checkModCount();
+                    return SubAbstractList.this.modCount;
+                }
+
+                @Override
+                @SuppressWarnings("unchecked")
+                public E get(int index) {
+                    if (items == null) {
+                        items = array.__jrtArray();
+                    }
+                    if (from + index >= items.length) {
+                        throw new ConcurrentModificationException();
+                    }
+                    return (E) items[from + index];
+                }
+            }, __jrtCharacteristics());
+        }
+
+        @Override
+        public Stream<E> __jrtStream() {
+            AbstractList<E> root = fullList;
+            while (root instanceof SubAbstractList<E> sub) {
+                root = sub.fullList;
+            }
+            return root instanceof ArrayList
+                    ? Stream.__jrtFromTraversal(this, action -> spliterator().forEachRemaining(action))
+                    : super.__jrtStream();
+        }
+
         @Override
         public Iterator<E> iterator() {
             return listIterator(0);

@@ -10,8 +10,9 @@ import java.util.Spliterator;
  *
  * <p>As on the JVM, a second operation on a stage, or any after close, throws
  * IllegalStateException. Closing the source stage makes a terminal operation on any stage derived
- * from it throw. Arguments are checked before the stage counts as used, except by forEach and
- * forEachOrdered.
+ * from it throw. Arguments are checked before the stage counts as used and before the source's
+ * state, except by forEach, forEachOrdered, toArray, sorted(Comparator) and onClose (fixture
+ * StreamState).
  *
  * <p>The characteristics, estimates and comparators come from JVM probes (fixtures
  * StreamSpliterators and CollectionSpliterators). A stream() of a collection reports what its
@@ -237,11 +238,19 @@ abstract class Pipe {
         }
     }
 
+    /**
+     * forEach(null) on this stage, which the JVM refuses at once. A source made from a spliterator
+     * hands the null on instead, so the spliterator decides (fixture StreamState).
+     */
+    void forEachNull() {
+        throw new NullPointerException();
+    }
+
     final void addCloseHandler(Runnable handler) {
-        Objects.requireNonNull(handler);
         if (used) {
             throw new IllegalStateException(USED);
         }
+        Objects.requireNonNull(handler);
         state.addHandler(handler);
     }
 

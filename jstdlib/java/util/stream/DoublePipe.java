@@ -179,9 +179,11 @@ abstract class DoublePipe extends Pipe implements DoubleStream {
         Cursor cursor = cursor(queue);
         return new PrimitiveIterator.OfDouble() {
             private boolean exhausted;
+            private boolean used;
 
             @Override
             public boolean hasNext() {
+                used = true;
                 while (queue.isEmpty() && !exhausted) {
                     exhausted = !cursor.step();
                 }
@@ -196,27 +198,30 @@ abstract class DoublePipe extends Pipe implements DoubleStream {
                 return queue.poll();
             }
 
-            /** See ObjPipe's iterator. */
             @Override
             public void forEachRemaining(DoubleConsumer action) {
+                // The two cases are described at ObjPipe's iterator.
                 Objects.requireNonNull(action);
-                if (exhausted || queue.items.length != 0) {
+                if (used) {
                     while (hasNext()) {
                         action.accept(nextDouble());
                     }
                     return;
                 }
+                used = true;
                 exhausted = true;
                 queue.direct = action;
-                boolean finished = false;
+                state.draining = !state.shortCircuit;
+                boolean completed = false;
                 try {
                     while (cursor.step()) {
                     }
-                    finished = true;
+                    completed = true;
                 } finally {
-                    // A throw leaves the rest of the source to be read.
                     queue.direct = null;
-                    exhausted = finished;
+                    state.draining = false;
+                    used = completed;
+                    exhausted = completed;
                 }
             }
 
@@ -289,7 +294,10 @@ abstract class DoublePipe extends Pipe implements DoubleStream {
     @Override
     public void forEach(DoubleConsumer action) {
         link();
-        Objects.requireNonNull(action);
+        if (action == null) {
+            forEachNull();
+            return;
+        }
         requireSourceOpen();
         push(new DoubleReceiver() {
             @Override
@@ -620,18 +628,17 @@ abstract class DoublePipe extends Pipe implements DoubleStream {
         /** Where the values go instead of being held, during a forEachRemaining. */
         DoubleConsumer direct;
 
-        /** No array until the first value is held, which forEachRemaining on a fresh iterator relies on. */
         private double[] items = new double[0];
         private int head;
         private int size;
 
         @Override
         public boolean take(double item) {
+            if (direct != null) {
+                direct.accept(item);
+                return true;
+            }
             if (size == items.length) {
-                if (direct != null) {
-                    direct.accept(item);
-                    return true;
-                }
                 double[] grown = new double[Math.max(4, items.length * 2)];
                 for (int i = 0; i < size; i++) {
                     grown[i] = items[(head + i) % items.length];

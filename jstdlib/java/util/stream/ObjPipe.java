@@ -158,8 +158,8 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
 
     @Override
     public Stream<T> sorted(Comparator<? super T> comparator) {
-        Objects.requireNonNull(comparator);
         link();
+        Objects.requireNonNull(comparator);
         return new ObjStages.Sorted<>(this, comparator);
     }
 
@@ -245,8 +245,7 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
     @Override
     public Iterator<T> iterator() {
         linkTerminal();
-        Queue<T> queue = new Queue<>();
-        return new PipeIterator<>(cursor(queue), queue);
+        return new PipeIterator<>(this);
     }
 
     @Override
@@ -304,7 +303,10 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
     @Override
     public void forEach(Consumer<? super T> action) {
         link();
-        Objects.requireNonNull(action);
+        if (action == null) {
+            forEachNull();
+            return;
+        }
         requireSourceOpen();
         push(new Each<>(action));
     }
@@ -323,8 +325,12 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
     @Override
     @SuppressWarnings("SuspiciousSystemArraycopy")
     public <A> A[] toArray(IntFunction<A[]> generator) {
-        Objects.requireNonNull(generator);
         linkTerminal();
+        // The JVM calls the generator before it reads a source of known size, and after reading any
+        // other, so only then does a missing generator wait for the source (fixture StreamState).
+        if (knownSize() >= 0) {
+            Objects.requireNonNull(generator);
+        }
         Object[] items = gather();
         A[] out = generator.apply(items.length);
         if (out.length != items.length) {
@@ -649,18 +655,17 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
         /** Where the values go instead of being held, during a forEachRemaining. */
         Consumer<? super T> direct;
 
-        /** No array until the first value is held, which forEachRemaining on a fresh iterator relies on. */
         private Object[] items = new Object[0];
         private int head;
         private int size;
 
         @Override
         public boolean take(T item) {
+            if (direct != null) {
+                direct.accept(item);
+                return true;
+            }
             if (size == items.length) {
-                if (direct != null) {
-                    direct.accept(item);
-                    return true;
-                }
                 Object[] grown = new Object[Math.max(4, items.length * 2)];
                 for (int i = 0; i < size; i++) {
                     grown[i] = items[(head + i) % items.length];
@@ -693,16 +698,20 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
 
     private static final class PipeIterator<T> implements Iterator<T> {
         private final Cursor cursor;
-        private final Queue<T> queue;
+        private final Queue<T> queue = new Queue<>();
         private boolean exhausted;
+        /** hasNext() or a completed forEachRemaining has run; next() goes through hasNext(). */
+        private boolean used;
+        private final PipeState state;
 
-        PipeIterator(Cursor cursor, Queue<T> queue) {
-            this.cursor = cursor;
-            this.queue = queue;
+        PipeIterator(ObjPipe<T> pipe) {
+            this.cursor = pipe.cursor(queue);
+            this.state = pipe.state;
         }
 
         @Override
         public boolean hasNext() {
+            used = true;
             while (queue.isEmpty() && !exhausted) {
                 exhausted = !cursor.step();
             }
@@ -717,31 +726,31 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
             return queue.poll();
         }
 
-        /**
-         * On an iterator not yet used, each value reaches the action as the stages give it, and the
-         * action finds the iterator empty. A used one hands values out as next() does (fixture
-         * StreamStageOrder).
-         */
         @Override
         public void forEachRemaining(Consumer<? super T> action) {
+            // A used iterator hands out what next() gives. An unused one has each value go to the action
+            // as the stages give it, and is empty to the action meanwhile (fixture StreamStageOrder).
             Objects.requireNonNull(action);
-            if (exhausted || queue.items.length != 0) {
+            if (used) {
                 while (hasNext()) {
                     action.accept(next());
                 }
                 return;
             }
+            used = true;
             exhausted = true;
             queue.direct = action;
-            boolean finished = false;
+            state.draining = !state.shortCircuit;
+            boolean completed = false;
             try {
                 while (cursor.step()) {
                 }
-                finished = true;
+                completed = true;
             } finally {
-                // A throw leaves the rest of the source to be read.
                 queue.direct = null;
-                exhausted = finished;
+                state.draining = false;
+                used = completed;
+                exhausted = completed;
             }
         }
     }

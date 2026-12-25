@@ -1,9 +1,18 @@
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Spliterator;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
+import java.util.stream.BaseStream;
 import java.util.stream.Collectors;
 import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 
 /** A stream refuses any operation after a terminal operation, after linking, or after close. */
 public class StreamState {
@@ -147,7 +156,7 @@ public class StreamState {
             return "closed";
         });
 
-        // A rejected null argument leaves the stream usable, except for forEach.
+        // A rejected null argument leaves the stream usable, except by the operations below.
         String[] operations = {"map", "filter", "anyMatch", "allMatch", "noneMatch", "collect", "forEach"};
         for (String operation : operations) {
             check(operation + " null, then count", () -> {
@@ -168,5 +177,149 @@ public class StreamState {
                 return s.count();
             });
         }
+        nullArguments();
+    }
+
+    /** A source of so many ones that logs each call, and can fail as a stack walk does once over. */
+    static final class Ones implements Spliterator<Integer> {
+        private int left;
+        private final boolean over;
+        private final boolean sized;
+
+        Ones(int left, boolean over, boolean sized) {
+            this.left = left;
+            this.over = over;
+            this.sized = sized;
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super Integer> action) {
+            System.out.print("  try");
+            if (over) {
+                throw new IllegalStateException("over");
+            }
+            if (left == 0) {
+                return false;
+            }
+            left--;
+            action.accept(1);
+            return true;
+        }
+
+        @Override
+        public Spliterator<Integer> trySplit() {
+            return null;
+        }
+
+        @Override
+        public long estimateSize() {
+            return left;
+        }
+
+        @Override
+        public int characteristics() {
+            return sized ? SIZED | SUBSIZED : 0;
+        }
+    }
+
+    /** Prints the exception's class alone: the JVM's messages for a null name its own parameters. */
+    static void report(String label, Runnable action) {
+        String result = "ok";
+        try {
+            action.run();
+        } catch (RuntimeException e) {
+            result = e.getClass().getName();
+        }
+        System.out.println(label + " -> " + result);
+    }
+
+    /** Each operation that takes an argument, given a bad one. */
+    static <T extends BaseStream<?, ?>> void refusals(String name, Supplier<T> fresh, UnaryOperator<T> derive,
+            Map<String, Consumer<T>> operations) {
+        operations.put("onClose", s -> s.onClose(null));
+        operations.forEach((operation, call) -> {
+            T used = fresh.get();
+            derive.apply(used);
+            report(name + " used " + operation, () -> call.accept(used));
+            T closed = fresh.get();
+            closed.close();
+            report(name + " closed " + operation, () -> call.accept(closed));
+            T source = fresh.get();
+            T derived = derive.apply(source);
+            source.close();
+            report(name + " source closed " + operation, () -> call.accept(derived));
+            T open = fresh.get();
+            report(name + " open " + operation, () -> call.accept(open));
+            report(name + " then " + operation, () -> open.iterator().hasNext());
+        });
+    }
+
+    static void nullArguments() {
+        Map<String, Consumer<Stream<Integer>>> objects = new LinkedHashMap<>();
+        objects.put("filter", s -> s.filter(null));
+        objects.put("map", s -> s.map(null));
+        objects.put("flatMap", s -> s.flatMap(null));
+        objects.put("mapMulti", s -> s.mapMulti(null));
+        objects.put("sorted", s -> s.sorted(null));
+        objects.put("peek", s -> s.peek(null));
+        objects.put("limit", s -> s.limit(-1));
+        objects.put("skip", s -> s.skip(-1));
+        objects.put("takeWhile", s -> s.takeWhile(null));
+        objects.put("dropWhile", s -> s.dropWhile(null));
+        objects.put("gather", s -> s.gather(null));
+        objects.put("forEach", s -> s.forEach(null));
+        objects.put("forEachOrdered", s -> s.forEachOrdered(null));
+        objects.put("toArray", s -> s.toArray(null));
+        objects.put("reduce", s -> s.reduce(null));
+        objects.put("collect", s -> s.collect(null));
+        objects.put("min", s -> s.min(null));
+        objects.put("max", s -> s.max(null));
+        objects.put("anyMatch", s -> s.anyMatch(null));
+        refusals("Stream", () -> Stream.of(1, 2), s -> s.map(v -> v), objects);
+
+        Map<String, Consumer<IntStream>> ints = new LinkedHashMap<>();
+        ints.put("map", s -> s.map(null));
+        ints.put("forEach", s -> s.forEach(null));
+        ints.put("forEachOrdered", s -> s.forEachOrdered(null));
+        ints.put("reduce", s -> s.reduce(null));
+        ints.put("anyMatch", s -> s.anyMatch(null));
+        refusals("IntStream", () -> IntStream.of(1, 2), s -> s.map(v -> v), ints);
+
+        Map<String, Consumer<LongStream>> longs = new LinkedHashMap<>();
+        longs.put("map", s -> s.map(null));
+        longs.put("forEach", s -> s.forEach(null));
+        longs.put("forEachOrdered", s -> s.forEachOrdered(null));
+        refusals("LongStream", () -> LongStream.of(1, 2), s -> s.map(v -> v), longs);
+
+        Map<String, Consumer<DoubleStream>> doubles = new LinkedHashMap<>();
+        doubles.put("map", s -> s.map(null));
+        doubles.put("forEach", s -> s.forEach(null));
+        doubles.put("forEachOrdered", s -> s.forEachOrdered(null));
+        refusals("DoubleStream", () -> DoubleStream.of(1, 2), s -> s.map(v -> v), doubles);
+
+        // With nothing in between, forEach hands a null on to a spliterator; toArray calls its
+        // generator first only for a source of known size.
+        for (int kind = 0; kind < 4; kind++) {
+            int left = kind == 1 ? 0 : 2;
+            boolean over = kind >= 2;
+            boolean sized = kind == 3;
+            Supplier<Stream<Integer>> ones = () -> StreamSupport.stream(new Ones(left, over, sized), false);
+            report(kind + " spliterator forEach", () -> ones.get().forEach(null));
+            report(kind + " spliterator mapped forEach", () -> ones.get().map(v -> v).forEach(null));
+            report(kind + " spliterator toArray", () -> ones.get().toArray(null));
+            report(kind + " spliterator mapped toArray", () -> ones.get().map(v -> v).toArray(null));
+        }
+        List<Stream<?>> walks = new ArrayList<>();
+        for (int n = 0; n < 4; n++) {
+            StackWalker.getInstance().walk(frames -> walks.add(frames));
+        }
+        report("walk over forEach", () -> walks.get(0).forEach(null));
+        report("walk over toArray", () -> walks.get(1).toArray(null));
+        report("walk over mapped forEach", () -> walks.get(2).map(f -> f).forEach(null));
+        report("walk over mapped toArray", () -> walks.get(3).map(f -> f).toArray(null));
+        report("empty forEach", () -> Stream.empty().forEach(null));
+        report("empty list forEach", () -> new ArrayList<>().stream().forEach(null));
+        report("sized toArray", () -> Stream.of(1).peek(v -> System.out.print("  peek")).toArray(null));
+        report("unsized toArray", () -> Stream.of(1).filter(v -> true).peek(v -> System.out.print("  peek")).toArray(null));
     }
 }

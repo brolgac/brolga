@@ -191,9 +191,11 @@ abstract class IntPipe extends Pipe implements IntStream {
         Cursor cursor = cursor(queue);
         return new PrimitiveIterator.OfInt() {
             private boolean exhausted;
+            private boolean used;
 
             @Override
             public boolean hasNext() {
+                used = true;
                 while (queue.isEmpty() && !exhausted) {
                     exhausted = !cursor.step();
                 }
@@ -208,27 +210,30 @@ abstract class IntPipe extends Pipe implements IntStream {
                 return queue.poll();
             }
 
-            /** See ObjPipe's iterator. */
             @Override
             public void forEachRemaining(IntConsumer action) {
+                // The two cases are described at ObjPipe's iterator.
                 Objects.requireNonNull(action);
-                if (exhausted || queue.items.length != 0) {
+                if (used) {
                     while (hasNext()) {
                         action.accept(nextInt());
                     }
                     return;
                 }
+                used = true;
                 exhausted = true;
                 queue.direct = action;
-                boolean finished = false;
+                state.draining = !state.shortCircuit;
+                boolean completed = false;
                 try {
                     while (cursor.step()) {
                     }
-                    finished = true;
+                    completed = true;
                 } finally {
-                    // A throw leaves the rest of the source to be read.
                     queue.direct = null;
-                    exhausted = finished;
+                    state.draining = false;
+                    used = completed;
+                    exhausted = completed;
                 }
             }
 
@@ -301,7 +306,10 @@ abstract class IntPipe extends Pipe implements IntStream {
     @Override
     public void forEach(IntConsumer action) {
         link();
-        Objects.requireNonNull(action);
+        if (action == null) {
+            forEachNull();
+            return;
+        }
         requireSourceOpen();
         push(new IntReceiver() {
             @Override
@@ -620,18 +628,17 @@ abstract class IntPipe extends Pipe implements IntStream {
         /** Where the values go instead of being held, during a forEachRemaining. */
         IntConsumer direct;
 
-        /** No array until the first value is held, which forEachRemaining on a fresh iterator relies on. */
         private int[] items = new int[0];
         private int head;
         private int size;
 
         @Override
         public boolean take(int item) {
+            if (direct != null) {
+                direct.accept(item);
+                return true;
+            }
             if (size == items.length) {
-                if (direct != null) {
-                    direct.accept(item);
-                    return true;
-                }
                 int[] grown = new int[Math.max(4, items.length * 2)];
                 for (int i = 0; i < size; i++) {
                     grown[i] = items[(head + i) % items.length];

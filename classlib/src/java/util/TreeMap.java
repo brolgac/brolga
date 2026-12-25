@@ -20,6 +20,7 @@
 package java.util;
 
 import java.io.Serializable;
+import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -192,9 +193,13 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         if (node == null) {
             return null;
         }
+        delete(key);
+        return node.getValue();
+    }
+
+    private void delete(Object key) {
         root = deleteNode(root, key);
         modCount++;
-        return node.getValue();
     }
 
     @Override
@@ -218,6 +223,143 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         }
         node.setValue(newValue);
         return true;
+    }
+
+    // brolgac: the operations below act on the tree and call no method a subclass can override, as
+    // on the JVM. A callback that adds or removes a key makes them throw before they store anything,
+    // except replaceAll, which has stored by then (tests/fixtures/TreeMapCallbackCompare.java).
+
+    // An empty map compares nothing before the callback runs, so a key its ordering rejects throws
+    // only if there is a value to store (tests/fixtures/TreeMapCallbackCompare.java).
+    @SuppressWarnings("unchecked")
+    private TreeNode<K, V> lookup(K key) {
+        return root == null ? null : (TreeNode<K, V>) findExact(key);
+    }
+
+    private void checkUnchanged(int expected) {
+        if (modCount != expected) {
+            throw new ConcurrentModificationException();
+        }
+    }
+
+    private void store(TreeNode<K, V> node, K key, V value) {
+        if (node != null) {
+            node.setValue(value);
+        } else {
+            insert(key, value);
+        }
+    }
+
+    @Override
+    public V putIfAbsent(K key, V value) {
+        TreeNode<K, V> node = lookup(key);
+        V old = node == null ? null : node.getValue();
+        if (old == null) {
+            store(node, key, value);
+        }
+        return old;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public V replace(K key, V value) {
+        TreeNode<K, V> node = (TreeNode<K, V>) findExact(key);
+        return node == null ? null : node.setValue(value);
+    }
+
+    @Override
+    public V computeIfAbsent(K key, Function<? super K, ? extends V> mappingFunction) {
+        Objects.requireNonNull(mappingFunction);
+        TreeNode<K, V> node = lookup(key);
+        if (node != null && node.getValue() != null) {
+            return node.getValue();
+        }
+        int expected = modCount;
+        V value = mappingFunction.apply(key);
+        checkUnchanged(expected);
+        if (value != null) {
+            store(node, key, value);
+        }
+        return value;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public V computeIfPresent(K key, BiFunction<? super K, ? super V, ? extends V> remappingFunction) {
+        Objects.requireNonNull(remappingFunction);
+        TreeNode<K, V> node = (TreeNode<K, V>) findExact(key);
+        if (node == null || node.getValue() == null) {
+            return null;
+        }
+        int expected = modCount;
+        V value = remappingFunction.apply(key, node.getValue());
+        checkUnchanged(expected);
+        if (value != null) {
+            node.setValue(value);
+        } else {
+            delete(key);
+        }
+        return value;
+    }
+
+    @Override
+    public V compute(K key, BiFunction<? super K, ? super V, ? extends V> remappingFunction) {
+        Objects.requireNonNull(remappingFunction);
+        TreeNode<K, V> node = lookup(key);
+        int expected = modCount;
+        V value = remappingFunction.apply(key, node == null ? null : node.getValue());
+        checkUnchanged(expected);
+        if (value != null) {
+            store(node, key, value);
+        } else if (node != null) {
+            delete(key);
+        }
+        return value;
+    }
+
+    @Override
+    public V merge(K key, V value, BiFunction<? super V, ? super V, ? extends V> remappingFunction) {
+        Objects.requireNonNull(remappingFunction);
+        Objects.requireNonNull(value);
+        TreeNode<K, V> node = lookup(key);
+        V result = value;
+        if (node != null && node.getValue() != null) {
+            int expected = modCount;
+            result = remappingFunction.apply(node.getValue(), value);
+            checkUnchanged(expected);
+        }
+        if (result != null) {
+            store(node, key, result);
+        } else {
+            delete(key);
+        }
+        return result;
+    }
+
+    @Override
+    public void forEach(BiConsumer<? super K, ? super V> action) {
+        Objects.requireNonNull(action);
+        int expected = modCount;
+        for (Iterator<Entry<K, V>> it = inOrder(); it.hasNext();) {
+            Entry<K, V> entry = it.next();
+            action.accept(entry.getKey(), entry.getValue());
+            checkUnchanged(expected);
+        }
+    }
+
+    @Override
+    public void replaceAll(BiFunction<? super K, ? super V, ? extends V> function) {
+        Objects.requireNonNull(function);
+        int expected = modCount;
+        for (Iterator<Entry<K, V>> it = inOrder(); it.hasNext();) {
+            Entry<K, V> entry = it.next();
+            entry.setValue(function.apply(entry.getKey(), entry.getValue()));
+            checkUnchanged(expected);
+        }
+    }
+
+    private Iterator<Entry<K, V>> inOrder() {
+        return new EntryIterator<>(this, pathToFirst(false), null, false, false, false);
     }
 
     @SuppressWarnings("unchecked")
@@ -564,7 +706,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
     }
 
     @Override
-    Set<K> __jrtKeySource() {
+    public Set<K> keySet() {
         return navigableKeySet();
     }
 
@@ -759,7 +901,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
             if (!contains(o)) {
                 return false;
             }
-            owner.remove(((Entry<?, ?>) o).getKey());
+            owner.delete(((Entry<?, ?>) o).getKey());
             return true;
         }
 

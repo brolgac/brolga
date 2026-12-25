@@ -936,6 +936,13 @@ fn a_calendar_clone_shares_nothing_with_the_original() {
     assert_fixture_parity_all_modes("CalendarCloneZone", &[]);
 }
 
+/// getTimeInMillis leaves what the JVM leaves in the fields, so a later clear or set reads the same
+/// values, and the constructors split an hour into AM_PM and HOUR as the JVM does.
+#[test]
+fn a_calendar_holds_pending_fields_as_openjdk() {
+    assert_fixture_parity_all_modes("CalendarPendingCompare", &[]);
+}
+
 #[test]
 fn calendar_week_dates_and_week_counts_match_openjdk() {
     assert_fixture_parity_all_modes("CalendarWeekDates", &[]);

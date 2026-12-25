@@ -520,3 +520,8 @@ fn natives_reached_through_object_run() {
 fn string_natives_reached_through_method_references_run() {
     assert_fixture_parity_all_modes("NativeThroughMethodRef", &[]);
 }
+
+#[test]
+fn primality_answers_hold_for_numbers_built_to_pass_fixed_bases() {
+    assert_fixture_parity_all_modes("PrimeChecks", &[]);
+}

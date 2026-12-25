@@ -67,7 +67,7 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     // brolgac: the stream reads the fields, as spliterator() does.
     @Override
     public Stream<E> __jrtStream() {
-        return Stream.__jrtFromCollection(new StreamElements<E>(this) {
+        StreamElements<E> elements = new StreamElements<E>(this) {
             @Override
             public int size() {
                 return elementCount;
@@ -94,7 +94,9 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
                     }
                 };
             }
-        });
+        };
+        // The whole traversal is the spliterator's, which checks for a change once, at the end.
+        return Stream.__jrtFromTraversal(elements, action -> spliterator().forEachRemaining(action));
     }
 
     @Override
