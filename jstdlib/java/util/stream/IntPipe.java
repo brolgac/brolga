@@ -9,6 +9,7 @@ import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.PrimitiveIterator;
 import java.util.Spliterator;
+import java.util.function.Consumer;
 import java.util.function.IntToDoubleFunction;
 import java.util.function.IntToLongFunction;
 import java.util.function.BiConsumer;
@@ -100,6 +101,13 @@ abstract class IntPipe extends Pipe implements IntStream {
         Objects.requireNonNull(mapper);
         link();
         return new IntStages.FlatMap(this, mapper);
+    }
+
+    @Override
+    public IntStream mapMulti(IntMapMultiConsumer mapper) {
+        Objects.requireNonNull(mapper);
+        link();
+        return new IntStages.MapMulti(this, mapper);
     }
 
     /** Passes each value the first time it is seen, so it is not a barrier. */
@@ -199,6 +207,36 @@ abstract class IntPipe extends Pipe implements IntStream {
                 }
                 return queue.poll();
             }
+
+            /** See ObjPipe's iterator. */
+            @Override
+            public void forEachRemaining(IntConsumer action) {
+                Objects.requireNonNull(action);
+                if (exhausted || queue.items.length != 0) {
+                    while (hasNext()) {
+                        action.accept(nextInt());
+                    }
+                    return;
+                }
+                exhausted = true;
+                queue.direct = action;
+                boolean finished = false;
+                try {
+                    while (cursor.step()) {
+                    }
+                    finished = true;
+                } finally {
+                    // A throw leaves the rest of the source to be read.
+                    queue.direct = null;
+                    exhausted = finished;
+                }
+            }
+
+            @Override
+            public void forEachRemaining(Consumer<? super Integer> action) {
+                Objects.requireNonNull(action);
+                forEachRemaining((IntConsumer) action::accept);
+            }
         };
     }
 
@@ -217,6 +255,22 @@ abstract class IntPipe extends Pipe implements IntStream {
                 report.taken();
                 action.accept(it.nextInt());
                 return true;
+            }
+
+            @Override
+            public void forEachRemaining(IntConsumer action) {
+                Objects.requireNonNull(action);
+                report.start();
+                it.forEachRemaining((IntConsumer) item -> {
+                    report.taken();
+                    action.accept(item);
+                });
+            }
+
+            @Override
+            public void forEachRemaining(Consumer<? super Integer> action) {
+                Objects.requireNonNull(action);
+                forEachRemaining((IntConsumer) action::accept);
             }
 
             @Override
@@ -370,29 +424,33 @@ abstract class IntPipe extends Pipe implements IntStream {
         return stats;
     }
 
+    /**
+     * Whether the predicate gives {@code outcome} for some element, which all three matches can be
+     * put as. A null predicate is refused before the stage is looked at or used, and the source
+     * runs as for any pipeline that stops early (probe StreamMatch).
+     */
+    private boolean exists(IntPredicate predicate, boolean outcome) {
+        Objects.requireNonNull(predicate);
+        linkTerminal();
+        state.shortCircuit = true;
+        Search search = new Search(predicate, outcome);
+        push(search);
+        return search.found;
+    }
+
     @Override
     public boolean anyMatch(IntPredicate predicate) {
-        return match(predicate, true, true);
+        return exists(predicate, true);
     }
 
     @Override
     public boolean allMatch(IntPredicate predicate) {
-        return match(predicate, false, false);
+        return !exists(predicate, false);
     }
 
     @Override
     public boolean noneMatch(IntPredicate predicate) {
-        return !match(predicate, true, true);
-    }
-
-    /** Stops at the first value whose test is {@code stopOn}, and returns {@code result} then. */
-    private boolean match(IntPredicate predicate, boolean stopOn, boolean result) {
-        Objects.requireNonNull(predicate);
-        linkTerminal();
-        state.shortCircuit = true;
-        Match m = new Match(predicate, stopOn);
-        push(m);
-        return m.stopped == result;
+        return !exists(predicate, true);
     }
 
     @Override
@@ -506,23 +564,26 @@ abstract class IntPipe extends Pipe implements IntStream {
         }
     }
 
-    private static final class Match implements IntReceiver {
+    private static final class Search implements IntReceiver {
         private final IntPredicate predicate;
-        private final boolean stopOn;
-        boolean stopped;
+        private final boolean outcome;
+        boolean found;
 
-        Match(IntPredicate predicate, boolean stopOn) {
+        Search(IntPredicate predicate, boolean outcome) {
             this.predicate = predicate;
-            this.stopOn = stopOn;
+            this.outcome = outcome;
         }
 
         @Override
         public boolean take(int item) {
-            if (predicate.test(item) == stopOn) {
-                stopped = true;
-                return false;
-            }
-            return true;
+            found = predicate.test(item) == outcome;
+            return !found;
+        }
+
+        /** A mapMulti mapper can emit after the answer is known; the predicate is then left alone. */
+        @Override
+        public boolean offer(int item) {
+            return !found && take(item);
         }
 
         @Override
@@ -542,20 +603,36 @@ abstract class IntPipe extends Pipe implements IntStream {
         }
 
         @Override
+        public boolean offer(int item) {
+            if (!found) {
+                take(item);
+            }
+            return false;
+        }
+
+        @Override
         public void done() {
         }
     }
 
     /** Holds the values one cursor step produced, for the iterator to hand out. */
     private static final class Queue implements IntReceiver {
-        private int[] items = new int[4];
+        /** Where the values go instead of being held, during a forEachRemaining. */
+        IntConsumer direct;
+
+        /** No array until the first value is held, which forEachRemaining on a fresh iterator relies on. */
+        private int[] items = new int[0];
         private int head;
         private int size;
 
         @Override
         public boolean take(int item) {
             if (size == items.length) {
-                int[] grown = new int[items.length * 2];
+                if (direct != null) {
+                    direct.accept(item);
+                    return true;
+                }
+                int[] grown = new int[Math.max(4, items.length * 2)];
                 for (int i = 0; i < size; i++) {
                     grown[i] = items[(head + i) % items.length];
                 }

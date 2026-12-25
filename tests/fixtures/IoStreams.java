@@ -127,6 +127,68 @@ public class IoStreams {
         readOnlyTargets();
         writerCloseFailures();
         skipAtEnd();
+        skipByReading();
+    }
+
+    /** What InputStream.skip does with each answer of a read. No line prints a length asked. */
+    static void skipByReading() throws Exception {
+        StringBuilder log = new StringBuilder();
+        for (int[] script : new int[][] {
+            {4, 4, 2, 5}, {10, 5}, {3, 0, 5, 2, 5}, {0, 0, 0, 10, 5}, {3, -1, 5}, {-1, 5}, {5, -2}
+        }) {
+            // -2 here stands for a read that throws.
+            InputStream in = scripted(log, script);
+            for (long n : new long[] {-1, 0, 10}) {
+                log.setLength(0);
+                show("skip " + n + " of " + Arrays.toString(script), () -> in.skip(n));
+                System.out.println("  " + log);
+            }
+        }
+        InputStream long1 = scripted(log, 5, 0, -1, 5);
+        log.setLength(0);
+        show("skip max", () -> long1.skip(Long.MAX_VALUE));
+        System.out.println("  " + log);
+        InputStream twice = scripted(log, 5, 5);
+        log.setLength(0);
+        show("skip 5 twice", () -> twice.skip(5) + " " + twice.skip(5));
+        System.out.println("  " + log);
+    }
+
+    static InputStream scripted(StringBuilder log, int... script) {
+        return new InputStream() {
+            int next;
+            byte[] seen;
+
+            @Override
+            public int read() {
+                log.append("read() ");
+                return -1;
+            }
+
+            @Override
+            public int read(byte[] b) {
+                log.append("read(b) ");
+                return -1;
+            }
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                log.append("read@" + off + (b == seen ? " same" : " new"));
+                seen = b;
+                int answer = script[next++];
+                if (answer == -2) {
+                    throw new IOException("read failed");
+                }
+                log.append("=" + answer + " ");
+                return answer;
+            }
+
+            @Override
+            public int available() {
+                log.append("available() ");
+                return 0;
+            }
+        };
     }
 
     static void byteArrays() throws Exception {

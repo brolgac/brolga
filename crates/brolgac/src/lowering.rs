@@ -1425,6 +1425,13 @@ const THREAD_SLOT: &str = "brolga/internal/ThreadSlot";
 const CLS_CHARACTER: &str = "java/lang/Character";
 const CLS_UNICODE_BLOCK: &str = "java/lang/Character$UnicodeBlock";
 const CLS_RUNTIME: &str = "java/lang/Runtime";
+pub(crate) const CLS_REFERENCE: &str = "java/lang/ref/Reference";
+
+/// The runtime functions that take a table after their Java arguments, and the symbol of each.
+/// Naming the table where the call is keeps it, and the code it points to, out of every program
+/// that does not make the call.
+pub(crate) const RUNTIME_TABLE_ARGUMENTS: &[(&str, &str)] =
+    &[("jrt_reference_init", "JRT_REFERENCE_PATHS")];
 const REGEX_PROPERTIES: &str = "java/util/regex/RegexProperties";
 const REGEX_PARSER: &str = "java/util/regex/RegexParser";
 pub(crate) const CLS_SYSTEM: &str = "java/lang/System";
@@ -1577,6 +1584,42 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "jrt_library_search_path",
     ),
     static_rt(NATIVE_LIBRARIES, "dylib", "()Z", "jrt_library_dylib"),
+    static_rt(
+        CLS_REFERENCE,
+        "attach",
+        "(Ljava/lang/ref/Reference;Ljava/lang/Object;)V",
+        "jrt_reference_init",
+    ),
+    static_rt(
+        CLS_REFERENCE,
+        "load",
+        "(Ljava/lang/ref/Reference;)Ljava/lang/Object;",
+        "jrt_reference_get",
+    ),
+    static_rt(
+        CLS_REFERENCE,
+        "holds",
+        "(Ljava/lang/ref/Reference;Ljava/lang/Object;)Z",
+        "jrt_reference_refers_to",
+    ),
+    static_rt(
+        CLS_REFERENCE,
+        "erase",
+        "(Ljava/lang/ref/Reference;)V",
+        "jrt_reference_clear",
+    ),
+    static_rt(
+        CLS_REFERENCE,
+        "fence",
+        "(Ljava/lang/Object;)V",
+        "jrt_reachability_fence",
+    ),
+    static_rt(
+        "java/lang/ref/ReferenceQueue",
+        "takeCleared",
+        "()Ljava/lang/ref/Reference;",
+        "jrt_reference_take_pending",
+    ),
     static_rt(CLS_RUNTIME, "heapMax", "()J", "jrt_max_memory"),
     static_rt(CLS_RUNTIME, "heapTotal", "()J", "jrt_total_memory"),
     static_rt(CLS_RUNTIME, "heapFree", "()J", "jrt_free_memory"),
@@ -2819,6 +2862,9 @@ mod tests {
                         expected_params.push(RuntimeAbiType::Ptr);
                     }
                     expected_params.extend(sig.params.iter().map(jvm_type_to_runtime_abi));
+                    if RUNTIME_TABLE_ARGUMENTS.iter().any(|&(f, _)| f == sym) {
+                        expected_params.push(RuntimeAbiType::Ptr);
+                    }
                     let expected_ret = sig.return_type.as_ref().map(jvm_type_to_runtime_abi);
                     assert_eq!(
                         spec.params,

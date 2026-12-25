@@ -34,6 +34,8 @@ use crate::{
 mod library_no_switch;
 #[path = "runtime/may_switch.rs"]
 mod may_switch;
+#[path = "runtime/references.rs"]
+mod references;
 #[path = "runtime/tasks.rs"]
 mod tasks;
 #[path = "runtime/waits.rs"]
@@ -2938,6 +2940,13 @@ fn a_forgotten_cached_pool_ends_with_its_idle_time() {
 #[test]
 fn a_thread_pool_stays_whole_across_the_code_it_calls() {
     assert_fixture_parity_all_modes("ThreadPoolCallbacks", &[]);
+}
+
+/// `Gatherers.mapConcurrent`: the results in order, the bound on calls, and a failure, an early
+/// end and an interrupt, each of which leaves no call running.
+#[test]
+fn map_concurrent_matches_openjdk() {
+    assert_fixture_parity_all_modes("StreamMapConcurrent", &[]);
 }
 
 /// `FutureTask`'s states, messages, hooks, waits and cancellation, and `Future`'s default methods.

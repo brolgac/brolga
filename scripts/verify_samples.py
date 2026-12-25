@@ -96,6 +96,8 @@ UNOPT_SAMPLE = [
     "runtime::native_memory_that_is_gone_or_outside_a_segment_is_not_read",
     "runtime::nio_paths_follow_a_user_dir_option_in_every_call_as_on_openjdk",
     "runtime::number_text_and_trigonometry_keep_their_results_after_c_changed_the_settings",
+    "runtime::references::only_a_program_that_constructs_a_reference_links_the_collectors_part",
+    "runtime::references::references_to_reachable_objects_stay_where_proofs_are_trusted",
     "runtime::reshape_counts_with_a_product_past_long_are_not_wrapped",
     "runtime::runaway_programs_report_the_limit_they_hit",
     "runtime::runtime_max_memory_is_the_limit_in_force",

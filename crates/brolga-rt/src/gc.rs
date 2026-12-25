@@ -1,6 +1,14 @@
 //! Non-moving mark-sweep garbage collector with Cranelift stack-map root scanning,
 //! Euler-tour subtype intervals, compressed interface tables, and GC-rooted pending exceptions.
 
+mod references;
+
+pub use references::{
+    JRT_REFERENCE_PATHS, REFERENCE_QUEUE_OFFSET, REFERENCE_REFERENT_OFFSET, ReferencePaths,
+    jrt_reachability_fence, jrt_reference_clear, jrt_reference_get, jrt_reference_init,
+    jrt_reference_refers_to, jrt_reference_take_pending,
+};
+
 use crate::class_init::ClassInitRecord;
 use std::{
     alloc::{Layout, alloc, alloc_zeroed, dealloc},
@@ -807,6 +815,7 @@ struct GcState {
     /// word per live object, and after each collection its capacity is cut to twice the most
     /// that collection held (`MARK_STACK_KEPT` at least).
     mark_stack: Vec<*mut JrtObjectHeader>,
+    references: references::References,
     #[cfg(test)]
     counts: &'static HeapCounts,
 }
@@ -837,6 +846,7 @@ impl GcState {
             stack_floor: 0,
             cushion: Cushion::new(),
             mark_stack: Vec::new(),
+            references: references::References::new(),
             #[cfg(test)]
             counts: &UNWATCHED_HEAPS,
         }
@@ -2070,17 +2080,10 @@ fn collect_locked(state: &mut GcState, entry_fp: usize) {
             }
         });
     }
-    // A push the allocator refused left a marked object unqueued, so its children may be
-    // unmarked; a pass over the marked objects traces them. A pass that overflows again has
-    // marked at least one object the one before had not, so there are at most as many passes
-    // as live objects, and in practice one.
-    while worklist.overflowed {
-        worklist.overflowed = false;
-        for_each_marked_object(state, |obj| {
-            // SAFETY: Marked objects are live GC objects with valid records.
-            unsafe { worklist.trace_children(obj) };
-            worklist.drain(&mut peak);
-        });
+    trace_overflowed(state, &mut worklist, &mut peak);
+
+    if let Some(paths) = state.references.paths {
+        (paths.process)(state, &mut worklist, &mut peak);
     }
 
     // An entry for a string nothing reaches goes before the sweep frees the string.
@@ -2207,6 +2210,21 @@ fn collect_locked(state: &mut GcState, entry_fp: usize) {
         .min(state.heap_max);
     state.sync_fast_threshold();
     state.collections += 1;
+}
+
+/// Traces what the pushes the allocator refused left out. Such a push leaves its object marked
+/// but unqueued, so its children may be unmarked; a pass over the marked objects traces them. A
+/// pass that overflows again has marked at least one object the one before had not, so there are
+/// at most as many passes as live objects, and in practice one.
+fn trace_overflowed(state: &GcState, worklist: &mut Worklist, peak: &mut usize) {
+    while worklist.overflowed {
+        worklist.overflowed = false;
+        for_each_marked_object(state, |obj| {
+            // SAFETY: Marked objects are live GC objects with valid records.
+            unsafe { worklist.trace_children(obj) };
+            worklist.drain(peak);
+        });
+    }
 }
 
 /// The mark phase's worklist. It never asks the allocator for memory it cannot do without: a

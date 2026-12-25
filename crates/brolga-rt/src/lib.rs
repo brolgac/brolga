@@ -4828,7 +4828,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 400 } else { 399 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 406 } else { 405 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -6068,6 +6068,24 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 native_libraries::jrt_library_dylib,
                 MayThrow::No,
             ),
+            rt3("jrt_reference_init", gc::jrt_reference_init, MayThrow::Yes),
+            rt1("jrt_reference_get", gc::jrt_reference_get, MayThrow::No),
+            rt2(
+                "jrt_reference_refers_to",
+                gc::jrt_reference_refers_to,
+                MayThrow::No,
+            ),
+            rt1("jrt_reference_clear", gc::jrt_reference_clear, MayThrow::No),
+            rt0(
+                "jrt_reference_take_pending",
+                gc::jrt_reference_take_pending,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_reachability_fence",
+                gc::jrt_reachability_fence,
+                MayThrow::No,
+            ),
             rt0("jrt_max_memory", gc::jrt_max_memory, MayThrow::No),
             rt0("jrt_total_memory", gc::jrt_total_memory, MayThrow::No),
             rt0("jrt_free_memory", gc::jrt_free_memory, MayThrow::No),
@@ -6241,6 +6259,10 @@ pub fn for_each_runtime_symbol(mut f: impl FnMut(&'static str, *const u8)) {
         (
             "JRT_C_BOUNDARY",
             std::ptr::addr_of!(upcalls::JRT_C_BOUNDARY).cast(),
+        ),
+        (
+            "JRT_REFERENCE_PATHS",
+            std::ptr::addr_of!(gc::JRT_REFERENCE_PATHS).cast(),
         ),
         (
             "JRT_TASK_PATHS",
@@ -8288,6 +8310,7 @@ mod tests {
             "jrt_class_declared_canonical_name",
             "jrt_fd_write",
             "jrt_fs_write",
+            "jrt_reference_init",
         ];
 
         for spec in runtime_fn_specs() {

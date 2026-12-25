@@ -3,6 +3,7 @@ import java.net.InetSocketAddress;
 import java.io.InputStream;
 import java.text.DateFormat;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.nio.ByteBuffer;
 import java.math.BigInteger;
 import java.nio.file.Files;
@@ -33,14 +34,6 @@ public class ExplanationReplacements {
     static final class Closer implements AutoCloseable {
         public void close() { System.out.println("closed"); }
     }
-
-    // BEGIN replacement: StreamGatherers
-    static void exampleStreamGatherers() throws Exception {
-        System.out.println(java.util.stream.Stream.of(1, 2, 3).map(n -> n + 1).filter(n -> n > 2).toList());
-        List<Integer> items = List.of(1, 2, 3, 4);
-        for (int i = 0; i < items.size(); i += 2) System.out.println(items.subList(i, Math.min(i + 2, items.size())));
-    }
-    // END replacement: StreamGatherers
 
     // BEGIN replacement: References
     static void exampleReferences() throws Exception {
@@ -275,7 +268,7 @@ public class ExplanationReplacements {
 
     // BEGIN replacement: URIAndURL
     static void exampleURIAndURL() throws Exception {
-        System.out.println(Path.of("data.bin").getFileName());
+        System.out.println(URI.create("https://example.com/data.bin").getPath());
     }
     // END replacement: URIAndURL
 
@@ -334,7 +327,6 @@ public class ExplanationReplacements {
     // END replacement: SecureRandom
 
     public static void main(String[] args) throws Exception {
-        exampleStreamGatherers();
         exampleReferences();
         exampleClassMetadata();
         exampleAtomicFieldUpdaters();

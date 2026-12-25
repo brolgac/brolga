@@ -1226,7 +1226,7 @@ mod tests {
                 "java/util/concurrent/atomic/AtomicLongFieldUpdater",
                 "AtomicFieldUpdaters",
             ),
-            ("java/lang/ref/WeakReference", "References"),
+            ("java/lang/ref/SoftReference", "References"),
             ("java/nio/file/WatchEvent$Kind", "FileWatching"),
             ("java/sql/Date", "SQL"),
         ] {
@@ -1462,7 +1462,7 @@ mod tests {
                 "planned",
                 "Planned",
             ),
-            ("java/nio/file/Path", "toUri", "planned", "Planned"),
+            ("java/io/File", "toURL", "planned", "Planned"),
             ("java/lang/Class", "forName", "undecided", "See #104"),
             (
                 "java/lang/invoke/MethodHandles$Lookup",
@@ -1521,14 +1521,8 @@ mod tests {
                 "HijrahCalendar",
                 "on purpose",
             ),
-            ("java/net/URI", "<init>", "URIAndURL", "#438"),
-            ("java/io/File", "toURI", "FileSystem", "#438"),
-            (
-                "java/util/stream/Gatherers",
-                "windowFixed",
-                "StreamGatherers",
-                "#470",
-            ),
+            ("java/net/URL", "<init>", "URIAndURL", "#438"),
+            ("java/io/File", "toURL", "FileSystem", "#438"),
             (
                 "java/util/concurrent/Executors",
                 "newSingleThreadScheduledExecutor",
@@ -1669,7 +1663,7 @@ mod tests {
                 "allProcesses",
                 "ProcessExecution",
             ),
-            ("java/lang/ref/WeakReference", "<init>", "References"),
+            ("java/lang/ref/ReferenceQueue", "remove", "References"),
             ("java/lang/ref/Reference", "reachabilityFence", "References"),
             ("java/lang/ref/SoftReference", "<init>", "References"),
             (

@@ -800,7 +800,6 @@ REFUSAL_ABSENCES = {
     "FileChannels": "method java/nio/channels/FileChannel.open",
     "FlightRecorder": "class jdk/jfr/Recording",
     "Foreign": "method java/lang/foreign/Arena.ofAuto",
-    "Gather": "method java/util/stream/Gatherers.windowFixed",
     "HijrahDates": "class java/time/chrono/HijrahDate",
     "Http": "method java/net/http/HttpClient.newHttpClient",
     "Jmx": "method java/lang/management/ManagementFactory.getRuntimeMXBean",
@@ -818,7 +817,7 @@ REFUSAL_ABSENCES = {
     "Serialization": "class java/io/ObjectOutputStream",
     "Socket": "method java/net/Socket.getChannel",
     "Watching": "class java/nio/file/WatchEvent$Kind",
-    "WeakRef": "class java/lang/ref/WeakReference",
+    "SoftRef": "class java/lang/ref/SoftReference",
     "ConcurrentAbsent[ForkJoinPool]": "class java/util/concurrent/ForkJoinPool",
     "ConcurrentAbsent[CyclicBarrier]": "class java/util/concurrent/CyclicBarrier",
     "ConcurrentAbsent[Phaser]": "class java/util/concurrent/Phaser",
@@ -1283,7 +1282,6 @@ def probes():
             ("FileChannels", "FileChannel.open("),
             ("FlightRecorder", "jdk.jfr.Recording"),
             ("Foreign", "Arena.ofAuto("),
-            ("Gather", "Gatherers.windowFixed("),
             ("HijrahDates", "HijrahDate.from("),
             ("Http", "HttpClient.newHttpClient("),
             ("Jmx", "ManagementFactory.getRuntimeMXBean("),
@@ -1301,7 +1299,7 @@ def probes():
             ("Serialization", "java.io.ObjectOutputStream"),
             ("Socket", "Socket.getChannel("),
             ("Watching", "java.nio.file.WatchEvent$Kind"),
-            ("WeakRef", "java.lang.ref.WeakReference")):
+            ("SoftRef", "java.lang.ref.SoftReference")):
         source = f"tests/status/{name}.java" if name in {"ScheduledExecutors", "DelayedExecutor", "ModuleQueries", "Rmi", "Observable"} else own(name)
         add(Refused(name, source, names=names, required_absence=REFUSAL_ABSENCES[name]))
     add(Check("AbsentClass", "REFUSED", absent_class, (ABSENT,)))

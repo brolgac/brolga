@@ -957,6 +957,50 @@ fn stream_laziness_matches_openjdk() {
     assert_fixture_parity_all_modes("StreamLaziness", &[]);
 }
 
+/// A program's gatherers: when each function runs, what ends the source early, and the
+/// stream's use, close and argument rules.
+#[test]
+fn a_programs_gatherers_match_openjdk() {
+    assert_fixture_parity_all_modes("StreamGather", &[]);
+}
+
+/// Composed gatherers: what a push returns once a later stage has stopped, whose `andThen` two
+/// gathers in a row call, and when the functions of the two are read.
+#[test]
+fn composed_gatherers_match_openjdk() {
+    assert_fixture_parity_all_modes("StreamGatherChains", &[]);
+}
+
+/// What `mapMulti` passes on once the end has enough, and what each stage does with it.
+#[test]
+fn map_multi_passes_on_all_of_one_call_as_on_openjdk() {
+    assert_fixture_parity_all_modes("StreamMapMulti", &[]);
+}
+
+/// When stages, actions and finishers run, and when a second natural `sorted()` is left out.
+#[test]
+fn stream_stages_run_in_the_order_openjdk_runs_them() {
+    assert_fixture_parity_all_modes("StreamStageOrder", &[]);
+}
+
+/// Which finishers run when a gathered stream is a half of `concat` or inside `flatMap`.
+#[test]
+fn gatherer_finishers_under_concat_and_flat_map_match_openjdk() {
+    assert_fixture_parity_all_modes("StreamGatherEnds", &[]);
+}
+
+/// A pulled `concat` gives all of its first half before it reads the second.
+#[test]
+fn a_pulled_concat_reads_its_second_half_after_the_first_as_on_openjdk() {
+    assert_fixture_parity_all_modes("StreamConcatPulled", &[]);
+}
+
+/// The windows, fold, scan, `Gatherer`'s factories and defaults, and `andThen`.
+#[test]
+fn the_built_in_gatherers_match_openjdk() {
+    assert_fixture_parity_all_modes("StreamGatherersBuiltIn", &[]);
+}
+
 #[test]
 fn stream_operations_match_openjdk() {
     assert_fixture_parity_all_modes("StreamOperations", &[]);
