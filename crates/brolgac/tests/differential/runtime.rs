@@ -2469,9 +2469,15 @@ fn the_shutdown_sequence_matches_openjdk_in_each_case() {
     // `main` has to wait in the stream before the signal comes.
     let waiting = [Step::Await("ready"), Step::Settle, Step::Signal(SIGTERM)];
     let ready = [Step::Await("ready"), Step::Signal(SIGTERM)];
+    // The hook has to close the stream before `main` can go on.
+    let [await_ready, settle, signal] = waiting;
+    let then_read = [await_ready, settle, signal, settle];
+    let then_typed = [await_ready, settle, signal, settle, Step::Input("typed\n")];
     for (mode, steps) in [
         ("closedWhileReading", &waiting[..]),
         ("closedWhileWriting", &waiting),
+        ("closedStandardIn", &then_typed),
+        ("closedStandardOut", &then_read),
         ("closedOnlyReader", &waiting),
         ("closedOnlyWriter", &waiting),
         ("arrayChangedWhileWriting", &waiting),
@@ -6574,6 +6580,24 @@ fn a_callback_waits_for_a_socket_alone() {
         report.contains("had to wait for another thread"),
         "{report}"
     );
+}
+
+/// A stop signal that arrives in a callback waits for C to return, and the callback can still open
+/// a file and write to a terminal. On the JVM the hook runs beside the callback, so the order there is left to chance.
+#[test]
+fn a_callback_opens_and_writes_after_a_stop_signal() {
+    if !CALLBACKS {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("ForeignUpcallSignal");
+    let output = Command::new(&program)
+        .envs(upcall_env())
+        .test_output("ForeignUpcallSignal");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "raised 0, read -1\nwrote\nhook\n"
+    );
+    assert_eq!(output.status.code(), Some(143));
 }
 
 /// `upcallStub` refuses a target that declares exceptions, among its other checks.

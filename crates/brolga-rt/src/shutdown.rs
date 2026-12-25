@@ -1236,6 +1236,8 @@ pub(crate) fn errno() -> c_int {
 /// call. With no hook registered a signal ends the process in the handler, and there is nothing
 /// to do.
 ///
+/// In a callback from C the call is made whatever is pending, and a first signal does not end it.
+///
 /// A signal goes to the main thread when it can, so an open on another thread of a host process
 /// is not sure to be interrupted.
 pub(crate) fn call_interruptibly(
@@ -1244,7 +1246,8 @@ pub(crate) fn call_interruptibly(
 ) -> Result<c_int, c_int> {
     loop {
         look();
-        let deferred = signals_are_deferred();
+        // In a callback the signal waits for C to return, so it must not keep the call from being made.
+        let deferred = signals_are_deferred() && !gc::in_callback();
         if deferred && !waits::enter() {
             continue;
         }

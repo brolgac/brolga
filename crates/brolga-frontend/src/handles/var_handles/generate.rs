@@ -18,9 +18,11 @@ use super::{
 use crate::{
     FrontendError,
     handles::{
-        LOOKUP, Missing,
+        Missing,
         assembler::{Builder, Code, descriptor_of, load, split, words},
-        encoded, missing_members,
+        encoded,
+        lookup_tests::{by_lookup, when_one_of},
+        missing_members,
     },
     hierarchy::Visibility,
 };
@@ -31,6 +33,9 @@ const HANDLE_PREFIX: &str = "brolga/internal/VarHandle$";
 const FIELD_PREFIX: &str = "brolga/internal/VarField$";
 const INTERFACE_PREFIX: &str = "brolga/internal/Access$";
 const REFUSAL_PREFIX: &str = "brolga/internal/Refusal$";
+/// How many constants a class of a search takes before the rest of it goes into another. A class
+/// file holds 65,535, and one more class to search adds far fewer than are left.
+const FULL: usize = 30_000;
 /// The method of every refusal class.
 pub(crate) const REFUSE: &str = "refuse";
 const CONSTRUCTOR: &str = "(Ljava/lang/Class;Ljava/lang/Class;ZZ)V";
@@ -363,6 +368,10 @@ impl Candidates {
                     fields.answer(&self.class, field, *visibility, lookup)
                 {
                     targets.push(target);
+                    // Only a protected field's handle depends on who asks.
+                    if *visibility != Visibility::Protected {
+                        break;
+                    }
                 }
             }
         }
@@ -386,38 +395,17 @@ const CLASS_TYPE: &str = "Ljava/lang/Class;";
 const STRING_TYPE: &str = "Ljava/lang/String;";
 const THROWABLE: &str = "Ljava/lang/Throwable;";
 
-/// Runs `body` if local 0, the lookup, is of the class `lookup`.
-fn when_lookup(
-    builder: &mut Builder,
-    code: &mut Code,
-    lookup: &str,
-    body: Code,
-) -> Result<(), FrontendError> {
-    code.push(Instruction::Aload_0);
-    let method = builder.method_ref(LOOKUP, "lookupClass", "()Ljava/lang/Class;", false)?;
-    code.push(Instruction::Invokevirtual(method));
-    let class = builder.class(lookup)?;
-    code.push(Instruction::Ldc_w(class));
-    code.when_same(body);
-    Ok(())
-}
-
 impl Generator<'_, '_> {
-    /// What the search does once a lookup class has passed for `field` of `candidates`: a new
-    /// handle or a refusal, each of which ends the method.
+    /// What the search does for a lookup that gets `answer` for `field`: a new handle or a
+    /// refusal, each of which ends the method.
     fn give(
         &self,
         builder: &mut Builder,
-        candidates: &Candidates,
         field: &Field,
-        visibility: Visibility,
-        lookup: &str,
+        answer: Answer,
     ) -> Result<Code, FrontendError> {
         let mut code = Code::default();
-        match self
-            .fields
-            .answer(&candidates.class, field, visibility, lookup)
-        {
+        match answer {
             Answer::Given(target) => {
                 let name = &self.handles[&target].name;
                 let class = builder.class(name)?;
@@ -455,24 +443,27 @@ impl Generator<'_, '_> {
         query: &Query,
     ) -> Result<Code, FrontendError> {
         let mut code = Code::default();
-        let lookup_classes = &self.fields.lookup_classes;
-        for lookup in lookup_classes {
-            if !self
-                .fields
-                .classes
-                .class_accessible(&candidates.class, lookup)
-            {
-                let mut body = Code::default();
-                body.push(Instruction::Aload_1);
-                body.push(Instruction::Aload_0);
-                body.push(Instruction::Invokestatic(builder.method_ref(
-                    "brolga/internal/Lookups",
-                    "hidden",
-                    &format!("({CLASS_TYPE}{LOOKUP_TYPE}){THROWABLE}"),
-                    false,
-                )?));
-                body.push(Instruction::Athrow);
-                when_lookup(builder, &mut code, lookup, body)?;
+        let (visible, hidden): (Vec<&str>, Vec<&str>) =
+            (self.fields.lookup_classes.iter().map(String::as_str)).partition(|lookup| {
+                self.fields
+                    .classes
+                    .class_accessible(&candidates.class, lookup)
+            });
+        if !hidden.is_empty() {
+            let mut body = Code::default();
+            body.push(Instruction::Aload_1);
+            body.push(Instruction::Aload_0);
+            body.push(Instruction::Invokestatic(builder.method_ref(
+                "brolga/internal/Lookups",
+                "hidden",
+                &format!("({CLASS_TYPE}{LOOKUP_TYPE}){THROWABLE}"),
+                false,
+            )?));
+            body.push(Instruction::Athrow);
+            when_one_of(builder, &mut code, &hidden, &visible, body)?;
+            // Nobody gets past that.
+            if visible.is_empty() {
+                return Ok(code);
             }
         }
 
@@ -512,20 +503,25 @@ impl Generator<'_, '_> {
                     format!("({CLASS_TYPE}{STRING_TYPE}{CLASS_TYPE}Z{LOOKUP_TYPE}){THROWABLE}");
                 throw_glue(builder, &mut case, "otherKind", &descriptor)?;
             } else {
-                // Each lookup class but the last is told apart from the ones after it.
-                let count = lookup_classes.len();
-                for (i, lookup) in lookup_classes.iter().enumerate() {
-                    let body = self.give(builder, candidates, field, *visibility, lookup)?;
-                    if i + 1 == count {
-                        case.0.extend(body.0);
-                    } else {
-                        when_lookup(builder, &mut case, lookup, body)?;
+                let mut answers: Vec<(Answer, Vec<&str>)> = Vec::new();
+                for &lookup in &visible {
+                    let answer =
+                        (self.fields).answer(&candidates.class, field, *visibility, lookup);
+                    match answers.iter_mut().find(|(a, _)| *a == answer) {
+                        Some((_, lookups)) => lookups.push(lookup),
+                        None => answers.push((answer, vec![lookup])),
                     }
                 }
-                // Without a `lookup()` call no lookup exists, and the arguments' check throws.
-                if count == 0 {
+                let mut cases = Vec::new();
+                for (answer, lookups) in answers {
+                    cases.push((lookups, self.give(builder, field, answer)?));
+                }
+                if cases.is_empty() {
+                    // Without a `lookup()` call no lookup exists, and the arguments' check throws.
                     case.push(Instruction::Aconst_null);
                     case.push(Instruction::Areturn);
+                } else {
+                    by_lookup(builder, &mut case, cases)?;
                 }
             }
             matching(builder, &mut code, &field.name, &field.descriptor, case)?;
@@ -561,20 +557,38 @@ impl Generator<'_, '_> {
     }
 
     /// The class `name` whose `find` searches `candidates`, choosing among them by the class
-    /// argument when the query names none.
-    fn search_class(
+    /// argument when the query names none. A class file holds only so many constants, so a long
+    /// list goes on in further classes, each of which the `find` before it ends in.
+    fn search_classes(
         &self,
         name: &str,
         query: &Query,
         candidates: &[Candidates],
-    ) -> Result<ClassFile<'static>, FrontendError> {
-        let mut builder = Builder::final_class(name, OBJECT, &[])?;
+    ) -> Result<Vec<ClassFile<'static>>, FrontendError> {
         let arguments = |code: &mut Code| {
             code.push(Instruction::Aload_0);
             code.push(Instruction::Aload_1);
             code.push(Instruction::Aload_2);
             code.push(Instruction::Aload_3);
         };
+        let go_on = |builder: &mut Builder, owner: &str, method: &str| {
+            let mut call = Code::default();
+            arguments(&mut call);
+            builder.call_static(&mut call, owner, method, GENERATED_FIND_DESCRIPTOR)?;
+            call.push(Instruction::Areturn);
+            Ok::<_, FrontendError>(call)
+        };
+        let add = |builder: &mut Builder, method: &str, code: Code| {
+            builder.method(
+                MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
+                method,
+                GENERATED_FIND_DESCRIPTOR,
+                Some((code, 4)),
+            )
+        };
+        let mut classes = Vec::new();
+        let mut own = name.to_owned();
+        let mut builder = Builder::final_class(name, OBJECT, &[])?;
         let mut code = Code::default();
         arguments(&mut code);
         builder.call_static(
@@ -589,19 +603,19 @@ impl Generator<'_, '_> {
                 .extend(self.search(&mut builder, candidates, query)?.0);
         } else {
             for (i, candidates) in candidates.iter().enumerate() {
+                if builder.class.constant_pool.len() > FULL {
+                    let next = format!("{name}${}", classes.len() + 1);
+                    code.0.extend(go_on(&mut builder, &next, GENERATED_FIND)?.0);
+                    add(&mut builder, GENERATED_FIND, std::mem::take(&mut code))?;
+                    let started = Builder::final_class(&next, OBJECT, &[])?;
+                    classes.push(std::mem::replace(&mut builder, started).class);
+                    own = next;
+                }
                 let method = format!("in{i}");
                 let mut body = self.search(&mut builder, candidates, query)?;
                 Self::absent(&mut builder, &mut body, query.is_static)?;
-                builder.method(
-                    MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                    &method,
-                    GENERATED_FIND_DESCRIPTOR,
-                    Some((body, 4)),
-                )?;
-                let mut call = Code::default();
-                arguments(&mut call);
-                builder.call_static(&mut call, name, &method, GENERATED_FIND_DESCRIPTOR)?;
-                call.push(Instruction::Areturn);
+                add(&mut builder, &method, body)?;
+                let call = go_on(&mut builder, &own, &method)?;
                 code.push(Instruction::Aload_1);
                 let class = builder.class(&candidates.class)?;
                 code.push(Instruction::Ldc_w(class));
@@ -618,13 +632,9 @@ impl Generator<'_, '_> {
             )?;
         }
         Self::absent(&mut builder, &mut code, query.is_static)?;
-        builder.method(
-            MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-            GENERATED_FIND,
-            GENERATED_FIND_DESCRIPTOR,
-            Some((code, 4)),
-        )?;
-        Ok(builder.class)
+        add(&mut builder, GENERATED_FIND, code)?;
+        classes.push(builder.class);
+        Ok(classes)
     }
 }
 
@@ -770,7 +780,7 @@ pub(super) fn generate(
         };
         let name = format!("{prefix}{i}");
         plan.classes
-            .push(generator.search_class(&name, query, candidates)?);
+            .extend(generator.search_classes(&name, query, candidates)?);
         owners.insert(query.clone(), name);
     }
     for (site, query) in finds {
