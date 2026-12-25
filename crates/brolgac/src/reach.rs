@@ -280,6 +280,7 @@ pub fn analyze(
     layout: &ProgramLayout,
     record: bool,
 ) -> Result<Reachability, FrontendError> {
+    program.metadata.composes_file_names = crate::platform::host().composes_file_names();
     let roots = roots(&program.metadata);
     analyze_from(ctx, program, layout, roots, record)
 }

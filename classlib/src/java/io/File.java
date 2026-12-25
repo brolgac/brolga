@@ -139,7 +139,7 @@ public class File implements Serializable, Comparable<File> {
         if (isInvalid()) {
             throw new IOException("Invalid file path");
         }
-        return RealPaths.canonical(getAbsolutePath());
+        return NativeFiles.composed(RealPaths.canonical(getAbsolutePath()));
     }
 
     public File getCanonicalFile() throws IOException {
@@ -195,7 +195,13 @@ public class File implements Serializable, Comparable<File> {
         if (isInvalid()) {
             return null;
         }
-        return NativeFiles.list(queryPath(), new int[1]);
+        String[] names = NativeFiles.list(queryPath(), new int[1]);
+        if (names != null) {
+            for (int i = 0; i < names.length; i++) {
+                names[i] = NativeFiles.composed(names[i]);
+            }
+        }
+        return names;
     }
 
     public String[] list(FilenameFilter filter) {

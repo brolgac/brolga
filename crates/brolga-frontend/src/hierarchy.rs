@@ -278,6 +278,9 @@ pub struct ProgramMetadata {
     /// The classes whose `<clinit>` only stores a new instance of the class itself, which no code
     /// can observe. The lambda classes that capture nothing are these.
     unobservable_initializers: FxHashSet<String>,
+    /// Whether `java.io.File` gives the names it finds in Unicode Normalization Form C on the
+    /// system the program is built for. Set it before a body is lifted.
+    pub composes_file_names: bool,
     /// Built on the first subtype query, after which no class may be added.
     subtype_index: OnceLock<SubtypeIndex>,
 }
@@ -1182,6 +1185,7 @@ pub fn build_program_metadata(
             .filter(|l| l.is_singleton())
             .map(|l| l.class_name.clone())
             .collect(),
+        composes_file_names: true,
         subtype_index: OnceLock::new(),
     })
 }

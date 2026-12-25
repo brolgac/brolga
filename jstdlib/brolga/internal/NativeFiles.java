@@ -132,6 +132,23 @@ public final class NativeFiles {
      */
     public static native int storedNames(byte[] path, byte[] out);
 
+    /**
+     * {@code name} as {@code java.io.File} gives the names it finds. On macOS that is Unicode
+     * Normalization Form C, as on the JVM, whatever form the folder stores: the system finds a
+     * file by either. {@code java.nio.file} gives the stored form.
+     *
+     * <p>In a build for Linux the compiler calls {@link #asStored} instead, so that a program there
+     * links none of the tables of {@link Normalization}.
+     */
+    public static String composed(String name) {
+        return Normalization.nfc(name);
+    }
+
+    /** {@code name} as {@code java.io.File} gives it on Linux: in the form the folder stores. */
+    static String asStored(String name) {
+        return name;
+    }
+
     public static native long openDirectory(byte[] path);
 
     public static native int nextDirectory(long handle, byte[] buf);

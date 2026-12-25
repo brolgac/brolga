@@ -53,6 +53,9 @@ pub(crate) trait Platform: Sync {
     /// The system's name, when the runtime has no sockets on it.
     fn without_sockets(&self) -> Option<&'static str>;
 
+    /// Whether `java.io.File` gives names in Unicode Normalization Form C there.
+    fn composes_file_names(&self) -> bool;
+
     /// The name of the section of a binary that holds its settings record.
     fn settings_section(&self) -> &'static str;
 

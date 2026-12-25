@@ -23,6 +23,10 @@ impl Platform for Linux {
         None
     }
 
+    fn composes_file_names(&self) -> bool {
+        false
+    }
+
     fn binary_format(&self) -> BinaryFormat {
         BinaryFormat::Elf
     }
