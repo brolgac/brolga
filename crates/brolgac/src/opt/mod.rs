@@ -12,13 +12,14 @@
 pub mod bounds_check;
 pub mod cha;
 pub mod check_exception;
-pub(crate) mod class_switch;
+mod class_switch;
 mod constant_fields;
 pub mod decisions;
 pub mod domtree;
 pub mod escape;
 pub mod exact_fields;
 pub mod field_facts;
+mod if_select;
 pub mod inline;
 pub mod load_elim;
 pub mod local_promote;
@@ -44,7 +45,8 @@ use pliron::{
     },
     context::{Context, Ptr},
     linked_list::ContainsLinkedList,
-    operation::Operation,
+    op::Op,
+    operation::{Operation, verify_operation},
     r#type::Typed,
     value::Value,
 };
@@ -254,6 +256,8 @@ pub struct OptStats {
     pub bounds_checks_eliminated: usize,
     /// Runs of class tests turned into one switch on the class id (`class_switch`).
     pub class_switches: usize,
+    /// Branches turned into `jrt.select` (`if_select`).
+    pub selects: usize,
     /// Loops given a copy without bounds checks.
     pub loops_versioned: usize,
     pub loads_eliminated: usize,
@@ -661,6 +665,36 @@ pub fn optimize_java_module(
     }
     stats.class_init = ClassInitStats::of(&reach.class_init, ctx, module);
     Ok(stats)
+}
+
+/// The passes over the lowered `jrt` program, `class_switch` and then `if_select`, one function
+/// at a time, then at most one verification of each function. A function with a new class switch
+/// is verified in every build, and one that only `if_select` changed when `verify` asks for
+/// verification after each pass. Returns how many class switches and how many selects they made.
+pub(crate) fn run_jrt_passes(
+    ctx: &mut Context,
+    module: ModuleOp,
+    verify: VerifyIr,
+) -> Result<(usize, usize), CompilerError> {
+    let funcs: Vec<FuncOp> = module
+        .get_body(ctx, 0)
+        .deref(ctx)
+        .iter(ctx)
+        .filter_map(|op| Operation::get_op::<FuncOp>(op, ctx))
+        .collect();
+    let (mut switches, mut selects) = (0, 0);
+    for func in funcs {
+        let switched = class_switch::switch_func(ctx, func);
+        let (selected, changed) = if_select::select_in(ctx, func);
+        if switched > 0 || (changed && verify == VerifyIr::EachPass) {
+            verify_operation(func.get_operation(), ctx).map_err(|e| {
+                CompilerError::Verification(format!("after class switches and selects: {e}"))
+            })?;
+        }
+        switches += switched;
+        selects += selected;
+    }
+    Ok((switches, selects))
 }
 
 /// Whether any op in `func` satisfies `pred`. Passes use it to skip a function that holds nothing

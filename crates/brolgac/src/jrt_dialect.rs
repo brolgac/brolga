@@ -663,6 +663,55 @@ impl JrtCCallOp {
     }
 }
 
+/// The second operand when the first is not zero, else the third. All run before the choice.
+#[pliron_op(
+    name = "jrt.select",
+    format = "$0 `,` $1 `,` $2 `:` type($0)",
+    interfaces = [NOpdsInterface<3>, OneResultInterface],
+)]
+pub struct JrtSelectOp;
+
+/// Codegen emits one conditional move, which takes an `i32` to test and picks between two
+/// integers of the result's type.
+impl Verify for JrtSelectOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        let op = self.get_operation().deref(ctx);
+        let cond = op.get_operand(0).get_type(ctx);
+        let cond = cond.deref(ctx);
+        let cond = cond.downcast_ref::<IntegerType>();
+        if cond.is_none_or(|int| int.width() != 32) {
+            return verify_err!(self.loc(ctx), "jrt.select tests a value that is not an i32");
+        }
+        let result = op.get_result(0).get_type(ctx);
+        if !result.deref(ctx).is::<IntegerType>()
+            || [1, 2]
+                .iter()
+                .any(|&i| op.get_operand(i).get_type(ctx) != result)
+        {
+            return verify_err!(
+                self.loc(ctx),
+                "jrt.select picks between two integers of its result's type"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl JrtSelectOp {
+    pub fn new(ctx: &mut Context, cond: Value, if_true: Value, if_false: Value) -> Self {
+        let result_ty = if_true.get_type(ctx);
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![result_ty],
+            vec![cond, if_true, if_false],
+            vec![],
+            0,
+        );
+        Self { op }
+    }
+}
+
 /// Signed integer comparison producing a 32-bit 0/1 value.
 #[pliron_op(
     name = "jrt.icmp",
@@ -3645,6 +3694,53 @@ mod tests {
         for (descriptor, valid) in [('F', true), ('V', true), ('L', false), ('[', false)] {
             let literal = JrtConstPrimitiveClassOp::new(ctx, descriptor);
             assert_eq!(literal.verify(ctx).is_ok(), valid, "{descriptor}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod select_tests {
+    use pliron::{
+        builtin::types::{IntegerType, Signedness},
+        context::Context,
+        op::Op,
+        operation::{Operation, verify_operation},
+        r#type::TypeHandle,
+    };
+
+    use super::*;
+
+    /// Whether a select verifies with a condition, two values and a result of these types.
+    fn verifies(ctx: &mut Context, [cond, a, b, result]: [TypeHandle; 4]) -> bool {
+        let block = BasicBlock::new(ctx, None, vec![cond, a, b]);
+        let operands = block.deref(ctx).arguments().collect();
+        let info = JrtSelectOp::get_concrete_op_info();
+        let op = Operation::new(ctx, info, vec![result], operands, vec![], 0);
+        verify_operation(op, ctx).is_ok()
+    }
+
+    #[test]
+    fn a_select_takes_an_i32_and_two_integers_of_its_result_type() {
+        let ctx = &mut Context::new();
+        let int: TypeHandle = IntegerType::get(ctx, 32, Signedness::Signed).into();
+        let long: TypeHandle = IntegerType::get(ctx, 64, Signedness::Signed).into();
+        let unsigned: TypeHandle = IntegerType::get(ctx, 32, Signedness::Unsigned).into();
+        let reference: TypeHandle = JrtPtrType::get(ctx).into();
+        let float: TypeHandle = FP32Type::get(ctx).into();
+
+        assert!(verifies(ctx, [int, int, int, int]));
+        assert!(verifies(ctx, [int, long, long, long]));
+        for wrong in [
+            [long, int, int, int],
+            [reference, int, int, int],
+            [int, int, long, int],
+            [int, long, int, int],
+            [int, int, int, long],
+            [int, int, unsigned, int],
+            [int, float, float, float],
+            [int, reference, reference, reference],
+        ] {
+            assert!(!verifies(ctx, wrong), "{wrong:?}");
         }
     }
 }

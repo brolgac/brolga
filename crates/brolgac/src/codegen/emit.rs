@@ -71,9 +71,10 @@ use crate::{
         JrtLocalStoreOp, JrtMainArgsOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
         JrtNativeLoadOp, JrtNativeStoreOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp,
         JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp,
-        JrtPtrCmpOp, JrtRegisterGlobalRootOp, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
-        JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp,
-        JrtVTableCallOp, JrtViewLoadOp, JrtViewStoreOp, TypeTestTarget, is_primitive_array_meta,
+        JrtPtrCmpOp, JrtRegisterGlobalRootOp, JrtReturnOp, JrtSelectOp, JrtStoreFieldOp,
+        JrtStoreGlobalOp, JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp,
+        JrtUnwindReturnOp, JrtVTableCallOp, JrtViewLoadOp, JrtViewStoreOp, TypeTestTarget,
+        is_primitive_array_meta,
     },
     layout::{ProgramLayout, offset_i32},
     lowering::JrtFrames,
@@ -3178,6 +3179,16 @@ impl EmitCranelift for JrtICmpOp {
         };
         let ext = cx.builder.ins().uextend(types::I32, flag);
         cx.value_map.insert(self.get_result(cx.ctx), ext);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
+impl EmitCranelift for JrtSelectOp {
+    fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        let [cond, if_true, if_false] = [0, 1, 2].map(|i| cx.operand(self, i));
+        let chosen = cx.builder.ins().select(cond, if_true, if_false);
+        cx.value_map.insert(self.get_result(cx.ctx), chosen);
         Ok(())
     }
 }

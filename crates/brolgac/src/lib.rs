@@ -1131,7 +1131,8 @@ pub(crate) fn run_lifted_jit_with(
     )?;
     let mut opt_stats = prepared.opt_stats;
     if opt_config.opt_java {
-        opt_stats.class_switches = opt::class_switch::run_class_switch(ctx, lowered.module)?;
+        (opt_stats.class_switches, opt_stats.selects) =
+            opt::run_jrt_passes(ctx, lowered.module, opt_config.verify_ir)?;
     }
     let jrt_ir = ir_text(ctx, lowered.module, opt_config.keep_ir_text, &mut times);
     let artifacts = CompileArtifacts {
@@ -1279,8 +1280,8 @@ fn compile_lifted_to_object<'c>(
     })?;
     let mut opt_stats = prepared.opt_stats;
     if opt_config.opt_java {
-        opt_stats.class_switches = times.time(Phase::Optimize, || {
-            opt::class_switch::run_class_switch(ctx, lowered.module)
+        (opt_stats.class_switches, opt_stats.selects) = times.time(Phase::Optimize, || {
+            opt::run_jrt_passes(ctx, lowered.module, opt_config.verify_ir)
         })?;
     }
     let jrt_ir = ir_text(ctx, lowered.module, opt_config.keep_ir_text, &mut times);
