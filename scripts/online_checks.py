@@ -58,7 +58,7 @@ def steps(corpus_cache):
         "cargo-fetch": ["cargo", "fetch", "--locked"],
         "miri": run_miri_setup,
         "data": [PYTHON, str(SCRIPTS / "data_fetch.py")],
-        "corpus": [PYTHON, str(SCRIPTS / "corpus_fetch.py"), "--cache", str(corpus_cache),
+        "corpus": [PYTHON, str(SCRIPTS / "guards" / "corpus_fetch.py"), "--cache", str(corpus_cache),
                    "--exclude-tier", "apps",
                    "--jars-file", str(DEMAND_LIBRARIES)],
         "image": run_image,
@@ -104,8 +104,11 @@ def run_step(name, argv, env, out):
 
 
 def selftest():
-    """The Miri step asks for the pinned nightly of the machine it runs on. A fake rustc and
-    rustup stand in for an aarch64 machine that has it installed."""
+    """Every script that a step runs exists. The Miri step asks for the pinned nightly of the
+    machine it runs on; a fake rustc and rustup stand in for an aarch64 machine that has it."""
+    for name, argv in steps(pathlib.Path("cache")).items():
+        if not callable(argv) and argv[0] == PYTHON:
+            assert pathlib.Path(argv[1]).is_file(), f"{name}: no {argv[1]}"
     pinned = nightly.pin()
     host = "aarch64-unknown-linux-gnu"
     answers = {

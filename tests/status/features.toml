@@ -321,7 +321,7 @@ name = "macOS"
 status = "partial"
 size = "M"
 decision = "0060"
-note = "macOS 15 or newer on Apple silicon, M1 or newer. Intel Macs are not supported. No release has an archive for it yet. One built from this source was the same twice, and was installed by hand and with mise, which got it from a local server. Apple has not notarized it, so INSTALL.md says how to clear the quarantine of a browser's download. Most of the tests against OpenJDK pass. Tested on an M5 Ultra with macOS 27.2, and not on macOS 15 or an M1."
+note = "macOS 15 or newer on Apple silicon, M1 or newer. Intel Macs are not supported. Releases have an archive for it from 0.2.0. Apple has not notarized it, so INSTALL.md says how to clear the quarantine of a browser's download. The tests against OpenJDK pass on an M1 with macOS 15.8.3 and on an M5 Ultra with macOS 27.2. Some features don't work there yet, such as sockets, and their rows say so."
 tests = ["crates/brolgac/tests/differential/build.rs::a_default_build_needs_only_armv8_0_and_records_its_level", "crates/brolgac/tests/differential/runtime.rs::default_stack_size_matches_openjdk"]
 code = [{ file = "INSTALL.md", contains = "because Apple has not notarized it" }]
 
