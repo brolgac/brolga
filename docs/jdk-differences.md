@@ -44,7 +44,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | Module path | [#472](https://github.com/brolgac/brolga/issues/472) |
 | `java.util.zip` compression and archives | [#398](https://github.com/brolgac/brolga/issues/398) |
 | `java.util.jar` | [#423](https://github.com/brolgac/brolga/issues/423) |
-| Soft references, `Cleaner` and `WeakHashMap` | [#127](https://github.com/brolgac/brolga/issues/127) |
+| Soft references and `Cleaner` | [#127](https://github.com/brolgac/brolga/issues/127) |
 | `Class` metadata, `Package` and `ClassValue` | [#448](https://github.com/brolgac/brolga/issues/448), [#451](https://github.com/brolgac/brolga/issues/451) |
 | Atomic field updaters | [#449](https://github.com/brolgac/brolga/issues/449) |
 | Class path resource URLs | [#416](https://github.com/brolgac/brolga/issues/416) |
@@ -59,7 +59,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | Key stores | [#427](https://github.com/brolgac/brolga/issues/427) |
 | File watching | [#428](https://github.com/brolgac/brolga/issues/428) |
 | ACL and DOS file attributes | [#429](https://github.com/brolgac/brolga/issues/429) |
-| `java.net.URL` and `IDN` | [#438](https://github.com/brolgac/brolga/issues/438) |
+| `IDN` and connections through `URL` | [#438](https://github.com/brolgac/brolga/issues/438) |
 | `javax.crypto` | [#439](https://github.com/brolgac/brolga/issues/439) |
 | XML (DOM, SAX and JAXP) | [#440](https://github.com/brolgac/brolga/issues/440) |
 | JNDI (`javax.naming`) | [#441](https://github.com/brolgac/brolga/issues/441) |
@@ -113,6 +113,7 @@ Where a program can print or do something other than on OpenJDK. Each decision r
 | File system | On macOS, `Files.move` to another volume fails and keeps the source when the file's resource fork does not arrive whole. OpenJDK's move returns normally, and the fork is lost. | [0168](decisions/0168-a-move-on-macos-keeps-the-source-when-its-resource-fork-does-not-arrive.md) | [java.nio.file.Files](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html) |
 | File system | On macOS, a copy or move with `REPLACE_EXISTING` onto a folder that can be listed and holds only names starting with `._` throws `DirectoryNotEmptyException`. On OpenJDK it replaces the folder, and those files are lost. | [0168](decisions/0168-a-move-on-macos-keeps-the-source-when-its-resource-fork-does-not-arrive.md) | [java.nio.file.Files](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html) |
 | Locales | Where the library has no data for a locale, `Currency.getSymbol(Locale)` returns the ISO 4217 code. The JVM has data for most locales and prints their text, such as `$US` for USD in `fr-FR`. | [0089](decisions/0089-the-default-locale-follows-the-machine.md) | [java.util.Currency](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html) |
+| `WeakHashMap` | A `WeakHashMap` iterates in another order than OpenJDK's. | [0196](decisions/0196-weakhashmap-iterates-in-its-own-order.md) | [java.util.Map](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html) |
 | Locales | Where the library has no data for a locale, `Currency.getDisplayName(Locale)` returns the ISO 4217 code. The JVM has data for most locales and prints the name in their language. | [0089](decisions/0089-the-default-locale-follows-the-machine.md) | [java.util.Currency](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html) |
 | Foreign function and memory API | A cleanup action given to `MemorySegment.reinterpret` runs before its arena's memory is freed, and can still read it. On OpenJDK the cleanup of a confined arena can find the memory freed. | [0176](decisions/0176-memory-outside-the-heap-has-one-kind-of-segment-and-checks-in-library-code.md) | [java.lang.foreign.Arena](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/Arena.html) |
 | Foreign function and memory API | `MemorySegment.getString` throws `IndexOutOfBoundsException` for a UTF-32 string without a terminator at any offset. OpenJDK can read past the segment from an odd offset. | [0176](decisions/0176-memory-outside-the-heap-has-one-kind-of-segment-and-checks-in-library-code.md) | [java.lang.foreign.MemorySegment](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/foreign/MemorySegment.html) |

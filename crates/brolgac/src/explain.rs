@@ -1462,7 +1462,7 @@ mod tests {
                 "planned",
                 "Planned",
             ),
-            ("java/io/File", "toURL", "planned", "Planned"),
+            ("java/net/URL", "openStream", "planned", "Planned"),
             ("java/lang/Class", "forName", "undecided", "See #104"),
             (
                 "java/lang/invoke/MethodHandles$Lookup",
@@ -1521,8 +1521,7 @@ mod tests {
                 "HijrahCalendar",
                 "on purpose",
             ),
-            ("java/net/URL", "<init>", "URIAndURL", "#438"),
-            ("java/io/File", "toURL", "FileSystem", "#438"),
+            ("java/net/URL", "openStream", "URIAndURL", "#438"),
             (
                 "java/util/concurrent/Executors",
                 "newSingleThreadScheduledExecutor",
@@ -1604,12 +1603,15 @@ mod tests {
             Some("MissingFromLibrary")
         );
         assert_eq!(
-            super::cause(&unresolved("java/net/URL", "toURI", None), &Parents::new()),
+            super::cause(
+                &unresolved("java/net/URL", "openConnection", None),
+                &Parents::new()
+            ),
             Some("URIAndURL")
         );
         assert_eq!(
             super::cause(
-                &unresolved("java/net/URL", "openStream", None),
+                &unresolved("java/net/URL", "openSocket", None),
                 &Parents::new()
             ),
             Some("MissingFromLibrary")

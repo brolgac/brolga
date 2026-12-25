@@ -243,30 +243,22 @@ public class ArrayDeque<E> extends AbstractCollection<E> implements Deque<E>, Cl
     private boolean removeAt(int index) {
         if (head < tail) {
             if (tail - index < index - head) {
-                for (int i = index + 1; i < tail; ++i) {
-                    array[i - 1] = array[i];
-                }
+                System.arraycopy(array, index + 1, array, index, tail - index - 1);
                 array[--tail] = null;
                 return true;
             } else {
-                for (int i = index - 1; i >= head; --i) {
-                    array[i + 1] = array[i];
-                }
+                System.arraycopy(array, head, array, head + 1, index - head);
                 array[head++] = null;
                 return false;
             }
         } else {
             if (index >= head) {
-                for (int i = index - 1; i >= head; --i) {
-                    array[i + 1] = array[i];
-                }
+                System.arraycopy(array, head, array, head + 1, index - head);
                 array[head] = null;
                 head = modInc(head, array.length);
                 return false;
             } else {
-                for (int i = index + 1; i < tail; ++i) {
-                    array[i - 1] = array[i];
-                }
+                System.arraycopy(array, index + 1, array, index, tail - index - 1);
                 tail = modDec(tail, array.length);
                 array[tail] = null;
                 return true;

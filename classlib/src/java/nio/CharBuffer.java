@@ -299,10 +299,7 @@ public abstract class CharBuffer extends Buffer implements Comparable<CharBuffer
     @Override
     public String toString() {
         char[] chars = new char[limit - position];
-        int pos = position;
-        for (int i = 0; i < chars.length; ++i) {
-            chars[i] = getChar(pos++);
-        }
+        getImpl(position, chars, 0, chars.length);
         return new String(chars);
     }
 

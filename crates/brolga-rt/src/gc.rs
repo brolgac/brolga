@@ -2759,9 +2759,6 @@ fn audit_string_hashes(state: &GcState) {
 
 /// Allocates a `java.lang.String` holding code units `begin..end` of a string or `char[]`.
 ///
-/// `src` is rooted while the allocation may collect, and the collector does not move objects,
-/// so the units are copied straight from it afterwards.
-///
 /// # Safety
 /// `src` must point to a valid string or `char[]` with `begin <= end <= length`.
 pub unsafe fn alloc_substring(
@@ -2770,8 +2767,55 @@ pub unsafe fn alloc_substring(
     end: usize,
 ) -> *mut JrtObjectHeader {
     const { assert!(STRING_PAYLOAD_OFFSET == ARRAY_PAYLOAD_OFFSET) }
-    let entry_fp = current_frame_pointer();
     let len = end - begin;
+    // SAFETY: Both source layouts have the same payload offset, and the fill reads only the
+    // units the caller says `src` holds.
+    unsafe {
+        alloc_string_from(src, len, |obj, meta| {
+            let units = src.cast::<u8>().add(STRING_PAYLOAD_OFFSET).cast::<u16>();
+            fill_string(obj, meta, slice::from_raw_parts(units.add(begin), len));
+        })
+    }
+}
+
+/// Allocates a `java.lang.String` whose chars are the `len` bytes of a `byte[]` from `begin`.
+///
+/// # Safety
+/// `src` must point to a valid `byte[]` with `begin + len <= length`.
+pub unsafe fn alloc_widened(
+    src: *mut JrtObjectHeader,
+    begin: usize,
+    len: usize,
+) -> *mut JrtObjectHeader {
+    // SAFETY: The fill reads the bytes the caller says `src` holds, and writes the `len` units
+    // of the fresh, zeroed string.
+    unsafe {
+        alloc_string_from(src, len, |obj, meta| {
+            write_string_header(obj, meta, len);
+            let bytes = src.cast::<u8>().add(ARRAY_PAYLOAD_OFFSET + begin);
+            let units = obj.cast::<u8>().add(STRING_PAYLOAD_OFFSET).cast::<u16>();
+            crate::bulk::widen(
+                slice::from_raw_parts(bytes, len),
+                slice::from_raw_parts_mut(units, len),
+            );
+        })
+    }
+}
+
+/// Allocates a string of `len` code units and has `fill` write it from `src`.
+///
+/// `src` is rooted while the allocation may collect, and the collector does not move objects,
+/// so `fill` reads straight from it afterwards.
+///
+/// # Safety
+/// `src` must point to a valid object, and `fill` must write the header and `len` units.
+#[inline(always)]
+unsafe fn alloc_string_from(
+    src: *mut JrtObjectHeader,
+    len: usize,
+    fill: impl FnOnce(*mut JrtObjectHeader, *const ClassMeta),
+) -> *mut JrtObjectHeader {
+    let entry_fp = current_frame_pointer();
     let obj = with_gc(|state| {
         let meta = string_meta(state);
         let mut root = [src];
@@ -2785,14 +2829,8 @@ pub unsafe fn alloc_substring(
         let size = STRING_PAYLOAD_OFFSET + len * size_of::<u16>();
         let obj = alloc_raw(state, size, entry_fp);
         state.top_frame = frame.prev;
-        if obj.is_null() {
-            return obj;
-        }
-        // SAFETY: Both source layouts have the same payload offset. The root kept `src`
-        // alive through allocation, and `obj` is fresh with room for all `len` units.
-        unsafe {
-            let units = src.cast::<u8>().add(STRING_PAYLOAD_OFFSET).cast::<u16>();
-            fill_string(obj, meta, slice::from_raw_parts(units.add(begin), len));
+        if !obj.is_null() {
+            fill(obj, meta);
         }
         obj
     });
@@ -3031,6 +3069,11 @@ pub fn reset_runtime() {
 
 #[cfg(test)]
 pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+// Below the code, so that no line number in a panic message moves in a program without threads.
+pub(crate) use references::{
+    has_cleared_references, has_registered_references, heap_mark, stressed,
+};
 
 #[cfg(test)]
 mod tests {

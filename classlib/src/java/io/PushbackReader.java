@@ -327,9 +327,9 @@ public class PushbackReader extends FilterReader {
                 throw new IOException("Pushback buffer overflow"); //$NON-NLS-1$
             }
 
-            for (int i = offset + length - 1; i >= offset; i--) {
-                unread(buffer[i]);
-            }
+            // One copy, which calls no overriding unread(int), as on the JVM.
+            System.arraycopy(buffer, offset, buf, pos - length, length);
+            pos -= length;
         }
     }
 

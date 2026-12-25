@@ -979,6 +979,11 @@ fn array_deque_iterator_remove_matches_openjdk() {
 }
 
 #[test]
+fn library_array_copies_match_openjdk_at_every_position() {
+    assert_fixture_parity_all_modes("ArrayCopies", &[]);
+}
+
+#[test]
 fn iterator_fail_fast_matches_openjdk() {
     assert_fixture_parity_all_modes("IteratorFailFast", &[]);
 }

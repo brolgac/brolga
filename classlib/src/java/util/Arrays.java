@@ -820,7 +820,24 @@ public final class Arrays {
         return -l - 1;
     }
 
+    /*
+     * The most elements a comparison looks at without calling the runtime, for elements of at most
+     * two bytes and for wider ones. The loop for these is a method of its own, small enough to be
+     * inlined into its callers.
+     */
+    private static final int SHORT_NARROW_MISMATCH = 7;
+    private static final int SHORT_WIDE_MISMATCH = 12;
+
+    /** The index of the first of {@code length} elements that differ, or -1, for ranges already checked. */
+    private static native int mismatchElements(Object a, int aStart, Object b, int bStart, int length);
+
     private static int mismatchImpl(long[] a, int aStart, long[] a2, int a2Start, int length) {
+        return length > SHORT_WIDE_MISMATCH
+                ? (a[aStart] != a2[a2Start] ? 0 : mismatchElements(a, aStart, a2, a2Start, length))
+                : mismatchShort(a, aStart, a2, a2Start, length);
+    }
+
+    private static int mismatchShort(long[] a, int aStart, long[] a2, int a2Start, int length) {
         for (int i = 0; i < length; ++i) {
             if (a[i + aStart] != a2[i + a2Start]) {
                 return i;
@@ -870,6 +887,12 @@ public final class Arrays {
     }
 
     private static int mismatchImpl(int[] a, int aStart, int[] a2, int a2Start, int length) {
+        return length > SHORT_WIDE_MISMATCH
+                ? (a[aStart] != a2[a2Start] ? 0 : mismatchElements(a, aStart, a2, a2Start, length))
+                : mismatchShort(a, aStart, a2, a2Start, length);
+    }
+
+    private static int mismatchShort(int[] a, int aStart, int[] a2, int a2Start, int length) {
         for (int i = 0; i < length; ++i) {
             if (a[i + aStart] != a2[i + a2Start]) {
                 return i;
@@ -919,6 +942,12 @@ public final class Arrays {
     }
 
     private static int mismatchImpl(short[] a, int aStart, short[] a2, int a2Start, int length) {
+        return length > SHORT_NARROW_MISMATCH
+                ? (a[aStart] != a2[a2Start] ? 0 : mismatchElements(a, aStart, a2, a2Start, length))
+                : mismatchShort(a, aStart, a2, a2Start, length);
+    }
+
+    private static int mismatchShort(short[] a, int aStart, short[] a2, int a2Start, int length) {
         for (int i = 0; i < length; ++i) {
             if (a[i + aStart] != a2[i + a2Start]) {
                 return i;
@@ -968,6 +997,12 @@ public final class Arrays {
     }
 
     private static int mismatchImpl(char[] a, int aStart, char[] a2, int a2Start, int length) {
+        return length > SHORT_NARROW_MISMATCH
+                ? (a[aStart] != a2[a2Start] ? 0 : mismatchElements(a, aStart, a2, a2Start, length))
+                : mismatchShort(a, aStart, a2, a2Start, length);
+    }
+
+    private static int mismatchShort(char[] a, int aStart, char[] a2, int a2Start, int length) {
         for (int i = 0; i < length; ++i) {
             if (a[i + aStart] != a2[i + a2Start]) {
                 return i;
@@ -1017,6 +1052,12 @@ public final class Arrays {
     }
 
     private static int mismatchImpl(byte[] a, int aStart, byte[] a2, int a2Start, int length) {
+        return length > SHORT_NARROW_MISMATCH
+                ? (a[aStart] != a2[a2Start] ? 0 : mismatchElements(a, aStart, a2, a2Start, length))
+                : mismatchShort(a, aStart, a2, a2Start, length);
+    }
+
+    private static int mismatchShort(byte[] a, int aStart, byte[] a2, int a2Start, int length) {
         for (int i = 0; i < length; ++i) {
             if (a[i + aStart] != a2[i + a2Start]) {
                 return i;
@@ -1164,6 +1205,12 @@ public final class Arrays {
     }
 
     private static int mismatchImpl(boolean[] a, boolean[] a2, int length) {
+        return length > SHORT_NARROW_MISMATCH
+                ? (a[0] != a2[0] ? 0 : mismatchElements(a, 0, a2, 0, length))
+                : mismatchShort(a, a2, length);
+    }
+
+    private static int mismatchShort(boolean[] a, boolean[] a2, int length) {
         for (int i = 0; i < length; ++i) {
             if (a[i] != a2[i]) {
                 return i;
@@ -1193,6 +1240,12 @@ public final class Arrays {
     }
 
     private static int mismatchImpl(boolean[] a, int aStart, boolean[] a2, int a2Start, int length) {
+        return length > SHORT_NARROW_MISMATCH
+                ? (a[aStart] != a2[a2Start] ? 0 : mismatchElements(a, aStart, a2, a2Start, length))
+                : mismatchShort(a, aStart, a2, a2Start, length);
+    }
+
+    private static int mismatchShort(boolean[] a, int aStart, boolean[] a2, int a2Start, int length) {
         for (int i = 0; i < length; ++i) {
             if (a[i + aStart] != a2[i + a2Start]) {
                 return i;
@@ -2075,9 +2128,9 @@ public final class Arrays {
         int kept = gaps[0];
         for (int i = 0; gaps[i] < count; i++) {
             int from = gaps[i] + 1;
-            for (int end = gaps[i + 1]; from < end; from++) {
-                elements[kept++] = elements[from];
-            }
+            int run = gaps[i + 1] - from;
+            System.arraycopy(elements, from, elements, kept, run);
+            kept += run;
         }
         Arrays.fill(elements, kept, count, null);
         return kept;

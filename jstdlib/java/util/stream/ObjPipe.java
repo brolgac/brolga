@@ -311,6 +311,14 @@ abstract class ObjPipe<T> extends Pipe implements Stream<T> {
         push(new Each<>(action));
     }
 
+    /**
+     * forEach(null) on this stage, which the JVM refuses at once. A source made from a spliterator
+     * hands the null on instead, so the spliterator decides (fixture StreamState).
+     */
+    void forEachNull() {
+        throw new NullPointerException();
+    }
+
     @Override
     public void forEachOrdered(Consumer<? super T> action) {
         forEach(action);

@@ -285,7 +285,7 @@ reason = "weak, soft and phantom references (#127)"
 record = "decision 0153"
 classes = [
     "java.lang.ref.Reference", "java.lang.ref.ReferenceQueue", "java.lang.ref.WeakReference",
-    "java.lang.ref.SoftReference", "java.lang.ref.PhantomReference", "java.util.WeakHashMap",
+    "java.lang.ref.SoftReference", "java.lang.ref.PhantomReference",
 ]
 
 [[rule]]

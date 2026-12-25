@@ -4,6 +4,7 @@
 // code prints through `report`.
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
+mod bulk;
 pub mod c_calls;
 pub mod case_locale;
 pub mod class_init;
@@ -2933,12 +2934,134 @@ pub unsafe extern "C" fn jrt_string_compare_to(
     }
     // SAFETY: Both are valid `String`s; nothing allocates while the slices are alive.
     let (a, b) = unsafe { (string_utf16_slice(this), string_utf16_slice(other)) };
-    a.iter()
-        .zip(b)
-        .find(|(x, y)| x != y)
-        .map_or(a.len() as i32 - b.len() as i32, |(&x, &y)| {
-            i32::from(x) - i32::from(y)
+    let shared = a.len().min(b.len());
+    // Strings mostly differ early, and short ones are done here sooner than a call returns.
+    let head = if shared < 2 * COMPARED_IN_PLACE {
+        shared
+    } else {
+        COMPARED_IN_PLACE
+    };
+    for (&x, &y) in a[..head].iter().zip(&b[..head]) {
+        if x != y {
+            return i32::from(x) - i32::from(y);
+        }
+    }
+    if shared > head {
+        compare_tails(a, b, head)
+    } else {
+        a.len() as i32 - b.len() as i32
+    }
+}
+
+/// The units `compareTo` looks at one by one before it compares a block at a time. A string
+/// shorter than twice this is compared that way whole.
+const COMPARED_IN_PLACE: usize = 4;
+
+/// `compareTo` of two strings that agree before `from`. Out of line, so that the caller saves no
+/// registers for a string that differs early.
+#[inline(never)]
+fn compare_tails(a: &[u16], b: &[u16], from: usize) -> i32 {
+    let shared = a.len().min(b.len());
+    bulk::first_difference(unit_bytes(&a[from..shared]), unit_bytes(&b[from..shared]))
+        .map_or(a.len() as i32 - b.len() as i32, |byte| {
+            i32::from(a[from + byte / 2]) - i32::from(b[from + byte / 2])
         })
+}
+
+/// The bytes that `units` holds.
+fn unit_bytes(units: &[u16]) -> &[u8] {
+    // SAFETY: A `u16` is two bytes with no padding, and the result covers exactly `units`.
+    unsafe { slice::from_raw_parts(units.as_ptr().cast::<u8>(), size_of_val(units)) }
+}
+
+/// The index, from `a_from` and `b_from`, of the first of `length` elements that differ in their
+/// bits, or -1. `Arrays` calls this for two arrays of one primitive type, with checked ranges.
+///
+/// # Safety
+/// `a` and `b` must point to valid primitive arrays of one element type.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_array_mismatch(
+    a: *const JrtObjectHeader,
+    a_from: i32,
+    b: *const JrtObjectHeader,
+    b_from: i32,
+    length: i32,
+) -> i32 {
+    // SAFETY: Both are valid arrays, whose headers and class records can be read.
+    let (a_length, b_length, size) = unsafe {
+        let (a, b) = (a as *const JrtArrayHeader, b as *const JrtArrayHeader);
+        ((*a).length, (*b).length, (*(*a).class_meta).elem_size)
+    };
+    // A range outside an array is a defect of the caller, and must not be read.
+    assert!(0 <= length && 0 <= a_from && a_from <= a_length - length);
+    assert!(0 <= b_from && b_from <= b_length - length);
+    let size = size as usize;
+    let bytes = |array: *const JrtObjectHeader, from: i32| {
+        // SAFETY: The range lies inside the array's payload, which nothing writes during the
+        // call, and any byte of a primitive element is a `u8`.
+        unsafe {
+            let payload = (array as *const u8).add(ARRAY_PAYLOAD_OFFSET);
+            slice::from_raw_parts(payload.add(from as usize * size), length as usize * size)
+        }
+    };
+    bulk::first_difference(bytes(a, a_from), bytes(b, b_from))
+        .map_or(-1, |byte| (byte / size) as i32)
+}
+
+/// Writes the leading chars of `this` below `limit`, which is 0x80 or 0x100, into the `byte[]`
+/// `out` as one byte each, and returns how many there are. `String` encodes the rest.
+///
+/// # Safety
+/// `this` must be a valid `String` and `out` a valid `byte[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_string_encode_single(
+    this: *const JrtObjectHeader,
+    out: *mut JrtObjectHeader,
+    limit: i32,
+) -> i32 {
+    // SAFETY: Both are valid, a string never shares storage with an array, and nothing
+    // allocates while the slices are alive.
+    let (units, bytes) = unsafe {
+        let length = (*(out as *const JrtArrayHeader)).length as usize;
+        let payload = (out as *mut u8).add(ARRAY_PAYLOAD_OFFSET);
+        (
+            string_utf16_slice(this),
+            slice::from_raw_parts_mut(payload, length),
+        )
+    };
+    bulk::narrow_prefix(units, bytes, limit as u16) as i32
+}
+
+/// A new string of the `count` bytes of the `byte[]` `value` from `offset`, each the char of its
+/// value, or null without an exception when a byte is `limit` or more, and `String` decodes them
+/// itself. `limit` is 0x80 or 0x100, and `String` checks the range before calling.
+///
+/// # Safety
+/// `value` must point to a valid `byte[]` that holds the range.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_string_decode_single(
+    value: *const JrtObjectHeader,
+    offset: i32,
+    count: i32,
+    limit: i32,
+) -> *mut JrtObjectHeader {
+    let _entry = enter_runtime_entry!(jrt_string_decode_single);
+    // SAFETY: `value` is a valid array, whose header can be read.
+    let length = unsafe { (*(value as *const JrtArrayHeader)).length };
+    assert!(0 <= offset && 0 <= count && offset <= length - count);
+    let (begin, count) = (offset as usize, count as usize);
+    if limit < 0x100 {
+        // SAFETY: The range lies inside the payload.
+        let bytes = unsafe {
+            let payload = (value as *const u8).add(ARRAY_PAYLOAD_OFFSET);
+            slice::from_raw_parts(payload.add(begin), count)
+        };
+        if !bytes.is_ascii() {
+            return ptr::null_mut();
+        }
+    }
+    // SAFETY: The range was checked, and `alloc_widened` roots the array while it allocates.
+    unsafe { gc::alloc_widened(value.cast_mut(), begin, count) }
 }
 
 /// A new string holding `count` units of the `char[]` `value` from `offset`. `String` checks
@@ -4828,7 +4951,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 413 } else { 412 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 418 } else { 417 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -5130,6 +5253,17 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             rt1("jrt_names_host", net::jrt_names_host, MayThrow::No),
             rt2("jrt_names_error", net::jrt_names_error, MayThrow::No),
             rt1("jrt_task_sleep", tasks::jrt_task_sleep, MayThrow::No).switching(),
+            rt2(
+                "jrt_reference_queue_wait",
+                tasks::jrt_reference_queue_wait,
+                MayThrow::No,
+            )
+            .switching(),
+            rt1(
+                "jrt_reference_queue_filled",
+                tasks::jrt_reference_queue_filled,
+                MayThrow::No,
+            ),
             rt2("jrt_task_join", tasks::jrt_task_join, MayThrow::No).switching(),
             rt1("jrt_task_park", tasks::jrt_task_park, MayThrow::No).switching(),
             rt1("jrt_task_unpark", tasks::jrt_task_unpark, MayThrow::No),
@@ -5432,6 +5566,17 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 RuntimeThrows::exact(&["java/lang/NegativeArraySizeException"]).with_arg_npe(),
             ),
             rt4("jrt_array_fill", jrt_array_fill, MayThrow::No),
+            rt5("jrt_array_mismatch", jrt_array_mismatch, MayThrow::No),
+            rt3(
+                "jrt_string_encode_single",
+                jrt_string_encode_single,
+                MayThrow::No,
+            ),
+            rt4(
+                "jrt_string_decode_single",
+                jrt_string_decode_single,
+                MayThrow::Yes,
+            ),
             rt4(
                 "jrt_string_search_code_point",
                 jrt_string_search_code_point,
@@ -6800,6 +6945,58 @@ mod tests {
             }
         }
         assert_eq!(names.len(), 5);
+    }
+
+    #[test]
+    fn mismatch_counts_elements_from_each_range_start() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        init_test_runtime();
+        static SHORT_ARRAY_META: ClassMeta = ClassMeta {
+            name_ptr: b"[S".as_ptr(),
+            elem_size: 2,
+            ..LONG_ARRAY_META
+        };
+        // SAFETY: Each array holds 40 units, and the ranges passed lie inside them.
+        unsafe {
+            let a = jrt_alloc_array(&SHORT_ARRAY_META, 40);
+            let b = jrt_alloc_array(&SHORT_ARRAY_META, 40);
+            assert_eq!(jrt_array_mismatch(a, 3, b, 7, 33), -1);
+            *b.cast::<u8>().add(ARRAY_PAYLOAD_OFFSET + 39 * 2 + 1) = 1;
+            assert_eq!(jrt_array_mismatch(a, 3, b, 7, 33), 32);
+            assert_eq!(jrt_array_mismatch(a, 0, b, 0, 39), -1);
+            assert_eq!(jrt_array_mismatch(a, 40, b, 40, 0), -1);
+        }
+        reset_runtime();
+    }
+
+    #[test]
+    fn coding_writes_and_reads_only_the_range() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        init_test_runtime();
+        crate::gc::set_stress_interval(1);
+        static BYTE_ARRAY_META: ClassMeta = ClassMeta {
+            name_ptr: b"[B".as_ptr(),
+            elem_size: 1,
+            ..LONG_ARRAY_META
+        };
+        // SAFETY: The array holds 19 bytes, as many as the string's chars, and only the call
+        // roots it across the collection of its allocation.
+        unsafe {
+            let text = lit("nineteen chars, one");
+            let out = jrt_alloc_array(&BYTE_ARRAY_META, 19);
+            assert_eq!(jrt_string_encode_single(text, out, 0x80), 19);
+            let decoded = jrt_string_decode_single(out, 9, 10, 0x80);
+            assert_eq!(str_to_rust(decoded), "chars, one");
+        }
+        // SAFETY: The array holds three bytes.
+        unsafe {
+            let high = jrt_alloc_array(&BYTE_ARRAY_META, 3);
+            *high.cast::<u8>().add(ARRAY_PAYLOAD_OFFSET + 2) = 0xE9;
+            assert!(jrt_string_decode_single(high, 0, 3, 0x80).is_null());
+            let latin = jrt_string_decode_single(high, 2, 1, 0x100);
+            assert_eq!(str_to_rust(latin), "\u{e9}");
+        }
+        reset_runtime();
     }
 
     #[test]
@@ -8348,6 +8545,7 @@ mod tests {
             "jrt_fd_write",
             "jrt_fs_write",
             "jrt_reference_init",
+            "jrt_string_decode_single",
         ];
 
         for spec in runtime_fn_specs() {

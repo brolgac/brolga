@@ -294,6 +294,11 @@ abstract class AbstractStringBuilder implements Appendable, CharSequence {
         }
         checkArgumentRange(start, end, s.length());
         ensureCapacity(length + end - start);
+        if (s instanceof String string) {
+            string.getChars(start, end, buffer, length);
+            length += end - start;
+            return this;
+        }
         for (int i = start; i < end; ++i) {
             buffer[length++] = s.charAt(i);
         }
