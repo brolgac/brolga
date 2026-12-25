@@ -20,6 +20,10 @@ public class ReferenceDroppedQueues {
         for (int i = 0; i < 1000; i++) {
             Heavy heavy = new Heavy(new ReferenceQueue<>());
             System.gc();
+            // The JVM hands references over in a thread of its own, which can fall behind.
+            while (!heavy.isEnqueued()) {
+                Thread.yield();
+            }
             total += heavy.payload.length;
         }
         System.out.println("held in turn " + total);
