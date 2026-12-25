@@ -205,6 +205,7 @@ pub(crate) struct Sites {
     pub(crate) lookups: FxHashMap<Site, String>,
     pub(crate) var_finds: FxHashMap<Site, var_handles::Find>,
     pub(crate) var_accesses: FxHashMap<Site, var_handles::Access>,
+    pub(crate) view_factory: Option<String>,
 }
 
 /// The constants a lookup site names its member by.

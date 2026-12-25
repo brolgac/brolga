@@ -21,7 +21,8 @@ use brolga_frontend::{
         JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
         JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaProgramEntryOp,
         JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaSwitchOp,
-        JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp, inline_requested,
+        JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp, JavaViewLoadOp,
+        JavaViewStoreOp, inline_requested,
     },
 };
 use pliron::{
@@ -969,6 +970,12 @@ fn clone_java_op(
         JavaBinOp::new(ctx, op.kind(ctx), opds[0], opds[1], declared_type()).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaUnaryOp>(src_op, ctx) {
         JavaUnaryOp::new(ctx, op.kind(ctx), opds[0], declared_type()).get_operation()
+    } else if let Some(op) = Operation::get_op::<JavaViewLoadOp>(src_op, ctx) {
+        let (kind, order) = (op.elem_kind(ctx), op.order(ctx));
+        JavaViewLoadOp::new(ctx, kind, order, opds[0], opds[1], declared_type()).get_operation()
+    } else if let Some(op) = Operation::get_op::<JavaViewStoreOp>(src_op, ctx) {
+        let (kind, order) = (op.elem_kind(ctx), op.order(ctx));
+        JavaViewStoreOp::new(ctx, kind, order, opds[0], opds[1], opds[2]).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaNativeLoadOp>(src_op, ctx) {
         JavaNativeLoadOp::new(ctx, op.kind(ctx), opds[0], declared_type()).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaNativeStoreOp>(src_op, ctx) {

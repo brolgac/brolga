@@ -83,7 +83,13 @@ impl Kind {
         }
     }
 
-    fn supported(self, field: &Field) -> bool {
+    /// Whether `target` has the access mode `mode`, which is of this kind.
+    fn supported(self, mode: &str, target: &Target) -> bool {
+        let field = match target {
+            Target::Field { field, .. } => field,
+            // A view has the plain modes alone.
+            Target::View(_) => return matches!(mode, "get" | "set"),
+        };
         let letter = field.descriptor.as_str();
         match self {
             Self::Get => true,
@@ -105,23 +111,40 @@ impl Kind {
         }
     }
 
-    fn result(self, field: &Field) -> &str {
+    /// The mode's return type on a variable of the type `value`.
+    fn result(self, value: &str) -> &str {
         match self {
             Self::Set => "V",
             Self::CompareAndSet => "Z",
-            _ => &field.descriptor,
+            _ => value,
         }
     }
 }
 
 /// The descriptor of the access mode's type for `target`, without the handle.
 pub(super) fn access_type(kind: Kind, target: &Target) -> String {
-    let mut parameters: Vec<String> = target.coordinate.iter().map(|c| descriptor_of(c)).collect();
+    let mut parameters = target.coordinates();
     parameters.extend(std::iter::repeat_n(
-        target.field.descriptor.clone(),
+        target.value().to_owned(),
         kind.values(),
     ));
-    joined(&parameters, kind.result(&target.field))
+    joined(&parameters, kind.result(target.value()))
+}
+
+/// The descriptor of the method that reads or writes the variable of `target` for `kind`.
+fn target_core_type(kind: Kind, target: &Target) -> String {
+    match target {
+        Target::Field { field, .. } => core_type(kind, field),
+        Target::View(_) => access_type(kind, target),
+    }
+}
+
+/// The name of that method.
+pub(super) fn core_name(kind: Kind, target: &Target) -> String {
+    match target {
+        Target::Field { .. } => kind.method_name().to_owned(),
+        Target::View(view) => view.method(kind.method_name()),
+    }
 }
 
 /// The descriptor of the method that reads or writes `field` for `kind`, which takes the object
@@ -132,7 +155,7 @@ fn core_type(kind: Kind, field: &Field) -> String {
         parameters.push(descriptor_of(&field.declarer));
     }
     parameters.extend(std::iter::repeat_n(field.descriptor.clone(), kind.values()));
-    joined(&parameters, kind.result(field))
+    joined(&parameters, kind.result(&field.descriptor))
 }
 
 fn is_primitive(descriptor: &str) -> bool {
@@ -385,7 +408,7 @@ pub(super) fn core(
             code.push(load(value, old));
         }
     }
-    code.push(returns(kind.result(field)));
+    code.push(returns(kind.result(&field.descriptor)));
     Ok((descriptor, code, locals))
 }
 
@@ -450,17 +473,17 @@ fn when_equal(
 /// throw what the site's types alone decide.
 pub(super) fn serves(classes: &Classes<'_>, target: &Target, mode: &str, site: &str) -> bool {
     let kind = kind(mode).expect("the site is an access");
-    let field = &target.field;
     let (parameters, result) = split(site);
-    let receivers = usize::from(!field.is_static);
-    let value = field.descriptor.as_str();
-    let core_result = kind.result(field);
-    let coordinate = target.coordinate.as_deref().map(descriptor_of);
-    kind.supported(field)
+    let coordinates = target.coordinates();
+    let receivers = coordinates.len();
+    let value = target.value();
+    let core_result = kind.result(value);
+    kind.supported(mode, target)
         && parameters.len() == receivers + kind.values()
-        && coordinate
+        && coordinates
             .iter()
-            .all(|c| convertible(classes, &parameters[0], c))
+            .zip(&parameters)
+            .all(|(c, p)| convertible(classes, p, c))
         && parameters[receivers..]
             .iter()
             .all(|p| convertible(classes, p, value))
@@ -479,7 +502,7 @@ pub(super) enum Adapter {
 }
 
 /// Which method a site runs, and its code and local count when it is one of the handle's class.
-/// `core_owner` is the class of the field's own methods.
+/// `core_owner` is the class of the methods that read and write the variable.
 #[allow(
     clippy::too_many_arguments,
     reason = "The parts of one access, taken apart by the two callers."
@@ -494,7 +517,6 @@ pub(super) fn adapter(
     exact: bool,
 ) -> Result<(Adapter, Option<(Code, u16)>), FrontendError> {
     let kind = kind(mode).expect("the site is an access");
-    let field = &target.field;
     let access = access_type(kind, target);
     let (parameters, result) = split(site);
     let mut slots = Vec::new();
@@ -512,7 +534,7 @@ pub(super) fn adapter(
         let name = format!("exact${}", kind.method_name());
         return Ok((Adapter::Throws(name), Some((code, locals))));
     }
-    if !kind.supported(field) {
+    if !kind.supported(mode, target) {
         throw_new(
             builder,
             &mut code,
@@ -522,18 +544,18 @@ pub(super) fn adapter(
         return Ok((Adapter::Throws(mode.to_owned()), Some((code, locals))));
     }
     // The method takes any object of the declaring class, and a handle may take fewer.
-    let narrowed = target
-        .coordinate
-        .as_ref()
-        .is_some_and(|c| *c != field.declarer);
-    if site == core_type(kind, field) && !narrowed {
+    let narrowed = matches!(
+        target,
+        Target::Field { field, coordinate: Some(c) } if *c != field.declarer
+    );
+    if site == target_core_type(kind, target) && !narrowed {
         return Ok((Adapter::Core, None));
     }
 
-    let receivers = usize::from(!field.is_static);
-    let value = field.descriptor.as_str();
-    let core_result = kind.result(field);
-    let coordinate = target.coordinate.as_deref().map(descriptor_of);
+    let coordinates = target.coordinates();
+    let receivers = coordinates.len();
+    let value = target.value();
+    let core_result = kind.result(value);
     let name = kind.method_name().to_owned();
     if !serves(classes, target, mode, site) {
         builder.method_type(&mut code, &access)?;
@@ -544,23 +566,28 @@ pub(super) fn adapter(
 
     // Where each argument of the site is after its conversion.
     let mut converted = slots.clone();
-    if let Some(coordinate) = &coordinate {
-        code.push(load(&parameters[0], slots[0]));
-        convert(builder, &mut code, classes, &parameters[0], coordinate)?;
-        converted[0] = locals;
-        code.push(store(coordinate, locals));
-        locals += 1;
-    }
-    // Unboxing, from the last value to the first.
     let primitive = is_primitive(value);
-    if primitive {
-        for i in (receivers..parameters.len()).rev() {
-            code.push(load(&parameters[i], slots[i]));
-            convert(builder, &mut code, classes, &parameters[i], value)?;
-            converted[i] = locals;
-            code.push(store(value, locals));
-            locals += words(value);
+    // A JVM converts the arguments of a view from the last to the first. For a field it takes
+    // the object first and then unboxes the values from the last to the first.
+    let order: Vec<usize> = match target {
+        Target::Field { .. } => (0..receivers)
+            .chain((receivers..parameters.len()).rev().filter(|_| primitive))
+            .collect(),
+        Target::View(_) => (0..parameters.len()).rev().collect(),
+    };
+    for i in order {
+        let to = coordinates.get(i).map_or(value, String::as_str);
+        code.push(load(&parameters[i], slots[i]));
+        if matches!(target, Target::View(_)) && i == 0 && !assignable(classes, &parameters[i], to) {
+            // The JVM words this failure as `checkcast` does, and not as `Class.cast`.
+            let class = builder.class(constant_name(to))?;
+            code.push(Instruction::Checkcast(class));
+        } else {
+            convert(builder, &mut code, classes, &parameters[i], to)?;
         }
+        converted[i] = locals;
+        code.push(store(to, locals));
+        locals += words(to);
     }
     // A reference value is checked after the object, and after the class of a static field is
     // initialized.
@@ -568,7 +595,9 @@ pub(super) fn adapter(
         && parameters[receivers..]
             .iter()
             .any(|p| is_primitive(p) || !assignable(classes, p, value));
-    if checks {
+    if let Target::Field { field, .. } = target
+        && checks
+    {
         if field.is_static {
             let index = builder.field_ref(&field.declarer, &field.name, value)?;
             code.push(Instruction::Getstatic(index));
@@ -577,8 +606,8 @@ pub(super) fn adapter(
             require(builder, &mut code, converted[0])?;
         }
     }
-    if let Some(coordinate) = &coordinate {
-        code.push(load(coordinate, converted[0]));
+    for (i, coordinate) in coordinates.iter().enumerate() {
+        code.push(load(coordinate, converted[i]));
     }
     for i in receivers..parameters.len() {
         if primitive {
@@ -591,8 +620,8 @@ pub(super) fn adapter(
     builder.call_static(
         &mut code,
         core_owner,
-        kind.method_name(),
-        &core_type(kind, field),
+        &core_name(kind, target),
+        &target_core_type(kind, target),
     )?;
     if core_result == "V" {
         // Only a set has no result, and no `javac` site wants one of it.

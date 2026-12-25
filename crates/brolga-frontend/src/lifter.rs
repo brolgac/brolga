@@ -862,7 +862,7 @@ fn load_program<'c>(
     }
     // The classes of the program's method handles follow every class of its own.
     let handles = handles::plan(&class_files, &facts)?;
-    let vars = var_handles::plan(&class_files, &facts)?;
+    let vars = var_handles::plan(&class_files, &facts, &handles.classes)?;
     let mut class_files = class_files;
     for cf in handles.classes.into_iter().chain(vars.classes) {
         facts.push(ClassFacts::from_class_file(&cf)?);
@@ -1038,6 +1038,7 @@ fn load_program<'c>(
                 lookups: handles.sites,
                 var_finds: vars.finds,
                 var_accesses: vars.accesses,
+                view_factory: vars.view_factory,
             },
             upcalls: handles.upcalls,
             launch,
@@ -2671,6 +2672,19 @@ impl<'a> MethodLifter<'a> {
                     op.get_operation().insert_at_back(*bb, self.ctx);
                     stack.push(op.get_result(self.ctx));
                     return Ok(StepOutcome::Continue);
+                }
+                if site.owner == var_handles::BYTE_VIEWS {
+                    if self.class_name == var_handles::BYTE_VIEWS
+                        && let Some(access) = var_handles::placeholder(&site.name)
+                    {
+                        self.lift_view_access(*bb, stack, access, &site);
+                        return Ok(StepOutcome::Continue);
+                    }
+                    if site.name == var_handles::MAKE
+                        && let Some(factory) = &self.handle_sites.view_factory
+                    {
+                        site.owner = Cow::Owned(factory.clone());
+                    }
                 }
                 if site.owner == handles::METHOD_HANDLES && site.name == "lookup" {
                     return self.lift_lookup(bb, stack, pc);

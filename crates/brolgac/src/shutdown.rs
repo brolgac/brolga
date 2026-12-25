@@ -9,6 +9,7 @@
 //! inlined program code as a `java.program_entry`, and each of those gets a poll.
 
 mod poll_sites;
+pub(crate) use poll_sites::mirror;
 
 use std::sync::LazyLock;
 

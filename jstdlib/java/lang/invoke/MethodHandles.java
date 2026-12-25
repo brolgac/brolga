@@ -1,5 +1,9 @@
 package java.lang.invoke;
 
+import brolga.internal.ByteViews;
+import java.nio.ByteOrder;
+import java.util.Objects;
+
 /**
  * The lookup of method handles and {@code VarHandle}s. The compiler answers {@link #lookup} and a
  * lookup's {@code find} methods itself, so the bodies here run only for a use it
@@ -54,5 +58,23 @@ public class MethodHandles {
         public String toString() {
             return lookupClass.getName();
         }
+    }
+
+    public static VarHandle byteArrayViewVarHandle(Class<?> viewArrayClass, ByteOrder byteOrder)
+            throws IllegalArgumentException {
+        Objects.requireNonNull(byteOrder);
+        if (viewArrayClass == null) {
+            throw new NullPointerException(
+                    "Cannot invoke \"java.lang.Class.isArray()\" because \"viewArrayClass\" is null");
+        }
+        if (!viewArrayClass.isArray()) {
+            throw new IllegalArgumentException("not an array: " + viewArrayClass);
+        }
+        Class<?> type = viewArrayClass.getComponentType();
+        if (type != short.class && type != char.class && type != int.class && type != long.class
+                && type != float.class && type != double.class) {
+            throw new UnsupportedOperationException();
+        }
+        return ByteViews.make(type, byteOrder == ByteOrder.BIG_ENDIAN);
     }
 }
