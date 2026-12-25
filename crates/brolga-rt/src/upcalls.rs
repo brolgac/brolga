@@ -430,7 +430,6 @@ mod tests {
     };
 
     use super::*;
-    use crate::gc::JrtStringHeader;
 
     /// What the hooks do in a child process of [`a_callback_inside_the_entry_is_reported`].
     const CHILD: &str = "JRT_TEST_UPCALL_CASE";
@@ -517,9 +516,12 @@ mod tests {
         });
     }
 
+    #[cfg(target_arch = "x86_64")]
     #[test]
     #[cfg_attr(miri, ignore = "maps executable pages")]
     fn a_closed_stub_that_is_still_running_is_not_given_out_again() {
+        use crate::gc::JrtStringHeader;
+
         let _guard = gc::TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: `run` has the type of the runner, and nothing here calls a stub.
         unsafe { jrt_upcalls_init(run as Run as *const c_void) };

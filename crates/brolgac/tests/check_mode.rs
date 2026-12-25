@@ -1484,7 +1484,10 @@ fn check_mode_clean_on_all_differential_fixtures() {
             .collect();
         let what = fixture.display().to_string();
         let entry = fixture.file_stem().and_then(|s| s.to_str()).expect("stem");
-        let calls_back = entry.starts_with("ForeignUpcall") && !cfg!(target_arch = "x86_64");
+        let calls_back = !cfg!(target_arch = "x86_64")
+            && fs::read_to_string(fixture)
+                .expect("a fixture's source")
+                .contains("upcallStub");
         let opens_sockets =
             !sockets && (entry.starts_with("Socket") || entry == "ForeignUpcallSockets");
         // Fixtures under `gaps/` have gaps only in code that cannot execute.
