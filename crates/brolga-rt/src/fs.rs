@@ -3251,18 +3251,25 @@ mod tests {
         assert_eq!(arrived, 0);
     }
 
-    #[test]
-    #[cfg_attr(miri, ignore = "Miri has no such files")]
-    fn a_held_link_reads_as_the_link_it_was() {
-        let base = std::env::temp_dir().join(format!("brolga-held-link-{}", std::process::id()));
+    /// The text of a link held open while its name went to another link, or the error of the read.
+    fn held_link_text(moved_away: bool) -> Result<Vec<u8>, i32> {
+        let base = std::env::temp_dir().join(format!(
+            "brolga-held-link-{}-{moved_away}",
+            std::process::id()
+        ));
         files(&base);
-        let name = std::ffi::CString::new(base.join("dangling").as_os_str().as_encoded_bytes())
+        let link = base.join("dangling");
+        let name = std::ffi::CString::new(link.as_os_str().as_encoded_bytes())
             .expect("no NUL in the name");
         // SAFETY: `name` is a C string.
         let fd = unsafe { libc::open(name.as_ptr(), crate::platform::OPEN_PATH_FLAGS) };
         assert!(fd >= 0, "the link opens");
-        fs::remove_file(base.join("dangling")).expect("the link goes");
-        symlink("another", base.join("dangling")).expect("another link");
+        if moved_away {
+            fs::rename(&link, base.join("elsewhere")).expect("the link moves");
+        } else {
+            fs::remove_file(&link).expect("the link goes");
+        }
+        symlink("another", &link).expect("another link");
         let mut text = [0_u8; 32];
         // SAFETY: `text` holds that many writable bytes.
         let n =
@@ -3271,8 +3278,26 @@ mod tests {
         // SAFETY: `fd` is open and owned here.
         unsafe { libc::close(fd) };
         fs::remove_dir_all(&base).expect("the folder goes");
-        let length = usize::try_from(n).unwrap_or_else(|_| panic!("the link reads: {failure}"));
-        assert_eq!(&text[..length], b"nowhere");
+        match usize::try_from(n) {
+            Ok(length) => Ok(text[..length].to_vec()),
+            Err(_) => Err(failure.raw_os_error().expect("an error of the system")),
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no such files")]
+    fn a_held_link_reads_as_the_link_it_was() {
+        assert_eq!(held_link_text(true), Ok(b"nowhere".to_vec()));
+    }
+
+    /// macOS 15 and 26 refuse to read a link that was removed, which `tests/probes/MacFiles.c`
+    /// shows. A move then fails before it makes anything. macOS 27 reads the link as Linux does.
+    #[test]
+    #[cfg_attr(miri, ignore = "Miri has no such files")]
+    fn a_held_link_that_was_removed_never_reads_as_the_one_in_its_place() {
+        let text = held_link_text(false);
+        let refused = cfg!(target_os = "macos") && text == Err(libc::EINVAL);
+        assert!(refused || text == Ok(b"nowhere".to_vec()), "{text:?}");
     }
 
     /// The descriptor's flags or the error of an open, and what is in the folder afterwards.
