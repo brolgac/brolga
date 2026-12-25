@@ -775,13 +775,13 @@ struct Interned {
     pinned: bool,
 }
 
-struct GcState {
+pub(crate) struct GcState {
     large_head: *mut LargePrefix,
     slabs: Vec<Slab>,
     top_frame: *mut GcRootFrame,
-    stack_top_fp: usize,
+    pub(crate) stack_top_fp: usize,
     /// Where stack traces end instead of at `stack_top_fp`, or 0. The collector walks past it.
-    trace_top_fp: usize,
+    pub(crate) trace_top_fp: usize,
     safepoints: Vec<ResolvedSafepoint>,
     safepoint_offsets: Vec<u32>,
     global_roots: Vec<*mut *mut JrtObjectHeader>,
@@ -996,7 +996,7 @@ thread_local! {
     static GC_BORROWED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn with_gc<R>(f: impl FnOnce(&mut GcState) -> R) -> R {
+pub(crate) fn with_gc<R>(f: impl FnOnce(&mut GcState) -> R) -> R {
     #[cfg(debug_assertions)]
     let _borrow = {
         struct Release;
@@ -1885,7 +1885,7 @@ pub(crate) fn for_each_suspended_return_address(
 }
 
 /// The frame a stack trace ends at: the one [`set_trace_top`] named, or the stack's top.
-fn trace_end(stack_top_fp: usize, trace_top_fp: usize) -> usize {
+pub(crate) fn trace_end(stack_top_fp: usize, trace_top_fp: usize) -> usize {
     match trace_top_fp {
         0 => stack_top_fp,
         top => top,

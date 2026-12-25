@@ -278,6 +278,10 @@ public class SimpleTimeZone extends TimeZone {
     private static long ruleDay(long year, int month, int day, int dayOfWeek, int mode) {
         long first = LegacyCalendar.gregorianDay(year, month + 1);
         switch (mode) {
+            // A rule refused before its form was read has none, and getOffset still answers. By probe
+            // the JVM then takes the month's first day for a start rule (fixture SimpleTimeZones).
+            case 0:
+                return first;
             case DAY_OF_MONTH:
                 return first + day - 1;
             case DAY_OF_WEEK_IN_MONTH:

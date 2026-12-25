@@ -225,9 +225,13 @@ public class IdentityHashMap<K, V> extends AbstractMap<K, V> implements Map<K, V
         public boolean remove(Object object) {
             if (object instanceof Map.Entry) {
                 Entry<?, ?> oEntry = (Entry<?, ?>) object;
+                // brolgac: the key and the value are asked before the look-up, also for a key the
+                // map lacks, as tests/fixtures/MapUserCalls.java shows of the JVM.
+                Object key = oEntry.getKey();
+                Object value = oEntry.getValue();
                 // brolgac: the static type picks removeEntry(HashEntry) over removeEntry(Object key).
-                HashEntry<K, V> entry = associatedMap.getEntry(oEntry.getKey());
-                if (valuesEq(entry, oEntry)) {
+                HashEntry<K, V> entry = associatedMap.getEntry(key);
+                if (entry != null && areSameValues(entry.getValue(), value)) {
                     associatedMap.removeEntry(entry);
                     return true;
                 }
@@ -239,17 +243,13 @@ public class IdentityHashMap<K, V> extends AbstractMap<K, V> implements Map<K, V
         public boolean contains(Object object) {
             if (object instanceof Map.Entry) {
                 Entry<?, ?> oEntry = (Entry<?, ?>) object;
-                Entry<K, V> entry = associatedMap.getEntry(oEntry.getKey());
-                return valuesEq(entry, oEntry);
+                // brolgac: as in remove.
+                Object key = oEntry.getKey();
+                Object value = oEntry.getValue();
+                Entry<K, V> entry = associatedMap.getEntry(key);
+                return entry != null && areSameValues(entry.getValue(), value);
             }
             return false;
-        }
-
-        private static boolean valuesEq(Entry<?, ?> entry, Entry<?, ?> oEntry) {
-            return entry != null
-                    && (entry.getValue() == null
-                    ? oEntry.getValue() == null
-                    : areSameValues(entry.getValue(), oEntry.getValue()));
         }
 
         @Override

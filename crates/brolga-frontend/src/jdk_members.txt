@@ -14,7 +14,6 @@ java/io/FileInputStream readAllBytes ()[B virtual public
 java/io/FileInputStream readNBytes (I)[B virtual public
 java/io/FileInputStream transferTo (Ljava/io/OutputStream;)J virtual public
 java/io/FileOutputStream getChannel ()Ljava/nio/channels/FileChannel; virtual public
-java/io/FileOutputStream write ([B)V virtual public
 java/io/FilterOutputStream write ([B)V virtual public
 java/io/FilterOutputStream write ([BII)V virtual public
 java/io/PushbackInputStream transferTo (Ljava/io/OutputStream;)J virtual public
@@ -157,6 +156,8 @@ java/lang/Runtime load (Ljava/lang/String;)V virtual public
 java/lang/Runtime loadLibrary (Ljava/lang/String;)V virtual public
 java/lang/Runtime runFinalization ()V virtual public
 java/lang/Short describeConstable ()Ljava/util/Optional; virtual public
+java/lang/StackWalker$StackFrame getByteCodeIndex ()I virtual public
+java/lang/StackWalker$StackFrame getMethodType ()Ljava/lang/invoke/MethodType; virtual public
 java/lang/String describeConstable ()Ljava/util/Optional; virtual public
 java/lang/String resolveConstantDesc (Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/String; virtual public
 java/lang/System getSecurityManager ()Ljava/lang/SecurityManager; static public
@@ -387,6 +388,9 @@ java/net/Socket setSocketImplFactory (Ljava/net/SocketImplFactory;)V static publ
 java/net/StandardSocketOptions IP_MULTICAST_IF Ljava/net/SocketOption; static public
 java/net/URI toURL ()Ljava/net/URL; virtual public
 java/nio/ByteBuffer allocateDirect (I)Ljava/nio/ByteBuffer; static public
+java/nio/charset/StandardCharsets UTF_16 Ljava/nio/charset/Charset; static public
+java/nio/charset/StandardCharsets UTF_16BE Ljava/nio/charset/Charset; static public
+java/nio/charset/StandardCharsets UTF_16LE Ljava/nio/charset/Charset; static public
 java/nio/charset/StandardCharsets UTF_32 Ljava/nio/charset/Charset; static public
 java/nio/charset/StandardCharsets UTF_32BE Ljava/nio/charset/Charset; static public
 java/nio/charset/StandardCharsets UTF_32LE Ljava/nio/charset/Charset; static public
@@ -457,6 +461,14 @@ java/security/AccessController getContext ()Ljava/security/AccessControlContext;
 java/security/MessageDigest getInstance (Ljava/lang/String;Ljava/security/Provider;)Ljava/security/MessageDigest; static public
 java/security/MessageDigest getProvider ()Ljava/security/Provider; virtual public
 java/security/Principal implies (Ljavax/security/auth/Subject;)Z virtual public
+java/security/SecureRandom getInstance (Ljava/lang/String;Ljava/security/Provider;)Ljava/security/SecureRandom; static public
+java/security/SecureRandom getInstance (Ljava/lang/String;Ljava/security/SecureRandomParameters;)Ljava/security/SecureRandom; static public
+java/security/SecureRandom getInstance (Ljava/lang/String;Ljava/security/SecureRandomParameters;Ljava/lang/String;)Ljava/security/SecureRandom; static public
+java/security/SecureRandom getInstance (Ljava/lang/String;Ljava/security/SecureRandomParameters;Ljava/security/Provider;)Ljava/security/SecureRandom; static public
+java/security/SecureRandom getParameters ()Ljava/security/SecureRandomParameters; virtual public
+java/security/SecureRandom getProvider ()Ljava/security/Provider; virtual public
+java/security/SecureRandom nextBytes ([BLjava/security/SecureRandomParameters;)V virtual public
+java/security/SecureRandom reseed (Ljava/security/SecureRandomParameters;)V virtual public
 java/text/AttributedCharacterIterator$Attribute readResolve ()Ljava/lang/Object; virtual protected
 java/text/ChoiceFormat isStrict ()Z virtual public
 java/text/ChoiceFormat setStrict (Z)V virtual public
@@ -508,10 +520,6 @@ java/util/ArrayList listIterator (I)Ljava/util/ListIterator; virtual public
 java/util/ArrayList removeAll (Ljava/util/Collection;)Z virtual public
 java/util/ArrayList retainAll (Ljava/util/Collection;)Z virtual public
 java/util/ArrayList subList (II)Ljava/util/List; virtual public
-java/util/Arrays equals ([Ljava/lang/Object;II[Ljava/lang/Object;IILjava/util/Comparator;)Z static public
-java/util/Arrays equals ([Ljava/lang/Object;[Ljava/lang/Object;Ljava/util/Comparator;)Z static public
-java/util/Arrays mismatch ([Ljava/lang/Object;II[Ljava/lang/Object;IILjava/util/Comparator;)I static public
-java/util/Arrays mismatch ([Ljava/lang/Object;[Ljava/lang/Object;Ljava/util/Comparator;)I static public
 java/util/Arrays parallelSetAll ([DLjava/util/function/IntToDoubleFunction;)V static public
 java/util/Arrays parallelSetAll ([ILjava/util/function/IntUnaryOperator;)V static public
 java/util/Arrays parallelSetAll ([JLjava/util/function/IntToLongFunction;)V static public
@@ -629,15 +637,11 @@ java/util/NavigableSet tailSet (Ljava/lang/Object;)Ljava/util/SortedSet; virtual
 java/util/PriorityQueue add (Ljava/lang/Object;)Z virtual public
 java/util/PriorityQueue contains (Ljava/lang/Object;)Z virtual public
 java/util/PriorityQueue remove (Ljava/lang/Object;)Z virtual public
-java/util/PriorityQueue toArray ()[Ljava/lang/Object; virtual public
-java/util/PriorityQueue toArray ([Ljava/lang/Object;)[Ljava/lang/Object; virtual public
 java/util/Properties clear ()V virtual public
-java/util/Properties clone ()Ljava/lang/Object; virtual public
 java/util/Properties compute (Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object; virtual public
 java/util/Properties computeIfAbsent (Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object; virtual public
 java/util/Properties computeIfPresent (Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object; virtual public
 java/util/Properties entrySet ()Ljava/util/Set; virtual public
-java/util/Properties equals (Ljava/lang/Object;)Z virtual public
 java/util/Properties forEach (Ljava/util/function/BiConsumer;)V virtual public
 java/util/Properties hashCode ()I virtual public
 java/util/Properties keySet ()Ljava/util/Set; virtual public
@@ -650,7 +654,6 @@ java/util/Properties remove (Ljava/lang/Object;)Ljava/lang/Object; virtual publi
 java/util/Properties remove (Ljava/lang/Object;Ljava/lang/Object;)Z virtual public
 java/util/Properties replace (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object; virtual public
 java/util/Properties replace (Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z virtual public
-java/util/Properties replaceAll (Ljava/util/function/BiFunction;)V virtual public
 java/util/Properties toString ()Ljava/lang/String; virtual public
 java/util/Properties values ()Ljava/util/Collection; virtual public
 java/util/Queue add (Ljava/lang/Object;)Z virtual public

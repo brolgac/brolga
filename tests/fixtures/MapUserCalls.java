@@ -1,4 +1,5 @@
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.*;
 
 /**
@@ -158,6 +159,7 @@ public class MapUserCalls {
         failFast();
         growth();
         entryRemoval();
+        entryQuestions();
     }
 
     /** What an entry set asks the entry it is to remove, whether or not the map has its key. */
@@ -176,6 +178,43 @@ public class MapUserCalls {
                         () -> ordered.reversed().entrySet().remove(asked(ordered, 3, 4)) + " " + ordered);
             }
         }
+    }
+
+    /**
+     * What the entry sets of a sorted, an identity and a concurrent map ask an entry, above all one
+     * whose key they lack. TreeMap's own set asks for the value first, its views for the key.
+     * A removal that finds its key in a TreeMap asks more here than on the JVM and is left out.
+     */
+    static void entryQuestions() {
+        TreeMap<Integer, Integer> tree = new TreeMap<>((x, y) -> {
+            note(x + "~" + y);
+            return x.compareTo(y);
+        });
+        tree.put(5, 6);
+        Map<String, Set<Map.Entry<Integer, Integer>>> sets = new LinkedHashMap<>();
+        sets.put("tree", tree.entrySet());
+        sets.put("tree head", tree.headMap(7, true).entrySet());
+        sets.put("tree descending", tree.descendingMap().entrySet());
+        IdentityHashMap<Integer, Integer> identity = new IdentityHashMap<>();
+        identity.put(5, 6);
+        sets.put("identity", identity.entrySet());
+        ConcurrentHashMap<Integer, Integer> concurrent = new ConcurrentHashMap<>();
+        concurrent.put(5, 6);
+        sets.put("concurrent", concurrent.entrySet());
+        sets.forEach((name, set) -> {
+            t(name + " contains a missing key", () -> set.contains(asked(null, 8, 6)));
+            t(name + " remove a missing key", () -> set.remove(asked(null, 8, 6)));
+            t(name + " contains a key past the view", () -> set.contains(asked(null, 9, 6)));
+            t(name + " contains a null key", () -> set.contains(asked(null, null, 6)));
+            t(name + " remove a null key", () -> set.remove(asked(null, null, 6)));
+            t(name + " contains another value", () -> set.contains(asked(null, 5, 7)));
+            t(name + " remove another value", () -> set.remove(asked(null, 5, 7)));
+            t(name + " contains a null value", () -> set.contains(asked(null, 5, null)));
+            t(name + " remove a null value", () -> set.remove(asked(null, 5, null)));
+            t(name + " contains it", () -> set.contains(asked(null, 5, 6)));
+        });
+        t("identity remove it", () -> identity.entrySet().remove(asked(null, 5, 6)) + " " + identity);
+        t("concurrent remove it", () -> concurrent.entrySet().remove(asked(null, 5, 6)) + " " + concurrent);
     }
 
     // An entry that notes each question, and whose getValue() first puts the mapping into a map.

@@ -18,8 +18,9 @@ use super::common::{
     assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
     assert_fixture_parity_with_args, assert_fixture_parity_with_stdin, assert_same_output,
     collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_opts,
-    fixtures_dir, iso_8859_15_locale_is_installed, join_rethrowing, optimizer_runs,
-    run_fixture_natively, run_tool, runtime_staticlib, stdlib_classes, under_asan, under_gc_stress,
+    fixtures_dir, iso_8859_15_locale_is_installed, javac_with_stdlib, join_rethrowing,
+    optimizer_runs, run_fixture_natively, run_tool, runtime_staticlib, stdlib_classes, under_asan,
+    under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -991,6 +992,42 @@ fn charsets_match_openjdk() {
 }
 
 #[test]
+fn coder_results_are_one_object_for_each_kind_and_length() {
+    assert_fixture_parity_all_modes("CoderResults", &[]);
+}
+
+/// What a program that only prints a constant string does not hold: the maps of `java.util`,
+/// which `CoderResult`'s factories have no use for, and the UTF-16 charsets, which no locale
+/// selects.
+#[test]
+fn printing_links_no_hash_map_and_no_utf_16() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![workspace_root().join("tests/budget/Hello.java")]],
+        workdir.path(),
+    );
+    let (unopt, opt) = assert_class_dir_parity_in(
+        workdir.path(),
+        "Hello",
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::Keep,
+    );
+    for artifacts in [&unopt, &opt] {
+        let ir = artifacts.java_ir_before_opt();
+        assert!(ir.contains("jm_java_io_PrintStream__println"), "{ir}");
+        for held in [
+            "jm_java_util_HashMap",
+            "jm_java_util_AbstractMap",
+            "jm_java_nio_charset_Utf16Charset",
+        ] {
+            assert!(!ir.contains(held), "Hello holds {held}");
+        }
+    }
+}
+
+#[test]
 fn iso_8859_15_charset_matches_openjdk() {
     assert_fixture_parity_all_modes("Latin9Charset", &[]);
 }
@@ -1141,6 +1178,49 @@ fn locked_files(dir: &Path) {
 #[test]
 fn java_io_files_match_openjdk() {
     assert_fixture_parity_in_scratch_dir("JavaIoFiles", &[], locked_files);
+}
+
+#[test]
+fn a_file_output_stream_subclass_sees_the_calls_it_sees_on_openjdk() {
+    assert_fixture_parity_in_scratch_dir("FileOutputCalls", &[], |_| {});
+}
+
+#[test]
+fn closed_standard_streams_behave_as_on_openjdk() {
+    assert_fixture_parity_in_scratch_dir("StandardStreamsClosed", &[], |_| {});
+}
+
+#[test]
+fn standard_output_closed_with_a_full_descriptor_table_keeps_its_number() {
+    let (tmp, binaries) = javac_with_stdlib(&[fixtures_dir().join("FullDescriptorTable.java")]);
+    let run_dir = TempDir::new().expect("scratch dir");
+    let limited = |command: &Command| {
+        let mut shell = Command::new("sh");
+        shell
+            .current_dir(run_dir.path())
+            .args(["-c", "ulimit -n 256 && exec \"$@\"", "sh"])
+            .arg(command.get_program())
+            .args(command.get_args());
+        shell
+    };
+    let mut java = oracle::java();
+    java.arg("-cp").arg(tmp.path()).arg("FullDescriptorTable");
+    let jvm = oracle::Java::wrap(limited(&java.into_command()))
+        .output()
+        .expect("run the JVM");
+    assert!(String::from_utf8_lossy(&jvm.stderr).contains("1 is taken: true"));
+    let exe = tmp.path().join("full");
+    compile_program_to_executable_with_opts(
+        &binaries,
+        "FullDescriptorTable",
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+    )
+    .expect("brolgac compilation failed");
+    let native = limited(&Command::new(&exe)).test_output("FullDescriptorTable");
+    assert_same_output("FullDescriptorTable", &native, &jvm);
+    assert_eq!(native.stderr, jvm.stderr);
 }
 
 #[test]

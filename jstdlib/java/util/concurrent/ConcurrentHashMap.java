@@ -41,6 +41,8 @@ import brolga.internal.Threads;
  * insertion order, for iteration. Growth relinks the chains and leaves the order list alone, so
  * iteration order depends only on the sequence of operations, never on hash codes or table size.
  * Replacing a value keeps a key's place; removing a key and putting it again moves it to the end.
+ * A long chain has a {@link BinIndex} beside it, so that keys of four classes of the library are
+ * found without walking it.
  *
  * <p>Iterators never throw {@code ConcurrentModificationException}. Each finds its next node ahead
  * of time and visits only nodes inserted before it was created, so it always ends and sees each
@@ -158,6 +160,8 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
     }
 
     private Node<K, V>[] bins;
+    // By bin, the index of each long one, as long as bins. Null in a map that has none.
+    private BinIndex<K, V>[] indexes;
     private final int firstLength;
     private Node<K, V> head;
     private Node<K, V> tail;
@@ -233,8 +237,21 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
                     return findChanged(key, hash, p.serial, seen);
                 }
             }
+            // Asked only past a node that is not the key's, so a lookup that meets none pays nothing.
+            if (indexes != null) {
+                BinIndex<K, V> index = indexFor(key, hash);
+                if (index != null) {
+                    return index.find(key, hash);
+                }
+            }
         }
         return p;
+    }
+
+    /** The index that answers for the key, or null. There are indexes. */
+    private BinIndex<K, V> indexFor(Object key, int hash) {
+        BinIndex<K, V> index = indexes[hash & (indexes.length - 1)];
+        return index != null && BinIndex.sorts(key) ? index : null;
     }
 
     /**
@@ -348,6 +365,12 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
                     break;
                 }
             }
+            if (indexes != null) {
+                BinIndex<K, V> index = indexFor(key, hash);
+                if (index != null) {
+                    return index.find(key, hash);
+                }
+            }
         }
         return p;
     }
@@ -385,6 +408,13 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
             } else if (found != null && found.before != found) {
                 return found;
             } else {
+                // No computation is left to ask, and the index answers without a call.
+                if (indexes != null) {
+                    BinIndex<K, V> index = indexFor(key, hash);
+                    if (index != null) {
+                        return index.find(key, hash);
+                    }
+                }
                 last = unasked(last, hash, low, high);
                 if (last == null) {
                     return null;
@@ -487,7 +517,7 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         if (bins == null) {
             bins = newBins(firstLength);
         } else if (size >= threshold(bins.length) && bins.length < MAX_LENGTH) {
-            bins = rehash(newBins(bins.length << 1));
+            grow();
         }
         Node<K, V> node = new Node<>(hash, key, value, insertions++);
         int index = hash & (bins.length - 1);
@@ -501,6 +531,53 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         }
         tail = node;
         size++;
+        // A chain this short needs no index, and most are.
+        if (indexes != null || node.next != null && node.next.next != null) {
+            addToIndex(node, index);
+        }
+    }
+
+    // An index is out of its slot while it changes: a failure then leaves a bin without one.
+    private void addToIndex(Node<K, V> node, int slot) {
+        BinIndex<K, V> index = indexes == null ? null : indexes[slot];
+        if (index == null) {
+            indexIfLong(slot);
+        } else {
+            indexes[slot] = null;
+            index.joined(node);
+            indexes[slot] = index;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void indexIfLong(int slot) {
+        int length = 0;
+        for (Node<K, V> p = bins[slot]; p != null; p = p.next) {
+            if (++length > BinIndex.INDEX_ABOVE) {
+                if (indexes == null) {
+                    indexes = (BinIndex<K, V>[]) new BinIndex<?, ?>[bins.length];
+                }
+                indexes[slot] = new BinIndex<>(bins[slot]);
+                return;
+            }
+        }
+    }
+
+    // Growth splits a chain in two and lengthens none, so only an indexed bin can need an index after.
+    private void grow() {
+        int length = bins.length;
+        Node<K, V>[] grown = newBins(length << 1);
+        BinIndex<K, V>[] old = indexes;
+        indexes = null;
+        bins = rehash(grown);
+        if (old != null) {
+            for (int i = 0; i < length; i++) {
+                if (old[i] != null) {
+                    indexIfLong(i);
+                    indexIfLong(i + length);
+                }
+            }
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -524,15 +601,24 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         if (node.before == node) {
             return;
         }
-        int index = node.hash & (bins.length - 1);
-        Node<K, V> p = bins[index];
-        if (p == node) {
-            bins[index] = node.next;
-        } else {
-            while (p.next != node) {
-                p = p.next;
+        int slot = node.hash & (bins.length - 1);
+        BinIndex<K, V> index = indexes == null ? null : indexes[slot];
+        if (index == null) {
+            Node<K, V> p = bins[slot];
+            if (p == node) {
+                bins[slot] = node.next;
+            } else {
+                while (p.next != node) {
+                    p = p.next;
+                }
+                p.next = node.next;
             }
-            p.next = node.next;
+        } else {
+            indexes[slot] = null;
+            index.unlink(node, bins, slot);
+            if (index.length() > BinIndex.DROP_AT) {
+                indexes[slot] = index;
+            }
         }
         unlinkOrder(node);
         size--;
@@ -747,6 +833,7 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         for (Node<K, V> p = head; p != null; p = p.after) {
             p.before = p;
         }
+        indexes = null;
         if (bins != null) {
             Arrays.fill(bins, null);
         }
@@ -1020,8 +1107,12 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
 
         @Override
         public boolean remove(Object o) {
-            return o instanceof Map.Entry<?, ?> e && e.getKey() != null
-                    && ConcurrentHashMap.this.remove(e.getKey(), e.getValue());
+            if (!(o instanceof Map.Entry<?, ?> e)) {
+                return false;
+            }
+            // The key and the value are each asked once (tests/fixtures/MapUserCalls.java).
+            Object key = e.getKey();
+            return key != null && ConcurrentHashMap.this.remove(key, e.getValue());
         }
 
         @Override

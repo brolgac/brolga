@@ -155,6 +155,10 @@ public class BufferedReader extends Reader {
     public int read(char[] cbuf, int off, int len) throws IOException {
         synchronized (lock) {
             ensureOpen();
+            if (cbuf == null) {
+                // By probe, the JVM's own message (fixture IoText).
+                throw new NullPointerException("Cannot read the array length because \"cbuf\" is null");
+            }
             Objects.checkFromIndexSize(off, len, cbuf.length);
             if (len == 0) {
                 return 0;

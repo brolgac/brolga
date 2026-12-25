@@ -33,11 +33,16 @@ import java.io.Serializable;
  * {@code merge} link it at the head. Capacities and growth points follow OpenJDK.
  *
  * <p>OpenJDK turns a bucket of nine or more entries into a tree once the table has 64 buckets,
- * which changes the order within that bucket. This class keeps such buckets as lists.
+ * which changes the order within that bucket. This class keeps every bucket as a list, and puts a
+ * {@link BucketIndex} beside a long one to search it.
+ *
+ * <p>A map without an index pays one test of {@code indexes} for that. The paths it takes stay
+ * short enough to be inlined, so work for long buckets is in methods of their own.
  */
 public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Cloneable, Serializable {
-    transient int elementCount;
+    // The order of the fields leaves no gap in the object.
     transient HashEntry<K, V>[] elementData;
+    transient int elementCount;
     transient int modCount;
     private static final int DEFAULT_SIZE = 16;
     private static final int MAX_CAPACITY = 1 << 30;
@@ -45,13 +50,15 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     // The searches findAfterChange() makes before it gives up. One addition by equals() needs two.
     private static final int MAX_WALKS = 16;
     final float loadFactor;
+    // The size at which the table grows. While there is no table it is the capacity of the first
+    // one, or 0 for the default.
     int threshold;
 
     // The table of a map that has never held an entry. Its one bucket stays empty.
     private static final HashEntry<?, ?>[] NO_TABLE = new HashEntry<?, ?>[1];
 
-    // The capacity of the first table, or 0 for the default.
-    private int firstCapacity;
+    // By bucket, the index of each long one. Null in a map that never had one.
+    transient BucketIndex<K, V>[] indexes;
 
     private transient Set<Map.Entry<K, V>> cachedEntrySet;
 
@@ -421,7 +428,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
             throw new IllegalArgumentException("Illegal load factor: " + loadFactor);
         }
         this.loadFactor = loadFactor;
-        firstCapacity = calculateCapacity(capacity);
+        threshold = calculateCapacity(capacity);
         elementData = (HashEntry<K, V>[]) NO_TABLE;
     }
 
@@ -437,6 +444,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         if (elementCount > 0) {
             elementCount = 0;
             Arrays.fill(elementData, null);
+            indexes = null;
         }
     }
 
@@ -449,7 +457,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
             copy.elementCount = 0;
             copy.modCount = 0;
             copy.threshold = 0;
-            copy.firstCapacity = 0;
+            copy.indexes = null;
             copy.cachedEntrySet = null;
             copy.putAllImpl(this);
             return copy;
@@ -461,7 +469,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     // The table of a map that has never held an entry is created on first insertion.
     final void ensureTable() {
         if (elementData == NO_TABLE) {
-            elementData = newElementArray(firstCapacity == 0 ? DEFAULT_SIZE : firstCapacity);
+            elementData = newElementArray(threshold == 0 ? DEFAULT_SIZE : threshold);
             computeThreshold();
         }
     }
@@ -531,16 +539,10 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         return m != null ? m.value : defaultValue;
     }
 
+    // Here and in every other lookup, hashCode() is called before the map's state is read, since it
+    // may change the map (MapHashChanges).
     final HashEntry<K, V> entryByKey(Object key) {
-        HashEntry<K, V> m;
-        if (key == null) {
-            m = findNullKeyEntry();
-        } else {
-            int hash = hashOf(key);
-            int index = hash & (elementData.length - 1);
-            m = findNonNullKeyEntry(key, index, hash);
-        }
-        return m;
+        return find(key, hashOf(key));
     }
 
     final HashEntry<K, V> findNonNullKeyEntry(Object key, int index, int keyHash) {
@@ -554,6 +556,37 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     final HashEntry<K, V> findNullKeyEntry() {
         HashEntry<K, V> m = elementData[0];
         while (m != null && m.key != null) {
+            m = m.next;
+        }
+        return m;
+    }
+
+    // The lookup of a map that has an index somewhere. The walk starts at the head of the bucket,
+    // or where the bucket's index says.
+    private HashEntry<K, V> indexedEntry(Object key, int hash) {
+        int index = hash & (elementData.length - 1);
+        BucketIndex<K, V> bucketIndex = indexes[index];
+        HashEntry<K, V> m = elementData[index];
+        if (bucketIndex != null) {
+            m = bucketIndex.startFor(key, hash, m);
+        } else if (key instanceof Long) {
+            return longInChain((Long) key, hash, m);
+        }
+        if (key == null) {
+            while (m != null && m.key != null) {
+                m = m.next;
+            }
+        } else {
+            while (m != null && (m.origKeyHash != hash || !areEqualKeys(key, m.key))) {
+                m = m.next;
+            }
+        }
+        return m;
+    }
+
+    // Keys such as packed coordinates share hash codes, so this walk calls Long.equals() directly.
+    private static <K, V> HashEntry<K, V> longInChain(Long key, int hash, HashEntry<K, V> m) {
+        while (m != null && (m.origKeyHash != hash || !key.equals(m.key))) {
             m = m.next;
         }
         return m;
@@ -644,6 +677,9 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     final V putImpl(K key, V value, boolean ifAbsent) {
         ensureTable();
         int hash = hashOf(key);
+        if (indexes != null) {
+            return putIndexed(key, value, hash, ifAbsent);
+        }
         HashEntry<K, V>[] table = elementData;
         int changes = modCount;
         // A search that misses ends at the bucket's last entry, which the new one is linked to.
@@ -666,6 +702,27 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
                 return putAfterChange(key, value, hash, ifAbsent);
             }
             append(key, hash, tail, length).value = value;
+            entryAdded();
+            return null;
+        }
+        V old = entry.value;
+        if (!ifAbsent || old == null) {
+            entry.value = value;
+        }
+        entryUsed(entry);
+        return old;
+    }
+
+    // putImpl() for a map that has an index somewhere.
+    private V putIndexed(K key, V value, int hash, boolean ifAbsent) {
+        HashEntry<K, V>[] table = elementData;
+        int changes = modCount;
+        HashEntry<K, V> entry = indexedEntry(key, hash);
+        if (entry == null) {
+            if (table != elementData || changes != modCount) {
+                return putAfterChange(key, value, hash, ifAbsent);
+            }
+            appendAfterMiss(key, hash).value = value;
             entryAdded();
             return null;
         }
@@ -727,7 +784,21 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         ensureTable();
         int hash = hashOf(key);
         HashEntry<K, V> entry = find(key, hash);
-        return entry != null ? entry : append(key, hash, null, 0);
+        return entry != null ? entry : appendAfterMiss(key, hash);
+    }
+
+    /**
+     * Appends an entry for a key that a search did not find. An indexed bucket knows its last
+     * entry, so nothing walks to it.
+     */
+    final HashEntry<K, V> appendAfterMiss(K key, int hash) {
+        if (indexes != null) {
+            BucketIndex<K, V> bucketIndex = indexes[hash & (elementData.length - 1)];
+            if (bucketIndex != null) {
+                return append(key, hash, bucketIndex.last(), bucketIndex.size());
+            }
+        }
+        return append(key, hash, null, 0);
     }
 
     // A caller whose search ended at the bucket's last entry passes it with the bucket's length, and any other
@@ -742,7 +813,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
             length = before + 1;
         }
         modCount++;
-        growIfBucketLong(length, LONG_BUCKET + 1);
+        growIfBucketLong(added, length);
         if (++elementCount > threshold) {
             rehash();
         }
@@ -750,6 +821,9 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     }
 
     final HashEntry<K, V> find(Object key, int hash) {
+        if (indexes != null) {
+            return indexedEntry(key, hash);
+        }
         return key == null ? findNullKeyEntry() : findNonNullKeyEntry(key, hash & (elementData.length - 1), hash);
     }
 
@@ -789,10 +863,51 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     void entryRemoved(HashEntry<K, V> entry) {
     }
 
-    private void growIfBucketLong(int length, int limit) {
-        if (length >= limit && elementData.length < LONG_BUCKET_TABLE) {
-            rehash();
+    private void growIfBucketLong(HashEntry<K, V> added, int length) {
+        if (length > LONG_BUCKET) {
+            joinedLongBucket(added);
         }
+    }
+
+    // An entry has joined a long bucket, at its head or at its end. A table smaller than
+    // LONG_BUCKET_TABLE grows. In a larger one the bucket's index learns of the entry, or the bucket
+    // gets an index. Every indexed bucket is long enough to come here.
+    private void joinedLongBucket(HashEntry<K, V> added) {
+        if (elementData.length < LONG_BUCKET_TABLE) {
+            rehash();
+            return;
+        }
+        int index = added.origKeyHash & (elementData.length - 1);
+        BucketIndex<K, V> bucketIndex = indexes == null ? null : indexes[index];
+        if (bucketIndex != null) {
+            // Without its index while that changes, so that an error there leaves only the chain,
+            // which holds every entry.
+            indexes[index] = null;
+            bucketIndex.joined(added);
+            indexes[index] = bucketIndex;
+            return;
+        }
+        HashEntry<K, V> head = elementData[index];
+        if (BucketIndex.separates(added, head == added ? added.next : head)
+                && hasAtLeast(head, BucketIndex.INDEX_ABOVE + 1)) {
+            addIndex(index);
+        }
+    }
+
+    // Whether the chain from this entry is that long. It walks no further than it has to.
+    private static boolean hasAtLeast(HashEntry<?, ?> entry, int count) {
+        while (entry != null && --count > 0) {
+            entry = entry.next;
+        }
+        return entry != null;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void addIndex(int index) {
+        if (indexes == null) {
+            indexes = new BucketIndex[elementData.length];
+        }
+        indexes[index] = new BucketIndex<>(elementData[index]);
     }
 
     // Compute-style insertions create or grow the table before they look for the key.
@@ -812,11 +927,9 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         elementData[index] = added;
         modCount++;
         elementCount++;
-        int length = 0;
-        for (HashEntry<K, V> entry = added; entry != null; entry = entry.next) {
-            length++;
+        if (hasAtLeast(added, LONG_BUCKET)) {
+            joinedLongBucket(added);
         }
-        growIfBucketLong(length, LONG_BUCKET);
         entryAdded();
     }
 
@@ -996,7 +1109,7 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
      */
     final void reserve(int count) {
         if (elementData == NO_TABLE) {
-            firstCapacity = Math.max(firstCapacity, calculateCapacity((int) Math.ceil(count / loadFactor)));
+            threshold = Math.max(threshold, calculateCapacity((int) Math.ceil(count / loadFactor)));
         } else {
             while (count > threshold) {
                 rehash();
@@ -1019,6 +1132,9 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         } else {
             computeThreshold();
         }
+        if (indexes != null) {
+            moveIndexedBuckets(old);
+        }
         for (int i = 0; i < old.length; i++) {
             HashEntry<K, V> entry = old[i];
             // A walk still holding the old table ends early.
@@ -1028,6 +1144,65 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
                 entry.next = null;
                 linkLast(entry);
                 entry = follower;
+            }
+        }
+        if (indexes != null) {
+            indexMovedBuckets(old.length);
+        }
+    }
+
+    // Moves the indexed buckets of a resize and leaves their old slots empty. linkLast() walks to
+    // the end, which a long chain can't afford for every entry, so a chain is reversed first, and
+    // linking each entry at the head of its new bucket keeps their order.
+    private void moveIndexedBuckets(HashEntry<K, V>[] old) {
+        for (int i = 0; i < old.length; i++) {
+            if (indexes[i] != null) {
+                HashEntry<K, V> entry = reversed(old[i]);
+                old[i] = null;
+                while (entry != null) {
+                    HashEntry<K, V> follower = entry.next;
+                    int index = entry.origKeyHash & (elementData.length - 1);
+                    entry.next = elementData[index];
+                    elementData[index] = entry;
+                    entry = follower;
+                }
+            }
+        }
+    }
+
+    // Replaces the indexes of the table before a resize, once every chain has moved: building one
+    // allocates, and a move must not stop half way.
+    private void indexMovedBuckets(int oldLength) {
+        BucketIndex<K, V>[] before = indexes;
+        indexes = null;
+        for (int i = 0; i < oldLength; i++) {
+            if (before[i] != null) {
+                indexIfLong(i);
+                indexIfLong(i + oldLength);
+            }
+        }
+    }
+
+    private static <K, V> HashEntry<K, V> reversed(HashEntry<K, V> head) {
+        HashEntry<K, V> done = null;
+        while (head != null) {
+            HashEntry<K, V> follower = head.next;
+            head.next = done;
+            done = head;
+            head = follower;
+        }
+        return done;
+    }
+
+    private void indexIfLong(int index) {
+        HashEntry<K, V> head = elementData[index];
+        if (!hasAtLeast(head, BucketIndex.INDEX_ABOVE + 1)) {
+            return;
+        }
+        for (HashEntry<K, V> entry = head; entry != null; entry = entry.next) {
+            if (BucketIndex.separates(entry, head)) {
+                addIndex(index);
+                return;
             }
         }
     }
@@ -1044,6 +1219,9 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
     /** Unlinks the entry if its bucket still holds it, and says whether it did. */
     final boolean removeEntry(HashEntry<K, V> entry) {
         int index = entry.origKeyHash & (elementData.length - 1);
+        if (indexes != null && indexes[index] != null) {
+            return removeIndexed(entry, index);
+        }
         HashEntry<K, V> before = null;
         for (var m = elementData[index]; m != null; before = m, m = m.next) {
             if (m == entry) {
@@ -1061,44 +1239,43 @@ public class HashMap<K, V> extends AbstractMap<K, V> implements Map<K, V>, Clone
         return false;
     }
 
-    final HashEntry<K, V> removeByKey(Object key) {
-        HashEntry<K, V>[] table = elementData;
-        int changes = modCount;
-        int index = 0;
-        HashEntry<K, V> entry;
-        HashEntry<K, V> last = null;
-        if (key != null) {
-            int hash = hashOf(key);
-            index = hash & (elementData.length - 1);
-            entry = elementData[index];
-            while (entry != null && !(entry.origKeyHash == hash && areEqualKeys(key, entry.key))) {
-                last = entry;
-                entry = entry.next;
-            }
-        } else {
-            entry = elementData[0];
-            while (entry != null && entry.key != null) {
-                last = entry;
-                entry = entry.next;
-            }
+    private boolean removeIndexed(HashEntry<K, V> entry, int index) {
+        BucketIndex<K, V> bucketIndex = indexes[index];
+        // As in joinedLongBucket(), the slot is empty while the index changes.
+        indexes[index] = null;
+        boolean held = bucketIndex.unlink(entry, elementData, index);
+        if (bucketIndex.size() > BucketIndex.DROP_AT) {
+            indexes[index] = bucketIndex;
         }
-        if (entry == null) {
-            return null;
-        }
-        // equals() may have changed the map, and then `last` says nothing about where the entry is,
-        // or whether it is still there.
-        if (table != elementData || changes != modCount) {
-            removeEntry(entry);
-            return entry;
-        }
-        if (last == null) {
-            elementData[index] = entry.next;
-        } else {
-            last.next = entry.next;
+        if (!held) {
+            return false;
         }
         modCount++;
         elementCount--;
         entryRemoved(entry);
+        return true;
+    }
+
+    // Whether the entry's bucket still holds it, in a map that has an index somewhere.
+    final boolean holds(HashEntry<K, V> entry) {
+        int index = entry.origKeyHash & (elementData.length - 1);
+        BucketIndex<K, V> bucketIndex = indexes[index];
+        if (bucketIndex != null) {
+            return bucketIndex.holds(entry);
+        }
+        HashEntry<K, V> held = elementData[index];
+        while (held != null && held != entry) {
+            held = held.next;
+        }
+        return held != null;
+    }
+
+    // removeEntry() looks the entry up again, so nothing read before equals() is acted on here.
+    final HashEntry<K, V> removeByKey(Object key) {
+        HashEntry<K, V> entry = find(key, hashOf(key));
+        if (entry != null) {
+            removeEntry(entry);
+        }
         return entry;
     }
 

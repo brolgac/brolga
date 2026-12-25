@@ -1,4 +1,5 @@
 import java.util.*;
+import java.util.function.Consumer;
 
 /**
  * ArrayList and Vector when the callback of a bulk edit changes the list, whether their edits call
@@ -159,6 +160,13 @@ public class ListCapacityAndReplace {
     }
 
     static final class CountedVector extends Vector<String> {
+        CountedVector() {
+        }
+
+        CountedVector(int capacity) {
+            super(capacity);
+        }
+
         int changes() {
             return modCount;
         }
@@ -265,6 +273,32 @@ public class ListCapacityAndReplace {
         System.out.println("iterator after setSize: " + next(iterator));
     }
 
+    // What a negative size or index throws, and what has changed when it has.
+    static void negativeArguments() {
+        for (int capacity : new int[] {0, 2, 10}) {
+            List<Consumer<CountedVector>> calls = List.of(
+                    v -> v.setSize(-3), v -> v.setSize(Integer.MIN_VALUE), v -> v.insertElementAt("x", -1),
+                    v -> v.add(-2, "x"), v -> v.addAll(-1, List.of("x")));
+            for (Consumer<CountedVector> call : calls) {
+                CountedVector vector = new CountedVector(capacity);
+                if (capacity > 0) {
+                    vector.add("a");
+                    vector.add("b");
+                }
+                int before = vector.changes();
+                Iterator<String> iterator = vector.iterator();
+                String thrown = "nothing";
+                try {
+                    call.accept(vector);
+                } catch (ArrayIndexOutOfBoundsException e) {
+                    thrown = e.getMessage();
+                }
+                System.out.println("capacity " + capacity + ": " + thrown + ", changes " + (vector.changes() - before)
+                        + ", " + vector + " capacity " + vector.capacity() + " next " + next(iterator));
+            }
+        }
+    }
+
     public static void main(String[] args) {
         hidden("hidden add", l -> l.add("d"));
         hidden("hidden remove", l -> l.remove(2));
@@ -273,6 +307,7 @@ public class ListCapacityAndReplace {
             l.ensureCapacity(100);
             l.set(2, "z");
         });
+        negativeArguments();
         setSizeChanges();
         explicitResizes();
         replaceCounts();

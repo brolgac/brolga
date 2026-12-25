@@ -1,8 +1,9 @@
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.util.Arrays;
-import java.util.Comparator;
+import java.security.PrivilegedAction;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
 
 /** Constant names of JDK methods: one the library lacks, and an overload it has beside one it lacks. */
 public class LookupBesideMissingOverload {
@@ -13,12 +14,13 @@ public class LookupBesideMissingOverload {
         } catch (Error e) {
             System.out.println(e.getMessage());
         }
-        MethodHandle equal = lookup.findStatic(Arrays.class, "equals",
-                MethodType.methodType(boolean.class, int[].class, int[].class));
-        System.out.println((boolean) equal.invokeExact(new int[] {1}, new int[] {1}));
+        MethodHandle callable = lookup.findStatic(Executors.class, "callable",
+                MethodType.methodType(Callable.class, Runnable.class));
+        Callable<?> adapted = (Callable) callable.invokeExact((Runnable) () -> {});
+        System.out.println(adapted != null);
         try {
-            lookup.findStatic(Arrays.class, "equals",
-                    MethodType.methodType(boolean.class, Object[].class, Object[].class, Comparator.class));
+            lookup.findStatic(Executors.class, "callable",
+                    MethodType.methodType(Callable.class, PrivilegedAction.class));
         } catch (Error e) {
             System.out.println(e.getMessage());
         }
