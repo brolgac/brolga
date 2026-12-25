@@ -374,6 +374,7 @@ public class ShutdownSequence {
             }
             // The same for the standard streams, which a hook closes through another stream on them.
             case "closedStandardIn" -> {
+                FileInputStream in = new FileInputStream(FileDescriptor.in);
                 hook("hook", () -> {
                     try {
                         new FileInputStream(FileDescriptor.in).close();
@@ -384,7 +385,7 @@ public class ShutdownSequence {
                 });
                 System.out.println("ready");
                 byte[] bytes = new byte[64];
-                int count = System.in.read(bytes);
+                int count = in.read(bytes);
                 System.out.println("main " + new String(bytes, 0, count));
                 mainDone = true;
             }

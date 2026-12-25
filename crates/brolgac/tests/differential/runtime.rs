@@ -6582,10 +6582,10 @@ fn a_callback_waits_for_a_socket_alone() {
     );
 }
 
-/// A stop signal that arrives in a callback waits for C to return, and the callback can still open a
-/// file. On the JVM the hook runs beside the callback, so the order there is left to chance.
+/// A stop signal that arrives in a callback waits for C to return, and the callback can still open
+/// a file and write to a terminal. On the JVM the hook runs beside the callback, so the order there is left to chance.
 #[test]
-fn a_callback_opens_a_file_after_a_stop_signal() {
+fn a_callback_opens_and_writes_after_a_stop_signal() {
     if !CALLBACKS {
         return;
     }
@@ -6595,7 +6595,7 @@ fn a_callback_opens_a_file_after_a_stop_signal() {
         .test_output("ForeignUpcallSignal");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "raised 0, read -1\nhook\n"
+        "raised 0, read -1\nwrote\nhook\n"
     );
     assert_eq!(output.status.code(), Some(143));
 }

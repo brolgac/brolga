@@ -775,21 +775,27 @@ fn computed_var_handle_lookups_match_openjdk() {
     assert_fixture_parity_all_modes("VarHandleSearch", &[]);
 }
 
-/// A lookup on a class known only at run time can mean a field of any class. Those of 1,600
-/// classes need more constants than one class file holds.
+/// A lookup on a class known only at run time can mean a field of any class, and hundreds of
+/// classes can be the one that looks. The search of 1,600 classes needs more constants than one
+/// class file holds.
 #[test]
 fn a_var_handle_lookup_can_search_thousands_of_classes() {
     use std::fmt::Write;
 
     const CLASSES: usize = 1600;
+    // Every fourth class can be the one that looks.
+    let look = |i: usize| match i % 4 {
+        0 => "static MethodHandles.Lookup look() { return MethodHandles.lookup(); }",
+        _ => "",
+    };
     let mut source = String::from(
         "import java.lang.invoke.MethodHandles;
 public class ManyClasses {
     public static void main(String[] args) throws Exception {
-        Object[] objects = {new C0(), new C799(), new C1599(), new Object()};
+        Object[] objects = {new C0(), new C799(), new C1599(), new Lacks()};
         for (Object object : objects) {
             try {
-                System.out.println((int) MethodHandles.lookup()
+                System.out.println((int) C4.look()
                         .findStaticVarHandle(object.getClass(), \"f\", int.class).get());
             } catch (NoSuchFieldException e) {
                 System.out.println(e.getMessage());
@@ -798,8 +804,14 @@ public class ManyClasses {
     }
 ",
     );
+    source.push_str("    static class Lacks {}\n");
     for i in 0..CLASSES {
-        writeln!(source, "    static class C{i} {{ static int f = {i}; }}").expect("a string");
+        writeln!(
+            source,
+            "    static class C{i} {{ static int f = {i}; {} }}",
+            look(i)
+        )
+        .expect("a string");
     }
     source.push_str("}\n");
     let folder = TempDir::new().expect("temp dir");

@@ -22,6 +22,7 @@ use super::{
         words,
     },
     classes::{Classes, nest_host, package},
+    lookup_tests::{by_lookup, when_one_of},
 };
 use crate::{
     FrontendError,
@@ -582,23 +583,6 @@ impl Generator<'_> {
         Ok(code)
     }
 
-    /// Runs `body` if local 0, the lookup, is of the class `lookup`.
-    fn when_lookup(
-        builder: &mut Builder,
-        code: &mut Code,
-        lookup: &str,
-        body: Code,
-    ) -> Result<(), FrontendError> {
-        code.push(Instruction::Aload_0);
-        let method =
-            builder.method_ref(super::LOOKUP, "lookupClass", "()Ljava/lang/Class;", false)?;
-        code.push(Instruction::Invokevirtual(method));
-        let class = builder.class(lookup)?;
-        code.push(Instruction::Ldc_w(class));
-        code.when_same(body);
-        Ok(())
-    }
-
     /// Ends with an `Error` unless the name in local 2, and the type in local 3 if `named` has
     /// one, are those that the class was generated for.
     fn check_named(
@@ -683,20 +667,24 @@ impl Generator<'_> {
         other.push(Instruction::Athrow);
         code.unless_same(other);
 
-        let lookup_classes = self.lookup_classes;
-        for lookup in lookup_classes {
-            if !self.classes.class_accessible(class, lookup) {
-                let mut body = Code::default();
-                body.push(Instruction::Aload_1);
-                body.push(Instruction::Aload_0);
-                builder.call_static(
-                    &mut body,
-                    LOOKUPS,
-                    "hidden",
-                    "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/Throwable;",
-                )?;
-                body.push(Instruction::Athrow);
-                Self::when_lookup(builder, &mut code, lookup, body)?;
+        let (visible, hidden): (Vec<&str>, Vec<&str>) = (self.lookup_classes.iter())
+            .map(String::as_str)
+            .partition(|lookup| self.classes.class_accessible(class, lookup));
+        if !hidden.is_empty() {
+            let mut body = Code::default();
+            body.push(Instruction::Aload_1);
+            body.push(Instruction::Aload_0);
+            builder.call_static(
+                &mut body,
+                LOOKUPS,
+                "hidden",
+                "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/Throwable;",
+            )?;
+            body.push(Instruction::Athrow);
+            when_one_of(builder, &mut code, &hidden, &visible, body)?;
+            // Nobody gets past that.
+            if visible.is_empty() {
+                return Ok(code);
             }
         }
 
@@ -724,8 +712,10 @@ impl Generator<'_> {
             } else {
                 // The handles this member gives, by receiver type, with who gets each.
                 let mut receivers: Vec<(String, Vec<&str>)> = Vec::new();
-                for lookup in lookup_classes {
+                let mut refused = Vec::new();
+                for &lookup in &visible {
                     let Some(receiver) = self.classes.receiver(class, member, lookup) else {
+                        refused.push(lookup);
                         continue;
                     };
                     match receivers.iter_mut().find(|(r, _)| *r == receiver) {
@@ -733,7 +723,7 @@ impl Generator<'_> {
                         None => receivers.push((receiver, vec![lookup])),
                     }
                 }
-                let everyone = receivers.len() == 1 && receivers[0].1.len() == lookup_classes.len();
+                let mut cases = Vec::new();
                 for (receiver, lookups) in receivers {
                     let (mut parameters, result) = split(&member.descriptor);
                     if !member.invoke.is_static() {
@@ -747,24 +737,12 @@ impl Generator<'_> {
                     let mut made = Code::default();
                     self.handle(builder, &mut made, &target)?;
                     made.push(Instruction::Areturn);
-                    if everyone {
-                        case.0.extend(made.0);
-                        continue;
-                    }
-                    // One `new` for all who get it.
-                    let count = lookups.len();
-                    for (i, lookup) in lookups.into_iter().enumerate() {
-                        let body = if i + 1 == count {
-                            std::mem::take(&mut made)
-                        } else {
-                            Code(made.0.clone())
-                        };
-                        Self::when_lookup(builder, &mut case, lookup, body)?;
-                    }
+                    cases.push((lookups, made));
                 }
-                if !everyone {
-                    case.0.extend(Self::throw(builder, "refused", reference)?.0);
+                if !refused.is_empty() || cases.is_empty() {
+                    cases.push((refused, Self::throw(builder, "refused", reference)?));
                 }
+                by_lookup(builder, &mut case, cases)?;
             }
             equals(builder, &mut code, &member.name, &member.descriptor)?;
             code.when(case);
@@ -816,14 +794,13 @@ impl Generator<'_> {
             },
             owner: declarer.to_owned(),
         };
+        let (has, refused): (Vec<&str>, Vec<&str>) = (self.lookup_classes.iter())
+            .map(String::as_str)
+            .partition(|lookup| self.classes.receiver(class, &member, lookup).is_some());
+        let lacking = Self::throw(builder, "lacking", &declarer.replace('/', "."))?;
+        let refusal = Self::throw(builder, "refused", reference)?;
         let mut code = Code::default();
-        for lookup in self.lookup_classes {
-            if self.classes.receiver(class, &member, lookup).is_some() {
-                let body = Self::throw(builder, "lacking", &declarer.replace('/', "."))?;
-                Self::when_lookup(builder, &mut code, lookup, body)?;
-            }
-        }
-        code.0.extend(Self::throw(builder, "refused", reference)?.0);
+        by_lookup(builder, &mut code, vec![(refused, refusal), (has, lacking)])?;
         Ok(code)
     }
 

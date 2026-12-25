@@ -18,9 +18,11 @@ use super::{
 use crate::{
     FrontendError,
     handles::{
-        LOOKUP, Missing,
+        Missing,
         assembler::{Builder, Code, descriptor_of, load, split, words},
-        encoded, missing_members,
+        encoded,
+        lookup_tests::{by_lookup, when_one_of},
+        missing_members,
     },
     hierarchy::Visibility,
 };
@@ -366,6 +368,10 @@ impl Candidates {
                     fields.answer(&self.class, field, *visibility, lookup)
                 {
                     targets.push(target);
+                    // Only a protected field's handle depends on who asks.
+                    if *visibility != Visibility::Protected {
+                        break;
+                    }
                 }
             }
         }
@@ -389,38 +395,17 @@ const CLASS_TYPE: &str = "Ljava/lang/Class;";
 const STRING_TYPE: &str = "Ljava/lang/String;";
 const THROWABLE: &str = "Ljava/lang/Throwable;";
 
-/// Runs `body` if local 0, the lookup, is of the class `lookup`.
-fn when_lookup(
-    builder: &mut Builder,
-    code: &mut Code,
-    lookup: &str,
-    body: Code,
-) -> Result<(), FrontendError> {
-    code.push(Instruction::Aload_0);
-    let method = builder.method_ref(LOOKUP, "lookupClass", "()Ljava/lang/Class;", false)?;
-    code.push(Instruction::Invokevirtual(method));
-    let class = builder.class(lookup)?;
-    code.push(Instruction::Ldc_w(class));
-    code.when_same(body);
-    Ok(())
-}
-
 impl Generator<'_, '_> {
-    /// What the search does once a lookup class has passed for `field` of `candidates`: a new
-    /// handle or a refusal, each of which ends the method.
+    /// What the search does for a lookup that gets `answer` for `field`: a new handle or a
+    /// refusal, each of which ends the method.
     fn give(
         &self,
         builder: &mut Builder,
-        candidates: &Candidates,
         field: &Field,
-        visibility: Visibility,
-        lookup: &str,
+        answer: Answer,
     ) -> Result<Code, FrontendError> {
         let mut code = Code::default();
-        match self
-            .fields
-            .answer(&candidates.class, field, visibility, lookup)
-        {
+        match answer {
             Answer::Given(target) => {
                 let name = &self.handles[&target].name;
                 let class = builder.class(name)?;
@@ -458,24 +443,27 @@ impl Generator<'_, '_> {
         query: &Query,
     ) -> Result<Code, FrontendError> {
         let mut code = Code::default();
-        let lookup_classes = &self.fields.lookup_classes;
-        for lookup in lookup_classes {
-            if !self
-                .fields
-                .classes
-                .class_accessible(&candidates.class, lookup)
-            {
-                let mut body = Code::default();
-                body.push(Instruction::Aload_1);
-                body.push(Instruction::Aload_0);
-                body.push(Instruction::Invokestatic(builder.method_ref(
-                    "brolga/internal/Lookups",
-                    "hidden",
-                    &format!("({CLASS_TYPE}{LOOKUP_TYPE}){THROWABLE}"),
-                    false,
-                )?));
-                body.push(Instruction::Athrow);
-                when_lookup(builder, &mut code, lookup, body)?;
+        let (visible, hidden): (Vec<&str>, Vec<&str>) =
+            (self.fields.lookup_classes.iter().map(String::as_str)).partition(|lookup| {
+                self.fields
+                    .classes
+                    .class_accessible(&candidates.class, lookup)
+            });
+        if !hidden.is_empty() {
+            let mut body = Code::default();
+            body.push(Instruction::Aload_1);
+            body.push(Instruction::Aload_0);
+            body.push(Instruction::Invokestatic(builder.method_ref(
+                "brolga/internal/Lookups",
+                "hidden",
+                &format!("({CLASS_TYPE}{LOOKUP_TYPE}){THROWABLE}"),
+                false,
+            )?));
+            body.push(Instruction::Athrow);
+            when_one_of(builder, &mut code, &hidden, &visible, body)?;
+            // Nobody gets past that.
+            if visible.is_empty() {
+                return Ok(code);
             }
         }
 
@@ -515,20 +503,25 @@ impl Generator<'_, '_> {
                     format!("({CLASS_TYPE}{STRING_TYPE}{CLASS_TYPE}Z{LOOKUP_TYPE}){THROWABLE}");
                 throw_glue(builder, &mut case, "otherKind", &descriptor)?;
             } else {
-                // Each lookup class but the last is told apart from the ones after it.
-                let count = lookup_classes.len();
-                for (i, lookup) in lookup_classes.iter().enumerate() {
-                    let body = self.give(builder, candidates, field, *visibility, lookup)?;
-                    if i + 1 == count {
-                        case.0.extend(body.0);
-                    } else {
-                        when_lookup(builder, &mut case, lookup, body)?;
+                let mut answers: Vec<(Answer, Vec<&str>)> = Vec::new();
+                for &lookup in &visible {
+                    let answer =
+                        (self.fields).answer(&candidates.class, field, *visibility, lookup);
+                    match answers.iter_mut().find(|(a, _)| *a == answer) {
+                        Some((_, lookups)) => lookups.push(lookup),
+                        None => answers.push((answer, vec![lookup])),
                     }
                 }
-                // Without a `lookup()` call no lookup exists, and the arguments' check throws.
-                if count == 0 {
+                let mut cases = Vec::new();
+                for (answer, lookups) in answers {
+                    cases.push((lookups, self.give(builder, field, answer)?));
+                }
+                if cases.is_empty() {
+                    // Without a `lookup()` call no lookup exists, and the arguments' check throws.
                     case.push(Instruction::Aconst_null);
                     case.push(Instruction::Areturn);
+                } else {
+                    by_lookup(builder, &mut case, cases)?;
                 }
             }
             matching(builder, &mut code, &field.name, &field.descriptor, case)?;

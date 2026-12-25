@@ -1,4 +1,5 @@
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.lang.foreign.*;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -6,8 +7,9 @@ import java.lang.invoke.MethodType;
 import java.nio.file.Path;
 import static java.lang.foreign.ValueLayout.*;
 
-// A stop signal arrives in a callback, which then opens a file, reads it and prints. The signal
-// waits for C to return, and nothing in the callback may wait for the signal.
+// A stop signal arrives in a callback, which then opens files, reads, prints, and writes to a
+// terminal. The signal waits for C to return, and nothing in the callback may wait for the
+// signal.
 public class ForeignUpcallSignal {
     static final Linker LINKER = Linker.nativeLinker();
 
@@ -18,6 +20,10 @@ public class ForeignUpcallSignal {
             try (FileInputStream in = new FileInputStream("/dev/null")) {
                 System.out.println("raised " + raised + ", read " + in.read());
             }
+            try (FileOutputStream terminal = new FileOutputStream("/dev/ptmx")) {
+                terminal.write(new byte[100]);
+            }
+            System.out.println("wrote");
         } catch (Throwable e) {
             throw new AssertionError(e);
         }

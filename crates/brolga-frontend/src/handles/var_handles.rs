@@ -158,6 +158,7 @@ impl Query {
 }
 
 /// What a lookup on one class gets for one field.
+#[derive(PartialEq, Eq)]
 pub(super) enum Answer {
     Given(Target),
     /// The word of the refusal: `private`, `private to package` or `protected`.

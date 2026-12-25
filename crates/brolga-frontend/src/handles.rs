@@ -17,6 +17,7 @@ pub(crate) mod assembler;
 pub(crate) mod classes;
 pub(crate) mod flow;
 mod generate;
+mod lookup_tests;
 pub(crate) mod var_handles;
 pub use var_handles::is_search_class;
 
