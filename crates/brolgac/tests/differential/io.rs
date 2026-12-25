@@ -17,10 +17,10 @@ use super::common::{
     assert_class_dir_parity_in, assert_fixture_merged_streams_parity,
     assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
     assert_fixture_parity_with_args, assert_fixture_parity_with_stdin, assert_same_output,
-    collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_opts,
-    fixtures_dir, iso_8859_15_locale_is_installed, javac_with_stdlib, join_rethrowing,
-    optimizer_runs, run_fixture_natively, run_tool, runtime_staticlib, stdlib_classes, under_asan,
-    under_gc_stress, workspace_root,
+    build_fixture_natively, collect_files_with_ext, compile_java_stages,
+    compile_program_to_executable_with_opts, fixtures_dir, iso_8859_15_locale_is_installed,
+    javac_with_stdlib, join_rethrowing, optimizer_runs, run_fixture_natively, run_tool,
+    runtime_staticlib, stdlib_classes, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -131,12 +131,10 @@ fn files_and_paths_convert_to_and_from_file_uris_as_on_the_jvm() {
             "\u{e9} \u{fc}",
             "\u{65e5}\u{672c}",
             "emoji \u{1f600}",
+            "e\u{301}",
             "new\nline",
         ] {
             fs::write(dir.join(name), name).expect("create file");
-        }
-        if on_linux("needs a macOS port: the JVM lists a decomposed name in its composed form") {
-            fs::write(dir.join("e\u{301}"), "decomposed").expect("create file");
         }
         // Linux names are bytes; these two are not UTF-8.
         if on_linux("needs a macOS port: a name that is not UTF-8 cannot be created") {
@@ -148,6 +146,27 @@ fn files_and_paths_convert_to_and_from_file_uris_as_on_the_jvm() {
         symlink("plain.txt", dir.join("link-to-file")).expect("link a file");
         symlink("nowhere", dir.join("dangling")).expect("link nothing");
     });
+}
+
+/// On macOS `java.io.File` composes the names it finds, and `java.nio.file` does not.
+#[test]
+fn decomposed_file_names_are_given_in_the_form_the_jvm_gives() {
+    assert_fixture_parity_in_scratch_dir("DecomposedNames", UTF_8_LOCALE, |_| {});
+}
+
+/// On macOS the JVM lists this name as another one, which no file there has.
+#[test]
+fn a_listed_name_with_a_mark_outside_the_bmp_is_the_files() {
+    let (workdir, exe) = build_fixture_natively("ListedNamesExist");
+    let out = Command::new(exe)
+        .current_dir(workdir.path())
+        .envs(UTF_8_LOCALE.iter().copied())
+        .test_output("ListedNamesExist");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "true\ntrue true\ntrue true\n"
+    );
 }
 
 #[test]

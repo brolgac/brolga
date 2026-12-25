@@ -30,6 +30,10 @@ impl Platform for MacOs {
         Some("macOS")
     }
 
+    fn composes_file_names(&self) -> bool {
+        true
+    }
+
     fn binary_format(&self) -> BinaryFormat {
         BinaryFormat::MachO
     }

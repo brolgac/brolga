@@ -75,6 +75,12 @@ use crate::{
 
 mod method_handle;
 
+/// The library's file natives, whose `COMPOSED_NAME` puts a file name in Normalization Form C and
+/// whose `STORED_NAME` returns it as it is.
+const NATIVE_FILES: &str = "brolga/internal/NativeFiles";
+const COMPOSED_NAME: &str = "composed";
+const STORED_NAME: &str = "asStored";
+
 const CLASS_CHANGE_ERROR: &str = "java/lang/IncompatibleClassChangeError";
 const ABSTRACT_METHOD_ERROR: &str = "java/lang/AbstractMethodError";
 
@@ -2741,6 +2747,12 @@ impl<'a> MethodLifter<'a> {
                         site.owner = Cow::Borrowed(bundles::BUNDLE_TABLE);
                         site.name = Cow::Owned(method);
                     }
+                }
+                if !self.metadata.composes_file_names
+                    && site.owner == NATIVE_FILES
+                    && site.name == COMPOSED_NAME
+                {
+                    site.name = Cow::Borrowed(STORED_NAME);
                 }
                 if site.owner == MESSAGE_FORMAT
                     && site.name == message_format::FORMAT
