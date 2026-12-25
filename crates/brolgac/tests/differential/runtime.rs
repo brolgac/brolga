@@ -6576,6 +6576,25 @@ fn a_callback_waits_for_a_socket_alone() {
     );
 }
 
+/// A stop signal that arrives in a callback waits for C to return, and the callback can still open a
+/// file. On the JVM the hook runs beside the callback, so the order there is left to chance.
+#[test]
+fn a_callback_opens_a_file_after_a_stop_signal() {
+    if !CALLBACKS {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("ForeignUpcallSignal");
+    let output = Command::new(&program)
+        .envs(upcall_env())
+        .output()
+        .expect("run the program");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "raised 0, read -1\nhook\n"
+    );
+    assert_eq!(output.status.code(), Some(143));
+}
+
 /// `upcallStub` refuses a target that declares exceptions, among its other checks.
 #[test]
 fn checks_before_a_callback_stub_match_openjdk() {
