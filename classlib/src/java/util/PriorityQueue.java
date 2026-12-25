@@ -116,6 +116,24 @@ public class PriorityQueue<E> extends AbstractQueue<E> implements Serializable {
         setComparator(comparator);
     }
 
+    // Both forms copy the array the queue keeps and, as by probe, ask neither iterator() nor size()
+    // (fixture PriorityQueueAfterThrow).
+    @Override
+    public Object[] toArray() {
+        return Arrays.copyOf(data, size);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <T> T[] toArray(T[] a) {
+        T[] result = a.length >= size ? a : (T[]) Arrays.newArray(a.getClass(), size);
+        System.arraycopy(data, 0, result, 0, size);
+        if (result.length > size) {
+            result[size] = null;
+        }
+        return result;
+    }
+
     @SuppressWarnings("unchecked")
     private void setComparator(Comparator<? super E> comparator) {
         this.originalComparator = comparator;

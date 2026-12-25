@@ -38,6 +38,7 @@ public abstract class CharsetDecoder {
     private CodingErrorAction unmappableAction = CodingErrorAction.REPORT;
     private int state;
 
+    @SuppressWarnings("this-escape")
     protected CharsetDecoder(Charset cs, float averageCharsPerByte, float maxCharsPerByte) {
         if (averageCharsPerByte <= 0) {
             throw new IllegalArgumentException("averageCharsPerByte must be positive. Actual value is "
@@ -50,6 +51,9 @@ public abstract class CharsetDecoder {
         this.charset = cs;
         this.averageCharsPerByte = averageCharsPerByte;
         this.maxCharsPerByte = maxCharsPerByte;
+        // By probe, a new decoder sets its replacement as a caller does: a maximum below one is refused,
+        // and implReplaceWith is told (fixture Charsets).
+        replaceWith(replacement);
     }
 
     public final Charset charset() {

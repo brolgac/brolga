@@ -792,6 +792,48 @@ public class ThreadPoolCallbacks {
         }
     }
 
+    /**
+     * What a program sees of {@code purge} when a future's {@code isCancelled} empties the queue of
+     * a shut-down pool and then throws (tests/probes/rewrite/PoolPurgeProbe.java).
+     */
+    static void purgesThatThrow() throws Exception {
+        for (RuntimeException thrown : new RuntimeException[] {
+            new java.util.ConcurrentModificationException("interference"), new IllegalStateException("broken")}) {
+            Threads threads = new Threads("purge-throws-");
+            Scripted queue = new Scripted();
+            queue.script.add(() -> {
+                new CountDownLatch(1).await();
+                return null;
+            });
+            ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, queue, threads);
+            pool.prestartCoreThread();
+            pause();
+            boolean[] armed = new boolean[1];
+            FutureTask<Void> emptying = new FutureTask<>(() -> {}, null) {
+                @Override
+                public boolean isCancelled() {
+                    if (armed[0]) {
+                        armed[0] = false;
+                        queue.clear();
+                        throw thrown;
+                    }
+                    return super.isCancelled();
+                }
+            };
+            queue.add(emptying);
+            pool.shutdown();
+            pause();
+            armed[0] = true;
+            String purged = run(() -> {
+                pool.purge();
+                return "returns";
+            });
+            System.out.println("purge of a queue emptied by a " + thrown.getClass().getSimpleName() + ": " + purged
+                    + "; terminated " + pool.awaitTermination(200, TimeUnit.MILLISECONDS));
+            finish(pool, threads);
+        }
+    }
+
     /** What the pool decided before it called the program must still hold when it acts. */
     static void decisionsAcrossCalls() throws Exception {
         Threads threads = new Threads("purge-");
@@ -879,7 +921,7 @@ public class ThreadPoolCallbacks {
      * for. What a pool's thread does between them is what
      * tests/probes/rewrite/PoolTakeProbe.java shows.
      */
-    static final class Scripted extends LinkedBlockingQueue<Runnable> {
+    static class Scripted extends LinkedBlockingQueue<Runnable> {
         private static final long serialVersionUID = 1;
         final transient ArrayDeque<Answer> script = new ArrayDeque<>();
         /** Answers every wait, unnoted, when set. */
@@ -1095,6 +1137,97 @@ public class ThreadPoolCallbacks {
         System.out.println("shut down while the queue says it is not empty: " + state(shut));
     }
 
+    /** A thread the factory is still making counts towards the pool's sizes. */
+    static void threadsBeingMade() throws Exception {
+        for (String mode : new String[] {"core size", "maximum"}) {
+            Threads threads = new Threads("being-made-");
+            Scripted queue = new Scripted();
+            boolean[] making = new boolean[1];
+            ThreadPoolExecutor[] box = new ThreadPoolExecutor[1];
+            ThreadPoolExecutor pool = new ThreadPoolExecutor(mode.equals("maximum") ? 2 : 1, 2, 1, TimeUnit.DAYS,
+                    queue, work -> {
+                        if (threads.made.size() == 1) {
+                            box[0].setCorePoolSize(1);
+                            if (mode.equals("maximum")) {
+                                box[0].setMaximumPoolSize(1);
+                            }
+                            making[0] = true;
+                            until("the first thread to leave", () -> box[0].getPoolSize() == 0);
+                        }
+                        return threads.newThread(work);
+                    });
+            box[0] = pool;
+            if (mode.equals("core size")) {
+                queue.script.add(() -> {
+                    while (!making[0]) {
+                        try {
+                            Thread.sleep(1);
+                        } catch (InterruptedException e) {
+                            // The JVM's pool interrupts this wait, as the factory lowers the core size.
+                        }
+                    }
+                    Thread.interrupted();
+                    return null;
+                });
+            }
+            pool.prestartCoreThread();
+            pause();
+            pool.setCorePoolSize(2);
+            pool.prestartCoreThread();
+            pause();
+            // The first thread may wake between the two setters, and then it asks with a time limit once.
+            String asked = mode.equals("maximum") ? queue.asked().replace(" poll", "") : queue.asked();
+            System.out.println("the " + mode + " lowered while a thread is made:" + asked + "; pool "
+                    + pool.getPoolSize() + " threads made " + threads.made.size());
+            finish(pool, threads);
+        }
+    }
+
+    /** A thread that comes to wait while another is made above the core size has a time limit. */
+    static void aWaitWhileAThreadIsMade() throws Exception {
+        Threads threads = new Threads("above-core-");
+        Scripted queue = new Scripted() {
+            private static final long serialVersionUID = 1;
+
+            @Override
+            public boolean offer(Runnable task) {
+                return false;
+            }
+        };
+        CountDownLatch release = new CountDownLatch(1);
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 2, 1, TimeUnit.DAYS, queue, work -> {
+            if (threads.made.size() == 1) {
+                release.countDown();
+                until("the first thread's wait", () -> !queue.asked().isEmpty());
+                System.out.println("a wait while a thread is made:" + queue.asked());
+            }
+            return threads.newThread(work);
+        });
+        pool.execute(() -> await(release));
+        pool.execute(named("handed to the second thread"));
+        pause();
+        finish(pool, threads);
+    }
+
+    /** A thread made for a task runs it, though the pool stops before the thread begins. */
+    static void stoppedBeforeTheFirstTask() throws Exception {
+        Threads threads = new Threads("late-start-");
+        CountDownLatch go = new CountDownLatch(1);
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 1, TimeUnit.DAYS, new LinkedBlockingQueue<>(),
+                work -> threads.newThread(() -> {
+                    while (go.getCount() > 0) {
+                        Thread.yield();
+                    }
+                    work.run();
+                }));
+        pool.execute(() -> System.out.println("the first task of a stopped pool: interrupted "
+                + Thread.currentThread().isInterrupted()));
+        System.out.println("stopped before it ran: " + pool.shutdownNow());
+        go.countDown();
+        terminate(pool);
+        threads.joinAll();
+    }
+
     /** The waits of a thread whose pool shuts down, and the interrupt flag of the tasks. */
     static void waitsAndFlags() throws Exception {
         Threads threads = new Threads("drain-");
@@ -1143,6 +1276,7 @@ public class ThreadPoolCallbacks {
 
     public static void main(String[] args) throws Exception {
         decisionsAcrossCalls();
+        purgesThatThrow();
         factories();
         handlers();
         hooks();
@@ -1153,6 +1287,9 @@ public class ThreadPoolCallbacks {
         endsOfWaits();
         waitsAndFlags();
         coreTimeOutSetTwice();
+        threadsBeingMade();
+        aWaitWhileAThreadIsMade();
+        stoppedBeforeTheFirstTask();
     }
 
     /** Only turning the core time-out on wakes the threads that wait. */

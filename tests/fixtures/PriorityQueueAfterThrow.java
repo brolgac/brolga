@@ -146,7 +146,40 @@ public class PriorityQueueAfterThrow {
         });
     }
 
+    static final class Watched extends PriorityQueue<Integer> {
+        @Override
+        public Iterator<Integer> iterator() {
+            System.out.print("iterator() ");
+            return super.iterator();
+        }
+
+        @Override
+        public int size() {
+            System.out.print("size() ");
+            return super.size();
+        }
+    }
+
+    // The array forms copy the queue's own array and ask neither of the methods above.
+    static void arrayCopies() {
+        Watched q = new Watched();
+        for (int x : new int[] {5, 3, 8, 1}) {
+            q.add(x);
+        }
+        System.out.println(Arrays.toString(q.toArray()));
+        System.out.println(Arrays.toString(q.toArray(new Integer[0])));
+        Number[] room = {9, 9, 9, 9, 9, 9};
+        System.out.println((q.toArray(room) == room) + " " + Arrays.toString(room));
+        Object[] copy = q.toArray();
+        copy[0] = 100;
+        System.out.println(q.peek() + " " + copy.getClass().getSimpleName());
+        show("toArray of another type", () -> q.toArray(new String[0]));
+        show("toArray of null", () -> q.toArray((Integer[]) null));
+        System.out.println(Arrays.toString(new PriorityQueue<String>().toArray()));
+    }
+
     public static void main(String[] args) {
+        arrayCopies();
         traversals();
         throwingComparator();
         removeAfterExhaustion();

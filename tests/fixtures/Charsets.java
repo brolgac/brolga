@@ -11,6 +11,7 @@ public class Charsets {
         Flushes.main(args);
         TrailingSurrogate.run();
         Replacements.run();
+        NewDecoders.main(args);
         // P14 ends with an uncaught exception, so it runs last.
         P14.main(args);
     }
@@ -404,6 +405,36 @@ public class Charsets {
             CharsetDecoder d16 = StandardCharsets.UTF_16.newDecoder(); CharBuffer c16 = CharBuffer.allocate(10);
             d16.decode(ByteBuffer.wrap(new byte[] {(byte) 0xff, (byte) 0xfe}), c16, false); d16.decode(ByteBuffer.wrap(new byte[] {0x41, 0}), c16, true); System.out.println("d16 split bom " + c16.flip());
             System.out.println(StandardCharsets.UTF_16.newDecoder().decode(ByteBuffer.wrap(new byte[] {(byte) 0xfe})).length());
+        }
+    }
+
+    /** A new decoder sets its replacement through replaceWith. */
+    static final class NewDecoders {
+        static final class Telling extends CharsetDecoder {
+            Telling(float max) {
+                super(StandardCharsets.UTF_8, 0.5f, max);
+            }
+
+            protected void implReplaceWith(String replacement) {
+                System.out.println("told " + (int) replacement.charAt(0) + " " + replacement.length() + " "
+                        + (int) replacement().charAt(0) + " " + maxCharsPerByte() + " " + malformedInputAction());
+            }
+
+            protected CoderResult decodeLoop(ByteBuffer in, CharBuffer out) {
+                return CoderResult.UNDERFLOW;
+            }
+        }
+
+        public static void main(String[] args) {
+            for (float max : new float[] {2, 1, 0.5f, 0}) {
+                try {
+                    new Telling(max);
+                    System.out.println("decoder of " + max + " made");
+                } catch (IllegalArgumentException e) {
+                    System.out.println("decoder of " + max + ": " + e.getClass().getSimpleName()
+                            + (max > 0 ? " " + e.getMessage() : ""));
+                }
+            }
         }
     }
 }

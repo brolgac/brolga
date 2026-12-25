@@ -218,7 +218,27 @@ public class SimpleTimeZones {
         hashed("another raw offset", zone, plain());
     }
 
+    // A start rule refused before its form is read leaves the zone with daylight saving time and a start
+    // that has none. getOffset still answers, and takes the month's first day.
+    static void refusedStarts() {
+        for (int month : new int[] {Calendar.APRIL, Calendar.JULY}) {
+            SimpleTimeZone zone = new SimpleTimeZone(0, "Refused");
+            show("refused start " + month, () -> {
+                zone.setStartRule(month, 15, -1);
+                return "set";
+            });
+            zone.setEndRule(Calendar.OCTOBER, 10, HOUR);
+            for (int at = Calendar.JANUARY; at <= Calendar.DECEMBER; at++) {
+                int m = at;
+                show("refused start " + month + " month " + at, () -> zone.getOffset(1, 2020, m, 1, 1, 2 * HOUR)
+                        + " " + zone.getOffset(1, 2021, m, 28, 1, 2 * HOUR));
+            }
+            show("refused start " + month + " instant", () -> zone.getOffset(1_595_000_000_000L));
+        }
+    }
+
     public static void main(String[] args) {
+        refusedStarts();
         hashCodes();
         constructorOrder();
         SimpleTimeZone la = la();

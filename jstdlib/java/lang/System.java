@@ -1,5 +1,6 @@
 package java.lang;
 
+import brolga.internal.StandardDescriptors;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.Console;
@@ -326,10 +327,22 @@ public final class System {
 
         @Override
         public void write(byte[] b, int off, int len) throws IOException {
-            Objects.checkFromIndexSize(off, len, b.length);
+            // Plain, as FileOutputStream's: by probe this is what a large bad range throws.
+            if (off < 0 || len < 0 || len > b.length - off) {
+                throw new IndexOutOfBoundsException();
+            }
+            if (len > 0 && StandardDescriptors.isClosed(fd)) {
+                throw new IOException("Stream Closed");
+            }
             if (writeBytes(fd, b, off, len) < 0) {
                 throw new IOException("Write error");
             }
+        }
+
+        /** Closes the descriptor for every stream on it, so that they fail as on the JVM. */
+        @Override
+        public void close() throws IOException {
+            StandardDescriptors.close(fd);
         }
     }
 

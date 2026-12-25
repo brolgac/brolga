@@ -930,6 +930,242 @@ pub unsafe extern "C" fn jrt_stack_trace_writable(exc: *mut JrtObjectHeader) -> 
     }
 }
 
+// `StackWalker`'s natives: a cursor into the live stack, read a few frames at a time, and the
+// tables that only a program asking for them registers. They stand after the code every program
+// links, so that its line numbers, and with them its bytes, stay what they were.
+use crate::gc::{current_frame_pointer, trace_end, walk_frames, with_gc};
+use std::cell::Cell;
+
+/// Visits the return address of each call on the running stack with the frame pointer of the
+/// function it returns into, innermost first, until `visit` returns false. With `from`, one of
+/// those pointers, it starts at that function's caller.
+#[inline(never)]
+fn for_each_frame(from: Option<usize>, visit: impl FnMut(usize, usize) -> bool) {
+    // Read in this function: without optimization a closure or shim would return its own frame's.
+    let entry_fp = match from {
+        Some(fp) => fp,
+        None => current_frame_pointer(),
+    };
+    let top = with_gc(|state| trace_end(state.stack_top_fp, state.trace_top_fp));
+    walk_frames(top, entry_fp, visit);
+}
+
+/// The elements of a walk's cursor, ahead of the frame handles in the same `long[]`: the frame
+/// pointer and return address of the compiled function the walk stands in, and how many frames
+/// of that address's chain are behind it.
+const CURSOR_LEN: usize = 3;
+
+/// The elements ahead of the frame handles: the cursor, then the top of the stack it points
+/// into.
+const HEADER_LEN: usize = CURSOR_LEN + 1;
+
+/// The top of the running native stack, which no other live stack shares.
+fn this_stack() -> u64 {
+    with_gc(|state| state.stack_top_fp) as u64
+}
+
+/// A cursor's frame pointer means nothing on another stack. Java checks the walking thread, and
+/// only library code could give one `Thread` to two stacks.
+fn assert_walks_stack(recorded: u64) {
+    assert!(
+        recorded == this_stack(),
+        "a walk is read on the stack that opened it"
+    );
+}
+
+/// The Java frames between a native that starts at the top of the stack and the first frame it
+/// reports: for `open`, `StackWalker.run` and the public method that called it; for
+/// `callerFrame`, `getCallerClass` and the method that called it. Inlining keeps both.
+const FRAMES_BEFORE_START: usize = 2;
+
+/// Calls `visit` with each visible frame outwards from `cursor`, or from the first frame past
+/// `FRAMES_BEFORE_START` when `cursor` is `None`, until it returns false. The second argument is
+/// the cursor that starts at that frame.
+fn visit_frames(cursor: Option<[u64; CURSOR_LEN]>, mut visit: impl FnMut(u32, [u64; 3]) -> bool) {
+    with_frames(|frames| {
+        let mut before = if cursor.is_some() {
+            0
+        } else {
+            FRAMES_BEFORE_START
+        };
+        let mut at = |fp: usize, pc: usize, chain: u32, skip: usize| {
+            for (i, frame) in frames.chain(chain).enumerate().skip(skip) {
+                if frames.hidden(frame) {
+                    continue;
+                }
+                if before > 0 {
+                    before -= 1;
+                    continue;
+                }
+                if !visit(frame, [fp as u64, pc as u64, i as u64]) {
+                    return false;
+                }
+            }
+            true
+        };
+        if let Some([fp, pc, skip]) = cursor {
+            let chain = frames
+                .chain_at(pc as usize)
+                .expect("a cursor holds a return address in the frame table");
+            if !at(fp as usize, pc as usize, chain, skip as usize) {
+                return;
+            }
+        }
+        for_each_frame(cursor.map(|c| c[0] as usize), |fp, pc| {
+            frames.chain_at(pc).is_none_or(|chain| at(fp, pc, chain, 0))
+        });
+    });
+}
+
+/// The elements of the `long[]` `buffer`.
+///
+/// # Safety
+/// `buffer` must be a valid `long[]` that outlives the slice and has no other reference to it.
+unsafe fn long_array_mut<'a>(buffer: *mut JrtObjectHeader) -> &'a mut [u64] {
+    // SAFETY: Caller guarantees `buffer` is a valid `long[]` with no other reference.
+    unsafe {
+        let len = (*(buffer as *const JrtArrayHeader)).length as usize;
+        let data = (buffer as *mut u8).add(ARRAY_PAYLOAD_OFFSET) as *mut u64;
+        slice::from_raw_parts_mut(data, len)
+    }
+}
+
+/// `StackWalker.open(long[])`: sets the cursor at the head of `buffer` to the frame that called
+/// the walk. Returns false when the allocator refuses the memory to decode the frame table.
+///
+/// # Safety
+/// `buffer` must be a `long[]` of at least `HEADER_LEN` elements.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_stack_walk_open(buffer: *mut JrtObjectHeader) -> i32 {
+    if !try_decode() {
+        return 0;
+    }
+    // SAFETY: Caller guarantees `buffer` is a `long[]`, which only this walk holds.
+    let buffer = unsafe { long_array_mut(buffer) };
+    buffer[CURSOR_LEN] = this_stack();
+    visit_frames(None, |_, cursor| {
+        buffer[..CURSOR_LEN].copy_from_slice(&cursor);
+        false
+    });
+    1
+}
+
+/// `StackWalker.next(long[])`: writes the next frame handles after the cursor, as many as fit,
+/// moves the cursor past them and returns their number. 0 at the end of the stack.
+///
+/// # Safety
+/// `buffer` must be a `long[]` that `jrt_stack_walk_open` filled, with the frame that opened it
+/// still active.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_stack_walk_next(buffer: *mut JrtObjectHeader) -> i32 {
+    // SAFETY: Caller guarantees `buffer` is a `long[]`, which only this walk holds.
+    let buffer = unsafe { long_array_mut(buffer) };
+    let (header, handles) = buffer.split_at_mut(HEADER_LEN);
+    let (cursor, stack) = header.split_at_mut(CURSOR_LEN);
+    if cursor[0] == 0 {
+        return 0;
+    }
+    assert_walks_stack(stack[0]);
+    let start = [cursor[0], cursor[1], cursor[2]];
+    let mut count = 0;
+    let mut rest = None;
+    visit_frames(Some(start), |frame, here| {
+        if count == handles.len() {
+            rest = Some(here);
+            return false;
+        }
+        handles[count] = u64::from(frame);
+        count += 1;
+        true
+    });
+    cursor.copy_from_slice(&rest.unwrap_or([0; CURSOR_LEN]));
+    i32::try_from(count).expect("a batch is a few frames")
+}
+
+/// `StackWalker.callerFrame()`: the frame that called the method that called `getCallerClass`,
+/// -1 when the stack has none, or -2 when the allocator refuses the memory to decode the frame
+/// table.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_stack_walk_caller() -> i64 {
+    if !try_decode() {
+        return -2;
+    }
+    let mut caller = -1;
+    visit_frames(None, |frame, _| {
+        caller = i64::from(frame);
+        false
+    });
+    caller
+}
+
+thread_local! {
+    /// The class record of each method of the frame table, in a program that reports them.
+    static METHOD_CLASSES: Cell<*const *const ClassMeta> = const { Cell::new(ptr::null()) };
+    /// The descriptor of each method of the frame table, in a program that reports them: an
+    /// offset for each method and one past the last, then the bytes the offsets are into.
+    static METHOD_DESCRIPTORS: Cell<*const u32> = const { Cell::new(ptr::null()) };
+}
+
+/// Registers the class records `frameClassObject` reads.
+///
+/// # Safety
+/// `classes` must hold one class record pointer for each method of the frame table, for the rest
+/// of the run.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_init_frame_classes(classes: *const *const ClassMeta) {
+    METHOD_CLASSES.set(classes);
+}
+
+/// Registers the descriptors `frameDescriptor` reads.
+///
+/// # Safety
+/// `descriptors` must be laid out as `METHOD_DESCRIPTORS` describes, for the rest of the run.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_init_frame_descriptors(descriptors: *const u32) {
+    METHOD_DESCRIPTORS.set(descriptors);
+}
+
+/// The index of the method of frame `handle`.
+fn method_of(handle: i64) -> usize {
+    with_frames(|f| f.frames[frame_index(handle) as usize].method as usize)
+}
+
+/// `StackWalker.frameClassObject(long)`: the `Class` of the frame's class.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_stack_walk_class(frame: i64) -> *mut JrtObjectHeader {
+    let _entry = crate::throw_guard::enter_runtime_entry!(jrt_stack_walk_class);
+    let classes = METHOD_CLASSES.get();
+    assert!(
+        !classes.is_null(),
+        "a program that asks registers the classes"
+    );
+    // SAFETY: `jrt_init_frame_classes`'s caller guarantees one record per method.
+    let meta = unsafe { *classes.add(method_of(frame)) };
+    // SAFETY: `meta` is one of the program's static class records.
+    unsafe { crate::jrt_class_for_meta(meta) }
+}
+
+/// `StackWalker.frameDescriptor(long)`: the method descriptor of the frame's method.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_stack_walk_descriptor(frame: i64) -> *mut JrtObjectHeader {
+    let _entry = crate::throw_guard::enter_runtime_entry!(jrt_stack_walk_descriptor);
+    let offsets = METHOD_DESCRIPTORS.get();
+    assert!(
+        !offsets.is_null(),
+        "a program that asks registers the descriptors"
+    );
+    let method = method_of(frame);
+    let count = with_frames(|f| f.methods.len());
+    // SAFETY: `jrt_init_frame_descriptors`'s caller guarantees `count + 1` offsets, then bytes.
+    let bytes = unsafe {
+        let start = *offsets.add(method) as usize;
+        let end = *offsets.add(method + 1) as usize;
+        let data = offsets.add(count + 1) as *const u8;
+        slice::from_raw_parts(data.add(start), end - start)
+    };
+    alloc_string_joined(&[Piece::Text(table_text(bytes))])
+}
+
 /// Installs a decoded table of two frames for tests: `pkg.Cls.run(Cls.java:7)`, called from
 /// the library method `java.util.Lib.call`, which has no file. Its one call site is the
 /// return address 0x1000.
@@ -973,6 +1209,12 @@ pub(crate) fn install_test_frames() {
 mod tests {
     use super::*;
     use crate::frame_format::{write, write_optional};
+
+    #[test]
+    #[should_panic(expected = "a walk is read on the stack that opened it")]
+    fn a_walk_is_not_read_on_another_stack() {
+        assert_walks_stack(this_stack().wrapping_add(1));
+    }
 
     #[test]
     fn heapsort_orders_function_records() {

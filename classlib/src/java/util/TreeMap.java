@@ -739,13 +739,18 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
             if (!(o instanceof Entry<?, ?> entry)) {
                 return false;
             }
+            // brolgac: the map's own set asks for the value first, also for a key the map lacks; a
+            // view asks for the key first, and for the value only of a key it holds. So does the
+            // JVM, by tests/fixtures/MapUserCalls.java.
+            boolean own = this == owner.cachedEntrySet;
+            Object value = own ? entry.getValue() : null;
             Object key = entry.getKey();
             if (fromChecked && owner.isOutside(key, from, fromIncluded, false)
                     || toChecked && owner.isOutside(key, to, toIncluded, true)) {
                 return false;
             }
             TreeNode<?, V> node = owner.findExact(key);
-            return node != null && Objects.equals(node.getValue(), entry.getValue());
+            return node != null && Objects.equals(node.getValue(), own ? value : entry.getValue());
         }
 
         /** Looks the key up as contains does, so a key the ordering rejects throws instead of returning false. */

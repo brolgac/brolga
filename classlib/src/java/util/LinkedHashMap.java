@@ -144,7 +144,7 @@ public class LinkedHashMap<K, V> extends HashMap<K, V> implements SequencedMap<K
     /** In access order, moving an entry to the end is a structural modification, as documented. */
     @Override
     void entryUsed(HashEntry<K, V> entry) {
-        if (accessOrder && entry != tail) {
+        if (accessOrder && entry != tail && (indexes == null || holds(entry))) {
             linkEntry((LinkedHashMapEntry<K, V>) entry, false);
         }
     }
@@ -198,12 +198,15 @@ public class LinkedHashMap<K, V> extends HashMap<K, V> implements SequencedMap<K
     // the order exactly while its bucket holds it. equals() may have removed this one since it was
     // found, and linking it again would list a mapping the map does not have.
     private void linkEntry(LinkedHashMapEntry<K, V> entry, boolean first) {
-        HashEntry<K, V> held = elementData[entry.origKeyHash & (elementData.length - 1)];
-        while (held != entry) {
-            if (held == null) {
-                return;
+        // In a map with an index somewhere, the caller has asked holds().
+        if (indexes == null) {
+            HashEntry<K, V> held = elementData[entry.origKeyHash & (elementData.length - 1)];
+            while (held != entry) {
+                if (held == null) {
+                    return;
+                }
+                held = held.next;
             }
-            held = held.next;
         }
         if (first) {
             var p = entry.chainBackward;
@@ -338,11 +341,11 @@ public class LinkedHashMap<K, V> extends HashMap<K, V> implements SequencedMap<K
         }
         boolean added = entry == null;
         if (added) {
-            entry = (LinkedHashMapEntry<K, V>) append(k, hash, null, 0);
+            entry = (LinkedHashMapEntry<K, V>) appendAfterMiss(k, hash);
         }
         V old = entry.value;
         entry.value = v;
-        if (entry != (first ? head : tail)) {
+        if (entry != (first ? head : tail) && (indexes == null || holds(entry))) {
             linkEntry(entry, first);
         }
         if (added) {

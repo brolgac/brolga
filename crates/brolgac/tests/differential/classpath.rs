@@ -320,6 +320,13 @@ fn resources_match_java_cp() {
     }
 }
 
+/// A null key goes to a bundle of the program's own, also to a parent, and the library's bundles
+/// throw.
+#[test]
+fn a_null_key_reaches_a_bundle_of_the_programs_own() {
+    assert_fixture_parity_all_modes("BundleNullKey", &[]);
+}
+
 /// A `Control` of the program's own is called as on the JVM: each call, its arguments and its
 /// place among the others, through the cache, expiry, reloading and whatever a method throws.
 #[test]

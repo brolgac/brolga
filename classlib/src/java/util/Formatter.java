@@ -147,9 +147,17 @@ public final class Formatter implements Closeable, Flushable {
         List<Object> pieces = directives(format);
         Printer printer = new Printer(this, l, args);
         try {
+            // By probe, a target gets literal text as a range of the format string (fixture IoText). No
+            // program can tell at a StringBuilder or a plain PrintStream, which get the piece cut already.
+            boolean ranged = !(out instanceof StringBuilder) && out.getClass() != java.io.PrintStream.class;
+            // Where the literal text that comes next starts in the format string.
+            int at = 0;
             for (Object piece : pieces) {
                 if (piece instanceof Directive directive) {
                     printer.emit(directive);
+                    at = directive.end;
+                } else if (ranged) {
+                    out.append(format, at, at + ((String) piece).length());
                 } else {
                     out.append((String) piece);
                 }
@@ -201,6 +209,7 @@ public final class Formatter implements Closeable, Flushable {
             }
             Directive directive = new Directive();
             i = directive.read(format, percent + 1);
+            directive.end = i;
             pieces.add(directive);
         }
         return pieces;
@@ -218,6 +227,8 @@ public final class Formatter implements Closeable, Flushable {
         boolean upper;
         /** The suffix of a date and time conversion, or 0. */
         char timeField;
+        /** The index in the format string just past this directive. */
+        int end;
 
         /**
          * Reads one directive. A bad index, flag, width or precision is reported only once the

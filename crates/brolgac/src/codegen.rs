@@ -1039,18 +1039,34 @@ fn emit_to_module<M: Module>(
 
     let mut safepoint_tables = emit_safepoint_tables(module, &safepoints, &safepoint_offsets)?;
     safepoint_tables.below_check = crate::stack_check::below_check(largest_checked_frame);
+    let walker_runs = |class: &str, name: &str, descriptor: &str| {
+        state.runs(&mangle_method_symbol(class, name, descriptor))
+    };
     safepoint_tables.calls_c = c_main_func.is_some_and(|main| keeps_c_stack(ctx, main));
-    safepoint_tables.frame_table = Some(frame_table::emit_frame_table(
-        module,
-        &frame_sites,
-        &state.frames,
-    )?);
+    let (table, methods) = frame_table::emit_frame_table(module, &frame_sites, &state.frames)?;
+    safepoint_tables.frame_table = Some(table);
     if state.watches_c_calls {
         safepoint_tables.c_call_sites = Some(frame_table::emit_c_call_sites(
             module,
             &frame_sites,
             &state.frames,
         )?);
+    }
+    // Each side table is emitted only for a program that compiles the method that reads it.
+    if walker_runs("java/lang/StackWalker", "classOf", "(J)Ljava/lang/Class;") {
+        safepoint_tables.frame_classes = Some(frame_table::emit_method_classes(
+            module,
+            &methods,
+            &state.meta_datas,
+        )?);
+    }
+    if walker_runs(
+        "java/lang/StackWalker$Frame",
+        "getDescriptor",
+        "()Ljava/lang/String;",
+    ) {
+        safepoint_tables.frame_descriptors =
+            Some(frame_table::emit_method_descriptors(module, &methods)?);
     }
 
     let jrt_main = c_main_func
@@ -1781,6 +1797,9 @@ struct SafepointTables {
     offsets_len: usize,
     /// The `FrameTable` stack traces read.
     frame_table: Option<DataId>,
+    /// The side tables of the frame table that `StackWalker` reads.
+    frame_classes: Option<DataId>,
+    frame_descriptors: Option<DataId>,
     /// The deepest stack compiled code uses below a check that passed, which each task's stack
     /// holds between its limit and its guard page.
     below_check: usize,
@@ -1802,6 +1821,8 @@ fn emit_safepoint_tables<M: Module>(
             offsets_data: None,
             offsets_len: 0,
             frame_table: None,
+            frame_classes: None,
+            frame_descriptors: None,
             below_check: 0,
             calls_c: false,
             c_call_sites: None,
@@ -1877,6 +1898,8 @@ fn emit_safepoint_tables<M: Module>(
         offsets_data,
         offsets_len: offsets.len(),
         frame_table: None,
+        frame_classes: None,
+        frame_descriptors: None,
         below_check: 0,
         calls_c: false,
         c_call_sites: None,

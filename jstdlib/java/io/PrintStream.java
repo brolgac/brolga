@@ -425,9 +425,16 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
         return format(Locale.getDefault(Locale.Category.FORMAT), format, args);
     }
 
-    /** Formats into this stream through a Formatter that appends here. */
+    /**
+     * Formats into this stream through a Formatter that appends here. A closed stream only notes the
+     * error: by probe it asks no argument for its text and reads no format (fixture IoText).
+     */
     public PrintStream format(Locale l, String format, Object... args) {
         synchronized (this) {
+            if (out == null) {
+                failed = true;
+                return this;
+            }
             new Formatter((Appendable) this, l).format(l, format, args);
             return this;
         }

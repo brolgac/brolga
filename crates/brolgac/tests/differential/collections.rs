@@ -1,9 +1,17 @@
 //! Collections, streams, collectors, spliterators and concurrency utilities.
 
+use std::fs;
+use std::process::Command;
+
+use brolgac::OptConfig;
+use tempfile::TempDir;
+
 use super::common::{
     assert_differential_parity, assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
-    run_fixture_natively,
+    collect_files_with_ext, compile_program_to_executable_with_opts, javac_command,
+    run_fixture_natively, runtime_staticlib, stdlib_classes, stdlib_dir, workspace_root,
 };
+use crate::test_program::TestProgram;
 
 #[test]
 fn collections_and_optional_match_openjdk() {
@@ -314,6 +322,23 @@ fn locks_that_only_another_thread_could_release_throw_an_error_naming_the_call()
 #[test]
 fn concurrent_hash_map_contract_matches_openjdk() {
     assert_fixture_parity_all_modes("ConcurrentHashMapContract", &[]);
+}
+
+/// Thousands of keys with one hash code in a `ConcurrentHashMap` are added, found and removed,
+/// and a thread writes a key that another is computing.
+#[test]
+fn long_concurrent_bins_match_openjdk() {
+    assert_fixture_parity_all_modes("ConcurrentMapSameHash", &[]);
+}
+
+/// Random operations on a `ConcurrentHashMap` whose keys have few hash codes, with functions that
+/// change the map and throw, each compared with a list of pairs.
+#[test]
+fn long_concurrent_bins_match_a_list_of_pairs() {
+    assert_eq!(
+        run_fixture_natively("ConcurrentMapSameHashModel", &[], &[]).trim_end(),
+        "matches the list, one hash code held over 80 keys: true"
+    );
 }
 
 /// A `ConcurrentHashMap` compute is atomic while its function yields, so another thread's write
@@ -763,6 +788,30 @@ fn hashtable_defaults_match_openjdk() {
     assert_fixture_parity_all_modes("HashtableDefaults", &[]);
 }
 
+/// Every operation of `Hashtable` and `Properties` calls `hashCode` and `equals` on the program's
+/// keys and values as on the JVM.
+#[test]
+fn hashtable_calls_match_openjdk() {
+    assert_fixture_parity_all_modes("HashtableCalls", &[]);
+}
+
+/// `Properties.equals` asks the argument, its entries, the keys and the values what the JVM asks,
+/// and answers as the JVM does when a call throws or changes the table.
+#[test]
+fn properties_equals_matches_openjdk() {
+    assert_fixture_parity_all_modes("PropertiesEquals", &[]);
+}
+
+/// A `Hashtable` whose keys' `hashCode` and `equals` change it keeps every key it holds findable,
+/// once, and counted.
+#[test]
+fn hashtable_stays_consistent_when_a_callback_changes_it() {
+    assert_eq!(
+        run_fixture_natively("HashtableChanges", &[], &[]).trim_end(),
+        "consistent, over 30 keys held: true, changed from inside: true"
+    );
+}
+
 /// Which monitor each public method of `Vector`, `Stack`, `Hashtable`, `Properties`, the
 /// synchronized wrappers and their views takes, and whether its callbacks run under it, row for
 /// row against the JVM's lock map.
@@ -1129,10 +1178,195 @@ fn map_removal_during_equals_differs_from_openjdk_where_intended() {
     );
 }
 
+/// Hash maps and sets whose buckets are long enough to be indexed, in every result the JVM's map
+/// gives too.
+#[test]
+fn long_hash_buckets_match_openjdk() {
+    assert_fixture_parity_all_modes("MapSameHash", &[]);
+}
+
+/// Random operations on maps whose keys have few hash codes, each compared with a list of pairs,
+/// while the keys' compareTo answers at random and throws.
+#[test]
+fn long_hash_buckets_match_a_list_of_pairs() {
+    assert_eq!(
+        run_fixture_natively("MapSameHashModel", &[], &[]).trim_end(),
+        "144000 operations match, one hash code held over 80 keys: true"
+    );
+}
+
+/// Where a long bucket parts from OpenJDK 25 on purpose: no key is lost or doubled when compareTo
+/// disagrees with equals or throws, which the map never calls, and the iteration order stays the
+/// chain's.
+#[test]
+fn long_hash_buckets_differ_from_openjdk_where_intended() {
+    let mut expected: Vec<String> = [4, 12, 100, 1000]
+        .iter()
+        .map(|n| format!("lying {n}: found {n} size {n}"))
+        .collect();
+    expected.push("throwing: 50 100".to_owned());
+    expected.push("compareTo calls: 0".to_owned());
+    let listed = |values: &[u32]| {
+        let values: Vec<String> = values.iter().map(u32::to_string).collect();
+        format!("[{}]", values.join(", "))
+    };
+    for n in [12, 100] {
+        let all: Vec<u32> = (0..n).collect();
+        // A third is removed; computeIfAbsent() links at the head and put() at the end.
+        let mut changed = vec![0];
+        changed.extend((0..n).filter(|i| i % 3 != 0));
+        changed.push(3);
+        expected.push(format!("strings {n}: {}", listed(&all)));
+        expected.push(format!("plain {n}: {}", listed(&all)));
+        expected.push(format!("strings {n} changed: {}", listed(&changed)));
+    }
+    // The i-th key put is 64 times i * 37 % 60: even multiples stay, in the order they were put,
+    // and odd ones follow in theirs.
+    let (stayed, moved): (Vec<u32>, Vec<u32>) = (0..60).partition(|i| i * 37 % 60 % 2 == 0);
+    let split: Vec<u32> = stayed.into_iter().chain(moved).collect();
+    expected.push(format!("split: {}", listed(&split)));
+    expected.push("split found 60".to_owned());
+    assert_eq!(
+        run_fixture_natively("MapSameHashDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// hashCode() and equals() that change the map during a call on it, where the change makes the
+/// first index of a long bucket, drops the last one or empties the map.
+#[test]
+fn map_changes_from_hash_code_and_equals_match_openjdk() {
+    assert_fixture_parity_all_modes("MapHashChanges", &[]);
+}
+
+/// Where the same calls part from OpenJDK 25 on purpose: a read during whose hashCode() the table
+/// grows finds the key the map holds, and a map whose equals() removes the entry it then matches
+/// keeps every other mapping.
+#[test]
+fn map_changes_from_hash_code_and_equals_differ_from_openjdk_where_intended() {
+    const MAPS: [&str; 3] = ["HashMap", "LinkedHashMap", "LinkedHashMap"];
+    let mut expected = Vec::new();
+    for (op, result, sum) in [
+        ("get", "77", 677),
+        ("getOrDefault", "77", 677),
+        ("containsKey", "true", 677),
+        ("entryContains", "true", 677),
+        ("replace", "77", 605),
+        ("replaceMatch", "true", 605),
+        ("computeIfPresent", "78", 678),
+    ] {
+        for map in MAPS {
+            expected.push(format!(
+                "hashCode split {op} {map}: {result} calls 1 has true size 50 walked 50 sum {sum} found 49"
+            ));
+        }
+    }
+    // Each call with the maps, from this one of MAPS on, for which it differs.
+    for (op, result, first) in [
+        ("get", "77", 2),
+        ("getOrDefault", "77", 2),
+        ("remove", "77", 0),
+        ("removeMatch", "true", 0),
+        ("keyRemove", "true", 0),
+        ("entryRemove", "true", 0),
+        ("replace", "77", 2),
+        ("replaceMatch", "true", 2),
+        ("computeIfPresent", "78", 2),
+        ("compute", "78", 2),
+        ("computeIfAbsent", "77", 2),
+        ("merge", "81", 2),
+        ("put", "77", 2),
+        ("putIfAbsent", "77", 2),
+        ("putLast", "77", 1),
+        ("putFirst", "77", 1),
+    ] {
+        for map in &MAPS[first..] {
+            expected.push(format!(
+                "equals {op} {map}: {result} has false size 31 walked 31 sum 466 found 31"
+            ));
+        }
+    }
+    assert_eq!(
+        run_fixture_natively("MapHashChanges", &[("PART", "differences")], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+/// The tree beside a long bucket stays balanced through insertions and removals, holds a node for
+/// each entry, and is what a lookup searches. No program can see that, so the fixture is compiled
+/// into java.base.
+#[test]
+fn a_long_hash_bucket_is_searched_through_a_balanced_tree() {
+    let sources = workspace_root().join("tests/fixtures").join("library");
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    // Not cached: the run reads the built library, which the cache's key does not cover.
+    let javac = javac_command()
+        .args(["-proc:none", "--patch-module"])
+        .arg(format!(
+            "java.base={}:{}",
+            sources.display(),
+            stdlib_dir().display()
+        ))
+        .args(["-implicit:none", "-d"])
+        .arg(workdir.path())
+        .arg(sources.join("java").join("util/BucketIndexShape.java"))
+        .output()
+        .expect("failed to invoke javac");
+    assert!(
+        javac.status.success(),
+        "{}",
+        String::from_utf8_lossy(&javac.stderr)
+    );
+    let mut class_paths = Vec::new();
+    collect_files_with_ext(workdir.path(), "class", &mut class_paths);
+    let mut classes = stdlib_classes().to_vec();
+    for path in &class_paths {
+        classes.push(fs::read(path).expect("read fixture class"));
+    }
+    let executable = workdir.path().join("shape");
+    compile_program_to_executable_with_opts(
+        &classes,
+        "java/util/BucketIndexShape",
+        runtime_staticlib(),
+        &executable,
+        OptConfig::all_enabled(),
+    )
+    .unwrap_or_else(|e| panic!("BucketIndexShape compilation failed: {e}"));
+    let out = Command::new(&executable).test_output("BucketIndexShape");
+    assert!(out.status.success(), "BucketIndexShape failed: {out:?}");
+    let expected: String = ["strings", "longs", "doubles", "uuids", "integers"]
+        .iter()
+        .map(|name| format!("{name} ok, dropped true\n"))
+        .collect();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+}
+
 /// The calls that add a key, when equals() changes the map while the key is looked for.
 #[test]
 fn map_insertion_during_equals_matches_openjdk() {
     assert_fixture_parity_all_modes("MapPutDuringEquals", &[]);
+}
+
+/// The same for `ConcurrentHashMap`, which never lists a key twice, and for `Hashtable` after the
+/// changes that add no key.
+#[test]
+fn concurrent_map_and_hashtable_insertion_during_equals_matches_openjdk() {
+    assert_fixture_parity_all_modes("MapPutDuringEqualsTables", &[]);
+}
+
+/// Where a `Hashtable` parts from OpenJDK 25 on purpose: a key that equals() adds during a call is
+/// in the table once, and the size counts it once. The JVM's table can hold it twice.
+#[test]
+fn a_hashtable_holds_a_key_that_equals_adds_once() {
+    assert_eq!(
+        run_fixture_natively(
+            "MapPutDuringEqualsTables",
+            &[("COUNT_BROKEN_TABLES", "1")],
+            &[]
+        )
+        .trim_end(),
+        "0 of 780 calls left the table broken"
+    );
 }
 
 /// Where the same calls part from OpenJDK 25 on purpose: each key ends in the map once, where the

@@ -37,10 +37,6 @@ page = "LoggingConfiguration"
 code = true
 
 [[replacement]]
-page = "StackWalker"
-code = true
-
-[[replacement]]
 page = "TextSegmentation"
 code = true
 

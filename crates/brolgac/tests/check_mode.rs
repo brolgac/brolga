@@ -1436,6 +1436,9 @@ fn check_mode_clean_on_all_differential_fixtures() {
     // `resource_bundles_match_java_cp` checks it.
     let bundles_dir = fixtures_dir.join("resourcebundle");
     let gaps_dir = fixtures_dir.join("gaps");
+    // Fixtures under `library/` are classes of the library's packages, which their own tests
+    // compile into java.base.
+    let library_dir = fixtures_dir.join("library");
     // Fixtures under `findings/` stop at a finding on purpose; their own tests assert it.
     let findings_dir = fixtures_dir.join("findings");
     // Task fixtures compile with `lib/Tasks` and against the JVM's `TestHooks`, whose class the
@@ -1506,6 +1509,7 @@ fn check_mode_clean_on_all_differential_fixtures() {
                 && !f.starts_with(&file_type_detectors_dir)
                 && !f.starts_with(&bundles_dir)
                 && !f.starts_with(&findings_dir)
+                && !f.starts_with(&library_dir)
                 && (!f.starts_with(&tasks_dir) || f.parent() == Some(tasks_dir.as_path()))
         })
         .map(|f| Box::new(move || check_fixture(f)) as Box<dyn Fn() + Sync>)

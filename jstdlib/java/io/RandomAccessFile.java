@@ -1,5 +1,6 @@
 package java.io;
 
+import java.util.Objects;
 import brolga.internal.NativeFiles;
 
 /** Reads and writes a file at a position of the caller's choosing, unbuffered. */
@@ -35,6 +36,8 @@ public class RandomAccessFile implements DataOutput, DataInput, Closeable {
     }
 
     private static void checkRange(byte[] b, int off, int len) {
+        // By probe, a missing array is reported before a range that no array has (the fixture JavaIoFiles).
+        Objects.requireNonNull(b);
         if (off < 0 || len < 0 || len > b.length - off) {
             throw new IndexOutOfBoundsException();
         }

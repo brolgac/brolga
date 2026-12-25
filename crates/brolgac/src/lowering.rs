@@ -1472,6 +1472,9 @@ const ZONE_TABLE: &str = "brolga/internal/ZoneTable";
 /// Owner of the stack trace natives in `stack_trace.rs`.
 const THROWABLES: &str = "brolga/internal/Throwables";
 
+/// Owner of the walk natives in `stack_trace.rs`.
+const STACK_WALKER: &str = "java/lang/StackWalker";
+
 /// Owner of the natives that find a log record's source in `stack_trace.rs`.
 const PLATFORM_LOGGER: &str = "brolga/internal/PlatformLogger";
 
@@ -1891,6 +1894,51 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "(J)Ljava/lang/String;",
         "jrt_stack_trace_frame_method",
     ),
+    static_rt(STACK_WALKER, "open", "([J)Z", "jrt_stack_walk_open"),
+    static_rt(STACK_WALKER, "next", "([J)I", "jrt_stack_walk_next"),
+    static_rt(STACK_WALKER, "callerFrame", "()J", "jrt_stack_walk_caller"),
+    static_rt(
+        STACK_WALKER,
+        "frameClassObject",
+        "(J)Ljava/lang/Class;",
+        "jrt_stack_walk_class",
+    ),
+    static_rt(
+        STACK_WALKER,
+        "frameDescriptor",
+        "(J)Ljava/lang/String;",
+        "jrt_stack_walk_descriptor",
+    ),
+    static_rt(
+        STACK_WALKER,
+        "frameClass",
+        "(J)Ljava/lang/String;",
+        "jrt_stack_trace_frame_class",
+    ),
+    static_rt(
+        STACK_WALKER,
+        "frameMethod",
+        "(J)Ljava/lang/String;",
+        "jrt_stack_trace_frame_method",
+    ),
+    static_rt(
+        STACK_WALKER,
+        "frameFile",
+        "(J)Ljava/lang/String;",
+        "jrt_stack_trace_frame_file",
+    ),
+    static_rt(
+        STACK_WALKER,
+        "frameLine",
+        "(J)I",
+        "jrt_stack_trace_frame_line",
+    ),
+    static_rt(
+        STACK_WALKER,
+        "frameIsLibrary",
+        "(J)Z",
+        "jrt_stack_trace_frame_is_library",
+    ),
     static_rt(
         THROWABLES,
         "frames",
@@ -1989,6 +2037,12 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     ),
     static_rt("java/util/DefaultZone", "onMacOS", "()I", "jrt_on_macos"),
     static_rt("java/util/UUID", "randomBytes", "([B)V", "jrt_random_bytes"),
+    static_rt(
+        "java/security/SecureRandom",
+        "randomBytes",
+        "([B)V",
+        "jrt_random_bytes",
+    ),
     static_rt(
         crate::tasks::SCHEDULER_CLASS,
         "start",

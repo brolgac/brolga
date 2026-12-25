@@ -58,7 +58,6 @@ fn runtime_version_members_match_openjdk() {
     assert_fixture_parity_all_modes("RuntimeVersionMembers", &[]);
 }
 
-/// Link the test functions into the executable so the dynamic ASan runtime still loads first.
 fn program_with_fixed_entropy(class: &str) -> (TempDir, PathBuf) {
     const SOURCE: &str = "\
 #define _GNU_SOURCE
@@ -86,18 +85,27 @@ ssize_t getrandom(void *buf, size_t len, unsigned int flags) {
     return len;
 }
 ";
+    program_with_c_functions(class, SOURCE)
+}
+
+/// Link the test functions into the executable so the dynamic ASan runtime still loads first.
+fn program_with_c_functions(class: &str, source: &str) -> (TempDir, PathBuf) {
     let (workdir, binaries) = javac_with_stdlib(&[fixture(&format!("{class}.java"))]);
     let dir = workdir.path();
     let exe = dir.join(class);
     let runtime = dir.join("runtime.ld");
-    fs::write(dir.join("clock.c"), SOURCE).expect("write test functions");
-    run_tool(dir, "cc", &["-c", "-fPIC", "-o", "clock.o", "clock.c"]);
-    // Include the object unconditionally, even if libasan also defines clock_gettime.
+    fs::write(dir.join("functions.c"), source).expect("write test functions");
+    run_tool(
+        dir,
+        "cc",
+        &["-c", "-fPIC", "-o", "functions.o", "functions.c"],
+    );
+    // Include the object unconditionally, even if libasan also defines one of the functions.
     fs::write(
         &runtime,
         format!(
             "INPUT(\"{}\" \"{}\")",
-            dir.join("clock.o").display(),
+            dir.join("functions.o").display(),
             runtime_staticlib().display()
         ),
     )
@@ -175,6 +183,148 @@ fn table_witnesses_need_no_random_seed() {
         .env("BROLGAC_TEST_ENTROPY", "fail")
         .test_output("UnseededRandom prime check");
     assert_same_output("table witnesses", &out, &jvm);
+}
+
+#[test]
+fn secure_random_matches_openjdk() {
+    assert_fixture_parity_all_modes("SecureRandoms", &[]);
+}
+
+/// Each draw is one call of the C library's `getrandom`, and the values returned are made of the bytes it gave. A
+/// short or interrupted call is completed, and a failing one ends the program before it prints.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a GNU `ld` script links a C `getrandom` in"
+)]
+fn secure_random_returns_the_bytes_the_kernel_gives() {
+    // The byte at each place of the stream is fixed, however the calls split it.
+    const SOURCE: &str = "\
+#define _GNU_SOURCE
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/random.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+ssize_t getrandom(void *buf, size_t len, unsigned int flags) {
+    static unsigned given, calls;
+    const char *mode = getenv(\"BROLGAC_TEST_KERNEL\");
+    if (!mode || flags) return syscall(SYS_getrandom, buf, len, flags);
+    calls++;
+    fprintf(stderr, \"getrandom %zu\\n\", len);
+    if (strcmp(mode, \"fails\") == 0 || (strcmp(mode, \"breaks\") == 0 && calls > 1)) {
+        errno = EIO;
+        return -1;
+    }
+    if (strcmp(mode, \"empty\") == 0) return 0;
+    if (strcmp(mode, \"interrupted\") == 0 && calls % 2 == 1) {
+        errno = EINTR;
+        return -1;
+    }
+    if ((strcmp(mode, \"short\") == 0 || strcmp(mode, \"breaks\") == 0) && len > 3) len = 3;
+    for (size_t i = 0; i < len; i++) ((unsigned char *)buf)[i] = (unsigned char)(0x90 + 7 * given++);
+    return len;
+}
+";
+    let (_workdir, exe) = program_with_c_functions("SecureRandomKernel", SOURCE);
+    let run = |mode: &str| {
+        Command::new(&exe)
+            .env("BROLGAC_TEST_KERNEL", mode)
+            .test_output("SecureRandomKernel")
+    };
+
+    let mut given = 0u32;
+    let mut take = |count: usize| -> Vec<u8> {
+        (0..count)
+            .map(|_| {
+                let byte = (0x90 + 7 * given).to_le_bytes()[0];
+                given += 1;
+                byte
+            })
+            .collect()
+    };
+    let int = |bytes: Vec<u8>| i32::from_be_bytes(bytes.try_into().expect("four bytes"));
+    let array = |bytes: Vec<u8>| {
+        let signed: Vec<String> = bytes
+            .iter()
+            .map(|&b| i8::from_le_bytes([b]).to_string())
+            .collect();
+        format!("[{}]", signed.join(", "))
+    };
+    let double = |high: i32, low: i32| {
+        let top = i64::from(high.cast_unsigned() >> 6);
+        let bottom = i64::from(low.cast_unsigned() >> 5);
+        (((top << 27) + bottom) as f64 * 2f64.powi(-53)).to_bits()
+    };
+
+    let mut expected = vec![
+        "start".to_string(),
+        array(take(17)),
+        int(take(4)).to_string(),
+    ];
+    let high = i64::from(int(take(4)));
+    expected.push(((high << 32) + i64::from(int(take(4)))).to_string());
+    expected.push((take(1)[0] >= 0x80).to_string());
+    let three = take(3);
+    let float = u32::from_be_bytes([0, three[0], three[1], three[2]]) as f32 * 2f32.powi(-24);
+    expected.push(float.to_bits().to_string());
+    expected.push(double(int(take(4)), int(take(4))).to_string());
+    expected.push((int(take(4)).cast_unsigned() >> 26).to_string());
+    expected.push(array(take(5)));
+    expected.push(array(take(3)));
+    expected.push(format!("[{}, {}]", int(take(4)), int(take(4))));
+    expected.push(double(int(take(4)), int(take(4))).to_string());
+    for _ in 0..3 {
+        expected.push(int(take(4)).to_string());
+    }
+    for name in ["SHA1PRNG", "sha1prng"] {
+        expected.push(format!("{name} SecureRandom not available"));
+        expected.push(format!("no such algorithm: {name} for provider SUN"));
+    }
+    expected.push("end".to_string());
+    let expected = format!("{}\n", expected.join("\n"));
+
+    let calls = |out: &std::process::Output| -> Vec<usize> {
+        String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .map(|line| {
+                let length = line.strip_prefix("getrandom ").expect("a logged call");
+                length.parse().expect("a length")
+            })
+            .collect()
+    };
+    let whole = run("whole");
+    assert!(whole.status.success(), "{whole:?}");
+    assert_eq!(String::from_utf8_lossy(&whole.stdout), expected);
+    let lengths = calls(&whole);
+    let fixed = [17, 4, 4, 4, 1, 3, 4, 4, 4, 5, 3, 4, 4, 4, 4, 4, 4, 4];
+    assert_eq!(lengths[..fixed.len()], fixed);
+    // The polar method draws two doubles for each try.
+    let gaussian = &lengths[fixed.len()..];
+    assert!(
+        !gaussian.is_empty() && gaussian.len() % 4 == 0,
+        "{lengths:?}"
+    );
+    assert!(gaussian.iter().all(|&length| length == 4), "{lengths:?}");
+
+    for mode in ["short", "interrupted"] {
+        let out = run(mode);
+        assert!(out.status.success(), "{mode}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{mode}");
+    }
+    for (mode, report) in [
+        ("fails", "getrandom failed"),
+        ("breaks", "getrandom failed"),
+        ("empty", "getrandom returned 0"),
+    ] {
+        let out = run(mode);
+        assert!(!out.status.success(), "{mode}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "start\n", "{mode}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(report), "{mode}: {stderr}");
+    }
 }
 
 #[test]
@@ -398,6 +548,95 @@ fn stack_traces_of_program_classes_in_jdk_package_names_match_openjdk() {
     let workdir = TempDir::new().expect("failed to create temp dir");
     compile_java_stages(&[sources], workdir.path());
     assert_class_dir_parity_all_modes(workdir.path(), "StackTracePackages", &[], None);
+}
+
+#[test]
+fn stack_walker_frames_and_members_match_openjdk() {
+    assert_fixture_parity_all_modes("StackWalking", &[]);
+}
+
+/// Without optimization the runtime keeps every function and shim as a frame of its own, which
+/// the tests' usual runtime inlines away. A walk must start the same with either.
+#[test]
+fn stack_walker_starts_with_an_unoptimized_runtime() {
+    let root = workspace_root();
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| root.join("target"), PathBuf::from)
+        .join("unoptimized-runtime");
+    let built = Command::new("cargo")
+        .args([
+            "build",
+            "--profile",
+            "dev",
+            "-p",
+            "brolga-rt",
+            "--target-dir",
+        ])
+        .arg(&target_dir)
+        .current_dir(&root)
+        .status()
+        .expect("failed to invoke cargo build -p brolga-rt");
+    assert!(built.success(), "building the unoptimized runtime failed");
+
+    let (workdir, classes) = javac_with_stdlib(&[fixture("StackWalking.java")]);
+    let jvm = oracle::java()
+        .arg("-cp")
+        .arg(workdir.path())
+        .arg("StackWalking")
+        .output()
+        .expect("failed to invoke java");
+    let exe = workdir.path().join("StackWalking");
+    compile_program_to_executable_with_opts(
+        &classes,
+        "StackWalking",
+        &target_dir.join("debug/libbrolga_rt.a"),
+        &exe,
+        OptConfig::all_enabled(),
+    )
+    .expect("brolgac compilation failed");
+    let native = Command::new(&exe).test_output("StackWalking");
+    assert_same_output("unoptimized runtime", &native, &jvm);
+}
+
+/// A frame table the allocator has no memory to decode is not a missing caller. No JVM run can
+/// stand for it: the preloaded library refuses the runtime's own allocations.
+#[test]
+fn stack_walk_refused_the_frame_table_says_memory_ran_out() {
+    // AddressSanitizer brings its own `malloc`, which the library cannot stand in front of.
+    if under_asan() || !on_linux("needs a macOS port: the library defines `malloc`") {
+        return;
+    }
+    let (workdir, classes) = javac_with_stdlib(&[fixture("WalkRefused.java")]);
+    let library = build_library(
+        workdir.path(),
+        "refuse_allocations",
+        include_str!("refuse_allocations.c"),
+    );
+    let exe = workdir.path().join("WalkRefused");
+    compile_program_to_executable_with_opts(
+        &classes,
+        "WalkRefused",
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+    )
+    .expect("brolgac compilation failed");
+    let mut command = Command::new(&exe);
+    // A stress collection would decode the table before the library refuses anything.
+    command.env("JRT_GC_STRESS", "0");
+    platform::preload(&mut command, &library);
+    let output = command.test_output("WalkRefused");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "OutOfMemoryError: Java heap space\nWalkRefused\n",
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_started_threads_traces_hold_no_frame_the_jdk_lacks() {
+    assert_fixture_parity_all_modes("ThreadStackTraces", &[]);
 }
 
 #[test]
@@ -2897,6 +3136,14 @@ fn a_virtual_thread_executor_matches_openjdk() {
 #[test]
 fn thread_pool_executor_matches_openjdk() {
     assert_fixture_parity_all_modes("ThreadPoolMethods", &[]);
+}
+
+/// A shut-down pool terminates when `remove`, `purge` or `execute` takes its last queued task
+/// while its threads wait; then seeded rounds of random calls, which account for every task and
+/// for one `terminated` call each.
+#[test]
+fn a_shut_down_pool_ends_when_its_last_queued_task_is_taken_out() {
+    assert_fixture_parity_all_modes("ThreadPoolDrain", &[]);
 }
 
 /// `setCorePoolSize`: its errors, how many threads a larger core size starts for the queued

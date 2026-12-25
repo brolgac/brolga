@@ -32,7 +32,7 @@ public class DecimalFormat extends NumberFormat {
     private Affix negativePrefix;
     private Affix negativeSuffix;
     private int multiplier = 1;
-    private int groupingSize;
+    private int groupingSize = 3;
     private boolean decimalSeparatorAlwaysShown;
     private boolean parseBigDecimal;
     private boolean useExponent;
@@ -46,11 +46,12 @@ public class DecimalFormat extends NumberFormat {
         this(pattern, DecimalFormatSymbols.getInstance(Locale.getDefault(Locale.Category.FORMAT)));
     }
 
-    // The constructor applies the pattern through applyPattern, which a subclass could override.
+    // By probe the constructor calls the digit, grouping and separator setters, which a subclass
+    // can override, and not applyPattern (fixture DecimalFormatCalls).
     @SuppressWarnings("this-escape")
     public DecimalFormat(String pattern, DecimalFormatSymbols symbols) {
         this.symbols = (DecimalFormatSymbols) symbols.clone();
-        applyPattern(pattern);
+        new PatternReader(pattern).read();
     }
 
     /**
@@ -230,7 +231,8 @@ public class DecimalFormat extends NumberFormat {
                 translated.append(c);
             }
         }
-        applyPattern(translated.toString());
+        // As on the JVM, an override of applyPattern is not called.
+        new PatternReader(translated.toString()).read();
     }
 
     /** Reads one pattern into this format's settings. */
@@ -259,7 +261,7 @@ public class DecimalFormat extends NumberFormat {
             readNumber(number);
             Affix suffix = readAffix(number);
             // A suffix can go back to the number, so the last grouping digits are known only now.
-            if (number.grouped && number.groupDigits == 0) {
+            if (number.misplaced || number.grouped && number.groupDigits == 0) {
                 throw malformed("Malformed pattern");
             }
             Affix negPrefix = null;
@@ -291,9 +293,9 @@ public class DecimalFormat extends NumberFormat {
             if (negPrefix != null) {
                 negativePrefix = negPrefix;
                 negativeSuffix = negSuffix;
-            } else if (exponentRunLength > 0) {
-                // Unquoted 'E's right after the exponent digits belong to the suffix. The JDK leaves them
-                // out of the derived negative suffix, and the derived negative prefix gets no minus sign.
+            } else if (exponentRunLength > 0 && !negativePart) {
+                // Unquoted 'E's right after the exponent digits belong to the suffix. In a pattern with no
+                // ';' the JDK leaves them out of the negative suffix, and its prefix gets no minus sign.
                 String text = suffix.pattern();
                 negativePrefix = prefix;
                 negativeSuffix = Affix.ofPattern(text.substring(0, exponentRunStart)
@@ -324,20 +326,21 @@ public class DecimalFormat extends NumberFormat {
             }
         }
 
+        /**
+         * The empty pattern leaves the multiplier and both grouping settings as they are, so a new
+         * format has grouping by threes (fixture DecimalFormatEquals).
+         */
         private void readEmpty() {
             positivePrefix = Affix.ofPattern("");
             positiveSuffix = Affix.ofPattern("");
             negativePrefix = Affix.ofPattern("-");
             negativeSuffix = Affix.ofPattern("");
-            multiplier = 1;
             useExponent = false;
             decimalSeparatorAlwaysShown = false;
-            groupingSize = 3;
-            setGroupingUsed(true);
-            setMaximumIntegerDigits(Integer.MAX_VALUE);
             setMinimumIntegerDigits(0);
-            setMaximumFractionDigits(LIMITED_FRACTION_PLACES);
+            setMaximumIntegerDigits(Integer.MAX_VALUE);
             setMinimumFractionDigits(0);
+            setMaximumFractionDigits(LIMITED_FRACTION_PLACES);
         }
 
         private IllegalArgumentException malformed(String what) {
@@ -438,7 +441,11 @@ public class DecimalFormat extends NumberFormat {
             text.append(c);
         }
 
-        /** Reads number characters into {@code part}, at the start or when a suffix goes back to the number. */
+        /**
+         * Reads number characters into {@code part}, at the start or when a suffix goes back to the number.
+         * A '0' after a '#' that followed a '0' is refused at once. Other misplaced characters are refused
+         * after the suffix, so a later error is the one reported (fixture DecimalFormatEquals).
+         */
         private void readNumber(NumberPart part) {
             // A second 'E' ends an exponent read by this call, but an exponent read before the suffix
             // cannot be followed by another one.
@@ -446,20 +453,20 @@ public class DecimalFormat extends NumberFormat {
             while (i < pattern.length()) {
                 char c = pattern.charAt(i);
                 if (c == '#') {
+                    part.hashAfterZero |= part.integerZeros + part.fractionZeros > 0;
                     if (part.decimal) {
                         part.fractionOptional++;
                     } else {
-                        if (part.integerZeros > 0) {
-                            throw malformed("Malformed pattern");
-                        }
+                        part.misplaced |= part.integerZeros > 0;
                         part.integerOptional++;
                         part.groupDigits++;
                     }
                 } else if (c == '0') {
+                    if (part.hashAfterZero) {
+                        throw malformed("Unexpected '0' in pattern");
+                    }
                     if (part.decimal) {
-                        if (part.fractionOptional > 0) {
-                            throw malformed("Unexpected '0' in pattern");
-                        }
+                        part.misplaced |= part.fractionOptional > 0;
                         part.fractionZeros++;
                     } else {
                         part.integerZeros++;
@@ -467,10 +474,11 @@ public class DecimalFormat extends NumberFormat {
                     }
                 } else if (c == ',') {
                     if (part.decimal) {
-                        throw malformed("Malformed pattern");
+                        part.misplaced = true;
+                    } else {
+                        part.grouped = true;
+                        part.groupDigits = 0;
                     }
-                    part.grouped = true;
-                    part.groupDigits = 0;
                 } else if (c == '.') {
                     if (part.decimal) {
                         throw malformed("Multiple decimal separators in pattern");
@@ -482,6 +490,9 @@ public class DecimalFormat extends NumberFormat {
                             throw malformed("Multiple exponential symbols in pattern");
                         }
                         break;
+                    }
+                    if (part.integerOptional + part.integerZeros + part.fractionOptional + part.fractionZeros == 0) {
+                        throw malformed("Malformed exponential pattern");
                     }
                     int start = ++i;
                     while (i < pattern.length() && pattern.charAt(i) == '0') {
@@ -510,11 +521,12 @@ public class DecimalFormat extends NumberFormat {
         int exponentDigits;
         boolean grouped;
         boolean decimal;
+        boolean hashAfterZero;
+        boolean misplaced;
 
         void apply() {
             int integerDigits = integerOptional + integerZeros;
             int fractionDigits = fractionZeros + fractionOptional;
-            decimalSeparatorAlwaysShown = decimal && (integerDigits == 0 || fractionDigits == 0);
             int minInteger = integerZeros;
             int minFraction = fractionZeros;
             if (integerZeros == 0 && fractionZeros == 0 && decimal) {
@@ -527,11 +539,14 @@ public class DecimalFormat extends NumberFormat {
             useExponent = exponentDigits > 0;
             exponentWidth = exponentDigits;
             groupingSize = grouped ? groupDigits : 0;
-            setGroupingUsed(grouped);
-            setMaximumIntegerDigits(useExponent ? integerDigits : Integer.MAX_VALUE);
+            // The order and the getter's part in the maximum were found by probe.
             setMinimumIntegerDigits(minInteger);
+            setMaximumIntegerDigits(useExponent
+                    ? getMinimumIntegerDigits() + (integerDigits - minInteger) : Integer.MAX_VALUE);
             setMaximumFractionDigits(fractionDigits);
             setMinimumFractionDigits(minFraction);
+            setGroupingUsed(grouped);
+            setDecimalSeparatorAlwaysShown(decimal && (integerDigits == 0 || fractionDigits == 0));
         }
     }
 
@@ -554,7 +569,8 @@ public class DecimalFormat extends NumberFormat {
         if (useExponent) {
             count = getMaximumIntegerDigits();
         } else {
-            count = grouped ? Math.max(groupingSize, minInteger) + 1 : minInteger + 1;
+            // By probe, the grouping size widens the number even when grouping is off.
+            count = Math.max(groupingSize, minInteger) + 1;
         }
         for (int position = count; position > 0; position--) {
             number.append(position <= minInteger ? zero : digit);
@@ -787,15 +803,19 @@ public class DecimalFormat extends NumberFormat {
 
     @Override
     public final StringBuffer format(Object number, StringBuffer toAppendTo, FieldPosition pos) {
-        Fields fields = new Fields();
-        String text = formatObject(number, fields, toAppendTo.length());
-        fields.locate(pos);
-        return toAppendTo.append(text);
+        // By probe, only a big value stays here. NumberFormat gives any other to format(long, ...)
+        // or format(double, ...), which a subclass can override (fixture DecimalFormatCalls).
+        if (number instanceof BigDecimal || number instanceof BigInteger big && big.bitLength() >= 64) {
+            Fields fields = new Fields();
+            String text = formatObject(number, fields, toAppendTo.length());
+            fields.locate(pos);
+            return toAppendTo.append(text);
+        }
+        return super.format(number, toAppendTo, pos);
     }
 
     private String formatObject(Object number, Fields fields, int base) {
-        if (number instanceof Long || number instanceof Integer || number instanceof Short
-                || number instanceof Byte) {
+        if (holdsLong(number)) {
             return formatLong(((Number) number).longValue(), fields, base);
         } else if (number instanceof BigDecimal decimal) {
             BigDecimal product = decimal.multiply(BigDecimal.valueOf(multiplier));
@@ -827,8 +847,15 @@ public class DecimalFormat extends NumberFormat {
 
     @Override
     public AttributedCharacterIterator formatToCharacterIterator(Object obj) {
+        Objects.requireNonNull(obj, "formatToCharacterIterator must be passed non-null object");
+        // By probe, the iterator takes these classes only: format(Object) takes any other Number by its
+        // doubleValue(), and here it is refused unasked (the fixture TextFormats).
+        if (!(holdsLong(obj) || obj instanceof Double || obj instanceof Float || obj instanceof BigDecimal
+                || obj instanceof BigInteger)) {
+            throw new IllegalArgumentException("Cannot format given Object as a Number");
+        }
         Fields fields = new Fields();
-        AttributedString text = new AttributedString(formatObject(Objects.requireNonNull(obj), fields, 0));
+        AttributedString text = new AttributedString(formatObject(obj, fields, 0));
         for (int n = 0; n < fields.fields.size(); n++) {
             int[] span = fields.spans.get(n);
             if (span[0] < span[1]) {
@@ -876,7 +903,8 @@ public class DecimalFormat extends NumberFormat {
 
     /** The rounding mode that rounds a magnitude the way the configured mode rounds the signed value. */
     private RoundingMode magnitudeMode(boolean negative) {
-        RoundingMode mode = getRoundingMode();
+        // By probe, formatting does not ask a subclass for the mode.
+        RoundingMode mode = super.getRoundingMode();
         if (negative && mode == RoundingMode.CEILING) {
             return RoundingMode.FLOOR;
         }
@@ -893,16 +921,16 @@ public class DecimalFormat extends NumberFormat {
     private void appendNumber(StringBuilder out, Decimal digits, ExactValue exact, boolean negative, boolean limited,
             Fields fields, int base) {
         RoundingMode mode = magnitudeMode(negative);
-        int maxInteger = getMaximumIntegerDigits();
-        int minInteger = getMinimumIntegerDigits();
-        int maxFraction = getMaximumFractionDigits();
-        int minFraction = getMinimumFractionDigits();
-        if (limited) {
-            maxInteger = Math.min(maxInteger, LIMITED_INTEGER_PLACES);
-            minInteger = Math.min(minInteger, LIMITED_INTEGER_PLACES);
-            maxFraction = Math.min(maxFraction, LIMITED_FRACTION_PLACES);
-            minFraction = Math.min(minFraction, LIMITED_FRACTION_PLACES);
-        }
+        // By probe, only a BigDecimal or BigInteger asks a subclass's digit getters
+        // (fixture DecimalFormatCalls).
+        int maxInteger = limited ? Math.min(super.getMaximumIntegerDigits(), LIMITED_INTEGER_PLACES)
+                : getMaximumIntegerDigits();
+        int minInteger = limited ? Math.min(super.getMinimumIntegerDigits(), LIMITED_INTEGER_PLACES)
+                : getMinimumIntegerDigits();
+        int maxFraction = limited ? Math.min(super.getMaximumFractionDigits(), LIMITED_FRACTION_PLACES)
+                : getMaximumFractionDigits();
+        int minFraction = limited ? Math.min(super.getMinimumFractionDigits(), LIMITED_FRACTION_PLACES)
+                : getMinimumFractionDigits();
         if (useExponent) {
             appendScientific(out, digits, exact, mode, maxInteger, minInteger, maxFraction, minFraction, fields, base);
         } else {
@@ -1206,7 +1234,7 @@ public class DecimalFormat extends NumberFormat {
                 return negative != multiplier < 0 ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
             }
             String text = digits.isEmpty() ? "0" : digits.toString();
-            if (parseBigDecimal) {
+            if (isParseBigDecimal()) {
                 BigDecimal value = new BigDecimal(new BigInteger(text), (int) -scale);
                 if (multiplier != 1) {
                     BigDecimal by = BigDecimal.valueOf(multiplier);
@@ -1221,7 +1249,7 @@ public class DecimalFormat extends NumberFormat {
             BigDecimal exact = new BigDecimal(new BigInteger(text), (int) Math.max(Math.min(-scale,
                     Integer.MAX_VALUE), Integer.MIN_VALUE));
             boolean zero = exact.signum() == 0;
-            if (!(negative && zero) || isParseIntegerOnly()) {
+            if (isParseIntegerOnly() || !(negative && zero)) {
                 BigDecimal signed = negative ? exact.negate() : exact;
                 BigInteger whole = null;
                 if (signed.compareTo(BigDecimal.valueOf(Long.MIN_VALUE)) >= 0
@@ -1271,7 +1299,6 @@ public class DecimalFormat extends NumberFormat {
         boolean monetary = monetary();
         char point = monetary ? symbols.getMonetaryDecimalSeparator() : symbols.getDecimalSeparator();
         char comma = monetary ? symbols.getMonetaryGroupingSeparator() : symbols.getGroupingSeparator();
-        boolean grouped = isGroupingUsed();
         Scanned number = new Scanned();
         boolean any = false;
         // The last grouping separator with no digit after it.
@@ -1285,7 +1312,8 @@ public class DecimalFormat extends NumberFormat {
                 number.append(digit);
                 any = true;
                 dangling = -1;
-            } else if (grouped && text.charAt(i) == comma && comma != point) {
+            } else if (text.charAt(i) == comma && comma != point && isGroupingUsed()) {
+                // By probe, a subclass is asked about grouping only at a separator.
                 dangling = i;
             } else {
                 break;
@@ -1320,7 +1348,7 @@ public class DecimalFormat extends NumberFormat {
         // The exponent, which needs at least one digit. A second separator ends the number instead.
         String mark = symbols.getExponentSeparator();
         boolean separator = i < text.length()
-                && (text.charAt(i) == point || grouped && text.charAt(i) == comma);
+                && (text.charAt(i) == point || text.charAt(i) == comma && isGroupingUsed());
         if (!separator && text.startsWith(mark, i)) {
             int at = i + mark.length();
             boolean minus = at < text.length() && text.charAt(at) == symbols.getMinusSign();

@@ -1051,6 +1051,15 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             .expect("the frame table is emitted before the C-ABI `main`");
         let frame_table = self.data_address(frame_table);
         self.call_runtime_void("jrt_init_frame_table", &[frame_table])?;
+        for (data, init) in [
+            (tables.frame_classes, "jrt_init_frame_classes"),
+            (tables.frame_descriptors, "jrt_init_frame_descriptors"),
+        ] {
+            if let Some(data) = data {
+                let data = self.data_address(data);
+                self.call_runtime_void(init, &[data])?;
+            }
+        }
 
         // The runtime's class table comes first, because interning the literals below
         // allocates strings, which carry String's record.

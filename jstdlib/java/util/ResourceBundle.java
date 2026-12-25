@@ -112,9 +112,12 @@ public abstract class ResourceBundle {
         return (String[]) getObject(key);
     }
 
-    /** Looks up the parent chain; a missing key names the class of the chain's last bundle. */
+    /**
+     * Looks up the parent chain; a missing key names the class of the chain's last bundle. A null
+     * key goes to each bundle, which may answer it or throw, by probe
+     * (tests/fixtures/BundleNullKey.java).
+     */
     public final Object getObject(String key) {
-        Objects.requireNonNull(key);
         ResourceBundle bundle = this;
         ResourceBundle last;
         do {
