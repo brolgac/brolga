@@ -867,6 +867,13 @@ fn enum_pattern_switches_match_openjdk() {
     assert_fixture_parity_all_modes("EnumPatternSwitches", &[]);
 }
 
+/// `javac` gives the constants of a pattern switch on a `Character`, a `Byte` or a `Short` as `int`
+/// labels, as it does for an `Integer`.
+#[test]
+fn constants_of_a_pattern_switch_on_a_box_match_openjdk() {
+    assert_fixture_parity_all_modes("SwitchBoxLabels", &[]);
+}
+
 /// A package-private method is overridden only from its own run-time package (JVMS §5.4.5), in
 /// the shapes of j2cl's `packageprivatemethods` test.
 #[test]
