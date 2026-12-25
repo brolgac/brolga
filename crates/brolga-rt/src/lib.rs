@@ -27,6 +27,7 @@ mod platform;
 pub mod privilege;
 pub mod processors;
 pub mod proof_checks;
+pub mod reflect_arrays;
 pub mod resources;
 pub mod runtime_writes;
 mod sched;
@@ -48,6 +49,7 @@ use crate::case_locale::CaseLocale;
 
 use std::{
     cell::RefCell,
+    cell::UnsafeCell,
     collections::HashMap,
     ffi::{CStr, c_char},
     fmt::{self, Write as _},
@@ -61,15 +63,15 @@ use std::{
 
 use crate::gc::{
     ARRAY_PAYLOAD_OFFSET, CLASS_FLAG_ARRAY, CLASS_FLAG_INTERFACE, CLASS_FLAG_PRIMITIVE,
-    CLASS_FLAG_STRING, CLASS_MODIFIERS_SHIFT, ClassMeta, EMPTY_EULER_INTERVAL, EnumValues,
-    ITableEntry, JrtArrayHeader, JrtClassHeader, JrtObjectHeader, JrtStringHeader,
-    RuntimeClassMetas, STRING_PAYLOAD_OFFSET, THROWABLE_CAUSE_OFFSET, THROWABLE_CAUSE_SET_OFFSET,
-    THROWABLE_DETAIL_MSG_OFFSET, THROWABLE_STACK_TRACE_DISABLED_OFFSET,
-    THROWABLE_SUPPRESSED_OFFSET, THROWABLE_SUPPRESSION_DISABLED_OFFSET, alloc_string_from_utf16,
-    alloc_string_with, get_or_alloc_class_object, get_pending_exception, intern_string_utf16,
-    jrt_alloc_array, jrt_alloc_object, lookup_enum_values, register_enum_values,
-    runtime_class_meta, set_pending_exception, set_runtime_class_metas, string_utf16_slice,
-    with_gc_roots,
+    CLASS_FLAG_STRING, CLASS_MODIFIERS_SHIFT, ClassMeta, ClassRelations, EMPTY_EULER_INTERVAL,
+    EnumValues, FAULT_NONE, ITableEntry, JrtArrayHeader, JrtClassHeader, JrtObjectHeader,
+    JrtStringHeader, LoadFault, NESTING_TOP_LEVEL, RuntimeClassMetas, STRING_PAYLOAD_OFFSET,
+    THROWABLE_CAUSE_OFFSET, THROWABLE_CAUSE_SET_OFFSET, THROWABLE_DETAIL_MSG_OFFSET,
+    THROWABLE_STACK_TRACE_DISABLED_OFFSET, THROWABLE_SUPPRESSED_OFFSET,
+    THROWABLE_SUPPRESSION_DISABLED_OFFSET, alloc_string_from_utf16, alloc_string_with,
+    get_or_alloc_class_object, get_pending_exception, intern_string_utf16, jrt_alloc_array,
+    jrt_alloc_object, lookup_enum_values, register_enum_values, runtime_class_meta,
+    set_pending_exception, set_runtime_class_metas, string_utf16_slice, with_gc_roots,
 };
 use crate::runtime_writes::{debug_assert_runtime_class, write_field};
 use crate::stack_text::{NumberText, StackText, integer_text};
@@ -1988,8 +1990,23 @@ static CLASS_ITABLE: [ITableEntry; 1] = [ITableEntry {
     methods: ptr::null(),
 }];
 
+/// The record of `java.lang.Class`. A program that can ask a `Class` object about an interface of
+/// `java.lang.reflect` rewrites its itable once, with [`jrt_set_class_itable`].
+#[repr(transparent)]
+pub struct ClassRecord(UnsafeCell<ClassMeta>);
+
+// SAFETY: The one write happens in C `main` before any Java code runs, and in tests and the JIT
+// under the lock that lets one program run at a time.
+unsafe impl Sync for ClassRecord {}
+
+impl ClassRecord {
+    pub const fn get(&self) -> *const ClassMeta {
+        self.0.get()
+    }
+}
+
 #[unsafe(export_name = "jmeta_java_lang_Class")]
-pub static CLASS_CLASS_META: ClassMeta = ClassMeta {
+pub static CLASS_CLASS_META: ClassRecord = ClassRecord(UnsafeCell::new(ClassMeta {
     name_ptr: b"java/lang/Class".as_ptr(),
     name_len: 15,
     instance_size: size_of::<JrtClassHeader>() as u32,
@@ -2007,7 +2024,33 @@ pub static CLASS_CLASS_META: ClassMeta = ClassMeta {
     component_meta: ptr::null(),
     elem_euler_in: 0,
     elem_euler_out: 0,
-};
+}));
+
+/// Makes `itable` the itable of `java.lang.Class`. It names every interface `Class` implements,
+/// each at the slot the program's own itables give it.
+///
+/// # Safety
+/// `itable` must point to `len` static entries, and no Java code may be running.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_set_class_itable(itable: *const ITableEntry, len: u32) {
+    let record = CLASS_CLASS_META.0.get();
+    // SAFETY: The caller guarantees that nothing reads the record meanwhile.
+    unsafe {
+        (&raw mut (*record).itable).write(itable);
+        (&raw mut (*record).itable_len).write(len);
+    }
+}
+
+/// Gives `java.lang.Class` its own itable again, for the next program a test or the JIT runs.
+fn reset_class_itable() {
+    // SAFETY: A read of the record, under the caller's lock.
+    let current = unsafe { (*CLASS_CLASS_META.get()).itable };
+    if current != CLASS_ITABLE.as_ptr() {
+        let len = u32::try_from(CLASS_ITABLE.len()).expect("the itable is short");
+        // SAFETY: The table is static, and no program is running.
+        unsafe { jrt_set_class_itable(CLASS_ITABLE.as_ptr(), len) };
+    }
+}
 
 /// The record of a primitive type. Its empty Euler interval makes no object an instance of it.
 const fn primitive_meta(name: &'static [u8]) -> ClassMeta {
@@ -2058,7 +2101,7 @@ pub extern "C" fn jrt_primitive_class(descriptor: i32) -> *mut JrtObjectHeader {
         Ok('V') => &VOID_META,
         _ => panic!("no primitive type has descriptor {descriptor}"),
     };
-    get_or_alloc_class_object(&CLASS_CLASS_META, meta)
+    get_or_alloc_class_object(CLASS_CLASS_META.get(), meta)
 }
 
 /// Implements `Class.isArray()`.
@@ -2211,7 +2254,7 @@ pub unsafe extern "C" fn jrt_class_desired_assertion_status(cls: *const JrtObjec
 /// `target_meta` must point to a valid static `ClassMeta` descriptor.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_class_for_meta(target_meta: *const ClassMeta) -> *mut JrtObjectHeader {
-    get_or_alloc_class_object(&CLASS_CLASS_META, target_meta)
+    get_or_alloc_class_object(CLASS_CLASS_META.get(), target_meta)
 }
 
 /// Registers an enum class's static `values()` function pointer for `Class.getEnumConstants()`,
@@ -2237,7 +2280,7 @@ pub unsafe extern "C" fn jrt_object_get_class(obj: *const JrtObjectHeader) -> *m
     }
     // SAFETY: Caller guarantees non-null `obj` has a valid `class_meta` pointer.
     let meta = unsafe { (*obj).class_meta };
-    get_or_alloc_class_object(&CLASS_CLASS_META, meta)
+    get_or_alloc_class_object(CLASS_CLASS_META.get(), meta)
 }
 
 /// Implements `Class.isInstance(Object)`.
@@ -2291,6 +2334,160 @@ unsafe fn meta_component(meta: *const ClassMeta) -> *const ClassMeta {
     }
 }
 
+/// The relations of the class `meta` describes, or null for an array or a class with none.
+///
+/// # Safety
+/// `meta` must point to a valid static `ClassMeta`.
+unsafe fn meta_relations(meta: *const ClassMeta) -> *const ClassRelations {
+    // SAFETY: Caller guarantees a valid record.
+    unsafe {
+        if (*meta).flags & CLASS_FLAG_ARRAY != 0 {
+            ptr::null()
+        } else {
+            (*meta).component_meta.cast()
+        }
+    }
+}
+
+/// The relations of the class a `Class` object stands for.
+///
+/// # Safety
+/// `cls` must point to a valid `JrtClassHeader`.
+unsafe fn relations_of(cls: *const JrtObjectHeader) -> Option<&'static ClassRelations> {
+    // SAFETY: Caller guarantees a valid `JrtClassHeader`, whose record is static, and so are the
+    // relations a record points to.
+    unsafe { meta_relations((*(cls as *const JrtClassHeader)).target_meta).as_ref() }
+}
+
+/// How the class is declared, as one of the `NESTING_` values.
+///
+/// # Safety
+/// If non-null, `cls` must point to a valid `JrtClassHeader`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_class_nesting(cls: *const JrtObjectHeader) -> i32 {
+    let _entry = enter_runtime_entry!(jrt_class_nesting);
+    if check_call_receiver(cls) == 0 {
+        return 0;
+    }
+    // SAFETY: `cls` is a valid `JrtClassHeader`.
+    let nesting = unsafe { relations_of(cls) }.map_or(NESTING_TOP_LEVEL, |r| r.nesting);
+    nesting as i32
+}
+
+/// The immediately enclosing class, or null.
+///
+/// # Safety
+/// If non-null, `cls` must point to a valid `JrtClassHeader`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_class_enclosing(cls: *const JrtObjectHeader) -> *mut JrtObjectHeader {
+    let _entry = enter_runtime_entry!(jrt_class_enclosing);
+    if check_call_receiver(cls) == 0 {
+        return ptr::null_mut();
+    }
+    // SAFETY: `cls` is a valid `JrtClassHeader`.
+    match unsafe { relations_of(cls) } {
+        Some(relations) if !relations.enclosing.is_null() => {
+            get_or_alloc_class_object(CLASS_CLASS_META.get(), relations.enclosing)
+        }
+        _ => ptr::null_mut(),
+    }
+}
+
+/// The fault of the enclosing class of `cls`, or with `canonical` of the chain its canonical
+/// name walks.
+///
+/// # Safety
+/// `cls` must point to a valid `JrtClassHeader`.
+unsafe fn fault_of(cls: *const JrtObjectHeader, canonical: i32) -> Option<&'static LoadFault> {
+    // SAFETY: The caller guarantees `cls`, and a record's faults are static.
+    unsafe {
+        let relations = relations_of(cls)?;
+        if canonical != 0 {
+            relations.canonical_fault.as_ref()
+        } else {
+            relations.enclosing_fault.as_ref()
+        }
+    }
+}
+
+/// Whether a nesting question about `cls` fails, as one of the `FAULT_` values.
+///
+/// # Safety
+/// If non-null, `cls` must point to a valid `JrtClassHeader`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_class_outer_fault(cls: *const JrtObjectHeader, canonical: i32) -> i32 {
+    let _entry = enter_runtime_entry!(jrt_class_outer_fault);
+    if check_call_receiver(cls) == 0 {
+        return FAULT_NONE as i32;
+    }
+    // SAFETY: `cls` is a valid `JrtClassHeader`.
+    unsafe { fault_of(cls, canonical) }.map_or(FAULT_NONE, |fault| fault.kind) as i32
+}
+
+/// The text of the fault [`jrt_class_outer_fault`] reports.
+///
+/// # Safety
+/// `cls` must point to a valid `JrtClassHeader` for which that function reports one.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_class_outer_fault_text(
+    cls: *const JrtObjectHeader,
+    canonical: i32,
+) -> *mut JrtObjectHeader {
+    let _entry = enter_runtime_entry!(jrt_class_outer_fault_text);
+    // SAFETY: `cls` is a valid `JrtClassHeader`.
+    let fault = unsafe { fault_of(cls, canonical) }.expect("the class has a fault");
+    // SAFETY: `len` bytes of UTF-8 follow the fields.
+    let text = unsafe {
+        std::slice::from_raw_parts(ptr::from_ref(fault).add(1).cast::<u8>(), fault.len as usize)
+    };
+    alloc_string_from_str(std::str::from_utf8(text).expect("class names are UTF-8"))
+}
+
+/// The number of direct superinterfaces of a class that is not an array.
+///
+/// # Safety
+/// If non-null, `cls` must point to a valid `JrtClassHeader`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_class_interface_count(cls: *const JrtObjectHeader) -> i32 {
+    let _entry = enter_runtime_entry!(jrt_class_interface_count);
+    if check_call_receiver(cls) == 0 {
+        return 0;
+    }
+    // SAFETY: `cls` is a valid `JrtClassHeader`.
+    let count = unsafe { relations_of(cls) }.map_or(0, |r| r.interface_count);
+    i32::try_from(count).expect("a class file counts its interfaces in 16 bits")
+}
+
+/// The direct superinterface at `index`, which is below [`jrt_class_interface_count`].
+///
+/// # Safety
+/// If non-null, `cls` must point to a valid `JrtClassHeader`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_class_interface(
+    cls: *const JrtObjectHeader,
+    index: i32,
+) -> *mut JrtObjectHeader {
+    let _entry = enter_runtime_entry!(jrt_class_interface);
+    if check_call_receiver(cls) == 0 {
+        return ptr::null_mut();
+    }
+    // SAFETY: `cls` is a valid `JrtClassHeader`.
+    let relations = unsafe { relations_of(cls) }.expect("the class has interfaces");
+    let index = u32::try_from(index).expect("an index is not negative");
+    assert!(
+        index < relations.interface_count,
+        "an index is below the count"
+    );
+    // SAFETY: `interface_count` record pointers follow the fields, and `index` is below it.
+    let interface = unsafe {
+        *ptr::from_ref(relations)
+            .add(1)
+            .cast::<*const ClassMeta>()
+            .add(index as usize)
+    };
+    get_or_alloc_class_object(CLASS_CLASS_META.get(), interface)
+}
+
 /// Implements `Class.getComponentType()`.
 ///
 /// # Safety
@@ -2308,7 +2505,7 @@ pub unsafe extern "C" fn jrt_class_get_component_type(
     if component.is_null() {
         return ptr::null_mut();
     }
-    get_or_alloc_class_object(&CLASS_CLASS_META, component)
+    get_or_alloc_class_object(CLASS_CLASS_META.get(), component)
 }
 
 /// What `obj.getClass().getSimpleName()` gives, for the message of an exception: the element
@@ -2763,7 +2960,7 @@ pub unsafe extern "C" fn jrt_class_get_superclass(
     if super_meta.is_null() {
         return ptr::null_mut();
     }
-    get_or_alloc_class_object(&CLASS_CLASS_META, super_meta)
+    get_or_alloc_class_object(CLASS_CLASS_META.get(), super_meta)
 }
 
 /// Implements `Class.getEnumConstants()`. Listed in `ENUM_VALUES_CALLERS`.
@@ -2815,7 +3012,7 @@ pub unsafe extern "C" fn jrt_enum_label(
         lookup_enum_values(meta).is_some(),
         "a switch label on an enum whose values() is not registered"
     );
-    let class = get_or_alloc_class_object(&CLASS_CLASS_META, meta) as *mut JrtClassHeader;
+    let class = get_or_alloc_class_object(CLASS_CLASS_META.get(), meta) as *mut JrtClassHeader;
     // SAFETY: `get_or_alloc_class_object` returns a live `JrtClassHeader`.
     if unsafe { enum_constants_table(class) }.is_null() {
         return ptr::null_mut();
@@ -4834,7 +5031,9 @@ pub fn reset_runtime() {
     net::reset();
     proof_checks::forget_no_switch();
     stack_trace::reset_frame_table();
+    reset_class_itable();
     gc::reset_runtime();
+    reflect_arrays::reset();
 }
 
 /// C-ABI scalar category for a parameter or return value of an exported `brolga-rt` function.
@@ -5030,7 +5229,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 422 } else { 421 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 430 } else { 429 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -5395,6 +5594,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 jrt_init_runtime_class_metas,
                 MayThrow::No,
             ),
+            rt2("jrt_set_class_itable", jrt_set_class_itable, MayThrow::No),
             rt1("jrt_throw", jrt_throw, MayThrow::Yes).with_throws(RuntimeThrows::ARG_NPE),
             rt0(
                 "jrt_has_pending_exception",
@@ -5617,6 +5817,34 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 MayThrow::Yes,
             )
             .with_throws(RuntimeThrows::RECV_NPE),
+            rt1("jrt_class_nesting", jrt_class_nesting, MayThrow::Yes)
+                .with_throws(RuntimeThrows::RECV_NPE),
+            rt2(
+                "jrt_class_outer_fault",
+                jrt_class_outer_fault,
+                MayThrow::Yes,
+            )
+            .with_throws(RuntimeThrows::RECV_NPE),
+            rt2(
+                "jrt_class_outer_fault_text",
+                jrt_class_outer_fault_text,
+                MayThrow::Yes,
+            ),
+            rt1("jrt_class_enclosing", jrt_class_enclosing, MayThrow::Yes)
+                .with_throws(RuntimeThrows::RECV_NPE),
+            rt1(
+                "jrt_class_interface_count",
+                jrt_class_interface_count,
+                MayThrow::Yes,
+            )
+            .with_throws(RuntimeThrows::RECV_NPE),
+            rt2("jrt_class_interface", jrt_class_interface, MayThrow::Yes)
+                .with_throws(RuntimeThrows::RECV_NPE),
+            rt3(
+                "jrt_reflect_new_array",
+                reflect_arrays::jrt_reflect_new_array,
+                MayThrow::Yes,
+            ),
             rt1(
                 "jrt_class_get_superclass",
                 jrt_class_get_superclass,
@@ -6503,10 +6731,7 @@ pub fn for_each_runtime_symbol(mut f: impl FnMut(&'static str, *const u8)) {
             "jmeta_java_lang_Object",
             std::ptr::addr_of!(OBJECT_CLASS_META).cast(),
         ),
-        (
-            "jmeta_java_lang_Class",
-            std::ptr::addr_of!(CLASS_CLASS_META).cast(),
-        ),
+        ("jmeta_java_lang_Class", CLASS_CLASS_META.get().cast()),
         (
             "JRT_PENDING_EXCEPTION",
             std::ptr::addr_of!(gc::JRT_PENDING_EXCEPTION).cast(),
@@ -8066,7 +8291,7 @@ mod tests {
         let object = alloc_string_from_utf16(&[0x61]);
         // SAFETY: `NPE_META` is a plain record with a name.
         let plain = unsafe { jrt_alloc_object(&NPE_META) };
-        let class = get_or_alloc_class_object(&CLASS_CLASS_META, &NPE_META);
+        let class = get_or_alloc_class_object(CLASS_CLASS_META.get(), &NPE_META);
         with_gc_roots([object, plain, class], |_| {
             // Each check makes one string and names the text it should hold.
             type Check = (String, Box<dyn Fn() -> *mut JrtObjectHeader>, String);
@@ -8359,6 +8584,165 @@ mod tests {
         reset_runtime();
     }
 
+    static AE_ARRAY_META: ClassMeta = ClassMeta {
+        name_ptr: b"[Ljava/lang/ArithmeticException;".as_ptr(),
+        name_len: 32,
+        flags: crate::gc::CLASS_FLAG_ARRAY | CLASS_FLAG_REF_ARRAY,
+        component_meta: &AE_META,
+        euler_in: 40,
+        euler_out: 40,
+        ..LONG_ARRAY_META
+    };
+
+    /// A program's table of array records, with its one entry.
+    #[repr(C)]
+    struct OneArrayRecord {
+        head: reflect_arrays::ArrayRecords,
+        entry: *const ClassMeta,
+    }
+
+    /// Calls `jrt_reflect_new_array` as a program whose only array record is `AE_ARRAY_META`.
+    fn new_array_of(component: *const ClassMeta) -> *mut JrtObjectHeader {
+        let table = OneArrayRecord {
+            head: reflect_arrays::ArrayRecords { count: 1 },
+            entry: &AE_ARRAY_META,
+        };
+        let cls = get_or_alloc_class_object(CLASS_CLASS_META.get(), component);
+        // SAFETY: `cls` is a `Class` object of a static or built record, and the table holds one
+        // static array record.
+        unsafe { reflect_arrays::jrt_reflect_new_array(cls, 1, (&raw const table).cast()) }
+    }
+
+    fn meta_of(array: *mut JrtObjectHeader) -> *const ClassMeta {
+        assert!(!array.is_null());
+        // SAFETY: A new array is a live object.
+        unsafe { (*array).class_meta }
+    }
+
+    /// The class id of a record, which lives until the runtime is reset.
+    fn id_of(record: *const ClassMeta) -> u32 {
+        // SAFETY: The callers pass records of the running test, static or built.
+        unsafe { (*record).euler_in }
+    }
+
+    fn init_reflect_runtime() {
+        init_test_runtime();
+        set_runtime_class_metas(RuntimeClassMetas {
+            oom: &OOM_META,
+            string: &crate::gc::TEST_STRING_META,
+            ..RuntimeClassMetas::new_const()
+        });
+        crate::gc::set_stress_interval(0);
+        jrt_reserve_class_objects(4);
+    }
+
+    /// An emitted array record is the one handed out, and a built one is made once and can be
+    /// read, also as the component of another.
+    #[test]
+    fn reflective_arrays_use_the_emitted_record_or_build_one() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        init_reflect_runtime();
+        assert_eq!(meta_of(new_array_of(&AE_META)), &raw const AE_ARRAY_META);
+        let built = meta_of(new_array_of(&NPE_META));
+        assert_eq!(meta_of(new_array_of(&NPE_META)), built);
+        let nested = meta_of(new_array_of(built));
+        // SAFETY: Built records live until the reset below.
+        let (outer, inner) = unsafe { (&*nested, &*built) };
+        assert_eq!(outer.component_meta, built);
+        assert_eq!(inner.component_meta, &raw const NPE_META);
+        assert_ne!(outer.euler_in, inner.euler_in);
+        // SAFETY: As above.
+        let name = unsafe { std::slice::from_raw_parts(outer.name_ptr, outer.name_len) };
+        assert_eq!(name, b"[[Ljava/lang/NullPointerException;");
+        reset_runtime();
+        assert!(
+            !reflect_arrays::holds_records(),
+            "a program's records go with it"
+        );
+    }
+
+    /// Nothing asked of the class of a built array grows the cache of `Class` objects.
+    #[test]
+    fn the_class_of_a_built_array_is_cached_without_the_allocator() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        init_reflect_runtime();
+        let mut component: *const ClassMeta = &NPE_META;
+        let mut growth = Vec::new();
+        // Under Miri a few ranks do: the reservation made above is for four records.
+        let ranks = if cfg!(miri) { 40 } else { 255 };
+        for rank in 1..=ranks {
+            let array = new_array_of(component);
+            let mut class = ptr::null_mut();
+            let allocations = crate::rust_heap::allocations_in(|| {
+                // SAFETY: A new array is a live object.
+                class = unsafe { jrt_object_get_class(array) };
+            });
+            if allocations > 0 {
+                growth.push((rank, allocations));
+            }
+            assert!(!class.is_null());
+            component = meta_of(array);
+        }
+        reset_runtime();
+        assert!(growth.is_empty(), "allocations by rank: {growth:?}");
+    }
+
+    /// A refusal by either heap is an `OutOfMemoryError` that leaves no record behind.
+    #[test]
+    fn a_refused_array_record_is_not_published() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        init_reflect_runtime();
+        crate::gc::arm_cushion();
+        // The error's slab and the arrays' exist, so only the record's memory is refused.
+        crate::gc::throw_out_of_memory();
+        take_pending();
+        let first = meta_of(new_array_of(&NPE_META));
+        let first_id = id_of(first);
+        let refused = |array: *mut JrtObjectHeader| {
+            assert!(array.is_null());
+            assert_eq!(take_pending().0, &raw const OOM_META);
+        };
+        let mut refusals = 0;
+        for allowed in 0.. {
+            let array = crate::rust_heap::refusing_after(allowed, || new_array_of(&CCE_META));
+            if !array.is_null() {
+                break;
+            }
+            refused(array);
+            refusals += 1;
+        }
+        assert!(refusals > 0, "the record takes memory");
+        assert_eq!(id_of(meta_of(new_array_of(&CCE_META))), first_id + 1);
+
+        let component = get_or_alloc_class_object(CLASS_CLASS_META.get(), &AE_ARRAY_META);
+        assert!(!component.is_null());
+        crate::gc::set_heap_max(0);
+        refused(new_array_of(&AE_ARRAY_META));
+        crate::gc::set_heap_max(usize::MAX);
+        let next = id_of(meta_of(new_array_of(&AE_ARRAY_META)));
+        assert_eq!(next, first_id + 2);
+        reset_runtime();
+    }
+
+    /// The last id of the range is handed out, and the values past it never are.
+    #[test]
+    fn array_record_ids_stop_below_the_sentinels() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        init_reflect_runtime();
+        meta_of(new_array_of(&NPE_META));
+        // The values from `ITABLE_HOLE` up each mean something other than a class.
+        reflect_arrays::set_next_id(crate::gc::ITABLE_HOLE - 1);
+        let last = meta_of(new_array_of(&CCE_META));
+        assert_eq!(id_of(last), crate::gc::ITABLE_HOLE - 1);
+        for _ in 0..2 {
+            assert!(new_array_of(last).is_null());
+            assert_eq!(take_pending().0, &raw const OOM_META);
+        }
+        // A record that exists is still found.
+        assert_eq!(meta_of(new_array_of(&CCE_META)), last);
+        reset_runtime();
+    }
+
     /// With the table sized at start-up, caching a `Class` object takes no memory from the Rust
     /// heap, so `getClass().getName()` cannot abort when a failed class initializer is recorded.
     #[test]
@@ -8374,12 +8758,12 @@ mod tests {
         crate::gc::arm_cushion();
         jrt_reserve_class_objects(4);
         // A warm-up object of the same size, so its slab exists.
-        let warm = get_or_alloc_class_object(&CLASS_CLASS_META, &AE_META);
+        let warm = get_or_alloc_class_object(CLASS_CLASS_META.get(), &AE_META);
         let (first, again, other) = crate::rust_heap::refusing(|| {
             (
-                get_or_alloc_class_object(&CLASS_CLASS_META, &NPE_META),
-                get_or_alloc_class_object(&CLASS_CLASS_META, &NPE_META),
-                get_or_alloc_class_object(&CLASS_CLASS_META, &CCE_META),
+                get_or_alloc_class_object(CLASS_CLASS_META.get(), &NPE_META),
+                get_or_alloc_class_object(CLASS_CLASS_META.get(), &NPE_META),
+                get_or_alloc_class_object(CLASS_CLASS_META.get(), &CCE_META),
             )
         });
         assert!(!first.is_null() && !other.is_null());
@@ -8640,11 +9024,13 @@ mod tests {
             "jrt_object_simple_name",
             "jrt_class_declared_simple_name",
             "jrt_class_declared_canonical_name",
+            "jrt_class_outer_fault_text",
             "jrt_fd_write",
             "jrt_fs_write",
             "jrt_reference_init",
-            "jrt_string_decode_single",
             "jrt_arrays_copy",
+            "jrt_reflect_new_array",
+            "jrt_string_decode_single",
             "jrt_string_repeated",
             "jrt_string_to_char_array",
         ];

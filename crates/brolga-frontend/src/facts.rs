@@ -13,8 +13,8 @@ use crate::{
     finding::{Finding, FindingKind, FindingLocation},
     glue_references::refuse_glue_references,
     hierarchy::{
-        ClassInfo, ClassOrigin, DeclaredNames, EnumInfo, FieldInfo, MethodInfo, Visibility,
-        clinit_refs,
+        ClassInfo, ClassOrigin, DeclaredNames, EnumInfo, FieldInfo, MethodInfo, Nesting,
+        Visibility, clinit_refs,
     },
     indy::{LambdaSite, lambda_sites},
     mangle_method_symbol,
@@ -313,6 +313,7 @@ fn declared_names(cf: &ClassFile, name: &str) -> Result<DeclaredNames, FrontendE
     let Some(own) = entries.iter().find(|entry| entry.class == name) else {
         return Ok(DeclaredNames::top_level(name));
     };
+    let (nesting, enclosing) = nesting(cf, own.simple.is_some(), own.outer.as_ref())?;
     let simple = own.simple.clone().unwrap_or_default();
     // Names from the innermost class out, joined once the chain reaches a top-level class. The
     // chain is as long as the entries at most, which stops a malformed cycle.
@@ -341,7 +342,37 @@ fn declared_names(cf: &ClassFile, name: &str) -> Result<DeclaredNames, FrontendE
             }
         }
     }
-    Ok(DeclaredNames { simple, canonical })
+    Ok(DeclaredNames {
+        simple,
+        canonical,
+        nesting,
+        enclosing,
+    })
+}
+
+/// How a class with an `InnerClasses` entry of its own is declared. javac gives a local or
+/// anonymous class an `EnclosingMethod` attribute, which names the enclosing class (JVMS 4.7.7),
+/// and a member class an outer class in its entry.
+fn nesting(
+    cf: &ClassFile,
+    named: bool,
+    outer: Option<&String>,
+) -> Result<(Nesting, Option<String>), FrontendError> {
+    let local_kind = if named {
+        Nesting::Local
+    } else {
+        Nesting::Anonymous
+    };
+    for attr in &cf.attributes {
+        if let Attribute::EnclosingMethod { class_index, .. } = attr {
+            let class = cf.constant_pool.try_get_class(*class_index)?;
+            return Ok((local_kind, Some(class.to_rust_string())));
+        }
+    }
+    Ok(match outer {
+        Some(outer) if named => (Nesting::Member, Some(outer.clone())),
+        _ => (local_kind, None),
+    })
 }
 
 /// Whether `class_name` names a `package-info` class, which declares no type.

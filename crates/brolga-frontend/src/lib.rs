@@ -45,8 +45,8 @@ pub use frames::{
     RUNTIME_GLUE_PACKAGE, is_library_class,
 };
 pub use hierarchy::{
-    CLASS_NAMES_HELPER, ClassInfo, ClassOrigin, DeclaredNames, EnumInfo, FieldInfo, MethodInfo,
-    NullnessMetadata, ProgramMetadata, Visibility,
+    CLASS_NAMES_HELPER, CLASS_REFLECT_INTERFACES, ClassInfo, ClassOrigin, DeclaredNames, EnumInfo,
+    FieldInfo, MethodInfo, Nesting, NullnessMetadata, ProgramMetadata, Visibility,
 };
 pub use index::{IndexError, IndexedLibrary, LibraryClasses};
 pub use lifter::{

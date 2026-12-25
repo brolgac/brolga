@@ -931,6 +931,86 @@ licences = ["Apache-2.0"]
 edited = true
 
 [[file]]
+class = "java.lang.reflect.AnnotatedElement"
+path = "java/lang/reflect/AnnotatedElement.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/reflect/TAnnotatedElement.java"
+upstream_sha256 = "328b70afd4530c24e6eb3c292033f92fd9616b7c197d511be5fb01419ed0f821"
+import_sha256 = "35088d2b988c85169e983636bbd5494709a731c27a7bdd6b1b5fa3f471cd89f2"
+header_sha256 = "909033dc17b0d7a7de26de5342a1db1ee47f97e8465fa88899ca5891f5b6eafb"
+licences = ["Apache-2.0"]
+edited = true
+
+[[file]]
+class = "java.lang.reflect.GenericArrayType"
+path = "java/lang/reflect/GenericArrayType.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/reflect/TGenericArrayType.java"
+upstream_sha256 = "a4381980a0cd3e98d7b148074c06723fcd54ab068af2aee7b164bd5065895e5e"
+import_sha256 = "ae6bd5b6357a54318502ed6af6dc4ac1a43f237551d8892b95ff44f114a2aa0f"
+header_sha256 = "8f8be219089c20fe26ce91141095322d0cf5d541c45e49f210fd3e9f99d9e8a0"
+licences = ["Apache-2.0"]
+edited = false
+
+[[file]]
+class = "java.lang.reflect.GenericDeclaration"
+path = "java/lang/reflect/GenericDeclaration.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/reflect/TGenericDeclaration.java"
+upstream_sha256 = "9f38ef500c7a4951121accc45e49740ec8e9c2b45dfd39e85f45afceb9a498dc"
+import_sha256 = "2a91329aeb3ce89fc0fd2ca70a42182d0786627a7b8877f94d0d2bec813ebcfb"
+header_sha256 = "8f8be219089c20fe26ce91141095322d0cf5d541c45e49f210fd3e9f99d9e8a0"
+licences = ["Apache-2.0"]
+edited = true
+
+[[file]]
+class = "java.lang.reflect.Modifier"
+path = "java/lang/reflect/Modifier.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/reflect/TModifier.java"
+upstream_sha256 = "44ea4bc9c12c0522d9c61f9f86350bcc760dc7c96eec1a9192005630d67228d3"
+import_sha256 = "f66abd5a18f16ae4bc692f589edc9bdfd3bac6f011241ab114eae6ed22996246"
+header_sha256 = "ace61ad39adf5af2a6ec706f902c4572853549187601859566439c806c9a4a3c"
+licences = ["Apache-2.0"]
+edited = true
+
+[[file]]
+class = "java.lang.reflect.ParameterizedType"
+path = "java/lang/reflect/ParameterizedType.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/reflect/TParameterizedType.java"
+upstream_sha256 = "e3afac3159fa3c1ad3c89df6ad7a91d15daf717d06844b18dc819f3c37625db4"
+import_sha256 = "a5fb1d43085ff707b028fba85569648480a4fdfe41a27f4655b2675a157e4f58"
+header_sha256 = "8f8be219089c20fe26ce91141095322d0cf5d541c45e49f210fd3e9f99d9e8a0"
+licences = ["Apache-2.0"]
+edited = false
+
+[[file]]
+class = "java.lang.reflect.Type"
+path = "java/lang/reflect/Type.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/reflect/TType.java"
+upstream_sha256 = "6da8639d6fff9cbeb90f017749ea71e1d7c63b7a3e5f18c5f4dbd2f19f66a137"
+import_sha256 = "bf0457bc219fd49425266f8f031cfe66484292befb2fc8fd72dba4031043af05"
+header_sha256 = "bc125876066aa84cc27e7d6b5600d8cdb72cf7aab92659bba20ae771361d9f12"
+licences = ["Apache-2.0"]
+edited = true
+
+[[file]]
+class = "java.lang.reflect.TypeVariable"
+path = "java/lang/reflect/TypeVariable.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/reflect/TTypeVariable.java"
+upstream_sha256 = "1d1af7da73f75266aeaf794bf967288f73afefa5a2e581914c115895b04025ec"
+import_sha256 = "42b4aa76b656285f56b5798569564a3c8c92852dbe60633f9ff841ea8caf375c"
+header_sha256 = "8f8be219089c20fe26ce91141095322d0cf5d541c45e49f210fd3e9f99d9e8a0"
+licences = ["Apache-2.0"]
+edited = false
+
+[[file]]
+class = "java.lang.reflect.WildcardType"
+path = "java/lang/reflect/WildcardType.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/lang/reflect/TWildcardType.java"
+upstream_sha256 = "08270c3ab9272d6f636ad5f77bdbbf26b772737b1b3345d85d5981babf4e0711"
+import_sha256 = "c451b60e6215552779c4ba56d5a77204d2cefc51d6707173036cf349a717a70e"
+header_sha256 = "8f8be219089c20fe26ce91141095322d0cf5d541c45e49f210fd3e9f99d9e8a0"
+licences = ["Apache-2.0"]
+edited = false
+
+[[file]]
 class = "java.math.BigDecimal"
 path = "java/math/BigDecimal.java"
 upstream = "classlib/src/main/java/org/teavm/classlib/java/math/TBigDecimal.java"
@@ -2528,7 +2608,7 @@ upstream_sha256 = "bf55b5c7aa07f0a7ca3711864f7805b6cbbaa3abe35ba252a699529572775
 import_sha256 = "6126ffe4785a27e5dd5c3f7295e932a41bacadcbf912591a79602d7ffd7ee94c"
 header_sha256 = "82d9c0e9bf7a080e2b5f7ebbe3173b8932d1eb4ba1bf27e477821ad695a59a5d"
 licences = ["Apache-2.0", "BSD-3-Clause"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.time.chrono.MinguoEra"
@@ -2558,7 +2638,7 @@ upstream_sha256 = "a05212fff3300ce1fd86f1f5b00b6b735c17a5ae9b1c4fbabb506d1fb7c6b
 import_sha256 = "ae66b77fde4739623986ef3d6474e459c04f978709e1d125a91f3bbc72aa16a8"
 header_sha256 = "82d9c0e9bf7a080e2b5f7ebbe3173b8932d1eb4ba1bf27e477821ad695a59a5d"
 licences = ["Apache-2.0", "BSD-3-Clause"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.time.chrono.ThaiBuddhistEra"

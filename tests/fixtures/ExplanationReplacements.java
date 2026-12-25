@@ -2,6 +2,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.io.InputStream;
 import java.text.DateFormat;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.nio.ByteBuffer;
@@ -51,7 +53,7 @@ public class ExplanationReplacements {
     // BEGIN replacement: ClassMetadata
     static void exampleClassMetadata() throws Exception {
         Class<?> type = String.class;
-        if (type == String.class) System.out.println("known");
+        System.out.println(type.getPackageName());
     }
     // END replacement: ClassMetadata
 
@@ -61,6 +63,18 @@ public class ExplanationReplacements {
         AtomicLong countLong = new AtomicLong(); System.out.println(countLong.incrementAndGet());
     }
     // END replacement: AtomicFieldUpdaters
+
+    // BEGIN replacement: GenericSignatures
+    static void exampleGenericSignatures() throws Exception {
+        Type element = String.class;
+        ParameterizedType names = new ParameterizedType() {
+            public Type[] getActualTypeArguments() { return new Type[] {element}; }
+            public Type getRawType() { return List.class; }
+            public Type getOwnerType() { return null; }
+        };
+        System.out.println(names.getRawType().getTypeName() + " of " + names.getActualTypeArguments()[0].getTypeName());
+    }
+    // END replacement: GenericSignatures
 
     // BEGIN replacement: ResourceURLs
     static void exampleResourceURLs() throws Exception {
@@ -325,6 +339,7 @@ public class ExplanationReplacements {
         exampleClassMetadata();
         exampleAtomicFieldUpdaters();
         exampleResourceURLs();
+        exampleGenericSignatures();
         exampleNioChannels();
         exampleScheduledExecutors();
         exampleForkJoin();

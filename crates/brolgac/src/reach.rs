@@ -1069,13 +1069,7 @@ impl Analysis<'_> {
                 interface_id,
                 slot,
             } => {
-                // The runtime implements `BuiltinCore` classes, and the layout gives them no
-                // itables, so no compiled method is reached through one.
-                let builtin_core = self
-                    .metadata
-                    .get(class)
-                    .is_some_and(|c| c.origin == ClassOrigin::BuiltinCore);
-                if builtin_core || !self.is_subtype(class, interface) {
+                if !self.is_subtype(class, interface) {
                     return;
                 }
                 let itable = self

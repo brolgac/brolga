@@ -1115,26 +1115,19 @@ fn verify_table_calls(
         let Some(layout) = layouts.class(class) else {
             continue;
         };
-        let builtin_core = metadata
-            .get(class)
-            .is_some_and(|c| c.origin == ClassOrigin::BuiltinCore);
         let vtable = layout
             .vtable
             .iter()
             .enumerate()
             .filter_map(|(slot, entry)| Some(((None, slot), entry.impl_symbol.as_deref()?)));
-        let itables = layout
-            .itables
-            .iter()
-            .filter(|_| !builtin_core)
-            .flat_map(|table| {
-                let id = Some(table.interface_id);
-                table
-                    .methods
-                    .iter()
-                    .enumerate()
-                    .filter_map(move |(slot, entry)| Some(((id, slot), entry.as_ref()?.0.as_str())))
-            });
+        let itables = layout.itables.iter().flat_map(|table| {
+            let id = Some(table.interface_id);
+            table
+                .methods
+                .iter()
+                .enumerate()
+                .filter_map(move |(slot, entry)| Some(((id, slot), entry.as_ref()?.0.as_str())))
+        });
         for (key, symbol) in vtable.chain(itables) {
             if !stand_ins.contains(symbol) && symbol != UNINSTANTIATED_DISPATCH {
                 continue;
@@ -1166,7 +1159,12 @@ pub(crate) fn removed_method_entries(
                 referenced.insert(sym);
             }
         }
-        for itable in &cls.itables {
+        // Codegen leaves a removed method's slot empty in the table of the runtime's `Class`.
+        let itables = cls
+            .itables
+            .iter()
+            .filter(|_| cls.origin != ClassOrigin::BuiltinCore);
+        for itable in itables {
             for (sym, is_runtime) in itable.methods.iter().flatten() {
                 if !is_runtime {
                     referenced.insert(sym);
@@ -1430,8 +1428,13 @@ pub(crate) const CLS_REFERENCE: &str = "java/lang/ref/Reference";
 /// The runtime functions that take a table after their Java arguments, and the symbol of each.
 /// Naming the table where the call is keeps it, and the code it points to, out of every program
 /// that does not make the call.
-pub(crate) const RUNTIME_TABLE_ARGUMENTS: &[(&str, &str)] =
-    &[("jrt_reference_init", "JRT_REFERENCE_PATHS")];
+pub(crate) const RUNTIME_TABLE_ARGUMENTS: &[(&str, &str)] = &[
+    ("jrt_reference_init", "JRT_REFERENCE_PATHS"),
+    ("jrt_reflect_new_array", ARRAY_RECORDS_SYMBOL),
+];
+
+/// The table of the program's array records, which codegen emits.
+pub(crate) const ARRAY_RECORDS_SYMBOL: &str = "jrt_array_records";
 const REGEX_PROPERTIES: &str = "java/util/regex/RegexProperties";
 const REGEX_PARSER: &str = "java/util/regex/RegexParser";
 pub(crate) const CLS_SYSTEM: &str = "java/lang/System";
@@ -1723,6 +1726,48 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "declaredCanonicalName",
         "(Ljava/lang/Class;)Ljava/lang/String;",
         "jrt_class_declared_canonical_name",
+    ),
+    static_rt(
+        CLASSES,
+        "nesting",
+        "(Ljava/lang/Class;)I",
+        "jrt_class_nesting",
+    ),
+    static_rt(
+        CLASSES,
+        "outerFault",
+        "(Ljava/lang/Class;Z)I",
+        "jrt_class_outer_fault",
+    ),
+    static_rt(
+        CLASSES,
+        "outerFaultText",
+        "(Ljava/lang/Class;Z)Ljava/lang/String;",
+        "jrt_class_outer_fault_text",
+    ),
+    static_rt(
+        CLASSES,
+        "enclosing",
+        "(Ljava/lang/Class;)Ljava/lang/Class;",
+        "jrt_class_enclosing",
+    ),
+    static_rt(
+        CLASSES,
+        "interfaceCount",
+        "(Ljava/lang/Class;)I",
+        "jrt_class_interface_count",
+    ),
+    static_rt(
+        CLASSES,
+        "interfaceAt",
+        "(Ljava/lang/Class;I)Ljava/lang/Class;",
+        "jrt_class_interface",
+    ),
+    static_rt(
+        "java/lang/reflect/Array",
+        "newArray",
+        "(Ljava/lang/Class;I)Ljava/lang/Object;",
+        "jrt_reflect_new_array",
     ),
     static_rt(NATIVE_SOCKETS, "open", "(Z)J", "jrt_net_open"),
     static_rt(NATIVE_SOCKETS, "urgent", "(J[BZ)I", "jrt_net_urgent"),

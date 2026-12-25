@@ -434,6 +434,39 @@ fn a_lookup_of_an_unnamed_class_is_a_finding() {
     );
 }
 
+/// The members of the reflect type interfaces that read an annotation or a generic signature are
+/// findings.
+#[test]
+fn members_left_out_of_the_reflect_type_interfaces_are_findings() {
+    let source = workspace_root().join("tests/fixtures/findings/ReflectTypeMembers.java");
+    let (_dir, paths) = compile_java_sources(&[source], &[]);
+    let report = check_program_bytes_with_stdlib(&read_classes(&paths), stdlib_classes())
+        .expect("the check runs");
+    let mut found: Vec<String> = all_program_findings(&report)
+        .iter()
+        .map(|finding| match &finding.kind {
+            FindingKind::UnresolvedMethod { owner, name, .. } => format!("{owner}.{name}"),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    found.sort();
+    let element = |name: &str| format!("java/lang/reflect/AnnotatedElement.{name}");
+    assert_eq!(
+        found,
+        [
+            element("getAnnotation"),
+            element("getAnnotations"),
+            element("getAnnotationsByType"),
+            element("getDeclaredAnnotation"),
+            element("getDeclaredAnnotations"),
+            element("getDeclaredAnnotationsByType"),
+            element("isAnnotationPresent"),
+            "java/lang/reflect/GenericDeclaration.getTypeParameters".to_owned(),
+            "java/lang/reflect/TypeVariable.getAnnotatedBounds".to_owned(),
+        ]
+    );
+}
+
 /// A helper that a handle, a method reference or a lambda can also call has callers that name
 /// any class, so its lookup names none.
 #[test]
@@ -823,7 +856,7 @@ fn check_mode_reports_all_gaps_across_methods_and_classes() {
         ObservedFinding {
             category: FindingCategory::Unsupported,
             class: "CheckModeGaps".to_owned(),
-            method_name: "callMissingSystemAndModifier".to_owned(),
+            method_name: "callMissingSystemAndSourceVersion".to_owned(),
             method_descriptor: "(I)J".to_owned(),
             line: Some(12),
             kind: FindingKind::UnresolvedMethod {
@@ -837,29 +870,29 @@ fn check_mode_reports_all_gaps_across_methods_and_classes() {
         ObservedFinding {
             category: FindingCategory::Unsupported,
             class: "CheckModeGaps".to_owned(),
-            method_name: "callMissingSystemAndModifier".to_owned(),
+            method_name: "callMissingSystemAndSourceVersion".to_owned(),
             method_descriptor: "(I)J".to_owned(),
             line: Some(13),
             kind: FindingKind::UnresolvedMethod {
                 call_kind: CallKind::Static,
-                owner: "java/lang/reflect/Modifier".to_owned(),
-                name: "isPublic".to_owned(),
-                descriptor: "(I)Z".to_owned(),
-                missing_class: Some("java/lang/reflect/Modifier".to_owned()),
+                owner: "javax/lang/model/SourceVersion".to_owned(),
+                name: "isKeyword".to_owned(),
+                descriptor: "(Ljava/lang/CharSequence;)Z".to_owned(),
+                missing_class: Some("javax/lang/model/SourceVersion".to_owned()),
             },
         },
         ObservedFinding {
             category: FindingCategory::Unsupported,
             class: "CheckModeGaps".to_owned(),
-            method_name: "callMissingSystemAndModifier".to_owned(),
+            method_name: "callMissingSystemAndSourceVersion".to_owned(),
             method_descriptor: "(I)J".to_owned(),
             line: Some(14),
             kind: FindingKind::UnresolvedMethod {
                 call_kind: CallKind::Static,
-                owner: "java/lang/reflect/Modifier".to_owned(),
-                name: "isStatic".to_owned(),
-                descriptor: "(I)Z".to_owned(),
-                missing_class: Some("java/lang/reflect/Modifier".to_owned()),
+                owner: "javax/lang/model/SourceVersion".to_owned(),
+                name: "isIdentifier".to_owned(),
+                descriptor: "(Ljava/lang/CharSequence;)Z".to_owned(),
+                missing_class: Some("javax/lang/model/SourceVersion".to_owned()),
             },
         },
         ObservedFinding {
@@ -898,10 +931,10 @@ fn check_mode_reports_all_gaps_across_methods_and_classes() {
             line: Some(25),
             kind: FindingKind::UnresolvedMethod {
                 call_kind: CallKind::Static,
-                owner: "java/lang/reflect/Modifier".to_owned(),
-                name: "isPublic".to_owned(),
-                descriptor: "(I)Z".to_owned(),
-                missing_class: Some("java/lang/reflect/Modifier".to_owned()),
+                owner: "javax/lang/model/SourceVersion".to_owned(),
+                name: "isKeyword".to_owned(),
+                descriptor: "(Ljava/lang/CharSequence;)Z".to_owned(),
+                missing_class: Some("javax/lang/model/SourceVersion".to_owned()),
             },
         },
         ObservedFinding {
@@ -945,21 +978,21 @@ fn check_mode_reports_all_gaps_across_methods_and_classes() {
         !main_cls
             .methods
             .iter()
-            .find(|m| m.name == "callMissingSystemAndModifier")
+            .find(|m| m.name == "callMissingSystemAndSourceVersion")
             .unwrap()
             .partially_analyzed
     );
 
-    // Ranked gaps operate at member granularity: Modifier.isPublic(I)Z affects 2 distinct program
-    // classes and ranks #1, while Modifier.isStatic(I)Z is its own 1-class gap.
+    // Ranked gaps operate at member granularity: SourceVersion.isKeyword affects 2 distinct program
+    // classes and ranks #1, while SourceVersion.isIdentifier is its own 1-class gap.
     assert_eq!(
         report.ranked_gaps[0].kind,
         FindingKind::UnresolvedMethod {
             call_kind: CallKind::Static,
-            owner: "java/lang/reflect/Modifier".to_owned(),
-            name: "isPublic".to_owned(),
-            descriptor: "(I)Z".to_owned(),
-            missing_class: Some("java/lang/reflect/Modifier".to_owned()),
+            owner: "javax/lang/model/SourceVersion".to_owned(),
+            name: "isKeyword".to_owned(),
+            descriptor: "(Ljava/lang/CharSequence;)Z".to_owned(),
+            missing_class: Some("javax/lang/model/SourceVersion".to_owned()),
         }
     );
     assert_eq!(report.ranked_gaps[0].program_classes, 2);
@@ -969,10 +1002,10 @@ fn check_mode_reports_all_gaps_across_methods_and_classes() {
         g.kind
             == FindingKind::UnresolvedMethod {
                 call_kind: CallKind::Static,
-                owner: "java/lang/reflect/Modifier".to_owned(),
-                name: "isStatic".to_owned(),
-                descriptor: "(I)Z".to_owned(),
-                missing_class: Some("java/lang/reflect/Modifier".to_owned()),
+                owner: "javax/lang/model/SourceVersion".to_owned(),
+                name: "isIdentifier".to_owned(),
+                descriptor: "(Ljava/lang/CharSequence;)Z".to_owned(),
+                missing_class: Some("javax/lang/model/SourceVersion".to_owned()),
             }
             && g.program_classes == 1
     }));
@@ -984,35 +1017,35 @@ fn check_mode_attributes_missing_dependency_and_separates_stdlib_bugs() {
     let report = check_program_bytes_with_stdlib(&program_binaries, stdlib_classes())
         .expect("check mode must succeed");
 
-    // Verify missing JDK class (java/lang/reflect/Modifier) is separated from third-party
-    // missing_dependencies and lists both distinct Modifier members with their counts.
+    // Verify missing JDK class (javax/lang/model/SourceVersion) is separated from third-party
+    // missing_dependencies and lists both distinct SourceVersion members with their counts.
     assert_eq!(report.missing_jdk_classes.len(), 1);
-    let modifier_dep = &report.missing_jdk_classes[0];
-    assert_eq!(modifier_dep.class, "java/lang/reflect/Modifier");
-    assert_eq!(modifier_dep.program_classes, 2);
-    assert_eq!(modifier_dep.program_methods, 2);
-    assert_eq!(modifier_dep.direct_references, 0);
-    assert_eq!(modifier_dep.members.len(), 2);
+    let source_version_dep = &report.missing_jdk_classes[0];
+    assert_eq!(source_version_dep.class, "javax/lang/model/SourceVersion");
+    assert_eq!(source_version_dep.program_classes, 2);
+    assert_eq!(source_version_dep.program_methods, 2);
+    assert_eq!(source_version_dep.direct_references, 0);
+    assert_eq!(source_version_dep.members.len(), 2);
     assert_eq!(
-        modifier_dep.members[0].member,
+        source_version_dep.members[0].member,
         MissingMemberKind::Method {
             call_kind: CallKind::Static,
-            owner: "java/lang/reflect/Modifier".to_owned(),
-            name: "isPublic".to_owned(),
-            descriptor: "(I)Z".to_owned(),
+            owner: "javax/lang/model/SourceVersion".to_owned(),
+            name: "isKeyword".to_owned(),
+            descriptor: "(Ljava/lang/CharSequence;)Z".to_owned(),
         }
     );
-    assert_eq!(modifier_dep.members[0].program_classes, 2);
+    assert_eq!(source_version_dep.members[0].program_classes, 2);
     assert_eq!(
-        modifier_dep.members[1].member,
+        source_version_dep.members[1].member,
         MissingMemberKind::Method {
             call_kind: CallKind::Static,
-            owner: "java/lang/reflect/Modifier".to_owned(),
-            name: "isStatic".to_owned(),
-            descriptor: "(I)Z".to_owned(),
+            owner: "javax/lang/model/SourceVersion".to_owned(),
+            name: "isIdentifier".to_owned(),
+            descriptor: "(Ljava/lang/CharSequence;)Z".to_owned(),
         }
     );
-    assert_eq!(modifier_dep.members[1].program_classes, 1);
+    assert_eq!(source_version_dep.members[1].program_classes, 1);
 
     // Verify third-party MissingDep attribution: 1 direct checkcast + 1 static method call.
     assert_eq!(report.missing_dependencies.len(), 1);
@@ -1228,9 +1261,9 @@ fn check_mode_cli_text_and_json_layout() {
     assert!(text.contains("Missing JDK classes: 1 unresolved class"));
     assert!(text.contains("Missing class-path dependencies: 1 unresolved class"));
     assert!(text.contains(
-        "1. [Unsupported] UnresolvedMethod:ClassMetadata — java.lang.reflect.Modifier.isPublic(int) (2 classes, 2 methods, 2 sites)"
+        "1. [Unsupported] UnresolvedMethod:LanguageModel — javax.lang.model.SourceVersion.isKeyword(CharSequence) (2 classes, 2 methods, 2 sites)"
     ));
-    assert!(text.contains("Class metadata, Package and ClassValue: missing. Planned: #451."));
+    assert!(text.contains("javax.lang.model: missing. Planned: #444."));
     assert!(text.contains("\nMissing JDK classes:\n"));
     assert!(text.contains("\nMissing class-path dependencies:\n"));
     assert!(text.contains("[checking stopped at the first unsupported operation]"));
@@ -1286,16 +1319,16 @@ fn check_mode_cli_text_and_json_layout() {
         data["ranked_gaps"][0],
         serde_json::json!({
             "category": "Unsupported",
-            "cause": "ClassMetadata",
-            "feature_line": "Class metadata, Package and ClassValue: missing. Planned: #451.",
+            "cause": "LanguageModel",
+            "feature_line": "javax.lang.model: missing. Planned: #444.",
             "gap": "planned",
             "kind": {
                 "type": "UnresolvedMethod",
                 "call_kind": "static",
-                "owner": "java/lang/reflect/Modifier",
-                "name": "isPublic",
-                "descriptor": "(I)Z",
-                "missing_class": "java/lang/reflect/Modifier"
+                "owner": "javax/lang/model/SourceVersion",
+                "name": "isKeyword",
+                "descriptor": "(Ljava/lang/CharSequence;)Z",
+                "missing_class": "javax/lang/model/SourceVersion"
             },
             "program_classes": 2,
             "program_methods": 2,
@@ -1305,7 +1338,7 @@ fn check_mode_cli_text_and_json_layout() {
 
     assert_eq!(
         data["missing_jdk_classes"][0]["class"],
-        "java/lang/reflect/Modifier"
+        "javax/lang/model/SourceVersion"
     );
     assert_eq!(
         data["missing_jdk_classes"][0]["members"]

@@ -983,7 +983,7 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
     }
 
     /** A set of the keys, which can add keys when it has a value to map them to. */
-    public static final class KeySetView<K, V> extends AbstractSet<K> implements Serializable {
+    public static final class KeySetView<K, V> extends AbstractSet<K> implements Set<K>, Serializable {
         private final ConcurrentHashMap<K, V> map;
         private final V mappedValue;
 

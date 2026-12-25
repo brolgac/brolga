@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use brolga_frontend::{
-    BytecodeSite, ClassOrigin, LiftedProgram, MethodId, ProgramMetadata,
+    BytecodeSite, LiftedProgram, MethodId, ProgramMetadata,
     java_dialect::{
         ElemKind, JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaBinOp, JavaBinOpKind,
         JavaBrOp, JavaCatchExceptionOp, JavaCheckCastOp, JavaCheckExceptionOp,
@@ -1669,11 +1669,7 @@ impl<'a> DispatchResolver<'a> {
         let mut seen_runtime = FxHashSet::default();
 
         for cls in self.instantiated {
-            let builtin_core = self
-                .metadata
-                .get(cls)
-                .is_some_and(|c| c.origin == ClassOrigin::BuiltinCore);
-            if builtin_core || !self.metadata.is_subtype(cls, interface) {
+            if !self.metadata.is_subtype(cls, interface) {
                 continue;
             }
             let layout = self

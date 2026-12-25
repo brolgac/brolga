@@ -278,6 +278,9 @@ pub(super) struct ModuleCodegenState {
     /// The interface id and itable slot of each interface some emitted itable holds, by the
     /// symbol of the interface's `ClassMeta`.
     pub itable_slots: FxHashMap<String, (u32, usize)>,
+    /// The itable `main` installs in the runtime's `Class` record, and its length, in a program
+    /// that needs one.
+    pub class_itable: Option<(DataId, usize)>,
     /// The name each function's removed-check traps print, defined once per function even when
     /// the function is lowered again.
     pub check_names: FxHashMap<String, DataId>,
@@ -1162,6 +1165,12 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
         // allocates strings, which carry String's record.
         let table = self.meta_addr(RUNTIME_CLASS_METAS_SYMBOL, "runtime class table")?;
         self.call_runtime_void("jrt_init_runtime_class_metas", &[table])?;
+        if let Some((data, len)) = self.state.class_itable {
+            let itable = self.data_address(data);
+            let len = i64::try_from(len).expect("an itable's length fits in i64");
+            let len = self.builder.ins().iconst(types::I32, len);
+            self.call_runtime_void("jrt_set_class_itable", &[itable, len])?;
+        }
 
         let class_count = self
             .builder

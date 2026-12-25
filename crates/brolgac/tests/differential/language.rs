@@ -1,6 +1,10 @@
 //! Language semantics, class loading and initialization, lambdas, enums and class-file linkage.
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use brolgac::opt::ProofChecks;
 use brolgac::{Assertions, CompileArtifacts, OptConfig, ProgramSettings};
@@ -2087,4 +2091,128 @@ fn branches_on_compared_longs_and_floats_match_openjdk() {
 #[test]
 fn compared_and_converted_values_keep_their_other_uses() {
     assert_fixture_parity_all_modes("CompareAndConvertValues", &[]);
+}
+
+#[test]
+fn types_and_class_objects_share_the_reflect_interfaces() {
+    assert_fixture_parity_all_modes("ReflectTypes", &[]);
+}
+
+#[test]
+fn modifier_reads_every_bit_as_the_jvm_does() {
+    assert_fixture_parity_all_modes("ReflectModifier", &[]);
+}
+
+#[test]
+fn class_objects_report_what_their_classes_declare() {
+    assert_fixture_parity_all_modes("ClassKinds", &[]);
+}
+
+#[test]
+fn library_classes_list_the_interfaces_the_jdk_declares() {
+    assert_fixture_parity_all_modes("ClassLibraryInterfaces", &[]);
+}
+
+#[test]
+fn reflect_array_reads_writes_and_refuses_as_the_jvm_does() {
+    assert_fixture_parity_all_modes("ReflectArray", &[]);
+}
+
+#[test]
+fn reflect_array_refuses_wrong_arguments_in_the_jvm_order() {
+    assert_fixture_parity_all_modes("ReflectArrayOrder", &[]);
+}
+
+/// Compiles `staged/MissingOuter`, lets `change` alter the class files, and compares each
+/// entry class with the JVM.
+fn assert_outer_class_parity(change: impl FnOnce(&Path)) {
+    let root = fixtures_dir().join("staged/MissingOuter");
+    let stage = |name: &str, files: &[&str]| -> Vec<PathBuf> {
+        files
+            .iter()
+            .map(|file| root.join(name).join("p").join(file))
+            .collect()
+    };
+    let dir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[
+            stage(
+                "stage1",
+                &["MissingOuter.java", "MissingOuterNames.java", "Stubs.java"],
+            ),
+            stage("stage2", &["Out.java"]),
+        ],
+        dir.path(),
+    );
+    change(dir.path());
+    for entry in ["p/MissingOuter", "p/MissingOuterNames"] {
+        assert_class_dir_parity_all_modes(dir.path(), entry, &[], None);
+    }
+}
+
+#[test]
+fn nesting_questions_about_a_class_whose_outer_class_is_missing_throw_as_on_a_jvm() {
+    assert_outer_class_parity(|dir| {
+        fs::remove_file(dir.join("p/Out.class")).expect("remove the outer class");
+    });
+}
+
+#[test]
+fn nesting_questions_about_a_class_whose_outer_class_lacks_its_superclass_throw() {
+    assert_outer_class_parity(|dir| {
+        fs::remove_file(dir.join("p/Base.class")).expect("remove the superclass");
+    });
+}
+
+#[test]
+fn nesting_questions_about_a_class_whose_outer_class_extends_an_interface_throw() {
+    assert_outer_class_parity(|dir| {
+        let base = fixtures_dir().join("staged/MissingOuter/changed/p/Base.java");
+        compile_java_stages(&[vec![base]], dir);
+    });
+}
+
+#[test]
+fn writes_through_reflect_array_are_seen_by_later_reads() {
+    assert_fixture_parity_all_modes("ReflectArrayWrites", &[]);
+}
+
+#[test]
+fn arrays_made_from_a_class_object_are_checked_like_any_other() {
+    assert_fixture_parity_all_modes("ReflectArrayClasses", &[]);
+    assert_fixture_parity_all_modes("ReflectArrayClasses", &[("JRT_GC_STRESS", "1")]);
+}
+
+#[test]
+fn a_fixture_that_asks_for_no_class_metadata_runs_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("ClassMetadataUnused", &[]);
+}
+
+#[test]
+fn class_value_computes_once_and_again_after_a_remove() {
+    assert_fixture_parity_all_modes("ClassValues", &[]);
+}
+
+/// No call reaches `Type`'s default method here, so `Class`'s table is installed without it.
+#[test]
+fn class_objects_are_types_where_no_type_method_is_called() {
+    assert_fixture_parity_all_modes("ReflectClassOnly", &[]);
+}
+
+/// A type test carries the interface's id alone, so each program asks one question and nothing
+/// else in it names a reflection interface.
+#[test]
+fn a_class_object_is_a_type_where_one_type_test_is_all_that_asks() {
+    for name in [
+        "LoneTypeTest",
+        "LoneGenericDeclarationTest",
+        "LoneAnnotatedElementTest",
+    ] {
+        assert_fixture_parity_all_modes(name, &[]);
+    }
+}
+
+#[test]
+fn class_objects_are_types_by_every_route() {
+    assert_fixture_parity_all_modes("ReflectClassRoutes", &[]);
 }
