@@ -1807,11 +1807,19 @@ pub(crate) fn set_stub_roots(roots: StubRoots) {
 /// Makes `segment` the innermost one and returns the one before it, which
 /// [`unlink_c_segment`] takes.
 ///
+/// C can call back from a signal handler while another callback of the same call to C is being
+/// entered or left. No Java runs in that other callback, so a walk passes over its segment.
+///
 /// # Safety
 /// `segment` must stay where it is until it is unlinked.
 pub(crate) unsafe fn link_c_segment(segment: &CSegment) -> *mut CSegment {
     let previous = C_SEGMENTS.load(Ordering::Relaxed);
-    segment.previous.store(previous, Ordering::Relaxed);
+    // SAFETY: The head is null or a linked segment, which stays in its frame while linked.
+    let below = match unsafe { previous.as_ref() } {
+        Some(outer) if outer.java_fp == segment.java_fp => outer.previous.load(Ordering::Relaxed),
+        _ => previous,
+    };
+    segment.previous.store(below, Ordering::Relaxed);
     // Linked after its fields are written, so a signal handler never reads half of one.
     C_SEGMENTS.store(ptr::from_ref(segment).cast_mut(), Ordering::Release);
     previous
@@ -1824,6 +1832,14 @@ pub(crate) fn unlink_c_segment(previous: *mut CSegment) {
 /// Whether the running code is inside a callback from C, where no task switches.
 pub(crate) fn in_callback() -> bool {
     !C_SEGMENTS.load(Ordering::Relaxed).is_null()
+}
+
+/// Where the call to C returns to under which the innermost callback runs. A signal handler may
+/// ask.
+#[cfg(target_os = "linux")]
+pub(crate) fn callback_return_address() -> Option<usize> {
+    // SAFETY: The head is null or a linked segment, which stays in its frame while linked.
+    unsafe { C_SEGMENTS.load(Ordering::Acquire).as_ref() }.map(|segment| segment.return_address)
 }
 
 /// The limit of the running stack.
@@ -4999,5 +5015,47 @@ mod tests {
             String::from_utf8_lossy(&out.stderr),
             "memory allocation of 8 bytes failed\n"
         );
+    }
+
+    /// C's signal handler can call back while another callback of the same call to C is being
+    /// entered or left, at any depth. The walk goes over that call once.
+    #[test]
+    fn a_callback_that_interrupts_an_entry_or_an_exit_is_walked_over_once() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_runtime();
+        let runs = || {
+            let (runs, calls) = (
+                std::cell::RefCell::new(Vec::new()),
+                std::cell::RefCell::new(Vec::new()),
+            );
+            walk_segments(
+                1000,
+                50,
+                |top, entry| {
+                    runs.borrow_mut().push((entry, top));
+                    true
+                },
+                |segment| {
+                    calls.borrow_mut().push(segment.return_address);
+                    true
+                },
+            );
+            (runs.into_inner(), calls.into_inner())
+        };
+        let lowest = CSegment::new(700, 900, 1, false);
+        let interrupted = CSegment::new(400, 500, 2, false);
+        let handler = CSegment::new(300, 500, 2, false);
+        let second_handler = CSegment::new(200, 500, 2, false);
+        // SAFETY: The segments outlive the walk and are unlinked below.
+        let heads = [&lowest, &interrupted, &handler, &second_handler]
+            .map(|segment| unsafe { link_c_segment(segment) });
+        let once = (vec![(50, 200), (500, 700), (900, 1000)], vec![2, 1]);
+        assert_eq!(runs(), once);
+        unlink_c_segment(heads[3]);
+        unlink_c_segment(heads[2]);
+        assert_eq!(runs(), (vec![(50, 400), (500, 700), (900, 1000)], once.1));
+        unlink_c_segment(heads[1]);
+        unlink_c_segment(heads[0]);
+        assert_eq!(runs(), (vec![(50, 1000)], vec![]));
     }
 }

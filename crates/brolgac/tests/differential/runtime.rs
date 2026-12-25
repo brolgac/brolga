@@ -6523,6 +6523,15 @@ fn c_calls_back_into_java() {
     assert_fixture_parity_all_modes("ForeignUpcalls", &upcall_env());
 }
 
+/// `qsort` with a Java comparator, and callbacks that take and return addresses.
+#[test]
+fn callbacks_take_and_return_addresses() {
+    if !CALLBACKS {
+        return;
+    }
+    assert_fixture_parity_all_modes("ForeignUpcallPointers", &upcall_env());
+}
+
 #[test]
 fn a_handle_bound_to_its_function_is_called_beside_callbacks() {
     if !CALLBACKS {
@@ -6638,7 +6647,7 @@ fn a_callback_that_breaks_a_rule_ends_with_a_report() {
     if !CALLBACKS {
         return;
     }
-    let (_folder, program) = build_fixture_natively("ForeignUpcallReports");
+    let (folder, program) = build_fixture_natively("ForeignUpcallReports");
     let cases = [
         (
             "jumped-and-called",
@@ -6667,6 +6676,25 @@ fn a_callback_that_breaks_a_rule_ends_with_a_report() {
             "whose arena has been closed",
         ),
         ("exit", 3, "start", ""),
+        ("exit-on-thread", 3, "start", ""),
+        (
+            "exit-on-thread-with-hook",
+            1,
+            "start",
+            "had to wait for another thread",
+        ),
+        ("halt", 4, "start", ""),
+        // `halt` runs no hook, as on a JVM.
+        ("halt-with-hook", 4, "start", ""),
+        ("halt-on-virtual-with-hook", 4, "start", ""),
+        ("halt-in-hook", 4, "start\nfinally\nend\nhook", ""),
+        // A JVM waits for good here: `exit` never returns once the shutdown has begun.
+        (
+            "exit-in-hook",
+            1,
+            "start\nfinally\nend\nhook",
+            "had to wait for another thread",
+        ),
         (
             "uncaught",
             1,
@@ -6686,6 +6714,13 @@ fn a_callback_that_breaks_a_rule_ends_with_a_report() {
             "start",
             "Unrecoverable uncaught exception encountered",
         ),
+        (
+            "misaligned-argument",
+            1,
+            "start",
+            "IllegalArgumentException: Invalid alignment constraint for address",
+        ),
+        ("null-result", 1, "start", "java.lang.NullPointerException"),
         ("print-throws", 1, "start", ""),
         ("string-throws", 1, "start", ""),
         ("message-throws", 1, "start", ""),
@@ -6754,6 +6789,17 @@ fn a_callback_that_breaks_a_rule_ends_with_a_report() {
         assert_eq!(stdout.trim_end(), printed, "{case}");
         assert!(stderr.contains(report), "{case}: {stderr}");
     }
+    let file = folder.path().join("to-delete");
+    fs::write(&file, "").expect("write the file");
+    let mut command = Command::new(&program);
+    command
+        .envs(upcall_env())
+        .env("UPCALL_CASE", "exit-with-a-deletion")
+        .env("UPCALL_FILE", &file);
+    let out = command.test_output("exit-with-a-deletion");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
+    assert!(!file.exists(), "the file is deleted: {stderr}");
 }
 
 #[test]
@@ -7182,6 +7228,176 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
                                 assert_eq!(ran.status.signal(), Some(libc::SIGKILL), "{what}");
                                 (None, String::new())
                             }
+                        };
+                        assert_eq!(ran.status.code(), status, "{what}: {stderr}");
+                        assert_eq!(stderr, said, "{what}");
+                    }
+                })
+            })
+            .collect();
+        for run in runs {
+            join_rethrowing(run);
+        }
+    });
+}
+
+/// A stop signal that finds a callback running waits until C has returned, and one that follows
+/// before then ends the program, naming the call. A JVM runs its hooks while C runs, so only the
+/// program without a hook has a JVM to compare with.
+#[test]
+fn a_later_signal_ends_a_program_that_stays_in_a_callback() {
+    use SignalledEnd::{NamesCall, Status, Waits};
+    use Step::{Await, Input, Kill, Settle, Signal};
+    use libc::{SIGINT, SIGTERM};
+
+    if !on_linux("needs a macOS port: the runtime watches for signals in calls to C on Linux")
+        || !CALLBACKS
+    {
+        return;
+    }
+    let env = upcall_env();
+    let source = fs::read_to_string(fixtures_dir().join("ForeignUpcallSignals.java"))
+        .expect("read the fixture");
+    let fixture = ModalFixture::new("ForeignUpcallSignals");
+    let line_of = |marker: &str| {
+        1 + source
+            .lines()
+            .position(|line| line.ends_with(marker))
+            .expect("the fixture marks the call")
+    };
+
+    let started = "in the callback\n";
+    let once = || vec![Await("in the callback"), Signal(SIGINT), Settle, Input("x")];
+    let twice = || {
+        vec![
+            Await("in the callback"),
+            Signal(SIGINT),
+            Settle,
+            Signal(SIGTERM),
+        ]
+    };
+    let stuck = |method, marker| NamesCall {
+        signal: SIGTERM,
+        method,
+        marker,
+    };
+    let cases = [
+        (
+            "unhooked",
+            vec![Await("in the callback"), Signal(SIGINT)],
+            started,
+            Status(SIGINT),
+        ),
+        (
+            "spin",
+            once(),
+            "in the callback\ncallback done Item[key=7, name=kept]\nreturned\nhook\nhook done\n",
+            Status(SIGINT),
+        ),
+        (
+            "read",
+            once(),
+            "in the callback\ncallback done\nreturned\nhook\nhook done\n",
+            Status(SIGINT),
+        ),
+        (
+            "late",
+            once(),
+            "in the callback\ncallback done\nread true\nrefused: Shutdown in progress\n\
+             returned\nhook\nhook done\n",
+            Status(SIGINT),
+        ),
+        (
+            "spin",
+            vec![Await("in the callback"), Signal(SIGINT), Settle, Kill],
+            started,
+            Waits,
+        ),
+        ("spin", twice(), started, stuck("main", "// stuck spinning")),
+        ("read", twice(), started, stuck("main", "// stuck reading")),
+        (
+            "quick",
+            twice(),
+            started,
+            stuck("main", "// stuck between callbacks"),
+        ),
+        ("sleeps", twice(), started, stuck("main", "// stuck asleep")),
+        (
+            "after",
+            twice(),
+            started,
+            stuck("main", "// stuck after the callback"),
+        ),
+        (
+            "nested",
+            twice(),
+            started,
+            stuck("nested", "// stuck in the callback"),
+        ),
+        ("thread", twice(), started, stuck("call", "// through call")),
+        (
+            "virtual",
+            twice(),
+            started,
+            stuck("call", "// through call"),
+        ),
+        // `exit` began this shutdown, so the first signal is the one that waits.
+        (
+            "exit",
+            twice(),
+            "hook\nin the callback\n",
+            stuck("call", "// through call"),
+        ),
+    ];
+
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = cases
+            .iter()
+            .map(|(mode, steps, printed, end)| {
+                let (fixture, env, line_of) = (&fixture, &env, &line_of);
+                scope.spawn(move || {
+                    use std::os::unix::process::ExitStatusExt;
+
+                    let with_library = |mut cmd: Command| {
+                        cmd.envs(*env);
+                        cmd
+                    };
+                    if *mode == "unhooked" {
+                        let what = format!("{mode} on the JVM");
+                        let cmd = with_library(fixture.command(None, mode, &[]));
+                        let jvm = signalled_process(cmd, steps, &what);
+                        assert_eq!(String::from_utf8_lossy(&jvm.stdout), *printed, "{what}");
+                        assert_eq!(jvm.status.code(), Some(128 + SIGINT), "{what}");
+                    }
+                    for how in fixture.compiled(*mode == "spin") {
+                        let what = fixture.what(how, mode);
+                        let cmd = with_library(fixture.command(Some(how), mode, &[]));
+                        let (stdout, ran) =
+                            test_program::signalled_output(&cmd, &what, |out, input, stop, to| {
+                                follow_steps(out, input, to, stop, steps)
+                            });
+                        let stdout = String::from_utf8_lossy(&stdout);
+                        let stderr = String::from_utf8_lossy(&ran.stderr);
+                        assert_eq!(stdout, *printed, "{what}: {stderr}");
+                        let (status, said) = match *end {
+                            Status(signal) => (Some(128 + signal), String::new()),
+                            NamesCall {
+                                signal,
+                                method,
+                                marker,
+                            } => (
+                                Some(128 + signal),
+                                format!(
+                                    "brolgac: call to C has not returned: ForeignUpcallSignals.\
+                                     {method}(ForeignUpcallSignals.java:{})\n",
+                                    line_of(marker)
+                                ),
+                            ),
+                            Waits => {
+                                assert_eq!(ran.status.signal(), Some(libc::SIGKILL), "{what}");
+                                (None, String::new())
+                            }
+                            SignalledEnd::Loading(_) => unreachable!("no case loads a library"),
                         };
                         assert_eq!(ran.status.code(), status, "{what}: {stderr}");
                         assert_eq!(stderr, said, "{what}");

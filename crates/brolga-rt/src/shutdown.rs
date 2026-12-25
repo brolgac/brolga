@@ -288,11 +288,13 @@ pub extern "C" fn jrt_set_shutdown_hook_count(count: i32) {
 
 /// Whether the shutdown has begun, so `Runtime` refuses to add or remove a hook. In a program
 /// with tasks, tasks that were ready when it began run before the hooks. A pending signal begins
-/// it here, so that a hook registered when the signal came is not removed.
+/// it here, so that a hook registered when the signal came is not removed. In a callback from C
+/// it begins only once C has returned, and the answer is already that it has, as on a JVM.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_shutdown_begun() -> i32 {
     begin_if_signalled();
-    i32::from(BEGUN.load(Ordering::Relaxed))
+    let waits_for_c = gc::in_callback() && pending_signal().is_some();
+    i32::from(BEGUN.load(Ordering::Relaxed) || waits_for_c)
 }
 
 /// Whether `main` returned in a program without tasks, so a hook that joins it returns.
@@ -345,7 +347,11 @@ pub extern "C" fn jrt_signal_poll() {
 /// Every place that waits in the system looks here first, or after the signal interrupts it, so
 /// a signal that came before the wait, or during a call that cannot be polled, starts the hooks.
 /// Only a program that can register a hook has a signal pending, and such a program has tasks.
+/// In a callback from C the signal waits for C to return.
 pub(crate) fn begin_if_signalled() {
+    if gc::in_callback() {
+        return;
+    }
     if let Some(signal) = pending_signal() {
         let tasks = crate::tasks::cooperative().expect("a program with hooks has tasks");
         tasks

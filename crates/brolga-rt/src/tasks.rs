@@ -1416,7 +1416,11 @@ impl Tasks {
                     {
                         // Only a task that called `exit` waits here, and every other task has
                         // ended or stopped. `Runtime.exit` documents that such a call blocks for
-                        // good, and the hooks that have not started ran before it stopped.
+                        // good, and the hooks that have not started ran before it stopped. In a
+                        // callback from C that wait is reported, as any that never ends.
+                        if gc::in_callback() {
+                            crate::upcalls::cannot_switch();
+                        }
                         loop {
                             // SAFETY: `pause` has no preconditions.
                             unsafe { libc::pause() };

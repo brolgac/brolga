@@ -45,6 +45,7 @@ pub(crate) const FIND_VIRTUAL: &str = "findVirtual";
 pub(crate) const INVOKE: &str = "invoke";
 const INVOKE_EXACT: &str = "invokeExact";
 const LINKER: &str = "java/lang/foreign/Linker";
+const MEMORY_SEGMENT: &str = "java/lang/foreign/MemorySegment";
 const OBJECT: &str = "java/lang/Object";
 
 /// The descriptor of `Lookup.findStatic` and `findVirtual`.
@@ -541,7 +542,7 @@ fn passed_to(
 
 /// Whether some `invokeExact` has the type of a handle of `helper`: its type as it is, or, in a
 /// program that calls `bindTo`, without some leading references. C can also call a handle whose
-/// leading references are bound and whose type has primitives only.
+/// leading references are bound and whose type has only primitives and segments.
 fn handle_can_call(
     called: &BTreeSet<String>,
     binds: bool,
@@ -555,11 +556,14 @@ fn handle_can_call(
         params.insert(0, JvmType::Reference(helper.class.clone()));
     }
     let primitive = |ty: &JvmType| !matches!(ty, JvmType::Reference(_));
+    let passable = |ty: &JvmType| {
+        primitive(ty) || matches!(ty, JvmType::Reference(name) if name == MEMORY_SEGMENT)
+    };
     let references = params.iter().take_while(|p| !primitive(p)).count();
     if upcalls
         && binds
-        && params[references..].iter().all(primitive)
-        && helper_type.return_type.as_ref().is_none_or(primitive)
+        && params[references..].iter().all(passable)
+        && helper_type.return_type.as_ref().is_none_or(passable)
     {
         return Ok(true);
     }
