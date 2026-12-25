@@ -3836,6 +3836,132 @@ public class StrandEdge {{
 /// but the call it holds does not.
 const STRAND_EDGE_PADDING: usize = 43;
 
+/// A call in a loop names the limit that refused it: the larger one for a callee that calls
+/// nothing, and the usual one for a callee with a call.
+#[test]
+fn an_uninlined_call_in_a_loop_names_the_limit_of_its_callee() {
+    // One block a case, and few operations.
+    let cases = |count: usize| {
+        let arms: String = (0..count)
+            .map(|i| format!("            case {i} -> {};\n", i * 7 + 1))
+            .collect();
+        format!("        x = switch (x) {{\n{arms}            default -> 0;\n        }};\n")
+    };
+    let source = format!(
+        "public class OftenLimits {{
+    static int leaf(int x) {{
+{wide}        return x;
+    }}
+    static int inRange(int x) {{
+{middle}        return x;
+    }}
+    static int caller(int x) {{
+{middle}        return down(x);
+    }}
+    static int down(int x) {{
+        return x <= 0 ? 0 : down(x - 1) + 1;
+    }}
+    public static void main(String[] args) {{
+        int s = 0;
+        for (int i = 0; i < 100; i++) {{
+            s += leaf(i);
+            s += inRange(i);
+            s += caller(i);
+        }}
+        System.out.println(s);
+    }}
+}}
+",
+        wide = cases(21),
+        middle = cases(10),
+    );
+    let dir = TempDir::new().expect("failed to create temp dir");
+    let path = dir.path().join("OftenLimits.java");
+    fs::write(&path, &source).expect("write generated source");
+    let (_out, class_paths) = compile_java_sources(&[path], &[]);
+    let binaries: Vec<Vec<u8>> = class_paths.iter().map(|p| fs::read(p).unwrap()).collect();
+    let report =
+        check_reachable_program_performance_with_stdlib(&binaries, stdlib_classes(), "OftenLimits")
+            .expect("performance check succeeds");
+    let lines: Vec<String> = source.lines().map(str::to_owned).collect();
+    let at = |text: &str| {
+        let line = line_of(&lines, text);
+        analyzed(&report)
+            .program_findings
+            .iter()
+            .filter(|f| f.kind == PerfKind::CallNotInlined && f.location.line == Some(line))
+            .map(|f| f.blocker.clone())
+            .collect::<Vec<_>>()
+    };
+    let too_many_blocks = |limit: usize, found: Vec<Option<Blocker>>| {
+        assert!(
+            matches!(
+                found.as_slice(),
+                [Some(Blocker::Inline(InlineBlocker::CalleeTooManyBlocks {
+                    limit: named,
+                    ..
+                }))] if *named == limit
+            ),
+            "limit {limit}: {found:?}"
+        );
+    };
+    too_many_blocks(20, at("s += leaf(i);"));
+    assert_eq!(at("s += inRange(i);"), Vec::new());
+    too_many_blocks(8, at("s += caller(i);"));
+}
+
+/// What a callee would inline compiled alone includes a larger callee in its own loop, so a
+/// caller without room for both leaves the callee a call. `run` comes first, so it is inlined
+/// into before `inner` is.
+#[test]
+fn inlining_reserves_room_for_a_larger_callee_in_a_callees_loop() {
+    let cases: String = (0..10)
+        .map(|i| format!("            case {i} -> {};\n", i * 7 + 1))
+        .collect();
+    // Each statement adds four operations: this many leave room for `inner`, not for `leaf` too.
+    let padding: String = (0..92)
+        .map(|i| format!("        s = s * {} + {i};\n", 2 * i + 3))
+        .collect();
+    let source = format!(
+        "public class StrandLoop {{
+    static int run(int n) {{
+        int s = n;
+{padding}        return s + inner(n);
+    }}
+    static int inner(int n) {{
+        int s = 0;
+        for (int i = 0; i < n; i++) {{
+            s += leaf(i);
+        }}
+        return s;
+    }}
+    static int leaf(int x) {{
+        x = switch (x) {{
+{cases}            default -> 0;
+        }};
+        return x;
+    }}
+    public static void main(String[] args) {{
+        System.out.println(run(41));
+    }}
+}}
+"
+    );
+    let dir = TempDir::new().expect("failed to create temp dir");
+    let path = dir.path().join("StrandLoop.java");
+    fs::write(&path, &source).expect("write generated source");
+    let (_out, class_paths) = compile_java_sources(&[path], &[]);
+    let binaries: Vec<Vec<u8>> = class_paths.iter().map(|p| fs::read(p).unwrap()).collect();
+    let report =
+        check_reachable_program_performance_with_stdlib(&binaries, stdlib_classes(), "StrandLoop")
+            .expect("performance check succeeds");
+    let findings = &analyzed(&report).program_findings;
+    assert!(
+        findings.iter().all(|f| f.kind != PerfKind::CallNotInlined),
+        "{findings:#?}"
+    );
+}
+
 fn analyzed(report: &CheckReport) -> &PerformanceReport {
     match &report.performance {
         Some(PerformanceSection::Analyzed(perf)) => perf,
