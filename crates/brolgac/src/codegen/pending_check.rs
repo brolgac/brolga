@@ -34,7 +34,8 @@ pub(super) struct Callees<'a> {
     pub name_of: &'a dyn Fn(FuncId) -> String,
     /// Whether a symbol names a compiled Java function.
     pub is_java: &'a dyn Fn(&str) -> bool,
-    /// The indirect calls to C, which runs no Java code and so sets no pending exception.
+    /// The indirect calls to C. They set no pending exception: a callback that throws ends the
+    /// program.
     pub c_calls: &'a FxHashSet<Inst>,
 }
 

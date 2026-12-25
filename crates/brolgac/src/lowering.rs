@@ -1571,6 +1571,18 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     static_rt(CLS_RUNTIME, "heapTotal", "()J", "jrt_total_memory"),
     static_rt(CLS_RUNTIME, "heapFree", "()J", "jrt_free_memory"),
     static_rt(CLS_RUNTIME, "processors", "()I", "jrt_available_processors"),
+    static_rt(
+        "brolga/internal/foreign/Upcalls",
+        "open0",
+        "(Ljava/lang/Object;Ljava/lang/String;)J",
+        "jrt_upcall_open",
+    ),
+    static_rt(
+        "brolga/internal/foreign/Upcalls",
+        "close",
+        "(J)V",
+        "jrt_upcall_close",
+    ),
     static_rt(shutdown::HOOKS_CLASS, "halt", "(I)V", "jrt_halt"),
     static_rt(
         shutdown::HOOKS_CLASS,

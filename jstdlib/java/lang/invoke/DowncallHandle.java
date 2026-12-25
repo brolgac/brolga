@@ -73,6 +73,17 @@ class DowncallHandle extends MethodHandle {
         return Region.argument(function);
     }
 
+    /** Keeps the library of the function the handle holds until {@link #releaseFunction}. */
+    @Inline
+    public void acquireFunction() {
+        Region.acquire(function);
+    }
+
+    @Inline
+    public void releaseFunction() {
+        Region.release(function);
+    }
+
     /** The function's address from a call's first argument. */
     @Inline
     public static long passedFunction(MemorySegment passed) {

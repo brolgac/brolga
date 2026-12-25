@@ -27,6 +27,11 @@ public abstract class MethodHandle {
         return new TypedHandle(type);
     }
 
+    /** For the generated lookups: the same for a method that declares {@code exceptions}. */
+    public static MethodHandle __jrtThrowing(MethodType type, String exceptions) {
+        return new ThrowingHandle(type, exceptions);
+    }
+
     public MethodType type() {
         return type;
     }

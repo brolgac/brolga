@@ -16,6 +16,8 @@ public interface Linker {
         return NativeLinker.unbound(function, options);
     }
 
+    MemorySegment upcallStub(MethodHandle target, FunctionDescriptor function, Arena arena, Option... options);
+
     SymbolLookup defaultLookup();
 
     Map<String, MemoryLayout> canonicalLayouts();
