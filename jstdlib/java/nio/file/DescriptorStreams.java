@@ -51,6 +51,13 @@ final class DescriptorStreams {
             return n == 0 ? -1 : n;
         }
 
+        /** As on the JVM, 0 for a pipe even when bytes wait in it (FilesAvailable). */
+        @Override
+        public int available() throws IOException {
+            ensureOpen();
+            return NativeFiles.sizeLeft(fd);
+        }
+
         @Override
         public void close() throws IOException {
             if (!closed) {

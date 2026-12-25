@@ -1680,7 +1680,6 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "jrt_uncaught_handler_failed",
     ),
     static_rt(CLS_SYSTEM, "readBytes", "(I[BII)I", "jrt_fd_read"),
-    static_rt(CLS_SYSTEM, "availableBytes", "(I)I", "jrt_fd_available"),
     static_rt(CLS_SYSTEM, "localeEncoding", "()I", "jrt_locale_encoding"),
     static_rt(CLS_SYSTEM, "hostEncoding", "()I", NAME_ENCODING),
     static_rt(
@@ -1755,6 +1754,7 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     static_rt(NATIVE_FILES, "write", "(I[BII)I", "jrt_fs_write"),
     static_rt(NATIVE_FILES, "close", "(I)I", "jrt_fs_close"),
     static_rt(NATIVE_FILES, "seek", "(IJI)J", "jrt_fs_seek"),
+    static_rt(NATIVE_FILES, "waiting", "(I)I", "jrt_fd_available"),
     static_rt(NATIVE_FILES, "stat", "([BI[J)I", "jrt_fs_stat"),
     static_rt(NATIVE_FILES, "fstat", "(I[J)I", "jrt_fs_fstat"),
     static_rt(NATIVE_FILES, "usableSpace", "([B)J", "jrt_fs_usable_space"),
