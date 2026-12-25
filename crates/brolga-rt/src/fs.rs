@@ -3267,13 +3267,12 @@ mod tests {
         // SAFETY: `text` holds that many writable bytes.
         let n =
             unsafe { crate::platform::read_open_link(fd, text.as_mut_ptr().cast(), text.len()) };
+        let failure = std::io::Error::last_os_error();
         // SAFETY: `fd` is open and owned here.
         unsafe { libc::close(fd) };
         fs::remove_dir_all(&base).expect("the folder goes");
-        assert_eq!(
-            &text[..usize::try_from(n).expect("the link reads")],
-            b"nowhere"
-        );
+        let length = usize::try_from(n).unwrap_or_else(|_| panic!("the link reads: {failure}"));
+        assert_eq!(&text[..length], b"nowhere");
     }
 
     /// The descriptor's flags or the error of an open, and what is in the folder afterwards.
