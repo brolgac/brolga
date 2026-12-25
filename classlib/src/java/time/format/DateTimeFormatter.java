@@ -667,6 +667,7 @@ public final class DateTimeFormatter {
      *   D       day-of-year                 number            189
      *   M       month-of-year               number/text       7; 07; Jul; July; J
      *   d       day-of-month                number            10
+     *   g       modified-julian-day         number            2451334
      *
      *   Q       quarter-of-year             number/text       3; 03; Q3
      *   Y       week-based-year             year              1996; 96
@@ -674,7 +675,7 @@ public final class DateTimeFormatter {
      *   W       week-of-month               number            27
      *   e       localized day-of-week       number            2; Tue; Tuesday; T
      *   E       day-of-week                 number/text       2; Tue; Tuesday; T
-     *   F       week-of-month               number            3
+     *   F       aligned-week-of-month       number            3
      *
      *   a       am-pm-of-day                text              PM
      *   h       clock-hour-of-am-pm (1-12)  number            12

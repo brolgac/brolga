@@ -1314,8 +1314,8 @@ run_probes = ["Locales", "LocaleCase"]
 name = "`java.time` dates, times, offsets and durations"
 status = "supported"
 note = "`LocalDate`, `LocalTime`, `LocalDateTime`, `Instant`, `Duration`, `Period`, `ZoneOffset`, `OffsetDateTime`, `ZonedDateTime`, `Clock`, the chronology interfaces, ISO text both ways, patterns, resolvers and their exception messages match OpenJDK 25. Month, weekday, era, AM/PM and quarter names exist for the root locale, English, US English and British English. A class compiled against the JDK sees the same classes, interfaces and supertypes, apart from the differences the check-mode shape test lists. Every member OpenJDK 25 has that Java 8 lacks is present, from `InstantSource` and `LocalDate.datesUntil` to `Chronology.epochSecond`, `TemporalAdjusters.ofDateAdjuster` and `DateTimeFormatter.localizedBy`."
-fixtures = ["TimeDates", "TimeLocal", "TimeOffsets", "TimeInstantSource", "TimeLaterMembers", "TimeLocalizedBy", "TemporalFieldGrid"]
-tests = ["crates/brolgac/tests/check_mode.rs::stdlib_java_time_shapes_match_build_jdk", "crates/brolgac/tests/differential/time.rs::java_time_members_after_java_8_match_openjdk", "crates/brolgac/tests/differential/time.rs::every_temporal_answers_every_field_like_openjdk"]
+fixtures = ["TimeDates", "TimeLocal", "TimeOffsets", "TimeInstantSource", "TimeLaterMembers", "TimeLocalizedBy", "TemporalFieldGrid", "TimeWeekDates"]
+tests = ["crates/brolgac/tests/check_mode.rs::stdlib_java_time_shapes_match_build_jdk", "crates/brolgac/tests/differential/time.rs::java_time_members_after_java_8_match_openjdk", "crates/brolgac/tests/differential/time.rs::every_temporal_answers_every_field_like_openjdk", "crates/brolgac/tests/differential/time.rs::week_dates_follow_the_documentation_where_openjdk_does_not"]
 
 [[runtime]]
 name = "Default time zone"
@@ -1717,6 +1717,24 @@ decision = "0210"
 quote = "if the instantiation of a class fails for some other reason."
 page = "java.base/java/util/ResourceBundle.Control.html"
 tests = ["crates/brolgac/tests/differential/classpath.rs::default_new_bundle_tries_legacy_codes_and_wraps_constructor_failures"]
+
+[[difference]]
+row = "`java.time` dates, times, offsets and durations"
+category = "allowed"
+text = "A lenient date from an aligned week and a day of the week falls on that day, the next or same one after the weeks are added, in every chronology. A value outside 1 to 7 counts on by whole weeks, so 8 is the Monday a week later. OpenJDK counts the value as days, so the date falls on another day of the week, and for some values below -5 it throws `DateTimeException`."
+decision = "0223"
+quote = "The day-of-week is adjusted as the next or same matching day-of-week once the years, months and weeks have been handled."
+page = "java.base/java/time/chrono/IsoChronology.html"
+run_probes = ["LenientWeekDayOfWeek"]
+
+[[difference]]
+row = "`java.time` dates, times, offsets and durations"
+category = "allowed"
+text = "Smart mode parses week 53 of a week-based-year that has 52 weeks, such as `2021-53-1` with `YYYY-ww-e`, into the following week-based-year. OpenJDK throws `DateTimeParseException`."
+decision = "0223"
+quote = "The week-of-week-based-year field is validated from 1 to 53, meaning that the resulting date can be in the following week-based-year to that specified."
+page = "java.base/java/time/temporal/WeekFields.html"
+run_probes = ["WeekBasedYearWeek53"]
 
 [[difference]]
 row = "`java.util.BitSet`"

@@ -1248,6 +1248,69 @@ fn chronology_resolves_months_and_days_as_openjdk() {
 }
 
 #[test]
+fn week_pattern_letters_and_aligned_weeks_match_openjdk() {
+    assert_fixture_parity_all_modes("TimeWeekDates", &[]);
+}
+
+/// `resolveDate` documents that the day of the week is the next or same one once the weeks are
+/// added, and `WeekFields` that smart mode takes a week 53 into the following year. A JVM counts
+/// the day of the week as days and refuses the week.
+#[test]
+fn week_dates_follow_the_documentation_where_openjdk_does_not() {
+    let expected = [
+        "1: 2024-02-12 | 2024-01-08",
+        "4: 2024-02-08 | 2024-01-11",
+        "7: 2024-02-11 | 2024-01-14",
+        "8: 2024-02-19 | 2024-01-15",
+        "15: 2024-02-26 | 2024-01-22",
+        "0: 2024-02-04 | 2024-01-07",
+        "-6: 2024-02-05 | 2024-01-01",
+        "-7: 2024-01-28 | 2023-12-31",
+        "-9223372036854775808: ArithmeticException | ArithmeticException",
+        "9223372036854775807: ArithmeticException | ArithmeticException",
+        "2025-02-05",
+        "1: ThaiBuddhist BE 2567-02-12 | ThaiBuddhist BE 2567-01-08",
+        "4: ThaiBuddhist BE 2567-02-08 | ThaiBuddhist BE 2567-01-11",
+        "7: ThaiBuddhist BE 2567-02-11 | ThaiBuddhist BE 2567-01-14",
+        "8: ThaiBuddhist BE 2567-02-19 | ThaiBuddhist BE 2567-01-15",
+        "15: ThaiBuddhist BE 2567-02-26 | ThaiBuddhist BE 2567-01-22",
+        "0: ThaiBuddhist BE 2567-02-04 | ThaiBuddhist BE 2567-01-07",
+        "-6: ThaiBuddhist BE 2567-02-05 | ThaiBuddhist BE 2567-01-01",
+        "-7: ThaiBuddhist BE 2567-01-28 | ThaiBuddhist BE 2566-12-31",
+        "-9223372036854775808: ArithmeticException | ArithmeticException",
+        "9223372036854775807: ArithmeticException | ArithmeticException",
+        "ThaiBuddhist BE 2568-02-05",
+        "1: Minguo ROC 113-02-12 | Minguo ROC 113-01-08",
+        "4: Minguo ROC 113-02-08 | Minguo ROC 113-01-11",
+        "7: Minguo ROC 113-02-11 | Minguo ROC 113-01-14",
+        "8: Minguo ROC 113-02-19 | Minguo ROC 113-01-15",
+        "15: Minguo ROC 113-02-26 | Minguo ROC 113-01-22",
+        "0: Minguo ROC 113-02-04 | Minguo ROC 113-01-07",
+        "-6: Minguo ROC 113-02-05 | Minguo ROC 113-01-01",
+        "-7: Minguo ROC 113-01-28 | Minguo ROC 112-12-31",
+        "-9223372036854775808: ArithmeticException | ArithmeticException",
+        "9223372036854775807: ArithmeticException | ArithmeticException",
+        "Minguo ROC 114-02-05",
+        "1: Japanese Reiwa 6-02-12 | Japanese Reiwa 6-01-08",
+        "4: Japanese Reiwa 6-02-08 | Japanese Reiwa 6-01-11",
+        "7: Japanese Reiwa 6-02-11 | Japanese Reiwa 6-01-14",
+        "8: Japanese Reiwa 6-02-19 | Japanese Reiwa 6-01-15",
+        "15: Japanese Reiwa 6-02-26 | Japanese Reiwa 6-01-22",
+        "0: Japanese Reiwa 6-02-04 | Japanese Reiwa 6-01-07",
+        "-6: Japanese Reiwa 6-02-05 | Japanese Reiwa 6-01-01",
+        "-7: Japanese Reiwa 6-01-28 | Japanese Reiwa 5-12-31",
+        "-9223372036854775808: ArithmeticException | ArithmeticException",
+        "9223372036854775807: ArithmeticException | ArithmeticException",
+        "Japanese Reiwa 7-02-05",
+        "2021-12-26",
+    ];
+    assert_eq!(
+        run_fixture_natively("TimeWeekDatesDocumented", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
+#[test]
 fn chronology_resolves_years_of_era_as_openjdk() {
     assert_fixture_parity_all_modes("TimeResolveEra", &[]);
 }

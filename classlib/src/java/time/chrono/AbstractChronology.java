@@ -294,17 +294,13 @@ public abstract class AbstractChronology implements Chronology {
     }
 
     /**
-     * The lenient day of the week. A JVM reads the count of days past the first, not the field, as
-     * an ISO day of the week: n finds the day that n - 1 names, and whole weeks outside 1 to 7
-     * move the date by weeks. For six days in seven below -6 it throws.
+     * The next or same day of the week that is {@code days} past a Monday, the field's value minus 1.
+     * Outside 0 to 6 it counts on by whole weeks, so 7 is the Monday a week later and -1 the Sunday
+     * a week earlier (tests/fixtures/TimeWeekDatesDocumented.java).
      */
-    private static ChronoLocalDate onCountedDay(ChronoLocalDate date, long count) {
-        long fromMonday = Math.subtractExact(count, 1);
-        int day = (int) Math.floorMod(fromMonday, 7L) + 1;
-        if (count < -6 && day != 1) {
-            day -= 7;  // which DayOfWeek.of refuses, with the JVM's message
-        }
-        return date.plus(Math.floorDiv(fromMonday, 7L), WEEKS).with(nextOrSame(DayOfWeek.of(day)));
+    static ChronoLocalDate onCountedDay(ChronoLocalDate date, long days) {
+        DayOfWeek named = DayOfWeek.of((int) Math.floorMod(days, 7L) + 1);
+        return date.plus(Math.floorDiv(days, 7L), WEEKS).with(nextOrSame(named));
     }
 
     /** A date from a week of the month or of the year, and a day in that week. */
