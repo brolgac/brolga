@@ -12,13 +12,10 @@ import brolga.internal.Threads;
  * bundle classes the compiler found for that name. The compiler sends such a call to a generated
  * method that passes those classes to {@code __jrtGetBundle}.
  *
- * <p>The lookup follows the steps the {@link Control} documentation gives. Probes settled the
- * rest: a class that is not a bundle, or has no public no-argument constructor, is skipped; a
- * base bundle found for the requested locale yields to the default locale's candidates. Bundles
- * are cached by base name and locale. A cached bundle for the requested locale is returned as it
- * is; inside a search, a cached bundle is reused only when its parent is the bundle this search
- * found next, and is otherwise made again. The {@code ClassLoader} argument is checked for null
- * and otherwise unused, because every class has the one loader.
+ * <p>The lookup follows the steps the {@link Control} documentation gives, in the order of calls
+ * that the fixture BundleControlCalls holds against the JVM. Bundles are cached by base name and
+ * locale. The {@code ClassLoader} argument is checked for null and otherwise unused, because
+ * every class has the one loader.
  */
 public abstract class ResourceBundle {
     protected ResourceBundle parent;
@@ -27,11 +24,12 @@ public abstract class ResourceBundle {
     private Locale locale;
     private String name;
     private Set<String> keySet;
+    /** The cache entry that last stored this bundle; null when it is not cached. */
+    private Cached cached;
 
     private static final Object[] NO_CLASSES = new Object[0];
 
-    /** Bundles by base name and locale, with {@link #NONE} where none was found. */
-    private static final Map<CacheKey, ResourceBundle> cache = new HashMap<>();
+    private static final Map<CacheKey, Cached> cache = new HashMap<>();
 
     /**
      * A cache entry's key. Locale equality tells apart locales whose strings coincide, such as
@@ -40,17 +38,34 @@ public abstract class ResourceBundle {
     private record CacheKey(String baseName, Locale locale) {
     }
 
-    private static final ResourceBundle NONE = new ResourceBundle() {
-        @Override
-        protected Object handleGetObject(String key) {
-            return null;
+    /** A bundle, or null where none was found, and how long it stays valid. */
+    private static final class Cached {
+        final ResourceBundle bundle;
+        /** The format that loaded the bundle, for {@link Control#needsReload}. */
+        final String format;
+        long loadTime;
+        private long timeToLive;
+        /** Set once {@code needsReload} has asked for the bundle to be replaced. */
+        boolean reloading;
+
+        Cached(ResourceBundle bundle, String format, long timeToLive) {
+            this.bundle = bundle;
+            this.format = format;
+            renew(timeToLive);
         }
 
-        @Override
-        public Enumeration<String> getKeys() {
-            return Collections.emptyEnumeration();
+        /** Starts a new time to live; a negative one never ends (BundleControlCalls, "expiry"). */
+        void renew(long millis) {
+            timeToLive = millis;
+            if (millis >= 0) {
+                loadTime = System.currentTimeMillis();
+            }
         }
-    };
+
+        boolean expired() {
+            return timeToLive >= 0 && System.currentTimeMillis() - loadTime >= timeToLive;
+        }
+    }
 
     /**
      * The class bundles the running {@code getBundle} call may create, as {@code ServiceFactory}s.
@@ -236,115 +251,224 @@ public abstract class ResourceBundle {
         Objects.requireNonNull(baseName);
         Objects.requireNonNull(locale);
         Objects.requireNonNull(control);
-        // Step 1: a bundle cached for the requested locale is returned with no call on the
-        // control (LibBundleProbe, "one fr_FR").
-        ResourceBundle cached = cache.get(key(baseName, locale));
-        if (cached != null && cached != NONE) {
-            return cached;
+        // A bundle cached for the requested locale is returned with no call on the control, while
+        // it and its parents are within their time to live.
+        Cached hit = cache.get(new CacheKey(baseName, locale));
+        if (hit != null && hit.bundle != null && hit.bundle.current()) {
+            return hit.bundle;
         }
         Object[] outer = classes();
         setClasses(found);
         try {
-            ResourceBundle base = null;
-            // The fallback ends only with null: a locale may come back (LibBundleProbe, "cycle").
-            for (Locale target = locale; target != null;
-                    target = control.getFallbackLocale(baseName, target)) {
-                // Step 3, for the requested locale and again for each fallback.
-                List<Locale> candidates = control.getCandidateLocales(baseName, target);
-                if (candidates == null || candidates.isEmpty()) {
-                    throw new IllegalArgumentException("Invalid Control: getCandidateLocales");
-                }
-                // Step 4; chain also links the parents, which is step 7.
-                ResourceBundle bundle = chain(baseName, candidates, control);
-                if (bundle != null) {
-                    // Step 5: any bundle but the base one ends the search, and so does the base
-                    // bundle when the root locale was the only candidate. Otherwise it is held.
-                    if (!Locale.ROOT.equals(bundle.locale) || candidates.size() == 1) {
-                        return bundle;
-                    }
-                    base = bundle;
-                }
-                // Step 6 is the loop's next locale.
-            }
-            if (base != null) {
-                return base;
-            }
-            String className = baseName + "_" + locale;
-            throw new MissingResourceException(
-                    "Can't find bundle for base name " + baseName + ", locale " + locale, className, "");
+            return new Search(baseName, control).run(locale);
         } finally {
             setClasses(outer);
         }
     }
 
-    private static CacheKey key(String baseName, Locale locale) {
-        return new CacheKey(baseName, locale);
+    private boolean current() {
+        for (ResourceBundle bundle = this; bundle != null; bundle = bundle.parent) {
+            if (bundle.cached != null && bundle.cached.expired()) {
+                return false;
+            }
+        }
+        return true;
     }
 
-    /**
-     * The first bundle found among {@code candidates}, each found bundle's parent being the next
-     * one found. Bundles are loaded in candidate order; the parents are then set from the last
-     * candidate back, and a cached bundle with another parent is made again.
-     */
-    private static ResourceBundle chain(String baseName, List<Locale> candidates, Control control) {
-        int n = candidates.size();
-        ResourceBundle[] bundles = new ResourceBundle[n];
-        boolean[] fresh = new boolean[n];
-        for (int i = 0; i < n; i++) {
-            CacheKey key = key(baseName, candidates.get(i));
-            ResourceBundle bundle = cache.get(key);
-            if (bundle == null) {
-                bundle = load(baseName, candidates.get(i), control);
-                cache.put(key, bundle == null ? NONE : bundle);
-                fresh[i] = true;
+    private boolean hasReloadedParent() {
+        for (ResourceBundle bundle = parent; bundle != null; bundle = bundle.parent) {
+            if (bundle.cached != null && bundle.cached.reloading) {
+                return true;
             }
-            bundles[i] = bundle == NONE ? null : bundle;
         }
-        ResourceBundle next = null;
-        for (int i = n - 1; i >= 0; i--) {
-            ResourceBundle bundle = bundles[i];
-            if (bundle == null) {
-                continue;
-            }
-            if (!fresh[i] && bundle.parent != next) {
-                ResourceBundle again = load(baseName, candidates.get(i), control);
-                if (again == null) {
-                    cache.put(key(baseName, candidates.get(i)), NONE);
-                    continue;
+        return false;
+    }
+
+    /** One {@code getBundle} call that the cache did not answer. */
+    private static final class Search {
+        private final String baseName;
+        private final Control control;
+        private List<String> formats;
+        /** The first thing {@code newBundle} threw that the search went on from. */
+        private Throwable failure;
+
+        Search(String baseName, Control control) {
+            this.baseName = baseName;
+            this.control = control;
+        }
+
+        /**
+         * Searches the locale and then each fallback. A base bundle, found where there were other
+         * candidates, is held back until no fallback has anything better.
+         */
+        ResourceBundle run(Locale locale) {
+            formats = control.getFormats(baseName);
+            check(formats, "getFormats");
+            ResourceBundle held = null;
+            // The first base bundle held stands in for later roots; the last one is returned.
+            ResourceBundle firstHeld = null;
+            // Only null ends the fallbacks: a locale may come back (BundleControlCalls, "cycle").
+            for (Locale target = locale; target != null;
+                    target = control.getFallbackLocale(baseName, target)) {
+                List<Locale> candidates = control.getCandidateLocales(baseName, target);
+                check(candidates, "getCandidateLocales");
+                int last = candidates.size() - 1;
+                // Candidates are taken from the last to the first, so each parent comes first.
+                ResourceBundle found = null;
+                for (int i = last; i >= 0; i--) {
+                    Locale candidate = candidates.get(i);
+                    // A held base bundle stands for a root at the end of a later list, with no
+                    // lookup (BundleControlCalls, "held").
+                    ResourceBundle bundle =
+                            i == last && firstHeld != null && Locale.ROOT.equals(candidate)
+                                    ? firstHeld : resolve(candidate, found);
+                    if (bundle != null) {
+                        found = bundle;
+                    }
                 }
-                cache.put(key(baseName, candidates.get(i)), again);
-                bundle = again;
-                fresh[i] = true;
+                if (found != null) {
+                    if (last == 0 || !Locale.ROOT.equals(found.locale)) {
+                        return found;
+                    }
+                    held = found;
+                    if (firstHeld == null) {
+                        firstHeld = found;
+                    }
+                }
             }
-            if (fresh[i]) {
-                bundle.setParent(next);
+            if (held != null) {
+                return held;
             }
-            next = bundle;
+            MissingResourceException missing = new MissingResourceException(
+                    "Can't find bundle for base name " + baseName + ", locale " + locale,
+                    baseName + "_" + locale, "");
+            // A MissingResourceException that came first leaves no cause (BundleControlCalls).
+            if (failure != null && !(failure instanceof MissingResourceException)) {
+                missing.initCause(failure);
+            }
+            throw missing;
         }
-        return next;
-    }
 
-    private static ResourceBundle load(String baseName, Locale candidate, Control control) {
-        ClassLoader loader = ClassLoader.getSystemClassLoader();
-        for (String format : control.getFormats(baseName)) {
-            ResourceBundle bundle;
-            try {
-                bundle = control.newBundle(baseName, candidate, format, loader, false);
-            } catch (IllegalAccessException | InstantiationException | IOException e) {
-                continue;
+        private static void check(List<?> answer, String method) {
+            int size = answer == null ? 0 : answer.size();
+            boolean valid = size > 0;
+            for (int i = 0; i < size; i++) {
+                valid &= answer.get(i) != null;
             }
-            if (bundle != null) {
-                bundle.name = baseName;
-                bundle.locale = candidate;
+            if (!valid) {
+                throw new IllegalArgumentException("Invalid Control: " + method);
+            }
+        }
+
+        /**
+         * The bundle for one candidate, from the cache or newly loaded; null when there is none.
+         * An expired bundle is put to {@code needsReload}, and stays cached if that throws. A
+         * bundle is loaded again if the answer is yes or its parent is not {@code parent}, and
+         * without the question if a parent of it was reloaded (BundleControlCalls, "validated").
+         */
+        private ResourceBundle resolve(Locale candidate, ResourceBundle parent) {
+            CacheKey key = new CacheKey(baseName, candidate);
+            Cached entry = cache.get(key);
+            boolean reload = false;
+            if (entry != null) {
+                ResourceBundle bundle = entry.bundle;
+                if (bundle == null) {
+                    if (!entry.expired()) {
+                        return null;
+                    }
+                } else {
+                    if (!bundle.hasReloadedParent()) {
+                        if (entry.expired()) {
+                            reload = needsReload(candidate, entry);
+                            if (reload) {
+                                entry.reloading = true;
+                            } else {
+                                entry.renew(timeToLive(candidate));
+                            }
+                        }
+                        if (!reload && bundle.parent == parent) {
+                            return bundle;
+                        }
+                    }
+                    // Only the entry looked at goes; one stored meanwhile stays.
+                    if (cache.get(key) == entry) {
+                        cache.put(key, null);
+                    }
+                    entry = null;
+                }
+            }
+            return load(key, parent, reload, entry);
+        }
+
+        /** An exception counts as no; an error leaves (BundleControlCalls, "needsReload"). */
+        private boolean needsReload(Locale candidate, Cached entry) {
+            try {
+                return control.needsReload(baseName, candidate, entry.format,
+                        ClassLoader.getSystemClassLoader(), entry.bundle, entry.loadTime);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        /**
+         * Asks {@code newBundle} for each format until one gives a bundle. That bundle gets its
+         * parent, unless it came with one, and the answer is cached unless its time to live says
+         * not to. {@code before} is the entry under the key as loading starts.
+         */
+        private ResourceBundle load(CacheKey key, ResourceBundle parent, boolean reload,
+                Cached before) {
+            Locale candidate = key.locale();
+            ClassLoader loader = ClassLoader.getSystemClassLoader();
+            ResourceBundle bundle = null;
+            String format = null;
+            for (String each : formats) {
+                try {
+                    bundle = control.newBundle(baseName, candidate, each, loader, reload);
+                } catch (Exception | LinkageError e) {
+                    if (failure == null) {
+                        failure = e;
+                    }
+                }
+                if (bundle != null) {
+                    format = each;
+                    bundle.name = baseName;
+                    bundle.locale = candidate;
+                    if (bundle.parent == null) {
+                        bundle.setParent(parent);
+                    }
+                    break;
+                }
+            }
+            long millis = timeToLive(candidate);
+            // -1 caches nothing and drops nothing (BundleControlCalls, "nested").
+            if (millis == Control.TTL_DONT_CACHE) {
                 return bundle;
             }
+            Cached entry = new Cached(bundle, format, millis);
+            Cached now = cache.put(key, entry);
+            if (now != null && now != before) {
+                // A call made meanwhile stored first, and its entry stays.
+                cache.put(key, now);
+                return bundle == null || now.bundle == null ? bundle : now.bundle;
+            }
+            if (bundle != null) {
+                bundle.cached = entry;
+            }
+            return bundle;
         }
-        return null;
+
+        private long timeToLive(Locale candidate) {
+            long millis = control.getTimeToLive(baseName, candidate);
+            if (millis < Control.TTL_NO_EXPIRATION_CONTROL) {
+                throw new IllegalArgumentException("Invalid Control: TTL=" + millis);
+            }
+            return millis;
+        }
     }
 
     /**
-     * How {@code getBundle} finds bundles. Time to live and reloading are never consulted,
-     * because a compiled program's bundles cannot change.
+     * How {@code getBundle} finds bundles. A compiled program's bundles cannot change, so the
+     * methods here set no expiry and never ask for a reload; a subclass may.
      */
     public static class Control {
         public static final List<String> FORMAT_DEFAULT = List.of("java.class", "java.properties");

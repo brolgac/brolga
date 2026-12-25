@@ -115,6 +115,7 @@ fn float_parsing_matches_openjdk() {
 #[test]
 fn character_properties_match_openjdk_for_every_code_point() {
     assert_fixture_parity_all_modes("CharacterChecksum", &[]);
+    assert_fixture_parity_all_modes("CharacterAscii", &[]);
 }
 
 #[test]
