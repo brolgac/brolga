@@ -2,11 +2,13 @@
 //! generated here whose `invoke` is an ordinary call of its target, so every analysis sees a
 //! call through a handle as the call it is.
 //!
-//! For each class that a lookup site names, [`plan`] generates a class with a `findStatic` and a
-//! `findVirtual` that compare the name and type with the class's members, and the lifter sends
-//! the site there. A site whose name is a constant gets a class that holds only the members of
-//! that name, and of that type if it is a constant too. A match whose type some `invokeExact` has, itself or once
-//! `bindTo` has bound its leading references, gets a handle class that implements the
+//! A lookup whose class, name and type are all constants gets a generated method that holds its
+//! answer: a new handle, or the throw. For each class that another lookup site names, [`plan`]
+//! generates a class with a `findStatic` and a `findVirtual` that compare the name and type with
+//! the class's members, and the lifter sends the site there. A site whose name is a constant gets
+//! a class that holds only the members of that name, and of that type if it is a constant too.
+//! A match whose type some `invokeExact` has, itself or once `bindTo` has bound its leading
+//! references, gets a handle class that implements the
 //! [`invoker_name`] interface of that type. Any other match gets a handle that has a type and no
 //! code. What is generated and never reached is never lifted.
 //!
@@ -65,6 +67,9 @@ const CHOOSER_PREFIX: &str = "brolga/internal/AnyLookup$";
 /// The same two for the sites whose name is a constant, each followed by a number.
 const NAMED_LOOKUP_PREFIX: &str = "brolga/internal/NamedLookup$";
 const NAMED_CHOOSER_PREFIX: &str = "brolga/internal/NamedChooser$";
+
+/// The class of one lookup whose class, name and type are all constants, followed by a number.
+const CONSTANT_LOOKUP_PREFIX: &str = "brolga/internal/ConstantLookup$";
 
 /// The public and protected methods and fields of the JDK's classes that our library lacks, one per line:
 /// class, name, descriptor, `static` or `virtual`, and `public` or `protected`. `jdk_members_are_current` in brolgac keeps it.
@@ -222,10 +227,14 @@ pub(crate) struct Named {
 #[derive(Debug)]
 pub(crate) struct Lookup {
     pub(crate) site: Site,
+    /// `findStatic` or `findVirtual`.
+    pub(crate) find: String,
     /// The classes it may look in.
     pub(crate) classes: BTreeSet<String>,
     /// What it looks for, unless its name is computed.
     pub(crate) named: Option<Named>,
+    /// Whether the class is a literal at the site, and not one that callers pass.
+    pub(crate) literal: bool,
 }
 
 /// What a program that looks methods up or makes callbacks adds.
@@ -659,6 +668,7 @@ pub(crate) fn plan(class_files: &[ClassFile], facts: &[ClassFacts]) -> Result<Pl
             let class = stack
                 .as_ref()
                 .and_then(|stack| stack.len().checked_sub(3).map(|at| &stack[at]));
+            let literal = matches!(class, Some(flow::Value::Class(_)));
             let named = match class {
                 Some(flow::Value::Class(class)) => Some(BTreeSet::from([class.clone()])),
                 Some(&flow::Value::Param(slot)) => {
@@ -697,6 +707,7 @@ pub(crate) fn plan(class_files: &[ClassFile], facts: &[ClassFacts]) -> Result<Pl
                 },
                 find,
                 named,
+                literal,
             ));
         }
     }
@@ -707,7 +718,7 @@ pub(crate) fn plan(class_files: &[ClassFile], facts: &[ClassFacts]) -> Result<Pl
         let found = sites
             .iter()
             .zip(&members)
-            .any(|((_, _, named), (name, of_type))| {
+            .any(|((_, _, named, _), (name, of_type))| {
                 name.as_ref().is_none_or(|name| *name == helper.name)
                     && of_type.as_ref().is_none_or(|of| *of == helper.descriptor)
                     && named
@@ -723,11 +734,15 @@ pub(crate) fn plan(class_files: &[ClassFile], facts: &[ClassFacts]) -> Result<Pl
         .zip(members)
         .enumerate()
         .filter(|(at, _)| !unnamed.contains(at))
-        .map(|(_, ((site, _, classes), (name, descriptor)))| Lookup {
-            site,
-            classes,
-            named: name.map(|name| Named { name, descriptor }),
-        })
+        .map(
+            |(_, ((site, find, classes, literal), (name, descriptor)))| Lookup {
+                site,
+                find,
+                classes,
+                literal,
+                named: name.map(|name| Named { name, descriptor }),
+            },
+        )
         .collect();
     lookups.sort_by(|a, b| a.site.cmp(&b.site));
     generate::generate(&program, facts, &called, upcalls, &lookup_classes, lookups)

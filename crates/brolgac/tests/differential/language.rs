@@ -640,7 +640,8 @@ fn method_handle_lookups_by_constant_and_computed_names_match_openjdk() {
 }
 
 /// A lookup by a constant name keeps the member of that name alone, and one by a computed name
-/// keeps every member that the name could be.
+/// keeps every member that the name could be. With every argument constant, the build holds no
+/// search of the arguments either.
 #[test]
 fn a_lookup_by_a_constant_name_keeps_only_that_method() {
     for (fixture, keeps_others) in [("LookupOneName", false), ("LookupAnyName", true)] {
@@ -653,6 +654,8 @@ fn a_lookup_by_a_constant_name_keeps_only_that_method() {
         assert!(holds("first"), "{fixture}: {ir}");
         assert_eq!(holds("second"), keeps_others, "{fixture}");
         assert_eq!(holds("third"), keeps_others, "{fixture}");
+        let searches = ir.contains("jm_brolga_internal_Lookups__key__");
+        assert_eq!(searches, keeps_others, "{fixture}: {ir}");
     }
 }
 
@@ -2043,6 +2046,16 @@ fn fixed_list_factory_arities_distinguish_helper_overloads() {
 #[test]
 fn method_handles_shared_by_lookups_match_openjdk() {
     assert_fixture_parity_all_modes("LookupsSharedAndRepeated", &[]);
+}
+
+#[test]
+fn a_constant_lookup_answers_as_a_computed_one_does() {
+    assert_fixture_parity_all_modes("LookupConstantAndComputed", &[]);
+}
+
+#[test]
+fn a_lookup_by_a_name_that_changes_on_the_way_finds_the_last_one() {
+    assert_fixture_parity_all_modes("LookupConstantFlow", &[]);
 }
 
 #[test]
