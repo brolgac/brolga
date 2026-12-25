@@ -48,10 +48,11 @@ use super::{
     ITABLE_ENTRY_SIZE, IndexError, OBJECT_CLASS_META_OFFSET, OBJECT_HEADER_SIZE,
     RUNTIME_CLASS_METAS_SYMBOL, STRING_HASH_FIELD_OFFSET, SafepointTables, StringLiteralSlot,
     StringLiteralTable, cmp_pred_to_intcc, compute_array_elem_addr, declare_runtime_import,
-    emit_binop, emit_euler_interval_check, emit_inline_bounds_check, emit_inline_null_check,
-    emit_int_div, emit_typed_load, emit_typed_store, emit_unary, emit_zero_array,
-    emit_zero_payload_tail, get_or_declare_local, get_or_define_string_data, inline_array_max_len,
-    is_jrt_ptr, pliron_to_clif_type, record_ssa_value,
+    emit_binop, emit_class_id, emit_euler_interval_check, emit_id_in_interval,
+    emit_inline_bounds_check, emit_inline_null_check, emit_int_div, emit_typed_load,
+    emit_typed_store, emit_unary, emit_zero_array, emit_zero_payload_tail, get_or_declare_local,
+    get_or_define_string_data, inline_array_max_len, is_jrt_ptr, pliron_to_clif_type,
+    record_ssa_value,
 };
 use super::{NullLocations, frame_table};
 use crate::{
@@ -60,12 +61,12 @@ use crate::{
         DispatchSlot, JrtAllocArrayOp, JrtAllocObjectOp, JrtArrayLengthOp, JrtArrayLoadOp,
         JrtArrayStoreOp, JrtBinOp, JrtBrOp, JrtCCallOp, JrtCallOp, JrtCallRuntimeOp,
         JrtCastProofCheckOp, JrtCatchExceptionOp, JrtCheckCastArrayOp, JrtCheckCastClassOp,
-        JrtCheckCastInterfaceOp, JrtCheckExceptionOp, JrtCheckReceiverOp, JrtClassWordOp,
-        JrtClearExceptionOp, JrtCondBrOp, JrtConstClassOp, JrtConstF32Op, JrtConstF64Op,
-        JrtConstI32Op, JrtConstI64Op, JrtConstNullOp, JrtConstPrimitiveClassOp, JrtConstStringOp,
-        JrtCurrentThreadOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp,
-        JrtGlobalAddrOp, JrtICmpOp, JrtITableCallOp, JrtInitClassCheckOp, JrtInitClassOp,
-        JrtInstanceOfArrayOp, JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp,
+        JrtCheckCastInterfaceOp, JrtCheckExceptionOp, JrtCheckReceiverOp, JrtClassSwitchOp,
+        JrtClassWordOp, JrtClearExceptionOp, JrtCondBrOp, JrtConstClassOp, JrtConstF32Op,
+        JrtConstF64Op, JrtConstI32Op, JrtConstI64Op, JrtConstNullOp, JrtConstPrimitiveClassOp,
+        JrtConstStringOp, JrtCurrentThreadOp, JrtDispatchCheckOp, JrtEnumLabelOp,
+        JrtFieldFactCheckOp, JrtGlobalAddrOp, JrtICmpOp, JrtITableCallOp, JrtInitClassCheckOp,
+        JrtInitClassOp, JrtInstanceOfArrayOp, JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp,
         JrtInstanceOfInterfaceOp, JrtLoadCheckOp, JrtLoadFieldOp, JrtLoadGlobalOp, JrtLocalLoadOp,
         JrtLocalStoreOp, JrtMainArgsOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
         JrtNativeLoadOp, JrtNativeStoreOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp,
@@ -3330,6 +3331,34 @@ impl EmitCranelift for JrtSwitchOp {
 }
 
 #[op_interface_impl]
+impl EmitCranelift for JrtClassSwitchOp {
+    fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        let obj = cx.operand(self, 0);
+        let succs: Vec<ClifBlock> = self
+            .get_operation()
+            .deref(cx.ctx)
+            .successors()
+            .map(|b| cx.block_map[&b])
+            .collect();
+        let ptr_ty = cx.ptr_ty();
+        let test_bb = cx.builder.create_block();
+        let is_null = cx.builder.ins().icmp_imm_s(IntCC::Equal, obj, 0);
+        cx.builder.ins().brif(is_null, succs[0], &[], test_bb, &[]);
+
+        cx.builder.switch_to_block(test_bb);
+        let id = emit_class_id(&mut cx.builder, obj, ptr_ty);
+        for ((low, high), &target) in self.intervals(cx.ctx).into_iter().zip(&succs[1..]) {
+            let next_bb = cx.builder.create_block();
+            let holds = emit_id_in_interval(&mut cx.builder, id, low, high);
+            cx.builder.ins().brif(holds, target, &[], next_bb, &[]);
+            cx.builder.switch_to_block(next_bb);
+        }
+        cx.builder.ins().jump(succs[0], &[]);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
 impl EmitCranelift for JrtReturnOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
         let ret_vals = cx.operands(self);
@@ -3720,6 +3749,7 @@ mod tests {
         assert!(op_impls_static::<JrtBrOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtCondBrOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtSwitchOp, dyn EmitCranelift>());
+        assert!(op_impls_static::<JrtClassSwitchOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtReturnOp, dyn EmitCranelift>());
 
         assert!(!op_impls_static::<JrtGlobalOp, dyn EmitCranelift>());

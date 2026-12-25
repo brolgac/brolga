@@ -12,6 +12,7 @@
 pub mod bounds_check;
 pub mod cha;
 pub mod check_exception;
+pub(crate) mod class_switch;
 mod constant_fields;
 pub mod decisions;
 pub mod domtree;
@@ -250,6 +251,8 @@ pub struct OptStats {
     pub type_checks_eliminated: usize,
     pub store_checks_elided: usize,
     pub bounds_checks_eliminated: usize,
+    /// Runs of class tests turned into one switch on the class id (`class_switch`).
+    pub class_switches: usize,
     /// Loops given a copy without bounds checks.
     pub loops_versioned: usize,
     pub loads_eliminated: usize,

@@ -94,7 +94,7 @@ fixtures = ["LanguageForms"]
 name = "Pattern `switch`"
 status = "supported"
 note = "Type patterns, guards, `case null` and record patterns over object, string, boxed and enum selectors, and qualified enum constants as labels."
-fixtures = ["RecordsAndSwitches", "EnumPatternSwitches"]
+fixtures = ["RecordsAndSwitches", "EnumPatternSwitches", "ClassSwitch"]
 
 [[language]]
 name = "Record patterns"
