@@ -34,13 +34,12 @@ pub(super) fn chain_srcloc(chain: Option<ChainId>) -> SourceLoc {
 /// told from those of calls to the runtime and to Java. No chain is numbered this high.
 const TO_C: u32 = 1 << 30;
 
-/// The source location of a call to C with frame chain `chain`.
-pub(super) fn c_call_srcloc(chain: ChainId) -> SourceLoc {
-    assert!(
-        chain.0 < TO_C,
-        "a frame chain's number leaves the mark free"
-    );
-    SourceLoc::new(chain.0 | TO_C)
+/// The source location of the call to C numbered `number` among those of its function, which
+/// tells each call instruction from every other, two on one line too.
+pub(super) fn c_call_srcloc(number: usize) -> SourceLoc {
+    let number = u32::try_from(number).expect("a function has few calls to C");
+    assert!(number < TO_C, "a call's number leaves the mark free");
+    SourceLoc::new(number | TO_C)
 }
 
 /// Makes source locations in `func` relative to 0. Cranelift stores each one relative to the
@@ -55,8 +54,16 @@ pub(super) fn pin_srcloc_base(func: &mut cranelift_codegen::ir::Function) {
     );
 }
 
-/// The frame chains of one function's calls, and those of its calls to C among them.
-pub(super) type CallSites = (Vec<(u32, ChainId)>, Vec<(u32, ChainId)>);
+/// The calls of one compiled function, as return-address offsets.
+pub(super) struct CallSites {
+    /// Every call, with its frame chain.
+    pub sites: Vec<(u32, ChainId)>,
+    /// Those of `sites` that call C.
+    pub to_c: Vec<(u32, ChainId)>,
+    /// Where each numbered call to C returns to, or `None` for one that the compiled code does
+    /// not have, having removed it as unreachable.
+    pub numbered: Vec<Option<u32>>,
+}
 
 /// The calls of one compiled function, as return-address offsets and frame chains.
 pub(super) struct FunctionSites {
@@ -66,16 +73,23 @@ pub(super) struct FunctionSites {
     pub to_c: Vec<(u32, ChainId)>,
 }
 
-/// Reads the frame chain of every call in `compiled`, function `symbol`. A call takes the source
+/// Reads the frame chain of every call in `compiled`, function `symbol`, whose calls to C are
+/// numbered in `c_chains`. A call takes the source
 /// location of the byte before its return address, which lies inside the call instruction, so
 /// it reports the line of the call and never that of the next statement. In a function lowered
 /// from a Java method, every call has a chain; one that lacks it would drop a frame from every
 /// trace through it.
-pub(super) fn call_sites(compiled: &CompiledCode, symbol: &str, frames: &JrtFrames) -> CallSites {
+pub(super) fn call_sites(
+    compiled: &CompiledCode,
+    symbol: &str,
+    frames: &JrtFrames,
+    c_chains: &[ChainId],
+) -> CallSites {
     let srclocs = compiled.buffer.get_srclocs_sorted();
     let java = frames.java_funcs.contains(symbol);
     let mut sites = Vec::new();
     let mut to_c = Vec::new();
+    let mut numbered = vec![None; c_chains.len()];
     for call in compiled.buffer.call_sites() {
         let at = call.ret_addr - 1;
         let idx = srclocs.partition_point(|s| s.end <= at);
@@ -85,13 +99,17 @@ pub(super) fn call_sites(compiled: &CompiledCode, symbol: &str, frames: &JrtFram
             .map(|s| s.loc.as_abs())
             .filter(|loc| !loc.is_default());
         match loc {
-            Some(loc) => {
-                let site = (call.ret_addr, ChainId(loc.bits() & !TO_C));
+            Some(loc) if loc.bits() & TO_C != 0 => {
+                let number = (loc.bits() & !TO_C) as usize;
+                assert!(
+                    numbered[number].replace(call.ret_addr).is_none(),
+                    "two calls of `{symbol}` have the number of one call to C"
+                );
+                let site = (call.ret_addr, c_chains[number]);
                 sites.push(site);
-                if loc.bits() & TO_C != 0 {
-                    to_c.push(site);
-                }
+                to_c.push(site);
             }
+            Some(loc) => sites.push((call.ret_addr, ChainId(loc.bits()))),
             None => assert!(
                 !java,
                 "call at offset {at:#x} of `{symbol}` has no frame chain, so a stack trace \
@@ -99,7 +117,11 @@ pub(super) fn call_sites(compiled: &CompiledCode, symbol: &str, frames: &JrtFram
             ),
         }
     }
-    (sites, to_c)
+    CallSites {
+        sites,
+        to_c,
+        numbered,
+    }
 }
 
 /// Encodes the calls of every function as the frame table stream (`brolga_rt::frame_format`)

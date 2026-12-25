@@ -1044,10 +1044,31 @@ effect_free_ops!(
 );
 
 #[cfg(test)]
+/// The struct name of every op `java_dialect.rs` defines with `#[pliron_op]`.
+pub(crate) fn dialect_ops() -> std::collections::BTreeSet<&'static str> {
+    let source = include_str!("../../../brolga-frontend/src/java_dialect.rs");
+    let mut ops = std::collections::BTreeSet::new();
+    let mut in_op = false;
+    for line in source.lines() {
+        if line.starts_with("#[pliron_op(") {
+            in_op = true;
+        } else if in_op && let Some(rest) = line.strip_prefix("pub struct ") {
+            let name = rest
+                .split(|c: char| !c.is_alphanumeric())
+                .next()
+                .expect("a struct name");
+            ops.insert(name);
+            in_op = false;
+        }
+    }
+    ops
+}
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::EFFECT_FREE_OPS;
+    use super::{EFFECT_FREE_OPS, dialect_ops};
 
     /// Ops that `FuncPass::effect` classifies as writes.
     const WRITE_OPS: &[&str] = &[
@@ -1072,26 +1093,6 @@ mod tests {
 
     /// Ops that appear only at module level, never in a function body.
     const MODULE_OPS: &[&str] = &["JavaClassDeclOp", "JavaStaticFieldOp"];
-
-    /// The struct name of every op `java_dialect.rs` defines with `#[pliron_op]`.
-    fn dialect_ops() -> BTreeSet<&'static str> {
-        let source = include_str!("../../../brolga-frontend/src/java_dialect.rs");
-        let mut ops = BTreeSet::new();
-        let mut in_op = false;
-        for line in source.lines() {
-            if line.starts_with("#[pliron_op(") {
-                in_op = true;
-            } else if in_op && let Some(rest) = line.strip_prefix("pub struct ") {
-                let name = rest
-                    .split(|c: char| !c.is_alphanumeric())
-                    .next()
-                    .expect("a struct name");
-                ops.insert(name);
-                in_op = false;
-            }
-        }
-        ops
-    }
 
     #[test]
     fn every_java_op_is_classified_once() {

@@ -16,12 +16,13 @@ use super::common::{
     assert_class_dir_parity_in, assert_differential_parity, assert_differential_parity_with_opts,
     assert_fixture_merged_streams_parity, assert_fixture_parity_all_modes,
     assert_fixture_parity_keeping_ir, assert_multi_source_differential_parity_with_env,
-    assert_same_output, classes_with_stdlib, collect_files_with_ext, compile_java_stages,
-    compile_program_to_executable_with_options, compile_program_to_executable_with_opts, copy_dir,
-    dies_with_test, extract_func_ir, fixture, fixtures_dir, java_classpath, javac_command,
-    javac_sources_dir, javac_with_stdlib, join_rethrowing, macos_waits_staticlib, optimizer_runs,
-    run_fixture_natively, run_tool, runtime_staticlib, spawn_in_test, stdlib_classes, test_build,
-    under_asan, under_gc_stress, workspace_root,
+    assert_same_output, build_fixture_natively, classes_with_stdlib, collect_files_with_ext,
+    compile_java_stages, compile_program_to_executable_with_options,
+    compile_program_to_executable_with_opts, copy_dir, dies_with_test, extract_func_ir, fixture,
+    fixtures_dir, java_classpath, javac_command, javac_sources_dir, javac_with_stdlib,
+    join_rethrowing, macos_waits_staticlib, optimizer_runs, run_fixture_natively, run_tool,
+    runtime_staticlib, spawn_in_test, stdlib_classes, test_build, under_asan, under_gc_stress,
+    workspace_root,
 };
 use crate::{
     oracle,
@@ -6094,6 +6095,218 @@ fn compile_c_library_with(source: &Path, name: &str, arguments: &[&str]) -> Stri
 /// The environment of a `ForeignCall*` fixture, on the JVM and compiled.
 fn foreign_env() -> [(&'static str, &'static str); 1] {
     [("FOREIGN_LIB", foreign_library())]
+}
+
+/// The C library of the `ForeignUpcall*` fixtures, built without frame pointers.
+fn upcall_env() -> [(&'static str, &'static str); 1] {
+    static LIBRARY: OnceLock<String> = OnceLock::new();
+    let library = LIBRARY.get_or_init(|| {
+        compile_c_library_with(
+            &fixtures_dir().join("native/upcalls.c"),
+            "upcalls",
+            &["-fomit-frame-pointer", "-pthread", "-lm"],
+        )
+    });
+    [("UPCALL_LIB", library)]
+}
+
+#[test]
+fn c_calls_back_into_java() {
+    assert_fixture_parity_all_modes("ForeignUpcalls", &upcall_env());
+}
+
+#[test]
+fn a_thousand_callbacks_nest() {
+    let [library] = upcall_env();
+    // A JVM takes the size from the fixture's thread. Plain builds fit the default one, and
+    // a runtime with AddressSanitizer does not.
+    let env = [library, ("BROLGA_STACK_SIZE", "64m")];
+    assert_fixture_parity_all_modes("ForeignUpcallNest", &env);
+}
+
+/// A shutdown hook calls C, which calls back into a callback that outlasts a time slice beside
+/// another hook, sleeps, yields, collects and calls C again.
+#[test]
+fn a_shutdown_hook_takes_a_callback() {
+    assert_fixture_parity_all_modes("ForeignUpcallHooks", &upcall_env());
+}
+
+/// `upcallStub` refuses a target that declares exceptions, among its other checks.
+#[test]
+fn checks_before_a_callback_stub_match_openjdk() {
+    assert_fixture_parity_all_modes("ForeignUpcallChecks", &[]);
+}
+
+/// A callback that breaks a rule ends the program with a report: no `finally` block of the
+/// code that called C runs, and nothing hangs.
+#[test]
+fn a_callback_that_breaks_a_rule_ends_with_a_report() {
+    let (_folder, program) = build_fixture_natively("ForeignUpcallReports");
+    let cases = [
+        (
+            "jumped-and-called",
+            134,
+            "start",
+            "from a stack of its own, or after it jumped",
+        ),
+        (
+            "jumped-and-returned",
+            134,
+            "start",
+            "C jumped over a call from Java to C",
+        ),
+        ("own-stack", 134, "start", "from a stack of its own"),
+        (
+            "at-exit",
+            134,
+            "start\nfinally\nend",
+            "outside a call from Java to C",
+        ),
+        ("thread", 1, "start", "on a thread of its own"),
+        (
+            "closed",
+            134,
+            "start\ncalled",
+            "whose arena has been closed",
+        ),
+        ("exit", 3, "start", ""),
+        (
+            "uncaught",
+            1,
+            "start",
+            "Unrecoverable uncaught exception encountered",
+        ),
+        ("overflow", 1, "start", "java.lang.StackOverflowError"),
+        (
+            "uncaught-on-thread",
+            1,
+            "start",
+            "Unrecoverable uncaught exception encountered",
+        ),
+        (
+            "uncaught-on-virtual",
+            1,
+            "start",
+            "Unrecoverable uncaught exception encountered",
+        ),
+        ("print-throws", 1, "start", ""),
+        ("string-throws", 1, "start", ""),
+        ("message-throws", 1, "start", ""),
+        ("print-exits", 5, "start", ""),
+        (
+            "err-replaced",
+            1,
+            "start\nreplaced: java.lang.IllegalStateException: from the callback\n\
+             replaced: Unrecoverable uncaught exception encountered. The VM will now exit",
+            "",
+        ),
+        ("err-closed", 1, "start", ""),
+        // A JVM runs the hook. A callback cannot, and says so.
+        (
+            "uncaught-with-hook",
+            1,
+            "start",
+            "had to wait for another thread",
+        ),
+        ("held-monitor", 1, "start", "had to wait for another thread"),
+        ("join", 1, "start", "had to wait for another thread"),
+        ("wait", 1, "start", "had to wait for another thread"),
+        ("park", 1, "start", "had to wait for another thread"),
+        ("class-init", 1, "start", "had to wait for another thread"),
+        (
+            "exit-with-hook",
+            1,
+            "start",
+            "had to wait for another thread",
+        ),
+        ("static-stack", 134, "start", "from a stack of its own"),
+        (
+            "own-stack-on-thread",
+            134,
+            "start",
+            "from a stack of its own",
+        ),
+        (
+            "static-stack-on-thread",
+            134,
+            "start",
+            "from a stack of its own",
+        ),
+        (
+            "own-stack-on-virtual",
+            134,
+            "start",
+            "from a stack of its own",
+        ),
+        (
+            "static-stack-on-virtual",
+            134,
+            "start",
+            "from a stack of its own",
+        ),
+        ("below-on-thread", 134, "start", "from a stack of its own"),
+        ("below-on-virtual", 134, "start", "from a stack of its own"),
+    ];
+    for (case, status, printed, report) in cases {
+        let mut command = Command::new(&program);
+        command.envs(upcall_env()).env("UPCALL_CASE", case);
+        let out = command.test_output(case);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(status), "{case}: {stderr}");
+        assert_eq!(stdout.trim_end(), printed, "{case}");
+        assert!(stderr.contains(report), "{case}: {stderr}");
+    }
+}
+
+#[test]
+fn an_exception_that_leaves_a_callback_ends_as_on_a_jvm() {
+    let cases = [
+        "plain",
+        "cause",
+        "checked",
+        "error",
+        "print-throws",
+        "print-throws-again",
+        "print-exits",
+        "print-halts",
+        "print-nothing",
+        "print-nothing-on-thread",
+        "print-nothing-on-virtual",
+        "print-exits-on-thread",
+        "print-halts-on-virtual",
+        "print-calls-back",
+        "print-swaps-err",
+        "string-throws",
+        "string-exits",
+        "message-throws",
+        "cause-throws",
+        "err-closed",
+        "err-null",
+        "err-buffered",
+        "err-replaced",
+        "err-throws",
+    ];
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("ForeignUpcallThrows.java")]],
+        workdir.path(),
+    );
+    let env = upcall_env();
+    let args = cases.map(|case| [case]);
+    let runs = args.each_ref().map(|args| Invocation {
+        args,
+        env: &env,
+        ..Invocation::default()
+    });
+    assert_class_dir_parity_in(
+        workdir.path(),
+        "ForeignUpcallThrows",
+        &runs,
+        Default::default(),
+        None,
+        IrText::Drop,
+    );
 }
 
 #[test]

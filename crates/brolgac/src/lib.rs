@@ -34,6 +34,7 @@ mod tasks;
 pub mod throws;
 mod uncalled;
 pub mod unthrown;
+mod upcalls;
 pub mod why;
 
 use std::{

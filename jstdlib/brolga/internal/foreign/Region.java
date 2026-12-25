@@ -376,6 +376,17 @@ public final class Region implements MemorySegment {
         return ((Region) segment).argument();
     }
 
+    /** Keeps the segment's memory until {@link #release} after the call to C that uses it. */
+    @Inline
+    public static void acquire(MemorySegment segment) {
+        ((Region) segment).lifetime.acquire();
+    }
+
+    @Inline
+    public static void release(MemorySegment segment) {
+        ((Region) segment).lifetime.release();
+    }
+
     /** The segment for an address that C returned as a result of {@code layout}. */
     public static MemorySegment returned(AddressLayout layout, long address) {
         return pointee((Scalar.AddressValue) layout, address);

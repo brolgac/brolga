@@ -93,6 +93,7 @@ pub(super) trait ModuleEmitter {
         writable: bool,
         tls: bool,
     ) -> Result<DataId, CompilerError>;
+    fn declare_local_data(&mut self) -> Result<DataId, CompilerError>;
     fn define_data(&mut self, id: DataId, desc: &DataDescription) -> Result<(), CompilerError>;
     fn declare_func_in_func(
         &mut self,
@@ -140,6 +141,11 @@ impl<M: Module> ModuleEmitter for M {
         tls: bool,
     ) -> Result<DataId, CompilerError> {
         Module::declare_data(self, name, linkage, writable, tls)
+            .map_err(|e| CompilerError::Codegen(e.to_string()))
+    }
+
+    fn declare_local_data(&mut self) -> Result<DataId, CompilerError> {
+        Module::declare_anonymous_data(self, false, false)
             .map_err(|e| CompilerError::Codegen(e.to_string()))
     }
 
@@ -230,6 +236,12 @@ pub(super) struct ModuleCodegenState {
     /// `JRT_CURRENT_THREAD`, `JRT_MONITOR_TAG` and `JRT_THIN_LOCKS`, in a program that can start a
     /// task.
     pub task_data: Option<TaskData>,
+    /// C calls Java, so each call to C records where it is made from.
+    pub upcalls: bool,
+    /// The calls to C of the function being compiled, by number: the frame chain, and in a
+    /// program with callbacks the data object that describes the call.
+    pub c_sites: Vec<(ChainId, Option<DataId>)>,
+    pub c_site_count: usize,
     pub gc_alloc_data: DataId,
     pub size_class_table_data: DataId,
     pub globals: FxHashMap<String, DataId>,
@@ -852,6 +864,64 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
         Ok(())
     }
 
+    /// Numbers a call to C with frame chain `chain` among those of the function, and in a
+    /// program with callbacks gives the data object that will describe it.
+    fn number_c_call(&mut self, chain: ChainId) -> Result<(usize, Option<DataId>), CompilerError> {
+        let number = self.state.c_site_count;
+        self.state.c_site_count += 1;
+        if let Some(&(_, data)) = self.state.c_sites.get(number) {
+            self.state.c_sites[number] = (chain, data);
+            return Ok((number, data));
+        }
+        let data = if self.state.upcalls {
+            Some(self.module.declare_local_data()?)
+        } else {
+            None
+        };
+        self.state.c_sites.push((chain, data));
+        Ok((number, data))
+    }
+
+    /// Writes down the call to C that follows: the site first, then the frame pointer, which
+    /// makes the record valid. Returns the record's address.
+    fn record_c_call(&mut self, site: DataId) -> Result<ClifValue, CompilerError> {
+        let boundary = self
+            .module
+            .declare_data("JRT_C_BOUNDARY", Linkage::Import, true, false)?;
+        let boundary = self.data_address(boundary);
+        let site = self.data_address(site);
+        let frame = self.builder.ins().get_frame_pointer(self.state.ptr_ty);
+        let volatile = MemFlagsData::trusted().with_volatile(true);
+        self.builder.ins().store(volatile, site, boundary, 0);
+        self.builder.ins().store(volatile, frame, boundary, 8);
+        Ok(boundary)
+    }
+
+    /// Ends the program unless the call to C came back to the frame that made it, and clears
+    /// the record.
+    fn end_c_call(&mut self, boundary: ClifValue) -> Result<(), CompilerError> {
+        let volatile = MemFlagsData::trusted().with_volatile(true);
+        let recorded = self
+            .builder
+            .ins()
+            .load(self.state.ptr_ty, volatile, boundary, 8);
+        let frame = self.builder.ins().get_frame_pointer(self.state.ptr_ty);
+        let same = self.builder.ins().icmp(IntCC::Equal, recorded, frame);
+        let ok = self.builder.create_block();
+        let bad = self.builder.create_block();
+        self.builder.set_cold_block(bad);
+        self.builder.ins().brif(same, ok, &[], bad, &[]);
+        self.builder.switch_to_block(bad);
+        self.call_runtime_void("jrt_c_call_unbalanced", &[])?;
+        self.builder
+            .ins()
+            .trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
+        self.builder.switch_to_block(ok);
+        let zero = self.builder.ins().iconst(self.state.ptr_ty, 0);
+        self.builder.ins().store(volatile, zero, boundary, 8);
+        Ok(())
+    }
+
     pub fn emit_c_main_prologue(
         &mut self,
         layout: &ProgramLayout,
@@ -876,6 +946,11 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
                 let sites = self.data_address(sites);
                 self.call_runtime_void("jrt_watch_c_calls", &[sites])?;
             }
+        }
+        if let Some(func_id) = self.state.java_func(crate::upcalls::RUN_SYMBOL.as_str()) {
+            let fref = self.module.declare_func_in_func(func_id, self.builder.func);
+            let address = self.builder.ins().func_addr(ptr_ty, fref);
+            self.call_runtime_void("jrt_upcalls_init", &[address])?;
         }
         let task_runner = self.state.java_func(crate::tasks::RUNNER_SYMBOL.as_str());
         if let Some(func_id) = task_runner {
@@ -2943,12 +3018,17 @@ impl EmitCranelift for JrtCCallOp {
             .op_chains
             .get(&self.get_operation())
             .expect("a call to C comes from a line of Java");
+        let (number, site) = cx.number_c_call(chain)?;
+        let boundary = site.map(|site| cx.record_c_call(site)).transpose()?;
         cx.builder
-            .set_srcloc(crate::codegen::frame_table::c_call_srcloc(chain));
+            .set_srcloc(crate::codegen::frame_table::c_call_srcloc(number));
         let inst = cx.builder.ins().call_indirect(sig_ref, address, &args);
         cx.builder
             .set_srcloc(crate::codegen::frame_table::chain_srcloc(Some(chain)));
         cx.c_calls.insert(inst);
+        if let Some(boundary) = boundary {
+            cx.end_c_call(boundary)?;
+        }
         if let Some(ty) = signature.result {
             let raw = cx.builder.inst_results(inst)[0];
             let result = match ty {

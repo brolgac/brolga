@@ -674,6 +674,14 @@ pub const TASK_INTERRUPTED: i32 = 2;
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_task_sleep(nanos: i64) -> i32 {
     let nanos = u64::try_from(nanos).expect("Thread.sleep rejects a negative time");
+    // A callback from C keeps the thread, so the whole program sleeps.
+    if gc::in_callback() {
+        if with_tasks(|t| t.sched.take_interrupt()) {
+            return TASK_INTERRUPTED;
+        }
+        std::thread::sleep(Duration::from_nanos(nanos));
+        return TASK_DONE;
+    }
     let blocked = with_tasks(|t| {
         let deadline = t.sched.deadline_after(nanos);
         match t.sched.sleep(deadline) {
@@ -695,6 +703,14 @@ pub extern "C" fn jrt_task_sleep(nanos: i64) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_task_park(nanos: i64) {
     let nanos = u64::try_from(nanos).expect("LockSupport never parks for a negative time");
+    // In a callback from C a timed park lets its time pass, as a park may return early and a
+    // permit it leaves is taken by a later one.
+    if gc::in_callback() && nanos != 0 {
+        if !with_tasks(|t| t.sched.is_interrupted(t.sched.running())) {
+            std::thread::sleep(Duration::from_nanos(nanos));
+        }
+        return;
+    }
     let blocked = with_tasks(|t| {
         let timeout = match nanos {
             0 => Timeout::Never,
@@ -723,6 +739,17 @@ pub extern "C" fn jrt_task_unpark(handle: i64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_task_join(handle: i64, nanos: i64) -> i32 {
     let target = TaskRef::from_handle(handle);
+    // In a callback from C the target cannot run, so a timed join runs out.
+    if gc::in_callback()
+        && let Ok(nanos @ 1..) = u64::try_from(nanos)
+        && with_tasks(|t| t.sched.thread_state(target).is_some())
+    {
+        if with_tasks(|t| t.sched.take_interrupt()) {
+            return TASK_INTERRUPTED;
+        }
+        std::thread::sleep(Duration::from_nanos(nanos));
+        return TASK_TIMED_OUT;
+    }
     let blocked = with_tasks(|t| {
         let timeout = match u64::try_from(nanos) {
             Ok(nanos) if nanos > 0 => Timeout::At(t.sched.deadline_after(nanos)),
@@ -777,8 +804,9 @@ pub extern "C" fn jrt_task_state(handle: i64) -> i32 {
 /// when no other task is ready.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_task_yield() {
-    // A program that cannot start a task has nothing else to run.
-    if cooperative().is_none() {
+    // A program that cannot start a task has nothing else to run, and a callback from C keeps
+    // the thread.
+    if cooperative().is_none() || gc::in_callback() {
         return;
     }
     let to = with_tasks(|t| t.sched.yield_now().then(|| t.decide()));
@@ -920,6 +948,20 @@ pub unsafe extern "C" fn jrt_thread_join_wait(thread: *mut JrtObjectHeader, mill
 /// `obj` must be a live, non-null object.
 unsafe fn wait_on(obj: *mut JrtObjectHeader, millis: i64, purpose: WaitFor) -> i32 {
     let millis = u64::try_from(millis).expect("Object.wait rejects a negative timeout");
+    // In a callback from C nothing can notify, so a timed wait lets its time pass with the
+    // monitor held, and returns as a wait may, without a notification.
+    if gc::in_callback() && millis != 0 {
+        // SAFETY: The caller passes a live object.
+        let word = unsafe { *gc::header_word(obj) };
+        if !with_tasks(|t| t.sched.holds_lock(ObjRef(obj as usize), word)) {
+            return MONITOR_NOT_OWNER;
+        }
+        if with_tasks(|t| t.sched.take_interrupt()) {
+            return MONITOR_INTERRUPTED;
+        }
+        std::thread::sleep(Duration::from_millis(millis));
+        return MONITOR_DONE;
+    }
     gc::with_gc_roots([obj], |_| {
         let waited = with_tasks(|t| {
             let timeout = if millis == 0 {
@@ -1483,9 +1525,21 @@ fn transfer(to: Ctx) -> Option<i32> {
         if t.current == to {
             return None;
         }
-        Some(t.prepare_switch(to))
+        // Before anything changes hands: a callback from C never switches. The OS stack would
+        // only end the process, which this stack can do as well.
+        if gc::in_callback() {
+            match (to, t.ending) {
+                (Ctx::Os, Some(status)) => return Some(Err(status)),
+                _ => crate::upcalls::cannot_switch(),
+            }
+        }
+        Some(Ok(t.prepare_switch(to)))
     });
     if let Some(switch) = switch {
+        let switch = switch.unwrap_or_else(|status| std::process::exit(status));
+        // Read first: the sanitizer keeps `switch` on the fake stack, which it frees when a
+        // context departs for good.
+        let (save_sp, load_sp) = (switch.save_sp, switch.load_sp);
         #[cfg(jrt_asan)]
         // SAFETY: `fake_stack` is null or a slot in a live context's saved state, and the
         // bounds are those of the stack the routine resumes.
@@ -1499,7 +1553,7 @@ fn transfer(to: Ctx) -> Option<i32> {
         // SAFETY: `save_sp` is a slot in the static task state, which nothing changes before the
         // routine stores through it. `load_sp` is where `to` was suspended, or its preset first
         // frame.
-        unsafe { switch_stacks(switch.save_sp, switch.load_sp) };
+        unsafe { switch_stacks(save_sp, load_sp) };
         #[cfg(jrt_asan)]
         // SAFETY: This context was suspended through `fake_stack`, a slot whose record is boxed,
         // so it has not moved.
@@ -2076,6 +2130,10 @@ static SLICE_END: AtomicU64 = AtomicU64::new(0);
 /// way. A pending signal begins the shutdown, keeping the running task alive. After that the poll
 /// returns at once until the running slice ends, and then lets the others run ([`give_way`]).
 pub(crate) fn poll_signal() {
+    // In a callback from C a signal waits for C to return.
+    if gc::in_callback() {
+        return;
+    }
     let signal = shutdown::pending_signal();
     let now = Monotonic.now();
     if signal.is_none() && now < SLICE_END.load(Ordering::Relaxed) {
@@ -2297,6 +2355,9 @@ fn does_not_block(fd: i32) -> bool {
 /// slice end and whenever another task is ready, and otherwise waits at most one slice at a time,
 /// so a hook that sleeps, or that another task wakes, runs while this one waits.
 fn hooked_wait(wait: Wait) {
+    if gc::in_callback() {
+        return wait_in_callback(wait);
+    }
     let (mut poll, until, root) = match wait {
         Wait::Open { path, root } => {
             if let Some(signal) = shutdown::pending_signal() {
@@ -2374,6 +2435,28 @@ fn hooked_wait(wait: Wait) {
     gc::set_pending_exception(pending);
 }
 
+/// [`hooked_wait`] in a callback from C, which keeps the thread: it blocks, or leaves the
+/// caller to block, and a signal waits for C to return.
+fn wait_in_callback(wait: Wait) {
+    match wait {
+        Wait::Open { .. } | Wait::Hooks(_) => {}
+        Wait::Ready { fd, events, .. } => {
+            let mut poll = libc::pollfd {
+                fd,
+                events,
+                revents: 0,
+            };
+            // A failure is the caller's to find.
+            // SAFETY: One `pollfd`, a live local.
+            unsafe { libc::poll(&mut poll, 1, -1) };
+        }
+        Wait::Until(Some(until)) => {
+            std::thread::sleep(until.saturating_duration_since(Instant::now()));
+        }
+        Wait::Until(None) => crate::upcalls::cannot_switch(),
+    }
+}
+
 /// [`shutdown::Wait::Hooks`].
 fn about_the_hooks(ask: shutdown::Hooks) {
     match ask {
@@ -2385,6 +2468,15 @@ fn about_the_hooks(ask: shutdown::Hooks) {
             rooted(ptr::null_mut(), || switch_slice(now));
         }
     }
+}
+
+/// The lowest usable address of the running stack, in a program that calls C.
+pub(crate) fn running_stack_low() -> usize {
+    with_tasks(|t| match t.current {
+        Ctx::Os => limits::native_stack_low(),
+        Ctx::Task(id) => t.record(id).stack.low(),
+        Ctx::Ended => panic!("an ended task calls no C"),
+    })
 }
 
 /// The smallest guard below a task's stack in a program that calls C. A C function's frame may be

@@ -43,6 +43,7 @@ pub(crate) const FIND_STATIC: &str = "findStatic";
 pub(crate) const FIND_VIRTUAL: &str = "findVirtual";
 pub(crate) const INVOKE: &str = "invoke";
 const INVOKE_EXACT: &str = "invokeExact";
+const LINKER: &str = "java/lang/foreign/Linker";
 const OBJECT: &str = "java/lang/Object";
 
 /// The descriptor of `Lookup.findStatic` and `findVirtual`.
@@ -224,9 +225,11 @@ pub(crate) struct Lookup {
     pub(crate) named: Option<Named>,
 }
 
-/// What a program that looks methods up adds.
+/// What a program that looks methods up or makes callbacks adds.
 #[derive(Debug, Default)]
 pub(crate) struct Plan {
+    /// Whether the program makes stubs through which C calls Java.
+    pub(crate) upcalls: bool,
     pub(crate) classes: Vec<ClassFile<'static>>,
     /// The generated class each lookup call goes to. A call that names no class is absent.
     pub(crate) sites: FxHashMap<Site, String>,
@@ -535,10 +538,12 @@ fn passed_to(
 }
 
 /// Whether some `invokeExact` has the type of a handle of `helper`: its type as it is, or, in a
-/// program that calls `bindTo`, without some leading references.
+/// program that calls `bindTo`, without some leading references. C can also call a handle whose
+/// leading references are bound and whose type has primitives only.
 fn handle_can_call(
     called: &BTreeSet<String>,
     binds: bool,
+    upcalls: bool,
     helper: &Body<'_, '_>,
 ) -> Result<bool, FrontendError> {
     let helper_type = parse_method_descriptor(&helper.descriptor)?;
@@ -546,6 +551,15 @@ fn handle_can_call(
     let mut params = helper_type.params.clone();
     if !helper.is_static {
         params.insert(0, JvmType::Reference(helper.class.clone()));
+    }
+    let primitive = |ty: &JvmType| !matches!(ty, JvmType::Reference(_));
+    let references = params.iter().take_while(|p| !primitive(p)).count();
+    if upcalls
+        && binds
+        && params[references..].iter().all(primitive)
+        && helper_type.return_type.as_ref().is_none_or(primitive)
+    {
+        return Ok(true);
     }
     for descriptor in called {
         let call = parse_method_descriptor(descriptor)?;
@@ -585,10 +599,13 @@ pub(crate) fn plan(class_files: &[ClassFile], facts: &[ClassFacts]) -> Result<Pl
     let mut lookup_classes = BTreeSet::new();
     let mut looks_up = false;
     let mut binds = false;
+    let mut upcalls = false;
     for cf in &program {
         for (class, name, descriptor) in method_references(cf) {
             if is_find(&class, &name) && descriptor == FIND_DESCRIPTOR {
                 looks_up = true;
+            } else if class == LINKER && name == "upcallStub" {
+                upcalls = true;
             } else if class == METHOD_HANDLE && name == "bindTo" {
                 binds = true;
             } else if class == METHOD_HANDLE && name == INVOKE_EXACT {
@@ -599,7 +616,10 @@ pub(crate) fn plan(class_files: &[ClassFile], facts: &[ClassFacts]) -> Result<Pl
         }
     }
     if !looks_up {
-        return Ok(Plan::default());
+        return Ok(Plan {
+            upcalls,
+            ..Plan::default()
+        });
     }
 
     let mut all = Vec::new();
@@ -688,7 +708,7 @@ pub(crate) fn plan(class_files: &[ClassFile], facts: &[ClassFacts]) -> Result<Pl
                         .iter()
                         .any(|class| declared.is_subclass(class, &helper.class))
             });
-        if found && handle_can_call(&called, binds, helper)? {
+        if found && handle_can_call(&called, binds, upcalls, helper)? {
             unnamed.insert(at);
         }
     }
@@ -704,5 +724,5 @@ pub(crate) fn plan(class_files: &[ClassFile], facts: &[ClassFacts]) -> Result<Pl
         })
         .collect();
     lookups.sort_by(|a, b| a.site.cmp(&b.site));
-    generate::generate(&program, facts, &called, &lookup_classes, lookups)
+    generate::generate(&program, facts, &called, upcalls, &lookup_classes, lookups)
 }

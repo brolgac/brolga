@@ -516,7 +516,7 @@ impl JrtNativeStoreOp {
 
 /// Calls the C function at the address in operand 0 with the other operands, under the
 /// platform's C calling convention. It may read and write any memory outside the heap and has
-/// effects. It runs no Java code and is no safepoint of the collector's: see `java.c_call`.
+/// effects. It can call Java back and is a safepoint of the collector's: see `java.c_call`.
 #[pliron_op(
     name = "jrt.c_call",
     format = "$jrt_c_call_signature `(` operands(CharSpace(`,`)) `)`",
