@@ -94,7 +94,7 @@ fixtures = ["LanguageForms"]
 name = "Pattern `switch`"
 status = "supported"
 note = "Type patterns, guards, `case null` and record patterns over object, string, boxed and enum selectors, and qualified enum constants as labels."
-fixtures = ["RecordsAndSwitches", "EnumPatternSwitches", "ClassSwitch"]
+fixtures = ["RecordsAndSwitches", "EnumPatternSwitches", "ClassSwitch", "SwitchBoxLabels"]
 
 [[language]]
 name = "Record patterns"
@@ -345,7 +345,7 @@ name = "Class initialization"
 status = "supported"
 decision = "0047"
 note = "Each class is initialized at its first use (JLS 12.4.1), superclasses and default-method interfaces first. A cycle reads default values, and a failed initializer throws `ExceptionInInitializerError`, or its `Error`, then `NoClassDefFoundError` on every later use. Initializers proven unobservable run before `main`. A failure in the entry class's initializer is uncaught like any other; one in `System`'s ends startup as on the JVM. The classes the runtime creates objects of have no observable initializer in our library, and a library supplied in its place is unsupported. A qualified enum label of a pattern `switch` matches through the enum's constant table, as `getEnumConstants` builds it, so it still matches after the enum's initializer fails when the table was built first, and matches nothing while the constants array is unassigned. One difference remains: a `switch` that tried a label of an enum whose table could not be built yet never matches that enum's labels again on the JVM, and matches them here once the table exists. A lambda instruction whose interface fails to initialize throws `ExceptionInInitializerError`, then `NoClassDefFoundError`, where the JVM's linkage throws `InternalError`. When that interface's initializer evaluates the same capturing lambda site, the JVM keeps the site linked, so later evaluations succeed after the first one throws; here the lambda's class is erroneous, and each later evaluation throws `NoClassDefFoundError`. The cause a failed class records for its later `NoClassDefFoundError` has a message that names the retrying thread and stops at 2,037 bytes, as the JVM's does; where the JVM stops inside a multi-byte character it keeps the first byte as a stray character, and this runtime keeps no part of the character. Its stack trace is the failure's captured trace, read without calling the failure's `getStackTrace()`: an override of that method does not run while the failure is recorded, where the JVM runs it with the class still in progress, and the cause's trace elements are equal to the failure's but not the same objects."
-fixtures = ["ClassInitTriggers", "ClassInitCycles", "ClassInitErrors", "ClassInitGuards", "ClassInitErroneous", "ClassInitCtorRefs", "ClassInitLambdaReentry", "ClassInitFailureRecord", "ClassInitControls", "StaticFields", "ReachClinitOnly", "EntryInitError", "EnumLabelVia", "EnumLabelSites", "EnumLabelInConstructor", "EnumLabelOrder"]
+fixtures = ["ClassInitTriggers", "ClassInitCycles", "ClassInitErrors", "ClassInitGuards", "ClassInitLoopExits", "ClassInitErroneous", "ClassInitCtorRefs", "ClassInitLambdaReentry", "ClassInitFailureRecord", "ClassInitControls", "StaticFields", "ReachClinitOnly", "EntryInitError", "EnumLabelVia", "EnumLabelSites", "EnumLabelInConstructor", "EnumLabelOrder"]
 tests = ["crates/brolgac/tests/differential/runtime.rs::runtime_root_classes_have_no_lazy_initializer", "crates/brolgac/tests/differential/runtime.rs::failed_system_initializer_is_reported_natively"]
 
 [[runtime]]

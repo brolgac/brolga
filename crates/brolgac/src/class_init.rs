@@ -76,7 +76,7 @@
 //! Entering a method of `C`, holding an instance of `C`, or a guard on a subclass gives no fact:
 //! an initializer can publish an instance, or complete a subclass, and then fail.
 //!
-//! A walk over the dominator tree carries the facts from each source to the blocks it dominates.
+//! The facts at the start of a block are those that hold at the end of every block before it.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -786,8 +786,100 @@ trait GuardVisitor {
     fn block_end(&mut self, _bb: Ptr<BasicBlock>, _known: &FxHashSet<String>) {}
 }
 
-/// Walks `func`'s dominator tree, telling `visitor` at each guard and trigger whether its class
-/// is ready on every path there: a guard for it would return normally.
+/// The classes ready on the ways out of a block.
+struct Leaving {
+    /// To every successor but a handler.
+    normal: FxHashSet<String>,
+    /// To the handler of a `check_exception`, which a guard that threw leads to as well.
+    handler: FxHashSet<String>,
+}
+
+/// The classes ready at the start of each reachable block of `func`: those that a guard made ready
+/// on every path from the entry, whether or not it was the same guard. Passes that copy blocks,
+/// such as loop peeling, leave a block behind them reachable from both copies of a guard, so no
+/// single guard dominates it.
+///
+/// Bound: a block's set only shrinks after its first visit. A function is swept once to fill the
+/// sets, at most once for each class they then hold, and once to see that nothing changed. One
+/// sweep is enough without a loop.
+fn ready_at_block_starts(
+    ctx: &Context,
+    dom: &DomTree,
+    start: &FxHashSet<String>,
+) -> FxHashMap<Ptr<BasicBlock>, FxHashSet<String>> {
+    let mut starts: FxHashMap<Ptr<BasicBlock>, FxHashSet<String>> = FxHashMap::default();
+    let mut leaving: FxHashMap<Ptr<BasicBlock>, Leaving> = FxHashMap::default();
+    let has_loop = dom.rpo.iter().any(|&bb| dom.closes_cycle(bb));
+    loop {
+        let mut changed = false;
+        for &bb in &dom.rpo {
+            let mut ready = (bb == dom.entry).then(|| start.clone());
+            for pred in dom.preds(bb) {
+                // A predecessor that no sweep has reached yet says nothing.
+                let Some(from) = leaving.get(pred) else {
+                    continue;
+                };
+                let facts = if handler_of(ctx, *pred) == Some(bb) {
+                    &from.handler
+                } else {
+                    &from.normal
+                };
+                match &mut ready {
+                    Some(ready) => ready.retain(|class| facts.contains(class)),
+                    None => ready = Some(facts.clone()),
+                }
+            }
+            let ready = ready.expect("reverse postorder visits a predecessor first");
+            if starts.get(&bb) == Some(&ready) {
+                continue;
+            }
+            changed = true;
+            leaving.insert(bb, leave(ctx, bb, ready.clone()));
+            starts.insert(bb, ready);
+        }
+        if !changed || !has_loop {
+            return starts;
+        }
+    }
+}
+
+/// The handler of the `check_exception` that ends `bb`.
+fn handler_of(ctx: &Context, bb: Ptr<BasicBlock>) -> Option<Ptr<BasicBlock>> {
+    let last = bb
+        .deref(ctx)
+        .get_tail()
+        .expect("a block ends in a terminator");
+    Operation::is_op::<JavaCheckExceptionOp>(last, ctx).then(|| last.deref(ctx).get_successor(1))
+}
+
+fn leave(ctx: &Context, bb: Ptr<BasicBlock>, ready: FxHashSet<String>) -> Leaving {
+    let handler_ends = handler_of(ctx, bb).is_some();
+    let mut leaving = Leaving {
+        handler: if handler_ends {
+            ready.clone()
+        } else {
+            FxHashSet::default()
+        },
+        normal: ready,
+    };
+    let mut ops = bb.deref(ctx).iter(ctx).peekable();
+    while let Some(op) = ops.next() {
+        let Some(guard) = Operation::get_op::<JavaInitClassOp>(op, ctx) else {
+            continue;
+        };
+        let checked = ops
+            .peek()
+            .is_some_and(|&next| Operation::is_op::<JavaCheckExceptionOp>(next, ctx));
+        if checked {
+            leaving.handler.clone_from(&leaving.normal);
+        }
+        leaving.normal.insert(guard.class_name(ctx));
+    }
+    leaving
+}
+
+/// Walks `func`, telling `visitor` at each guard and trigger whether its class is ready on every
+/// path there: a guard for it would return normally.
 fn walk_guards(
     ctx: &Context,
     func: FuncOp,
@@ -801,21 +893,16 @@ fn walk_guards(
     if let Some(class) = own.clinit_of {
         start.insert(class.to_owned());
     }
-    let mut stack: Vec<(Ptr<BasicBlock>, FxHashSet<String>)> = vec![(dom.entry, start)];
-    while let Some((bb, mut known)) = stack.pop() {
-        let ops: Vec<Ptr<Operation>> = bb.deref(ctx).iter(ctx).collect();
-        let mut before_last_guard = known.clone();
-        for (i, &op) in ops.iter().enumerate() {
+    let mut starts = ready_at_block_starts(ctx, &dom, &start);
+    for &bb in &dom.rpo {
+        let mut known = starts
+            .remove(&bb)
+            .expect("every reachable block has its facts");
+        for op in bb.deref(ctx).iter(ctx) {
             if let Some(guard) = Operation::get_op::<JavaInitClassOp>(op, ctx) {
                 let class = guard.class_name(ctx);
                 let is_known = known.contains(&class) || !plan.is_lazy(&class);
                 visitor.guard(op, &class, is_known);
-                let checked = ops
-                    .get(i + 1)
-                    .is_some_and(|&next| Operation::is_op::<JavaCheckExceptionOp>(next, ctx));
-                if checked {
-                    before_last_guard = known.clone();
-                }
                 known.insert(class);
             } else if let Some(label) = Operation::get_op::<JavaEnumLabelOp>(op, ctx) {
                 let class = label.class_name(ctx);
@@ -826,17 +913,6 @@ fn walk_guards(
             }
         }
         visitor.block_end(bb, &known);
-        let terminator = *ops.last().expect("a block ends in a terminator");
-        let normal = Operation::get_op::<JavaCheckExceptionOp>(terminator, ctx)
-            .map(|_| terminator.deref(ctx).get_successor(0));
-        for &child in dom.children(bb) {
-            let facts = match normal {
-                Some(n) if n == child => known.clone(),
-                Some(_) => before_last_guard.clone(),
-                None => known.clone(),
-            };
-            stack.push((child, facts));
-        }
     }
 }
 
@@ -1077,7 +1153,7 @@ fn erase_dead_handlers(ctx: &mut Context, dropped_in: FxHashSet<Ptr<Operation>>)
 /// In the functions `by_order` names, a planted fault: a guard is also erased when its function
 /// holds a guard of the same class in an earlier block, whether or not that block dominates it.
 ///
-/// Cost: one scan of each function, and one dominator walk of each that holds a guard. A compiler
+/// Cost: one scan of each function, and one [`walk_guards`] of each that holds a guard. A compiler
 /// with debug assertions, which tests use, also walks the functions that hold only triggers, to
 /// check that each is covered.
 pub fn elide_inlined_guards(

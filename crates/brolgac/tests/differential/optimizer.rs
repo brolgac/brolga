@@ -2123,6 +2123,13 @@ fn class_initialization_guard_facts_match_openjdk() {
     assert_reachability_fixture(fixture("ClassInitGuards.java"), "ClassInitGuards");
 }
 
+/// A way out of a loop reads a class that the loop made ready. Peeling gives the way out two
+/// iterations it can be reached from, so no single guard dominates it.
+#[test]
+fn a_class_made_ready_in_a_loop_is_ready_on_every_way_out() {
+    assert_fixture_parity_all_modes("ClassInitLoopExits", &[]);
+}
+
 /// Code below a stack check that passed stays within half of the stack reserve. The program
 /// asks for more stack than the thread has, so the limit sits at the top of the reserve, and
 /// every level of its recursion runs the runtime's deep paths with a collection at each

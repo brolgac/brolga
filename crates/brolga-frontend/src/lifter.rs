@@ -47,7 +47,7 @@ use crate::{
     indy::{
         ConcatConstArg, IndySite, LAMBDA_INSTANCE_FIELD, LambdaSiteMap, RECIPE_TAG_ARG,
         RECIPE_TAG_CONST, RecordField, RecordMethodKind, ResolvedIndy, SwitchKind, SwitchLabel,
-        SynthesizedLambda, emit_lambda_clinit, emit_lambda_init, emit_lambda_sam,
+        SynthesizedLambda, emit_lambda_clinit, emit_lambda_init, emit_lambda_sam, emit_unbox,
         jvm_type_descriptor, name_lambdas, resolve_dynamic_bootstrap, resolve_indy,
     },
     is_jdk_class, is_library_class,
@@ -4861,33 +4861,24 @@ impl<'a> MethodLifter<'a> {
                         );
                         cbr_eq.get_operation().insert_at_back(test_bb, self.ctx);
                     } else {
+                        let (boxed_class, primitive) = int_label_box(selector_type);
                         let int_eq_bb = BasicBlock::new(self.ctx, None, vec![]);
                         int_eq_bb.insert_at_back(self.func_region, self.ctx);
-                        let is_int = JavaInstanceOfOp::new(self.ctx, selector, "java/lang/Integer");
-                        is_int.get_operation().insert_at_back(test_bb, self.ctx);
-                        let cbr_int = JavaCondBrOp::new(
+                        let is_boxed = JavaInstanceOfOp::new(self.ctx, selector, boxed_class);
+                        is_boxed.get_operation().insert_at_back(test_bb, self.ctx);
+                        let cbr_boxed = JavaCondBrOp::new(
                             self.ctx,
-                            is_int.get_result(self.ctx),
+                            is_boxed.get_result(self.ctx),
                             int_eq_bb,
                             vec![],
                             next_bb,
                             vec![],
                         );
-                        cbr_int.get_operation().insert_at_back(test_bb, self.ctx);
+                        cbr_boxed.get_operation().insert_at_back(test_bb, self.ctx);
 
                         let mut eq_cur = int_eq_bb;
-                        let cast = JavaCheckCastOp::new(self.ctx, selector, "java/lang/Integer");
-                        cast.get_operation().insert_at_back(eq_cur, self.ctx);
-                        let unboxed = JavaInvokeVirtualOp::new(
-                            self.ctx,
-                            "java/lang/Integer",
-                            "intValue",
-                            "()I",
-                            vec![cast.get_result(self.ctx)],
-                            Some(i32_ty),
-                        );
-                        unboxed.get_operation().insert_at_back(eq_cur, self.ctx);
-                        let unboxed_val = unboxed.get_operation().deref(self.ctx).get_result(0);
+                        let unboxed_val =
+                            emit_unbox(self.ctx, eq_cur, selector, boxed_class, &primitive);
                         self.emit_exception_check_if_guarded(&mut eq_cur, pc)?;
                         let k_val = JavaConstIntOp::new(self.ctx, *val);
                         k_val.get_operation().insert_at_back(eq_cur, self.ctx);
@@ -5533,6 +5524,20 @@ fn primitive_type_of_wrapper(owner: &str) -> Option<char> {
         "java/lang/Void" => 'V',
         _ => return None,
     })
+}
+
+/// The box that an `int` label of a `typeSwitch` is compared with, and what it holds. `javac` gives
+/// the constants of a switch on a `Character`, a `Byte` and a `Short` as `int` labels too.
+fn int_label_box(selector: &JvmType) -> (&'static str, JvmType) {
+    let JvmType::Reference(class) = selector else {
+        panic!("{selector:?} is not a box");
+    };
+    match class.as_str() {
+        "java/lang/Character" => ("java/lang/Character", JvmType::Char),
+        "java/lang/Byte" => ("java/lang/Byte", JvmType::Byte),
+        "java/lang/Short" => ("java/lang/Short", JvmType::Short),
+        _ => ("java/lang/Integer", JvmType::Int),
+    }
 }
 
 fn primitive_wrapper_class(prim_desc: &str) -> Option<&'static str> {
