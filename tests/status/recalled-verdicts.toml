@@ -5263,3 +5263,153 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
 reason = "Marks the stream as used and returns a new iterator over it. StreamState shows that a used stream refuses the call."
+
+[[verdict]]
+file = "classlib/src/java/lang/reflect/Modifier.java"
+method = "Modifier.methodModifiers()"
+sha256 = "763ad1dcc89b67736917ef09ea986f143f5896e7d58a3318c3e79861dc9efd26"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The API specifies an OR of method modifiers. ReflectModifier prints 3391 and displays the flags in precisely this order."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.copyOfRange(T[],int,int)"
+sha256 = "b21b5134ea50c09ab498bcf509b319bb98e0c3d08db03dfdbd3f080d45c6e8c4"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The legal interval and same-class result follow the API. The fast path admits a start at the end and hands other cases outside its domain to the typed overload."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.copyOfRange(boolean[],int,int)"
+sha256 = "740363a252d8488bbe3fdeb2f429fbbb4d83dff4cf464a1f3da516cf4208a1b5"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The remaining boolean suffix bounds the documented copy. Splitting off requests of 64 elements or more fits the reported inlining measurements."
+
+[[verdict]]
+file = "classlib/src/java/util/Arrays.java"
+method = "Arrays.longCopyOfRange(boolean[],int,int)"
+sha256 = "839d6c01e55d53fa3c4a1da72e8170899c0725e34939dd3be7a99f9690aced00"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "This private boolean helper confines copyElements to valid starts. The ordinary arraycopy path explains the diagnostics in FreshCopies. Inlining explains the separate helper."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedCollection.java"
+method = "CheckedCollection.CheckedCollection(Collection<E>,Class<E>)"
+sha256 = "295948841b10ef0ed898bba7d60884d4cc207a6edf9a43e55221421444866700"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "CheckedForwarding shows immediate rejection of either null argument. Checking each argument as its field is assigned in parameter order is ordinary Java."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntrySet.iterator()"
+sha256 = "24f5560434996900bf0ede900c0c92757e1086e22e64b3fe89eb068135db5f60"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "CheckedForwarding records inner bulk traversal and rejection of a wrong value. Adapting both entry delivery paths is a routine decorator."
+
+[[verdict]]
+file = "classlib/src/java/util/Hashtable.java"
+method = "Hashtable.Entry.equals(Object)"
+sha256 = "62271ac881ac4cbaee35f9edebb446d7dc579ddf46de6851e2386835ab84a3b2"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "HashtableRemovedEntry traces both equals calls even on self, stops at a mismatched key and accepts a cleared value only against null. The short circuit is ordinary."
+
+[[verdict]]
+file = "classlib/src/java/util/Hashtable.java"
+method = "Hashtable.Entry.toString()"
+sha256 = "f7f084e7866c472487e1d85a6db2e82e98fa80a5552041ab7a90e9f8be42d086"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "Direct string conversion and joining with = are idiomatic. HashtableRemovedEntry shows k=v, NPE for a cleared value and null=null for null conversion results."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.clear()"
+sha256 = "5dfcf26c64eb4f677399cc78c1c85b4afa50576f314980124a7d0d38217faf63"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The local walk holds entry references and checks removed flags. Marking chains before super.clear() keeps those checks useful after the table drops its references."
+
+[[verdict]]
+file = "classlib/src/java/util/UnmodifiableEntrySet.java"
+method = "UnmodifiableEntrySet.equals(Object)"
+sha256 = "1556390991507b13b00ca15c7a2f402fcaf5d023edb503a74b5144a924b5878d"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "UnmodifiableEntryCalls shows silent self equality, other size first, then iteration and individual contains calls. The boolean chain just combines those tests."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Classes.java"
+method = "Classes.isAnnotation(Class<?>)"
+sha256 = "9774152efdef6f39006d16b5159f08dfefba38ae8eb70ec4fe06a8c6638befed"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "A single annotation flag test is standard. ClassKinds has negative examples only and cannot establish the bit encoding."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Classes.java"
+method = "Classes.isSynthetic(Class<?>)"
+sha256 = "0a961ba6d4c207f80819d2750432831c0f2139b9ca346aa3538332dd21867164"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The synthetic flag directly represents the query. ClassKinds shows synthetic lambdas and ordinary anonymous classes with opposite results."
+
+[[verdict]]
+file = "jstdlib/java/lang/reflect/Array.java"
+method = "Array.fill(Class<?>[],int[],int)"
+sha256 = "80fe925c7cd688913240c0ee1434542bc332dab517836f55948df94eb4f717c7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "ReflectArray shows two rows of three zeros. Recursion over the caller's component types is a standard way to construct nested arrays."
+
+[[verdict]]
+file = "jstdlib/java/lang/reflect/Array.java"
+method = "Array.set(Object,int,Object)"
+sha256 = "849d059264a213f7a6ed716f1b36e5d620e8b34480b35328b8a74c1f5a7a4245"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "ReflectArray fixes precedence for null, incompatible values and bad indices. Dispatch by wrapper to local typed setters fits the rest of Array."
+
+[[verdict]]
+file = "jstdlib/java/lang/reflect/Array.java"
+method = "Array.setByte(Object,int,byte)"
+sha256 = "858ec050199a916003120bfc9a5e32f149f0b846693d448fc4f9a3d6ad684628"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "Identity and widening give exactly the six destinations seen in ReflectArray. Repeating a checked Java store for each is mechanical."
+
+[[verdict]]
+file = "jstdlib/java/lang/reflect/Array.java"
+method = "Array.setChar(Object,int,char)"
+sha256 = "479d9ede09306b5aaa1c82db64d180231de8ccd7970aaae327dff84712299af1"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "ReflectArray confirms char and the four destinations reachable through int, including 97.0 for the float store. The typed branches are routine."
+
+[[verdict]]
+file = "jstdlib/java/lang/reflect/Array.java"
+method = "Array.setShort(Object,int,short)"
+sha256 = "26cc54d2897d078f5d724e8f782bacd6c64c23c8e22538f439749cedbf48c845"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The API's identity and widening rule gives short, int, long, float and double. ReflectArray confirms these successes and rejects byte and char."
