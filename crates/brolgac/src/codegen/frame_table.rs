@@ -9,7 +9,7 @@ use std::{
 
 use brolga_frontend::{
     ChainId, MessageId, MethodIdx, NullAction, NullSource, RUNTIME_GLUE_PACKAGE, is_library_class,
-    mangle_method_symbol,
+    mangle_class_meta_symbol, mangle_method_symbol,
 };
 use brolga_rt::{
     c_calls::{CCallSite, CCallSites},
@@ -131,7 +131,7 @@ pub(super) fn emit_frame_table<M: Module>(
     module: &mut M,
     functions: &[FunctionSites],
     frames: &JrtFrames,
-) -> Result<DataId, CompilerError> {
+) -> Result<(DataId, Vec<TableMethod>), CompilerError> {
     let mut builder = TableBuilder::new(frames);
     let functions: Vec<(FuncId, Vec<(u32, u32)>)> = functions
         .iter()
@@ -216,6 +216,36 @@ pub(super) fn emit_frame_table<M: Module>(
     }
     let id = module
         .declare_data("jrt_frame_table", Linkage::Local, false, false)
+        .map_err(codegen_error)?;
+    module.define_data(id, &desc).map_err(codegen_error)?;
+    Ok((id, builder.named))
+}
+
+/// What the side tables hold of one method of the frame table, in the table's method order.
+pub(super) struct TableMethod {
+    /// The class the frame names.
+    pub class: String,
+    pub descriptor: String,
+}
+
+/// Defines one class record pointer for each method of the table.
+pub(super) fn emit_method_classes<M: Module>(
+    module: &mut M,
+    methods: &[TableMethod],
+    meta_datas: &FxHashMap<String, DataId>,
+) -> Result<DataId, CompilerError> {
+    let mut desc = DataDescription::new();
+    desc.set_align(8);
+    desc.define(vec![0u8; methods.len() * 8].into_boxed_slice());
+    for (i, method) in methods.iter().enumerate() {
+        let meta = *meta_datas
+            .get(&mangle_class_meta_symbol(&method.class))
+            .expect("the class of a compiled method is laid out");
+        let gv = module.declare_data_in_data(meta, &mut desc);
+        desc.write_data_addr(offset_u32(i * 8), gv, 0);
+    }
+    let id = module
+        .declare_data("jrt_frame_classes", Linkage::Local, false, false)
         .map_err(codegen_error)?;
     module.define_data(id, &desc).map_err(codegen_error)?;
     Ok(id)
@@ -324,6 +354,23 @@ fn shown_method(frames: &JrtFrames, idx: MethodIdx) -> (String, String, Option<S
     }
 }
 
+/// Defines the descriptors of the table's methods: an offset for each method and one past the
+/// last, then the bytes the offsets are into.
+pub(super) fn emit_method_descriptors<M: Module>(
+    module: &mut M,
+    methods: &[TableMethod],
+) -> Result<DataId, CompilerError> {
+    let mut offsets = Vec::new();
+    let mut text = Vec::new();
+    for method in methods {
+        offsets.extend_from_slice(&len_u32(text.len()).to_le_bytes());
+        text.extend_from_slice(method.descriptor.as_bytes());
+    }
+    offsets.extend_from_slice(&len_u32(text.len()).to_le_bytes());
+    offsets.extend_from_slice(&text);
+    define_readonly_bytes(module, "jrt_frame_descriptors", &offsets, 4)
+}
+
 fn len_u32(len: usize) -> u32 {
     u32::try_from(len).expect("frame table counts fit in u32")
 }
@@ -383,6 +430,7 @@ struct TableBuilder<'a> {
     frames: Vec<Frame>,
     method_index: FxHashMap<MethodIdx, u32>,
     methods: Vec<Method>,
+    named: Vec<TableMethod>,
     string_index: FxHashMap<String, u32>,
     strings: Vec<String>,
     /// Each distinct message once, since places share them.
@@ -400,6 +448,7 @@ impl<'a> TableBuilder<'a> {
             frames: Vec::new(),
             method_index: FxHashMap::default(),
             methods: Vec::new(),
+            named: Vec::new(),
             string_index: FxHashMap::default(),
             strings: Vec::new(),
             messages: Vec::new(),
@@ -467,7 +516,9 @@ impl<'a> TableBuilder<'a> {
         if is_library_class(&class) {
             flags |= METHOD_LIBRARY;
         }
-        if class.starts_with(RUNTIME_GLUE_PACKAGE) {
+        // The JDK has no counterpart of the library's `__jrt` methods.
+        let no_counterpart = is_library_class(&class) && name.starts_with("__jrt");
+        if class.starts_with(RUNTIME_GLUE_PACKAGE) || no_counterpart {
             flags |= METHOD_HIDDEN;
         }
         if self.frames_in.logger_classes.contains(&class) {
@@ -481,6 +532,10 @@ impl<'a> TableBuilder<'a> {
         };
         let index = len_u32(self.methods.len());
         self.methods.push(record);
+        self.named.push(TableMethod {
+            descriptor: self.frames_in.chains.method(idx).descriptor.clone(),
+            class,
+        });
         self.method_index.insert(idx, index);
         index
     }

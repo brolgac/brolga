@@ -1989,7 +1989,7 @@ fn a_constant_lookup_finds_an_overload_beside_one_the_library_lacks() {
     );
     assert_eq!(lines[1], "true", "{output}");
     assert!(
-        lines[2].contains("no handle of java.util.Arrays.equals"),
+        lines[2].contains("no handle of java.util.concurrent.Executors.callable"),
         "{output}"
     );
 }

@@ -165,7 +165,7 @@ public class MessageFormat extends Format {
     @Override
     public AttributedCharacterIterator formatToCharacterIterator(Object object) {
         if (object == null) {
-            throw new NullPointerException();
+            throw new NullPointerException("arguments must not be null");
         }
 
         StringBuffer buffer = new StringBuffer();
@@ -192,20 +192,19 @@ public class MessageFormat extends Format {
 
     private StringBuffer formatImpl(Object[] objects, StringBuffer buffer, FieldPosition position,
             List<FieldContainer> fields) {
-        FieldPosition passedField = new FieldPosition(0);
         for (int i = 0; i <= maxOffset; i++) {
             buffer.append(strings[i]);
             int begin = buffer.length();
-            Object arg;
-            if (objects != null && argumentNumbers[i] < objects.length) {
-                arg = objects[argumentNumbers[i]];
-            } else {
+            // By probe (fixture TextFormats), a FieldPosition takes only the pattern's first
+            // element, and only when its argument is there; a missing one has no field.
+            FieldPosition asked = i == 0 ? position : null;
+            if (objects == null || argumentNumbers[i] >= objects.length) {
                 buffer.append('{');
                 buffer.append(argumentNumbers[i]);
                 buffer.append('}');
-                handleArgumentField(begin, buffer.length(), argumentNumbers[i], position, fields);
                 continue;
             }
+            Object arg = objects[argumentNumbers[i]];
             Format format = formats[i];
             if (format == null || arg == null) {
                 if (arg instanceof Number) {
@@ -213,54 +212,57 @@ public class MessageFormat extends Format {
                 } else if (arg instanceof Date date) {
                     // brolgac: asked of the date, so a program with no Date links no date formatting.
                     format = date.__jrtMessageFormat(locale);
+                    arg = subformats.dateArgument(date);
                 } else {
                     try {
                         buffer.append(arg);
                     } catch (UnsupportedOperationException e) {
                         throw subformats.argumentFailure(e);
                     }
-                    handleArgumentField(begin, buffer.length(), argumentNumbers[i], position, fields);
+                    handleArgumentField(begin, buffer.length(), argumentNumbers[i], asked, fields);
                     continue;
                 }
             }
-            String result = null;
             if (format instanceof ChoiceFormat) {
+                String result;
                 try {
                     result = format.format(arg);
                 } catch (UnsupportedOperationException e) {
                     throw subformats.argumentFailure(e);
                 }
-            }
-            if (result != null && result.indexOf('{') >= 0) {
-                MessageFormat mf = new MessageFormat(result, locale, subformats);
-                mf.format(objects, buffer, passedField);
-                handleArgumentField(begin, buffer.length(), argumentNumbers[i], position, fields);
-                handleformat(format, arg, begin, fields);
-            } else if (result != null && fields != null) {
-                // For an iterator, by probe, a choice format's second asking is for its own
-                // iterator, and the element takes that one's text and attributes.
-                AttributedCharacterIterator chosen = format.formatToCharacterIterator(arg);
-                // By probe, an iterator that is empty or starts with U+FFFF adds nothing, and a later
-                // U+FFFF is text like any other.
-                if (chosen.first() != CharacterIterator.DONE) {
-                    for (int at = chosen.getBeginIndex(); at < chosen.getEndIndex(); at++) {
-                        buffer.append(chosen.setIndex(at));
-                    }
-                    addAttributes(chosen, begin, fields);
-                    handleArgumentField(begin, buffer.length(), argumentNumbers[i], position, fields);
+                if (result.indexOf('{') >= 0) {
+                    // The nested message's fields are the element's too, and by probe the choice
+                    // format is not asked for an iterator (fixture TextFormats).
+                    MessageFormat nested = new MessageFormat(result, locale, subformats);
+                    nested.formatImpl(objects, buffer, null, fields);
+                    handleArgumentField(begin, buffer.length(), argumentNumbers[i], asked, fields);
+                    continue;
                 }
-            } else {
-                // A choice format is asked again here, as the JVM asks by probe: an argument that
-                // answers differently shows the second text, braces and all.
+            }
+            if (fields == null) {
+                // By probe, the format gets a buffer of its own, and what it returns shows; a choice
+                // format is asked a second time here, braces and all (fixture TextFormats).
                 try {
-                    format.format(arg, buffer, passedField);
+                    buffer.append(format.format(arg));
                 } catch (UnsupportedOperationException e) {
                     // Formatting a number runs the argument's own methods and nothing here that
                     // refuses; a date can be refused by the library, for data it lacks.
                     throw arg instanceof Number ? subformats.argumentFailure(e) : e;
                 }
-                handleArgumentField(begin, buffer.length(), argumentNumbers[i], position, fields);
-                handleformat(format, arg, begin, fields);
+                handleArgumentField(begin, buffer.length(), argumentNumbers[i], asked, fields);
+            } else {
+                // For an iterator, by probe, the element takes the text and the attributes of the
+                // format's own iterator, and format() is not asked (fixture TextFormats).
+                AttributedCharacterIterator shown = format.formatToCharacterIterator(arg);
+                // By probe, an iterator that is empty or starts with U+FFFF adds nothing, and a later
+                // U+FFFF is text like any other.
+                if (shown.first() != CharacterIterator.DONE) {
+                    for (int at = shown.getBeginIndex(); at < shown.getEndIndex(); at++) {
+                        buffer.append(shown.setIndex(at));
+                    }
+                    addAttributes(shown, begin, fields);
+                    handleArgumentField(begin, buffer.length(), argumentNumbers[i], asked, fields);
+                }
             }
         }
         if (maxOffset + 1 < strings.length) {
@@ -272,11 +274,12 @@ public class MessageFormat extends Format {
     private void handleArgumentField(int begin, int end, int argnumber, FieldPosition position,
             List<FieldContainer> fields) {
         if (fields != null) {
-            fields.add(new FieldContainer(begin, end, Field.ARGUMENT, argnumber));
+            // An argument that shows nothing has no field, and an attribute cannot span nothing.
+            if (begin < end) {
+                fields.add(new FieldContainer(begin, end, Field.ARGUMENT, argnumber));
+            }
         } else {
-            if (position != null
-                    && position.getFieldAttribute() == Field.ARGUMENT
-                    && position.getEndIndex() == 0) {
+            if (position != null && position.getFieldAttribute() == Field.ARGUMENT) {
                 position.setBeginIndex(begin);
                 position.setEndIndex(end);
             }
@@ -298,12 +301,6 @@ public class MessageFormat extends Format {
             this.end = end;
             this.attribute = attribute;
             this.value = value;
-        }
-    }
-
-    private void handleformat(Format format, Object arg, int begin, List<FieldContainer> fields) {
-        if (fields != null) {
-            addAttributes(format.formatToCharacterIterator(arg), begin, fields);
         }
     }
 
@@ -716,6 +713,11 @@ public class MessageFormat extends Format {
                     + " from a pattern that is not a constant");
         }
 
+        /** What a date format is given for {@code date}. */
+        Object dateArgument(Date date) {
+            return date;
+        }
+
         /** What a format call throws when an argument's own code throws {@code e}. */
         RuntimeException argumentFailure(UnsupportedOperationException e) {
             return e;
@@ -728,6 +730,19 @@ public class MessageFormat extends Format {
         Format date(boolean date, String style, Locale locale) {
             throw new UnsupportedOperationException(
                     (date ? "date" : "time") + " elements in log messages; format the date before logging it");
+        }
+
+        /**
+         * Reads the date's time here, where an {@code UnsupportedOperationException} is known to be the
+         * program's own and not the library's (fixture MessageLoggingDate).
+         */
+        @Override
+        Object dateArgument(Date date) {
+            try {
+                return date.__jrtCopy();
+            } catch (UnsupportedOperationException e) {
+                throw argumentFailure(e);
+            }
         }
 
         /**

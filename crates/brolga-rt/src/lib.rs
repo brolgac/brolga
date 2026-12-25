@@ -4828,7 +4828,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 406 } else { 405 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 413 } else { 412 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -6098,6 +6098,41 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 "jrt_init_frame_table",
                 stack_trace::jrt_init_frame_table,
                 MayThrow::No,
+            ),
+            rt1(
+                "jrt_init_frame_classes",
+                stack_trace::jrt_init_frame_classes,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_init_frame_descriptors",
+                stack_trace::jrt_init_frame_descriptors,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_stack_walk_open",
+                stack_trace::jrt_stack_walk_open,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_stack_walk_next",
+                stack_trace::jrt_stack_walk_next,
+                MayThrow::No,
+            ),
+            rt0(
+                "jrt_stack_walk_caller",
+                stack_trace::jrt_stack_walk_caller,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_stack_walk_class",
+                stack_trace::jrt_stack_walk_class,
+                MayThrow::Yes,
+            ),
+            rt1(
+                "jrt_stack_walk_descriptor",
+                stack_trace::jrt_stack_walk_descriptor,
+                MayThrow::Yes,
             ),
             rt1(
                 "jrt_throwable_fill_in_stack_trace",
@@ -8302,6 +8337,8 @@ mod tests {
             "jrt_stack_trace_frame_method",
             "jrt_stack_trace_frame_file",
             "jrt_stack_trace_frame_text",
+            "jrt_stack_walk_class",
+            "jrt_stack_walk_descriptor",
             "jrt_alloc_object",
             "jrt_string_to_lower_case_for",
             "jrt_string_to_upper_case_for",

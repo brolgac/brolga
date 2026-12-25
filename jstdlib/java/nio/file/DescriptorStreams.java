@@ -76,6 +76,10 @@ final class DescriptorStreams {
         @Override
         public void write(byte[] b, int off, int len) throws IOException {
             Objects.checkFromIndexSize(off, len, b.length);
+            // As on the JVM, a write of nothing passes once the stream is closed too.
+            if (len == 0) {
+                return;
+            }
             if (closed) {
                 throw new ClosedChannelException();
             }

@@ -307,6 +307,33 @@ public class ConcurrentMapYields {
     }
 
     /**
+     * The key's equals empties the map and puts the key, while the key is looked for by each call
+     * that may add it. The key is listed once. The JVM's map may count a mapping it does not list,
+     * so no size or result is printed.
+     */
+    static void clearsAndPutsDuringSearch() {
+        System.out.println("an equals that clears the map and puts the key leaves it listed once");
+        String[] names = {"put", "putIfAbsent", "merge", "compute", "computeIfAbsent"};
+        for (int call = 0; call < names.length; call++) {
+            ConcurrentHashMap<Writing, String> map = new ConcurrentHashMap<>();
+            map.put(new Writing("a", 7), "1");
+            Writing key = new Writing("g", 7);
+            key.action = () -> {
+                map.clear();
+                map.put(key, "inner");
+            };
+            switch (call) {
+                case 0 -> map.put(key, "outer");
+                case 1 -> map.putIfAbsent(key, "outer");
+                case 2 -> map.merge(key, "outer", (x, y) -> x + y);
+                case 3 -> map.compute(key, (k, v) -> "outer");
+                default -> map.computeIfAbsent(key, k -> "outer");
+            }
+            System.out.println("  " + names[call] + ": " + unique(map));
+        }
+    }
+
+    /**
      * The put's key is the stored object itself. While it compares another key, a second thread
      * removes that key and then this one. Either write may come first, but both cannot have found
      * the first value.
@@ -350,6 +377,7 @@ public class ConcurrentMapYields {
                 computationDuringSearch(true);
                 comparisonsThatWrite();
                 addsDuringSearch();
+                clearsAndPutsDuringSearch();
                 removedDuringSearch();
             } catch (InterruptedException e) {
                 throw new RuntimeException(e);

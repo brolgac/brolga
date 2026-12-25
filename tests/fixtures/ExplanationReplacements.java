@@ -8,6 +8,7 @@ import java.nio.ByteBuffer;
 import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.util.Scanner;
 import java.util.*;
 import java.util.concurrent.*;
@@ -126,12 +127,6 @@ public class ExplanationReplacements {
         } finally { Files.deleteIfExists(log); }
     }
     // END replacement: LoggingConfiguration
-
-    // BEGIN replacement: StackWalker
-    static void exampleStackWalker() throws Exception {
-        System.out.println(Thread.currentThread().getStackTrace().length > 0);
-    }
-    // END replacement: StackWalker
 
     // BEGIN replacement: TextSegmentation
     static void exampleTextSegmentation() throws Exception {
@@ -318,11 +313,10 @@ public class ExplanationReplacements {
 
     // BEGIN replacement: SecureRandom
     static void exampleSecureRandom() throws Exception {
-        try (InputStream in = Files.newInputStream(Path.of("/dev/urandom"))) {
-            byte[] key = in.readNBytes(16);
-            if (key.length != 16) throw new EOFException("short random read");
-            System.out.println(key.length);
-        }
+        byte[] key = new byte[16];
+        SecureRandom random = SecureRandom.getInstance("NativePRNG");
+        random.nextBytes(key);
+        System.out.println(key.length + " " + random.getAlgorithm());
     }
     // END replacement: SecureRandom
 
@@ -336,7 +330,6 @@ public class ExplanationReplacements {
         exampleForkJoin();
         exampleConcurrencyExtras();
         exampleLoggingConfiguration();
-        exampleStackWalker();
         exampleTextSegmentation();
         exampleFileWatching();
         exampleMethodHandles();

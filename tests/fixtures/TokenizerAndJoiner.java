@@ -196,6 +196,13 @@ public class TokenizerAndJoiner {
             return "E";
         });
         emptyValue("empty value of a null text", brackets(), j -> null);
+        StringJoiner refused = brackets();
+        try {
+            refused.add(argument("e", 'n'));
+        } catch (NullPointerException e) {
+            System.out.println("add of a null text refused");
+        }
+        System.out.println("  then [" + refused + "] " + refused.length());
         emptyValue("null text after a value", brackets().setEmptyValue("EMPTY"), j -> null);
         emptyValue("throw after a value", brackets().setEmptyValue("EMPTY"), j -> {
             throw new IllegalStateException("thrown");

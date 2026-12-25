@@ -11,10 +11,14 @@ public class LineNumberReader extends BufferedReader {
 
     private int lineNumber;
     private boolean afterCR;
+    /**
+     * Whether the last thing read was a char inside a line, which the end of input then ends.
+     * {@link #reset} leaves it alone: by the fixture IoText, an end that was counted
+     * is not counted again when a mark at the end of the text is reset to.
+     */
     private boolean midLine;
     private int lineNumberAtMark;
     private boolean afterCRAtMark;
-    private boolean midLineAtMark;
 
     public LineNumberReader(Reader in) {
         super(in);
@@ -78,12 +82,16 @@ public class LineNumberReader extends BufferedReader {
         synchronized (lock) {
             int c = super.read();
             if (c == '\n' && afterCR) {
-                // The second half of "\r\n": the pair was returned as one '\n' already.
-                afterCR = false;
+                // The second half of "\r\n": the pair was returned as one '\n' already. Cleared after
+                // the read, so a source that throws leaves the '\r' pending (fixture IoText).
                 c = super.read();
+                afterCR = false;
             }
             if (c < 0) {
                 endOfInput();
+                // A '\n' that arrives later counts again after this end, as after the one
+                // readLine meets and not the one an array read meets (fixture IoText).
+                afterCR = false;
                 return c;
             }
             count(c);
@@ -107,11 +115,22 @@ public class LineNumberReader extends BufferedReader {
     @Override
     public String readLine() throws IOException {
         synchronized (lock) {
-            if (afterCR) {
-                afterCR = false;
+            // A '\r' that read() or an array read consumed has BufferedReader skip a '\n' in this
+            // call. An end or an exception takes that order back. The end also forgets the '\r'
+            // and an exception keeps it pending (fixture IoText).
+            boolean handedOver = afterCR;
+            if (handedOver) {
                 super.afterCR = true;
             }
-            String line = super.readLine();
+            String line = null;
+            try {
+                line = super.readLine();
+            } finally {
+                if (handedOver && line == null) {
+                    super.afterCR = false;
+                }
+            }
+            afterCR = false;
             if (line != null) {
                 lineNumber++;
                 midLine = false;
@@ -151,7 +170,6 @@ public class LineNumberReader extends BufferedReader {
         super.mark(readAheadLimit);
         lineNumberAtMark = lineNumber;
         afterCRAtMark = afterCR;
-        midLineAtMark = midLine;
     }
 
     @Override
@@ -159,6 +177,5 @@ public class LineNumberReader extends BufferedReader {
         super.reset();
         lineNumber = lineNumberAtMark;
         afterCR = afterCRAtMark;
-        midLine = midLineAtMark;
     }
 }

@@ -350,9 +350,11 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
         if (location > elementCount) {
             throw new ArrayIndexOutOfBoundsException(location + " > " + elementCount);
         }
+        // brolgac: counted before the gap is opened, so by probe a negative location is a change
+        // although the call fails (the fixture ListCapacityAndReplace).
+        modCount++;
         openGap(location, 1);
         elementData[location] = object;
-        modCount++;
     }
 
     @Override
@@ -458,6 +460,8 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     protected void removeRange(int start, int end) {
         if (start >= 0 && start <= end && end <= elementCount) {
             if (start == end) {
+                // Counted as a change, as ArrayList does and as the JVM does (fixture MembersCollections).
+                modCount++;
                 return;
             }
             if (end != elementCount) {
@@ -503,7 +507,9 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
         // One change for every call on the JVM, also for the present size and for a rejected one.
         modCount++;
         if (length < 0) {
-            throw new ArrayIndexOutOfBoundsException();
+            // brolgac: the message a probe prints names the capacity, not the size.
+            throw new ArrayIndexOutOfBoundsException(
+                    "Index " + length + " out of bounds for length " + elementData.length);
         }
         if (length > elementData.length) {
             growTo(length);

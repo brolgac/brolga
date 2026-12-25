@@ -1270,6 +1270,68 @@ public final class Arrays {
         return aLength == bLength && mismatchImpl(a, aFromIndex, b, bFromIndex, aLength) < 0;
     }
 
+    // The comparator forms. By probe (fixture ArraysCompare), equals asks about every pair, the same
+    // reference twice included, and mismatch asks only about two different references.
+    public static <T> boolean equals(T[] a, T[] a2, Comparator<? super T> cmp) {
+        Objects.requireNonNull(cmp);
+        if (a == a2) {
+            return true;
+        }
+        return a != null && a2 != null && a.length == a2.length && allEqual(a, 0, a2, 0, a.length, cmp);
+    }
+
+    public static <T> boolean equals(T[] a, int aFromIndex, int aToIndex,
+            T[] b, int bFromIndex, int bToIndex, Comparator<? super T> cmp) {
+        Objects.requireNonNull(cmp);
+        if (a == null || b == null) {
+            throw nullArrayError(a == null ? -1 : a.length, aFromIndex, aToIndex);
+        }
+        checkArrayRange(a.length, aFromIndex, aToIndex);
+        checkArrayRange(b.length, bFromIndex, bToIndex);
+        int length = aToIndex - aFromIndex;
+        return length == bToIndex - bFromIndex && allEqual(a, aFromIndex, b, bFromIndex, length, cmp);
+    }
+
+    private static <T> boolean allEqual(T[] a, int i, T[] b, int j, int length, Comparator<? super T> cmp) {
+        for (int k = 0; k < length; k++) {
+            if (cmp.compare(a[i + k], b[j + k]) != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static <T> int mismatch(T[] a, T[] b, Comparator<? super T> cmp) {
+        Objects.requireNonNull(cmp);
+        if (a == null || b == null) {
+            throw nullArrayError(a == null ? -1 : 0, 0, 0);
+        }
+        return firstToldApart(a, 0, a.length, b, 0, b.length, cmp);
+    }
+
+    public static <T> int mismatch(T[] a, int aFromIndex, int aToIndex,
+            T[] b, int bFromIndex, int bToIndex, Comparator<? super T> cmp) {
+        Objects.requireNonNull(cmp);
+        if (a == null || b == null) {
+            throw nullArrayError(a == null ? -1 : a.length, aFromIndex, aToIndex);
+        }
+        checkArrayRange(a.length, aFromIndex, aToIndex);
+        checkArrayRange(b.length, bFromIndex, bToIndex);
+        return firstToldApart(a, aFromIndex, aToIndex, b, bFromIndex, bToIndex, cmp);
+    }
+
+    // The offset of the first pair cmp tells apart, else the shorter length, or -1 for equal lengths.
+    private static <T> int firstToldApart(T[] a, int i, int aEnd, T[] b, int j, int bEnd, Comparator<? super T> cmp) {
+        int shared = Math.min(aEnd - i, bEnd - j);
+        for (int k = nextDifference(a, i, b, j, 0, shared); k < shared;
+                k = nextDifference(a, i, b, j, k + 1, shared)) {
+            if (cmp.compare(a[i + k], b[j + k]) != 0) {
+                return k;
+            }
+        }
+        return aEnd - i == bEnd - j ? -1 : shared;
+    }
+
     public static int compare(boolean[] a, boolean[] b) {
         if (a == b) {
             return 0;

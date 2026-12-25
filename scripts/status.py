@@ -1678,7 +1678,7 @@ def selftest():
     assert replacement_example_problems(replacement_rows, page_text, fixture) == []
     for name, old, new in [
         ("ForkJoin", "pool.invokeAll", "pool.madeUp"),
-        ("SecureRandom", "in.readNBytes(16)", "in.nonexistent().readNBytes(16)"),
+        ("SecureRandom", "random.nextBytes(key)", "random.nonexistent().nextBytes(key)"),
     ]:
         changed = {**page_text, name: page_text[name].replace(old, new)}
         found = replacement_example_problems(replacement_rows, changed, fixture)

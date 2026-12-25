@@ -159,8 +159,8 @@ fn user_entry() -> Option<(Vec<u8>, Vec<u8>)> {
 }
 
 /// Fills `buf` from the kernel's random source with `getrandom(2)`, which blocks only until the
-/// source is first seeded. `UUID.randomUUID`, temporary file names and the seed of `Math.random`
-/// use it.
+/// source is first seeded. `SecureRandom`, `UUID.randomUUID`, temporary file names and the seed of
+/// `Math.random` use it.
 ///
 /// # Safety
 /// `buf` must be a live `byte[]`; the Java caller passes a non-null one.

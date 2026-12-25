@@ -926,6 +926,32 @@ fn calendar_builder_and_java_time_bridges_match_openjdk() {
 }
 
 #[test]
+fn the_fields_a_calendar_counts_as_set_and_their_order_match_openjdk() {
+    assert_fixture_parity_all_modes("CalendarSetFields", &[]);
+}
+
+/// A clone has its own copy of the time zone, the fields and what is set.
+#[test]
+fn a_calendar_clone_shares_nothing_with_the_original() {
+    assert_fixture_parity_all_modes("CalendarCloneZone", &[]);
+}
+
+#[test]
+fn calendar_week_dates_and_week_counts_match_openjdk() {
+    assert_fixture_parity_all_modes("CalendarWeekDates", &[]);
+}
+
+#[test]
+fn calendar_dates_around_the_gregorian_change_match_openjdk() {
+    assert_fixture_parity_all_modes("CalendarCutover", &[]);
+}
+
+#[test]
+fn calendar_add_and_roll_leave_the_fields_openjdk_leaves() {
+    assert_fixture_parity_all_modes("CalendarAddRoll", &[]);
+}
+
+#[test]
 fn calendar_long_bounds_match_openjdk() {
     assert_fixture_parity_all_modes("CalendarLongBounds", &[]);
 }

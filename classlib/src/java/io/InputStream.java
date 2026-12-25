@@ -179,7 +179,9 @@ public abstract class InputStream extends Object implements Closeable {
         var buffer = new byte[COPY_CHUNK];
         var bytesTransferred = 0L;
         while (true) {
-            var bytesRead = read(buffer);
+            // brolgac: by probe the three-argument read is the one asked, so a subclass that
+            // overrides only read(byte[]) is not (the fixture IoStreams).
+            var bytesRead = read(buffer, 0, buffer.length);
             if (bytesRead < 0) {
                 break;
             }

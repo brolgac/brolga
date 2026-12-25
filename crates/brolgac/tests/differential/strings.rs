@@ -204,6 +204,11 @@ fn text_formats_match_openjdk() {
 }
 
 #[test]
+fn a_decimal_format_subclass_sees_the_calls_it_sees_on_openjdk() {
+    assert_fixture_parity_all_modes("DecimalFormatCalls", &[]);
+}
+
+#[test]
 fn class_names_match_openjdk() {
     assert_fixture_parity_all_modes("ClassNames", &[]);
 }

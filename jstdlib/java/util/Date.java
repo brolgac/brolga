@@ -472,4 +472,9 @@ public class Date implements Serializable, Cloneable, Comparable<Date> {
     public Format __jrtMessageFormat(Locale locale) {
         return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, locale);
     }
+
+    /** A plain date of this one's time. MessageFormat calls it for a log message's argument. */
+    public Date __jrtCopy() {
+        return new Date(getTime());
+    }
 }

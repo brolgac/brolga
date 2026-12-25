@@ -78,6 +78,34 @@ public class DecimalFormatEquals {
         }
     }
 
+    /** What the empty pattern keeps of the settings before it: grouping and the multiplier. */
+    static void emptyAfter() {
+        for (String pattern : new String[] {"", "0", "#,##0", "#,#0.00", "0E000", "0%", "x0y", "#,##0E0"}) {
+            DecimalFormat format = f(pattern);
+            format.applyPattern("");
+            kept("empty after '" + pattern + "'", format);
+        }
+        DecimalFormat set = f("0");
+        set.setGroupingSize(5);
+        set.setMultiplier(7);
+        set.setNegativePrefix("N");
+        set.setDecimalSeparatorAlwaysShown(true);
+        set.setMaximumIntegerDigits(3);
+        set.setMinimumFractionDigits(4);
+        set.applyPattern("");
+        kept("empty after setters", set);
+        DecimalFormat off = f("#,##0");
+        off.setGroupingUsed(false);
+        off.applyLocalizedPattern("");
+        kept("empty localized after grouping off", off);
+    }
+
+    static void kept(String label, DecimalFormat format) {
+        System.out.println(label + ": " + format.isGroupingUsed() + " " + format.getGroupingSize() + " "
+                + format.getMultiplier() + " " + format.format(1234567.25) + " " + format.format(-0.5)
+                + " equals new " + format.equals(f("")));
+    }
+
     public static void main(String[] args) {
         DecimalFormat plain = f("#");
         System.out.println("self " + plain.equals(plain) + " null " + plain.equals(null) + " string "
@@ -134,6 +162,7 @@ public class DecimalFormatEquals {
         DecimalFormat oneDigit = f("0E0");
         oneDigit.applyPattern("");
         eq("empty after three exponent digits vs after one", three, oneDigit);
+        emptyAfter();
         DecimalFormat again = f("0E00");
         again.applyPattern("#");
         eq("# after an exponent", again, f("#"));

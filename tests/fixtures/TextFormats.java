@@ -16,8 +16,14 @@ import java.text.MessageFormat;
 import java.text.NumberFormat;
 import java.text.ParseException;
 import java.text.ParsePosition;
+import java.text.SimpleDateFormat;
 import java.text.StringCharacterIterator;
+import java.util.Arrays;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.DoubleAdder;
+import java.util.concurrent.atomic.LongAdder;
 
 /** java.text number, choice and message formats for the root and US locales. */
 public class TextFormats {
@@ -39,6 +45,71 @@ public class TextFormats {
         123456789012345678.0, 0.1 + 0.2, 1.005, 2.675, 1.115, 0.045, 9.995, 99999.5, -0.0049, Double.MAX_VALUE,
         Double.MIN_VALUE, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 3.14159265358979};
 
+    static FieldPosition argumentPosition() {
+        FieldPosition position = new FieldPosition(MessageFormat.Field.ARGUMENT);
+        position.setBeginIndex(30);
+        position.setEndIndex(40);
+        return position;
+    }
+
+    /** What a format element is handed, where fields land, and what null is told. */
+    static void elementHandOver() {
+        DecimalFormat plain = new DecimalFormat("#,##0.00", DecimalFormatSymbols.getInstance(Locale.US));
+        for (int size : new int[] {0, 3, 5}) {
+            plain.setGroupingUsed(false);
+            plain.setGroupingSize(size);
+            MessageFormat message = new MessageFormat("{0}", Locale.US);
+            message.setFormat(0, plain);
+            System.out.println(plain.toPattern() + " " + plain.toLocalizedPattern() + " " + message.toPattern()
+                    + " " + plain);
+        }
+        Format spy = new Format() {
+            @Override
+            public StringBuffer format(Object o, StringBuffer b, FieldPosition p) {
+                b.append("<" + b.length() + " " + p.getField() + " " + p.getFieldAttribute() + " "
+                        + p.getBeginIndex() + ".." + p.getEndIndex() + ">");
+                p.setBeginIndex(7);
+                p.setEndIndex(9);
+                return o.equals(2) ? new StringBuffer("returned") : b;
+            }
+
+            @Override
+            public Object parseObject(String s, ParsePosition p) {
+                return null;
+            }
+        };
+        MessageFormat message = new MessageFormat("a{0}b{1}c{0}", Locale.US);
+        message.setFormats(new Format[] {spy, spy, spy});
+        System.out.println(message.format(new Object[] {1, 2}, new StringBuffer("pre:"), argumentPosition()));
+        String[] patterns = {"a{0}b{1}", "{0}{1}", "a{1}b{0}c{0}", "a{5}b{5}c{0}d{1}", "a{0}b{5}c{1}", "abc",
+            "a{0,choice,0#'{3}'}b{1}", "{0,choice,0#|1#one}{1}", "a{0,number}b{1}"};
+        Object[][] arguments = {null, {}, {0}, {0, "y"}, {null, "z"}, {"", "z"}, {"x", "yy"}};
+        for (String pattern : patterns) {
+            MessageFormat format = new MessageFormat(pattern, Locale.US);
+            for (Object[] given : arguments) {
+                if ((pattern.contains("number") || pattern.contains("choice")) && given != null && given.length > 0 && given[0] instanceof String) {
+                    continue;
+                }
+                FieldPosition position = argumentPosition();
+                String text = format.format(given, new StringBuffer(), position).toString();
+                System.out.print(pattern + " " + Arrays.toString(given) + " [" + text + "] "
+                        + position.getBeginIndex() + ".." + position.getEndIndex());
+                if (given != null) {
+                    AttributedCharacterIterator shown = format.formatToCharacterIterator(given);
+                    for (char c = shown.first(); c != CharacterIterator.DONE; c = shown.setIndex(shown.getRunLimit())) {
+                        System.out.print(" " + shown.getIndex() + "-" + shown.getRunLimit() + " "
+                                + shown.getAttribute(MessageFormat.Field.ARGUMENT));
+                    }
+                }
+                System.out.println();
+            }
+        }
+        show("message iterator null", () -> new MessageFormat("a").formatToCharacterIterator(null));
+        show("decimal iterator null", () -> new DecimalFormat("0").formatToCharacterIterator(null));
+        show("integer iterator null", () -> NumberFormat.getIntegerInstance().formatToCharacterIterator(null));
+        show("date iterator null", () -> new SimpleDateFormat("yyyy").formatToCharacterIterator(null));
+    }
+
     public static void main(String[] args) {
         // UTF-8 whatever the JVM's stdout encoding, so non-ASCII results compare the same everywhere.
         System.setOut(new PrintStream(System.out, true, StandardCharsets.UTF_8));
@@ -59,11 +130,16 @@ public class TextFormats {
         iterators();
         choiceIterators();
         choiceSlices();
+        elementFields();
+        integralNumbers();
         positions();
         patternEdges();
+        misplacedMarks();
+        quotedLimits();
         affixEdges();
         quotes();
         currencyCodes();
+        elementHandOver();
     }
 
     /**
@@ -484,6 +560,180 @@ public class TextFormats {
         choiceElement("choice subclass iterator, counted", own, new Askings());
     }
 
+    /** What a message's own calls on a program's format, choice format and number add up to. */
+    static final StringBuilder ASKED = new StringBuilder();
+
+    /** Formats as {@code text}; its iterator is {@code shown}, or the inherited one when that is null. */
+    static final class Logged extends Format {
+        private final String text;
+        private final String shown;
+
+        Logged(String text, String shown) {
+            this.text = text;
+            this.shown = shown;
+        }
+
+        @Override
+        public StringBuffer format(Object object, StringBuffer buffer, FieldPosition field) {
+            ASKED.append("format ");
+            return buffer.append(text);
+        }
+
+        @Override
+        public AttributedCharacterIterator formatToCharacterIterator(Object object) {
+            ASKED.append("iterator ");
+            if (shown == null) {
+                return super.formatToCharacterIterator(object);
+            }
+            AttributedString out = new AttributedString(shown);
+            if (!shown.isEmpty()) {
+                out.addAttribute(NumberFormat.Field.SIGN, "mine");
+            }
+            return out.getIterator();
+        }
+
+        @Override
+        public Object parseObject(String source, ParsePosition position) {
+            return null;
+        }
+    }
+
+    static final class LoggedChoice extends ChoiceFormat {
+        LoggedChoice(String pattern) {
+            super(pattern);
+        }
+
+        @Override
+        public StringBuffer format(double number, StringBuffer buffer, FieldPosition field) {
+            ASKED.append("double ");
+            return super.format(number, buffer, field);
+        }
+
+        @Override
+        public AttributedCharacterIterator formatToCharacterIterator(Object object) {
+            ASKED.append("iterator ");
+            AttributedString out = new AttributedString("yy");
+            out.addAttribute(NumberFormat.Field.SIGN, "mine", 0, 1);
+            return out.getIterator();
+        }
+    }
+
+    static final class LoggedNumber extends Number {
+        @Override
+        public int intValue() {
+            ASKED.append("int ");
+            return 1;
+        }
+
+        @Override
+        public long longValue() {
+            ASKED.append("long ");
+            return 1;
+        }
+
+        @Override
+        public float floatValue() {
+            ASKED.append("float ");
+            return 1;
+        }
+
+        @Override
+        public double doubleValue() {
+            ASKED.append("double-value ");
+            return 1;
+        }
+    }
+
+    /** The message as text with its argument's field, then as an iterator's runs, and what each asked. */
+    static void elements(String label, String pattern, Format own, Object... arguments) {
+        MessageFormat message = new MessageFormat(pattern, Locale.US);
+        if (own != null) {
+            message.setFormat(0, own);
+        }
+        ASKED.setLength(0);
+        show(label + " text", () -> {
+            FieldPosition argument = new FieldPosition(MessageFormat.Field.ARGUMENT);
+            StringBuffer out = message.format(arguments, new StringBuffer("->"), argument);
+            return out + " " + argument.getBeginIndex() + ".." + argument.getEndIndex() + " asked " + ASKED;
+        });
+        ASKED.setLength(0);
+        show(label + " iterator", () -> {
+            AttributedCharacterIterator it = message.formatToCharacterIterator(arguments);
+            StringBuilder out = new StringBuilder("'");
+            for (int i = it.getBeginIndex(); i < it.getEndIndex(); i++) {
+                out.append(it.setIndex(i));
+            }
+            out.append('\'');
+            for (int i = it.getBeginIndex(); i < it.getEndIndex(); i = it.getRunLimit()) {
+                it.setIndex(i);
+                out.append(' ').append(i).append("..").append(it.getRunLimit()).append(it.getAttributes().entrySet()
+                        .stream().map(Object::toString).sorted().toList());
+            }
+            return out + " asked " + ASKED;
+        });
+    }
+
+    /** Elements that show nothing, a choice's nested message, and what an iterator asks of a format. */
+    static void elementFields() {
+        elements("empty argument", "ab{0}cd", null, "");
+        elements("empty argument alone", "{0}", null, "");
+        elements("empty arguments", "{0}{1}", null, "", "");
+        elements("empty between", "a{0}{1}{2}b", null, "q", "", "q");
+        elements("one argument around an empty one", "{0}{1}{0}", null, "q", "");
+        elements("empty choice text", "ab{0,choice,0#|1#}cd", null, 1);
+        elements("nested", "ab{0,choice,0#x{0}y}cd", null, 1);
+        elements("nested other argument", "ab{0,choice,0#x{1}y}cd", null, 1, 5);
+        elements("nested two", "ab{0,choice,0#{1}-{0,number}}cd", null, 1.5, "s");
+        elements("nested empty", "ab{0,choice,0#'{'1'}'}cd", null, 1, "");
+        elements("nested missing", "ab{0,choice,0#'{'3'}'}cd", null, 1);
+        elements("nested no field", "ab{0,choice,0#'''{'''}cd", null, 1);
+        elements("nested twice", "ab{1,choice,0#'{'0,choice,0#y'{'2'}'z'}'}cd", null, 1, 1, "w");
+        elements("own choice", "ab{0}cd", new LoggedChoice("0#zero|1#one"), 1.0);
+        elements("own choice, nested", "ab{0}cd", new LoggedChoice("0#a{0}|1#b{0}"), 1.0);
+        elements("own format", "a{0}b", new Logged("XY", "pqr"), 1);
+        elements("own format, empty iterator", "a{0}b", new Logged("XY", ""), 1);
+        elements("own format, empty text", "a{0}b", new Logged("", "pq"), 1);
+        elements("own format, both empty", "a{0}b", new Logged("", ""), 1);
+        elements("own format, inherited iterator", "a{0}b", new Logged("XY", null), 1);
+        elements("own format, inherited empty", "a{0}b", new Logged("", null), 1);
+        elements("own format, braces", "a{0}b", new Logged("{1}", "{1}"), 1, 2);
+        elements("number element of an own number", "a{0,number}b", null, new LoggedNumber());
+        elements("plain element of an own number", "a{0}b", null, new LoggedNumber());
+    }
+
+    /** Which arguments reach a choice format as a long, and which the number iterator accepts. */
+    static void integralNumbers() {
+        Object[] arguments = {(byte) 1, (short) 1, 1, 1L, BigInteger.ONE, BigInteger.ONE.shiftLeft(70),
+            new BigDecimal("1.5"), 1.0f, 1.0, new AtomicInteger(1), new AtomicLong(1), new LongAdder(),
+            new DoubleAdder(), new LoggedNumber()};
+        LoggedChoice choice = new LoggedChoice("0#zero|1#one");
+        DecimalFormat decimal = new DecimalFormat("0.#", DecimalFormatSymbols.getInstance(Locale.US));
+        for (Object argument : arguments) {
+            String kind = argument.getClass().getSimpleName() + " " + (argument instanceof LoggedNumber ? "" : argument);
+            ASKED.setLength(0);
+            show(kind + " choice", () -> choice.format(argument) + " asked " + ASKED);
+            ASKED.setLength(0);
+            show(kind + " iterator", () -> {
+                AttributedCharacterIterator it = decimal.formatToCharacterIterator(argument);
+                StringBuilder out = new StringBuilder();
+                for (char c = it.first(); c != CharacterIterator.DONE; c = it.next()) {
+                    out.append(c);
+                }
+                return out + " asked " + ASKED;
+            });
+        }
+        ASKED.setLength(0);
+        show("choice of a long", () -> choice.format(5L) + " "
+                + choice.format(5L, new StringBuffer(), new FieldPosition(0)) + " asked " + ASKED);
+        DecimalFormat tripled = new DecimalFormat("0", DecimalFormatSymbols.getInstance(Locale.US));
+        tripled.setMultiplier(3);
+        show("large atomic", () -> {
+            AtomicLong large = new AtomicLong(Long.MAX_VALUE);
+            return tripled.format(large) + " " + NumberFormat.getInstance(Locale.US).format((Object) large) + " "
+                    + new MessageFormat("{0,number}", Locale.US).format(new Object[] {large});
+        });
+    }
+
     static void iterators() {
         StringCharacterIterator it = new StringCharacterIterator("hello", 1, 4, 2);
         StringBuilder sb = new StringBuilder("iterator:");
@@ -514,6 +764,33 @@ public class TextFormats {
         show("iterator bad range", () -> new StringCharacterIterator("abc", 2, 1, 2));
         show("iterator bad pos", () -> new StringCharacterIterator("abc", 0, 2, 3));
         show("iterator bad setIndex", () -> new StringCharacterIterator("abc").setIndex(4));
+    }
+
+    /** Which refusal a '0', '#', ',' or 'E' out of place gets, and the 'E's before a ';'. */
+    static void misplacedMarks() {
+        String[] patterns = {"0#", "0#0", "0#.0", "0.#0", ".#0", "#.#0", "0#..", ".,.", "0.,", "0#E0", "0#%0",
+            "0#x.#0", "0#;0", "#0", "0.#", ".E0", ",E0", "#E0", "E0", ".E0.", "0E0E;", "0E0E", "0E0EE;", "'a'0E0E;",
+            "0E0E;0"};
+        for (String pattern : patterns) {
+            show("marks " + pattern, () -> {
+                DecimalFormat f = new DecimalFormat(pattern, DecimalFormatSymbols.getInstance(Locale.US));
+                return f.toPattern() + " " + f.format(-12.5) + " [" + f.getNegativePrefix() + "|"
+                        + f.getNegativeSuffix() + "]";
+            });
+        }
+    }
+
+    /** Quotes are undone in a limit as in a format, and a quoted relation is part of the limit's text. */
+    static void quotedLimits() {
+        String[] patterns = {"'1'#a", "1'#'a", "'1#'a", "'-'1#a", "-'1'<a", "1' '#a", "'\u221E'#a", "-'\u221E'<a",
+            "'1'0#a", "1#a|'2'#b", "1#a|2'<'b", "''1#a", "1''#a", "'#1#a", "1#a|'2#b", "1'|'2#a", "'|'1#a", "'<'#a",
+            "' 1 '#a", "1e'1'#a", "'N'aN#a", " \u221E #a", " x #a", " #a", "1#a|  #b", "1#a| |2#b", "|1#a", "'", "#a"};
+        for (String pattern : patterns) {
+            show("limits " + pattern, () -> {
+                ChoiceFormat f = new ChoiceFormat(pattern);
+                return java.util.Arrays.toString(f.getLimits()) + java.util.Arrays.toString(f.getFormats());
+            });
+        }
     }
 
     static void quotedChoices() {

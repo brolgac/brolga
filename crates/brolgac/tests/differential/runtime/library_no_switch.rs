@@ -421,7 +421,7 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/util/concurrent/ThreadPoolExecutor.start",
             "java/util/concurrent/ThreadPoolExecutor.start",
             "java/util/concurrent/ThreadPoolExecutor.takeBack",
-            "java/util/concurrent/ThreadPoolExecutor.tryTerminate",
+            "java/util/concurrent/ThreadPoolExecutor.leaveIfDrained",
         ]),
         ("takeBack", &[
             "java/util/Iterator.next",
@@ -443,17 +443,22 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/lang/Runnable.run",
             "java/lang/Runnable.run",
         ]),
-        // `waiting` is set with no switch between the last look at the pool and the wait. The
-        // yield follows a wait that gave nothing, with `waiting` false, and the pool is looked at
-        // afresh after it.
+        // The yield follows a wait that gave no task, or one left out because the pool changed
+        // while the queue was asked, with `waiting` false. The pool is looked at afresh after it.
         ("take", &[
             "java/lang/Thread.yield",
+            "java/util/concurrent/ThreadPoolExecutor.nextQueued",
+        ]),
+        // `waiting` is set with no switch between the last look at the pool and the wait.
+        ("nextQueued", &[
             "java/util/concurrent/BlockingQueue.poll",
             "java/util/concurrent/BlockingQueue.take",
         ]),
-        // No queue here switches in `isEmpty`. With one that does, a `true` only ends the thread,
-        // which `left` makes good, and `take` reads the state again after a `false`.
-        ("isDismissed", &[]),
+        // No queue here switches in `isEmpty`. With one that does, `take` compares the state
+        // and `drained` after the question before a wait, and asks that question again after a
+        // wait that ran out. A `true` only ends the thread, which `left` makes good.
+        ("endsInsteadOfWaiting", &[]),
+        ("canDoWithoutAfterRunOut", &[]),
         ("left", &[
             "java/util/concurrent/ThreadPoolExecutor.start",
             "java/util/concurrent/ThreadPoolExecutor.start",
@@ -462,6 +467,10 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/util/concurrent/ThreadPoolExecutor.tryTerminate",
         ]),
         ("wake", &[]),
+        // A thread woken for nothing asks the queue again.
+        ("leaveIfDrained", &[
+            "java/util/concurrent/ThreadPoolExecutor.tryTerminate",
+        ]),
         ("tryTerminate", &[
             "java/util/concurrent/Completions.fireAll",
             "java/util/concurrent/Completions.fireAll",
@@ -494,12 +503,11 @@ const SECTIONS: &[(&str, &[Row])] = &[
         ]),
         ("remove", &[
             "java/util/concurrent/BlockingQueue.remove",
-            "java/util/concurrent/ThreadPoolExecutor.tryTerminate",
+            "java/util/concurrent/ThreadPoolExecutor.leaveIfDrained",
         ]),
         ("purge", &[
-            "java/util/Iterator.next",
-            "java/util/Iterator.remove",
-            "java/util/concurrent/ThreadPoolExecutor.tryTerminate",
+            "java/util/concurrent/BlockingQueue.removeIf",
+            "java/util/concurrent/ThreadPoolExecutor.leaveIfDrained",
         ]),
     ]),
     // The shutdown flag is looked at again after the factory.
