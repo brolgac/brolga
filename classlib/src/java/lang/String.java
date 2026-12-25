@@ -635,8 +635,23 @@ public final class String implements Serializable, Comparable<String>, CharSeque
         return encode(id);
     }
 
+    /** The least length for which encoding and decoding call the runtime. */
+    private static final int BULK_CODING = 8;
+
+    private static native int encodeSingle(String text, byte[] out, int limit);
+
+    private static native String decodeSingle(byte[] bytes, int offset, int length, int limit);
+
     /** Decodes bytes, replacing each malformed sequence with U+FFFD. */
     private static String decode(byte[] bytes, int offset, int length, int charset) {
+        // Bytes that are each a char of their own value need no work here. A short input is
+        // decoded sooner than the runtime is called.
+        if (length >= BULK_CODING) {
+            String single = decodeSingle(bytes, offset, length, charset == ISO_8859_1 ? 0x100 : 0x80);
+            if (single != null) {
+                return single;
+            }
+        }
         var out = new char[length];
         int n = 0;
         int end = offset + length;
@@ -701,7 +716,7 @@ public final class String implements Serializable, Comparable<String>, CharSeque
         int single = charset == ISO_8859_1 ? 0x100 : 0x80;
         int length = length();
         byte[] out = new byte[length];
-        for (int i = 0; i < length; i++) {
+        for (int i = length >= BULK_CODING ? encodeSingle(this, out, single) : 0; i < length; i++) {
             char c = charAt(i);
             if (c >= single) {
                 return charset == UTF_8 ? encodeUtf8(i, out) : substitute(i, out, single);

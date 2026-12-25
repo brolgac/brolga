@@ -186,7 +186,7 @@ fn reserve() -> bool {
     })
 }
 
-fn stressed() -> bool {
+pub(crate) fn stressed() -> bool {
     with_gc(|state| *state.stress_interval.get_or_insert_with(read_gc_stress_env) > 0)
 }
 
@@ -281,6 +281,27 @@ pub unsafe extern "C" fn jrt_reference_clear(reference: *mut JrtObjectHeader) {
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_reference_take_pending() -> *mut JrtObjectHeader {
     with_gc(|state| state.references.pending.pop().unwrap_or(ptr::null_mut()))
+}
+
+/// Whether references a collection cleared still wait to be moved to their queues.
+pub(crate) fn has_cleared_references() -> bool {
+    with_gc(|state| !state.references.pending.is_empty())
+}
+
+/// Whether a collection could clear a reference.
+pub(crate) fn has_registered_references() -> bool {
+    with_gc(|state| !state.references.registered.is_empty())
+}
+
+/// How many collections have run and how many bytes are live, which differ from an earlier pair
+/// once something has been allocated or collected since.
+pub(crate) fn heap_mark() -> (usize, usize) {
+    with_gc(|state| {
+        (
+            state.collections,
+            JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed),
+        )
+    })
 }
 
 /// `Reference.reachabilityFence(obj)`: a call compiled code cannot see into, so `obj` is live at

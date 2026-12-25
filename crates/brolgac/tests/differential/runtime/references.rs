@@ -1,16 +1,25 @@
 //! `java.lang.ref` against the JVM. No fixture's output depends on when a collection runs.
 
-use std::fs;
+use std::{
+    fs,
+    process::{Command, Output},
+};
 
 use brolga_frontend::mangle_method_symbol;
 use brolgac::{Limits, OptConfig, ProgramSettings, ProofChecks, Symbols};
+
+use crate::test_program::TestProgram as _;
 
 use super::super::common::{
     assert_differential_parity_with_opts, assert_fixture_parity_all_modes,
     assert_fixture_parity_keeping_ir, compile_program_to_executable_with_opts, extract_func_ir,
     fixture, javac_with_stdlib, optimizer_runs, runtime_staticlib, test_build, under_asan,
+    under_gc_stress,
 };
-use super::assert_fixture_parity_with_settings;
+use super::{
+    ModalFixture, SignalCase, Step, assert_fixture_parity_with_settings, assert_signal_parity,
+    when_ready,
+};
 
 #[test]
 fn references_are_cleared_and_queued_as_on_the_jvm() {
@@ -50,6 +59,135 @@ fn dropped_queues_do_not_keep_their_pending_references() {
         ..Default::default()
     };
     assert_fixture_parity_with_settings("ReferenceDroppedQueues", settings);
+}
+
+#[test]
+fn remove_waits_and_ends_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("ReferenceRemove", &[]);
+}
+
+#[test]
+fn remove_ends_as_on_the_jvm_in_a_program_without_threads() {
+    assert_fixture_parity_all_modes("ReferenceRemoveAlone", &[]);
+}
+
+#[test]
+fn remove_calls_no_override_of_poll() {
+    assert_fixture_parity_all_modes("ReferenceRemoveIgnoresPoll", &[]);
+    assert_fixture_parity_all_modes("ReferenceRemoveIgnoresPollAlone", &[]);
+}
+
+/// Stress mode collects inside the wait, after the caller's look at its queue.
+#[test]
+fn remove_loses_no_wake_up_to_a_collection_as_it_begins_to_wait() {
+    assert_fixture_parity_all_modes("ReferenceRemoveWake", &[("JRT_GC_STRESS", "1")]);
+}
+
+/// Stress mode collects at every allocation whoever waits, so it shows nothing here.
+#[test]
+fn sleeping_collects_nothing_while_no_thread_waits_in_remove() {
+    if under_gc_stress() {
+        return;
+    }
+    assert_fixture_parity_all_modes("ReferenceRemoveIdle", &[]);
+}
+
+/// No `System.gc()` and nothing else to run: only the collection `remove` itself makes can end
+/// these waits. A JVM makes none while nothing allocates, so only the native side runs.
+#[test]
+fn remove_collects_when_nothing_else_can_end_the_wait() {
+    for (name, expected) in [
+        (
+            "ReferenceRemoveAtRest",
+            "nothing else runs: true\ndropped after the last collection: true\n\
+             beside a sleeper: true\n",
+        ),
+        (
+            "ReferenceRemoveAtRestAlone",
+            "dropped: true\ndropped, timed: true\ndropped after the last collection: true\n",
+        ),
+    ] {
+        for (build, out) in native_builds(name) {
+            assert_eq!(out.status.code(), Some(0), "{name} {build}: {out:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                expected,
+                "{name} {build}"
+            );
+        }
+    }
+}
+
+/// `name`'s output, compiled with and without the Java optimizer.
+fn native_builds(name: &str) -> Vec<(&'static str, Output)> {
+    let (workdir, binaries) = javac_with_stdlib(&[fixture(&format!("{name}.java"))]);
+    [("unoptimized", false), ("optimized", true)]
+        .into_iter()
+        .map(|(build, opt_java)| {
+            let exe = workdir.path().join(format!("{name}-{build}"));
+            let opt = OptConfig {
+                opt_java,
+                ..OptConfig::all_enabled()
+            };
+            compile_program_to_executable_with_opts(
+                &binaries,
+                name,
+                runtime_staticlib(),
+                &exe,
+                test_build(opt),
+            )
+            .unwrap_or_else(|e| panic!("compilation of {name} failed: {e}"));
+            (build, Command::new(&exe).test_output(name))
+        })
+        .collect()
+}
+
+/// The JVM waits for good, so only the native side runs.
+#[test]
+fn a_remove_that_nothing_can_end_is_reported_as_a_deadlock() {
+    for (name, expected) in [
+        (
+            "ReferenceRemoveDeadlock",
+            &[
+                "Deadlock: no runnable threads",
+                "  \"main\" #1 waiting in ReferenceQueue.remove",
+                "      at ReferenceRemoveDeadlock.forever(ReferenceRemoveDeadlock.java:12)",
+            ][..],
+        ),
+        (
+            "ReferenceRemoveDeadlockThreads",
+            &[
+                "Deadlock: no runnable threads",
+                "  \"main\" #1 waiting to join \"cleaner\" #2",
+                "      at ReferenceRemoveDeadlockThreads.main(ReferenceRemoveDeadlockThreads.java:21)",
+                "  \"cleaner\" #2 waiting in ReferenceQueue.remove",
+                "      at ReferenceRemoveDeadlockThreads.lambda$main$0(ReferenceRemoveDeadlockThreads.java:14)",
+            ][..],
+        ),
+    ] {
+        for (build, out) in native_builds(name) {
+            assert_eq!(out.status.code(), Some(1), "{name} {build}: {out:?}");
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "waiting\n");
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(err.lines().collect::<Vec<_>>(), expected, "{name} {build}");
+        }
+    }
+}
+
+#[test]
+fn a_stop_signal_during_a_remove_runs_the_hooks() {
+    let settled = |mode| SignalCase {
+        steps: vec![
+            Step::Await("ready"),
+            Step::Settle,
+            Step::Signal(libc::SIGTERM),
+        ],
+        ..when_ready(mode, libc::SIGTERM)
+    };
+    assert_signal_parity(
+        &ModalFixture::new("ReferenceRemoveSignal"),
+        &[settled("untimed"), settled("timed")],
+    );
 }
 
 /// The names of the symbols `fixture`'s executable defines.

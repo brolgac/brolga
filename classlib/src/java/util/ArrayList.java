@@ -256,9 +256,7 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
         checkIndex(index);
         E old = array[index];
         --size;
-        for (int i = index; i < size; ++i) {
-            array[i] = array[i + 1];
-        }
+        System.arraycopy(array, index + 1, array, index, size - index);
         array[size] = null;
         ++modCount;
         return old;

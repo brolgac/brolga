@@ -40,6 +40,8 @@ mod references;
 mod tasks;
 #[path = "runtime/waits.rs"]
 mod waits;
+#[path = "runtime/weak_hash_map.rs"]
+mod weak_hash_map;
 
 /// Identity hashes are positive, mostly distinct, fixed for an object's life and new for a new
 /// object, and their low bits are not an address's.
@@ -3519,6 +3521,18 @@ fn a_program_that_registers_no_hook_ends_with_no_thread_made() {
 #[test]
 fn inheritable_values_stay_per_thread_while_threads_take_turns() {
     assert_fixture_parity_all_modes("InheritConcurrent", &[]);
+}
+
+/// A new thread copies the inheritable values its parent holds, also ones a `childValue` removed,
+/// changed or added on the way, and instances made and dropped beside them change nothing.
+#[test]
+fn a_thread_inherits_what_its_parent_holds_at_each_child_value_call() {
+    assert_fixture_parity_all_modes("InheritListed", &[]);
+}
+
+#[test]
+fn inherited_values_survive_collections_until_the_thread_stores_them() {
+    assert_fixture_parity_all_modes("InheritRoots", &[]);
 }
 
 /// In a program that starts no thread, a shutdown hook takes main's inheritable values at its

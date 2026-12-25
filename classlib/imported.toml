@@ -1041,6 +1041,16 @@ licences = ["Apache-2.0"]
 edited = true
 
 [[file]]
+class = "java.net.MalformedURLException"
+path = "java/net/MalformedURLException.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/net/TMalformedURLException.java"
+upstream_sha256 = "540bb91630f320fa65f5557da049663736019744861023cd1f9b743900a031d7"
+import_sha256 = "ea69d1d834586f54e3b36030f0b2f47c521fe899e1421a8638a0b2e4a62715d0"
+header_sha256 = "985cb63b2703758439486862b9f27e00dbfe437a49df0fe3f4eadc1670c75d75"
+licences = ["Apache-2.0"]
+edited = false
+
+[[file]]
 class = "java.net.URI"
 path = "java/net/URI.java"
 upstream = "classlib/src/main/java/org/teavm/classlib/java/net/TURI.java"
@@ -1057,6 +1067,16 @@ upstream = "classlib/src/main/java/org/teavm/classlib/java/net/TURISyntaxExcepti
 upstream_sha256 = "602d508c09cadb8f77213ee493a0f52b2491e952f5abcdcf3770be24264bb498"
 import_sha256 = "754c1ac1913e1422b52dd6754d1f280b2634ea42e464ef8c26a05f5763013f9b"
 header_sha256 = "909033dc17b0d7a7de26de5342a1db1ee47f97e8465fa88899ca5891f5b6eafb"
+licences = ["Apache-2.0"]
+edited = true
+
+[[file]]
+class = "java.net.URL"
+path = "java/net/URL.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/net/TURL.java"
+upstream_sha256 = "c043d418932d9b98b8d16e145938d23b04d47c20ef85e612d5801c84b92c6a13"
+import_sha256 = "4428d92c982bf3f6b017c3a7d22dbe693b64d0b92e4456235f4720a807b2f730"
+header_sha256 = "985cb63b2703758439486862b9f27e00dbfe437a49df0fe3f4eadc1670c75d75"
 licences = ["Apache-2.0"]
 edited = true
 
@@ -1079,6 +1099,26 @@ import_sha256 = "c93c84c9575296fcb66899f7bc1c07fbe96858b17a51c76baa8417808ac8480
 header_sha256 = "dcaa1d01e8ac1bd04e9836d2001d555ce1ca7bfa5dc58123863b04c1be5c67e9"
 licences = ["Apache-2.0"]
 edited = true
+
+[[file]]
+class = "java.net.URLStreamHandler"
+path = "java/net/URLStreamHandler.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/net/TURLStreamHandler.java"
+upstream_sha256 = "b5a2666ca34c2119b29a4419b25b7bee4685bdffca41466de8471487b613533c"
+import_sha256 = "e48458bd175ec9146ac169e6c23b8e978f9a50b15da85ec929e3e34199deefd0"
+header_sha256 = "985cb63b2703758439486862b9f27e00dbfe437a49df0fe3f4eadc1670c75d75"
+licences = ["Apache-2.0"]
+edited = true
+
+[[file]]
+class = "java.net.URLStreamHandlerFactory"
+path = "java/net/URLStreamHandlerFactory.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/net/TURLStreamHandlerFactory.java"
+upstream_sha256 = "fa7b4eec70e1cd49132a40ae3467ef42234b6475133a479a9e8bea1fdc5b092d"
+import_sha256 = "90c0f9c15187af82d0b7e688dfc89136d8821962e85e1bfcb13f6c1933ab7b6e"
+header_sha256 = "985cb63b2703758439486862b9f27e00dbfe437a49df0fe3f4eadc1670c75d75"
+licences = ["Apache-2.0"]
+edited = false
 
 [[file]]
 class = "java.nio.Buffer"
@@ -3978,6 +4018,16 @@ upstream_sha256 = "33b32c5a7c12de3ab776e9e1a8c839811ce25ee2fb98d527bab861fdc53fd
 import_sha256 = "f9e20e70a0b402444d1f6af9212917c0e1013c4018e3ef34a2a78aa9c58fd6b1"
 header_sha256 = "909033dc17b0d7a7de26de5342a1db1ee47f97e8465fa88899ca5891f5b6eafb"
 licences = ["Apache-2.0"]
+edited = true
+
+[[file]]
+class = "java.util.WeakHashMap"
+path = "java/util/WeakHashMap.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/util/TWeakHashMap.java"
+upstream_sha256 = "6e59130f92ffaf357b1f6d2ed4cb1132dc4e5cb11abd00860e2626ee0a9a8346"
+import_sha256 = "3993aad0897d13c67d160abdbe8a1e29cb91a339fa90423e25a1928d0d38da4f"
+header_sha256 = "c49a6b9b832954d24ebf737c331fdcfe440388a21e02cd099acc559a27a155a0"
+licences = ["Apache-2.0", "Apache-2.0"]
 edited = true
 
 [[file]]

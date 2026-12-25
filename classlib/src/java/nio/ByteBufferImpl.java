@@ -138,8 +138,9 @@ class ByteBufferImpl extends ByteBuffer {
 
     @Override
     void putImpl(int index, ByteBuffer src, int offset, int length) {
-        if (src.hasArray()) {
-            System.arraycopy(src.array(), src.arrayOffset() + offset, array, start + index, length);
+        // A read-only source hides its array from callers, and may share this one (ArrayCopies).
+        if (src.hasArrayImpl()) {
+            System.arraycopy(src.arrayImpl(), src.arrayOffsetImpl() + offset, array, start + index, length);
         } else {
             for (var i = 0; i < length; i++) {
                 put(index + i, src.get(offset + i));
@@ -159,11 +160,7 @@ class ByteBufferImpl extends ByteBuffer {
         }
         int sz = remaining();
         if (position > 0) {
-            int dst = start;
-            int src = start + position;
-            for (int i = 0; i < sz; ++i) {
-                array[dst++] = array[src++];
-            }
+            System.arraycopy(array, start + position, array, start, sz);
         }
         position = sz;
         limit = capacity;

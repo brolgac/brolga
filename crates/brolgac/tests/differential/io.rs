@@ -28,6 +28,9 @@ use crate::{
     test_program::{self, TestProgram},
 };
 
+#[path = "io/relay.rs"]
+mod relay;
+
 /// The environment for a fixture that counts its open descriptors.
 fn descriptor_environment() -> &'static [(&'static str, &'static str)] {
     if on_linux("needs a macOS port: open descriptors are listed through `/proc/self/fd`") {
@@ -237,6 +240,16 @@ fn a_path_uri_that_is_not_text_is_refused() {
 
 /// `File` and `Path` convert to and from `URI`, and a program that uses neither conversion links
 /// none of `java.net`.
+#[test]
+fn url_parsing_matches_openjdk() {
+    assert_fixture_parity_all_modes("UrlParsing", &[("LC_ALL", "C.UTF-8")]);
+}
+
+#[test]
+fn url_operations_match_openjdk() {
+    assert_fixture_parity_all_modes("UrlOperations", &[("LC_ALL", "C.UTF-8")]);
+}
+
 #[test]
 fn a_program_using_files_without_uris_links_no_uri_code() {
     let workdir = TempDir::new().expect("failed to create temp dir");

@@ -2081,6 +2081,18 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     ),
     static_rt(
         crate::tasks::SCHEDULER_CLASS,
+        "awaitQueue",
+        "(Ljava/lang/Object;J)I",
+        "jrt_reference_queue_wait",
+    ),
+    static_rt(
+        crate::tasks::SCHEDULER_CLASS,
+        "queueFilled",
+        "(Ljava/lang/Object;)V",
+        "jrt_reference_queue_filled",
+    ),
+    static_rt(
+        crate::tasks::SCHEDULER_CLASS,
         "sleep",
         "(J)I",
         "jrt_task_sleep",
@@ -2615,6 +2627,24 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "searchString",
         "(Ljava/lang/String;Ljava/lang/String;II)I",
         "jrt_string_search_string",
+    ),
+    static_rt(
+        CLS_STRING,
+        "encodeSingle",
+        "(Ljava/lang/String;[BI)I",
+        "jrt_string_encode_single",
+    ),
+    static_rt(
+        CLS_STRING,
+        "decodeSingle",
+        "([BIII)Ljava/lang/String;",
+        "jrt_string_decode_single",
+    ),
+    static_rt(
+        "java/util/Arrays",
+        "mismatchElements",
+        "(Ljava/lang/Object;ILjava/lang/Object;II)I",
+        "jrt_array_mismatch",
     ),
     static_rt(
         "java/util/Arrays",

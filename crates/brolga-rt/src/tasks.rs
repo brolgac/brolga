@@ -504,6 +504,8 @@ struct Tasks {
     page: usize,
     /// The status the process ends with, once decided.
     ending: Option<i32>,
+    /// [`gc::heap_mark`] as the last collection a `ReferenceQueue.remove` made left it.
+    collect_mark: (usize, usize),
     /// Where a departing task's stack pointer goes, since nothing resumes it.
     graveyard_sp: usize,
     /// Whether the context that just arrived came from the OS stack.
@@ -560,6 +562,7 @@ pub unsafe extern "C" fn jrt_set_task_runner(
         shape: None,
         page: page_size(),
         ending: None,
+        collect_mark: (0, 0),
         graveyard_sp: 0,
         #[cfg(jrt_asan)]
         arrived_from_os: false,
@@ -803,6 +806,70 @@ pub extern "C" fn jrt_task_state(handle: i64) -> i32 {
     })
 }
 
+/// What `ReferenceQueue.remove` reports: the waiter looks at its queue again.
+pub const QUEUE_WOKEN: i32 = 0;
+/// The time `remove` was given has passed.
+pub const QUEUE_TIMED_OUT: i32 = 1;
+/// The wait ended by an interrupt, which it cleared: `InterruptedException`.
+pub const QUEUE_INTERRUPTED: i32 = 2;
+
+/// Waits for something to be added to the `ReferenceQueue` `queue`, or for references the
+/// collector has cleared, for `nanos` nanoseconds or with no time limit when `nanos` is 0.
+///
+/// # Safety
+/// `queue` must be a live, non-null object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_reference_queue_wait(queue: *mut JrtObjectHeader, nanos: i64) -> i32 {
+    let nanos = u64::try_from(nanos).expect("ReferenceQueue rejects a negative time");
+    gc::with_gc_roots([queue], |_| {
+        // Stress mode collects here, between the caller's look at the queue and its wait.
+        if gc::stressed() {
+            let fresh = with_tasks(|t| t.collect_mark == gc::heap_mark());
+            gc::collect_now();
+            if fresh {
+                with_tasks(|t| t.collect_mark = gc::heap_mark());
+            }
+        }
+        let blocked = with_tasks(|t| {
+            let timeout = match nanos {
+                0 => Timeout::Never,
+                nanos => Timeout::At(t.sched.deadline_after(nanos)),
+            };
+            match t.sched.queue_wait(ObjRef(queue as usize), timeout) {
+                Outcome::Done(wake) => Ok(wake),
+                Outcome::Blocked => Err(t.decide()),
+            }
+        });
+        match blocked.unwrap_or_else(block_on) {
+            Wake::Notified => QUEUE_WOKEN,
+            Wake::Collect => {
+                gc::collect_now();
+                with_tasks(|t| t.collect_mark = gc::heap_mark());
+                QUEUE_WOKEN
+            }
+            Wake::TimedOut => QUEUE_TIMED_OUT,
+            Wake::Interrupted => QUEUE_INTERRUPTED,
+            other => panic!("a queue wait does not end by {other:?}"),
+        }
+    })
+}
+
+/// Wakes the tasks waiting on `queue`, to which a reference has just been added.
+///
+/// # Safety
+/// `queue` must be a live, non-null object.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_reference_queue_filled(queue: *mut JrtObjectHeader) {
+    if cooperative().is_none() {
+        return;
+    }
+    with_tasks(|t| {
+        if t.sched.has_queue_waiters() {
+            t.sched.queue_filled(ObjRef(queue as usize));
+        }
+    });
+}
+
 /// Moves the running task to the tail of the ready queue and runs the head. Returns at once
 /// when no other task is ready.
 #[unsafe(no_mangle)]
@@ -812,7 +879,10 @@ pub extern "C" fn jrt_task_yield() {
     if cooperative().is_none() || gc::in_callback() {
         return;
     }
-    let to = with_tasks(|t| t.sched.yield_now().then(|| t.decide()));
+    let to = with_tasks(|t| {
+        t.serve_queue_waiters();
+        t.sched.yield_now().then(|| t.decide())
+    });
     if let Some(to) = to
         && let Some(status) = transfer(to)
     {
@@ -1092,6 +1162,7 @@ fn report_deadlock(t: &Tasks, waits: &[(TaskRef, Waiting)]) {
                 writeln!(err, "  {who} waiting to join {joined}")
             }
             Waiting::Park => writeln!(err, "  {who} parked"),
+            Waiting::Queue => writeln!(err, "  {who} waiting in ReferenceQueue.remove"),
             Waiting::Sleep => {
                 unreachable!("a sleep holds a live timer, so the scheduler idles until it")
             }
@@ -1294,10 +1365,27 @@ impl Tasks {
         }
     }
 
+    /// Tells the scheduler, before it picks a task, what the collector holds for the tasks that
+    /// wait in `ReferenceQueue.remove`. Cleared references not yet in their queues wake them all.
+    /// This is a state and not an event, so it is seen whenever the collection that left them ran.
+    fn serve_queue_waiters(&mut self) {
+        if !self.sched.has_queue_waiters() {
+            return;
+        }
+        if gc::has_cleared_references() {
+            self.sched.wake_queue_waiters();
+        } else {
+            let allocated = self.collect_mark != gc::heap_mark();
+            self.sched
+                .set_collectable(gc::has_registered_references(), allocated);
+        }
+    }
+
     /// What runs next, once the running task has yielded, stopped or ended.
     fn decide(&mut self) -> Ctx {
         proof_checks::check_may_switch();
         loop {
+            self.serve_queue_waiters();
             match self.sched.schedule() {
                 Next::Run(task) => return self.ctx_of(task),
                 Next::BeginShutdown => self.begin(Begin::Natural),

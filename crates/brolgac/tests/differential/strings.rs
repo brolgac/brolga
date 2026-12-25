@@ -211,6 +211,11 @@ fn big_numbers_match_openjdk() {
 }
 
 #[test]
+fn big_integer_mod_pow_matches_openjdk() {
+    assert_fixture_parity_all_modes("BigModPow", &[]);
+}
+
+#[test]
 fn big_number_edges_match_openjdk() {
     assert_fixture_parity_all_modes("BigNumberEdges", &[]);
 }
@@ -593,4 +598,14 @@ fn string_natives_reached_through_method_references_run() {
 #[test]
 fn primality_answers_hold_for_numbers_built_to_pass_fixed_bases() {
     assert_fixture_parity_all_modes("PrimeChecks", &[]);
+}
+
+#[test]
+fn comparing_and_coding_at_every_length_matches_openjdk() {
+    assert_fixture_parity_all_modes("BulkText", &[]);
+}
+
+#[test]
+fn comparing_and_coding_around_a_block_matches_openjdk() {
+    assert_fixture_parity_all_modes("BulkTextEdges", &[]);
 }

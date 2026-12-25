@@ -6,7 +6,6 @@ java/io/ByteArrayOutputStream close ()V virtual public
 java/io/File getFreeSpace ()J virtual public
 java/io/File getTotalSpace ()J virtual public
 java/io/File getUsableSpace ()J virtual public
-java/io/File toURL ()Ljava/net/URL; virtual public
 java/io/FileDescriptor sync ()V virtual public
 java/io/FileInputStream getChannel ()Ljava/nio/channels/FileChannel; virtual public
 java/io/FileInputStream read ([B)I virtual public
@@ -368,8 +367,6 @@ java/lang/invoke/VarHandle weakCompareAndSet ([Ljava/lang/Object;)Z virtual publ
 java/lang/invoke/VarHandle weakCompareAndSetAcquire ([Ljava/lang/Object;)Z virtual public
 java/lang/invoke/VarHandle weakCompareAndSetPlain ([Ljava/lang/Object;)Z virtual public
 java/lang/invoke/VarHandle weakCompareAndSetRelease ([Ljava/lang/Object;)Z virtual public
-java/lang/ref/ReferenceQueue remove ()Ljava/lang/ref/Reference; virtual public
-java/lang/ref/ReferenceQueue remove (J)Ljava/lang/ref/Reference; virtual public
 java/net/Inet4Address equals (Ljava/lang/Object;)Z virtual public
 java/net/Inet4Address getAddress ()[B virtual public
 java/net/Inet4Address isMCNodeLocal ()Z virtual public
@@ -386,7 +383,14 @@ java/net/ServerSocket setSocketFactory (Ljava/net/SocketImplFactory;)V static pu
 java/net/Socket getChannel ()Ljava/nio/channels/SocketChannel; virtual public
 java/net/Socket setSocketImplFactory (Ljava/net/SocketImplFactory;)V static public
 java/net/StandardSocketOptions IP_MULTICAST_IF Ljava/net/SocketOption; static public
-java/net/URI toURL ()Ljava/net/URL; virtual public
+java/net/URL getContent ()Ljava/lang/Object; virtual public
+java/net/URL getContent ([Ljava/lang/Class;)Ljava/lang/Object; virtual public
+java/net/URL openConnection ()Ljava/net/URLConnection; virtual public
+java/net/URL openConnection (Ljava/net/Proxy;)Ljava/net/URLConnection; virtual public
+java/net/URL openStream ()Ljava/io/InputStream; virtual public
+java/net/URLStreamHandler getHostAddress (Ljava/net/URL;)Ljava/net/InetAddress; virtual protected
+java/net/URLStreamHandler openConnection (Ljava/net/URL;)Ljava/net/URLConnection; virtual protected
+java/net/URLStreamHandler openConnection (Ljava/net/URL;Ljava/net/Proxy;)Ljava/net/URLConnection; virtual protected
 java/nio/ByteBuffer allocateDirect (I)Ljava/nio/ByteBuffer; static public
 java/nio/charset/StandardCharsets UTF_16 Ljava/nio/charset/Charset; static public
 java/nio/charset/StandardCharsets UTF_16BE Ljava/nio/charset/Charset; static public
@@ -693,6 +697,7 @@ java/util/TreeSet addAll (Ljava/util/Collection;)Z virtual public
 java/util/TreeSet addFirst (Ljava/lang/Object;)V virtual public
 java/util/TreeSet addLast (Ljava/lang/Object;)V virtual public
 java/util/UUID nameUUIDFromBytes ([B)Ljava/util/UUID; static public
+java/util/WeakHashMap putAll (Ljava/util/Map;)V virtual public
 java/util/concurrent/CompletableFuture delayedExecutor (JLjava/util/concurrent/TimeUnit;)Ljava/util/concurrent/Executor; static public
 java/util/concurrent/CompletableFuture delayedExecutor (JLjava/util/concurrent/TimeUnit;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/Executor; static public
 java/util/concurrent/ConcurrentHashMap forEach (Ljava/util/function/BiConsumer;)V virtual public

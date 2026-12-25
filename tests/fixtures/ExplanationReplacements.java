@@ -263,7 +263,7 @@ public class ExplanationReplacements {
 
     // BEGIN replacement: URIAndURL
     static void exampleURIAndURL() throws Exception {
-        System.out.println(URI.create("https://example.com/data.bin").getPath());
+        System.out.println(java.net.URI.create("https://example.com/data.bin").toURL().getPath());
     }
     // END replacement: URIAndURL
 
