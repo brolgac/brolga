@@ -10,7 +10,9 @@ import brolga.internal.Threads;
  * Bundles come from what the compiler fixed at build time: class path {@code .properties} files
  * embedded in the binary, and, for a base name that reaches {@code getBundle} as a constant, the
  * bundle classes the compiler found for that name. The compiler sends such a call to a generated
- * method that passes those classes to {@code __jrtGetBundle}.
+ * method that passes those classes to {@code __jrtGetBundle}. A program that calls
+ * {@link Control#newBundle} itself also carries a list of all its classes, in
+ * {@link BundleFactory#declared}.
  *
  * <p>The lookup follows the steps the {@link Control} documentation gives, in the order of calls
  * that the fixture BundleControlCalls holds against the JVM. Bundles are cached by base name and
@@ -610,20 +612,22 @@ public abstract class ResourceBundle {
         }
 
         /**
-         * A {@code java.class} bundle is one of the classes the compiler found for the base name;
-         * a {@code java.properties} bundle is an embedded resource. Where the name of a Hebrew,
+         * A {@code java.class} bundle is one of the program's classes; a {@code java.properties}
+         * bundle is an embedded resource. The order of the argument checks is the fixture
+         * BundleDirect's. Where the name of a Hebrew,
          * Indonesian or Yiddish bundle finds nothing, the legacy code is tried
          * (BundleLegacyCalls, "names").
          */
         public ResourceBundle newBundle(String baseName, Locale locale, String format,
                 ClassLoader loader, boolean reload)
                 throws IllegalAccessException, InstantiationException, IOException {
-            Objects.requireNonNull(loader);
-            String bundleName = Objects.requireNonNull(toBundleName(baseName, locale));
+            String bundleName = toBundleName(baseName, locale);
             boolean fromClass = format.equals("java.class");
             if (!fromClass && !format.equals("java.properties")) {
                 throw new IllegalArgumentException("unknown format: " + format);
             }
+            Objects.requireNonNull(loader);
+            Objects.requireNonNull(bundleName);
             ResourceBundle bundle = fromClass ? instantiate(bundleName) : read(bundleName);
             if (bundle == null) {
                 String legacyName = legacyName(bundleName, baseName, locale.getLanguage());
@@ -659,13 +663,23 @@ public abstract class ResourceBundle {
         }
 
         /**
-         * A new instance of the class bundle of this name, or null. What the constructor throws
-         * is the cause of an {@code InstantiationException}; a failure to initialize the class
-         * is thrown as it is (BundleLegacyCalls, "failures").
+         * A new instance of the class bundle of this name; null if there is no class of the name.
+         * A class that cannot be a bundle throws, uninitialized (BundleDirect, "classes"). What
+         * the constructor throws is the cause of an {@code InstantiationException}; a failure to
+         * initialize the class is thrown as it is (BundleLegacyCalls, "failures").
          */
         private static ResourceBundle instantiate(String bundleName)
-                throws InstantiationException {
-            for (Object entry : classes()) {
+                throws IllegalAccessException, InstantiationException {
+            // The declared list, when there is one, holds every class of a getBundle call's list.
+            Object[] known = BundleFactory.declared();
+            if (known.length == 0) {
+                known = classes();
+            }
+            for (Object entry : known) {
+                if (entry instanceof String others) {
+                    refuse(others, bundleName);
+                    continue;
+                }
                 BundleFactory factory = (BundleFactory) entry;
                 if (factory.type().getName().equals(bundleName)) {
                     factory.initialize();
@@ -679,6 +693,24 @@ public abstract class ResourceBundle {
                 }
             }
             return null;
+        }
+
+        /** Throws what a direct call does for a class {@link BundleFactory#declared} lists by name. */
+        private static void refuse(String others, String name)
+                throws IllegalAccessException, InstantiationException {
+            // A line break separates the names, so a name that has one is none of them.
+            if (name.indexOf('\n') >= 0) {
+                return;
+            }
+            if (others.contains("\nc" + name + "\n")) {
+                throw new ClassCastException(name + " cannot be cast to ResourceBundle");
+            }
+            if (others.contains("\ni" + name + "\n")) {
+                throw new InstantiationException(name);
+            }
+            if (others.contains("\na" + name + "\n")) {
+                throw new IllegalAccessException(name);
+            }
         }
 
         private ResourceBundle read(String bundleName) throws IOException {

@@ -176,6 +176,13 @@ fn regex_semantics_match_openjdk() {
     assert_fixture_parity_all_modes("RegexSemantics", &[]);
 }
 
+/// The group lookups by name refuse a null name, a name that no group has and a result with no
+/// match as the JVM does.
+#[test]
+fn match_result_group_names_match_the_jvm() {
+    assert_fixture_parity_all_modes("MatchResultNames", &[]);
+}
+
 #[test]
 fn enum_value_of_names_match_openjdk() {
     assert_fixture_parity_all_modes("EnumValueOfNames", &[]);

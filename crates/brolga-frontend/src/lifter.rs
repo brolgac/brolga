@@ -737,8 +737,11 @@ fn refuse_preview_classes(class_files: &[ClassFile]) -> Result<(), FrontendError
     ))))
 }
 
+/// The library classes that a generated class of the same name replaces.
+pub(crate) const REPLACEABLE: [&str; 2] = [services::CLASS_PATH_PROVIDERS, bundles::BUNDLE_FACTORY];
+
 /// Splits the generated classes that replace an indexed library class from `class_files`: each
-/// such class with the library slot it takes. Only [`services::CLASS_PATH_PROVIDERS`] is replaced.
+/// such class with the library slot it takes. Only the [`REPLACEABLE`] classes are replaced.
 #[allow(
     clippy::type_complexity,
     reason = "One caller takes both lists apart at once."
@@ -748,18 +751,29 @@ fn take_library_replacements<'c>(
     class_files: Vec<ClassFile<'c>>,
 ) -> Result<(Vec<(usize, ClassFile<'c>)>, Vec<ClassFile<'c>>), FrontendError> {
     let mut replacements = Vec::new();
-    let mut rest = Vec::with_capacity(class_files.len());
+    let mut rest: Vec<ClassFile<'c>> = Vec::with_capacity(class_files.len());
     for cf in class_files {
-        let slot = if cf.class_name()?.to_rust_string() == services::CLASS_PATH_PROVIDERS {
-            library
-                .iter()
-                .position(|class| class.info.name == services::CLASS_PATH_PROVIDERS)
+        let name = cf.class_name()?.to_rust_string();
+        let slot = if REPLACEABLE.contains(&name.as_str()) {
+            library.iter().position(|class| class.info.name == name)
         } else {
             None
         };
         match slot {
             Some(slot) => replacements.push((slot, cf)),
-            None => rest.push(cf),
+            // With the library among the input class files, the later, generated class wins.
+            None => {
+                if REPLACEABLE.contains(&name.as_str()) {
+                    let mut kept = Vec::with_capacity(rest.len() + 1);
+                    for earlier in rest {
+                        if earlier.class_name()?.to_rust_string() != name {
+                            kept.push(earlier);
+                        }
+                    }
+                    rest = kept;
+                }
+                rest.push(cf);
+            }
         }
     }
     Ok((replacements, rest))

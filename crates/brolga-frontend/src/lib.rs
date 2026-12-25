@@ -161,14 +161,17 @@ pub fn lift_program_bytes_for_check_with_stdlib<'c>(
         program.push(parse_program_class(bytes)?);
     }
     // A generated class replaces the library class of its name.
-    let mut replaced = false;
+    let mut replaced = Vec::new();
     for cf in &program {
-        replaced |= cf.class_name()?.to_rust_string() == services::CLASS_PATH_PROVIDERS;
+        let name = cf.class_name()?.to_rust_string();
+        if lifter::REPLACEABLE.contains(&name.as_str()) {
+            replaced.push(name);
+        }
     }
     let mut class_files = Vec::with_capacity(program_binaries.len() + stdlib_binaries.len());
     for bytes in stdlib_binaries {
         let cf = ClassFile::from_slice(bytes)?;
-        if replaced && cf.class_name()?.to_rust_string() == services::CLASS_PATH_PROVIDERS {
+        if !replaced.is_empty() && replaced.contains(&cf.class_name()?.to_rust_string()) {
             continue;
         }
         class_files.push(cf);
