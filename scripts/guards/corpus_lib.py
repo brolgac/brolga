@@ -439,7 +439,9 @@ def describe_kind(kind):
         return f"concat recipe takes {kind['tags']} {part}, the call site supplies {kind['supplied']}"
     if t == "MalformedDescriptor":
         return f"malformed descriptor {kind['descriptor']}"
-    raise SystemExit(f"unknown finding kind {t}; update describe_kind")
+    # A kind without a sentence of its own is named, with its fields.
+    fields = ", ".join(f"{name} {value}" for name, value in sorted(kind.items()) if name != "type")
+    return f"{t} ({fields})" if fields else t
 
 
 def missing_suffix(kind):

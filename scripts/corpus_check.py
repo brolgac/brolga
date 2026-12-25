@@ -739,6 +739,9 @@ def selftest():
             pass
         else:
             raise AssertionError(f"bad left_out entry was accepted: {bad_entry}")
+    # A kind that describe_kind has no sentence for keeps all it says.
+    assert corpus_lib.describe_kind({"type": "NewKind", "owner": "a/B", "method": "m"}) == "NewKind (method m, owner a/B)"
+    assert corpus_lib.describe_kind({"type": "NewKind"}) == "NewKind"
     print("corpus_check selftest passed")
 
 
