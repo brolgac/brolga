@@ -214,6 +214,8 @@ fn two_way(text: &[u16], needle: &[u16]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::RangeInclusive;
+
     use super::*;
 
     fn naive(text: &[u16], needle: &[u16]) -> Option<usize> {
@@ -242,9 +244,8 @@ mod tests {
         (0..16).filter(|offset| !cfg!(miri) || [0, 1, 7, 8, 15].contains(offset))
     }
 
-    #[test]
-    fn a_unit_is_found_at_every_length_offset_and_position() {
-        for len in 0..=70 {
+    fn finds_a_unit_everywhere(lengths: RangeInclusive<usize>) {
+        for len in lengths {
             for offset in offsets() {
                 let mut buffer = placed(offset, len, |_| 1);
                 assert_eq!(find_unit(&buffer[offset..], 2), None);
@@ -261,8 +262,18 @@ mod tests {
         }
     }
 
+    // The lengths are divided so that Miri can check the parts side by side.
     #[test]
-    fn a_needle_is_found_at_every_length_offset_and_position() {
+    fn a_unit_is_found_at_every_offset_and_position_of_a_text_up_to_55_long() {
+        finds_a_unit_everywhere(0..=55);
+    }
+
+    #[test]
+    fn a_unit_is_found_at_every_offset_and_position_of_a_text_56_to_70_long() {
+        finds_a_unit_everywhere(56..=70);
+    }
+
+    fn finds_a_needle_everywhere(lengths: RangeInclusive<usize>) {
         let needles: &[&[u16]] = &[&[2, 3], &[2, 1, 2], &[1, 1, 2], &[2, 1, 1], &[7; 17]];
         // Miri is too slow for every position. The last one is always tried.
         let step = if cfg!(miri) { 11 } else { 1 };
@@ -271,7 +282,7 @@ mod tests {
             .iter()
             .filter(|n| !cfg!(miri) || [3, 17].contains(&n.len()));
         for &needle in needles {
-            for len in 0..=70 {
+            for len in lengths.clone() {
                 for offset in offsets() {
                     let mut buffer = placed(offset, len, |_| 1);
                     let text = &mut buffer[offset..];
@@ -290,6 +301,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_needle_is_found_at_every_offset_and_position_of_a_text_up_to_40_long() {
+        finds_a_needle_everywhere(0..=40);
+    }
+
+    #[test]
+    fn a_needle_is_found_at_every_offset_and_position_of_a_text_41_to_52_long() {
+        finds_a_needle_everywhere(41..=52);
+    }
+
+    #[test]
+    fn a_needle_is_found_at_every_offset_and_position_of_a_text_53_to_62_long() {
+        finds_a_needle_everywhere(53..=62);
+    }
+
+    #[test]
+    fn a_needle_is_found_at_every_offset_and_position_of_a_text_63_to_70_long() {
+        finds_a_needle_everywhere(63..=70);
     }
 
     /// Every needle up to 7 units against every text up to 12, over two units, which covers
