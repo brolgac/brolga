@@ -144,9 +144,24 @@ public final class NativeFiles {
         return Normalization.nfc(name);
     }
 
+    /** Puts each of {@code names} in that form. Returns {@code names}, which can be null. */
+    public static String[] composed(String[] names) {
+        if (names != null) {
+            for (int i = 0; i < names.length; i++) {
+                names[i] = composed(names[i]);
+            }
+        }
+        return names;
+    }
+
     /** {@code name} as {@code java.io.File} gives it on Linux: in the form the folder stores. */
     static String asStored(String name) {
         return name;
+    }
+
+    /** {@code names} as {@code java.io.File} gives them on Linux. */
+    static String[] asStored(String[] names) {
+        return names;
     }
 
     public static native long openDirectory(byte[] path);

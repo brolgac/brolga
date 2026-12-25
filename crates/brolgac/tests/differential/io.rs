@@ -160,7 +160,10 @@ fn a_listed_name_with_a_mark_outside_the_bmp_is_the_files() {
         .envs(UTF_8_LOCALE.iter().copied())
         .test_output("ListedNamesExist");
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "true\ntrue true\n");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "true\ntrue true\ntrue true\n"
+    );
 }
 
 #[test]

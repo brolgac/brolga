@@ -1150,6 +1150,7 @@ tests = [
     "crates/brolgac/tests/differential/io.rs::a_path_uri_that_is_not_text_is_refused",
     "crates/brolgac/tests/differential/build.rs::a_program_with_paths_and_files_links_no_regex_engine",
     "crates/brolgac/tests/differential/build.rs::a_program_that_lists_files_links_normalization_only_where_names_are_composed",
+    "crates/brolgac/tests/differential/build.rs::an_object_for_macos_composes_file_names_on_any_host",
     "crates/brolgac/tests/differential/runtime.rs::a_low_soft_limit_on_open_files_is_raised_as_on_openjdk",
     "crates/brolgac/tests/differential/runtime.rs::a_low_hard_limit_on_open_files_is_reached_as_on_openjdk",
     "crates/brolgac/tests/differential/runtime.rs::the_limits_on_open_files_are_those_of_openjdk",

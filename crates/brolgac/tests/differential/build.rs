@@ -3196,6 +3196,34 @@ public class Main {
     assert_eq!(linked, composes, "{why}");
 }
 
+/// What a program is built for decides whether it composes names, and not the machine that builds
+/// it.
+#[test]
+fn an_object_for_macos_composes_file_names_on_any_host() {
+    use object::{Object, ObjectSymbol};
+
+    let class = "ListedNamesExist";
+    let (_classes, binaries) = javac_with_stdlib(&[fixture(&format!("{class}.java"))]);
+    let dir = TempDir::new().unwrap();
+    let object_path = dir.path().join("apple.o");
+    brolgac::testing::compile_program_to_apple_object(
+        &binaries,
+        class,
+        &object_path,
+        OptConfig::default(),
+        b"",
+    )
+    .expect("the Apple object");
+    let bytes = fs::read(&object_path).unwrap();
+    let object = object::File::parse(&*bytes).expect("an object");
+    let composes = object.symbols().any(|symbol| {
+        symbol
+            .name()
+            .is_ok_and(|name| name.contains("Normalization"))
+    });
+    assert!(composes);
+}
+
 /// Every generated factory implements one `create`, so each call to it dispatches to every
 /// provider and bundle class. A chain to a provider or a bundle's neighbour still runs through
 /// the lookup that lists it, and names no shared call beside it: with two services, one

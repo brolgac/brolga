@@ -63,6 +63,7 @@ use crate::{
         classify_virtual, native_method,
     },
     lowering::{SYSTEM_STREAM_FIELDS, UNCAUGHT_HANDLER},
+    platform::Platform,
     program_facts::{self, ProgramFact, ProgramFacts},
     shutdown, upcalls,
     why::{DispatchPair, EdgeKind, GraphNode, ReachGraph},
@@ -272,15 +273,18 @@ fn roots(metadata: &ProgramMetadata) -> Vec<Root> {
 /// every dispatch site so far, so the work is bounded by the size of the reachable code plus
 /// dispatch sites times instantiated classes.
 ///
+/// A body is lifted for `platform`, the system the program is built for.
+///
 /// With `record`, it also keeps every edge it follows in [`Reachability::graph`], for `--why`
 /// and `--size-drivers`.
-pub fn analyze(
+pub(crate) fn analyze(
     ctx: &mut Context,
     program: &mut LiftedProgram,
     layout: &ProgramLayout,
+    platform: &dyn Platform,
     record: bool,
 ) -> Result<Reachability, FrontendError> {
-    program.metadata.composes_file_names = crate::platform::host().composes_file_names();
+    program.metadata.composes_file_names = platform.composes_file_names();
     let roots = roots(&program.metadata);
     analyze_from(ctx, program, layout, roots, record)
 }

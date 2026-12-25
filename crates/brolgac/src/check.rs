@@ -357,7 +357,13 @@ fn check_program(
     // With an entry class, the analysis lifts each body it reaches, as a compile does.
     let reach = match entry_class {
         Some(_) => {
-            let mut reach = reach::analyze(&mut ctx, &mut lifted, &layout, why.is_some())?;
+            let mut reach = reach::analyze(
+                &mut ctx,
+                &mut lifted,
+                &layout,
+                crate::platform::host(),
+                why.is_some(),
+            )?;
             lifted.finish_lifting(&mut ctx)?;
             reach::prune(&mut ctx, &lifted, &reach);
             reach.class_init = class_init::plan(&ctx, lifted.module, &lifted.metadata, &reach);
