@@ -211,6 +211,11 @@ fn tree_map_updates_of_a_null_key_match_openjdk() {
 }
 
 #[test]
+fn checked_iterators_match_openjdk() {
+    assert_fixture_parity_all_modes("CheckedIterators", &[]);
+}
+
+#[test]
 fn checked_queues_match_openjdk() {
     assert_fixture_parity_all_modes("CollectionsCheckedQueues", &[]);
 }

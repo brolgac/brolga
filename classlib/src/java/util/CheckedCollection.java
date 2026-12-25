@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 class CheckedCollection<E> implements Collection<E> {
     Collection<E> innerCollection;
@@ -31,7 +32,37 @@ class CheckedCollection<E> implements Collection<E> {
 
     @Override
     public Iterator<E> iterator() {
-        return innerCollection.iterator();
+        return new Elements<>(innerCollection.iterator());
+    }
+
+    // brolgac: the inner iterator may be a ListIterator, whose add and set check nothing, so it is
+    // never handed out (fixture CheckedIterators).
+    static final class Elements<E> implements Iterator<E> {
+        private final Iterator<E> inner;
+
+        Elements(Iterator<E> inner) {
+            this.inner = inner;
+        }
+
+        @Override
+        public boolean hasNext() {
+            return inner.hasNext();
+        }
+
+        @Override
+        public E next() {
+            return inner.next();
+        }
+
+        @Override
+        public void remove() {
+            inner.remove();
+        }
+
+        @Override
+        public void forEachRemaining(Consumer<? super E> action) {
+            inner.forEachRemaining(action);
+        }
     }
 
     @Override

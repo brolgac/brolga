@@ -215,7 +215,8 @@ public interface Chronology extends Comparable<Chronology> {
             throw new UnsupportedOperationException("This build does not have the Hijrah calendar");
         }
         boolean legacyJapanese = locale.equals(JapaneseChronology.LOCALE);
-        if (!legacyJapanese) {
+        // brolgac: iso8601 names the calendar this build has, so it is not refused (fixture TimeDates).
+        if (!legacyJapanese && !"iso8601".equals(locale.getUnicodeLocaleType("ca"))) {
             LocaleSupport.requireNoUnicodeKey(locale, "ca", "chronology lookup");
         }
         String type = legacyJapanese ? "japanese" : "iso";

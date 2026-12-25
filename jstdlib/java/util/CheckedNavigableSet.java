@@ -54,7 +54,7 @@ final class CheckedNavigableSet<E> extends CheckedSortedSet<E> implements Naviga
 
     @Override
     public Iterator<E> descendingIterator() {
-        return set.descendingIterator();
+        return new Elements<>(set.descendingIterator());
     }
 
     @Override
