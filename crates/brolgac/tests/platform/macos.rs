@@ -910,26 +910,38 @@ impl Volume {
         let image = volume.home.path().join("volume.dmg");
         fs::create_dir(volume.path()).expect("a folder to mount on");
         let mut create = Command::new("/usr/bin/hdiutil");
+        // `-ov` writes over what a failed attempt may have left.
         create
-            .args(["create", "-quiet", "-size", "5m", "-volname", "brolgac"])
+            .args(["create", "-ov", "-size", "5m", "-volname", "brolgac"])
             .args(["-fs", file_system])
             .arg(&image);
         let mut attach = Command::new("/usr/bin/hdiutil");
         attach
-            .args([
-                "attach",
-                "-quiet",
-                "-nobrowse",
-                "-noautoopen",
-                "-mountpoint",
-            ])
+            .args(["attach", "-nobrowse", "-noautoopen", "-mountpoint"])
             .arg(volume.path())
             .arg(&image);
-        for mut step in [create, attach] {
-            let status = step.status().expect("run hdiutil");
-            assert!(status.success(), "{step:?}: {status}");
+        for step in [create, attach] {
+            Self::run_hdiutil(step);
         }
         Some(volume)
+    }
+
+    /// Runs `step`, and once more if it fails: `hdiutil create` failed once on GitHub's macOS 26, for
+    /// a reason that wasn't recorded. The panic after the second failure holds what both said.
+    fn run_hdiutil(mut step: Command) {
+        let mut said = String::new();
+        for wait in [Some(Duration::from_secs(2)), None] {
+            let output = step.output().expect("run hdiutil");
+            if output.status.success() {
+                return;
+            }
+            let error = String::from_utf8_lossy(&output.stderr);
+            said += &format!("\n{}: {}", output.status, error.trim());
+            if let Some(wait) = wait {
+                std::thread::sleep(wait);
+            }
+        }
+        panic!("{step:?} failed twice:{said}");
     }
 
     /// The folder it is mounted on.
