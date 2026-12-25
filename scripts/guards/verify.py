@@ -71,9 +71,11 @@ scripts/guards/verify_tier.py. The paths are what differs from --base (default: 
 or the lines of --changed FILE on a checkout without .git. Either option without --change runs
 every part and ends by saying whether the change tier would have seen each failure.
 
-Where the change tier leaves out gc-stress and asan, it runs them on the differential tests the
-change adds, edits or gives a fixture to (scripts/changed_tests.py), and asan then skips the
-runtime's own tests. A changed fixture that no differential test names is reported.
+gc-stress and asan run in full when no changed paths are given, and for a change to the runtime, the
+collector or code generation. Any other change runs them, in the change tier and in the full run, on
+the differential tests it adds, edits or gives a fixture to (scripts/changed_tests.py), and asan then
+skips the runtime's own tests. GitHub runs both in full after the merge
+(.github/workflows/stress-suite.yml). A changed fixture that no differential test names is reported.
 
 Each part's log is DIR/<part>.log (default target/verify, emptied first). Run it under `nice`.
 Exits 0 when every part passes.
@@ -359,8 +361,12 @@ def change_tier(args):
     chosen, causes = verify_tier.select(paths)
     tests, notes = changed_tests.select(paths, ranges, REPO)
     if chosen is verify_tier.EVERYTHING:
-        print(f"change tier: every part, because {shortened(causes)}", flush=True)
-        return set(PARTS), {}, notes
+        memory = verify_tier.memory_causes(paths)
+        if memory:
+            print(f"change tier: every part, because {shortened(causes)}", flush=True)
+            print(f"change tier: gc-stress and asan in full, because of {shortened(memory, ', ')}", flush=True)
+            return set(PARTS), {}, notes
+        chosen = set(PARTS) - set(verify_tier.FOCUSED)
     focus = {name: tests for name in verify_tier.FOCUSED if name not in chosen} if tests else {}
     chosen = with_needs(chosen | focus.keys())
     left_out = [name for name in PARTS if name not in chosen]
@@ -935,8 +941,10 @@ def main():
     os.environ["CARGO_NET_OFFLINE"] = "true"
     tier, focus, args.notes = change_tier(args) if args.change or args.base or args.changed else (None, {}, [])
     chosen = tier if args.change else with_needs(args.parts or PARTS)
-    # A full run with the changed paths only compares itself with the focused parts.
-    args.focus, args.tier_focus = (focus, {}) if args.change else ({}, focus)
+    if tier and not args.parts:
+        chosen -= set(verify_tier.FOCUSED) - tier
+    # A part named in --parts runs in full.
+    args.focus, args.tier_focus = {} if args.parts else focus, focus
     if args.suites_only:
         chosen -= SUITES_ONLY_LEAVES_OUT
     require_offline_inputs(chosen)
