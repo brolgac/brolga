@@ -1286,6 +1286,7 @@ mod tests {
         "JavaInitClassCheckOp",
         "JavaInstanceOfFoldCheckOp",
         "JavaInstanceOfOp",
+        "JavaLoadCheckOp",
         "JavaLocalLoadOp",
         "JavaLocalStoreOp",
         "JavaMonitorEnterOp",

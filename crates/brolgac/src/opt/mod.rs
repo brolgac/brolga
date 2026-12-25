@@ -11,6 +11,7 @@
 pub mod bounds_check;
 pub mod cha;
 pub mod check_exception;
+mod constant_fields;
 pub mod decisions;
 pub mod domtree;
 pub mod escape;
@@ -20,6 +21,7 @@ pub mod inline;
 pub mod load_elim;
 pub mod local_promote;
 pub mod null_check;
+pub mod peel;
 mod receiver_check;
 pub mod singleton_fields;
 pub mod type_check;
@@ -125,6 +127,10 @@ pub struct OptConfig {
     pub local_promote: bool,
     pub cha_devirt: bool,
     pub inline: bool,
+    /// Peels the first iteration of the loops [`peel`] picks.
+    pub peel_loops: bool,
+    /// Replaces loads of fields that are constants of the object a static holds.
+    pub constant_fields: bool,
     pub escape_sra: bool,
     pub null_check_elim: bool,
     pub type_check_elim: bool,
@@ -176,6 +182,8 @@ impl OptConfig {
             local_promote: true,
             cha_devirt: true,
             inline: true,
+            peel_loops: true,
+            constant_fields: true,
             escape_sra: true,
             null_check_elim: true,
             type_check_elim: true,
@@ -199,6 +207,8 @@ impl OptConfig {
             local_promote: false,
             cha_devirt: false,
             inline: false,
+            peel_loops: false,
+            constant_fields: false,
             escape_sra: false,
             null_check_elim: false,
             type_check_elim: false,
@@ -228,6 +238,9 @@ pub struct OptStats {
     pub locals_promoted: usize,
     pub calls_devirtualized: usize,
     pub calls_inlined: usize,
+    pub loops_peeled: usize,
+    /// Loads replaced by the constant a field holds (`constant_fields`).
+    pub constant_loads: usize,
     pub allocs_scalar_replaced: usize,
     pub null_checks_eliminated: usize,
     pub type_checks_eliminated: usize,
@@ -364,6 +377,13 @@ pub struct Planted<'a> {
     /// Fields `exact_fields` gives a class without proof, each as owner, name, descriptor and
     /// class.
     pub exact_fields: &'a [(&'a str, &'a str, &'a str, &'a str)],
+    /// Functions in which guard erasure after inlining takes a guard in an earlier block for a
+    /// dominating one.
+    pub guards_erased_by_order: &'a [&'a str],
+    /// Functions in which load elimination takes a loop to write nothing in the heap.
+    pub loop_writes_ignored: &'a [&'a str],
+    /// Functions whose field writes the constant field facts overlook.
+    pub field_writes_unwatched: &'a [&'a str],
 }
 
 /// Runs the configured `java` dialect optimization pipeline in place on `module`, verifying the
@@ -412,6 +432,10 @@ pub fn optimize_java_module(
         exact_fields.assume(owner, name, descriptor, class);
     }
     stats.exact_fields = exact_fields.len();
+    // Read while each constructor is still a function of its own.
+    let constant_fields = config.constant_fields.then(|| {
+        constant_fields::ConstantFields::of(ctx, module, metadata, planted.field_writes_unwatched)
+    });
 
     if config.cha_devirt {
         stats.calls_devirtualized += cha::run_cha_devirt(
@@ -506,6 +530,38 @@ pub fn optimize_java_module(
         }
     }
 
+    // After inlining, which gives loops the bodies of their calls, and before every pass that
+    // gains from an iteration that dominates the loop.
+    if config.peel_loops {
+        stats.loops_peeled = peel::run_peel(ctx, module, provenance, log);
+        if stats.loops_peeled > 0 {
+            verify_pass(ctx, module, config, Pass::Peel)?;
+        }
+    }
+
+    // A copied body brings its guards along.
+    if stats.calls_inlined > 0 || stats.loops_peeled > 0 {
+        crate::class_init::elide_inlined_guards(
+            ctx,
+            module,
+            metadata,
+            &reach.class_init,
+            config.proof_checks,
+            provenance,
+            planted.guards_erased_by_order,
+        );
+        verify_pass(ctx, module, config, Pass::InlinedGuards)?;
+    }
+
+    // After inlining, which puts a read of a static beside the loads from what it gives.
+    if let Some(facts) = &constant_fields {
+        let trap = config.proof_checks == ProofChecks::Trap;
+        stats.constant_loads = facts.replace_loads(ctx, module, trap, provenance);
+        if stats.constant_loads > 0 {
+            verify_pass(ctx, module, config, Pass::ConstantFields)?;
+        }
+    }
+
     if config.escape_sra {
         let sra = escape::run_escape_sra(ctx, module, metadata, provenance, log);
         stats.allocs_scalar_replaced += sra.eliminated;
@@ -539,8 +595,13 @@ pub fn optimize_java_module(
             module,
             metadata,
             &reach.class_init,
-            reach.java_threads,
-            planted.poll_effect_free,
+            load_elim::LoadElimConfig {
+                java_threads: reach.java_threads,
+                checks_trap: config.proof_checks == ProofChecks::Trap,
+                poll_effect_free: planted.poll_effect_free,
+                loop_writes_ignored: planted.loop_writes_ignored,
+            },
+            provenance,
             log,
         );
         stats.loads_eliminated += loads.loads_eliminated;

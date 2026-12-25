@@ -3868,7 +3868,8 @@ fn a_synchronized_block_ends_a_program_that_has_hooks_as_on_openjdk() {
 /// callback's own frame is left, or nothing but its return. In `rootAcrossPoll`, collecting on every allocation, an array
 /// that only `main`'s frame holds stays whole while the hook allocates. In `sleeping` and
 /// `waiting`, every task waits when the signal comes, so the scheduler sees it while idle; `main`
-/// wakes or is released while the hook runs, and the hook ends after `main` has printed.
+/// wakes or is released while the hook runs, and the hook ends after `main` has printed. In
+/// `hookClose`, the hook closes the arena of the segment `main` reads in a peeled loop.
 #[test]
 fn a_program_keeps_running_beside_its_hook_after_a_signal_as_on_openjdk() {
     let cases = [
@@ -3876,6 +3877,7 @@ fn a_program_keeps_running_beside_its_hook_after_a_signal_as_on_openjdk() {
             jit: true,
             ..when_ready("hookWrite", libc::SIGTERM)
         },
+        when_ready("hookClose", libc::SIGTERM),
         when_ready("generate", libc::SIGTERM),
         when_ready("generateStatic", libc::SIGTERM),
         when_ready("iterateStatic", libc::SIGTERM),
@@ -3892,22 +3894,25 @@ fn a_program_keeps_running_beside_its_hook_after_a_signal_as_on_openjdk() {
 }
 
 /// The fixture above fails when load elimination takes a poll for an op that runs nothing:
-/// `main` then reads the value it loaded before the loop, or never leaves the loop. A build with
-/// proof checks and no wrong fact passes the check that no task switches inside a method proved
-/// unable to switch.
+/// `main` then reads the value it loaded before the loop, or never leaves the loop. A build
+/// whose proof checks trap aborts where the stale value is used instead. A build with proof
+/// checks and no wrong fact passes the check that no task switches inside a method proved unable
+/// to switch.
 #[test]
 fn a_poll_taken_for_an_op_that_runs_nothing_hides_the_hook_s_write() {
+    use std::os::unix::process::ExitStatusExt;
+
     let entry = "SignalSwitch";
     let (workdir, binaries) = javac_with_stdlib(&[fixture("SignalSwitch.java")]);
-    let run = |planted: bool| {
-        let exe = workdir.path().join(format!("{entry}-{planted}"));
+    let build = |name: &str, planted: bool, proof_checks| {
+        let exe = workdir.path().join(name);
         brolgac::testing::compile_program_removing(
             &binaries,
             entry,
             runtime_staticlib(),
             &exe,
             OptConfig {
-                proof_checks: brolgac::ProofChecks::Trap,
+                proof_checks,
                 ..OptConfig::all_enabled()
             },
             brolgac::testing::WrongAnalysis {
@@ -3916,23 +3921,44 @@ fn a_poll_taken_for_an_op_that_runs_nothing_hides_the_hook_s_write() {
             },
         )
         .expect("compilation must succeed");
-        let mut cmd = Command::new("env");
-        cmd.env("MODE", "hookWrite").arg(&exe);
-        let steps = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
-        signalled_process(cmd, &steps, &format!("{entry} planted {planted}"))
+        exe
     };
-    let checked = run(false);
+    let run = |exe: &Path, mode: &str| {
+        let mut cmd = Command::new("env");
+        cmd.env("MODE", mode).arg(exe);
+        let steps = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
+        signalled_process(cmd, &steps, &format!("{entry} {mode} {}", exe.display()))
+    };
+    let checked = run(
+        &build("checked", false, brolgac::ProofChecks::Trap),
+        "hookWrite",
+    );
     assert_eq!(
         String::from_utf8_lossy(&checked.stdout),
         "ready\nhook wrote\nmain 0 42\nhook end\n",
         "{checked:?}"
     );
     assert_eq!(checked.status.code(), Some(143), "{checked:?}");
-    // The planted build shows the fault itself, and never the true output. Either `main` keeps
-    // the `done` it loaded before its loop, so the hook, which lets `main` run at each of its
-    // own polls, gives up after ten seconds and halts with status 3, or `main` leaves the loop
-    // and prints the `value` it loaded before it.
-    let planted = run(true);
+
+    let trapped = run(
+        &build("trapping", true, brolgac::ProofChecks::Trap),
+        "hookWrite",
+    );
+    assert_eq!(trapped.status.signal(), Some(libc::SIGABRT), "{trapped:?}");
+    let stderr = String::from_utf8_lossy(&trapped.stderr);
+    assert!(
+        stderr.contains("a load the optimizer removed would have given another value"),
+        "{stderr}"
+    );
+
+    // Trusting the same fact shows the fault itself, and never the true output. Either `main`
+    // keeps the `done` it loaded before its loop, so the hook, which lets `main` run at each of
+    // its own polls, gives up after ten seconds and halts with status 3, or `main` leaves the
+    // loop and prints the `value` it loaded before it.
+    let planted = run(
+        &build("trusting", true, brolgac::ProofChecks::Trust),
+        "hookWrite",
+    );
     let outcome = (
         String::from_utf8_lossy(&planted.stdout).into_owned(),
         planted.status.code(),

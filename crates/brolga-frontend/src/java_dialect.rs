@@ -2810,6 +2810,110 @@ impl JavaFieldValueFactCheckOp {
     }
 }
 
+/// What a `java.load_check` reads again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckedLocation {
+    /// An instance field, of the object that is operand 1.
+    Field {
+        owner: String,
+        name: String,
+        descriptor: String,
+    },
+    /// A static field.
+    Static {
+        owner: String,
+        name: String,
+        descriptor: String,
+    },
+    /// An element of the array that is operand 1, at the index that is operand 2.
+    Element(ElemKind),
+}
+
+/// Reads a location again where load elimination removed a load of it, or moved one from.
+/// Operand 0 is the value used in the load's place; the rest are the load's own operands. When
+/// proof checks trap, codegen aborts if the two values differ in any bit. The op exists only
+/// then. Later passes may erase it with the unreachable block that holds it.
+#[pliron_op(
+    name = "java.load_check",
+    format = "$java_load_check_kind `(` operands(CharSpace(`,`)) `)`",
+    interfaces = [NResultsInterface<0>],
+    attributes = (
+        java_load_check_kind: StringAttr,
+        java_load_check_owner: StringAttr,
+        java_load_check_name: StringAttr,
+        java_load_check_descriptor: StringAttr,
+    ),
+    verifier = "succ",
+)]
+pub struct JavaLoadCheckOp;
+
+impl JavaLoadCheckOp {
+    /// `operands` are the value used and then the load's own operands.
+    pub fn new(ctx: &mut Context, location: CheckedLocation, operands: Vec<Value>) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![],
+            operands,
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        let (kind, owner, name, descriptor) = match location {
+            CheckedLocation::Field {
+                owner,
+                name,
+                descriptor,
+            } => ("field", owner, name, descriptor),
+            CheckedLocation::Static {
+                owner,
+                name,
+                descriptor,
+            } => ("static", owner, name, descriptor),
+            CheckedLocation::Element(kind) => (
+                "element",
+                String::new(),
+                kind.as_str().to_owned(),
+                String::new(),
+            ),
+        };
+        op.set_attr_java_load_check_kind(ctx, StringAttr::new(kind.to_owned()));
+        op.set_attr_java_load_check_owner(ctx, StringAttr::new(owner));
+        op.set_attr_java_load_check_name(ctx, StringAttr::new(name));
+        op.set_attr_java_load_check_descriptor(ctx, StringAttr::new(descriptor));
+        op
+    }
+
+    pub fn location(&self, ctx: &Context) -> CheckedLocation {
+        const CARRIES: &str = "java.load_check carries its location";
+        let kind = self.get_attr_java_load_check_kind(ctx).expect(CARRIES);
+        let owner = self.get_attr_java_load_check_owner(ctx).expect(CARRIES);
+        let name = self.get_attr_java_load_check_name(ctx).expect(CARRIES);
+        let descriptor = self
+            .get_attr_java_load_check_descriptor(ctx)
+            .expect(CARRIES);
+        let (owner, name, descriptor) = (
+            owner.as_str().to_owned(),
+            name.as_str().to_owned(),
+            descriptor.as_str().to_owned(),
+        );
+        match kind.as_str() {
+            "field" => CheckedLocation::Field {
+                owner,
+                name,
+                descriptor,
+            },
+            "static" => CheckedLocation::Static {
+                owner,
+                name,
+                descriptor,
+            },
+            "element" => CheckedLocation::Element(ElemKind::parse(&name)),
+            other => panic!("invalid java.load_check kind: {other}"),
+        }
+    }
+}
+
 /// Checks an operand of a `java.checkcast` the type-check pass proved redundant. When proof
 /// checks trap, codegen aborts if the non-null value is not an instance of `target`; otherwise
 /// it emits nothing.
@@ -2999,6 +3103,7 @@ impl JavaMultiNewArrayOp {
     name = "java.null_check",
     format = "$0",
     interfaces = [NOpdsInterface<1>, NResultsInterface<0>],
+    attributes = (java_null_check_nonnull: IntegerAttr),
 )]
 pub struct JavaNullCheckOp;
 
@@ -3023,6 +3128,21 @@ impl JavaNullCheckOp {
             0,
         );
         Self { op }
+    }
+
+    /// Whether the null-check pass proved the operand non-null. A binary built with proof
+    /// checks still checks it.
+    pub fn is_nonnull(&self, ctx: &Context) -> bool {
+        self.get_attr_java_null_check_nonnull(ctx)
+            .is_some_and(|a| Into::<APInt>::into(a.clone()).to_u32() != 0)
+    }
+
+    pub fn set_nonnull(&self, ctx: &mut Context, nonnull: bool) {
+        let u32_ty = IntegerType::get(ctx, 32, Signedness::Unsigned);
+        self.set_attr_java_null_check_nonnull(
+            ctx,
+            IntegerAttr::new(u32_ty, APInt::from_u32(u32::from(nonnull), bw(32))),
+        );
     }
 }
 
@@ -3944,6 +4064,7 @@ mod tests {
         "JavaParamFactCheckOp",
         "JavaFieldFactCheckOp",
         "JavaFieldValueFactCheckOp",
+        "JavaLoadCheckOp",
         "JavaCastProofCheckOp",
         "JavaInstanceOfFoldCheckOp",
         "JavaInitClassCheckOp",

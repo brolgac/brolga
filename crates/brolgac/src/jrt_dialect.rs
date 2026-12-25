@@ -855,11 +855,13 @@ impl JrtCheckCastArrayOp {
     }
 }
 
-/// Throws `NullPointerException` when the operand is null.
+/// Throws `NullPointerException` when the operand is null. One whose operand the optimizer
+/// proved non-null is checked only where removed checks trap.
 #[pliron_op(
     name = "jrt.null_check",
-    format = "$0",
+    format = "$0 $jrt_null_check_check",
     interfaces = [NOpdsInterface<1>, NResultsInterface<0>],
+    attributes = (jrt_null_check_check: StringAttr),
     verifier = "succ",
 )]
 pub struct JrtNullCheckOp;
@@ -874,7 +876,21 @@ impl JrtNullCheckOp {
             vec![],
             0,
         );
-        Self { op }
+        let op = Self { op };
+        op.set_attr_jrt_null_check_check(ctx, StringAttr::new("checked".to_owned()));
+        op
+    }
+
+    pub fn is_nonnull(&self, ctx: &Context) -> bool {
+        self.get_attr_jrt_null_check_check(ctx)
+            .is_some_and(|s| s.as_str() == "nonnull")
+    }
+
+    pub fn set_nonnull(&self, ctx: &mut Context, nonnull: bool) {
+        self.set_attr_jrt_null_check_check(
+            ctx,
+            StringAttr::new(if nonnull { "nonnull" } else { "checked" }.to_owned()),
+        );
     }
 }
 
@@ -1218,6 +1234,41 @@ impl JrtNonnullResultCheckOp {
     pub fn method(&self, ctx: &Context) -> String {
         self.get_attr_jrt_method(ctx)
             .expect("jrt.nonnull_result_check names its method")
+            .as_str()
+            .to_owned()
+    }
+}
+
+/// Compares a value just loaded with the one the optimizer used in the load's place
+/// (`java.load_check`). Codegen aborts if their bits differ.
+#[pliron_op(
+    name = "jrt.load_check",
+    format = "$jrt_loaded `(` operands(CharSpace(`,`)) `)`",
+    interfaces = [NOpdsInterface<2>, NResultsInterface<0>],
+    attributes = (jrt_loaded: StringAttr),
+    verifier = "succ",
+)]
+pub struct JrtLoadCheckOp;
+
+impl JrtLoadCheckOp {
+    pub fn new(ctx: &mut Context, loaded: Value, used: Value, what: String) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![],
+            vec![loaded, used],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_jrt_loaded(ctx, StringAttr::new(what));
+        op
+    }
+
+    /// What was loaded, as the trap names it.
+    pub fn what(&self, ctx: &Context) -> String {
+        self.get_attr_jrt_loaded(ctx)
+            .expect("jrt.load_check names what it reads")
             .as_str()
             .to_owned()
     }

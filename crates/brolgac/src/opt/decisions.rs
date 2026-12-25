@@ -201,6 +201,9 @@ pub struct DecisionLog {
     pub store: FxHashMap<Ptr<Operation>, StoreBlocker>,
     pub cast: FxHashMap<Ptr<Operation>, CastBlocker>,
     pub load: FxHashMap<Ptr<Operation>, LoadRecord>,
+    /// The operations of peeled first iterations. Each runs once when its loop is entered and is
+    /// no place of its own, so none is a finding.
+    pub peeled: FxHashSet<Ptr<Operation>>,
     /// `java.dispatch_check`s that scalar replacement erased with the allocation of their
     /// receiver, each with that allocation's class. Their calls go unchecked in a test build.
     pub dispatch_checks_dropped: FxHashMap<Ptr<Operation>, String>,
