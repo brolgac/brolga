@@ -87,6 +87,21 @@ fn a_file_takes_and_refuses_the_uris_the_jvm_does() {
 }
 
 #[test]
+fn files_available_and_ready_answer_as_on_the_jvm() {
+    if !on_linux("needs a macOS port: reads fifos, `/proc` and `/sys`") {
+        return;
+    }
+    assert_fixture_parity_in_scratch_dir("FilesAvailable", &[], |workdir| {
+        let made = Command::new("mkfifo")
+            .args(["nio", "fis"])
+            .current_dir(workdir)
+            .status()
+            .expect("failed to run mkfifo");
+        assert!(made.success(), "mkfifo failed");
+    });
+}
+
+#[test]
 fn readers_and_writers_end_close_and_fail_as_on_the_jvm() {
     assert_fixture_parity_all_modes("ReadersAndWriters", &[]);
 }

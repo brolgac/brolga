@@ -81,13 +81,7 @@ public class FileInputStream extends InputStream {
     @Override
     public int available() throws IOException {
         ensureOpen();
-        long[] st = new long[3];
-        long position = NativeFiles.seek(descriptor.number(), 0, 1);
-        if (position < 0 || NativeFiles.fstat(descriptor.number(), st) < 0) {
-            return 0;
-        }
-        long left = st[NativeFiles.STAT_SIZE] - position;
-        return left <= 0 ? 0 : (int) Math.min(left, Integer.MAX_VALUE);
+        return NativeFiles.available(descriptor.number());
     }
 
     @Override

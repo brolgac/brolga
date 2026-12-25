@@ -92,6 +92,25 @@ public final class NativeFiles {
 
     public static native long seek(int fd, long offset, int whence);
 
+    /** What a read would find waiting in a pipe, terminal or socket, or 0 where it cannot tell. */
+    private static native int waiting(int fd);
+
+    /** From the position to the size, at most MAX_VALUE; 0 past the end or with no position. */
+    public static int sizeLeft(int fd) {
+        long[] st = new long[3];
+        long position = seek(fd, 0, 1);
+        if (position < 0 || fstat(fd, st) < 0) {
+            return 0;
+        }
+        return (int) Math.max(0, Math.min(st[STAT_SIZE] - position, Integer.MAX_VALUE));
+    }
+
+    /** {@code available()} of {@code FileInputStream} and {@code System.in} (FilesAvailable). */
+    public static int available(int fd) {
+        long[] st = new long[3];
+        return fstat(fd, st) >= 0 && st[STAT_KIND] == KIND_FILE ? sizeLeft(fd) : waiting(fd);
+    }
+
     public static native int stat(byte[] path, int follow, long[] out);
 
     public static native int fstat(int fd, long[] out);

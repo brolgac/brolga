@@ -268,8 +268,6 @@ public final class System {
     /** Reads into {@code b}; returns the count, -1 at end of input, or -1 - errno on failure. */
     private static native int readBytes(int fd, byte[] b, int off, int len);
 
-    private static native int availableBytes(int fd);
-
     /** The charset the locale selects: 0 for UTF-8, 1 for US-ASCII, 2 for ISO-8859-1, 3 for ISO-8859-15. */
     private static native int localeEncoding();
 
@@ -372,7 +370,7 @@ public final class System {
 
         @Override
         public int available() {
-            return availableBytes(fd);
+            return NativeFiles.available(fd);
         }
     }
 
