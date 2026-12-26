@@ -628,8 +628,11 @@ public class DecimalFormat extends NumberFormat {
         return (DecimalFormatSymbols) symbols.clone();
     }
 
+    // A null changes nothing, by probe (fixture FormatNulls).
     public void setDecimalFormatSymbols(DecimalFormatSymbols newSymbols) {
-        symbols = (DecimalFormatSymbols) newSymbols.clone();
+        if (newSymbols != null) {
+            symbols = (DecimalFormatSymbols) newSymbols.clone();
+        }
     }
 
     public String getPositivePrefix() {
@@ -729,7 +732,6 @@ public class DecimalFormat extends NumberFormat {
     @Override
     public boolean equals(Object obj) {
         return obj instanceof DecimalFormat that
-                // The documentation asks for getClass(); NumberFormat's equals takes a subclass.
                 && getClass() == that.getClass()
                 && super.equals(that)
                 && useExponent == that.useExponent

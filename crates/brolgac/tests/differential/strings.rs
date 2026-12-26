@@ -10,12 +10,16 @@ use brolgac::OptConfig;
 use tempfile::TempDir;
 
 use super::common::{
-    CachedJavac, assert_fixture_parity_all_modes, assert_fixture_parity_with_stdin,
-    collect_files_with_ext, compile_and_run_classpath, compile_program_to_executable_with_opts,
-    java_classpath, javac_command, run_fixture_natively, run_tool, runtime_staticlib, stdin_file,
-    stdlib_classes, stdlib_dir, under_asan, under_gc_stress, workspace_root,
+    CachedJavac, assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
+    assert_fixture_parity_with_stdin, build_fixture_natively, collect_files_with_ext,
+    compile_and_run_classpath, compile_program_to_executable_with_opts, java_classpath,
+    javac_command, run_fixture_natively, run_tool, runtime_staticlib, stdin_file, stdlib_classes,
+    stdlib_dir, under_asan, under_gc_stress, workspace_root,
 };
-use crate::{oracle, regex_battery, test_program};
+use crate::{
+    oracle, regex_battery,
+    test_program::{self, TestProgram},
+};
 
 /// Which `StringBuffer` methods take the buffer's monitor, and whether their callbacks run under
 /// it, row for row against the JVM's lock map.
@@ -404,6 +408,230 @@ fn a_message_formats_to_pattern_reads_back_as_the_same_format() {
         "1"
     };
     assert_fixture_parity_all_modes("MessagePatterns", &[("MESSAGE_STEP", step)]);
+}
+
+#[test]
+fn list_formats_match_openjdk() {
+    assert_fixture_parity_all_modes("ListFormats", &[]);
+}
+
+/// A list pattern takes no date element, so formatting lists links no date formatting.
+#[test]
+fn standard_list_formats_link_no_date_formatting() {
+    let (_, optimized) = assert_fixture_parity_keeping_ir("ListFormatsStandard");
+    let ir = optimized.java_ir_before_opt();
+    assert!(!ir.contains("jm_java_text_SimpleDateFormat_"));
+    assert!(!ir.contains("jm_java_time_format_DateTimeFormatter_"));
+}
+
+/// Custom list patterns take bare placeholders only, as the documentation's grammar has it. The
+/// lines where the JVM accepts what that grammar does not are listed one by one.
+#[test]
+fn list_patterns_take_bare_placeholders_only() {
+    assert_differs_only_where_listed(
+        "ListElements",
+        include_str!("../../../../tests/fixtures/ListElements.differs"),
+    );
+    assert_differs_only_where_listed(
+        "ListGrammar",
+        include_str!("../../../../tests/fixtures/ListGrammar.differs"),
+    );
+}
+
+/// Every format type and style of `MessageFormat`'s table, on constant and computed patterns.
+#[test]
+fn message_format_styles_match_openjdk() {
+    assert_fixture_parity_all_modes("MessageStyles", &[]);
+}
+
+#[test]
+fn choice_format_arrays_are_copied_as_openjdk_copies_them() {
+    assert_fixture_parity_all_modes("ChoiceArrays", &[]);
+}
+
+#[test]
+fn choice_format_subclasses_match_openjdk_on_constant_and_computed_patterns() {
+    assert_fixture_parity_all_modes("ChoiceSubclasses", &[]);
+}
+
+/// Compares a fixture's output with the JVM's, where exactly the lines `listed` differ. Each is
+/// listed as the library's line after `< ` and the JVM's after `> `, so a change of either shows.
+fn assert_differs_only_where_listed(class_name: &str, listed: &str) {
+    let (workdir, exe) = build_fixture_natively(class_name);
+    let jvm = java_classpath(workdir.path(), ".", class_name);
+    let out = Command::new(exe).test_output(class_name);
+    assert!(out.status.success(), "{out:?}");
+    let shown = String::from_utf8(out.stdout).expect("UTF-8 output");
+    assert_eq!(shown.lines().count(), jvm.lines().count(), "{class_name}");
+    let differing: String = shown
+        .lines()
+        .zip(jvm.lines())
+        .filter(|(ours, theirs)| ours != theirs)
+        .map(|(ours, theirs)| format!("< {ours}\n> {theirs}\n"))
+        .collect();
+    assert_eq!(differing, listed, "{class_name}");
+}
+
+/// The lines where the library's `parse` answers differently from the JVM's are listed one by one:
+/// it gives the list `format` wrote where the JVM reads another, or a `ParseException`.
+#[test]
+fn list_format_parsing_differs_from_openjdk_only_where_listed() {
+    assert_differs_only_where_listed(
+        "ListParseCategories",
+        include_str!("../../../../tests/fixtures/ListParseCategories.differs"),
+    );
+}
+
+/// Delimiters at the start, at the end, doubled and alone. Where the lines differ, the library
+/// refuses the text or returns a list that `format` writes as that text.
+#[test]
+fn list_format_parsing_of_stray_delimiters_differs_from_openjdk_only_where_listed() {
+    assert_differs_only_where_listed(
+        "ListParseEdges",
+        include_str!("../../../../tests/fixtures/ListParseEdges.differs"),
+    );
+}
+
+/// A shorter list that writes only the start of the text does not count beside one that writes all.
+#[test]
+fn list_format_parsing_counts_only_lists_that_write_the_whole_text() {
+    assert_differs_only_where_listed(
+        "ListParseWhole",
+        include_str!("../../../../tests/fixtures/ListParseWhole.differs"),
+    );
+}
+
+#[test]
+fn list_format_parsing_with_empty_delimiters_differs_from_openjdk_only_where_listed() {
+    assert_differs_only_where_listed(
+        "ListParseSeparators",
+        include_str!("../../../../tests/fixtures/ListParseSeparators.differs"),
+    );
+}
+
+#[test]
+fn list_format_parsing_limits_the_elements_like_openjdk() {
+    assert_fixture_parity_all_modes("ListParseLimit", &[]);
+}
+
+#[test]
+fn parse_positions_of_lists_messages_and_choices_match_openjdk() {
+    assert_fixture_parity_all_modes("MessageParsePositions", &[]);
+}
+
+#[test]
+fn choice_formats_changed_in_their_message_format_like_openjdk() {
+    assert_fixture_parity_all_modes("MessageLeaks", &[("TZ", "UTC")]);
+}
+
+/// Custom `java.time` patterns take the message's locale, as `MessageFormat`'s table says; the JVM
+/// takes the default locale.
+#[test]
+fn message_custom_time_patterns_take_the_message_locale() {
+    assert_differs_only_where_listed(
+        "MessageCustomLocales",
+        include_str!("../../../../tests/fixtures/MessageCustomLocales.differs"),
+    );
+}
+
+#[test]
+fn list_format_formats_one_copy_of_a_changing_list() {
+    // The JVM never asks this list for an array, so the lines are the ones one copy each gives.
+    assert_eq!(
+        run_fixture_natively("ListChanging", &[], &[]),
+        "e0 | 1\ne0 and e1 | 2\ne0, e1, and e2 | 3\ne0, e1, e2, and e3 | 4\n"
+    );
+}
+
+#[test]
+fn choice_formats_that_leave_a_message_keep_their_elements() {
+    assert_fixture_parity_all_modes("MessageTransfer", &[]);
+}
+
+/// Every call out of `format` and `parse` calls every method that changes the message.
+#[test]
+fn messages_changed_by_their_own_callbacks_format_like_openjdk() {
+    assert_fixture_parity_all_modes("MessageReentry", &[]);
+}
+
+#[test]
+fn message_format_set_locale_keeps_its_subformats() {
+    assert_fixture_parity_all_modes("MessageSetLocale", &[]);
+}
+
+#[test]
+fn message_and_choice_parsing_match_openjdk() {
+    assert_fixture_parity_all_modes("MessageParsing", &[]);
+    assert_fixture_parity_all_modes("ChoiceParsing", &[]);
+}
+
+#[test]
+fn text_format_equality_matches_openjdk() {
+    assert_fixture_parity_all_modes("FormatEquals", &[]);
+}
+
+#[test]
+fn text_format_clones_match_openjdk() {
+    assert_fixture_parity_all_modes("FormatClones", &[("TZ", "UTC")]);
+}
+
+#[test]
+fn text_formats_given_null_match_openjdk() {
+    assert_fixture_parity_all_modes("FormatNulls", &[("TZ", "UTC")]);
+}
+
+/// Where the JVM throws `NullPointerException` for a null name, the library mostly reads or refuses
+/// the text; the rest are a standalone month name, a zone name, two hashes and three setters.
+#[test]
+fn text_formats_given_null_differ_from_openjdk_only_where_listed() {
+    assert_differs_only_where_listed(
+        "FormatNullDifferences",
+        include_str!("../../../../tests/fixtures/FormatNullDifferences.differs"),
+    );
+}
+
+#[test]
+fn message_format_refuses_the_compact_number_styles() {
+    assert_eq!(
+        run_fixture_natively("MessageCompact", &[], &[]),
+        include_str!("../../../../tests/fixtures/MessageCompact.out")
+    );
+}
+
+#[test]
+fn log_messages_refuse_date_list_and_compact_elements() {
+    assert_eq!(
+        run_fixture_natively("MessageLogElements", &[], &[]),
+        include_str!("../../../../tests/fixtures/MessageLogElements.out")
+    );
+}
+
+#[test]
+fn list_format_parsing_matches_openjdk() {
+    assert_fixture_parity_all_modes("ListParsing", &[]);
+}
+
+/// A locale without list data, a text with more than one reading and delimiters the JDK reads as
+/// regular expressions are refused.
+#[test]
+fn list_format_refusals_name_what_is_missing() {
+    let shown = run_fixture_natively("ListRefusals", &[], &[]);
+    let lines: Vec<&str> = shown.trim_end().lines().collect();
+    let expected = [
+        "list formatting data for locale fr_FR",
+        "list formatting data for locale fr_FR",
+        "null 0 ListFormat cannot tell how to read text with an empty element",
+        "null 0 ListFormat cannot tell how to read text that two lists format as",
+        "null 0 ListFormat cannot tell how to read text with a delimiter inside an element",
+        "patterns with '|'",
+        "patterns with '.'",
+        "patterns with '\''",
+        "a(b",
+    ];
+    assert_eq!(lines.len(), expected.len(), "{shown}");
+    for (line, part) in lines.iter().zip(expected) {
+        assert!(line.contains(part), "{shown}");
+    }
 }
 
 #[test]

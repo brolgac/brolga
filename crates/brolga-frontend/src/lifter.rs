@@ -68,7 +68,7 @@ use crate::{
     launch::Launch,
     linkage::{EmptySlot, Invoke, Mismatch, emit_empty_slot_stub},
     locking, logging_format, mangle_field_symbol, mangle_method_symbol,
-    message_format::{self, MESSAGE_FORMAT},
+    message_format::{self, MESSAGE_FORMAT, Needs},
     null_messages::{self, LocalName, LocalNames, NullAction, NullMessage, Sources},
     regex_calls, services, spliterator_streams,
 };
@@ -2566,11 +2566,11 @@ impl<'a> MethodLifter<'a> {
         })
     }
 
-    /// Whether `pattern` is a constant `MessageFormat` pattern that builds no date or time
-    /// subformat (`message_format::may_need_dates`).
-    fn is_date_free_pattern(&self, pattern: Value) -> bool {
+    /// What `pattern` may build when it is a constant `MessageFormat` pattern
+    /// (`message_format::needs`), or None for any other value.
+    fn pattern_needs(&self, pattern: Value) -> Option<message_format::Needs> {
         self.constant_text(pattern)
-            .is_some_and(|text| !message_format::may_need_dates(&text))
+            .map(|text| message_format::needs(&text))
     }
 
     /// Renames a call that compiles a constant regular expression to the variant that keeps
@@ -2840,9 +2840,13 @@ impl<'a> MethodLifter<'a> {
                 if site.owner == MESSAGE_FORMAT
                     && site.name == message_format::FORMAT
                     && site.descriptor == message_format::FORMAT_DESCRIPTOR
-                    && self.is_date_free_pattern(site.args[0])
+                    && let Some(needs) = self.pattern_needs(site.args[0])
                 {
-                    site.name = Cow::Borrowed(message_format::DATE_FREE_FORMAT);
+                    site.name = match needs {
+                        Needs::Nothing => Cow::Borrowed(message_format::DATE_FREE_FORMAT),
+                        Needs::Dates => Cow::Borrowed(message_format::DATES_FORMAT),
+                        Needs::Newer => site.name,
+                    };
                 }
                 if site.owner == logging_format::SYSTEM
                     && self.class_name != logging_format::LOG_ZONE
@@ -2888,16 +2892,20 @@ impl<'a> MethodLifter<'a> {
                 }
                 if site.owner == MESSAGE_FORMAT
                     && site.name == "<init>"
-                    && let Some(&(_, date_free)) = message_format::CONSTRUCTORS
+                    && let Some(&(_, date_free, dates)) = message_format::CONSTRUCTORS
                         .iter()
-                        .find(|(descriptor, _)| site.descriptor == *descriptor)
-                    && self.is_date_free_pattern(site.args[1])
+                        .find(|(descriptor, ..)| site.descriptor == *descriptor)
+                    && let Some(needs @ (Needs::Nothing | Needs::Dates)) =
+                        self.pattern_needs(site.args[1])
                 {
                     let null = JavaConstNullOp::new(self.ctx);
                     null.get_operation().insert_at_back(*bb, self.ctx);
                     site.args
                         .push(null.get_operation().deref(self.ctx).get_result(0));
-                    site.descriptor = Cow::Borrowed(date_free);
+                    site.descriptor = Cow::Borrowed(match needs {
+                        Needs::Nothing => date_free,
+                        _ => dates,
+                    });
                 }
                 if site.name == "<init>"
                     && let Some(&(origin, _)) =
@@ -3023,14 +3031,18 @@ impl<'a> MethodLifter<'a> {
                 if site.owner == MESSAGE_FORMAT
                     && site.name == message_format::APPLY_PATTERN
                     && site.descriptor == message_format::APPLY_PATTERN_DESCRIPTOR
-                    && self.is_date_free_pattern(site.args[1])
+                    && let Some(needs @ (Needs::Nothing | Needs::Dates)) =
+                        self.pattern_needs(site.args[1])
                     && !self.overridden_below(
                         MESSAGE_FORMAT,
                         message_format::APPLY_PATTERN,
                         message_format::APPLY_PATTERN_DESCRIPTOR,
                     )
                 {
-                    site.name = Cow::Borrowed(message_format::DATE_FREE_APPLY_PATTERN);
+                    site.name = Cow::Borrowed(match needs {
+                        Needs::Nothing => message_format::DATE_FREE_APPLY_PATTERN,
+                        _ => message_format::DATES_APPLY_PATTERN,
+                    });
                 }
                 if site.owner == logging_format::LOG_RECORD
                     && let Some(&(_, through_instant)) = logging_format::RECORD_TIME

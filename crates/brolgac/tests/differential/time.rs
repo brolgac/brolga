@@ -1392,9 +1392,10 @@ fn time_user_temporals_match_openjdk() {
 }
 
 /// Runs a `MessageFormat` fixture under `TZ=America/Los_Angeles` in all three modes, and returns
-/// whether the program links date formatting: whether any `SimpleDateFormat` method survives
-/// reachability, with and without the Java optimizer alike.
-fn message_fixture_links_dates(class_name: &str) -> bool {
+/// which kinds of formatting the program links: whether any `SimpleDateFormat`, `ListFormat`,
+/// `DateTimeFormatter` or `JapaneseDate` method survives reachability, with and without the Java
+/// optimizer alike.
+fn message_fixture_links(class_name: &str) -> [bool; 4] {
     let workdir = TempDir::new().expect("failed to create temp dir");
     compile_java_stages(
         &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
@@ -1412,12 +1413,21 @@ fn message_fixture_links_dates(class_name: &str) -> bool {
         IrText::Keep,
     );
     let links = |artifacts: &CompileArtifacts| {
-        artifacts
-            .java_ir_before_opt()
-            .contains("jm_java_text_SimpleDateFormat_")
+        [
+            "jm_java_text_SimpleDateFormat_",
+            "jm_java_text_ListFormat_",
+            "jm_java_time_format_DateTimeFormatter_",
+            "jm_java_time_chrono_JapaneseDate_",
+        ]
+        .map(|symbol| artifacts.java_ir_before_opt().contains(symbol))
     };
     assert_eq!(links(&unopt), links(&opt), "{class_name}");
     links(&opt)
+}
+
+/// Whether the program links date formatting.
+fn message_fixture_links_dates(class_name: &str) -> bool {
+    message_fixture_links(class_name)[0]
 }
 
 /// `MessageFormat.parse` gives the arguments the JVM gives where one has no text after it or occurs
@@ -1468,6 +1478,29 @@ fn log_message_parameters_link_no_date_formatting() {
 #[test]
 fn a_log_message_formats_a_date_argument_like_openjdk() {
     assert!(message_fixture_links_dates("MessageLoggingDate"));
+}
+
+/// `MessageFormat` list and `java.time` elements with patterns built at run time, and constant
+/// ones, including choices the program puts into a message whose own pattern has none.
+#[test]
+fn message_format_list_and_java_time_elements_match_openjdk() {
+    // Printing a date's text fields links no calendar the program does not name.
+    let [_, lists, _, japanese] = message_fixture_links("MessageTypes");
+    assert_eq!([lists, japanese], [true, false]);
+    let [_, lists, ..] = message_fixture_links("MessageTypesConstant");
+    assert!(lists);
+}
+
+/// A program whose patterns name only `date` and `time`, or no such element, links neither
+/// `ListFormat` nor `java.time`'s formatter.
+#[test]
+fn message_patterns_without_the_newer_elements_link_no_list_formatting() {
+    assert_eq!(
+        message_fixture_links("MessageDatesConstant"),
+        [true, false, false, false]
+    );
+    let [_, lists, formatter, _] = message_fixture_links("MessageDateFree");
+    assert_eq!([lists, formatter], [false, false]);
 }
 
 #[test]
