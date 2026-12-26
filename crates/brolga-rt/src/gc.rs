@@ -400,6 +400,8 @@ const SLOT_FREE: u8 = GC_POISON_BYTE;
 struct Slab {
     base: *mut u8,
     class_idx: usize,
+    /// Slots exposed by refill; its caller initializes the reserved first header.
+    carved: usize,
 }
 
 fn slab_layout() -> Layout {
@@ -755,9 +757,9 @@ fn test_grant_release(len: usize) {
     });
 }
 
-/// One block for each size class an error, its backtrace and message may need, and spares for
-/// large objects.
-const CUSHION_BLOCKS: usize = 16;
+/// One block for each size class, because a block stays with the class that took it, and spares
+/// for large objects.
+const CUSHION_BLOCKS: usize = NUM_SIZE_CLASSES + 6;
 
 #[cfg(test)]
 thread_local! {
@@ -823,10 +825,15 @@ pub const GC_HEADER_WORD_OFFSET: i32 = offset_of!(GcHeader, word) as i32 - GC_HE
 pub const GC_ALIGN: usize = 8;
 const INITIAL_GC_THRESHOLD: usize = 1024 * 1024;
 const SLAB_SIZE: usize = 64 * 1024;
-pub const NUM_SIZE_CLASSES: usize = 10;
+const CARVE_BYTES: usize = 16 * 1024;
+const NO_PARTIAL_SLAB: usize = usize::MAX;
+/// Empty slabs that a collection leaves in the pool however few are in use.
+const FEWEST_SPARES: usize = 16;
+pub const NUM_SIZE_CLASSES: usize = SIZE_CLASSES.len();
 const GC_POISON_BYTE: u8 = 0xDE;
-pub const SIZE_CLASSES: [usize; NUM_SIZE_CLASSES] =
-    [32, 48, 64, 96, 128, 192, 256, 512, 1024, 4096];
+pub const SIZE_CLASSES: [usize; 18] = [
+    24, 32, 40, 48, 56, 64, 80, 96, 128, 136, 192, 256, 272, 512, 520, 1024, 2048, 4096,
+];
 
 const _: () = assert!(SIZE_CLASSES[NUM_SIZE_CLASSES - 1] < SIZE_POISONED as usize);
 
@@ -942,10 +949,11 @@ impl GcFastAllocState {
 
 /// The link name of `JRT_GC_ALLOC`. Generated code writes slab headers itself, so the name carries
 /// a version of the header's layout, and a program built for one layout does not link against a
-/// runtime of another. Change it with `GcHeader` or `GcFastAllocState`.
+/// runtime of another. Change it with `GcHeader`, `GcFastAllocState` or `SIZE_CLASSES`, whose
+/// indices are in generated code too.
 macro_rules! gc_alloc_symbol {
     () => {
-        "JRT_GC_ALLOC_V3"
+        "JRT_GC_ALLOC_V4"
     };
 }
 pub const GC_ALLOC_SYMBOL: &str = gc_alloc_symbol!();
@@ -1043,6 +1051,8 @@ pub(crate) struct GcState {
     large_head: *mut LargePrefix,
     slabs: Vec<Slab>,
     regions: SlabRegions,
+    /// Descriptor index of a slab with an uncarved tail, or NO_PARTIAL_SLAB.
+    partial_slabs: [usize; NUM_SIZE_CLASSES],
     empty_slabs: *mut EmptySlab,
     empty_count: usize,
     top_frame: *mut GcRootFrame,
@@ -1099,6 +1109,7 @@ impl GcState {
             large_head: ptr::null_mut(),
             slabs: Vec::new(),
             regions: SlabRegions::new(),
+            partial_slabs: [NO_PARTIAL_SLAB; NUM_SIZE_CLASSES],
             empty_slabs: ptr::null_mut(),
             empty_count: 0,
             top_frame: ptr::null_mut(),
@@ -1403,6 +1414,11 @@ fn large_layout(block_size: usize) -> Layout {
 /// The slab list also keeps room for every cushion block, so a reserve scope that carves one
 /// never needs the allocator for the list.
 fn refill_size_class(state: &mut GcState, class_idx: usize) -> *mut GcHeader {
+    let partial = state.partial_slabs[class_idx];
+    if partial != NO_PARTIAL_SLAB {
+        assert_eq!(state.slabs[partial].class_idx, class_idx);
+        return extend_slab(state, partial);
+    }
     if !state.empty_slabs.is_null() {
         let empty = state.empty_slabs;
         // SAFETY: The pool owns this unused slab. Removing it precedes carving its slots.
@@ -1410,8 +1426,12 @@ fn refill_size_class(state: &mut GcState, class_idx: usize) -> *mut GcHeader {
         state.empty_count -= 1;
         // Removing an active slab never reduces the vector's capacity, so reuse needs no reserve.
         // SAFETY: Pool metadata remains intact until carving starts.
-        let recarve = unsafe { (*empty).class_idx != class_idx };
-        let result = carve_slab_with_chain(state, empty.cast(), class_idx, recarve);
+        let previous_class = unsafe { (*empty).class_idx };
+        let result = if previous_class == class_idx {
+            reuse_slab(state, empty.cast(), class_idx)
+        } else {
+            carve_slab(state, empty.cast(), class_idx)
+        };
         #[cfg(test)]
         state.counts.slabs_allocated.fetch_sub(1, Ordering::Relaxed);
         return result;
@@ -1444,46 +1464,60 @@ fn reserve_slab_list(slabs: &mut Vec<Slab>, needed: usize) -> bool {
 /// Returns its first slot and puts the rest on the free list. The slab list must have room for
 /// one more slab.
 fn carve_slab(state: &mut GcState, slab: *mut u8, class_idx: usize) -> *mut GcHeader {
-    carve_slab_with_chain(state, slab, class_idx, true)
+    add_slab(state, slab, class_idx, 0);
+    extend_slab(state, state.slabs.len() - 1)
 }
 
-fn carve_slab_with_chain(
-    state: &mut GcState,
-    slab: *mut u8,
-    class_idx: usize,
-    recarve: bool,
-) -> *mut GcHeader {
-    let slot_size = SIZE_CLASSES[class_idx];
+fn add_slab(state: &mut GcState, base: *mut u8, class_idx: usize, carved: usize) {
     assert!(
         state.slabs.len() < state.slabs.capacity(),
         "the slab list has room for the new slab"
     );
+    let index = state.slabs.len();
     state.slabs.push(Slab {
-        base: slab,
+        base,
         class_idx,
+        carved,
     });
+    if carved < SLAB_SIZE / SIZE_CLASSES[class_idx] {
+        state.partial_slabs[class_idx] = index;
+    }
     #[cfg(test)]
     state.counts.slabs_allocated.fetch_add(1, Ordering::Relaxed);
+}
 
-    let count = SLAB_SIZE / slot_size;
-    let mut head = JRT_GC_ALLOC.free_lists[class_idx].load(Ordering::Relaxed);
-    if !recarve {
-        // Sweep already linked these free slots in address order; only the tail can be stale.
-        // SAFETY: The pooled slab has this size class, at least two slots, and no live objects.
-        unsafe {
-            (*slab.add((count - 1) * slot_size).cast::<FreeSlot>()).next = head;
-            head = slab.add(slot_size).cast();
-        }
-        JRT_GC_ALLOC.free_lists[class_idx].store(head, Ordering::Relaxed);
-        return slab.cast();
-    }
-    for i in (1..count).rev() {
-        // SAFETY: `i * slot_size + slot_size <= SLAB_SIZE` and `slot_size` is 8-byte aligned.
-        let block = unsafe { slab.add(i * slot_size) as *mut FreeSlot };
-        // SAFETY: `block` is a newly carved unaliased slab slot, at least `FreeSlot` bytes.
+/// Keeps the sweep's free chain when a pooled slab, whose slots are all carved, serves its old
+/// class.
+fn reuse_slab(state: &mut GcState, slab: *mut u8, class_idx: usize) -> *mut GcHeader {
+    let carved = SLAB_SIZE / SIZE_CLASSES[class_idx];
+    add_slab(state, slab, class_idx, carved);
+    let head = JRT_GC_ALLOC.free_lists[class_idx].load(Ordering::Relaxed);
+    let slot_size = SIZE_CLASSES[class_idx];
+    // SAFETY: Sweep linked every slot except the first, which holds the pool node. A slab has at
+    // least two.
+    let head = unsafe {
+        (*slab.add((carved - 1) * slot_size).cast::<FreeSlot>()).next = head;
+        slab.add(slot_size).cast()
+    };
+    JRT_GC_ALLOC.free_lists[class_idx].store(head, Ordering::Relaxed);
+    slab.cast()
+}
+
+/// Prepares the next bounded run, leaving its first slot to the caller. No tail byte is read.
+fn extend_slab(state: &mut GcState, index: usize) -> *mut GcHeader {
+    let slab = &mut state.slabs[index];
+    let class = slab.class_idx;
+    let slot_size = SIZE_CLASSES[class];
+    let start = slab.carved;
+    let end = (start + (CARVE_BYTES / slot_size).max(1)).min(SLAB_SIZE / slot_size);
+    assert!(start < end, "a partial slab has uncarved slots");
+    let mut head = JRT_GC_ALLOC.free_lists[class].load(Ordering::Relaxed);
+    for i in (start + 1..end).rev() {
+        // SAFETY: This whole aligned slot is inside the owned slab's uncarved tail.
+        let block = unsafe { slab.base.add(i * slot_size).cast::<FreeSlot>() };
+        // SAFETY: The slot is unallocated and large enough for the free header and link.
         unsafe {
             (*block).next = head;
-            // The whole header, so no slot ever holds uninitialized header bytes.
             (*block).header = GcHeader {
                 state: SLOT_FREE,
                 kind: HEAP_KIND_SLAB,
@@ -1493,8 +1527,13 @@ fn carve_slab_with_chain(
         }
         head = block;
     }
-    JRT_GC_ALLOC.free_lists[class_idx].store(head, Ordering::Relaxed);
-    slab as *mut GcHeader
+    slab.carved = end;
+    if end == SLAB_SIZE / slot_size {
+        state.partial_slabs[class] = NO_PARTIAL_SLAB;
+    }
+    JRT_GC_ALLOC.free_lists[class].store(head, Ordering::Relaxed);
+    // SAFETY: The first slot of the new run is wholly inside this owned slab.
+    unsafe { slab.base.add(start * slot_size).cast() }
 }
 
 /// Allocates as generated code's inline path does when it can: a slab size class with a free slot,
@@ -2595,12 +2634,10 @@ fn sweep_slabs<const POOL: bool>(state: &mut GcState, poison: bool) -> usize {
         // Stepping a pointer down from the last slot keeps the loop to a subtraction per slot;
         // LLVM does not always strength-reduce `base + i * slot_size` here.
         let base = slab.base;
-        // SAFETY: `SLAB_SIZE / slot_size * slot_size <= SLAB_SIZE`, so the end of the last slot
-        // is inside the slab or one past its end.
-        let mut at = unsafe { base.add(SLAB_SIZE / slot_size * slot_size) };
+        // SAFETY: Only the initialized prefix of this owned slab is visited.
+        let mut at = unsafe { base.add(slab.carved * slot_size) };
         while at != base {
-            // SAFETY: `refill_size_class` carved the slab into `SLAB_SIZE / slot_size` slots and
-            // gave each a `GcHeader` with an initialized `state`; `at` is above `base` by a whole
+            // SAFETY: Refill initialized each visited header; `at` is above `base` by a whole
             // number of slots, each at least `FreeSlot` bytes.
             unsafe {
                 at = at.sub(slot_size);
@@ -2633,6 +2670,8 @@ fn sweep_slabs<const POOL: bool>(state: &mut GcState, poison: bool) -> usize {
         if POOL && live_bytes == before && !state.cushion.holds(base) {
             // Keep one empty slab per class on its list for small heaps and the inline path.
             if empty_classes[slab.class_idx] {
+                // Only a class's newest slab has an uncarved tail, and the reverse walk kept it.
+                assert_eq!(slab.carved, SLAB_SIZE / slot_size);
                 // No published list contains this slab: its temporary chain ends at previous_head.
                 let empty = base.cast::<EmptySlab>();
                 // SAFETY: Sweep proved every slot dead. No object or slot is read again.
@@ -2655,12 +2694,24 @@ fn sweep_slabs<const POOL: bool>(state: &mut GcState, poison: bool) -> usize {
     }
     if pooled {
         state.slabs.retain(|slab| !slab.base.is_null());
+        index_partial_slabs(state);
     }
     live_bytes
 }
 
+/// Finds each class's slab with an uncarved tail again after the slab list has moved.
+#[inline(never)]
+fn index_partial_slabs(state: &mut GcState) {
+    state.partial_slabs.fill(NO_PARTIAL_SLAB);
+    for (index, slab) in state.slabs.iter().enumerate() {
+        if slab.carved < SLAB_SIZE / SIZE_CLASSES[slab.class_idx] {
+            state.partial_slabs[slab.class_idx] = index;
+        }
+    }
+}
+
 /// Keep recently emptied slabs for two collections. Older spares are bounded by the active
-/// slab count (at least 16). A phase returning within the grace period reuses every spare.
+/// slab count (at least `FEWEST_SPARES`). A phase returning within the grace period reuses every spare.
 fn trim_empty_slabs(state: &mut GcState) {
     release_empty_slabs(state, false);
 }
@@ -2672,7 +2723,7 @@ fn release_empty_slabs(state: &mut GcState, all: bool) {
     let keep = if all {
         0
     } else {
-        state.slabs.len().max(CUSHION_BLOCKS)
+        state.slabs.len().max(FEWEST_SPARES)
     };
     if state.empty_count <= keep {
         return;
@@ -2796,9 +2847,8 @@ fn for_each_marked_object(state: &GcState, mut visit: impl FnMut(*mut JrtObjectH
 fn for_each_object(state: &GcState, mut visit: impl FnMut(*mut GcHeader)) {
     for slab in &state.slabs {
         let slot_size = SIZE_CLASSES[slab.class_idx];
-        for i in 0..SLAB_SIZE / slot_size {
-            // SAFETY: `carve_slab` cut the slab into `SLAB_SIZE / slot_size` slots, each with an
-            // initialized header.
+        for i in 0..slab.carved {
+            // SAFETY: Refill initialized every header in this prefix.
             visit(unsafe { slab.base.add(i * slot_size) } as *mut GcHeader);
         }
     }
@@ -3720,6 +3770,14 @@ mod tests {
                 for _ in 0..count {
                     let header = refill_size_class(state, class);
                     assert!(!header.is_null());
+                    let index = state.slabs.len() - 1;
+                    while state.slabs[index].carved < SLAB_SIZE / SIZE_CLASSES[class] {
+                        // SAFETY: Each refill returned an owned slot which this test leaves free.
+                        unsafe { (*header).state = SLOT_FREE };
+                        let next = extend_slab(state, index);
+                        // SAFETY: Extension returned an owned slot which this test leaves free.
+                        unsafe { (*next).state = SLOT_FREE };
+                    }
                     // SAFETY: Refill returned the first slot of a fresh or recarved owned slab.
                     unsafe {
                         header.write(GcHeader {
@@ -3731,6 +3789,204 @@ mod tests {
                     }
                 }
             });
+        }
+
+        #[test]
+        fn every_lazy_step_initializes_only_whole_slots_of_every_class() {
+            let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            for (class, &size) in SIZE_CLASSES.iter().enumerate() {
+                reset_runtime();
+                set_stress_interval(0);
+                with_gc(|s| {
+                    s.gc_threshold = usize::MAX;
+                    s.sync_fast_threshold();
+                    let count = SLAB_SIZE / size;
+                    for i in 0..=count {
+                        let obj = alloc_raw(s, size - GC_HEADER_SIZE, 0);
+                        assert!(!obj.is_null());
+                        let slab = s.slabs.last().expect("allocation has a slab");
+                        assert_eq!(slab.class_idx, class);
+                        assert_eq!(
+                            obj.addr(),
+                            slab.base.addr() + (i % count) * size + GC_HEADER_SIZE
+                        );
+                        assert_eq!(
+                            slab.carved,
+                            ((i % count + 1).div_ceil((CARVE_BYTES / size).max(1))
+                                * (CARVE_BYTES / size).max(1))
+                            .min(count)
+                        );
+                        // SAFETY: This is the fresh requested payload, before any collection.
+                        unsafe {
+                            assert!(
+                                slice::from_raw_parts(obj.cast::<u8>(), size - GC_HEADER_SIZE)
+                                    .iter()
+                                    .all(|&b| b == 0)
+                            );
+                            (*obj).class_meta = &raw const PLAIN_META;
+                        }
+                    }
+                    assert_eq!(s.slabs.len(), 2);
+                    collect_locked(s, 0);
+                    assert_eq!(JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed), 0);
+                });
+            }
+            reset_runtime();
+        }
+
+        #[test]
+        fn a_partial_slab_collects_without_reading_its_uncarved_tail() {
+            let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            for (class, &size) in SIZE_CLASSES.iter().enumerate() {
+                reset_runtime();
+                set_stress_interval(0);
+                with_gc_roots([ptr::null_mut()], |roots| {
+                    let obj = with_gc(|s| alloc_raw(s, size - GC_HEADER_SIZE, 0));
+                    roots.set(0, obj);
+                    // SAFETY: The fresh payload holds a class word and no references.
+                    unsafe { (*obj).class_meta = &raw const PLAIN_META };
+                    with_gc(|s| {
+                        let slab = s.slabs.last().expect("the object has a slab");
+                        assert_eq!(slab.class_idx, class);
+                        let bytes = slab.carved * size;
+                        // SAFETY: Poison only the uncarved tail, which no heap walk may inspect.
+                        unsafe { ptr::write_bytes(slab.base.add(bytes), 0xA5, SLAB_SIZE - bytes) };
+                        let mut visited = 0;
+                        for_each_object(s, |header| {
+                            assert!(
+                                (slab.base.addr()..slab.base.addr() + bytes)
+                                    .contains(&header.addr())
+                            );
+                            visited += 1;
+                        });
+                        assert_eq!(visited, slab.carved);
+                        audit_string_hashes(s);
+                        collect_locked(s, 0);
+                        assert_eq!(JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed), size);
+                        let old = s.slabs[0].carved;
+                        let first = extend_slab(s, 0);
+                        // SAFETY: The first new slot belongs to this test; no object occupies it.
+                        unsafe { (*first).state = SLOT_FREE };
+                        assert!(s.slabs[0].carved > old);
+                        collect_locked(s, 0);
+                    });
+                    // SAFETY: The shadow root kept this object through both collections.
+                    assert_eq!(unsafe { (*obj).class_meta }, &raw const PLAIN_META);
+                });
+            }
+            reset_runtime();
+        }
+
+        #[test]
+        fn a_pooled_slab_keeps_its_slots_only_for_the_same_class() {
+            let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            for (source, &source_size) in SIZE_CLASSES.iter().enumerate() {
+                for (destination, &destination_size) in SIZE_CLASSES.iter().enumerate() {
+                    // Miri takes minutes for a slab with many slots.
+                    if cfg!(miri) && source_size < 1024 {
+                        continue;
+                    }
+                    reset_runtime();
+                    set_stress_interval(0);
+                    with_gc(|s| {
+                        empty_test_slab(s, source);
+                        empty_test_slab(s, source);
+                        collect_locked(s, 0);
+                        assert_eq!((s.slabs.len(), s.empty_count), (1, 1));
+                        let pooled = s.empty_slabs.cast::<u8>();
+                        let result = refill_size_class(s, destination);
+                        assert_eq!(result.cast::<u8>(), pooled);
+                        let expected = if source == destination {
+                            SLAB_SIZE / source_size
+                        } else {
+                            CARVE_BYTES / destination_size
+                        };
+                        assert_eq!(s.slabs[1].carved, expected);
+                        // SAFETY: The test owns the reserved slot. Allocation must replace the
+                        // pool node before a collector examines its header.
+                        unsafe {
+                            write_slab_header(result, destination_size);
+                            (*header_to_payload(result)).class_meta = &raw const PLAIN_META;
+                        }
+                        collect_locked(s, 0);
+                    });
+                }
+            }
+            reset_runtime();
+        }
+
+        /// Starts a slab of `class` and leaves its first step's slots free.
+        fn partial_test_slab(state: &mut GcState, class: usize) {
+            let first = refill_size_class(state, class);
+            // SAFETY: The test owns the reserved slot and leaves it free.
+            unsafe { (*first).state = SLOT_FREE };
+        }
+
+        #[test]
+        fn a_collection_that_moves_descriptors_leaves_each_tail_with_its_class() {
+            let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            for (class, &size) in SIZE_CLASSES.iter().enumerate() {
+                if cfg!(miri) && size < 1024 {
+                    continue;
+                }
+                reset_runtime();
+                set_stress_interval(0);
+                with_gc(|s| {
+                    // The full slab goes to the pool, and the three partial ones move down.
+                    empty_test_slab(s, class);
+                    let classes = [0, 1, 2].map(|i| (class + i) % NUM_SIZE_CLASSES);
+                    for class in classes {
+                        partial_test_slab(s, class);
+                    }
+                    collect_locked(s, 0);
+                    assert_eq!((s.slabs.len(), s.empty_count), (3, 1));
+                    for class in classes {
+                        let slab = s
+                            .slabs
+                            .iter()
+                            .find(|slab| slab.class_idx == class)
+                            .expect("each class keeps its slab");
+                        let next = slab.base.wrapping_add(slab.carved * SIZE_CLASSES[class]);
+                        assert_eq!(refill_size_class(s, class).cast::<u8>(), next);
+                        // SAFETY: The test owns the reserved slot and leaves it free.
+                        unsafe { (*next.cast::<GcHeader>()).state = SLOT_FREE };
+                    }
+                });
+            }
+            reset_runtime();
+        }
+
+        #[test]
+        fn a_collection_that_pools_nothing_leaves_the_tail_in_use() {
+            let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            for (class, &size) in SIZE_CLASSES.iter().enumerate() {
+                if cfg!(miri) && size < 1024 {
+                    continue;
+                }
+                reset_runtime();
+                set_stress_interval(0);
+                with_gc(|s| {
+                    partial_test_slab(s, class);
+                    while s.slabs[0].carved < SLAB_SIZE / size {
+                        collect_locked(s, 0);
+                        partial_test_slab(s, class);
+                        assert_eq!(s.slabs.len(), 1, "slots of {size} bytes");
+                    }
+                });
+            }
+            reset_runtime();
+        }
+
+        fn empty_test_slab(state: &mut GcState, class: usize) {
+            let first = refill_size_class(state, class);
+            // SAFETY: The test owns each reserved slot and leaves it free.
+            unsafe { (*first).state = SLOT_FREE };
+            let index = state.slabs.len() - 1;
+            while state.slabs[index].carved < SLAB_SIZE / SIZE_CLASSES[class] {
+                let first = extend_slab(state, index);
+                // SAFETY: The test owns each reserved slot and leaves it free.
+                unsafe { (*first).state = SLOT_FREE };
+            }
         }
 
         // Cover every size-class pair, slot and byte, mixed ages, and more than sixteen active slabs.
@@ -3772,7 +4028,9 @@ mod tests {
                         // SAFETY: Sweep poisoned dead slots, retaining the pool node at the start.
                         unsafe {
                             assert_eq!(
-                                *pooled.add((SLAB_SIZE / source_size) * source_size - 1),
+                                *pooled.add(
+                                    (SLAB_SIZE / source_size - 1) * source_size + GC_HEADER_SIZE
+                                ),
                                 GC_POISON_BYTE
                             );
                         }
@@ -3791,7 +4049,7 @@ mod tests {
                         }
                         JRT_GC_ALLOC.free_lists[destination].store(first.cast(), Ordering::Relaxed);
                         for slot in 0..slots {
-                            let object = pop_free_slot::<true>(destination_size - GC_HEADER_SIZE);
+                            let object = alloc_raw(s, destination_size - GC_HEADER_SIZE, 0);
                             assert!(!object.is_null());
                             // SAFETY: The newly allocated payload covers this complete destination slot.
                             unsafe {
@@ -3879,12 +4137,21 @@ mod tests {
             let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             reset_runtime();
             set_stress_interval(0);
-            empty_test_slabs(9, 60);
+            empty_test_slabs(size_class_for(4096).expect("a slab class"), 60);
             jrt_gc_collect();
             with_gc(|s| {
                 // Keep more than sixteen active slabs alongside old and recent spares.
                 for _ in 0..20 {
-                    let header = refill_size_class(s, 8);
+                    let class = size_class_for(1024).expect("a slab class");
+                    let header = refill_size_class(s, class);
+                    let index = s.slabs.len() - 1;
+                    while s.slabs[index].carved < SLAB_SIZE / SIZE_CLASSES[class] {
+                        // SAFETY: These test-owned slots remain unallocated.
+                        unsafe {
+                            (*header).state = SLOT_FREE;
+                            (*extend_slab(s, index)).state = SLOT_FREE;
+                        }
+                    }
                     // SAFETY: Refill reserves this first slot for its caller.
                     unsafe {
                         (*header).state = SLOT_FREE;
@@ -3958,7 +4225,10 @@ mod tests {
             for reserve in [false, true] {
                 reset_runtime();
                 set_stress_interval(0);
-                empty_test_slabs(9, 3 * SLABS_PER_REGION);
+                empty_test_slabs(
+                    size_class_for(4096).expect("a slab class"),
+                    3 * SLABS_PER_REGION,
+                );
                 jrt_gc_collect();
                 if reserve {
                     arm_cushion();
@@ -3987,11 +4257,14 @@ mod tests {
             let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             reset_runtime();
             set_stress_interval(0);
-            empty_test_slabs(9, 2 * SLABS_PER_REGION);
+            empty_test_slabs(
+                size_class_for(4096).expect("a slab class"),
+                2 * SLABS_PER_REGION,
+            );
             refuse_new_system_memory();
             let before = collections();
             with_gc(|s| {
-                let object = alloc_raw(s, SIZE_CLASSES[8] - GC_HEADER_SIZE, 0);
+                let object = alloc_raw(s, 1024 - GC_HEADER_SIZE, 0);
                 assert!(!object.is_null());
                 // SAFETY: The fresh object has room for its class word.
                 unsafe {
@@ -4010,16 +4283,17 @@ mod tests {
             let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             reset_runtime();
             set_stress_interval(0);
-            empty_test_slabs(9, 32);
+            empty_test_slabs(size_class_for(4096).expect("a slab class"), 32);
             jrt_gc_collect();
             assert_eq!(with_gc(|s| (s.slabs.len(), s.empty_count)), (1, 31));
             arm_cushion();
             refuse_new_system_memory();
             crate::rust_heap::refusing(|| {
-                empty_test_slabs(8, 31);
+                empty_test_slabs(size_class_for(1024).expect("a slab class"), 31);
                 with_gc(|s| {
                     while let Some(block) = s.cushion.blocks.pop() {
-                        let header = carve_slab(s, block, 8);
+                        let header =
+                            carve_slab(s, block, size_class_for(1024).expect("a slab class"));
                         // SAFETY: The first slot belongs to this owned cushion block.
                         unsafe { (*header).state = SLOT_FREE };
                     }
@@ -4123,7 +4397,7 @@ mod tests {
             assert_eq!(with_gc(|s| s.empty_count), 19);
             TEST_REFUSE_SLAB_RELEASE.set(false);
             jrt_gc_collect();
-            assert_eq!(with_gc(|s| s.empty_count), CUSHION_BLOCKS);
+            assert_eq!(with_gc(|s| s.empty_count), FEWEST_SPARES);
             assert_eq!(system_bytes_held(), held, "partial regions stay mapped");
             reset_runtime();
             assert_eq!(system_bytes_held(), 0);
@@ -4134,12 +4408,26 @@ mod tests {
             let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             reset_runtime();
             set_stress_interval(0);
-            empty_test_slabs(0, 20);
+            // Keep the same slabs, mappings and phase changes with less Miri borrow tracking.
+            // Native and the all-class step/reuse tests retain coverage of minimum-size slots.
+            let small_class = if cfg!(miri) {
+                size_class_for(1024).expect("a slab class")
+            } else {
+                0
+            };
+            empty_test_slabs(small_class, 20);
             jrt_gc_collect();
             let held = system_bytes_held();
             refuse_new_system_memory();
             for turn in 0..8 {
-                empty_test_slabs(if turn % 2 == 0 { 9 } else { 0 }, 18);
+                empty_test_slabs(
+                    if turn % 2 == 0 {
+                        NUM_SIZE_CLASSES - 1
+                    } else {
+                        small_class
+                    },
+                    18,
+                );
                 jrt_gc_collect();
                 assert_eq!(system_bytes_held(), held, "swing neither maps nor unmaps");
                 assert!(with_gc(|s| s.empty_count) >= 18);
@@ -4178,7 +4466,7 @@ mod tests {
                 roots.set(0, object);
                 jrt_gc_collect();
                 assert_eq!(with_gc(|s| (s.slabs.len(), s.empty_count)), (2, 1));
-                empty_test_slabs(9, 1);
+                empty_test_slabs(size_class_for(4096).expect("a slab class"), 1);
                 jrt_gc_collect();
                 // SAFETY: The rooted object survives both collections and the pool's reuse.
                 assert_eq!(unsafe { (*object).class_meta }, &raw const PLAIN_META);
@@ -4563,10 +4851,7 @@ mod tests {
                 }
                 bases
             });
-            let all_slots: usize = slabs
-                .iter()
-                .map(|&(_, class)| SLAB_SIZE / SIZE_CLASSES[class])
-                .sum();
+            let all_slots: usize = with_gc(|s| s.slabs.iter().map(|slab| slab.carved).sum());
             let link = offset_of!(FreeSlot, next) - GC_HEADER_SIZE;
             // Miri hashes slowly, so the slots are sorted and searched.
             let mut free = Vec::new();
@@ -5132,13 +5417,21 @@ mod tests {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         reset_runtime();
         with_gc(|s| s.stress_interval = Some(0));
-        let total = GC_HEADER_SIZE + align_gc_payload(PLAIN_META.instance_size as usize);
+        // Miri still fills all region positions. Larger slots bound its borrow-tracking cost;
+        // the native test and the all-class step tests cover the minimum slot size.
+        let payload = if cfg!(miri) {
+            1024 - GC_HEADER_SIZE
+        } else {
+            PLAIN_META.instance_size as usize
+        };
+        let allocate = || with_gc(|s| alloc_raw(s, payload, current_frame_pointer()));
+        let total = GC_HEADER_SIZE + align_gc_payload(payload);
         let class = size_class_for(total).expect("fits in a slab");
         with_gc(|s| {
             s.gc_threshold = usize::MAX;
         });
         for _ in 0..SLABS_PER_REGION * (SLAB_SIZE / SIZE_CLASSES[class]) {
-            assert!(!alloc_or_null(&PLAIN_META).is_null());
+            assert!(!allocate().is_null());
         }
         assert!(
             JRT_GC_ALLOC.free_lists[class]
@@ -5149,7 +5442,7 @@ mod tests {
         refuse_new_system_memory();
 
         let before = collections();
-        assert!(!alloc_or_null(&PLAIN_META).is_null());
+        assert!(!allocate().is_null());
         assert_eq!(collections(), before + 1);
         assert_eq!(
             with_gc(|s| (s.slabs.len(), s.empty_count)),
@@ -5376,6 +5669,41 @@ mod tests {
         assert_eq!(cushion_blocks(), CUSHION_BLOCKS - 1 - given_back);
 
         reset_runtime();
+    }
+
+    #[test]
+    fn the_cushion_serves_every_size_class_and_a_full_trace() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_runtime();
+        with_gc(|s| s.stress_interval = Some(0));
+        arm_cushion();
+        refuse_new_system_memory();
+        let place = |total: usize| {
+            let payload = total - GC_HEADER_SIZE;
+            let object = in_reserve(|| with_gc(|s| alloc_raw(s, payload, current_frame_pointer())));
+            assert!(!object.is_null());
+            // SAFETY: The fresh object has room for its class word.
+            unsafe { (*object).class_meta = &raw const PLAIN_META };
+        };
+        for size in SIZE_CLASSES {
+            place(size);
+        }
+        assert_eq!(cushion_blocks(), CUSHION_BLOCKS - NUM_SIZE_CLASSES);
+        // The array of a trace of 1,024 frames is the largest object of an error.
+        place(8 * 1024 + 48);
+        reset_runtime();
+    }
+
+    /// Generated code holds indices into the table, so a changed table needs another name.
+    #[test]
+    fn the_symbol_belongs_to_the_slot_sizes() {
+        assert_eq!(GC_ALLOC_SYMBOL, "JRT_GC_ALLOC_V4");
+        assert_eq!(
+            SIZE_CLASSES,
+            [
+                24, 32, 40, 48, 56, 64, 80, 96, 128, 136, 192, 256, 272, 512, 520, 1024, 2048, 4096
+            ]
+        );
     }
 
     #[test]

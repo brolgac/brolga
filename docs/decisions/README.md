@@ -43,7 +43,7 @@ One file per decision that shapes the project, whether the answer was yes or no.
 | [0010](0010-collections-stay-in-java.md) | Collections are written in Java, not Rust | Declined (Rust) |
 | [0011](0011-mark-region-prototype.md) | Mark-region allocation | Dropped after measurement |
 | [0012](0012-slab-prefetch.md) | Prefetch on the slab free-list pop | Dropped after measurement |
-| [0013](0013-slab-size-classes.md) | Finer slab size classes above 512 B | Dropped before building |
+| [0013](0013-slab-size-classes.md) | Finer slab size classes above 512 B | Superseded by 0237 |
 | [0014](0014-jtreg-unread-tests.md) | OpenJDK's tests run unread, behind a text scan and the container | Adopted |
 | [0015](0015-slab-bump-allocation.md) | Bump allocation in fresh slabs | Dropped after measurement |
 | [0016](0016-proven-nonnull-returns.md) | Non-null returns are proven; only natives are trusted | Adopted |
@@ -259,3 +259,4 @@ One file per decision that shapes the project, whether the answer was yes or no.
 | [0216](0216-a-constant-regular-expression-keeps-its-compiled-pattern.md) | A constant regular expression in a `String` method or `Pattern.matches` keeps its compiled pattern, up to 64 at once; keeping every pattern slowed programs that never use one again (issue 749) | Adopted |
 | [0220](0220-an-array-class-can-be-made-while-a-program-runs.md) | `Array.newInstance` takes any class, so the runtime can build an array class that no code in the program names | Adopted |
 | [0235](0235-empty-slabs-serve-every-size-and-go-back-to-the-system.md) | A slab that a collection finds empty serves any size of object, and surplus slabs go back to the system in regions of 1 MiB: 604 → 258 MB in a program whose objects change size | Adopted |
+| [0237](0237-objects-take-slots-near-their-size.md) | 18 slot sizes in place of 10, and a slab prepared 16 KiB at a time: a program whose objects change size peaks 33% lower and runs 13% faster (issue 875) | Adopted |

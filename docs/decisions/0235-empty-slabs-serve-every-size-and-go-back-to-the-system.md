@@ -10,7 +10,7 @@ A slab stayed with its size class for the life of the program, so a program whos
 - **Regions.** Ordinary slabs come from anonymous mappings of 1 MiB with fifteen positions each. The region's own header holds which positions are in use, so taking and giving back a position needs no other memory. Only a region without a slab in use is unmapped, as a whole, so nothing depends on what `madvise` promises on each system.
 - **Pool.** Each size class keeps one empty slab. The others go to a pool. A collection releases slabs that have been in the pool for two collections, down to as many as there are slabs in use and at least 16.
 - **Placement.** A slab starts at one of 64 offsets within its padded position, so that the first headers of many slabs don't share one cache set.
-- **Same size.** A pooled slab that serves its old size again keeps the chain of free slots that the sweep built. Another size writes every slot anew.
+- **Same size.** A pooled slab that serves its old size again keeps the chain of free slots that the sweep built. Another size writes its slots anew, in steps (decision 0237).
 - **Refusals.** When the system refuses memory, the pool is released before the allocation is tried again or a reserve is spent.
 
 The heap limit still counts the bytes of objects, and not mapped memory (decisions 0087 and 0099).
@@ -29,7 +29,7 @@ Each program on one core of an i9-13900HX, 30 runs after 3 warm-ups, with a heap
 - 10,000 collections with 32 full slabs take 47.9 ms in place of 53.7, and 200,000 with one slab 20.0 ms in place of 20.7.
 - One mapping for each slab, without regions, made `BenchEarlyPeak` 5% and `MapBench` 4% slower. A profile found the time in system calls and in writing the free slots of a slab again.
 - Without the 64 offsets, collections took more than 1% longer.
-- The tests cover all 100 pairs of sizes, every offset, an interrupted sweep and a refusal at each step. Fourteen of them pass under both of Miri's aliasing models.
+- The tests cover all pairs of sizes, every offset, an interrupted sweep and a refusal at each step. Fourteen of them pass under both of Miri's aliasing models.
 
 ## What is given up
 

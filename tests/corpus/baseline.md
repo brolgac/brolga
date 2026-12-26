@@ -16,8 +16,8 @@
 | snakeyaml-engine | hard | a3c49d95687c | 137 | 1 / 1 | 226 / 226 | 1069 / 1069 | 0 | 0 | 0 | 0 |
 | commons-cli | hard | d74613321325 | 36 | 1 / 1 | 46 / 47 | 591 / 593 | 3 | 3 | 1 | 0 |
 | jbock | hard | 1ccf59c277d4 | 36 | 1 / 1 | 49 / 49 | 307 / 307 | 0 | 0 | 0 | 0 |
-| gson | hard | fcd416909db2 | 85 | 1 / 1 | 172 / 208 | 1147 / 1217 | 142 | 53 | 11 | 0 |
-| teavm-classlib | candidate | 96bc6bd76fb9 | 1079 | 1 / 1 | 1341 / 1537 | 11918 / 13129 | 3196 | 801 | 8 | 136 |
+| gson | hard | fcd416909db2 | 85 | 1 / 1 | 172 / 208 | 1149 / 1217 | 135 | 51 | 11 | 0 |
+| teavm-classlib | candidate | 96bc6bd76fb9 | 1079 | 1 / 1 | 1344 / 1537 | 11926 / 13129 | 3187 | 799 | 7 | 136 |
 
 ## Failures
 
@@ -25,7 +25,7 @@ None.
 
 ## Merged Ranked Gaps (Corpus Programs, Top 40)
 
-Across avian, benchmarksgame, are-we-fast-yet, j2cl-integration, commonmark-java, minimal-json, exp4j, snakeyaml-engine, commons-cli, jbock, gson. Ranked by program classes, then sources, methods and occurrences. 62 distinct gaps in all.
+Across avian, benchmarksgame, are-we-fast-yet, j2cl-integration, commonmark-java, minimal-json, exp4j, snakeyaml-engine, commons-cli, jbock, gson. Ranked by program classes, then sources, methods and occurrences. 60 distinct gaps in all.
 
 | # | Gap | Sources | Classes | Methods | Occurrences |
 | --- | --- | --- | --- | --- | --- |
@@ -37,38 +37,38 @@ Across avian, benchmarksgame, are-we-fast-yet, j2cl-integration, commonmark-java
 | 6 | `virtual java/lang/reflect/Field.getAnnotation(Ljava/lang/Class;)Ljava/lang/annotation/Annotation; (missing class)` | 1 | 4 | 7 | 8 |
 | 7 | `class java/sql/Date` | 1 | 4 | 5 | 5 |
 | 8 | `class java/sql/Timestamp` | 1 | 4 | 5 | 5 |
-| 9 | `virtual java/lang/Class.getGenericSuperclass()Ljava/lang/reflect/Type;` | 1 | 3 | 4 | 5 |
-| 10 | `virtual java/lang/reflect/Field.getModifiers()I (missing class)` | 1 | 3 | 4 | 4 |
-| 11 | `class java/lang/reflect/Field` | 1 | 3 | 3 | 4 |
-| 12 | `virtual java/lang/reflect/InvocationTargetException.getCause()Ljava/lang/Throwable; (missing class)` | 1 | 3 | 3 | 3 |
-| 13 | `virtual java/lang/reflect/Field.get(Ljava/lang/Object;)Ljava/lang/Object; (missing class)` | 1 | 3 | 3 | 3 |
-| 14 | `virtual java/lang/Class.getDeclaredConstructor([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;` | 1 | 3 | 3 | 3 |
-| 15 | `class java/lang/reflect/InvocationTargetException` | 1 | 3 | 3 | 3 |
-| 16 | `virtual java/lang/Class.getTypeParameters()[Ljava/lang/reflect/TypeVariable;` | 1 | 2 | 3 | 3 |
-| 17 | `class java/sql/Time` | 1 | 2 | 3 | 3 |
-| 18 | `virtual java/lang/Class.getDeclaredMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;` | 1 | 2 | 2 | 4 |
-| 19 | `virtual java/lang/Class.getGenericInterfaces()[Ljava/lang/reflect/Type;` | 1 | 2 | 2 | 3 |
-| 20 | `virtual java/lang/Class.getAnnotation(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;` | 1 | 2 | 2 | 3 |
-| 21 | `special java/sql/Date.<init>(J)V (missing class)` | 1 | 2 | 2 | 2 |
-| 22 | `special java/sql/Timestamp.<init>(J)V (missing class)` | 1 | 2 | 2 | 2 |
-| 23 | `virtual java/lang/reflect/Field.getDeclaringClass()Ljava/lang/Class; (missing class)` | 1 | 2 | 2 | 2 |
-| 24 | `virtual java/lang/reflect/Field.getType()Ljava/lang/Class; (missing class)` | 1 | 2 | 2 | 2 |
-| 25 | `virtual java/lang/reflect/Field.getGenericType()Ljava/lang/reflect/Type; (missing class)` | 1 | 2 | 2 | 2 |
-| 26 | `virtual java/lang/reflect/Constructor.getParameterTypes()[Ljava/lang/Class; (missing class)` | 1 | 2 | 2 | 2 |
-| 27 | `virtual java/lang/Class.getDeclaredFields()[Ljava/lang/reflect/Field;` | 1 | 2 | 2 | 2 |
-| 28 | `class java/lang/reflect/Method` | 1 | 1 | 2 | 4 |
-| 29 | `class java/lang/reflect/Constructor` | 1 | 1 | 2 | 3 |
-| 30 | `virtual java/lang/reflect/Method.setAccessible(Z)V (missing class)` | 1 | 1 | 1 | 3 |
-| 31 | `class java/io/ObjectStreamClass` | 1 | 1 | 1 | 2 |
-| 32 | `interface java/lang/reflect/Member.getModifiers()I (missing class)` | 1 | 1 | 1 | 1 |
-| 33 | `special java/sql/Time.<init>(J)V (missing class)` | 1 | 1 | 1 | 1 |
-| 34 | `static java/lang/reflect/AccessibleObject.setAccessible([Ljava/lang/reflect/AccessibleObject;Z)V (missing class)` | 1 | 1 | 1 | 1 |
-| 35 | `virtual java/lang/invoke/SerializedLambda.getImplMethodKind()I (missing class)` | 1 | 1 | 1 | 1 |
-| 36 | `virtual java/lang/reflect/Constructor.getModifiers()I (missing class)` | 1 | 1 | 1 | 1 |
-| 37 | `virtual java/lang/reflect/Constructor.getDeclaringClass()Ljava/lang/Class; (missing class)` | 1 | 1 | 1 | 1 |
-| 38 | `virtual java/lang/reflect/Method.getDeclaringClass()Ljava/lang/Class; (missing class)` | 1 | 1 | 1 | 1 |
-| 39 | `virtual java/lang/invoke/SerializedLambda.getFunctionalInterfaceClass()Ljava/lang/String; (missing class)` | 1 | 1 | 1 | 1 |
-| 40 | `virtual java/lang/invoke/SerializedLambda.getFunctionalInterfaceMethodName()Ljava/lang/String; (missing class)` | 1 | 1 | 1 | 1 |
+| 9 | `virtual java/lang/reflect/Field.getModifiers()I (missing class)` | 1 | 3 | 4 | 4 |
+| 10 | `class java/lang/reflect/Field` | 1 | 3 | 3 | 4 |
+| 11 | `virtual java/lang/reflect/InvocationTargetException.getCause()Ljava/lang/Throwable; (missing class)` | 1 | 3 | 3 | 3 |
+| 12 | `virtual java/lang/reflect/Field.get(Ljava/lang/Object;)Ljava/lang/Object; (missing class)` | 1 | 3 | 3 | 3 |
+| 13 | `virtual java/lang/Class.getDeclaredConstructor([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;` | 1 | 3 | 3 | 3 |
+| 14 | `class java/lang/reflect/InvocationTargetException` | 1 | 3 | 3 | 3 |
+| 15 | `interface java/lang/reflect/TypeVariable.getGenericDeclaration()Ljava/lang/reflect/GenericDeclaration;` | 1 | 2 | 3 | 4 |
+| 16 | `class java/sql/Time` | 1 | 2 | 3 | 3 |
+| 17 | `virtual java/lang/Class.getDeclaredMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;` | 1 | 2 | 2 | 4 |
+| 18 | `virtual java/lang/Class.getAnnotation(Ljava/lang/Class;)Ljava/lang/annotation/Annotation;` | 1 | 2 | 2 | 3 |
+| 19 | `special java/sql/Date.<init>(J)V (missing class)` | 1 | 2 | 2 | 2 |
+| 20 | `special java/sql/Timestamp.<init>(J)V (missing class)` | 1 | 2 | 2 | 2 |
+| 21 | `virtual java/lang/reflect/Field.getDeclaringClass()Ljava/lang/Class; (missing class)` | 1 | 2 | 2 | 2 |
+| 22 | `virtual java/lang/reflect/Field.getType()Ljava/lang/Class; (missing class)` | 1 | 2 | 2 | 2 |
+| 23 | `virtual java/lang/reflect/Field.getGenericType()Ljava/lang/reflect/Type; (missing class)` | 1 | 2 | 2 | 2 |
+| 24 | `virtual java/lang/reflect/Constructor.getParameterTypes()[Ljava/lang/Class; (missing class)` | 1 | 2 | 2 | 2 |
+| 25 | `virtual java/lang/Class.getDeclaredFields()[Ljava/lang/reflect/Field;` | 1 | 2 | 2 | 2 |
+| 26 | `class java/lang/reflect/Method` | 1 | 1 | 2 | 4 |
+| 27 | `class java/lang/reflect/Constructor` | 1 | 1 | 2 | 3 |
+| 28 | `virtual java/lang/reflect/Method.setAccessible(Z)V (missing class)` | 1 | 1 | 1 | 3 |
+| 29 | `class java/io/ObjectStreamClass` | 1 | 1 | 1 | 2 |
+| 30 | `interface java/lang/reflect/Member.getModifiers()I (missing class)` | 1 | 1 | 1 | 1 |
+| 31 | `special java/sql/Time.<init>(J)V (missing class)` | 1 | 1 | 1 | 1 |
+| 32 | `static java/lang/reflect/AccessibleObject.setAccessible([Ljava/lang/reflect/AccessibleObject;Z)V (missing class)` | 1 | 1 | 1 | 1 |
+| 33 | `virtual java/lang/invoke/SerializedLambda.getImplMethodKind()I (missing class)` | 1 | 1 | 1 | 1 |
+| 34 | `virtual java/lang/reflect/Constructor.getModifiers()I (missing class)` | 1 | 1 | 1 | 1 |
+| 35 | `virtual java/lang/reflect/Constructor.getDeclaringClass()Ljava/lang/Class; (missing class)` | 1 | 1 | 1 | 1 |
+| 36 | `virtual java/lang/reflect/Method.getDeclaringClass()Ljava/lang/Class; (missing class)` | 1 | 1 | 1 | 1 |
+| 37 | `virtual java/lang/invoke/SerializedLambda.getFunctionalInterfaceClass()Ljava/lang/String; (missing class)` | 1 | 1 | 1 | 1 |
+| 38 | `virtual java/lang/invoke/SerializedLambda.getFunctionalInterfaceMethodName()Ljava/lang/String; (missing class)` | 1 | 1 | 1 | 1 |
+| 39 | `virtual java/lang/invoke/SerializedLambda.getFunctionalInterfaceMethodSignature()Ljava/lang/String; (missing class)` | 1 | 1 | 1 | 1 |
+| 40 | `virtual java/lang/invoke/SerializedLambda.getImplClass()Ljava/lang/String; (missing class)` | 1 | 1 | 1 | 1 |
 
 ## Merged Missing JDK Classes (Corpus Programs, Top 40)
 
@@ -170,10 +170,10 @@ No gaps.
 | 4 | `class java/sql/Date` | 4 | 5 | 5 |
 | 5 | `class java/sql/Timestamp` | 4 | 5 | 5 |
 | 6 | `static java/lang/Class.forName(Ljava/lang/String;)Ljava/lang/Class;` | 4 | 4 | 4 |
-| 7 | `virtual java/lang/Class.getGenericSuperclass()Ljava/lang/reflect/Type;` | 3 | 4 | 5 |
-| 8 | `virtual java/lang/reflect/Field.getModifiers()I (missing class)` | 3 | 4 | 4 |
-| 9 | `class java/lang/reflect/Field` | 3 | 3 | 4 |
-| 10 | `virtual java/lang/reflect/InvocationTargetException.getCause()Ljava/lang/Throwable; (missing class)` | 3 | 3 | 3 |
+| 7 | `virtual java/lang/reflect/Field.getModifiers()I (missing class)` | 3 | 4 | 4 |
+| 8 | `class java/lang/reflect/Field` | 3 | 3 | 4 |
+| 9 | `virtual java/lang/reflect/InvocationTargetException.getCause()Ljava/lang/Throwable; (missing class)` | 3 | 3 | 3 |
+| 10 | `virtual java/lang/reflect/Field.get(Ljava/lang/Object;)Ljava/lang/Object; (missing class)` | 3 | 3 | 3 |
 
 ### teavm-classlib
 
@@ -192,7 +192,7 @@ No gaps.
 
 ## Library: teavm-classlib
 
-Classes clean 1341 / 1537, methods clean 11918 / 13129, 3196 findings in 801 distinct gaps.
+Classes clean 1344 / 1537, methods clean 11926 / 13129, 3187 findings in 799 distinct gaps.
 
 ### Compiler Gaps
 
@@ -224,11 +224,11 @@ Coupling columns count the package's classes that reference each missing third-p
 | impl.unicode | 15 / 35 | 84 / 179 | 476 | 0 | 2 |  |  |  |  | 3 |  |  |  |  |  | 2 | 17 |  |  |
 | java.awt | 3 / 3 | 12 / 12 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.io | 49 / 54 | 537 / 590 | 79 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  | 4 |  |
-| java.lang | 87 / 120 | 1058 / 1320 | 570 | 0 | 1 |  |  | 8 | 7 |  | 4 |  | 4 | 4 |  |  | 4 | 8 |  |
+| java.lang | 88 / 120 | 1062 / 1320 | 565 | 0 | 0 |  |  | 8 | 7 |  | 4 |  | 4 | 4 |  |  | 4 | 8 |  |
 | java.lang.annotation | 7 / 7 | 10 / 10 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.lang.invoke | 10 / 11 | 30 / 31 | 1 | 0 | 1 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.lang.ref | 4 / 7 | 20 / 34 | 15 | 0 | 0 |  |  |  |  |  |  |  |  | 1 |  |  |  | 2 |  |
-| java.lang.reflect | 10 / 25 | 67 / 148 | 305 | 0 | 1 |  |  |  | 2 |  | 1 |  | 2 |  |  |  |  | 11 |  |
+| java.lang.reflect | 12 / 25 | 71 / 148 | 301 | 0 | 0 |  |  |  | 2 |  | 1 |  | 2 |  |  |  |  | 11 |  |
 | java.math | 12 / 12 | 286 / 286 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.net | 14 / 14 | 190 / 190 | 0 | 0 | 0 |  |  |  |  |  |  |  |  |  |  |  |  |  |  |
 | java.net.impl | 2 / 3 | 18 / 22 | 18 | 0 | 0 |  |  |  |  |  |  |  | 1 | 1 |  |  |  |  |  |
@@ -311,14 +311,13 @@ Coupling columns count the package's classes that reference each missing third-p
 
 | # | Class | Classes | Methods |
 | --- | --- | --- | --- |
-| 1 | `java/lang/annotation/Annotation` | 4 | 9 |
-| 2 | `org/w3c/dom/Element` | 2 | 2 |
-| 3 | `org/w3c/dom/NodeList` | 1 | 3 |
-| 4 | `java/lang/invoke/MethodHandleInfo` | 1 | 1 |
-| 5 | `java/nio/file/ProviderNotFoundException` | 1 | 1 |
-| 6 | `java/util/zip/ZipEntry` | 1 | 1 |
-| 7 | `java/util/zip/ZipInputStream` | 1 | 1 |
-| 8 | `org/w3c/dom/Node` | 1 | 1 |
+| 1 | `org/w3c/dom/Element` | 2 | 2 |
+| 2 | `org/w3c/dom/NodeList` | 1 | 3 |
+| 3 | `java/lang/invoke/MethodHandleInfo` | 1 | 1 |
+| 4 | `java/nio/file/ProviderNotFoundException` | 1 | 1 |
+| 5 | `java/util/zip/ZipEntry` | 1 | 1 |
+| 6 | `java/util/zip/ZipInputStream` | 1 | 1 |
+| 7 | `org/w3c/dom/Node` | 1 | 1 |
 
 ### Missing Third-Party Classes by Package
 
