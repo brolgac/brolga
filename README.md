@@ -156,7 +156,7 @@ This is a simplified list. For more details, see [docs/jdk-differences.md](./doc
 | Dates and numbers in other languages | [#474](https://github.com/brolgac/brolga/issues/474) | |
 | Files and standard streams | ✅ | |
 | Threads, locks, executors and concurrent collections | ✅ | Threads take turns on one core |
-| Threads running in parallel | [0.6](https://github.com/brolgac/brolga/milestone/16) | |
+| Threads running in parallel | [0.7](https://github.com/brolgac/brolga/milestone/16) | |
 | Shutdown hooks and signals | ✅ | |
 | Class path resources and `ServiceLoader` | ✅ | Built into the binary |
 | Networking | ⚠️ | TCP sockets on Linux. macOS and the rest come in [0.3](https://github.com/brolgac/brolga/milestone/13) |
