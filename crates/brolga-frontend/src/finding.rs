@@ -438,13 +438,15 @@ pub enum FindingKind {
     /// which is final, or which names no superclass, or a subtype of such a class. javac writes
     /// neither, and the JVM refuses to load both.
     UnloadableSuperclass(UnloadableSuperclass),
-    /// A member instruction that contradicts the kind of what it names, where the compiler
-    /// cannot show that the caller has access. The JVM checks access first (JVMS 5.4.4), so it
-    /// may throw `IllegalAccessError` in place of `IncompatibleClassChangeError`.
+    /// A use of a class or member that the class using it may not access (JVMS 5.4.4), which
+    /// takes classes compiled apart. The JVM throws `IllegalAccessError` or `VerifyError`.
     UnprovenAccess {
         owner: String,
-        name: String,
-        descriptor: String,
+        /// The member's name and descriptor, both `None` when the class itself is used.
+        name: Option<String>,
+        descriptor: Option<String>,
+        /// The class that declares `owner` as a supertype, which the JVM therefore cannot load.
+        subtype: Option<String>,
     },
     /// An `ObjectMethods`, `StringConcatFactory` or `SwitchBootstraps` call site whose bootstrap
     /// data do not fit its descriptor or its class. The compiler expands these sites itself, and
@@ -687,6 +689,7 @@ pub enum LoadFailure {
     WrongSupertype(WrongSupertype),
     MissingSupertype(MissingSupertype),
     UnloadableSuperclass(UnloadableSuperclass),
+    InaccessibleSupertype { class: String, supertype: String },
 }
 
 impl From<LoadFailure> for FindingKind {
@@ -695,6 +698,12 @@ impl From<LoadFailure> for FindingKind {
             LoadFailure::WrongSupertype(found) => Self::WrongSupertype(found),
             LoadFailure::MissingSupertype(found) => Self::MissingSupertype(found),
             LoadFailure::UnloadableSuperclass(found) => Self::UnloadableSuperclass(found),
+            LoadFailure::InaccessibleSupertype { class, supertype } => Self::UnprovenAccess {
+                owner: supertype,
+                name: None,
+                descriptor: None,
+                subtype: Some(class),
+            },
         }
     }
 }
@@ -1070,14 +1079,19 @@ impl fmt::Display for FindingKind {
                 owner,
                 name,
                 descriptor,
+                subtype,
             } => {
-                // A method's descriptor opens with its parameter list. A field's does not.
-                let separator = if descriptor.starts_with('(') { "" } else { ":" };
-                write!(
-                    f,
-                    "the compiler cannot show that this class may access \
-                     {owner}.{name}{separator}{descriptor}, which the JVM checks first"
-                )
+                match subtype {
+                    Some(subtype) => write!(f, "{subtype} may not access its supertype ")?,
+                    None => f.write_str("this class may not access ")?,
+                }
+                f.write_str(owner)?;
+                if let (Some(name), Some(descriptor)) = (name, descriptor) {
+                    // A method's descriptor opens with its parameter list. A field's does not.
+                    let separator = if descriptor.starts_with('(') { "" } else { ":" };
+                    write!(f, ".{name}{separator}{descriptor}")?;
+                }
+                f.write_str(", which was changed after its user was compiled")
             }
             Self::DynamicServiceLoad { descriptor } => write!(
                 f,
@@ -1652,8 +1666,9 @@ mod tests {
             }),
             FindingKind::UnprovenAccess {
                 owner: s("lib/C"),
-                name: s("f"),
-                descriptor: s("I"),
+                name: Some(s("f")),
+                descriptor: Some(s("I")),
+                subtype: None,
             },
             FindingKind::BootstrapSiteMismatch {
                 site: BootstrapMismatch::SwitchLabel {

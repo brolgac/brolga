@@ -806,12 +806,20 @@ fn human_message(kind: &FindingKind) -> String {
             owner,
             name,
             descriptor,
+            subtype,
         } => {
-            let separator = if descriptor.starts_with('(') { "" } else { ":" };
-            format!(
-                "the compiler cannot show that this class may access {owner}.{name}{separator}{}, which the JVM checks first",
-                java_descriptor(descriptor)
-            )
+            let user = match subtype {
+                Some(subtype) => format!("{subtype} may not access its supertype "),
+                None => "this class may not access ".to_owned(),
+            };
+            let member = match (name, descriptor) {
+                (Some(name), Some(descriptor)) => {
+                    let separator = if descriptor.starts_with('(') { "" } else { ":" };
+                    format!(".{name}{separator}{}", java_descriptor(descriptor))
+                }
+                _ => String::new(),
+            };
+            format!("{user}{owner}{member}, which was changed after its user was compiled")
         }
         _ => kind.to_string(),
     }
@@ -1762,8 +1770,9 @@ mod tests {
             let finding = Finding::unsupported(
                 FindingKind::UnprovenAccess {
                     owner: owner.to_owned(),
-                    name: name.to_owned(),
-                    descriptor: descriptor.to_owned(),
+                    name: Some(name.to_owned()),
+                    descriptor: Some(descriptor.to_owned()),
+                    subtype: None,
                 },
                 FindingLocation {
                     class: "Bill".to_owned(),

@@ -7,8 +7,8 @@ use brolga_frontend::{
     ClassInfo, LoadFailure, Nesting, ProgramMetadata, SupertypeEdge, mangle_class_meta_symbol,
 };
 use brolga_rt::gc::{
-    ClassRelations, FAULT_INCOMPATIBLE, FAULT_MISSING, LoadFault, NESTING_ANONYMOUS, NESTING_LOCAL,
-    NESTING_MEMBER, NESTING_TOP_LEVEL,
+    ClassRelations, FAULT_ACCESS, FAULT_INCOMPATIBLE, FAULT_MISSING, LoadFault, NESTING_ANONYMOUS,
+    NESTING_LOCAL, NESTING_MEMBER, NESTING_TOP_LEVEL,
 };
 use cranelift_module::{DataDescription, DataId, Linkage, Module};
 use rustc_hash::FxHashMap;
@@ -67,6 +67,22 @@ fn enclosing_fault(metadata: &ProgramMetadata, info: &ClassInfo) -> Option<Fault
                 found.class, found.supertype
             ),
         }),
+        LoadFailure::InaccessibleSupertype { class, supertype } => {
+            // HotSpot's words for two classes of the unnamed module.
+            let edge = if metadata.is_interface(supertype) {
+                "superinterface"
+            } else {
+                "superclass"
+            };
+            let (class, supertype) = (class.replace('/', "."), supertype.replace('/', "."));
+            Fault {
+                kind: FAULT_ACCESS,
+                text: format!(
+                    "class {class} cannot access its {edge} {supertype} ({class} and \
+                     {supertype} are in unnamed module of loader 'app')"
+                ),
+            }
+        }
         LoadFailure::UnloadableSuperclass(found) => incompatible(format!(
             "class {} has a superclass that no class may have",
             found.class

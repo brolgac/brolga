@@ -1,4 +1,5 @@
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     os::unix::fs::PermissionsExt,
@@ -1572,7 +1573,12 @@ fn check_mode_clean_on_all_differential_fixtures() {
         })
         .map(|f| Box::new(move || check_fixture(f)) as Box<dyn Fn() + Sync>)
         .collect();
-    for name in ["ChangedMembers", "FieldLookupOrder", "SlotSelection"] {
+    for name in [
+        "AccessStillAllowed",
+        "ChangedMembers",
+        "FieldLookupOrder",
+        "SlotSelection",
+    ] {
         jobs.push(Box::new(move || assert_staged_fixture_check_clean(name)));
     }
     // Each folder under `packages/` is one program whose classes span several packages.
@@ -1687,6 +1693,7 @@ fn finding_programs(path: &Path) -> Vec<FindingProgram> {
         // The libraries that other fixtures compile against.
         "changed-library" | "patched-jdk" => Vec::new(),
         "ChangedAccess" | "ChangedSupertypes" | "VersionSkew" => vec![staged(path, name)],
+        "ChangedKinds" | "ChangedVisibility" | "NestHostFailure" => vec![staged(path, "b/Main")],
         "ChangedLibraryMembers" => vec![patched("changed-library")],
         "NewAbstractLibraryClass" | "NewAbstractLibraryClassRef" => vec![patched("patched-jdk")],
         "staged" => [
@@ -5984,19 +5991,20 @@ fn changed_members_out_of_reach_are_findings() {
             assert!(finding.location.line.is_some(), "{finding}");
             (
                 finding.location.method_name.as_str(),
-                format!("{owner}.{name}"),
+                name.as_ref()
+                    .map_or_else(|| owner.clone(), |name| format!("{owner}.{name}")),
             )
         })
         .collect();
     found.sort();
     let expected = [
-        ("classNowHidden", "other/Narrowed.go"),
-        ("classNowHiddenInterface", "other/Open.go"),
+        ("classNowHidden", "other/Narrowed"),
+        ("classNowHiddenInterface", "other/Open"),
         ("fieldNowPackageElsewhere", "other/Wide.value"),
         ("fieldNowStaticPrivate", "Members.field"),
         ("instanceNowStaticPrivate", "Members.instance"),
         ("methodNowPackageElsewhere", "other/Wide.go"),
-        ("nestedFlagCleared", "other/Nest$Open.go"),
+        ("nestedFlagCleared", "other/Nest$Open"),
         ("staticFieldNowPrivate", "Members.shared"),
         ("staticNowInstancePrivate", "Members.fixed"),
     ];
@@ -6004,6 +6012,236 @@ fn changed_members_out_of_reach_are_findings() {
         found,
         expected.map(|(method, member)| (method, member.to_owned()))
     );
+}
+
+/// Every kind of use of a class or member that stopped being accessible after its user was
+/// compiled: one class of `ChangedVisibility` each. The JVM says which uses it refuses. The
+/// uses it allows are in the same file, so that they stay free of findings.
+#[test]
+fn uses_that_lost_their_access_are_findings_where_the_jvm_throws() {
+    /// Uses that are refused here although the JVM runs them: it resolves no class for a `null`
+    /// or for a handler that nothing throws to, and its verifier sees that a local declared as
+    /// the superclass holds the subclass.
+    const ONLY_REFUSED_HERE: [&str; 4] = [
+        "CNullCheckcast",
+        "CNullInstanceof",
+        "CSubInBaseLocal",
+        "CUnthrownCatch",
+    ];
+    let (dir, class_paths) =
+        compile_staged(&workspace_root().join("tests/fixtures/findings/ChangedVisibility"));
+    let jvm = oracle::java()
+        .current_dir(dir.path())
+        .args(["-cp", ".", "b.Main"])
+        .output()
+        .expect("failed to run java");
+    assert!(jvm.status.success(), "{jvm:?}");
+    let outcomes: BTreeMap<String, String> = String::from_utf8_lossy(&jvm.stdout)
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(class, _)| class.starts_with('C'))
+        .map(|(class, outcome)| (class.to_owned(), outcome.to_owned()))
+        .collect();
+    let errors = [
+        "BootstrapMethodError",
+        "IllegalAccessError",
+        "VerifyError",
+        "ok",
+    ];
+    for (class, outcome) in &outcomes {
+        assert!(errors.contains(&outcome.as_str()), "{class}: {outcome}");
+    }
+
+    let binaries: Vec<Vec<u8>> = class_paths
+        .iter()
+        .map(|p| fs::read(p).expect("failed to read .class"))
+        .collect();
+    let report = check_reachable_program_bytes_with_stdlib(&binaries, stdlib_classes(), "b/Main")
+        .expect("findings, not a failure");
+    let refused: BTreeSet<String> = all_program_findings(&report)
+        .into_iter()
+        .map(|finding| {
+            assert!(
+                matches!(finding.kind, FindingKind::UnprovenAccess { .. }),
+                "{finding}"
+            );
+            // A use in a nested class is one of the case around it.
+            let class = finding.location.class.trim_start_matches("b/");
+            class.split('$').next().unwrap_or(class).to_owned()
+        })
+        // A class that cannot be loaded is also refused in its own constructor.
+        .filter(|class| outcomes.contains_key(class))
+        .collect();
+    let expected: BTreeSet<String> = outcomes
+        .iter()
+        .filter(|(class, outcome)| *outcome != "ok" || ONLY_REFUSED_HERE.contains(&class.as_str()))
+        .map(|(class, _)| class.clone())
+        .collect();
+    assert_eq!(refused, expected);
+}
+
+/// Every private use between two classes of a nest, in one program of `NestHostFailure` for each
+/// way their host can fail, and one with a sound host. The JVM says which uses it refuses, and
+/// those are the findings. A damaged file is the command line's to set aside, so this runs it.
+#[test]
+fn private_uses_through_a_failed_nest_host_are_findings_where_the_jvm_throws() {
+    let fixture = workspace_root().join("tests/fixtures/findings/NestHostFailure");
+    let (dir, _) = compile_staged(&fixture);
+    let classes = dir.path();
+
+    // These hosts are replaced by ones that list only some of the classes that claim them.
+    let hosts = TempDir::new().expect("temp dir");
+    let mut sources = Vec::new();
+    collect_files_with_ext(&fixture.join("hosts"), "java", &mut sources);
+    sources.sort();
+    let javac = javac_command()
+        .arg("-d")
+        .arg(hosts.path())
+        .args(&sources)
+        .cached_output()
+        .expect("failed to invoke javac");
+    assert!(javac.status.success(), "{javac:?}");
+    for host in ["UnlistedBoth", "UnlistedOwner", "UnlistedUser"] {
+        let file = format!("b/{host}.class");
+        fs::copy(hosts.path().join(&file), classes.join(&file)).expect("replace a host");
+    }
+    for gone in ["a/Gone", "a/Gone2", "b/Missing"] {
+        fs::remove_file(classes.join(format!("{gone}.class"))).expect("remove a class");
+    }
+    for damaged in ["a/Broken", "b/Damaged"] {
+        let path = classes.join(format!("{damaged}.class"));
+        let bytes = fs::read(&path).expect("read a class");
+        fs::write(&path, &bytes[..bytes.len() / 2]).expect("truncate a class");
+    }
+    // `b/Moved` and the classes that claim it name a host in another package, `c/Moved`.
+    fs::create_dir(classes.join("c")).expect("a package folder");
+    for entry in fs::read_dir(classes.join("b")).expect("the package") {
+        let path = entry.expect("a class").path();
+        if path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("Moved"))
+        {
+            let mut bytes = fs::read(&path).expect("read a class");
+            // The constant pool entry of the name `b/Moved`: tag, length and text.
+            let entry = b"\x01\x00\x07b/Moved";
+            while let Some(at) = bytes.windows(entry.len()).position(|w| w == entry) {
+                bytes[at + 3] = b'c';
+            }
+            fs::write(&path, bytes).expect("rename a host");
+        }
+    }
+    fs::rename(classes.join("b/Moved.class"), classes.join("c/Moved.class")).expect("move");
+
+    let jvm = oracle::java()
+        .current_dir(classes)
+        .args(["-cp", ".", "b.Main"])
+        .output()
+        .expect("failed to run java");
+    assert!(jvm.status.success(), "{jvm:?}");
+    let mut uses = BTreeSet::new();
+    let mut thrown = BTreeSet::new();
+    for line in String::from_utf8_lossy(&jvm.stdout).lines() {
+        let [host, method, outcome] = line.split(' ').collect::<Vec<_>>()[..] else {
+            panic!("{line}");
+        };
+        let found = (format!("b/{host}$Y"), method.to_owned());
+        match outcome {
+            // The use on `null` passed the access check.
+            "ok" | "NullPointerException" => {}
+            "IllegalAccessError" => {
+                thrown.insert(found.clone());
+            }
+            _ => panic!("{line}"),
+        }
+        uses.insert(found);
+    }
+    assert!(!thrown.is_empty() && thrown.len() < uses.len());
+
+    let check = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .args([
+            "--no-project",
+            "--check",
+            "--format=json",
+            "--main",
+            "b.Main",
+        ])
+        .arg("--stdlib")
+        .arg(stdlib_classes_dir())
+        .arg("-cp")
+        .arg(classes)
+        .output()
+        .expect("run brolgac");
+    let report: serde_json::Value = serde_json::from_slice(&check.stdout).expect("a JSON report");
+    let mut refused = BTreeSet::new();
+    for class in report["program_classes"].as_array().expect("classes") {
+        for method in class["methods"].as_array().expect("methods") {
+            let found = (
+                class["class"].as_str().expect("a name").to_owned(),
+                method["name"].as_str().expect("a name").to_owned(),
+            );
+            let findings = method["findings"].as_array().expect("findings");
+            if !findings.is_empty() && uses.contains(&found) {
+                refused.insert(found);
+            }
+        }
+    }
+    assert_eq!(refused, thrown);
+}
+
+/// Uses of a class that became an interface, or the other way round, and of a method that
+/// changed between static and instance: one method of `ChangedKinds` each. A wrong kind stops
+/// the JVM before it looks for the method, so a call on a class it may access is no finding,
+/// whatever became of the method. A method reference there is one, for the kind alone.
+#[test]
+fn a_class_of_the_other_kind_is_not_refused_for_access_to_its_methods() {
+    let (dir, class_paths) =
+        compile_staged(&workspace_root().join("tests/fixtures/findings/ChangedKinds"));
+    let jvm = oracle::java()
+        .current_dir(dir.path())
+        .args(["-cp", ".", "b.Main"])
+        .output()
+        .expect("failed to run java");
+    assert!(jvm.status.success(), "{jvm:?}");
+    let mut expected = BTreeMap::new();
+    let mut uses = 0;
+    for line in String::from_utf8_lossy(&jvm.stdout).lines() {
+        let (name, outcome) = line.split_once(' ').expect("a use and its outcome");
+        let method = name[..1].to_lowercase() + &name[1..];
+        let kind = match outcome {
+            "IllegalAccessError" => Some("UnprovenAccess"),
+            "IncompatibleClassChangeError" if name.ends_with("Ref") => {
+                Some("LambdaImplementationMismatch")
+            }
+            // A `new` of an interface throws `InstantiationError`.
+            "IncompatibleClassChangeError" | "InstantiationError" | "NullPointerException" => None,
+            "ok" => None,
+            _ => panic!("{line}"),
+        };
+        uses += 1;
+        if let Some(kind) = kind {
+            expected.insert(method, kind);
+        }
+    }
+    assert!(!expected.is_empty() && expected.len() < uses);
+
+    let report = check_reachable_program_bytes_with_stdlib(
+        &read_classes(&class_paths),
+        stdlib_classes(),
+        "b/Main",
+    )
+    .expect("findings, not a failure");
+    let found: BTreeMap<String, &str> = all_program_findings(&report)
+        .into_iter()
+        .map(|finding| {
+            let kind = match finding.kind {
+                FindingKind::UnprovenAccess { .. } => "UnprovenAccess",
+                FindingKind::LambdaImplementationMismatch { .. } => "LambdaImplementationMismatch",
+                _ => panic!("{finding}"),
+            };
+            (finding.location.method_name.clone(), kind)
+        })
+        .collect();
+    assert_eq!(found, expected);
 }
 
 /// The findings of both check modes on a fixture, the one from `main` first.

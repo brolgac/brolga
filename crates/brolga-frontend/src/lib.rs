@@ -1,5 +1,6 @@
 //! Bytecode frontend lifting Java 25 class files into the high-level `java` dialect.
 
+mod access;
 mod bootstrap_check;
 pub mod bundles;
 mod class_version;

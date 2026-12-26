@@ -26,13 +26,17 @@ use pliron::{
     value::{DefiningEntity, Value},
 };
 use ristretto_classfile::{
-    ClassFile, Constant, ConstantPool, Method, MethodAccessFlags,
+    ClassFile, Constant, ConstantPool, Method, MethodAccessFlags, ReferenceKind,
     attributes::{ArrayType, Attribute, Instruction},
 };
 
 use crate::{
-    FrontendError, bundles,
-    descriptor::{JvmType, MethodSignature, parse_field_descriptor, parse_method_descriptor},
+    FrontendError,
+    access::Access,
+    bundles,
+    descriptor::{
+        JvmType, MethodSignature, element_class, parse_field_descriptor, parse_method_descriptor,
+    },
     facts::{ClassFacts, StaticValue, is_package_info},
     finding::{
         BytecodeSite, CallKind, CheckedClassInfo, CheckedMethodInfo, CodeOffsets, ConstantKind,
@@ -48,7 +52,8 @@ use crate::{
         ConcatConstArg, IndySite, LAMBDA_INSTANCE_FIELD, LambdaSiteMap, RECIPE_TAG_ARG,
         RECIPE_TAG_CONST, RecordField, RecordMethodKind, ResolvedIndy, SwitchKind, SwitchLabel,
         SynthesizedLambda, emit_lambda_clinit, emit_lambda_init, emit_lambda_sam, emit_unbox,
-        jvm_type_descriptor, name_lambdas, resolve_dynamic_bootstrap, resolve_indy,
+        handle_names_interface, jvm_type_descriptor, name_lambdas, resolve_dynamic_bootstrap,
+        resolve_indy,
     },
     is_jdk_class, is_library_class,
     java_dialect::{
@@ -70,7 +75,9 @@ use crate::{
     locking, logging_format, mangle_field_symbol, mangle_method_symbol,
     message_format::{self, MESSAGE_FORMAT, Needs},
     null_messages::{self, LocalName, LocalNames, NullAction, NullMessage, Sources},
-    regex_calls, services, spliterator_streams,
+    regex_calls,
+    resolve::package_of,
+    services, spliterator_streams,
 };
 
 mod method_handle;
@@ -1221,28 +1228,52 @@ struct ResolvedHandler {
     catch_class: Option<String>,
 }
 
-/// Whether any instruction stores to local 0.
-fn stores_local_zero(instructions: &[Instruction]) -> bool {
-    instructions.iter().any(|instruction| {
-        matches!(
-            instruction,
-            Instruction::Istore_0
-                | Instruction::Lstore_0
-                | Instruction::Fstore_0
-                | Instruction::Dstore_0
-                | Instruction::Astore_0
-                | Instruction::Istore(0)
-                | Instruction::Lstore(0)
-                | Instruction::Fstore(0)
-                | Instruction::Dstore(0)
-                | Instruction::Astore(0)
-                | Instruction::Istore_w(0)
-                | Instruction::Lstore_w(0)
-                | Instruction::Fstore_w(0)
-                | Instruction::Dstore_w(0)
-                | Instruction::Astore_w(0)
-        )
+/// Whether any instruction stores to local `slot`.
+fn stores_local(instructions: &[Instruction], slot: u16) -> bool {
+    use Instruction as I;
+    let byte = u8::try_from(slot).ok();
+    instructions.iter().any(|instruction| match instruction {
+        I::Istore_0 | I::Lstore_0 | I::Fstore_0 | I::Dstore_0 | I::Astore_0 => slot == 0,
+        I::Istore_1 | I::Lstore_1 | I::Fstore_1 | I::Dstore_1 | I::Astore_1 => slot == 1,
+        I::Istore_2 | I::Lstore_2 | I::Fstore_2 | I::Dstore_2 | I::Astore_2 => slot == 2,
+        I::Istore_3 | I::Lstore_3 | I::Fstore_3 | I::Dstore_3 | I::Astore_3 => slot == 3,
+        I::Istore(s) | I::Lstore(s) | I::Fstore(s) | I::Dstore(s) | I::Astore(s) => {
+            Some(*s) == byte
+        }
+        I::Istore_w(s) | I::Lstore_w(s) | I::Fstore_w(s) | I::Dstore_w(s) | I::Astore_w(s) => {
+            *s == slot
+        }
+        _ => false,
     })
+}
+
+/// The static arguments of the call site that constant `index` names, as constant pool indices.
+fn bootstrap_arguments<'c>(cf: &'c ClassFile<'_>, index: u16) -> &'c [u16] {
+    let Some(Constant::InvokeDynamic {
+        bootstrap_method_attr_index,
+        ..
+    }) = cf.constant_pool.get(index)
+    else {
+        return &[];
+    };
+    cf.attributes
+        .iter()
+        .find_map(|attribute| match attribute {
+            Attribute::BootstrapMethods { methods, .. } => {
+                methods.get(usize::from(*bootstrap_method_attr_index))
+            }
+            _ => None,
+        })
+        .map_or(&[], |method| method.arguments.as_slice())
+}
+
+/// The member that an instruction uses on an object of this class only, and how many operands
+/// lie above that object.
+struct ReceiverNeed {
+    above: usize,
+    owner: String,
+    name: String,
+    descriptor: String,
 }
 
 /// The annotation by which a library method asks its callers to take it in.
@@ -1442,8 +1473,10 @@ fn lift_method(
         sig: &sig,
         uninit_strings: FxHashMap::default(),
         merge_incoming: FxHashMap::default(),
+        receiver_needs: FxHashMap::default(),
+        receivers: Vec::new(),
         uninit_objects: FxHashMap::default(),
-        this_is_local_zero: !is_static && !stores_local_zero(instructions),
+        this_is_local_zero: !is_static && !stores_local(instructions, 0),
         entry_origins: FxHashMap::default(),
         pending_init: None,
         describes: !is_library_class(class_name),
@@ -1461,11 +1494,12 @@ fn lift_method(
             lifter.check_loadable()?;
         }
         if !is_library_class(lifter.class_name) {
-            lifter.check_private_access()?;
+            lifter.check_access()?;
         }
         while let Some(block_pc) = lifter.worklist.pop_front() {
             lifter.lift_block(block_pc)?;
         }
+        lifter.check_receivers(&full_jvm_params)?;
         lifter.report_absent_catch_types();
         lifter.describe_dereferences(code_attrs, is_static, next_slot, &full_jvm_params)?;
         Ok(())
@@ -1601,6 +1635,11 @@ struct MethodLifter<'a> {
     /// For each block argument, the values the edges lifted so far pass to it, in lifting order.
     /// A later edge can still add one, so only an answer that is safe on part of them may use it.
     merge_incoming: FxHashMap<Value, Vec<Value>>,
+    /// The instructions that may use their member only on an object of this class, by
+    /// instruction index (`Access::OwnReceiver`).
+    receiver_needs: FxHashMap<usize, ReceiverNeed>,
+    /// The receiver each of those instructions was lifted with.
+    receivers: Vec<(usize, Value)>,
     /// Objects a `new` created whose constructor has not run yet, each with the pc of its `new`
     /// and its class. As for strings, copies that cross an edge become block arguments with the
     /// same origin. JVMS 4.10.1.9 lets such a value reach only its constructor call, the
@@ -1851,6 +1890,12 @@ impl<'a> MethodLifter<'a> {
                 && let Some(&reference) = stack.iter().rev().nth(below)
             {
                 self.dereferences.push((pc, action, reference));
+            }
+            if !self.receiver_needs.is_empty()
+                && let Some(need) = self.receiver_needs.get(&pc)
+                && let Some(&receiver) = stack.iter().rev().nth(need.above)
+            {
+                self.receivers.push((pc, receiver));
             }
             let outcome = self.lift_instruction(&mut bb, &mut stack, pc, instr)?;
             if self.describes
@@ -3506,7 +3551,6 @@ impl<'a> MethodLifter<'a> {
         pc: usize,
     ) -> Result<Option<StepOutcome>, FrontendError> {
         let mismatch = self.metadata.method_mismatch(
-            self.class_name,
             invoke,
             interface_ref,
             &site.owner,
@@ -3518,9 +3562,6 @@ impl<'a> MethodLifter<'a> {
             Some(Mismatch::Throws(message)) => self
                 .lift_new_error(bb, CLASS_CHANGE_ERROR, &message, pc)
                 .map(Some),
-            Some(Mismatch::UnprovenAccess) => {
-                Err(self.unproven_access(&site.owner, &site.name, &site.descriptor, pc))
-            }
             Some(Mismatch::Refused) => {
                 Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
                     FindingKind::UnresolvedMethod {
@@ -3551,17 +3592,14 @@ impl<'a> MethodLifter<'a> {
         descriptor: &str,
         pc: usize,
     ) -> Result<Option<StepOutcome>, FrontendError> {
-        let mismatch =
-            self.metadata
-                .field_mismatch(self.class_name, needs_static, owner, name, descriptor);
+        let mismatch = self
+            .metadata
+            .field_mismatch(needs_static, owner, name, descriptor);
         match mismatch {
             None => Ok(None),
             Some(Mismatch::Throws(message)) => self
                 .lift_new_error(bb, CLASS_CHANGE_ERROR, &message, pc)
                 .map(Some),
-            Some(Mismatch::UnprovenAccess) => {
-                Err(self.unproven_access(owner, name, descriptor, pc))
-            }
             Some(Mismatch::Refused) => unreachable!("no field mismatch is refused"),
         }
     }
@@ -3569,15 +3607,15 @@ impl<'a> MethodLifter<'a> {
     fn unproven_access(
         &self,
         owner: &str,
-        name: &str,
-        descriptor: &str,
+        member: Option<(&str, &str)>,
         pc: usize,
     ) -> FrontendError {
         FrontendError::Unsupported(Box::new(Finding::unsupported(
             FindingKind::UnprovenAccess {
                 owner: owner.to_owned(),
-                name: name.to_owned(),
-                descriptor: descriptor.to_owned(),
+                name: member.map(|(name, _)| name.to_owned()),
+                descriptor: member.map(|(_, descriptor)| descriptor.to_owned()),
+                subtype: None,
             },
             self.location_for_pc(pc),
         )))
@@ -3605,12 +3643,19 @@ impl<'a> MethodLifter<'a> {
         Ok(())
     }
 
-    /// Refuses the method if an instruction uses a private member of another class that the
-    /// JVM would not let it use, because the two classes are not in one nest (JVMS §5.4.4).
-    /// A class reaches the check only when it names a nest itself, as each class that javac
-    /// lets use another's private members does.
-    fn check_private_access(&self) -> Result<(), FrontendError> {
+    /// Refuses the method if an instruction or a handler uses a class or member that this class
+    /// may not access (JVMS §5.4.4), and notes the instructions whose receiver decides it. The
+    /// class library is compiled together, and what `javac` lets a program use of the JDK is
+    /// public or protected, so neither is checked.
+    fn check_access(&mut self) -> Result<(), FrontendError> {
         for (pc, instruction) in self.instructions.iter().enumerate() {
+            if let Instruction::Invokedynamic(index) = instruction {
+                self.check_call_site_access(*index, pc)?;
+                continue;
+            }
+            for class in self.classes_named(pc, instruction)? {
+                self.check_class_access(&class, pc)?;
+            }
             match instruction {
                 Instruction::Getfield(index)
                 | Instruction::Putfield(index)
@@ -3618,54 +3663,231 @@ impl<'a> MethodLifter<'a> {
                 | Instruction::Putstatic(index) => {
                     let (class, name_and_type) = self.cp.try_get_field_ref(*index)?;
                     let owner = self.cp.try_get_class(*class)?.to_str_lossy();
-                    if self.may_need_nest(&owner) {
-                        let (name, descriptor) = self.member_name(*name_and_type)?;
-                        if let Some(field) = self.metadata.resolve_field(&owner, &name, &descriptor)
-                            && field.field.visibility == Visibility::Private
-                        {
-                            self.check_nestmate(
-                                &field.declarer.name,
-                                (&owner, &name, &descriptor),
-                                pc,
-                            )?;
-                        }
+                    if is_library_class(&owner) {
+                        continue;
                     }
+                    let (name, descriptor) = self.member_name(*name_and_type)?;
+                    let Some(found) = self.metadata.resolve_field(&owner, &name, &descriptor)
+                    else {
+                        continue;
+                    };
+                    let access = self.member_access(
+                        &owner,
+                        &found.declarer.name,
+                        found.field.visibility,
+                        found.is_static,
+                    );
+                    // A `putfield` has the value above the object.
+                    let above = match instruction {
+                        Instruction::Getfield(_) => Some(0),
+                        Instruction::Putfield(_) => Some(1),
+                        _ => None,
+                    };
+                    let member = (owner.as_ref(), name.as_ref(), descriptor.as_ref());
+                    let private = found.field.visibility == Visibility::Private;
+                    let declarer = &found.declarer.name;
+                    self.apply_access(access, declarer, member, private, above, pc)?;
                 }
                 Instruction::Invokevirtual(index)
                 | Instruction::Invokespecial(index)
                 | Instruction::Invokestatic(index)
                 | Instruction::Invokeinterface(index, _) => {
-                    let (class, name_and_type, _) = self.either_method_ref(*index)?;
+                    let (class, name_and_type, interface_ref) = self.either_method_ref(*index)?;
                     let owner = self.cp.try_get_class(class)?.to_str_lossy();
-                    if self.may_need_nest(&owner) {
-                        let (name, descriptor) = self.member_name(name_and_type)?;
-                        self.check_private_method((&owner, &name, &descriptor), pc)?;
+                    if self.metadata.wrong_kind(&owner, interface_ref) {
+                        continue;
                     }
-                }
-                Instruction::Invokedynamic(_) => {
-                    let site = IndySite {
-                        method: self.method_id.clone(),
-                        bytecode_offset: self.offsets.byte_offset(pc),
-                    };
-                    if let Some(lambda) = self.lambda_sites.get(&site)
-                        && self.may_need_nest(&lambda.impl_owner)
+                    let (name, descriptor) = self.member_name(name_and_type)?;
+                    let found = self.metadata.resolve_method(&owner, &name, &descriptor);
+                    // The JVM resolves the classes of a signature polymorphic call's type.
+                    if found.is_none()
+                        && matches!(
+                            owner.as_ref(),
+                            "java/lang/invoke/MethodHandle" | "java/lang/invoke/VarHandle"
+                        )
                     {
-                        let member = (
-                            lambda.impl_owner.as_str(),
-                            lambda.impl_name.as_str(),
-                            lambda.impl_descriptor.as_str(),
-                        );
-                        self.check_private_method(member, pc)?;
+                        self.check_method_type_access(&descriptor, pc)?;
                     }
+                    let Some(found) = found.filter(|_| !is_library_class(&owner)) else {
+                        continue;
+                    };
+                    let access = self.member_access(
+                        &owner,
+                        &found.declarer.name,
+                        found.method.visibility,
+                        found.method.is_static,
+                    );
+                    let above = match instruction {
+                        Instruction::Invokestatic(_) => None,
+                        _ => Some(parse_method_descriptor(&descriptor)?.params.len()),
+                    };
+                    let member = (owner.as_ref(), name.as_ref(), descriptor.as_ref());
+                    let private = found.method.visibility == Visibility::Private;
+                    let declarer = &found.declarer.name;
+                    self.apply_access(access, declarer, member, private, above, pc)?;
                 }
                 _ => {}
+            }
+        }
+        let catches: Vec<(String, usize)> = self
+            .handlers
+            .iter()
+            .filter_map(|h| Some((h.catch_class.clone()?, h.handler_pc)))
+            .collect();
+        for (class, handler_pc) in catches {
+            self.check_class_access(&class, handler_pc)?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::check_access`] for what linking a call site resolves. The JVM resolves the
+    /// classes of a `Class` or `MethodType` argument, and a lambda class names the interfaces
+    /// and types of its site. It does not check the classes of the site's own descriptor.
+    fn check_call_site_access(&self, index: u16, pc: usize) -> Result<(), FrontendError> {
+        let site = IndySite {
+            method: self.method_id.clone(),
+            bytecode_offset: self.offsets.byte_offset(pc),
+        };
+        let Some(lambda) = self.lambda_sites.get(&site) else {
+            for &argument in bootstrap_arguments(self.cf, index) {
+                match self.cp.try_get(argument)? {
+                    Constant::Class(_) => {
+                        let class = self.cp.try_get_class(argument)?.to_str_lossy();
+                        self.check_class_access(&class, pc)?;
+                    }
+                    Constant::MethodType(descriptor) => {
+                        let descriptor = self.cp.try_get_utf8(*descriptor)?.to_str_lossy();
+                        self.check_method_type_access(&descriptor, pc)?;
+                    }
+                    _ => {}
+                }
+            }
+            return Ok(());
+        };
+        let interfaces = [&lambda.functional_interface]
+            .into_iter()
+            .chain(&lambda.marker_interfaces)
+            .map(String::as_str);
+        for class in interfaces.chain(lambda.classes_named()) {
+            self.check_class_access(class, pc)?;
+        }
+        let (owner, name, descriptor) = (
+            lambda.impl_owner.as_str(),
+            lambda.impl_name.as_str(),
+            lambda.impl_descriptor.as_str(),
+        );
+        if is_library_class(owner)
+            || self
+                .metadata
+                .wrong_kind(owner, handle_names_interface(self.cf, index)?)
+        {
+            return Ok(());
+        }
+        let Some(found) = self.metadata.resolve_method(owner, name, descriptor) else {
+            return Ok(());
+        };
+        let mut access = self.member_access(
+            owner,
+            &found.declarer.name,
+            found.method.visibility,
+            found.method.is_static,
+        );
+        // A `protected` instance member of another package is used on objects of this class
+        // only, which a method handle shows in the type of its receiver: the captured one, or
+        // the first parameter of the lambda. A handle's class is often the declaring one.
+        let restricted = found.method.visibility == Visibility::Protected
+            && !found.method.is_static
+            && package_of(&found.declarer.name) != package_of(self.class_name);
+        if restricted && access != Access::Denied {
+            let receiver = lambda
+                .captured_types
+                .first()
+                .map(|(_, ty)| ty)
+                .or_else(|| lambda.instantiated_sig.params.first());
+            access = match lambda.impl_kind {
+                ReferenceKind::InvokeSpecial => Access::Granted,
+                ReferenceKind::NewInvokeSpecial => Access::Denied,
+                _ if matches!(receiver, Some(JvmType::Reference(class))
+                    if self.metadata.is_subtype(class, self.class_name)) =>
+                {
+                    Access::Granted
+                }
+                _ => Access::Denied,
+            };
+        }
+        match access {
+            Access::Denied => {
+                let private = found.method.visibility == Visibility::Private;
+                let member = (owner, name, descriptor);
+                self.refuse_access(&found.declarer.name, member, private, pc)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn check_method_type_access(&self, descriptor: &str, pc: usize) -> Result<(), FrontendError> {
+        let signature = parse_method_descriptor(descriptor)?;
+        for ty in signature.params.iter().chain(&signature.return_type) {
+            if let JvmType::Reference(class) = ty {
+                self.check_class_access(class, pc)?;
             }
         }
         Ok(())
     }
 
-    fn may_need_nest(&self, owner: &str) -> bool {
-        owner != self.class_name && !is_library_class(owner)
+    /// Refuses a use at `pc` of the class that `name` names, a class's internal name or an
+    /// array descriptor, if this class may not access it.
+    fn check_class_access(&self, name: &str, pc: usize) -> Result<(), FrontendError> {
+        if let Some(class) = element_class(name)
+            && !is_library_class(class)
+            && let Some(info) = self.metadata.get(class)
+            && !self.metadata.class_accessible(self.class_name, info)
+        {
+            return Err(self.unproven_access(class, None, pc));
+        }
+        Ok(())
+    }
+
+    fn member_access(
+        &self,
+        named: &str,
+        declarer: &str,
+        visibility: Visibility,
+        is_static: bool,
+    ) -> Access {
+        if is_library_class(declarer) {
+            return Access::Granted;
+        }
+        self.metadata
+            .member_access(self.class_name, named, declarer, visibility, is_static)
+    }
+
+    /// Acts on the `access` of the instruction at `pc` to `member`, whose receiver has `above`
+    /// operands over it.
+    fn apply_access(
+        &mut self,
+        access: Access,
+        declarer: &str,
+        member: (&str, &str, &str),
+        private: bool,
+        above: Option<usize>,
+        pc: usize,
+    ) -> Result<(), FrontendError> {
+        match (access, above) {
+            (Access::Granted, _) | (Access::OwnReceiver, None) => Ok(()),
+            (Access::OwnReceiver, Some(above)) => {
+                let (owner, name, descriptor) = member;
+                let need = ReceiverNeed {
+                    above,
+                    owner: owner.to_owned(),
+                    name: name.to_owned(),
+                    descriptor: descriptor.to_owned(),
+                };
+                self.receiver_needs.insert(pc, need);
+                Ok(())
+            }
+            (Access::Denied, _) => self.refuse_access(declarer, member, private, pc),
+        }
     }
 
     fn member_name(
@@ -3679,32 +3901,16 @@ impl<'a> MethodLifter<'a> {
         ))
     }
 
-    fn check_private_method(
-        &self,
-        member: (&str, &str, &str),
-        pc: usize,
-    ) -> Result<(), FrontendError> {
-        let (owner, name, descriptor) = member;
-        match self.metadata.resolve_method(owner, name, descriptor) {
-            Some(found) if found.method.visibility == Visibility::Private => {
-                self.check_nestmate(&found.declarer.name, member, pc)
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// Refuses a use at `pc` of `member`, a private member that `declarer` declares.
-    fn check_nestmate(
+    /// Refuses a use at `pc` of `member`, which `declarer` declares.
+    fn refuse_access(
         &self,
         declarer: &str,
         member: (&str, &str, &str),
+        private: bool,
         pc: usize,
     ) -> Result<(), FrontendError> {
-        if declarer == self.class_name || self.metadata.nestmates(self.class_name, declarer) {
-            return Ok(());
-        }
-        // A host that cannot be loaded is what the user has to repair.
-        for class in [self.class_name, declarer] {
+        // A nest host that cannot be loaded is what the user has to repair.
+        for class in [self.class_name, declarer].into_iter().filter(|_| private) {
             if let Some(host) = self.metadata.named_nest_host(class) {
                 self.refuse_unloadable(host, self.location_for_pc(pc))?;
                 if self.metadata.get(host).is_none() {
@@ -3717,7 +3923,63 @@ impl<'a> MethodLifter<'a> {
             }
         }
         let (owner, name, descriptor) = member;
-        Err(self.unproven_access(owner, name, descriptor, pc))
+        Err(self.unproven_access(owner, Some((name, descriptor)), pc))
+    }
+
+    /// Refuses the method if an instruction that needs an object of this class as its receiver
+    /// was lifted with a value that is not shown to be one.
+    fn check_receivers(&self, params: &[JvmType]) -> Result<(), FrontendError> {
+        if self.receivers.is_empty() {
+            return Ok(());
+        }
+        // The local slots that hold an object of this class wherever they are read.
+        let mut slot = 0_u16;
+        let mut own_slots = FxHashSet::default();
+        for (position, ty) in params.iter().enumerate() {
+            let is_this = position == 0 && self.this_is_local_zero;
+            if let JvmType::Reference(class) = ty
+                && (is_this
+                    || (self.metadata.is_subtype(class, self.class_name)
+                        && !stores_local(self.instructions, slot)))
+            {
+                own_slots.insert(slot);
+            }
+            slot += if matches!(ty, JvmType::Long | JvmType::Double) {
+                2
+            } else {
+                1
+            };
+        }
+        for &(pc, receiver) in &self.receivers {
+            let mut pending = vec![receiver];
+            let mut seen = FxHashSet::default();
+            while let Some(value) = pending.pop() {
+                if !seen.insert(value) {
+                    continue;
+                }
+                if let Some(incoming) = self.merge_incoming.get(&value) {
+                    pending.extend(incoming);
+                    continue;
+                }
+                let Some(def) = value.defining_op() else {
+                    return Err(self.receiver_refused(pc));
+                };
+                if Operation::get_op::<JavaUpcastOp>(def, self.ctx).is_some() {
+                    pending.push(def.deref(self.ctx).get_operand(0));
+                } else if !Operation::get_op::<JavaLocalLoadOp>(def, self.ctx)
+                    .is_some_and(|load| own_slots.contains(&load.slot(self.ctx)))
+                {
+                    return Err(self.receiver_refused(pc));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn receiver_refused(&self, pc: usize) -> FrontendError {
+        let need = &self.receiver_needs[&pc];
+        let member = (need.name.as_str(), need.descriptor.as_str());
+        self.unproven_access(&need.owner, Some(member), pc)
     }
 
     fn refuse_unloadable(

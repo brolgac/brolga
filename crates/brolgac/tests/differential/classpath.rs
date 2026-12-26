@@ -5,7 +5,8 @@ use std::{fs, path::Path, process::Command};
 use tempfile::TempDir;
 
 use super::common::{
-    assert_fixture_parity_all_modes, compile_and_run_classpath, compile_classpath, fixtures_dir,
+    Invocation, IrText, assert_class_dir_success_in, assert_fixture_parity_all_modes,
+    compile_and_run_classpath, compile_classpath, compile_java_stages, fixtures_dir,
     java_classpath, locale_environment, locales_take_effect, run_tool, runtime_staticlib,
     stdlib_dir,
 };
@@ -3621,6 +3622,78 @@ fn a_check_without_a_main_class_names_an_unreached_broken_bundle() {
         assert_eq!(out.status.success(), defect != "broken", "{said}");
         assert!(said.contains(&names_the_file("Up", defect)), "{said}");
     }
+}
+
+/// The sources of each of `root`'s two stages, which hold packages `a` and `b`.
+fn access_stages(name: &str) -> [Vec<std::path::PathBuf>; 2] {
+    let root = fixtures_dir().join("staged").join(name);
+    ["stage1", "stage2"].map(|stage| {
+        let mut sources = Vec::new();
+        for package in ["a", "b"] {
+            let Ok(entries) = fs::read_dir(root.join(stage).join(package)) else {
+                continue;
+            };
+            sources.extend(entries.map(|entry| entry.expect("a source file").path()));
+        }
+        sources.sort();
+        sources
+    })
+}
+
+fn assert_access_fixture(name: &str, entry: &str) {
+    let tmp = TempDir::new().expect("temp dir");
+    compile_java_stages(&access_stages(name), tmp.path());
+    assert_class_dir_success_in(
+        tmp.path(),
+        entry,
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::Drop,
+    );
+}
+
+/// A nesting question about a class whose enclosing class extends or implements a class it may
+/// no longer access throws the JVM's `IllegalAccessError`.
+#[test]
+fn an_enclosing_class_with_a_hidden_supertype_throws_as_on_the_jvm() {
+    assert_access_fixture("HiddenOuterSupertype", "b/Main");
+}
+
+/// The uses that stay allowed after `AccessStillAllowed`'s classes lose `public`: a
+/// `protected` member used from a subclass, a public member inherited from a class that is not
+/// public, and a hidden type that only a descriptor, a concatenation, a record's methods or an
+/// enum label names.
+#[test]
+fn uses_that_keep_their_access_run_as_on_the_jvm() {
+    assert_access_fixture("AccessStillAllowed", "b/Together");
+}
+
+/// A method handle lookup of a private member between two classes of a nest, for each way their
+/// host can fail: it throws as on the JVM, where a sound host, the class itself and a public
+/// member need none.
+#[test]
+fn private_lookups_through_a_failed_nest_host_throw_as_on_the_jvm() {
+    let tmp = TempDir::new().expect("temp dir");
+    compile_java_stages(&access_stages("NestHostHandles"), tmp.path());
+    for gone in ["a/Gone", "b/Missing"] {
+        fs::remove_file(tmp.path().join(format!("{gone}.class"))).expect("remove a class");
+    }
+    assert_class_dir_success_in(
+        tmp.path(),
+        "b/Main",
+        &[Invocation::default()],
+        Default::default(),
+        None,
+        IrText::Drop,
+    );
+}
+
+/// A call compiled before its owner became an interface or a class throws the JVM's error,
+/// whatever became of the method, with its access too: the owner is resolved first.
+#[test]
+fn calls_on_a_class_of_the_other_kind_throw_as_on_the_jvm() {
+    assert_access_fixture("ChangedKindCalls", "b/Main");
 }
 
 /// `HttpServer.create` uses the provider a service file lists, and the system property picks one
