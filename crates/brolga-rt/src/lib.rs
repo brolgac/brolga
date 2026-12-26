@@ -75,7 +75,7 @@ use crate::gc::{
     set_pending_exception, set_runtime_class_metas, string_utf16_slice, with_gc_roots,
 };
 use crate::runtime_writes::{debug_assert_runtime_class, write_field};
-use crate::stack_text::{NumberText, StackText, integer_text};
+use crate::stack_text::{DecimalUnits, NumberText, StackText};
 use crate::throw_guard::{debug_assert_declared_throw, enter_runtime_entry, pause_runtime_entry};
 
 /// Reports a call to a method that the compiler's reachability analysis removed, and aborts.
@@ -4636,13 +4636,13 @@ fn alloc_string_from_str(text: &str) -> *mut JrtObjectHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_string_value_of_i32(value: i32) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_value_of_i32);
-    alloc_string_from_str(integer_text(i64::from(value)).as_str())
+    alloc_string_from_utf16(DecimalUnits::new(i64::from(value)).as_slice())
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_string_value_of_i64(value: i64) -> *mut JrtObjectHeader {
     let _entry = enter_runtime_entry!(jrt_string_value_of_i64);
-    alloc_string_from_str(integer_text(value).as_str())
+    alloc_string_from_utf16(DecimalUnits::new(value).as_slice())
 }
 
 #[unsafe(no_mangle)]
@@ -4940,7 +4940,7 @@ pub unsafe extern "C" fn jrt_sb_append_str(sb: i64, s: *const JrtObjectHeader) {
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_sb_append_i32(sb: i64, value: i32) {
     with_builder(sb, |builder| {
-        builder.append_ascii(integer_text(i64::from(value)).as_str());
+        builder.append_units(DecimalUnits::new(i64::from(value)).as_slice());
     });
 }
 
@@ -4948,7 +4948,7 @@ pub extern "C" fn jrt_sb_append_i32(sb: i64, value: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_sb_append_i64(sb: i64, value: i64) {
     with_builder(sb, |builder| {
-        builder.append_ascii(integer_text(value).as_str());
+        builder.append_units(DecimalUnits::new(value).as_slice());
     });
 }
 
