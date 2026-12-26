@@ -4,6 +4,8 @@ import java.lang.ref.WeakReference;
 
 /** Waits in {@code remove}, in a program with threads, that only a collection of its own ends. */
 public class ReferenceRemoveAtRest {
+    static byte[] sink;
+
     static Reference<Object> dropped(ReferenceQueue<Object> queue) {
         return new WeakReference<>(new Object(), queue);
     }
@@ -30,8 +32,13 @@ public class ReferenceRemoveAtRest {
             }
         });
         sleeper.start();
-        Reference<Object> beside = dropped(queue);
-        System.out.println("beside a sleeper: " + (queue.remove() == beside));
+        Reference<Object> little = dropped(queue);
+        // A collection at each allocation (JRT_GC_STRESS) clears it early, so what was taken is kept.
+        Reference<?> early = queue.remove(50);
+        System.out.println("beside a sleeper, after little: " + (early == null));
+        // Enough for a collection to pay, which is at least 256 KiB.
+        sink = new byte[2 << 20];
+        System.out.println("beside a sleeper, after much: " + ((early != null ? early : queue.remove()) == little));
         sleeper.interrupt();
     }
 }

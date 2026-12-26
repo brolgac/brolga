@@ -4,7 +4,9 @@
 //! waiters of a queue that something is added to, and all of them while cleared references wait
 //! to be added: a state it tests at each decision, so a collection at any moment is seen.
 //!
-//! When no task can run, only a collection can fill a queue, so one waiter is woken to make it.
+//! When no task can run, a collection may fill a queue, so one waiter is woken to make it. With
+//! no timer or I/O to wake a task, only that can end the wait. Otherwise it is made only once
+//! enough has been allocated for it to pay.
 
 use super::{Block, Clock, List, ListId, ObjRef, Outcome, Scheduler, State, Timeout, Wake, mem};
 
@@ -17,6 +19,8 @@ pub(super) struct Queues {
     pub(super) registered: bool,
     /// Something was allocated since a waiter last collected.
     pub(super) allocated: bool,
+    /// Enough was allocated since the last collection for one to pay while others will wake.
+    pub(super) pays: bool,
     /// A waiter has collected with no task able to run, and nothing has happened since.
     pub(super) collected_at_rest: bool,
 }
@@ -74,13 +78,15 @@ impl<C: Clock> Scheduler<C> {
     }
 
     /// Tells what a collection could do now, for the next [`Scheduler::schedule`].
-    pub(crate) fn set_collectable(&mut self, registered: bool, allocated: bool) {
+    pub(crate) fn set_collectable(&mut self, registered: bool, allocated: bool, pays: bool) {
         self.queues.registered = registered;
         self.queues.allocated = allocated;
+        self.queues.pays = pays;
     }
 
-    /// With no task ready and one waiting on a queue, wakes it to collect: when something was
-    /// allocated since the last time, or, once, before the wait would be reported as a deadlock.
+    /// With no task ready and one waiting on a queue, wakes it to collect. While a timer or I/O
+    /// will wake a task, that is when a collection pays. With neither, it is when anything was
+    /// allocated since the last time, or, once, before the wait is reported as a deadlock.
     pub(super) fn wake_to_collect(&mut self) {
         if !self.ready.is_empty() || !self.queues.registered {
             return;
@@ -89,8 +95,14 @@ impl<C: Clock> Scheduler<C> {
             return;
         };
         let deadlocked = self.timers.live() == 0 && self.io_blocked == 0;
-        if self.queues.allocated || deadlocked && !self.queues.collected_at_rest {
+        let collects = if deadlocked {
+            self.queues.allocated || !self.queues.collected_at_rest
+        } else {
+            self.queues.pays
+        };
+        if collects {
             self.queues.allocated = false;
+            self.queues.pays = false;
             self.queues.collected_at_rest |= deadlocked;
             self.commit(id, Wake::Collect);
         }
@@ -129,34 +141,45 @@ mod tests {
         let mut h = Harness::new();
         let main = h.me();
         assert_eq!(wait(&mut h, 1, Timeout::Never), Outcome::Blocked);
-        h.op(|s, _| s.set_collectable(true, false));
+        h.op(|s, _| s.set_collectable(true, false, false));
         h.resume(main, Wake::Collect);
         assert_eq!(wait(&mut h, 1, Timeout::Never), Outcome::Blocked);
         assert_eq!(h.next(), Next::Deadlock);
         assert_eq!(h.s.waits(), [(main, Waiting::Queue)]);
-        h.op(|s, _| s.set_collectable(true, true));
+        h.op(|s, _| s.set_collectable(true, true, false));
         h.resume(main, Wake::Collect);
     }
 
     #[test]
-    fn a_waiter_with_a_sleeper_beside_it_collects_only_after_an_allocation() {
+    fn a_waiter_with_a_sleeper_beside_it_collects_only_when_it_pays() {
         let mut h = Harness::new();
         let main = h.me();
         let a = h.spawn();
         assert_eq!(wait(&mut h, 1, Timeout::Never), Outcome::Blocked);
         h.run(a);
         assert_eq!(h.sleep(10), Outcome::Blocked);
-        h.op(|s, _| s.set_collectable(true, false));
+        h.op(|s, _| s.set_collectable(true, false, false));
         assert_eq!(h.next(), Next::Idle(Some(10)));
-        h.op(|s, _| s.set_collectable(true, true));
+        // An allocation too small to pay collects nothing while the sleeper will wake.
+        h.op(|s, _| s.set_collectable(true, true, false));
+        assert_eq!(h.next(), Next::Idle(Some(10)));
+        h.op(|s, _| s.set_collectable(true, true, true));
         h.resume(main, Wake::Collect);
+    }
+
+    #[test]
+    fn a_wait_with_a_time_limit_counts_as_a_timer() {
+        let mut h = Harness::new();
+        assert_eq!(wait(&mut h, 1, Timeout::At(10)), Outcome::Blocked);
+        h.op(|s, _| s.set_collectable(true, true, false));
+        assert_eq!(h.next(), Next::Idle(Some(10)));
     }
 
     #[test]
     fn nothing_registered_means_no_collection() {
         let mut h = Harness::new();
         assert_eq!(wait(&mut h, 1, Timeout::Never), Outcome::Blocked);
-        h.op(|s, _| s.set_collectable(false, true));
+        h.op(|s, _| s.set_collectable(false, true, true));
         assert_eq!(h.next(), Next::Deadlock);
     }
 

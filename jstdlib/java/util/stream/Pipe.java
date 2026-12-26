@@ -170,6 +170,21 @@ abstract class Pipe {
         link();
     }
 
+    /**
+     * A sort that has to hold its input refuses a known size no array can have, before anything is
+     * read. The bound and the message are the JVM's (fixture RandomStreamSorted).
+     */
+    static void requireArraySize(Pipe up) {
+        if (up.state.pastArraySize && up.knownSize() >= PipeState.ARRAY_BOUND) {
+            throw new IllegalArgumentException("Stream size exceeds max array size");
+        }
+    }
+
+    /** Whether a concat input holds such a source. */
+    static boolean pastArraySize(Object input) {
+        return input instanceof Pipe pipe && pipe.state.pastArraySize;
+    }
+
     /** The size after limit(max), from the size before it; -1 stays unknown. */
     static long limitedSize(long size, long max) {
         return size < 0 ? -1 : Math.min(size, max);

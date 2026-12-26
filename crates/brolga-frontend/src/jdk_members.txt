@@ -670,9 +670,6 @@ java/util/Properties replace (Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Obj
 java/util/Properties toString ()Ljava/lang/String; virtual public
 java/util/Properties values ()Ljava/util/Collection; virtual public
 java/util/Queue add (Ljava/lang/Object;)Z virtual public
-java/util/Random doubles ()Ljava/util/stream/DoubleStream; virtual public
-java/util/Random ints ()Ljava/util/stream/IntStream; virtual public
-java/util/Random longs ()Ljava/util/stream/LongStream; virtual public
 java/util/ResourceBundle getBundle (Ljava/lang/String;Ljava/lang/Module;)Ljava/util/ResourceBundle; static public
 java/util/ResourceBundle getBundle (Ljava/lang/String;Ljava/util/Locale;Ljava/lang/Module;)Ljava/util/ResourceBundle; static public
 java/util/ServiceLoader load (Ljava/lang/Class;)Ljava/util/ServiceLoader; static public

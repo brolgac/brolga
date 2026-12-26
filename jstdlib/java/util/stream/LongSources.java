@@ -91,6 +91,7 @@ final class LongSources {
         Range(long start, long last) {
             this.start = start;
             this.last = last;
+            state.noteSize(last - start + 1);
         }
 
         /** A range too long to count reports neither DISTINCT nor SORTED, as on the JVM. */
@@ -183,21 +184,36 @@ final class LongSources {
         }
     }
 
+    /**
+     * generate, and the streams that random generators report a size for (fixture
+     * RandomStreamCharacteristics).
+     */
     static final class Generate extends Source {
         private final LongSupplier supplier;
+        /** How many values there are; negative for the endless stream of generate. */
+        private final long size;
 
-        Generate(LongSupplier supplier) {
+        Generate(LongSupplier supplier, long size) {
             this.supplier = supplier;
+            this.size = size;
+            state.noteSize(size);
         }
 
         @Override
         int ownCharacteristics() {
-            return Spliterator.IMMUTABLE;
+            return size < 0 ? Spliterator.IMMUTABLE
+                    : Spliterator.IMMUTABLE | Spliterator.NONNULL | Spliterator.SUBSIZED;
+        }
+
+        @Override
+        long knownSize() {
+            return size;
         }
 
         @Override
         void push(LongReceiver r) {
-            while (r.take(supplier.getAsLong())) {
+            // A negative count never reaches 0.
+            for (long left = size; left != 0 && r.take(supplier.getAsLong()); left--) {
             }
             r.done();
         }
@@ -205,8 +221,14 @@ final class LongSources {
         @Override
         Cursor cursor(LongReceiver r) {
             return new ObjSources.Step(r::done) {
+                private long left = size;
+
                 @Override
                 boolean advance() {
+                    if (left == 0) {
+                        return false;
+                    }
+                    left--;
                     return r.take(supplier.getAsLong());
                 }
             };
@@ -250,6 +272,7 @@ final class LongSources {
         Concat c = new Concat(a, b);
         // Read once, here: a later change to an input does not show (probe ConcatParallelMode).
         c.state.parallel = a.isParallel() || b.isParallel();
+        c.state.pastArraySize = Pipe.pastArraySize(a) || Pipe.pastArraySize(b);
         c.state.addHandler(a::close);
         c.state.addHandler(b::close);
         return c;

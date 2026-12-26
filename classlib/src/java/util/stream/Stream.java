@@ -208,7 +208,7 @@ public interface Stream<T> extends BaseStream<T, Stream<T>> {
 
     static <T> Stream<T> generate(Supplier<? extends T> s) {
         Objects.requireNonNull(s);
-        return new ObjSources.Generate<>(s);
+        return new ObjSources.Generate<>(s, -1);
     }
 
     static <T> Stream<T> concat(Stream<? extends T> a, Stream<? extends T> b) {

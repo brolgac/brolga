@@ -843,6 +843,8 @@ pub(crate) struct GcState {
     /// next one early.
     peak_live: usize,
     collections: usize,
+    /// The bytes the last collection left live.
+    live_after: usize,
     stress_interval: Option<usize>,
     stress_allocs: usize,
     /// What a stress collection checks first, in a program built with proof checks.
@@ -888,6 +890,7 @@ impl GcState {
             gc_threshold: INITIAL_GC_THRESHOLD,
             peak_live: 0,
             collections: 0,
+            live_after: 0,
             stress_interval: None,
             stress_allocs: 0,
             stack_check: None,
@@ -2348,6 +2351,7 @@ fn collect_locked(state: &mut GcState, entry_fp: usize) {
     }
 
     JRT_GC_ALLOC.bytes_live.store(live_bytes, Ordering::Relaxed);
+    state.live_after = live_bytes;
     state.peak_live = state.peak_live.max(live_bytes);
     state.gc_threshold = (state.peak_live.saturating_mul(2))
         .max(INITIAL_GC_THRESHOLD)
@@ -3354,7 +3358,7 @@ pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 // Below the code, so that no line number in a panic message moves in a program without threads.
 pub(crate) use references::{
-    has_cleared_references, has_registered_references, heap_mark, stressed,
+    has_cleared_references, has_registered_references, heap_mark, rest_collection_pays, stressed,
 };
 
 /// The header word of an object in a compiled frame. It is marked for good, so tracing stops at

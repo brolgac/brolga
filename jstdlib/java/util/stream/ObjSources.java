@@ -416,21 +416,36 @@ final class ObjSources {
         }
     }
 
+    /**
+     * generate, and the streams that random generators report a size for (fixture
+     * RandomStreamCharacteristics).
+     */
     static final class Generate<T> extends Source<T> {
         private final Supplier<? extends T> supplier;
+        /** How many values there are; negative for the endless stream of generate. */
+        private final long size;
 
-        Generate(Supplier<? extends T> supplier) {
+        Generate(Supplier<? extends T> supplier, long size) {
             this.supplier = supplier;
+            this.size = size;
+            state.noteSize(size);
         }
 
         @Override
         int ownCharacteristics() {
-            return Spliterator.IMMUTABLE;
+            return size < 0 ? Spliterator.IMMUTABLE
+                    : Spliterator.IMMUTABLE | Spliterator.NONNULL | Spliterator.SUBSIZED;
+        }
+
+        @Override
+        long knownSize() {
+            return size;
         }
 
         @Override
         void push(Receiver<? super T> r) {
-            while (r.take(supplier.get())) {
+            // A negative count never reaches 0.
+            for (long left = size; left != 0 && r.take(supplier.get()); left--) {
             }
             r.done();
         }
@@ -438,8 +453,14 @@ final class ObjSources {
         @Override
         Cursor cursor(Receiver<? super T> r) {
             return new Step(r::done) {
+                private long left = size;
+
                 @Override
                 boolean advance() {
+                    if (left == 0) {
+                        return false;
+                    }
+                    left--;
                     return r.take(supplier.get());
                 }
             };
@@ -486,6 +507,7 @@ final class ObjSources {
         Concat<T> c = new Concat<>(a, b);
         // Read once, here: a later change to an input does not show (probe ConcatParallelMode).
         c.state.parallel = a.isParallel() || b.isParallel();
+        c.state.pastArraySize = Pipe.pastArraySize(a) || Pipe.pastArraySize(b);
         c.state.addHandler(a::close);
         c.state.addHandler(b::close);
         return c;
