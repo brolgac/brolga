@@ -482,6 +482,15 @@ java/security/SecureRandom getParameters ()Ljava/security/SecureRandomParameters
 java/security/SecureRandom getProvider ()Ljava/security/Provider; virtual public
 java/security/SecureRandom nextBytes ([BLjava/security/SecureRandomParameters;)V virtual public
 java/security/SecureRandom reseed (Ljava/security/SecureRandomParameters;)V virtual public
+java/security/Security addProvider (Ljava/security/Provider;)I static public
+java/security/Security getAlgorithmProperty (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String; static public
+java/security/Security getAlgorithms (Ljava/lang/String;)Ljava/util/Set; static public
+java/security/Security getProvider (Ljava/lang/String;)Ljava/security/Provider; static public
+java/security/Security getProviders ()[Ljava/security/Provider; static public
+java/security/Security getProviders (Ljava/lang/String;)[Ljava/security/Provider; static public
+java/security/Security getProviders (Ljava/util/Map;)[Ljava/security/Provider; static public
+java/security/Security insertProviderAt (Ljava/security/Provider;I)I static public
+java/security/Security removeProvider (Ljava/lang/String;)V static public
 java/text/AttributedCharacterIterator$Attribute readResolve ()Ljava/lang/Object; virtual protected
 java/text/ChoiceFormat isStrict ()Z virtual public
 java/text/ChoiceFormat setStrict (Z)V virtual public
