@@ -1120,6 +1120,9 @@ def probes():
     add(Same("AsyncFuture", own("AsyncFuture"), jvm_shows=("1",)))
     add(Same("Executor", own("Executor")))
     add(Same("Scoped", own("Scoped"), jvm_shows=("x\n",)))
+    # Dropped inheritable thread locals of a live thread are freed: 40 MB pass through 8 MB.
+    add(Same("RetainedInheritable006", own("RetainedInheritable006"), jvm_shows=("finished",),
+             jvm_flags=("-Xmx8m",), env={"BROLGA_MAX_HEAP": "8m"}))
     add(Same("MapDefaultCalls", fixture("MapDefaultCalls")))
     add(Same("TreeMapRangeCompare", fixture("TreeMapRangeCompare")))
     add(Same("LoggingTc", fixture("LoggingTc"), jvm_shows=("[Tue Nov 14 22:13:20 UTC 2023] hello",)))
@@ -1209,9 +1212,6 @@ def probes():
     add(Check("InstallHost", "RUNS", install_host))
     add(Check("WriteWindow", "HOOK RUNS", write_window, (WRITE_WINDOW,)))
     add(Check("MoveSourceRace", "SOURCE SURVIVES", move_source_race, (MOVE_RACES,)))
-    add(Differs("RetainedInheritable006", own("RetainedInheritable006"), native_status=0,
-                jvm_flags=("-Xmx8m",), env={"BROLGA_MAX_HEAP": "8m"},
-                jvm_shows=("finished",), shows=("OutOfMemoryError",)))
     add(Check("ListingFailure", "DIFFERS", listing_failure, (LISTING,)))
 
     # Threads and executors.

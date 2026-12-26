@@ -42,6 +42,8 @@ public class MessageCustomLocales {
     }
 
     public static void main(String[] args) {
+        // The test lists the texts of a date, which would otherwise follow the machine's zone.
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/Los_Angeles"));
         String[] patterns = {"B", "MMMM", "MMMMM", "YYYY-ww-e", "EEEE", "a"};
         for (Locale fallback : LOCALES) {
             for (Locale locale : LOCALES) {
