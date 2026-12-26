@@ -43,6 +43,43 @@ mod waits;
 #[path = "runtime/weak_hash_map.rs"]
 mod weak_hash_map;
 
+#[test]
+fn heap_phases_reuse_memory_and_match_the_jvm() {
+    let budget = if under_gc_stress() {
+        "131072"
+    } else {
+        "41943040"
+    };
+    assert_fixture_parity_all_modes("HeapPhases", &[("HEAP_PHASE_BYTES", budget)]);
+}
+
+/// The issue's baseline used roughly 600 MiB. Include arrays, their lists, size-class slack,
+/// retained spares and process overhead, and require less than half that peak on Linux.
+#[test]
+fn heap_phases_peak_resident_memory_stays_below_300_mib() {
+    if !on_linux("Linux only: GNU time reports peak resident memory on Linux")
+        || under_gc_stress()
+        || under_asan()
+    {
+        return;
+    }
+    let (dir, exe) = build_fixture_natively("HeapPhases");
+    let peak = dir.path().join("peak-kib");
+    let output = Command::new("/usr/bin/time")
+        .args(["-f", "%M", "-o"])
+        .arg(&peak)
+        .arg(&exe)
+        .env("BROLGA_MAX_HEAP", "128m")
+        .test_output("HeapPhases peak memory");
+    assert!(output.status.success(), "{output:?}");
+    let kib: usize = fs::read_to_string(peak)
+        .expect("GNU time wrote peak RSS")
+        .trim()
+        .parse()
+        .expect("peak RSS is KiB");
+    assert!(kib < 300 * 1024, "peak RSS {kib} KiB exceeds 300 MiB");
+}
+
 /// Identity hashes are positive, mostly distinct, fixed for an object's life and new for a new
 /// object, and their low bits are not an address's.
 #[test]
