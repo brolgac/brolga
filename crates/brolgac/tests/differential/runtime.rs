@@ -4124,6 +4124,14 @@ fn signals_stop_loops_that_must_poll() {
     assert_signal_parity(&ModalFixture::new("SignalLoops"), &cases);
 }
 
+/// A loop with a small `if` beside its signal check still stops.
+#[test]
+fn signals_stop_loops_with_a_small_if() {
+    let cases =
+        ["besideBackEdge", "continuing", "nestedThrow"].map(|mode| when_ready(mode, libc::SIGTERM));
+    assert_signal_parity(&ModalFixture::new("IfSelectStops"), &cases);
+}
+
 /// Makes a FIFO in `dir` and returns the setting of `FIFO` that names it.
 fn make_fifo(dir: &TempDir, name: &str) -> &'static str {
     use std::os::unix::ffi::OsStrExt;

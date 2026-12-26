@@ -4428,3 +4428,95 @@ fn a_chain_of_large_frames_at_the_end_of_a_stack_throws_instead_of_crashing() {
         test_build(OptConfig::all_enabled()),
     );
 }
+
+/// A small `if` whose sides only compute becomes `jrt.select`. A side that could trap or touch
+/// memory keeps its jump, and so does a multiplication or a value that the condition waits for.
+#[test]
+fn small_ifs_become_selects_and_match_openjdk() {
+    let (_, opt) = assert_fixture_parity_keeping_every_body("IfSelect");
+    if !optimizer_runs() {
+        return;
+    }
+    assert!(opt.opt_stats.selects > 0, "{:?}", opt.opt_stats);
+    for name in [
+        "_count_",
+        "_choose_",
+        "_clamp_",
+        "_bothSides_",
+        "_swapped_",
+        "_longs_",
+        "_nested_",
+        "_three_",
+        "_search_",
+    ] {
+        let ir = extract_func_ir(opt.jrt_ir(), name);
+        assert!(ir.contains("jrt.select"), "{name}: {ir}");
+    }
+    for name in ["_largest_", "_scaled_", "_divide_", "_outside_", "_field_"] {
+        let ir = extract_func_ir(opt.jrt_ir(), name);
+        assert!(!ir.contains("jrt.select"), "{name}: {ir}");
+    }
+    // A floating-point value stays behind its jump: x86-64 emits its `select` as one.
+    let floats = opt
+        .jrt_ir()
+        .lines()
+        .find(|line| line.contains("jrt.select") && line.contains("builtin.fp"));
+    assert_eq!(floats, None);
+}
+
+/// The number of `jrt.select`s in each named method of a lowered program.
+fn selects_in<'a, const N: usize>(jrt_ir: &str, names: [&'a str; N]) -> [(&'a str, usize); N] {
+    names.map(|name| {
+        let body = extract_func_ir(jrt_ir, name);
+        (name, body.matches("jrt.select").count())
+    })
+}
+
+/// A signal check or a throw beside a small `if` keeps its jump.
+#[test]
+fn small_ifs_beside_polls_and_throws_match_openjdk() {
+    let (_, opt) = assert_fixture_parity_keeping_every_body("IfSelectStops");
+    if !optimizer_runs() {
+        return;
+    }
+    let names = [
+        "_besideBackEdge_",
+        "_continuing_",
+        "_nestedThrow_",
+        "_spinBesideBackEdge_",
+        "_spinContinuing_",
+        "_spinNestedThrow_",
+    ];
+    for name in names {
+        let body = extract_func_ir(opt.jrt_ir(), name);
+        assert!(body.contains("jrt.poll_signal"), "{name}: {body}");
+    }
+    // A check is at the head of its loop, so an `if` that jumps there from both sides converts.
+    // The `if` around a throw stays, as does the one inside it.
+    let expected = [1, 2, 1, 1, 2, 0];
+    assert_eq!(selects_in(opt.jrt_ir(), names).map(|(_, n)| n), expected);
+}
+
+/// Locals that share a slot number, one that is never read again, and narrow values.
+#[test]
+fn selects_of_less_plain_locals_match_openjdk() {
+    let (_, opt) = assert_fixture_parity_keeping_every_body("IfSelectLocals");
+    if !optimizer_runs() {
+        return;
+    }
+    let names = [
+        "_reused_",
+        "_temporaries_",
+        "_unread_",
+        "_unset_",
+        "_booleans_",
+        "_bytes_",
+        "_chars_",
+        "_shorts_",
+        "_equalValues_",
+    ];
+    // `temporaries` writes three locals, and so keeps its jump. In `equalValues` only the two
+    // constants are two values.
+    let expected = [2, 0, 2, 2, 4, 1, 1, 1, 1];
+    assert_eq!(selects_in(opt.jrt_ir(), names).map(|(_, n)| n), expected);
+}
