@@ -465,7 +465,7 @@ public class SimpleDateFormat extends DateFormat {
                         requireCallerZoneName(name);
                         out.append(name);
                     } else {
-                        appendGmtOffset(c, out, false);
+                        appendGmtOffset(c, out);
                     }
                 } else if (symbols.usesRootZoneNames()) {
                     String name = ZoneTextNames.rootOrNull(c.getTimeZone().getID(),
@@ -473,7 +473,7 @@ public class SimpleDateFormat extends DateFormat {
                     if (name != null) {
                         out.append(name);
                     } else {
-                        appendGmtOffset(c, out, true);
+                        appendGmtOffset(c, out);
                     }
                 } else {
                     out.append(c.getTimeZone().getDisplayName(daylight, count >= 4 ? TimeZone.LONG : TimeZone.SHORT,
@@ -487,13 +487,14 @@ public class SimpleDateFormat extends DateFormat {
                 number(Math.abs(minutes) % 60, 2, out);
             }
             case 'X' -> {
+                // The sign is that of the whole minutes, so under a minute it is "+" (ZoneSignLimits).
                 int offset = c.get(Calendar.ZONE_OFFSET) + c.get(Calendar.DST_OFFSET);
                 if (offset == 0) {
                     out.append('Z');
                     return;
                 }
                 int minutes = offset / 60_000;
-                out.append(offset < 0 ? '-' : '+');
+                out.append(minutes < 0 ? '-' : '+');
                 number(Math.abs(minutes) / 60, 2, out);
                 if (count >= 2) {
                     if (count == 3) {
@@ -535,18 +536,23 @@ public class SimpleDateFormat extends DateFormat {
         }
     }
 
-    private static void appendGmtOffset(Calendar c, StringBuffer out, boolean includeSeconds) {
-        int offset = c.get(Calendar.ZONE_OFFSET) + c.get(Calendar.DST_OFFSET);
-        int seconds = Math.abs(offset / 1000);
-        out.append("GMT");
-        out.append(offset < 0 ? '-' : '+');
-        number(seconds / 3600, 2, out);
-        out.append(':');
-        number(seconds / 60 % 60, 2, out);
-        if (includeSeconds && seconds % 60 != 0) {
-            out.append(':');
-            number(seconds % 60, 2, out);
+    /**
+     * {@code GMT}, a sign, hours and minutes, and seconds when there are any. The sign is that of
+     * the whole seconds, and each part takes two characters, digits or not (ZoneSignLimits).
+     */
+    private static void appendGmtOffset(Calendar c, StringBuffer out) {
+        int millis = c.get(Calendar.ZONE_OFFSET) + c.get(Calendar.DST_OFFSET);
+        int seconds = Math.abs(millis / 1000);
+        out.append("GMT").append(millis / 1000 < 0 ? '-' : '+');
+        twoCharacters(seconds / 3600, out);
+        twoCharacters(seconds / 60 % 60, out.append(':'));
+        if (seconds % 60 != 0) {
+            twoCharacters(seconds % 60, out.append(':'));
         }
+    }
+
+    private static void twoCharacters(int value, StringBuffer out) {
+        out.append((char) ('0' + value / 10)).append((char) ('0' + value % 10));
     }
 
     /** A number with its sign first and its digits padded with zeros to {@code width}. */
