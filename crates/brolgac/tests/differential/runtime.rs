@@ -7003,6 +7003,28 @@ fn the_optimizer_keeps_every_call_to_c() {
     assert_fixture_parity_all_modes("ForeignCallOptimizer", &foreign_env());
 }
 
+/// Loops of calls to C check once what a call cannot change, and still throw at the call a JVM
+/// throws at.
+#[test]
+fn a_loop_of_calls_to_c_throws_where_a_jvm_does() {
+    assert_fixture_parity_all_modes("ForeignCallLoop", &foreign_env());
+}
+
+#[test]
+fn a_loop_of_calls_to_c_sees_what_a_callback_changed() {
+    if !CALLBACKS {
+        return;
+    }
+    let [upcalls] = upcall_env();
+    let [calls] = foreign_env();
+    assert_fixture_parity_all_modes("ForeignUpcallLoop", &[upcalls, calls]);
+}
+
+#[test]
+fn a_loop_of_calls_to_c_sees_an_arena_that_a_shutdown_hook_closed() {
+    assert_fixture_parity_all_modes("ForeignCallHookClose", &foreign_env());
+}
+
 /// How one run of `ForeignCallSignals` is to end.
 enum SignalledEnd {
     /// The signal's shutdown ran to its end, or ended the program at once.
