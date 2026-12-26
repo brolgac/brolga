@@ -6602,3 +6602,119 @@ verdict = "ours"
 ground = "ours"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
 reason = "No distinctive match. This factory simply forwards the local source constructor’s five inputs."
+
+[[verdict]]
+file = "jstdlib/java/io/PrintStream.java"
+method = "PrintStream.__jrtFormat(Locale,String,Object...)"
+sha256 = "b8191e0b37a1101f9ae2b49af89519889dd7446bae185790875b46684879307a"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "FormatTargets shows the stream monitor held during conversion, closed calls skipping validation, and flushes tied to writes. The writable guard is local idiom."
+
+[[verdict]]
+file = "jstdlib/java/io/PrintStream.java"
+method = "PrintStream.__jrtFormat(String,Object...)"
+sha256 = "c72b21600344c2f1a4f5b41a5636e29324e196352c0bdcf62e29f188106968e5"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The stream contract names the FORMAT default and returns the stream. Passing that locale to the existing overload is routine."
+
+[[verdict]]
+file = "jstdlib/java/io/PrintStream.java"
+method = "PrintStream.__jrtPrintf(Locale,String,Object...)"
+sha256 = "0b6560e7b4c36c9889ee085286f231365e912b9fdf60ece3400a2636b3749a7f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "This is a one-call alias preserving the locale, arguments and return value, parallel to the public stream alias."
+
+[[verdict]]
+file = "jstdlib/java/io/PrintStream.java"
+method = "PrintStream.__jrtPrintf(String,Object...)"
+sha256 = "30c9d022379de65f52b1afe323867d39bc2f2dc002e2cabb46ed6395c19271de"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Forwarding to the matching overload keeps the FORMAT default in one place."
+
+[[verdict]]
+file = "jstdlib/java/io/PrintStream.java"
+method = "PrintStream.format(Locale,String,Object...)"
+sha256 = "ff71e1ecac9c56ae5c7d0dd12310ed84ffcc29bbfd35d8d4ec564e63e1e963ae"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The date setup and forwarding pair is the same compiler convention used for String and PrintWriter."
+
+[[verdict]]
+file = "jstdlib/java/io/PrintWriter.java"
+method = "PrintWriter.__jrtFormat(String,Object...)"
+sha256 = "6309934e4b997c3259b3f329f370ad2a8660a14fb43b4fb076896c5f47969f19"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The public writer contract specifies Locale.getDefault(), confirmed by the March and Mar results. Forwarding is routine."
+
+[[verdict]]
+file = "jstdlib/java/io/PrintWriter.java"
+method = "PrintWriter.__jrtPrintf(Locale,String,Object...)"
+sha256 = "05000b704f1deadbf494f2c010a2de545874f2eeeb4d2dd2cbd5efd26c6d85a2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "This simply reuses the locale writer twin, mirroring the public printf alias."
+
+[[verdict]]
+file = "jstdlib/java/io/PrintWriter.java"
+method = "PrintWriter.__jrtPrintf(String,Object...)"
+sha256 = "d6e70196772c4dc419ea3c1829d114a92926dd36d9d02f0e77bc8c92c1f62559"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The plain writer alias forwards all inputs to the matching twin and leaves locale choice there."
+
+[[verdict]]
+file = "jstdlib/java/io/PrintWriter.java"
+method = "PrintWriter.format(Locale,String,Object...)"
+sha256 = "465d196814e4a0082e9b9a038fcdb393c8149779d4d7dceee2847347332a817d"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The public writer entry installs date handling before entering the same code used for constant formats without dates."
+
+[[verdict]]
+file = "jstdlib/java/io/PrintWriter.java"
+method = "PrintWriter.format(String,Object...)"
+sha256 = "e57abd791ce2fecf95a414d1ea0bcfa84af7943ab58b85d427a437c6a583973a"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The documentation explicitly names the plain default. FormatDefaultLocale confirms it independently of FORMAT. Delegating to the locale overload is routine."
+
+[[verdict]]
+file = "jstdlib/java/util/CalendarConversions.java"
+method = "CalendarConversions.convert(char,Object,Locale)"
+sha256 = "1101b5b5017862b7a679501a6f6285c8247180bc677be9da293a67aaed719cf0"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "FormatDates.out shows clone, setLenient true and field access in order. The Number hook and shared Conversion object fit the local design."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/Connection.java"
+method = "Connection.read(byte[],int,int,Pace)"
+sha256 = "e0d88096e3016d66f80c8cf3fda17920fa105937f7c0b7742d9e8339a2232791"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Taking the smaller of available and requested bytes, copying that span and advancing the cursor is ordinary buffered input. The wait policy belongs to Connection."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/HeadReader.java"
+method = "HeadReader.keep(byte[],int,int)"
+sha256 = "afff29aaf5be5478e3241698b4b490c7333513ccf15f5b78399f82100f321e69"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Geometric growth, a minimum capacity and copying the live prefix before appending are standard dynamic array operations. The 256-byte floor is discretionary."
+
