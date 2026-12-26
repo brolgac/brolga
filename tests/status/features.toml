@@ -610,15 +610,12 @@ note = "`Package` and `Class.getPackage` do not exist. They are deferred past 0.
 probes = [{ file = "ClassMetadata", finding = { type = "UnresolvedMethod", owner = "java/lang/Class", name = "getPackage" } }]
 
 [[runtime]]
-covers = { classes = ["java/util/concurrent/atomic/AtomicIntegerFieldUpdater", "java/util/concurrent/atomic/AtomicLongFieldUpdater", "java/util/concurrent/atomic/AtomicReferenceFieldUpdater"] }
-explain_name = "AtomicFieldUpdaters"
 name = "Atomic field updaters"
-status = "missing"
-size = "M"
-library_issues = [449]
+status = "supported"
 decision = "0156"
-note = "`AtomicIntegerFieldUpdater`, `AtomicLongFieldUpdater` and `AtomicReferenceFieldUpdater` do not exist. Decision 0156 plans them for any class and field name, with constant arguments resolved at build time."
-probes = [{ file = "AtomicFieldUpdaters", finding = { type = "UnresolvedMethod", owner = "java/util/concurrent/atomic/AtomicIntegerFieldUpdater", name = "newUpdater" } }]
+note = "`AtomicIntegerFieldUpdater`, `AtomicLongFieldUpdater` and `AtomicReferenceFieldUpdater` work for any class and field name, with the checks, exceptions and messages of a JVM. With constant arguments the updater is made at build time; otherwise `newUpdater` searches the program's own classes when it runs, which the build reports as a performance finding, and on a class of the JDK that no constant names it ends with an `Error`. A private field of a JDK class is reported as not found, where a JVM reports that access is refused. A method reference to `newUpdater` is a finding. An updater's class has another name than a JVM's. Every operation has the memory order of a plain one, as for a `VarHandle`."
+fixtures = ["FieldUpdaterChecks", "FieldUpdaterOperations", "FieldUpdaterThreads", "FieldUpdaterFacts", "FieldUpdaterInherited", "FieldUpdaterJdkClass"]
+tests = ["crates/brolgac/tests/differential/language.rs::field_updater_checks_match_openjdk", "crates/brolgac/tests/differential/language.rs::field_updater_operations_match_openjdk", "crates/brolgac/tests/differential/language.rs::field_updaters_of_racing_threads_match_openjdk", "crates/brolgac/tests/differential/language.rs::a_write_through_a_field_updater_is_a_write_to_every_analysis", "crates/brolgac/tests/differential/language.rs::field_updater_access_across_packages_matches_openjdk", "crates/brolgac/tests/differential/language.rs::a_field_updater_on_a_computed_jdk_class_ends_with_an_error_naming_it", "crates/brolgac/tests/check_mode.rs::a_computed_field_updater_is_a_performance_finding", "crates/brolgac/tests/check_mode.rs::a_method_reference_to_new_updater_is_a_finding"]
 
 [[runtime]]
 covers = { members = ["java/lang/ClassLoader.getResources", "java/lang/ClassLoader.getResource", "java/lang/ClassLoader.getSystemResources", "java/lang/ClassLoader.getSystemResource", "java/lang/Class.getResource"] }

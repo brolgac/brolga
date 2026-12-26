@@ -596,6 +596,50 @@ fn a_computed_field_lookup_is_a_performance_finding() {
     assert_eq!(computed("VarHandleModes"), 0);
 }
 
+/// A `newUpdater` with a computed argument is a performance finding, and one with constants is
+/// not.
+#[test]
+fn a_computed_field_updater_is_a_performance_finding() {
+    let computed = |fixture: &str| {
+        let source = workspace_root().join(format!("tests/fixtures/{fixture}.java"));
+        let (_dir, paths) = compile_java_sources(&[source], &[]);
+        let report = check_reachable_program_performance_with_stdlib(
+            &read_classes(&paths),
+            stdlib_classes(),
+            fixture,
+        )
+        .expect("the check runs");
+        let Some(PerformanceSection::Analyzed(performance)) = &report.performance else {
+            panic!("{fixture}: the program is analyzed");
+        };
+        performance
+            .program_findings
+            .iter()
+            .filter(|finding| finding.kind == PerfKind::ComputedFieldLookup)
+            .count()
+    };
+    assert_ne!(computed("FieldUpdaterChecks"), 0);
+    assert_eq!(computed("FieldUpdaterOperations"), 0);
+}
+
+/// A method reference to `newUpdater` has nothing to run.
+#[test]
+fn a_method_reference_to_new_updater_is_a_finding() {
+    let source = workspace_root().join("tests/fixtures/findings/FieldUpdaterReference.java");
+    let (_dir, paths) = compile_java_sources(&[source], &[]);
+    let report = check_program_bytes_with_stdlib(&read_classes(&paths), stdlib_classes())
+        .expect("the check runs");
+    let mut found: Vec<String> = all_program_findings(&report)
+        .iter()
+        .map(|finding| format!("{:?}", finding.kind))
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [r#"MethodLookupReference { method: "AtomicIntegerFieldUpdater.newUpdater" }"#; 2]
+    );
+}
+
 /// With constant arguments, a lookup of a JDK field the library lacks is a finding at build time.
 #[test]
 fn a_constant_lookup_of_a_field_the_library_lacks_is_a_finding() {

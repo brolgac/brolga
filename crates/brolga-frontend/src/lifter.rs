@@ -45,7 +45,7 @@ use crate::{
     },
     frames::{Frame, OpFrames},
     handles,
-    handles::var_handles,
+    handles::{updaters, var_handles},
     hierarchy::{ClassOrigin, ProgramMetadata, Visibility, build_metadata_without},
     index::{IndexedLibrary, LibraryClasses},
     indy::{
@@ -1006,8 +1006,14 @@ fn load_program<'c>(
     // The classes of the program's method handles follow every class of its own.
     let handles = handles::plan(&class_files, &facts)?;
     let vars = var_handles::plan(&class_files, &facts, &handles.classes)?;
+    let updaters = updaters::plan(&class_files, &facts)?;
     let mut class_files = class_files;
-    for cf in handles.classes.into_iter().chain(vars.classes) {
+    for cf in handles
+        .classes
+        .into_iter()
+        .chain(vars.classes)
+        .chain(updaters.classes)
+    {
         facts.push(ClassFacts::from_class_file(&cf)?);
         class_files.push(cf);
     }
@@ -1208,6 +1214,7 @@ fn load_program<'c>(
                 lookups: handles.sites,
                 var_finds: vars.finds,
                 var_accesses: vars.accesses,
+                updater_finds: updaters.finds,
                 view_factory: vars.view_factory,
             },
             upcalls: handles.upcalls,
@@ -1277,7 +1284,7 @@ struct ReceiverNeed {
 }
 
 /// The annotation by which a library method asks its callers to take it in.
-const INLINE_ANNOTATION: &str = "Lbrolga/internal/Inline;";
+pub(crate) const INLINE_ANNOTATION: &str = "Lbrolga/internal/Inline;";
 
 fn asks_to_be_inlined(cp: &ConstantPool, method: &Method) -> Result<bool, FrontendError> {
     for attribute in &method.attributes {
@@ -2885,6 +2892,17 @@ impl<'a> MethodLifter<'a> {
                 {
                     return Ok(thrown);
                 }
+                if site.name == updaters::NEW_UPDATER
+                    && let Some(factory) =
+                        self.metadata
+                            .static_call_target(&site.owner, &site.name, &site.descriptor)
+                    && matches!(
+                        factory.declarer.name.as_str(),
+                        updaters::INTEGER | updaters::LONG | updaters::REFERENCE
+                    )
+                {
+                    return self.lift_new_updater(bb, stack, pc, site);
+                }
                 if let Some(access) =
                     NativeAccess::for_call(&site.owner, &site.name, &site.descriptor)
                 {
@@ -4236,7 +4254,15 @@ impl<'a> MethodLifter<'a> {
             bytecode_offset: self.offsets.byte_offset(pc),
         };
         if let Some(lambda) = self.lambda_sites.get(&site)
-            && let Some(method) = handles::answered_at_call(&lambda.impl_owner, &lambda.impl_name)
+            && let declarer = self
+                .metadata
+                .static_call_target(
+                    &lambda.impl_owner,
+                    &lambda.impl_name,
+                    &lambda.impl_descriptor,
+                )
+                .map_or(&lambda.impl_owner, |target| &target.declarer.name)
+            && let Some(method) = handles::answered_at_call(declarer, &lambda.impl_name)
         {
             return Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
                 FindingKind::MethodLookupReference {

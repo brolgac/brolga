@@ -42,6 +42,7 @@ UNOPT_SAMPLE = [
     "io::standard_output_closed_with_a_full_descriptor_table_keeps_its_number",
     "io::unicode_forms_in_globs_differ_from_openjdk_where_intended",
     "language::a_constant_lookup_finds_an_overload_beside_one_the_library_lacks",
+    "language::a_field_updater_on_a_computed_jdk_class_ends_with_an_error_naming_it",
     "language::a_lookup_of_a_field_the_library_lacks_ends_with_an_error_naming_it",
     "language::a_lookup_of_a_method_the_library_lacks_ends_with_an_error_naming_it",
     "language::a_null_argument_to_a_library_method_gives_no_message",

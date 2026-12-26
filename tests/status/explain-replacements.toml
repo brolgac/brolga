@@ -9,10 +9,6 @@ page = "ClassMetadata"
 code = true
 
 [[replacement]]
-page = "AtomicFieldUpdaters"
-code = true
-
-[[replacement]]
 page = "ResourceURLs"
 code = true
 

@@ -565,76 +565,136 @@ impl Generator<'_, '_> {
         query: &Query,
         candidates: &[Candidates],
     ) -> Result<Vec<ClassFile<'static>>, FrontendError> {
-        let arguments = |code: &mut Code| {
-            code.push(Instruction::Aload_0);
-            code.push(Instruction::Aload_1);
-            code.push(Instruction::Aload_2);
-            code.push(Instruction::Aload_3);
-        };
-        let go_on = |builder: &mut Builder, owner: &str, method: &str| {
-            let mut call = Code::default();
-            arguments(&mut call);
-            builder.call_static(&mut call, owner, method, GENERATED_FIND_DESCRIPTOR)?;
-            call.push(Instruction::Areturn);
-            Ok::<_, FrontendError>(call)
-        };
-        let add = |builder: &mut Builder, method: &str, code: Code| {
-            builder.method(
-                MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
-                method,
-                GENERATED_FIND_DESCRIPTOR,
-                Some((code, 4)),
-            )
-        };
-        let mut classes = Vec::new();
-        let mut own = name.to_owned();
         let mut builder = Builder::final_class(name, OBJECT, &[])?;
         let mut code = Code::default();
-        arguments(&mut code);
+        for slot in 0..4 {
+            code.push(Instruction::Aload(slot));
+        }
         builder.call_static(
             &mut code,
             VAR_HANDLES,
             "arguments",
             &format!("({LOOKUP_TYPE}{CLASS_TYPE}{STRING_TYPE}{CLASS_TYPE})V"),
         )?;
+        let dispatch = Dispatch {
+            name,
+            descriptor: GENERATED_FIND_DESCRIPTOR,
+            parameters: 4,
+            class_slot: 1,
+        };
         if query.class.is_some() {
             let candidates = &candidates[0];
             code.0
                 .extend(self.search(&mut builder, candidates, query)?.0);
-        } else {
-            for (i, candidates) in candidates.iter().enumerate() {
-                if builder.class.constant_pool.len() > FULL {
-                    let next = format!("{name}${}", classes.len() + 1);
-                    code.0.extend(go_on(&mut builder, &next, GENERATED_FIND)?.0);
-                    add(&mut builder, GENERATED_FIND, std::mem::take(&mut code))?;
-                    let started = Builder::final_class(&next, OBJECT, &[])?;
-                    classes.push(std::mem::replace(&mut builder, started).class);
-                    own = next;
-                }
-                let method = format!("in{i}");
-                let mut body = self.search(&mut builder, candidates, query)?;
-                Self::absent(&mut builder, &mut body, query.is_static)?;
-                add(&mut builder, &method, body)?;
-                let call = go_on(&mut builder, &own, &method)?;
-                code.push(Instruction::Aload_1);
-                let class = builder.class(&candidates.class)?;
-                code.push(Instruction::Ldc_w(class));
-                code.when_same(call);
-            }
-            // A class of the JDK that none of these is may have the field.
-            code.push(Instruction::Aload_1);
-            code.push(Instruction::Aload_2);
-            builder.call_static(
-                &mut code,
-                VAR_HANDLES,
-                "unlisted",
-                &format!("({CLASS_TYPE}{STRING_TYPE})V"),
-            )?;
+            Self::absent(&mut builder, &mut code, query.is_static)?;
+            return Ok(vec![dispatch.finish(builder, code)?]);
         }
-        Self::absent(&mut builder, &mut code, query.is_static)?;
-        add(&mut builder, GENERATED_FIND, code)?;
-        classes.push(builder.class);
-        Ok(classes)
+        let classes: Vec<&str> = candidates.iter().map(|c| c.class.as_str()).collect();
+        dispatch.classes(
+            builder,
+            code,
+            &classes,
+            |builder, i| {
+                let mut body = self.search(builder, &candidates[i], query)?;
+                Self::absent(builder, &mut body, query.is_static)?;
+                Ok(body)
+            },
+            |builder, code| {
+                // A class of the JDK that none of these is may have the field.
+                code.push(Instruction::Aload_1);
+                code.push(Instruction::Aload_2);
+                builder.call_static(
+                    code,
+                    VAR_HANDLES,
+                    "unlisted",
+                    &format!("({CLASS_TYPE}{STRING_TYPE})V"),
+                )?;
+                Self::absent(builder, code, query.is_static)
+            },
+        )
+    }
+}
+
+/// A generated `find` method, of reference arguments alone, in a class of its own.
+pub(in crate::handles) struct Dispatch<'a> {
+    pub(in crate::handles) name: &'a str,
+    pub(in crate::handles) descriptor: &'a str,
+    pub(in crate::handles) parameters: u8,
+    /// The slot of the class to search.
+    pub(in crate::handles) class_slot: u8,
+}
+
+impl Dispatch<'_> {
+    fn add(&self, builder: &mut Builder, method: &str, code: Code) -> Result<(), FrontendError> {
+        builder.method(
+            MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
+            method,
+            self.descriptor,
+            Some((code, u16::from(self.parameters))),
+        )
+    }
+
+    fn call(
+        &self,
+        builder: &mut Builder,
+        owner: &str,
+        method: &str,
+    ) -> Result<Code, FrontendError> {
+        let mut call = Code::default();
+        for slot in 0..self.parameters {
+            call.push(Instruction::Aload(slot));
+        }
+        builder.call_static(&mut call, owner, method, self.descriptor)?;
+        call.push(Instruction::Areturn);
+        Ok(call)
+    }
+
+    /// The class whose `find` is `code`.
+    pub(in crate::handles) fn finish(
+        &self,
+        mut builder: Builder,
+        code: Code,
+    ) -> Result<ClassFile<'static>, FrontendError> {
+        self.add(&mut builder, GENERATED_FIND, code)?;
+        Ok(builder.class)
+    }
+
+    /// The classes of a `find` that runs `code`, then `body` of the class among `classes` that
+    /// its class argument is, and `otherwise` if it is none. A class file holds only so many
+    /// constants, so a long list goes on in further classes, each of which the `find` before it
+    /// ends in.
+    pub(in crate::handles) fn classes(
+        &self,
+        mut builder: Builder,
+        mut code: Code,
+        classes: &[&str],
+        mut body: impl FnMut(&mut Builder, usize) -> Result<Code, FrontendError>,
+        otherwise: impl FnOnce(&mut Builder, &mut Code) -> Result<(), FrontendError>,
+    ) -> Result<Vec<ClassFile<'static>>, FrontendError> {
+        let mut made = Vec::new();
+        let mut own = self.name.to_owned();
+        for (i, class) in classes.iter().enumerate() {
+            if builder.class.constant_pool.len() > FULL {
+                let next = format!("{}${}", self.name, made.len() + 1);
+                code.0
+                    .extend(self.call(&mut builder, &next, GENERATED_FIND)?.0);
+                self.add(&mut builder, GENERATED_FIND, std::mem::take(&mut code))?;
+                let started = Builder::final_class(&next, OBJECT, &[])?;
+                made.push(std::mem::replace(&mut builder, started).class);
+                own = next;
+            }
+            let method = format!("in{i}");
+            let body = body(&mut builder, i)?;
+            self.add(&mut builder, &method, body)?;
+            let call = self.call(&mut builder, &own, &method)?;
+            code.push(Instruction::Aload(self.class_slot));
+            let class = builder.class(class)?;
+            code.push(Instruction::Ldc_w(class));
+            code.when_same(call);
+        }
+        otherwise(&mut builder, &mut code)?;
+        made.push(self.finish(builder, code)?);
+        Ok(made)
     }
 }
 

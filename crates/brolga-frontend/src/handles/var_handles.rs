@@ -10,8 +10,8 @@
 //! type, which every handle class implements. All of it is decided from the bytecode, so every
 //! build mode compiles the same accesses.
 
-mod access;
-mod generate;
+pub(super) mod access;
+pub(super) mod generate;
 mod views;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -54,7 +54,7 @@ const LOOKUP_PREFIX: &str = "brolga/internal/VarLookup$";
 const SEARCH_PREFIX: &str = "brolga/internal/VarSearch$";
 
 /// Whether `owner` answers a lookup that searches for its field at run time.
-pub fn is_search_class(owner: &str) -> bool {
+pub(super) fn is_search_class(owner: &str) -> bool {
     owner.starts_with(SEARCH_PREFIX)
 }
 

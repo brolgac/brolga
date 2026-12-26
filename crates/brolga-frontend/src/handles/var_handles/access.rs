@@ -21,7 +21,7 @@ const OBJECT_DESCRIPTOR: &str = "Ljava/lang/Object;";
 
 /// What an access does with its field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(in crate::handles) enum Kind {
     Get,
     Set,
     CompareAndSet,
@@ -69,7 +69,7 @@ pub(crate) fn is_access_mode(name: &str) -> bool {
 
 impl Kind {
     /// The name of the method that holds this kind of access.
-    pub(super) fn method_name(self) -> &'static str {
+    pub(in crate::handles) fn method_name(self) -> &'static str {
         match self {
             Self::Get => "get",
             Self::Set => "set",
@@ -296,7 +296,7 @@ fn primitive_name(primitive: &str) -> &'static str {
 }
 
 /// Throws a new `class`, made with `message` when it has one.
-fn throw_new(
+pub(in crate::handles) fn throw_new(
     builder: &mut Builder,
     code: &mut Code,
     class: &str,
@@ -327,7 +327,7 @@ fn require(builder: &mut Builder, code: &mut Code, slot: u16) -> Result<(), Fron
 
 /// The method of `builder`'s class that reads or writes `field` for `kind`: its descriptor, code
 /// and local count. [`Kind::method_name`] names it.
-pub(super) fn core(
+pub(in crate::handles) fn core(
     builder: &mut Builder,
     field: &Field,
     kind: Kind,

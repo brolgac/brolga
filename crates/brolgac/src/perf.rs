@@ -139,11 +139,12 @@ pub const FEATURE_TABLE: &[FeatureEntry] = &[
     FeatureEntry {
         kind: PerfKind::ComputedFieldLookup,
         category: FindingCategory::InherentlySlow,
-        reason: "Lookup.findVarHandle and findStaticVarHandle with a class, name or type that is \
-                 not a constant search a table when the program runs, which keeps every field \
-                 they could name, and each access through the handle is an interface call. A \
-                 judgment: constant arguments and a static final handle compile to the field \
-                 access",
+        reason: "Lookup.findVarHandle and findStaticVarHandle, and the newUpdater of an atomic \
+                 field updater, with a class, name or type that is not a constant search a table \
+                 when the program runs, which keeps every field they could name, and each access \
+                 through the handle or updater is a call that is not resolved at build time. A \
+                 judgment: with constant arguments and a static final field, an access compiles \
+                 to the field access",
     },
 ];
 
@@ -418,14 +419,20 @@ pub(crate) fn written_features(ctx: &Context, lifted: &LiftedProgram) -> Vec<Raw
                     continue;
                 };
                 if brolga_frontend::handles::is_search_class(&owner) {
+                    let reason = if brolga_frontend::handles::is_updater_search_class(&owner) {
+                        "the class, field name or value class of this updater is computed, so the \
+                         field is found when the program runs, and every field it could be loses \
+                         what the build knows about it"
+                    } else {
+                        "the class, name or type of this lookup is computed, so the field is found \
+                         when the program runs and each access through the handle is an interface \
+                         call"
+                    };
                     sites.push(RawSite {
                         kind: PerfKind::ComputedFieldLookup,
                         location: location_of(lifted, &func_sym, op),
                         loop_depth: depth,
-                        reason: "the class, name or type of this lookup is computed, so the field \
-                                 is found when the program runs and each access through the \
-                                 handle is an interface call"
-                            .to_owned(),
+                        reason: reason.to_owned(),
                         blocker: None,
                     });
                     continue;

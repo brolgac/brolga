@@ -20,8 +20,19 @@ pub(crate) mod classes;
 pub(crate) mod flow;
 mod generate;
 mod lookup_tests;
+pub(crate) mod updaters;
 pub(crate) mod var_handles;
-pub use var_handles::is_search_class;
+
+/// Whether `owner` answers a lookup, of a `VarHandle` or an atomic field updater, that searches
+/// for its field at run time.
+pub fn is_search_class(owner: &str) -> bool {
+    var_handles::is_search_class(owner) || is_updater_search_class(owner)
+}
+
+/// Whether `owner` answers a `newUpdater` call that searches for its field at run time.
+pub fn is_updater_search_class(owner: &str) -> bool {
+    updaters::is_search_class(owner)
+}
 
 use rustc_hash::FxHashMap;
 use std::{collections::BTreeSet, sync::LazyLock};
@@ -212,6 +223,7 @@ pub(crate) struct Sites {
     pub(crate) lookups: FxHashMap<Site, String>,
     pub(crate) var_finds: FxHashMap<Site, var_handles::Find>,
     pub(crate) var_accesses: FxHashMap<Site, var_handles::Access>,
+    pub(crate) updater_finds: FxHashMap<Site, var_handles::Find>,
     pub(crate) view_factory: Option<String>,
 }
 
@@ -411,6 +423,9 @@ pub(crate) fn answered_at_call(class: &str, name: &str) -> Option<&'static str> 
         (LOOKUP, FIND_VIRTUAL) => "Lookup.findVirtual",
         (LOOKUP, "findVarHandle") => "Lookup.findVarHandle",
         (LOOKUP, "findStaticVarHandle") => "Lookup.findStaticVarHandle",
+        (updaters::INTEGER, updaters::NEW_UPDATER) => "AtomicIntegerFieldUpdater.newUpdater",
+        (updaters::LONG, updaters::NEW_UPDATER) => "AtomicLongFieldUpdater.newUpdater",
+        (updaters::REFERENCE, updaters::NEW_UPDATER) => "AtomicReferenceFieldUpdater.newUpdater",
         _ => return None,
     })
 }

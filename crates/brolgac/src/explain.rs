@@ -1230,10 +1230,6 @@ mod tests {
         }
         for (class, expected) in [
             ("java/util/zip/GZIPInputStream", "Zip"),
-            (
-                "java/util/concurrent/atomic/AtomicLongFieldUpdater",
-                "AtomicFieldUpdaters",
-            ),
             ("java/lang/ref/SoftReference", "References"),
             ("java/nio/file/WatchEvent$Kind", "FileWatching"),
             ("java/sql/Date", "SQL"),

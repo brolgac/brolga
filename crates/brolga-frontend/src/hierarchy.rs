@@ -42,6 +42,8 @@ pub struct FieldInfo {
     pub jvm_type: JvmType,
     pub visibility: Visibility,
     pub is_final: bool,
+    pub is_volatile: bool,
+    pub is_transient: bool,
 }
 
 /// Declared access level of a field or method.
@@ -1027,6 +1029,8 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     jvm_type: JvmType::Reference("java/lang/String".to_owned()),
                     visibility: Visibility::Private,
                     is_final: false,
+                    is_volatile: false,
+                    is_transient: false,
                 },
                 FieldInfo {
                     name: "cause".to_owned(),
@@ -1034,6 +1038,8 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     jvm_type: JvmType::Reference("java/lang/Throwable".to_owned()),
                     visibility: Visibility::Private,
                     is_final: false,
+                    is_volatile: false,
+                    is_transient: false,
                 },
                 FieldInfo {
                     name: "suppressedExceptions".to_owned(),
@@ -1041,6 +1047,8 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     jvm_type: JvmType::Reference("[Ljava/lang/Throwable;".to_owned()),
                     visibility: Visibility::Private,
                     is_final: false,
+                    is_volatile: false,
+                    is_transient: false,
                 },
                 FieldInfo {
                     name: "suppressionDisabled".to_owned(),
@@ -1048,6 +1056,8 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     jvm_type: JvmType::Int,
                     visibility: Visibility::Private,
                     is_final: false,
+                    is_volatile: false,
+                    is_transient: false,
                 },
                 FieldInfo {
                     name: "backtrace".to_owned(),
@@ -1055,6 +1065,8 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     jvm_type: JvmType::Reference("[J".to_owned()),
                     visibility: Visibility::Private,
                     is_final: false,
+                    is_volatile: false,
+                    is_transient: false,
                 },
                 FieldInfo {
                     name: "stackTrace".to_owned(),
@@ -1062,6 +1074,8 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     jvm_type: JvmType::Reference("[Ljava/lang/StackTraceElement;".to_owned()),
                     visibility: Visibility::Private,
                     is_final: false,
+                    is_volatile: false,
+                    is_transient: false,
                 },
                 FieldInfo {
                     name: "stackTraceDisabled".to_owned(),
@@ -1069,6 +1083,8 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     jvm_type: JvmType::Int,
                     visibility: Visibility::Private,
                     is_final: false,
+                    is_volatile: false,
+                    is_transient: false,
                 },
                 FieldInfo {
                     name: "causeSet".to_owned(),
@@ -1076,6 +1092,8 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     jvm_type: JvmType::Int,
                     visibility: Visibility::Private,
                     is_final: false,
+                    is_volatile: false,
+                    is_transient: false,
                 },
             ]
         } else {
@@ -1261,6 +1279,8 @@ pub(crate) fn build_metadata_without(
                 jvm_type: jvm_type.clone(),
                 visibility: Visibility::Private,
                 is_final: false,
+                is_volatile: false,
+                is_transient: false,
             })
             .collect();
         let init_sym = mangle_method_symbol(&lambda.class_name, "<init>", &lambda.init_descriptor);
@@ -1334,6 +1354,8 @@ pub(crate) fn build_metadata_without(
                 jvm_type: JvmType::Reference(lambda.class_name.clone()),
                 visibility: Visibility::Private,
                 is_final: false,
+                is_volatile: false,
+                is_transient: false,
             };
             (vec![field], Some(clinit))
         } else {

@@ -1168,6 +1168,8 @@ mod tests {
                     jvm_type: JvmType::Byte,
                     visibility: Visibility::Public,
                     is_final: false,
+                    is_volatile: false,
+                    is_transient: false,
                 },
                 FieldInfo {
                     name: "label".to_owned(),
@@ -1175,6 +1177,8 @@ mod tests {
                     jvm_type: JvmType::Reference("java/lang/String".to_owned()),
                     visibility: Visibility::Public,
                     is_final: false,
+                    is_volatile: false,
+                    is_transient: false,
                 },
             ],
             static_fields: Vec::new(),
@@ -1219,6 +1223,8 @@ mod tests {
                 jvm_type: JvmType::Long,
                 visibility: Visibility::Public,
                 is_final: false,
+                is_volatile: false,
+                is_transient: false,
             }],
             static_fields: Vec::new(),
             methods: vec![MethodInfo {

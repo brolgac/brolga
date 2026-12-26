@@ -723,6 +723,19 @@ fn a_lookup_of_a_field_the_library_lacks_ends_with_an_error_naming_it() {
     );
 }
 
+/// A `newUpdater` on a class of the JDK that no constant names ends with an `Error` that names
+/// the field, and a private field of one that a constant names is reported as not found.
+#[test]
+fn a_field_updater_on_a_computed_jdk_class_ends_with_an_error_naming_it() {
+    let printed = run_fixture_natively("FieldUpdaterJdkClass", &[], &[]);
+    assert_eq!(
+        printed,
+        "java.lang.NoSuchFieldException: value\n\
+         this standard library cannot look up java.util.concurrent.atomic.AtomicInteger.value on \
+         a class of the JDK that is only known at run time\n"
+    );
+}
+
 /// Views of a `byte[]`: every type, byte order and offset, and what is thrown.
 #[test]
 fn a_byte_array_view_reads_and_writes_as_on_the_jvm() {
@@ -856,10 +869,51 @@ fn var_handles_of_narrow_and_floating_fields_match_openjdk() {
     assert_fixture_parity_all_modes("VarHandleEdges", &[]);
 }
 
+/// Which fields each `newUpdater` accepts, and what it throws for the others.
+#[test]
+fn field_updater_checks_match_openjdk() {
+    assert_fixture_parity_all_modes("FieldUpdaterChecks", &[]);
+}
+
+#[test]
+fn field_updater_operations_match_openjdk() {
+    assert_fixture_parity_all_modes("FieldUpdaterOperations", &[]);
+}
+
+/// `newUpdater` called through a class that inherits it, and through one that hides it.
+#[test]
+fn an_inherited_new_updater_matches_openjdk() {
+    assert_fixture_parity_all_modes("FieldUpdaterInherited", &[]);
+}
+
+/// Virtual and platform threads that race on fields through updaters.
+#[test]
+fn field_updaters_of_racing_threads_match_openjdk() {
+    assert_fixture_parity_all_modes("FieldUpdaterThreads", &[]);
+}
+
+/// A field that only an updater writes: no pass that reads the writes of a field may miss it.
+#[test]
+fn a_write_through_a_field_updater_is_a_write_to_every_analysis() {
+    assert_fixture_parity_all_modes("FieldUpdaterFacts", &[]);
+}
+
 /// Which fields a lookup may have, by the class that looks and the package it is in.
 #[test]
 fn var_handle_field_access_matches_openjdk() {
     let root = fixtures_dir().join("packages").join("VarHandleAccess");
+    let mut sources = Vec::new();
+    collect_files_with_ext(&root, "java", &mut sources);
+    sources.sort();
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(&[sources], workdir.path());
+    assert_class_dir_parity_all_modes(workdir.path(), "b/Main", &[], None);
+}
+
+/// Which fields of another package a class may have an updater for, and which objects it takes.
+#[test]
+fn field_updater_access_across_packages_matches_openjdk() {
+    let root = fixtures_dir().join("packages").join("FieldUpdaterAccess");
     let mut sources = Vec::new();
     collect_files_with_ext(&root, "java", &mut sources);
     sources.sort();

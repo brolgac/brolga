@@ -547,6 +547,8 @@ impl Encoder {
                 jvm_type,
                 visibility,
                 is_final,
+                is_volatile,
+                is_transient,
             } in fields
             {
                 self.str(name);
@@ -554,6 +556,8 @@ impl Encoder {
                 self.jvm_type(jvm_type);
                 self.visibility(*visibility);
                 self.bool(*is_final);
+                self.bool(*is_volatile);
+                self.bool(*is_transient);
             }
         }
         self.len(methods.len());
@@ -965,6 +969,8 @@ impl Decoder<'_> {
             jvm_type: self.jvm_type()?,
             visibility: self.visibility()?,
             is_final: self.bool()?,
+            is_volatile: self.bool()?,
+            is_transient: self.bool()?,
         })
     }
 
