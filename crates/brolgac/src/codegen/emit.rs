@@ -7,7 +7,8 @@ use brolga_frontend::java_dialect::CType;
 use brolga_frontend::{
     ChainId,
     java_dialect::{
-        ByteOrder, DispatchCall, ElemKind, JavaBinOpKind, JavaCmpPred, NativeKind, ReceiverRule,
+        ByteOrder, DispatchCall, ElemKind, JavaBinOpKind, JavaCmpPred, JavaUnaryOpKind, NativeKind,
+        ReceiverRule,
     },
     mangle_method_symbol,
 };
@@ -55,7 +56,7 @@ use super::{
     get_or_define_string_data, inline_array_max_len, is_jrt_ptr, pliron_to_clif_type,
     record_ssa_value,
 };
-use super::{NullLocations, frame_table};
+use super::{NullLocations, float_ops, frame_table};
 use crate::{
     CompilerError,
     jrt_dialect::{
@@ -3305,8 +3306,15 @@ impl EmitCranelift for JrtCCallOp {
 #[op_interface_impl]
 impl EmitCranelift for JrtUnaryOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
-        let input = cx.operand(self, 0);
-        let v = emit_unary(&mut cx.builder, self.kind(cx.ctx), input);
+        let kind = self.kind(cx.ctx);
+        let source = self.get_operation().deref(cx.ctx).get_operand(0);
+        let narrow = (kind == JavaUnaryOpKind::D2f)
+            .then(|| float_ops::narrowed(cx, self.get_operation(), source))
+            .flatten();
+        let v = narrow.unwrap_or_else(|| {
+            let input = cx.operand(self, 0);
+            emit_unary(&mut cx.builder, kind, input)
+        });
         cx.value_map.insert(self.get_result(cx.ctx), v);
         Ok(())
     }

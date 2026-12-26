@@ -144,6 +144,11 @@ fn comparisons_of_long_values_match_openjdk() {
 }
 
 #[test]
+fn float_min_max_clamp_and_narrowed_operations_match_openjdk() {
+    assert_fixture_parity_all_modes("FloatOps", &[]);
+}
+
+#[test]
 fn primitives_and_bitwise_match_openjdk() {
     let artifacts = assert_differential_parity("PrimitivesAndBitwise");
     assert!(
