@@ -984,6 +984,51 @@ pub(crate) fn assert_class_dir_parity_in(
     scratch: Option<fn(&Path)>,
     ir: IrText,
 ) -> (CompileArtifacts, CompileArtifacts) {
+    assert_class_dir_with_exit_in(
+        class_dir,
+        entry,
+        invocations,
+        settings,
+        scratch,
+        ir,
+        ExpectedExit::Any,
+    )
+}
+
+/// As parity, requiring a successful JVM run so matching failures cannot pass.
+pub(crate) fn assert_class_dir_success_in(
+    class_dir: &Path,
+    entry: &str,
+    invocations: &[Invocation<'_>],
+    settings: ProgramSettings,
+    scratch: Option<fn(&Path)>,
+    ir: IrText,
+) -> (CompileArtifacts, CompileArtifacts) {
+    assert_class_dir_with_exit_in(
+        class_dir,
+        entry,
+        invocations,
+        settings,
+        scratch,
+        ir,
+        ExpectedExit::Success,
+    )
+}
+
+enum ExpectedExit {
+    Any,
+    Success,
+}
+
+fn assert_class_dir_with_exit_in(
+    class_dir: &Path,
+    entry: &str,
+    invocations: &[Invocation<'_>],
+    settings: ProgramSettings,
+    scratch: Option<fn(&Path)>,
+    ir: IrText,
+    exit: ExpectedExit,
+) -> (CompileArtifacts, CompileArtifacts) {
     let enable = settings.assertions == Assertions::Enabled;
     let limits = settings.limits;
     let jvm_limits: Vec<String> = [
@@ -1018,7 +1063,7 @@ pub(crate) fn assert_class_dir_parity_in(
             if let Some(dir) = &jvm_dir {
                 jvm_cmd.current_dir(dir.0.path());
             }
-            jvm_cmd
+            let output = jvm_cmd
                 .args(enable.then_some("-ea"))
                 .args(&jvm_limits)
                 .arg("-cp")
@@ -1028,7 +1073,14 @@ pub(crate) fn assert_class_dir_parity_in(
                 .envs(run.env.iter().copied())
                 .stdin(stdin_file(run.stdin))
                 .output()
-                .expect("failed to invoke java")
+                .expect("failed to invoke java");
+            if matches!(exit, ExpectedExit::Success) {
+                assert!(
+                    output.status.success(),
+                    "{entry} must finish on the JVM: {output:?}"
+                );
+            }
+            output
         })
         .collect();
     for jvm in &jvm_outs {

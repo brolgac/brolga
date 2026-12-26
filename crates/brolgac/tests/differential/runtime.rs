@@ -7358,7 +7358,7 @@ enum SignalledEnd {
 #[test]
 fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
     use SignalledEnd::{Loading, NamesCall, Status, Waits};
-    use Step::{Await, Input, Kill, Settle, Signal};
+    use Step::{Await, Input, Kill, Signal};
     use libc::{SIGINT, SIGTERM};
 
     if !on_linux("needs a macOS port: the runtime watches for signals in calls to C on Linux") {
@@ -7366,7 +7366,7 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
     }
     let signals = compile_c_library(
         &fixtures_dir().join("native/foreign_signals.c"),
-        "foreignsignals",
+        "foreignsignals_observed",
     );
     let hangs = compile_c_library(
         &fixtures_dir().join("native/foreign_hangs.c"),
@@ -7383,13 +7383,77 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
     };
 
     let returned = "in C\nreturned\nhook\nhook done\n";
-    let twice = || vec![Await("in C"), Signal(SIGINT), Settle, Signal(SIGTERM)];
+    let twice = || {
+        vec![
+            Await("in C"),
+            Signal(SIGINT),
+            Await("handled INT"),
+            Signal(SIGTERM),
+        ]
+    };
     let stuck_in_main = |marker| NamesCall {
         signal: SIGTERM,
         method: "main",
         marker,
     };
     let cases = [
+        (
+            "gcBoth",
+            vec![
+                Await("collecting"),
+                Signal(SIGINT),
+                Await("handled INT"),
+                Signal(SIGTERM),
+                Await("handled TERM"),
+                Input("x"),
+            ],
+            "allocated 32000000\ncollecting\ncollected\nreturned\nhook\nhook done\n",
+            Status(SIGINT),
+        ),
+        (
+            "gcBetween",
+            vec![
+                Await("in C"),
+                Signal(SIGINT),
+                Await("handled INT"),
+                Input("x"),
+                Await("collecting"),
+                Signal(SIGTERM),
+                Await("handled TERM"),
+                Input("y"),
+            ],
+            "allocated 32000000\nin C\ncollecting\ncollected\nreturned\nhook\nhook done\n",
+            Status(SIGINT),
+        ),
+        (
+            "equal",
+            vec![
+                Await("in C"),
+                Signal(SIGINT),
+                Await("handled INT"),
+                Signal(SIGINT),
+            ],
+            "in C\n",
+            NamesCall {
+                signal: SIGINT,
+                method: "main",
+                marker: "// equal in main",
+            },
+        ),
+        (
+            "merged",
+            vec![
+                Await("blocked"),
+                Signal(SIGINT),
+                Signal(SIGINT),
+                Input("x"),
+                Await("handled INT"),
+                Await("in C"),
+                Signal(SIGTERM),
+            ],
+            "blocked\nin C\n",
+            stuck_in_main("// merged in main"),
+        ),
         (
             "unhooked",
             vec![Await("in C"), Signal(SIGINT)],
@@ -7398,13 +7462,18 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
         ),
         (
             "once",
-            vec![Await("in C"), Signal(SIGINT), Settle, Input("x")],
+            vec![
+                Await("in C"),
+                Signal(SIGINT),
+                Await("handled INT"),
+                Input("x"),
+            ],
             returned,
             Status(SIGINT),
         ),
         (
             "stuck",
-            vec![Await("in C"), Signal(SIGINT), Kill],
+            vec![Await("in C"), Signal(SIGINT), Await("handled INT"), Kill],
             "in C\n",
             Waits,
         ),
@@ -7433,12 +7502,12 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
             vec![
                 Await("in C"),
                 Signal(SIGINT),
-                Settle,
+                Await("handled INT"),
                 Input("x"),
                 Await("hook"),
                 Await("in C"),
                 Signal(SIGTERM),
-                Settle,
+                Await("handled TERM"),
                 Input("y"),
             ],
             "in C\nreturned\nhook\nin C\nhook done\n",
@@ -7449,7 +7518,7 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
             vec![
                 Await("in C"),
                 Signal(SIGINT),
-                Settle,
+                Await("handled INT"),
                 Input("x"),
                 Await("hook"),
                 Await("in C"),
@@ -7457,7 +7526,7 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
                 Await("again"),
                 Await("in C"),
                 Signal(SIGINT),
-                Settle,
+                Await("handled INT"),
                 Signal(SIGTERM),
             ],
             "in C\nreturned\nhook\nin C\nagain\nin C\n",
@@ -7484,13 +7553,13 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
             vec![
                 Await("in C"),
                 Signal(SIGINT),
-                Settle,
+                Await("handled INT"),
                 Input("x"),
                 Await("hook"),
                 Signal(SIGINT),
-                Settle,
+                Await("handled INT"),
                 Signal(SIGTERM),
-                Settle,
+                Await("handled TERM"),
                 Input("y"),
             ],
             "in C\nreturned\nhook\nread 121\nhook done\n",
@@ -7499,8 +7568,15 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
         // Two signals while library code runs with no poll.
         (
             "library",
-            vec![Await("sorting"), Signal(SIGINT), Signal(SIGTERM)],
-            "sorting\nsorted 999\nreturned\nhook\nhook done\n",
+            vec![
+                Await("sorting allocation"),
+                Signal(SIGINT),
+                Await("handled INT"),
+                Signal(SIGTERM),
+                Await("handled TERM"),
+                Input("x"),
+            ],
+            "sorting\nsorting allocation\nsorted 999\nreturned\nhook\nhook done\n",
             Status(SIGINT),
         ),
     ];
@@ -7510,11 +7586,23 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
             .env("FOREIGN_HANGS", &hangs);
         cmd
     };
+    for (label, exe) in &fixture.exes {
+        use std::os::unix::process::ExitStatusExt;
+        let mut cmd =
+            with_libraries(fixture.command(Some(Compiled::Binary(label, exe)), "stuck", &[]));
+        cmd.env("LD_PRELOAD", &signals)
+            .env("SIGNAL_BEFORE_MAIN", label);
+        allow_preload(&mut cmd);
+        let ran = cmd.test_output(&format!("stop before runtime setup ({label})"));
+        assert_eq!(ran.status.signal(), Some(SIGTERM), "{ran:?}");
+        assert!(ran.stdout.is_empty() && ran.stderr.is_empty(), "{ran:?}");
+    }
     std::thread::scope(|scope| {
         let runs: Vec<_> = cases
             .iter()
             .map(|(mode, steps, printed, end)| {
                 let (fixture, with_libraries, line_of) = (&fixture, &with_libraries, &line_of);
+                let signals = &signals;
                 scope.spawn(move || {
                     use std::os::unix::process::ExitStatusExt;
 
@@ -7528,12 +7616,19 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
                     let jit = matches!(*mode, "once" | "stuck");
                     for how in fixture.compiled(jit) {
                         let what = fixture.what(how, mode);
-                        let cmd = with_libraries(fixture.command(Some(how), mode, &[]));
+                        let mut cmd = with_libraries(fixture.command(Some(how), mode, &[]));
+                        if mode.starts_with("gc") || *mode == "library" {
+                            cmd.env("LD_PRELOAD", signals);
+                            allow_preload(&mut cmd);
+                        }
                         let (stdout, ran) =
                             test_program::signalled_output(&cmd, &what, |out, input, stop, to| {
                                 follow_steps(out, input, to, stop, steps)
                             });
-                        let stdout = String::from_utf8_lossy(&stdout);
+                        // The observer's delivery acknowledgments are consumed by the steps above.
+                        let stdout = String::from_utf8_lossy(&stdout)
+                            .replace("handled INT\n", "")
+                            .replace("handled TERM\n", "");
                         let stderr = String::from_utf8_lossy(&ran.stderr);
                         assert_eq!(stdout, *printed, "{what}: {stderr}");
                         let (status, said) = match *end {
