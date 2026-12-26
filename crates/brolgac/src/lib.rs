@@ -34,6 +34,7 @@ mod sync_methods;
 mod tasks;
 pub mod throws;
 mod uncalled;
+pub mod unloadable;
 pub mod unthrown;
 mod upcalls;
 pub mod why;
@@ -47,7 +48,7 @@ use std::{
 };
 
 use brolga_frontend::{
-    FrontendError, IndexedLibrary, LiftedProgram, ProgramMetadata, is_library_class,
+    FrontendError, IndexedLibrary, KnownFacts, LiftedProgram, ProgramMetadata, is_library_class,
     java_dialect::JavaConstClassOp,
     lift_class_bytes, lift_program_bytes, lift_program_bytes_for_check_with_stdlib,
     lift_program_with_library,
@@ -441,6 +442,7 @@ pub fn compile_program_to_executable_with_resources(
     compile_program_to_executable_retaining(
         None,
         class_binaries,
+        KnownFacts::default(),
         entry_class,
         runtime_lib,
         output_exe,
@@ -461,6 +463,7 @@ pub fn compile_program_to_executable_with_resources(
 pub fn compile_program_to_executable_retaining<'c>(
     library: Option<IndexedLibrary<'c>>,
     class_binaries: &'c [Vec<u8>],
+    known: KnownFacts,
     entry_class: &str,
     runtime_lib: &Path,
     output_exe: &Path,
@@ -472,7 +475,7 @@ pub fn compile_program_to_executable_retaining<'c>(
     let mut ctx = Context::new();
     let mut times = PhaseTimes::default();
     let lifted = times.time(Phase::Lift, || {
-        lift_program_with_library(&mut ctx, library, class_binaries, entry_class)
+        lift_program_with_library(&mut ctx, library, class_binaries, known, entry_class)
     })?;
     let (artifacts, leftovers) = compile_lifted_to_executable(
         &mut ctx,
@@ -578,6 +581,7 @@ pub fn run_program_jit_with_options(
     run_program_jit_with_resources(
         None,
         class_binaries,
+        KnownFacts::default(),
         entry_class,
         opt_config,
         settings,
@@ -591,9 +595,14 @@ pub fn run_program_jit_with_options(
 ///
 /// The program runs in this process, and its start raises the whole process's soft limit for open
 /// files, which stays raised.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "each is a separate input of one build"
+)]
 pub fn run_program_jit_with_resources<'c>(
     library: Option<IndexedLibrary<'c>>,
     class_binaries: &'c [Vec<u8>],
+    known: KnownFacts,
     entry_class: &str,
     opt_config: OptConfig,
     settings: ProgramSettings,
@@ -601,7 +610,7 @@ pub fn run_program_jit_with_resources<'c>(
     program_args: &[OsString],
 ) -> Result<(i32, CompileArtifacts), CompilerError> {
     let ctx = &mut Context::new();
-    let lifted = lift_program_with_library(ctx, library, class_binaries, entry_class)?;
+    let lifted = lift_program_with_library(ctx, library, class_binaries, known, entry_class)?;
     let contents = Contents {
         wrong_analysis: WrongAnalysis::default(),
         resources,
@@ -967,6 +976,7 @@ pub fn plan_resources(
     let mut lifted = lift_program_bytes_for_check_with_stdlib(
         ctx,
         program_binaries,
+        KnownFacts::default(),
         stdlib_binaries,
         Some(entry_class),
     )?;
@@ -1045,16 +1055,26 @@ pub(crate) fn exception_findings_report(
 /// program. Returns a structured `UnsupportedProgram` report when the program does not check clean.
 pub fn check_throws_with_stdlib(
     program_binaries: &[Vec<u8>],
+    known: KnownFacts,
     stdlib_binaries: &[Vec<u8>],
     entry_class: &str,
     query: &ThrowsQuery,
+    unloadable: &unloadable::Unloadable,
 ) -> Result<(ThrowsQueryReport, Option<ThrowsStats>), CompilerError> {
-    let check_report =
-        check_reachable_program_bytes_with_stdlib(program_binaries, stdlib_binaries, entry_class)?;
+    let check_report = check_reachable_program_with_options_with_stdlib(
+        program_binaries,
+        known,
+        stdlib_binaries,
+        entry_class,
+        false,
+        None,
+        None,
+    )?;
     let unsupported = check_report.finding_count();
     if check_report.refuses_build() {
+        let why = unloadable.behind(&check_report);
         return Ok((
-            ThrowsQueryReport::unsupported_program(entry_class, unsupported),
+            ThrowsQueryReport::unsupported_program(entry_class, unsupported, why),
             None,
         ));
     }

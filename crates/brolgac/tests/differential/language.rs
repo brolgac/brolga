@@ -3182,6 +3182,242 @@ fn answers(output: &[u8]) -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
+/// Classes that hold every attribute `javac` writes for a class, a field, a method, its code and
+/// a record component.
+const EVERY_ATTRIBUTE: &str = r#"
+import java.lang.annotation.*;
+import java.util.List;
+
+@Retention(RetentionPolicy.RUNTIME) @interface Seen { int value() default 3; }
+@Retention(RetentionPolicy.CLASS) @interface Unseen { }
+@Target(ElementType.TYPE_USE) @Retention(RetentionPolicy.RUNTIME) @interface SeenType { }
+@Target(ElementType.TYPE_USE) @Retention(RetentionPolicy.CLASS) @interface UnseenType { }
+
+@Seen @Unseen @Deprecated
+class Every<T extends @SeenType @UnseenType Object> {
+    private static int hidden = 7;
+    @Seen @Unseen @Deprecated static final int CONSTANT = 5;
+    @Seen @Unseen List<@SeenType @UnseenType String> list;
+    static class Member { static int read() { return hidden; } }
+    @Seen @Unseen @Deprecated
+    <U> int run(@Seen @Unseen U given, List<@SeenType @UnseenType U> more) throws java.io.IOException {
+        class Local { int get() { return hidden; } }
+        for (U u : more) if (u == given) return 1;
+        return new Local().get();
+    }
+}
+class Lambda { java.util.function.IntSupplier one = () -> 1; }
+record Pair<V>(@Seen @Unseen List<@SeenType @UnseenType V> first, int second) { Pair { } }
+sealed interface Shape permits Round { }
+final class Round implements Shape { }
+public class Main {
+    public static void main(String[] args) { System.out.println(Every.Member.read()); }
+}
+"#;
+
+/// Class files that hold one attribute twice, or both nest attributes, each in the versions
+/// around the first in which a JVM reads the attribute, with a label for each.
+fn repeated_attributes(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    use ristretto_classfile::{ClassFile, Version, attributes::Attribute};
+
+    /// Every list of attributes in the class file.
+    fn places<'a>(class: &'a mut ClassFile<'_>) -> Vec<(&'static str, &'a mut Vec<Attribute>)> {
+        let mut places = Vec::new();
+        for field in &mut class.fields {
+            places.push(("field", &mut field.attributes));
+        }
+        for method in &mut class.methods {
+            places.push(("method", &mut method.attributes));
+        }
+        places.push(("class", &mut class.attributes));
+        places
+    }
+    /// The lists inside `attribute`.
+    fn inner(attribute: &mut Attribute) -> Vec<(&'static str, &mut Vec<Attribute>)> {
+        match attribute {
+            Attribute::Code { attributes, .. } => vec![("code", attributes)],
+            Attribute::Record { records, .. } => records
+                .iter_mut()
+                .map(|component| ("component", &mut component.attributes))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+    let kind = |attribute: &Attribute| {
+        let text = format!("{attribute:?}");
+        text.split([' ', '{', '('])
+            .next()
+            .expect("a name")
+            .to_owned()
+    };
+
+    let bytes_of = |class: &ClassFile| {
+        let mut bytes = Vec::new();
+        class.to_bytes(&mut bytes).expect("serialize the class");
+        bytes
+    };
+
+    let mut paths = Vec::new();
+    collect_files_with_ext(dir, "class", &mut paths);
+    paths.sort();
+    let mut repeated = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for path in paths {
+        let file = path
+            .file_stem()
+            .expect("a name")
+            .to_string_lossy()
+            .into_owned();
+        let bytes = fs::read(&path).expect("read the class");
+        let parse = || ClassFile::from_bytes(&bytes).expect("parse the class");
+        // Each place is found by its index, then the attribute by its index in the place.
+        let mut original = parse();
+        let mut found = Vec::new();
+        for (p, (place, list)) in places(&mut original).into_iter().enumerate() {
+            for (i, attribute) in list.iter_mut().enumerate() {
+                found.push((p, None, i, place, kind(attribute)));
+                for (q, (place, list)) in inner(attribute).into_iter().enumerate() {
+                    for (j, attribute) in list.iter().enumerate() {
+                        found.push((p, Some((i, q)), j, place, kind(attribute)));
+                    }
+                }
+            }
+        }
+        for (p, within, i, place, name) in found {
+            if !seen.insert((place, name.clone())) {
+                continue;
+            }
+            // The JVM reads these in older files than JVMS table 4.7-A says, and the parser of
+            // class files follows the table. Nothing here uses them.
+            let early = name == "MethodParameters" || name.ends_with("TypeAnnotations");
+            for major in [45, 48, 49, 50, 51, 52, 53, 54, 55, 59, 60, 61, 69] {
+                if early && major < 52 {
+                    continue;
+                }
+                let mut class = parse();
+                let (_, list) = places(&mut class).swap_remove(p);
+                let list = match within {
+                    Some((outer, q)) => inner(&mut list[outer]).swap_remove(q).1,
+                    None => list,
+                };
+                list.push(list[i].clone());
+                class.version = Version::from(major, 0).expect("a version");
+                repeated.push((format!("{file} {place} {name} {major}"), bytes_of(&class)));
+            }
+        }
+    }
+    let nest = |class: &ClassFile| {
+        let nest = |a: &&Attribute| {
+            matches!(
+                a,
+                Attribute::NestHost { .. } | Attribute::NestMembers { .. }
+            )
+        };
+        class
+            .attributes
+            .iter()
+            .find(nest)
+            .expect("a nest attribute")
+            .clone()
+    };
+    for (file, first) in [("Every.class", false), ("Every$Member.class", true)] {
+        for major in [54, 55, 69] {
+            let bytes = fs::read(dir.join(file)).expect("read the class");
+            let mut class = ClassFile::from_bytes(&bytes).expect("parse the class");
+            let pool = &mut class.constant_pool;
+            let mut utf8 = |text: &str| {
+                pool.add(ristretto_classfile::Constant::utf8(text))
+                    .expect("add a constant")
+            };
+            let (host, members) = (utf8("NestHost"), utf8("NestMembers"));
+            let own = class.this_class;
+            let other = match nest(&class) {
+                Attribute::NestHost { .. } => Attribute::NestMembers {
+                    name_index: members,
+                    class_indexes: vec![own],
+                },
+                _ => Attribute::NestHost {
+                    name_index: host,
+                    host_class_index: own,
+                },
+            };
+            let at = if first { 0 } else { class.attributes.len() };
+            class.attributes.insert(at, other);
+            class.version = Version::from(major, 0).expect("a version");
+            repeated.push((
+                format!("{file} both nest attributes {major}"),
+                bytes_of(&class),
+            ));
+        }
+    }
+    repeated
+}
+
+/// A class file that holds an attribute twice is refused exactly where the JVM refuses to define
+/// the class: for each attribute, in each place, in the class file versions that know it.
+#[test]
+fn a_repeated_attribute_is_refused_where_the_jvm_refuses_it() {
+    let dir = javac_sources_dir(&[("Main.java", EVERY_ATTRIBUTE)]);
+    let files = tempfile::tempdir().expect("a folder");
+    let mut ours = Vec::new();
+    let cases = repeated_attributes(dir.path());
+    for (i, (_, bytes)) in cases.iter().enumerate() {
+        fs::write(files.path().join(format!("{i:04}")), bytes).expect("write the class");
+        let class = ristretto_classfile::ClassFile::from_bytes(bytes).expect("parse the class");
+        ours.push(match brolga_frontend::ClassFacts::from_class_file(&class) {
+            Err(brolga_frontend::FrontendError::DamagedClass { .. }) => "refused",
+            _ => "taken",
+        });
+    }
+    let loader = javac_sources_dir(&[(
+        "Defines.java",
+        r#"
+import java.nio.file.*;
+public class Defines extends ClassLoader {
+    public static void main(String[] args) throws Exception {
+        try (var files = Files.list(Path.of(args[0]))) {
+            for (Path file : files.sorted().toList()) {
+                byte[] bytes = Files.readAllBytes(file);
+                String result = "taken";
+                try {
+                    new Defines().defineClass(null, bytes, 0, bytes.length);
+                } catch (ClassFormatError e) {
+                    String m = e.getMessage();
+                    result = m.startsWith("Multiple ") || m.startsWith("Duplicate ") || m.startsWith("Conflicting ")
+                            ? "refused" : "refused before";
+                }
+                System.out.println(result);
+            }
+        }
+    }
+}
+"#,
+    )]);
+    let classpath = std::env::join_paths([loader.path(), dir.path()]).expect("a class path");
+    let jvm = oracle::java()
+        .arg("-cp")
+        .arg(classpath)
+        .arg("Defines")
+        .arg(files.path())
+        .output()
+        .expect("run the JVM");
+    assert!(jvm.status.success(), "{jvm:?}");
+    // An older JVM's class files lack some constants of these, which the JVM refuses first.
+    let theirs = String::from_utf8_lossy(&jvm.stdout);
+    let theirs: Vec<&str> = theirs.lines().collect();
+    assert_eq!(theirs.len(), cases.len());
+    let compared = |answers: &[&str]| -> Vec<String> {
+        let rows = cases.iter().zip(answers).zip(&theirs);
+        rows.filter(|(_, jvm)| **jvm != "refused before")
+            .map(|(((label, _), answer), _)| format!("{label}: {answer}"))
+            .collect()
+    };
+    let (ours, theirs) = (compared(&ours), compared(&theirs));
+    let refused = theirs.iter().filter(|row| row.ends_with("refused")).count();
+    assert!(refused > 100, "{refused} of {} refused", theirs.len());
+    assert_eq!(ours, theirs);
+}
+
 /// Every attribute that generic types and class metadata are read from, damaged in every way:
 /// no input panics the compiler, a class the build refuses is one the JVM refuses to load, and
 /// what builds answers as on the JVM but for the differences listed.
@@ -3195,7 +3431,7 @@ fn damaged_nesting_and_signature_attributes_answer_as_on_the_jvm() {
     let dir = javac_sources_dir(&[("Cases.java", &format!("class Box<T> {{}}\n{sources}"))]);
     let class = |name: &str| dir.path().join(format!("{name}.class"));
     let mut refused = Vec::new();
-    // Refused only where a program looks up a method handle, which reads nest hosts.
+    // Refused for the nest host they name.
     let mut hosts = Vec::new();
     let mut subjects = Vec::new();
     for case in &cases {
@@ -3214,10 +3450,7 @@ fn damaged_nesting_and_signature_attributes_answer_as_on_the_jvm() {
                 .ok()
                 .is_none_or(|cf| brolga_frontend::ClassFacts::from_class_file(&cf).is_err())
         });
-        let host = case.damage.iter().find(|(_, slot, value)| {
-            matches!(slot, AttributeSlot::NestHost) && !matches!(value, Damaged::Class(_))
-        });
-        match unreadable.or(host) {
+        match unreadable {
             Some((file, slot, _)) => {
                 refused.push(file.clone());
                 if matches!(slot, AttributeSlot::NestHost) {
@@ -3312,9 +3545,8 @@ fn damaged_nesting_and_signature_attributes_answer_as_on_the_jvm() {
     for name in &differences {
         let (jvm, here) = (&jvm[*name], &run[*name]);
         let kind = if jvm.contains("java.lang.ClassFormatError") {
-            // An illegal class or method name, `(L;)V`, more than 255 dimensions, an array as
-            // the outer class, or a nest member index that names no class: the JVM does not
-            // load the class, which builds and answers here.
+            // An illegal class or method name, `(L;)V`, more than 255 dimensions, or an array as
+            // the outer class: the JVM does not load the class, which builds and answers here.
             "a class the JVM refuses to load"
         } else if jvm.contains("java.lang.IncompatibleClassChangeError") {
             // The JVM checks that an outer class lists its member. No such check is made here.
@@ -3333,7 +3565,7 @@ fn damaged_nesting_and_signature_attributes_answer_as_on_the_jvm() {
         counts,
         [
             ("InnerClasses entries that disagree", 4),
-            ("a class the JVM refuses to load", 99),
+            ("a class the JVM refuses to load", 93),
             ("a signature too deep for the JVM", 2),
         ],
         "{kinds:?}"

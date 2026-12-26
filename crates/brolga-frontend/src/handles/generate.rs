@@ -21,7 +21,7 @@ use super::{
         Builder, Code, constant_name, descriptor_of, is_reference, joined, load, returns, split,
         words,
     },
-    classes::{Classes, nest_host, package},
+    classes::{Classes, nest_hosts, package},
     lookup_tests::{by_lookup, when_one_of},
 };
 use crate::{
@@ -1076,17 +1076,12 @@ fn invoker_class(descriptor: &str) -> Result<ClassFile<'static>, FrontendError> 
 
 /// Generates the classes of `lookups`, the answered sites in order.
 pub(super) fn generate(
-    program: &[&ClassFile],
     facts: &[ClassFacts],
     called: &BTreeSet<String>,
     upcalls: bool,
     lookup_classes: &BTreeSet<String>,
     lookups: Vec<Lookup>,
 ) -> Result<Plan, FrontendError> {
-    let mut nest_hosts = FxHashMap::default();
-    for cf in program {
-        nest_hosts.extend(nest_host(cf)?);
-    }
     let mut generator = Generator {
         classes: Classes {
             loaded: facts
@@ -1094,7 +1089,7 @@ pub(super) fn generate(
                 .map(|class| (class.info.name.as_str(), &class.info))
                 .collect(),
             builtin: builtin_classes(),
-            nest_hosts,
+            nest_hosts: nest_hosts(facts),
         },
         called,
         upcalls,
