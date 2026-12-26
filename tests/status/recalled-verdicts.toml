@@ -1,3 +1,4 @@
+# "What a verdict means" in docs/agents/handover.md explains the words.
 # Reviewed methods in whole-library windows scoring at least 120 on main.
 
 [[verdict]]
@@ -6383,3 +6384,63 @@ verdict = "forced"
 ground = "documentation"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
 reason = "The implementation requirements ask for a copy of the headers, an entry only where the name is missing, a read-only view and delegated getters."
+
+[[verdict]]
+file = "classlib/src/java/nio/charset/Charset.java"
+method = "Charset.lowerAscii(String)"
+sha256 = "8e673909b8e42b7b4c3f3a9f0975f79da206c85e9dc14a613d65a65bf9ed7df1"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "A loop over the characters that adds 32 to A to Z. String.toLowerCase would link the character tables."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/FieldUpdaters.java"
+method = "FieldUpdaters.protectedReceiver(Object,Class<?>,Class<?>)"
+sha256 = "c67362ed799a871e4dfed2ac7c77b9a9f16c9c9a5bb34d556af553c18c499c91"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The language limits a protected field of another package to receivers of the caller's own class. A JVM probe fixes which exception each wrong receiver gets."
+
+[[verdict]]
+file = "classlib/src/java/util/ReversedList.java"
+method = "ReversedList.indexOf(Object)"
+sha256 = "a27aa9903e987f52f4293d1700ac88ba6d2e304a9083323f6043f17fe625a902"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The last index of the list below, counted from the other end. The fixture ListCallbackChanges prints that the JVM reads the size after the search."
+
+[[verdict]]
+file = "classlib/src/java/util/ReversedList.java"
+method = "ReversedList.lastIndexOf(Object)"
+sha256 = "bab2e4445f634690c2960b14c11538fd83a5f503e0bf5c16c965c546b6b885c9"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The first index of the list below, counted from the other end. The fixture ListCallbackChanges prints that the JVM reads the size after the search."
+
+[[verdict]]
+file = "jstdlib/java/util/stream/IntSources.java"
+method = "IntSources.Chars.bindSource()"
+sha256 = "74cdf0e1c30b290c0d713a9288ed8063f0b0d04c674eeb1312e252a58ea53950"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "It takes this library's own buffer of a StringBuilder or a StringBuffer, and of any other text only the length."
+
+[[verdict]]
+file = "classlib/src/java/time/format/DateTimeFormatterBuilder.java"
+method = "DateTimeFormatterBuilder.OffsetIdPrinterParser.<block1>()"
+sha256 = "b7860be3d4a33001930481d823ec46fccba2fc33638be59067fb506da47f4628"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The documentation of appendOffset lists these 22 patterns."
+
+[[verdict]]
+file = "classlib/src/java/time/format/DateTimeFormatterBuilder.java"
+method = "DateTimeFormatterBuilder.appendNumber(DateTimePrinterParser)"
+sha256 = "036b708e7017345bcda22ee417eb0516c03e946690d015d8b82d9cbbfdce621d"
+verdict = "origin"
+ground = "origin"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "It is the appendValue helper of ThreeTen, from which this file was imported, widened to week letters and fractions."
