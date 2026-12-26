@@ -865,6 +865,24 @@ pub(crate) fn assert_same_output(
     assert_eq!(actual_err, jvm_err, "{what}: stderr mismatch");
 }
 
+/// Fails when a fixture stops at an uncaught exception that its source doesn't announce. Both
+/// sides would stop at the same place, and nothing would compare the statements after it.
+fn assert_ends_as_declared(entry: &str, jvm: &std::process::Output) {
+    const DECLARED: &str = "ends with an uncaught exception";
+    let stderr = String::from_utf8_lossy(&jvm.stderr);
+    if jvm.status.code() != Some(1) || !stderr.contains("Exception in thread \"main\"") {
+        return;
+    }
+    let Ok(source) = fs::read_to_string(fixtures_dir().join(format!("{entry}.java"))) else {
+        return;
+    };
+    assert!(
+        source.to_lowercase().contains(DECLARED),
+        "{entry} stops at an uncaught exception on the JVM, so nothing after it is compared. \
+         Catch it, or write \"{DECLARED}\" in a comment of the fixture.\n{stderr}"
+    );
+}
+
 /// Opens `stdin` as a regular file for one run, so `available()` reports exactly what is left.
 pub(crate) fn stdin_file(stdin: Option<&Path>) -> Stdio {
     stdin.map_or_else(Stdio::null, |path| {
@@ -1013,6 +1031,9 @@ pub(crate) fn assert_class_dir_parity_in(
                 .expect("failed to invoke java")
         })
         .collect();
+    for jvm in &jvm_outs {
+        assert_ends_as_declared(entry, jvm);
+    }
 
     let mut app_classes = Vec::new();
     collect_files_with_ext(class_dir, "class", &mut app_classes);
