@@ -40,6 +40,8 @@ const UPCALLABLE: &str = "brolga/internal/foreign/Upcallable";
 const DECLARES_EXCEPTIONS: &str = "brolga/internal/foreign/DeclaresExceptions";
 const UPCALLS: &str = "brolga/internal/foreign/Upcalls";
 const UPCALL: &str = "__jrtUpcall";
+const UPCALL_DESCRIPTOR: &str = "(JLjava/lang/Object;)J";
+const SEGMENT: &str = "Ljava/lang/foreign/MemorySegment;";
 const NATIVE_MEMORY: &str = "brolga/internal/NativeMemory";
 const BOUND_DESCRIPTOR: &str = "(Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;";
 
@@ -314,9 +316,10 @@ impl Generator<'_> {
 
     /// Whether C can call the handle of `target` with `bound` leading values held.
     fn upcallable(&self, target: &Target<'_>, bound: usize) -> bool {
+        let passable = |ty: &str| !is_reference(ty) || ty == SEGMENT;
         self.upcalls
-            && !target.parameters[bound..].iter().any(|p| is_reference(p))
-            && !is_reference(&target.result)
+            && target.parameters[bound..].iter().all(|p| passable(p))
+            && passable(&target.result)
     }
 
     /// What `upcallStub` refuses the handle of `target` with `bound` leading values held for: the
@@ -391,7 +394,7 @@ impl Generator<'_> {
             builder.method(
                 MethodAccessFlags::PUBLIC,
                 UPCALL,
-                "(J)J",
+                UPCALL_DESCRIPTOR,
                 Some((code, locals)),
             )?;
         }
@@ -449,8 +452,8 @@ impl Generator<'_> {
         Ok(builder.class)
     }
 
-    /// `__jrtUpcall(long words)`: reads each argument from its word, calls `invoke`, and makes
-    /// the result a word.
+    /// `__jrtUpcall(long words, Object signature)`: reads each argument from its word, calls
+    /// `invoke`, and makes the result a word.
     fn upcall_body(
         builder: &mut Builder,
         name: &str,
@@ -460,6 +463,11 @@ impl Generator<'_> {
         let mut code = Code::default();
         code.push(Instruction::Aload_0);
         for (i, ty) in target.parameters[bound..].iter().enumerate() {
+            if ty == SEGMENT {
+                code.push(Instruction::Aload_3);
+                let index = i16::try_from(i).expect("a method takes at most 255 arguments");
+                code.push(Instruction::Sipush(index));
+            }
             code.push(Instruction::Lload_1);
             let offset = builder
                 .class
@@ -471,6 +479,12 @@ impl Generator<'_> {
             match ty.as_str() {
                 "J" => {}
                 "Z" => builder.call_static(&mut code, UPCALLS, "truth", "(J)Z")?,
+                SEGMENT => builder.call_static(
+                    &mut code,
+                    UPCALLS,
+                    "segment",
+                    "(Ljava/lang/Object;IJ)Ljava/lang/foreign/MemorySegment;",
+                )?,
                 "D" => builder.call_static(
                     &mut code,
                     "java/lang/Double",
@@ -499,6 +513,12 @@ impl Generator<'_> {
         match target.result.as_str() {
             "J" => {}
             "V" => code.push(Instruction::Lconst_0),
+            SEGMENT => builder.call_static(
+                &mut code,
+                UPCALLS,
+                "address",
+                "(Ljava/lang/foreign/MemorySegment;)J",
+            )?,
             "D" => {
                 builder.call_static(&mut code, "java/lang/Double", "doubleToRawLongBits", "(D)J")?
             }
@@ -509,7 +529,7 @@ impl Generator<'_> {
             _ => code.push(Instruction::I2l),
         }
         code.push(Instruction::Lreturn);
-        Ok((code, 3))
+        Ok((code, 4))
     }
 
     fn invoke_body(
