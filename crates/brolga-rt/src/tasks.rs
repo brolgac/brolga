@@ -709,11 +709,13 @@ pub extern "C" fn jrt_task_sleep(nanos: i64) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_task_park(nanos: i64) {
     let nanos = u64::try_from(nanos).expect("LockSupport never parks for a negative time");
-    // In a callback from C a timed park lets its time pass, as a park may return early and a
-    // permit it leaves is taken by a later one.
+    // In a callback from C nothing can end a timed park early, so it lets its time pass here.
     if gc::in_callback() && nanos != 0 {
-        if !with_tasks(|t| t.sched.is_interrupted(t.sched.running())) {
-            std::thread::sleep(Duration::from_nanos(nanos));
+        let outcome = with_tasks(|t| t.sched.park(Timeout::At(t.sched.deadline_after(0))));
+        match outcome {
+            Outcome::Done(Wake::TimedOut) => std::thread::sleep(Duration::from_nanos(nanos)),
+            Outcome::Done(Wake::Unparked | Wake::Interrupted) => {}
+            other => panic!("a park whose time is up returns at once, not {other:?}"),
         }
         return;
     }
@@ -822,6 +824,9 @@ pub const QUEUE_INTERRUPTED: i32 = 2;
 pub unsafe extern "C" fn jrt_reference_queue_wait(queue: *mut JrtObjectHeader, nanos: i64) -> i32 {
     let nanos = u64::try_from(nanos).expect("ReferenceQueue rejects a negative time");
     gc::with_gc_roots([queue], |_| {
+        if gc::in_callback() {
+            return queue_wait_in_callback(nanos);
+        }
         // Stress mode collects here, between the caller's look at the queue and its wait.
         if gc::stressed() {
             let fresh = with_tasks(|t| t.collect_mark == gc::heap_mark());
@@ -852,6 +857,25 @@ pub unsafe extern "C" fn jrt_reference_queue_wait(queue: *mut JrtObjectHeader, n
             other => panic!("a queue wait does not end by {other:?}"),
         }
     })
+}
+
+/// [`jrt_reference_queue_wait`] in a callback from C, where no other task runs, so only the
+/// collector can fill the queue. A wait it does not end lets its time pass.
+fn queue_wait_in_callback(nanos: u64) -> i32 {
+    if with_tasks(|t| t.sched.take_interrupt()) {
+        return QUEUE_INTERRUPTED;
+    }
+    if gc::has_registered_references() {
+        gc::collect_now();
+    }
+    if gc::has_cleared_references() {
+        return QUEUE_WOKEN;
+    }
+    if nanos == 0 {
+        crate::upcalls::cannot_switch();
+    }
+    std::thread::sleep(Duration::from_nanos(nanos));
+    QUEUE_TIMED_OUT
 }
 
 /// Wakes the tasks waiting on `queue`, to which a reference has just been added.
@@ -1384,6 +1408,11 @@ impl Tasks {
     /// What runs next, once the running task has yielded, stopped or ended.
     fn decide(&mut self) -> Ctx {
         proof_checks::check_may_switch();
+        // A callback from C keeps the thread. A task that blocked or stopped in one gets no help
+        // from another, so unless the process ends here, its wait never does.
+        if gc::in_callback() && !self.sched.ends_now() {
+            crate::upcalls::cannot_switch();
+        }
         loop {
             self.serve_queue_waiters();
             match self.sched.schedule() {
@@ -1416,11 +1445,7 @@ impl Tasks {
                     {
                         // Only a task that called `exit` waits here, and every other task has
                         // ended or stopped. `Runtime.exit` documents that such a call blocks for
-                        // good, and the hooks that have not started ran before it stopped. In a
-                        // callback from C that wait is reported, as any that never ends.
-                        if gc::in_callback() {
-                            crate::upcalls::cannot_switch();
-                        }
+                        // good, and the hooks that have not started ran before it stopped.
                         loop {
                             // SAFETY: `pause` has no preconditions.
                             unsafe { libc::pause() };
@@ -1636,13 +1661,15 @@ fn transfer(to: Ctx) -> Option<i32> {
         if t.current == to {
             return None;
         }
-        // Before anything changes hands: a callback from C never switches. The OS stack would
-        // only end the process, which this stack can do as well.
+        // A callback from C never switches. The OS stack would only end the process, which this
+        // stack can do as well.
         if gc::in_callback() {
-            match (to, t.ending) {
-                (Ctx::Os, Some(status)) => return Some(Err(status)),
-                _ => crate::upcalls::cannot_switch(),
-            }
+            assert_eq!(
+                to,
+                Ctx::Os,
+                "a callback leaves its stack only to end the process"
+            );
+            return Some(Err(t.ending.expect("and the scheduler has said how")));
         }
         Some(Ok(t.prepare_switch(to)))
     });
@@ -2289,9 +2316,12 @@ fn hooked_exit(status: i32) -> ! {
 
 /// `Runtime.halt` in a program that can register a hook. A pending signal begins the shutdown,
 /// and its ready hooks run first, as they would have on a JVM since the signal came. Hooks that
-/// all end by then end the process with the signal's status.
+/// all end by then end the process with the signal's status. In a callback from C no hook can
+/// run, so the halt is at once.
 fn hooked_halt(status: i32) -> ! {
-    if let Some(signal) = shutdown::pending_signal() {
+    if !gc::in_callback()
+        && let Some(signal) = shutdown::pending_signal()
+    {
         begin_for_signal(signal);
         // Without a deadline a hook could keep the halt from taking effect, so it is then at
         // once.
@@ -2650,6 +2680,8 @@ fn hooked_wait(wait: Wait) {
 fn wait_in_callback(wait: Wait) {
     match wait {
         Wait::Open { .. } | Wait::Hooks(_) => {}
+        // The caller's one attempt fails on a descriptor that is not ready and does not block.
+        Wait::Ready { fd, .. } if does_not_block(fd) => {}
         Wait::Ready { fd, events, .. } => {
             let mut poll = libc::pollfd {
                 fd,

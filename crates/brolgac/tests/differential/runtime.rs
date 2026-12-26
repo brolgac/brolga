@@ -6631,6 +6631,247 @@ fn a_callback_opens_and_writes_after_a_stop_signal() {
     assert_eq!(output.status.code(), Some(143));
 }
 
+/// Every way a callback ends the program or waits, with and without a hook or a deletion, beside
+/// each kind of other thread, and with stop signals. Decision 0202 says what each does, and none
+/// may hang. A JVM gives a callback's thread an OS thread of its own, so there is none to compare.
+#[test]
+fn a_callback_ends_or_waits_the_same_beside_any_thread() {
+    if !on_linux("needs a macOS port: sockets are refused there") || !CALLBACKS {
+        return;
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum Does {
+        Returns(&'static str),
+        Halts,
+        Exits(i32),
+        NeverFinishes,
+    }
+    use Does::{Exits, Halts, NeverFinishes, Returns};
+    let operations = [
+        ("halt", Halts),
+        ("exit", Exits(3)),
+        ("uncaught", Exits(1)),
+        ("sleep", Returns("waited")),
+        ("yield", Returns("returned")),
+        ("wait", NeverFinishes),
+        ("wait-limit", Returns("waited")),
+        ("park", NeverFinishes),
+        ("park-limit", Returns("returned")),
+        ("park-permit", Returns("in time")),
+        ("join", NeverFinishes),
+        ("join-limit", Returns("waited")),
+        ("monitor", NeverFinishes),
+        ("class-init", NeverFinishes),
+        ("queue", NeverFinishes),
+        ("queue-limit", Returns("null, waited")),
+        ("queue-cleared", Returns("cleared")),
+        ("accept", Returns("accepted")),
+        ("accept-limit", Returns("timed out")),
+        ("socket-read", Returns("timed out")),
+        ("read-nonblocking", Returns("refused")),
+        ("write-nonblocking", Returns("refused")),
+    ];
+    use test_program::{RunLimits, run_with_limits};
+
+    let (folder, program) = build_fixture_natively("ForeignUpcallEnds");
+    let source = fs::read_to_string(fixtures_dir().join("ForeignUpcallEnds.java"))
+        .expect("read the fixture");
+    let line = 1 + source
+        .lines()
+        .position(|line| line.ends_with("// the signal's call"))
+        .expect("the marked line");
+    let stuck = format!(
+        "brolgac: call to C has not returned: \
+         ForeignUpcallEnds.call(ForeignUpcallEnds.java:{line})\n"
+    );
+    let mut cases = Vec::new();
+    for (op, does) in operations {
+        for registered in ["hook", "in-hook", "deletion", "nothing"] {
+            for others in ["none", "sleeps", "io", "waits"] {
+                for signals in ["none", "one", "two"] {
+                    // A signal in a hook changes nothing, as on a JVM.
+                    if registered != "in-hook" || signals == "none" {
+                        cases.push((op, does, registered, others, signals));
+                    }
+                }
+            }
+        }
+    }
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let next = AtomicUsize::new(0);
+    let failures = std::sync::Mutex::new(Vec::new());
+    let run = |at: usize| {
+        let (op, does, registered, others, signals) = cases[at];
+        let file = folder.path().join(format!("deleted-{at}"));
+        fs::write(&file, "x").expect("write the file to delete");
+        let mut command = Command::new(&program);
+        command
+            .envs(upcall_env())
+            .args([op, registered, others, signals])
+            .arg(&file);
+        // The idle limit of this ends a program that hangs.
+        let limits = RunLimits::for_command(&command);
+        let what = format!("{op} {registered} {others} {signals}");
+        // Input that stays open and never comes.
+        let (input, _open) = std::io::pipe().expect("stdin pipe");
+        let out = match run_with_limits(&mut command, &what, input.into(), limits) {
+            Ok(out) => out,
+            Err(limit) => return Some(format!("{what}: {limit}")),
+        };
+
+        let shut_down = registered == "hook" || registered == "in-hook";
+        let signalled = signals != "none";
+        // A signal that nothing defers ends the program as it comes.
+        let at_once = signalled && registered == "nothing";
+        let report = "had to wait for another thread";
+        let mut printed = String::new();
+        if registered == "in-hook" {
+            printed.push_str("hook\n");
+        }
+        printed.push_str("in\n");
+        let (status, said, deleted) = if at_once {
+            (143, "", false)
+        } else {
+            match does {
+                Halts => (4, "", false),
+                NeverFinishes => (1, report, false),
+                Exits(_) if shut_down => (1, report, false),
+                // A signal that came first decides the status.
+                Exits(_) if signalled => (143, "", true),
+                Exits(status) => (status, "", true),
+                Returns(_) if signals == "two" => (143, stuck.as_str(), false),
+                Returns(result) => {
+                    printed.push_str(result);
+                    printed.push('\n');
+                    if registered == "hook" {
+                        printed.push_str("hook\n");
+                    }
+                    let status = if signalled { 143 } else { 0 };
+                    (status, "", registered == "deletion")
+                }
+            }
+        };
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let gone = registered == "deletion" && !file.exists();
+        // An exception that leaves a callback prints its trace first.
+        let said_it = if op == "uncaught" && !at_once {
+            stderr.contains("Unrecoverable uncaught exception") && stderr.contains(said)
+        } else if said == report {
+            stderr.contains(report)
+        } else {
+            stderr == said
+        };
+        let right = out.status.code() == Some(status)
+            && stdout == printed
+            && said_it
+            && gone == (deleted && registered == "deletion");
+        (!right).then(|| {
+            format!(
+                "{what}: {:?}, printed {stdout:?}, deleted {gone}, said {stderr:?}; \
+                 expected {status}, {printed:?}, deleted {deleted}, {said:?}",
+                out.status
+            )
+        })
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    if at >= cases.len() {
+                        return;
+                    }
+                    if let Some(failure) = run(at) {
+                        failures.lock().expect("no run panics").push(failure);
+                    }
+                }
+            });
+        }
+    });
+    let mut failures = failures.into_inner().expect("no run panics");
+    failures.sort();
+    assert!(
+        failures.is_empty(),
+        "{} of {} cases:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n")
+    );
+}
+
+/// A callback's read or write that C lets through in part, interrupts, or meets with a descriptor
+/// that no longer blocks fails with an exception, and each byte before that arrives once.
+#[test]
+fn a_callback_reports_a_read_or_write_that_stops_half_way() {
+    if !on_linux("Linux only: C comes before the runtime's calls by LD_PRELOAD") || !CALLBACKS {
+        return;
+    }
+    use test_program::{RunLimits, run_with_limits};
+
+    let library = compile_c_library_with(
+        &fixtures_dir().join("native/callback_io.c"),
+        "callback_io",
+        &["-fomit-frame-pointer", "-ldl"],
+    );
+    let (_folder, program) = build_fixture_natively("ForeignUpcallPartialIo");
+    let mut cases = Vec::new();
+    for socket in ["0", "1"] {
+        cases.push(["read", "0", "0", socket]);
+        for kind in ["0", "1", "2", "3"] {
+            for descriptor in ["0", "1", "2"] {
+                cases.push(["file", descriptor, kind, socket]);
+            }
+            for descriptor in ["1", "2"] {
+                cases.push(["print", descriptor, kind, socket]);
+            }
+        }
+    }
+    let mut failures = Vec::new();
+    for case in cases {
+        let [how, _, kind, _] = case;
+        let what = case.join(" ");
+        let mut command = Command::new(&program);
+        command
+            .env("CALLBACK_IO_LIB", &library)
+            .env("LD_PRELOAD", &library)
+            .args(case);
+        if under_asan() {
+            let options = std::env::var("ASAN_OPTIONS").unwrap_or_default();
+            command.env(
+                "ASAN_OPTIONS",
+                format!("{options}:verify_asan_link_order=0"),
+            );
+        }
+        let limits = RunLimits::for_command(&command);
+        let out = run_with_limits(&mut command, &what, std::process::Stdio::null(), limits)
+            .unwrap_or_else(|limit| panic!("{what}: {limit}"));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        // A small buffer takes what the system lets it. The others stop after 4,096 bytes.
+        let results: &[&str] = match (how, kind) {
+            ("read", _) => &["refused"],
+            (_, "3") => &["refused after 4096", "refused after a part"],
+            _ => &["refused after 4096"],
+        };
+        let signalled = how == "read" || kind == "1";
+        let status = if signalled { 143 } else { 0 };
+        let right = results.iter().any(|result| {
+            // A stop waits for the callback, and may come before what main does after it.
+            stdout == format!("{result}\nreturned\nhook\n")
+                || signalled && stdout == format!("{result}\nhook\n")
+        });
+        if !right || out.status.code() != Some(status) {
+            failures.push(format!(
+                "{what}: {:?}, printed {stdout:?}, said {stderr:?}",
+                out.status
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// `upcallStub` refuses a target that declares exceptions, among its other checks.
 #[test]
 fn checks_before_a_callback_stub_match_openjdk() {

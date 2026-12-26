@@ -10,7 +10,8 @@
 
 - **`Thread.sleep` in a callback pauses the whole program, and `Thread.yield` does nothing.**
 - **A socket call or a name lookup in a callback holds the whole program too,** until the socket is ready, the answer is there or the time is up. A call that waits for another Java thread, such as a read whose sender is one, holds the program for good when it has no time limit. A read behind another thread's read of the same socket ends the program with a report.
-- **What could never finish ends the program with a report.** That is a `join`, a `wait` or a park without a time limit, and a monitor or a class initialization that another thread holds.
+- **What could never finish ends the program with a report.** That is a `join`, a `wait` or a park without a time limit, and a monitor or a class initialization that another thread holds. The same goes for `System.exit` with a hook, also beside threads that sleep or wait, and `ReferenceQueue.remove` with no time limit that a collection doesn't end. A timed `remove` lets its time pass.
+- **A read or a write on a descriptor that doesn't block fails as it does outside a callback.** `Runtime.halt` is at once also when a stop signal is pending.
 - **A stop signal during a callback waits until C has returned,** and the hooks run then. A second signal ends the program without the hooks and names the call, however much Java the callback runs meanwhile. Its polls don't count, and no call in it is held back or cut short for the signal. `addShutdownHook` and `removeShutdownHook` there throw, as on a JVM whose shutdown has begun.
 
 And as consequences of how calls are recorded:
