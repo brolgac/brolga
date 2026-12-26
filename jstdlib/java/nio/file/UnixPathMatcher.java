@@ -50,50 +50,74 @@ final class UnixPathMatcher {
     }
 
     /**
-     * {@code bracket} for a path in Form C. Chars listed one by one are composed where they stand
-     * side by side, so a letter and its accent are one. A range stays as written, and the composed
-     * form of each end is listed after it. A char whose Form C is more than one char stays as it is.
-     * So the expression never matches a char that nobody wrote, as it would if the whole text were
-     * composed: that makes a range from a to e and an accent one from a to the accented e.
+     * {@code written}, the regular expression of a bracket expression, for a path in Form C.
+     * {@code list} is what stands between its brackets, after a '!'.
+     *
+     * <p>What is written stays as it is, and the other form of what it lists goes into a class of
+     * its own beside it. So the expression only gains, or with '!' only loses, the other form of a
+     * char it lists. To compose the text itself would join chars that do not belong together: a
+     * range from a to e and an accent after it would become one from a to the accented e.
      */
-    private static Bracket composed(Bracket bracket) {
-        List<Range> ranges = new ArrayList<>();
-        StringBuilder alone = new StringBuilder();
-        for (Range range : bracket.ranges()) {
-            if (!range.hyphenated() && Normalization.nfc(String.valueOf(range.from())).length() == 1) {
-                alone.append(range.from());
+    private static String composed(String written, String list, boolean negated) {
+        String others = otherForms(list);
+        if (others.isEmpty()) {
+            return written;
+        }
+        return negated ? "(?![" + others + "])" + written : "(?:[" + others + "]|" + written + ")";
+    }
+
+    private static String asStored(String written, String list, boolean negated) {
+        return written;
+    }
+
+    /**
+     * The code points that are the Form C of another code point in {@code list}, listed alone or as
+     * an end of a range, or of a letter listed with what follows it. A Form C of two code points
+     * adds nothing.
+     */
+    private static String otherForms(String list) {
+        StringBuilder others = new StringBuilder();
+        int at = 0;
+        while (at < list.length()) {
+            int next = list.offsetByCodePoints(at, 1);
+            addOtherForm(list.substring(at, next), others);
+            // The end of a range is the next code point listed, but no letter for the marks after it.
+            boolean range = list.startsWith("-", next) && next + 1 < list.length();
+            if (range) {
+                int end = list.offsetByCodePoints(next + 1, 1);
+                addOtherForm(list.substring(next + 1, end), others);
+                at = end;
                 continue;
             }
-            addComposed(alone, ranges);
-            ranges.add(range);
-            if (range.hyphenated()) {
-                for (char end : new char[] {range.from(), range.to()}) {
-                    if (composedEnd(end) != end) {
-                        ranges.add(Range.of(composedEnd(end)));
-                    }
+            int end = next;
+            while (end < list.length() && joins(list.codePointAt(end))) {
+                int after = list.offsetByCodePoints(end, 1);
+                if (list.startsWith("-", after) && after + 1 < list.length()) {
+                    break;
                 }
+                end = after;
             }
+            if (end > next) {
+                addOtherForm(list.substring(at, end), others);
+            }
+            at = next;
         }
-        addComposed(alone, ranges);
-        return new Bracket(bracket.negated(), ranges, bracket.end());
+        return others.toString();
     }
 
-    private static Bracket asStored(Bracket bracket) {
-        return bracket;
-    }
-
-    /** Lists the chars of the Form C of {@code alone} in {@code ranges}, and empties it. */
-    private static void addComposed(StringBuilder alone, List<Range> ranges) {
-        for (char c : Normalization.nfc(alone.toString()).toCharArray()) {
-            ranges.add(Range.of(c));
+    private static void addOtherForm(String listed, StringBuilder others) {
+        String composed = Normalization.nfc(listed);
+        if (!composed.equals(listed) && composed.codePointCount(0, composed.length()) == 1) {
+            others.append(composed);
         }
-        alone.setLength(0);
     }
 
-    /** The Form C of {@code c}, or {@code c} where that is more than one char. */
-    private static char composedEnd(char c) {
-        String composed = Normalization.nfc(String.valueOf(c));
-        return composed.length() == 1 ? composed.charAt(0) : c;
+    /** Whether {@code c} can compose with a letter before it: a mark, or a vowel or final jamo. */
+    private static boolean joins(int c) {
+        return switch (Character.getType(c)) {
+            case Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK -> true;
+            default -> c >= 0x1161 && c <= 0x11c2;
+        };
     }
 
     /** The regular expression of a glob, as it is written. */
@@ -110,9 +134,11 @@ final class UnixPathMatcher {
             text.append(s);
         }
 
-        void append(Bracket bracket) {
+        void append(Bracket bracket, String list) {
             endText();
-            composed(bracket).appendTo(done);
+            StringBuilder written = new StringBuilder();
+            bracket.appendTo(written);
+            done.append(composed(written.toString(), list, bracket.negated()));
         }
 
         String end() {
@@ -264,7 +290,7 @@ final class UnixPathMatcher {
                 case '?' -> regex.append("[^/]");
                 case '[' -> {
                     Bracket bracket = Bracket.read(glob, at);
-                    regex.append(bracket);
+                    regex.append(bracket, glob.substring(at + (bracket.negated() ? 2 : 1), bracket.end()));
                     at = bracket.end();
                 }
                 case '{' -> {

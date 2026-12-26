@@ -1021,6 +1021,23 @@ fn unicode_forms_in_globs_differ_from_openjdk_where_intended() {
             "a letter that stays two chars matches itself in brackets",
             !composes,
         ),
+        (
+            "a negated letter and accent match the accented letter",
+            !composes,
+        ),
+        ("a negated letter and accent match the letter", false),
+        ("a negated letter and accent match the accent", false),
+        (
+            "a decomposed letter in brackets matches the composed one",
+            composes,
+        ),
+        (
+            "a decomposed letter in brackets matches the letter alone",
+            true,
+        ),
+        ("three jamo in brackets match their syllable", composes),
+        ("a backslash and the Kelvin sign match a K", composes),
+        ("a negated range matches the Kelvin sign in it", composes),
     ]
     .map(|(what, answer)| format!("{what}: {answer}"));
     // The same on both systems.
@@ -1028,20 +1045,35 @@ fn unicode_forms_in_globs_differ_from_openjdk_where_intended() {
 [a-e<301>]: a b e <301>
 [a-e<323><301>]: a b e <301> <323>
 [a-<301><323>]: a b e f z <e9> <301> <323>
-[!a-e<301>]: L f z <e9> <302> <323> <915>
+[!a-e<301>]: L f z <e9> <302> <323> <915> <ff21> <1d157> <1d165> <1f600>
 [e<301>-<302>]: e <301> <302>
 [<301><323>-<330>]: <301> <323>
-[!e<301>-<302>]: L a b f z <e9> <323> <915>
+[!e<301>-<302>]: L a b f z <e9> <323> <915> <ff21> <1d157> <1d165> <1f600>
 [A-<212a>]: L a b e f z <e9> <301> <302> <323> <915>
 [a-<212a>]: a b e f z <e9> <301> <302> <323> <915>
-[!a-<212a>]: L
+[!a-<212a>]: L <ff21> <1d157> <1d165> <1f600>
 [<212a>-<212b>]:
 [<958>]:
-[!<958>]: L a b e f z <e9> <301> <302> <323> <915>
-[<958>-<960>]:";
+[!<958>]: L a b e f z <e9> <301> <302> <323> <915> <ff21> <1d157> <1d165> <1f600>
+[<958>-<960>]:
+[<1d15e>]:
+[!<1d15e>]: L a b e f z <e9> <301> <302> <323> <915> <ff21> <1d157> <1d165> <1f600>
+[!<212a>-<1f600>]: L a b e f z <e9> <301> <302> <323> <915>
+[A-\\<212a>]: L a b e f z <e9> <301> <302> <323> <915>
+[A-\\e<301>] is refused";
     assert_eq!(
         run_fixture_natively("GlobFormDifferences", UTF_8_LOCALE, &[]).trim_end(),
         format!("{}\n{brackets}", expected.join("\n"))
+    );
+}
+
+/// A bracket expression and its negation never agree on a name of one character, whatever its list
+/// composes to.
+#[test]
+fn a_bracket_and_its_negation_never_agree() {
+    assert_eq!(
+        run_fixture_natively("GlobComplements", UTF_8_LOCALE, &[]).trim_end(),
+        "186288 checks, 658 lists refused, 0 wrong"
     );
 }
 
