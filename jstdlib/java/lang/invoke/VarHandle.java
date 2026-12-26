@@ -1,5 +1,6 @@
 package java.lang.invoke;
 
+import java.lang.constant.Constable;
 import java.util.List;
 import java.util.Objects;
 
@@ -8,7 +9,7 @@ import java.util.Objects;
  * {@code compareAndSet}, into code of the site's own types, so this class declares none of them.
  * Every handle is an object of a class the compiler generates for its field.
  */
-public abstract class VarHandle {
+public abstract class VarHandle implements Constable {
     /** The access modes, each named after the method that performs it. */
     public enum AccessMode {
         GET("get"),

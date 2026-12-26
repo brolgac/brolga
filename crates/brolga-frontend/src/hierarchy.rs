@@ -309,17 +309,27 @@ const CLS_SYSTEM: &str = "java/lang/System";
 pub const SERIALIZABLE: &str = "java/io/Serializable";
 pub const SERIALIZABLE_INTERFACE_ID: u32 = 0;
 
-/// The interfaces of `java.lang.reflect` that `Class` implements beside `Serializable`. The
-/// runtime's `Class` record does not list them; a program that needs one installs a table.
+/// The interfaces `Class` implements beside `Serializable`. The runtime's `Class` record does
+/// not list them; a program that needs one installs a table.
 pub const CLASS_REFLECT_INTERFACES: &[&str] = &[
     "java/lang/reflect/GenericDeclaration",
     "java/lang/reflect/Type",
     "java/lang/reflect/AnnotatedElement",
+    "java/lang/invoke/TypeDescriptor",
+    "java/lang/invoke/TypeDescriptor$OfField",
+    "java/lang/constant/Constable",
 ];
 
 /// The interfaces that take their ids after every other interface, so that a program that names
 /// none of them numbers its interfaces as if the library lacked them.
 const LATE_INTERFACES: &[&str] = &[
+    "java/lang/annotation/Annotation",
+    "java/lang/constant/Constable",
+    "java/lang/constant/ConstantDesc",
+    "java/lang/invoke/TypeDescriptor",
+    "java/lang/invoke/TypeDescriptor$OfField",
+    "java/lang/invoke/TypeDescriptor$OfMethod",
+    "java/nio/file/Watchable",
     "java/lang/reflect/AnnotatedElement",
     "java/lang/reflect/GenericArrayType",
     "java/lang/reflect/GenericDeclaration",

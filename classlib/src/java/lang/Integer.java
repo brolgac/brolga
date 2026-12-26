@@ -19,9 +19,11 @@
  */
 package java.lang;
 
+import java.lang.constant.ConstantDesc;
+import java.lang.constant.Constable;
 import java.util.Objects;
 
-public final class Integer extends Number implements Comparable<Integer> {
+public final class Integer extends Number implements Comparable<Integer>, Constable, ConstantDesc {
     public static final int SIZE = 32;
     public static final int BYTES = SIZE / Byte.SIZE;
     public static final int MIN_VALUE = 0x80000000;

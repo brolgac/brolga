@@ -1,5 +1,7 @@
 package brolga.internal;
 
+import java.lang.invoke.TypeDescriptor;
+import java.lang.constant.Constable;
 import java.io.Serializable;
 import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.GenericDeclaration;
@@ -167,7 +169,7 @@ public final class Classes {
         if (cls == Class.class) {
             // The runtime holds Class's own record. The order is the JVM's (fixture ClassKinds).
             return new Class<?>[] {Serializable.class, GenericDeclaration.class, Type.class,
-                    AnnotatedElement.class};
+                    AnnotatedElement.class, TypeDescriptor.OfField.class, Constable.class};
         }
         Class<?>[] interfaces = new Class<?>[interfaceCount(cls)];
         for (int i = 0; i < interfaces.length; i++) {

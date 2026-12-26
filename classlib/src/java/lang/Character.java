@@ -19,9 +19,10 @@
  */
 package java.lang;
 
+import java.lang.constant.Constable;
 import java.util.Objects;
 
-public final class Character extends Object implements java.io.Serializable, Comparable<Character> {
+public final class Character extends Object implements java.io.Serializable, Comparable<Character>, Constable {
     public static final int MIN_RADIX = 2;
     public static final int MAX_RADIX = 36;
     public static final char MIN_VALUE = '\0';
