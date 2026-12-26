@@ -25,7 +25,7 @@ import com.sun.net.httpserver.HttpServer;
  * A client on a plain socket that sends exact bytes to a server and prints the exact answer. The
  * client ends its sending side after the request, so the server answers what it has and closes,
  * and a connection that is kept shows as a second answer. With the argument {@code strict} it
- * sends only what this server refuses and the JVM accepts.
+ * sends the requests that this server refuses.
  */
 public class HttpServerWire {
     static int port;
@@ -80,7 +80,7 @@ public class HttpServerWire {
     }
 
     static String escaped(String text) {
-        // RFC 9110, 8.6 forbids the length the JVM puts on its 100 (fixture HttpServerMessages).
+        // A 100 is compared by its status line (fixture HttpServerMessages).
         return text.replace("100 Continue\r\nContent-Length: 0\r\n", "100 Continue\r\n")
                 .replaceAll("Date: [^\r]*", "Date: D").replace("\r", "\\r").replace("\n", "\\n\n  ");
     }
@@ -549,7 +549,7 @@ public class HttpServerWire {
         }
     }
 
-    /** What RFC 9112 says to refuse, or warns about, and the JVM takes. */
+    /** What RFC 9112 says to refuse, or warns about. */
     static void strict() throws IOException {
         String[] requests = {
                 "GET /ok FOO\r\n" + H + "\r\n",

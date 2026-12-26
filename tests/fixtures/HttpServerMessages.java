@@ -15,7 +15,7 @@ import com.sun.net.httpserver.HttpServer;
 /**
  * One response for each request, and each request read as RFC 9110 and 9112 say. Every case
  * prints what came over the wire. A second request follows on the same connection, so its
- * answer shows whether the connection was kept. The JVM differs in most of them.
+ * answer shows whether the connection was kept.
  */
 public class HttpServerMessages {
     static int port;

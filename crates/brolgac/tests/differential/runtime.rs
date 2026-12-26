@@ -8466,8 +8466,8 @@ fn assert_native_output_all_modes_with(class_name: &str, env: &[(&str, &str)], e
     }
 }
 
-/// Status codes, lengths, lists, versions, trailers and folds, where RFC 9110 and 9112 say
-/// otherwise than the JVM does. The expected output was read line by line against them.
+/// Status codes, lengths, lists, versions, trailers and folds. The expected output was read line
+/// by line against RFC 9110 and 9112.
 #[test]
 fn the_http_server_sends_and_reads_messages_as_the_rfcs_say() {
     if !on_linux("needs a macOS port: sockets are refused there") {
@@ -8714,8 +8714,8 @@ fn the_http_server_counts_handlers_that_outlive_their_connections() {
     assert_native_output_all_modes_with("HttpServerOutlived", env, &expected);
 }
 
-/// Where the server refuses what the JVM takes: requests two servers in a row could read
-/// differently (RFC 9112), and response headers that would end a line.
+/// The server refuses requests that two servers in a row could read differently (RFC 9112), and
+/// response headers that would end a line.
 #[test]
 fn the_http_server_refuses_ambiguous_requests_and_split_answers() {
     if !on_linux("needs a macOS port: sockets are refused there") {
