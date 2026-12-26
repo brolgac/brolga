@@ -5664,3 +5664,115 @@ verdict = "ours"
 ground = "ours"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
 reason = "The MapEntry.Type parameter plugs directly into ViewWalk, the local iterator with key-based removal."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Signatures.java"
+method = "Signatures.Parameterized.equals(Object)"
+sha256 = "f3bd6fab4f2e48bca9b3386e741eb8370021f6a82b905c97b9fe7c6b83dd0149"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The interface asks for equality of the parts. The fixture GenericTypes prints which parts the JVM asks for, in which order, and where it stops, and that fixes the order here."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Signatures.java"
+method = "Signatures.Parameterized.hashCode()"
+sha256 = "2e1f17666f553a4f6c69dd544c9d0c0d7fa25ff6f25e59d7b24b937e062ac6ad"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "A type of another library that equals this one must have the same hash, and the fixture GenericTypes shows that the JVM's value is this one. The writer remembered the formula, and the three judges know it too."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Signatures.java"
+method = "Signatures.Wildcard.equals(Object)"
+sha256 = "822cf496902dc2d3dd25665bc1a96feb410d80d05f15440534e1fa3b29437d30"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The interface asks for equality of the bounds. A JVM probe shows that unequal lower bounds decide before the upper ones are read, which fixes the order."
+
+[[verdict]]
+file = "classlib/src/java/util/AbstractList.java"
+method = "AbstractList.isUnmodifiable(List<?>)"
+sha256 = "f2050c9016b74a88079e6424c00de5e9c011ea4ff1584183f0cb335c41a2fb91"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "It walks this library's own sublists, reversed views and TemplateCollections types."
+
+[[verdict]]
+file = "classlib/src/java/util/IdentityHashMap.java"
+method = "IdentityHashMap.<anonymous1>.hashCode()"
+sha256 = "e0ea14368f6e40c2cad0360da88874c796cde15091f42263d0977ddca3702dad"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The documentation of IdentityHashMap.keySet asks for the sum of the identity hash codes of the keys."
+
+[[verdict]]
+file = "classlib/src/java/util/LinkedList.java"
+method = "LinkedList.SequentialListIterator.forEachRemaining(Consumer<?superE>)"
+sha256 = "fcac554c4c6d62e593dce6c871c5a4e2a3204275692b47963f65ea47ff863f1e"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "An ordinary loop over the remaining elements, with one extra check that the fixture ListEndChanges asks for."
+
+[[verdict]]
+file = "jstdlib/java/text/ListFormat.java"
+method = "ListFormat.ListFormat(Locale,String[])"
+sha256 = "c414edcf24847f7e2c6e65f238fea1bdc2f42278971d4572292ec4c6ce5672f8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "A private constructor that sets two final fields."
+
+[[verdict]]
+file = "jstdlib/java/text/ListFormat.java"
+method = "ListFormat.getInstance()"
+sha256 = "83323ce6a2c3a011b1f972774b4dac5bcb82582df2c5db2a50a9b822baa29b8f"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "Java 25 specifies the default FORMAT locale, STANDARD type and FULL style. Passing those three values to the existing overload is routine."
+
+[[verdict]]
+file = "jstdlib/java/text/ListFormat.java"
+method = "ListFormat.getInstance(Locale,Type,Style)"
+sha256 = "3be67f236fae07b8fbf7cf4562e0efb791a4b8b91a44dfc114bdd9f953409266"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "It refuses null as documented and looks up the pattern in this library's own encoding of its locale data."
+
+[[verdict]]
+file = "jstdlib/java/text/ListFormat.java"
+method = "ListFormat.literals(String,int)"
+sha256 = "3f1f70efc68e53bf012e57af2617f11b34d8696d174a074f5be544f8440e2059"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "Scanning for successive markers and saving the gaps and tail is ordinary string splitting. The caller uses only two or three markers, which explains the fixed width of three."
+
+[[verdict]]
+file = "jstdlib/java/nio/file/UnixPathMatcher.java"
+method = "UnixPathMatcher.appendLiteral(char,Regex)"
+sha256 = "676c6ba59f35bc5070d2ec7d88cc0a2717b4a6b456fd3bf2591b947ca116b9f0"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "It puts a backslash before the characters with a meaning in an expression. A JVM probe over all punctuation marks shows that exactly these thirteen get one, and a program sees that in an exception's pattern."
+
+[[verdict]]
+file = "jstdlib/java/nio/file/UnixPathMatcher.java"
+method = "UnixPathMatcher.of(String)"
+sha256 = "a0c6af03bdd3f9441d04c399975732d429dd98e8d4cf5ed171165bc9a1ba33cf"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The documentation gives the form syntax:pattern, both names without regard to case, and the exception for each error."
+
+[[verdict]]
+file = "classlib/src/java/util/stream/Stream.java"
+method = "Stream.generate(Supplier<?extendsT>)"
+sha256 = "0792bb9abc4c589d5ce54ce0ffc1bfbb0c2be779bb6d59df987e11c1fdd8f38e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "A null check and a call to this library's own source of an endless stream."
