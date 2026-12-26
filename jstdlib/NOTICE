@@ -19,6 +19,11 @@ Unicode Common Locale Data Repository (CLDR) 47
 Unicode Character Database 16.0.0
     brolga/internal/NormalizationData.java holds data derived from UnicodeData.txt.
     Copyright (c) Unicode, Inc., under the Unicode License v3, whose text is in LICENSE-UNICODE
+
+Unicode Character Database 3.2
+    brolga/internal/IdnData.java holds the tables of RFC 3454 and Normalization Form KC data, as
+    Python's stringprep and unicodedata modules give them.
+    Copyright (c) Unicode, Inc., under the Unicode License v3, whose text is in LICENSE-UNICODE
     beside this file.
 
 IANA Time Zone Database (tzdata) 2026f

@@ -804,15 +804,22 @@ tests = ["crates/brolgac/tests/differential/classpath.rs::a_listed_http_server_p
 probes = [{ file = "HttpsServerUse", finding = { type = "UnresolvedMethod", owner = "com/sun/net/httpserver/HttpsServer", name = "create" } }]
 
 [[runtime]]
-covers = { members = ["java/net/URL.openConnection", "java/net/URL.openStream", "java/net/URL.getContent", "java/net/URLStreamHandler.openConnection", "java/net/URLStreamHandler.getHostAddress"], classes = ["java/net/IDN", "java/net/URLConnection"] }
+covers = { members = ["java/net/URL.openConnection", "java/net/URL.openStream", "java/net/URL.getContent", "java/net/URLStreamHandler.openConnection", "java/net/URLStreamHandler.getHostAddress"], classes = ["java/net/URLConnection"] }
 explain_name = "URIAndURL"
-name = "`IDN` and connections through `URL`"
+name = "Connections through `URL`"
 status = "missing"
 size = "M"
 library_issues = [438]
 decision = "0153"
-note = "`IDN`, connections through a `URL` and the rest of `java.net` beyond `URI` and TCP sockets do not exist (deferred past 0.1 under decisions 0060 and 0153). So a program that calls `URL.openConnection`, `openStream` or `getContent` is refused when it is built, and `URLStreamHandler` has neither `openConnection` nor `getHostAddress`."
+note = "Connections through a `URL` and the rest of `java.net` beyond `URI` and TCP sockets do not exist (deferred past 0.1 under decisions 0060 and 0153). So a program that calls `URL.openConnection`, `openStream` or `getContent` is refused when it is built, and `URLStreamHandler` has neither `openConnection` nor `getHostAddress`."
 probes = [{ file = "UriAndUrl", finding = { type = "UnresolvedMethod", owner = "java/net/URL", name = "openStream" } }]
+
+[[runtime]]
+name = "`java.net.IDN`"
+status = "supported"
+note = "`toASCII`, `toUnicode` and both flags, by RFC 3490 with the tables of RFC 3454 (Unicode 3.2) and the Punycode of RFC 3492: the JVM's results, messages and exception causes (fixtures `IdnNames`, `IdnErrors`, `IdnTables`, `IdnPunycode`, `IdnRoundTrips`). As on the JVM, 28 characters such as `U+2024` turn into text with a dot inside a label, and a label can keep spaces and control characters: pass `USE_STD3_ASCII_RULES` to refuse them, or check a host name after its conversion (fixture `IdnDots`). Differences, where this library follows the RFCs and the documentation (fixture `IdnDifferences`): the rules for right-to-left text use the directions of tables D.1 and D.2, so a character of 3.2 whose direction Unicode changed later, such as a braille pattern or `U+17B4`, and with `ALLOW_UNASSIGNED` a character newer than 3.2, can be accepted here and refused there or the other way round, and the offset of that `ParseException` can differ; a surrogate on its own is prohibited, also where the JVM joins two around a deleted character; and a label too long to encode gets `IllegalArgumentException` with one message at every length, where the JVM has another message past 256 code points and throws `RuntimeException` past 1000 `char`s. `InetAddress`, sockets and `URL` do not convert names: pass them `IDN.toASCII(name)`."
+fixtures = ["IdnNames", "IdnErrors", "IdnTables", "IdnPunycode", "IdnRoundTrips", "IdnDots"]
+tests = ["crates/brolgac/tests/differential/io.rs::idn_differs_from_openjdk_where_intended"]
 
 [[runtime]]
 name = "`java.net.URI`, `URL`, `URLEncoder` and `URLDecoder`"
@@ -1738,6 +1745,33 @@ note = "Plain array accesses. Atomic because threads switch only in blocking cal
 class = "java.util.concurrent.ConcurrentHashMap"
 feature = "Atomics and `ConcurrentHashMap`"
 note = "A chained table in insertion order. A write waits for another thread's compute of its key, and a lookup answers from what the map holds after its callbacks. Iteration order differs from the JVM's."
+
+[[difference]]
+row = "`java.net.IDN`"
+category = "allowed"
+text = "The rules of `IDN` for right-to-left text use the directions of Unicode 3.2. OpenJDK uses those of a later Unicode, so a label with a character whose direction changed since, or with a newer one, can be accepted here and refused there, or the other way round."
+decision = "0210"
+quote = "unassigned in Unicode 3.2, which is the Unicode version on which IDN conversion is based."
+page = "java.base/java/net/IDN.html"
+tests = ["crates/brolgac/tests/differential/io.rs::idn_differs_from_openjdk_where_intended"]
+
+[[difference]]
+row = "`java.net.IDN`"
+category = "allowed"
+text = "`IDN.toASCII` gives an `IllegalArgumentException` for every label that it refuses. OpenJDK throws a `RuntimeException` for a label of more than 1,000 `char`s that needs encoding, and has another message for one of more than 256 characters."
+decision = "0210"
+quote = "If ToASCII operation fails, an IllegalArgumentException will be thrown."
+page = "java.base/java/net/IDN.html"
+tests = ["crates/brolgac/tests/differential/io.rs::idn_differs_from_openjdk_where_intended"]
+
+[[difference]]
+row = "`java.net.IDN`"
+category = "allowed"
+text = "`IDN.toASCII` refuses half of a surrogate pair wherever it stands. OpenJDK joins two halves when the character between them is one that the conversion drops, such as a soft hyphen."
+decision = "0210"
+quote = "as defined by the ToASCII operation of RFC 3490."
+page = "java.base/java/net/IDN.html"
+tests = ["crates/brolgac/tests/differential/io.rs::idn_differs_from_openjdk_where_intended"]
 
 [[difference]]
 row = "TCP sockets"
