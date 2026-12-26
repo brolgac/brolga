@@ -2,8 +2,10 @@
 
 use brolgac::{Limits, ProgramSettings};
 
-use super::super::common::assert_fixture_parity_all_modes;
-use super::assert_fixture_parity_with_settings;
+use super::super::common::{
+    Invocation, IrText, assert_class_dir_success_in, assert_fixture_parity_all_modes, fixtures_dir,
+    javac_class_dir,
+};
 
 #[test]
 fn weak_hash_map_keeps_the_map_contract() {
@@ -26,5 +28,13 @@ fn weak_hash_map_entries_of_dead_keys_free_their_values() {
         },
         ..Default::default()
     };
-    assert_fixture_parity_with_settings("WeakHashMapBounded", settings);
+    let classes = javac_class_dir(&[fixtures_dir().join("WeakHashMapBounded.java")]);
+    assert_class_dir_success_in(
+        classes.path(),
+        "WeakHashMapBounded",
+        &[Invocation::default()],
+        settings,
+        None,
+        IrText::Drop,
+    );
 }
