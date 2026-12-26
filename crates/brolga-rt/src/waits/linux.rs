@@ -310,12 +310,7 @@ enum Offer {
 /// Nothing here switches tasks or calls Java. As in [`crate::shutdown::call_interruptibly`], a
 /// fence orders the flag's store and the signal's load against the handler's.
 fn attempt_write(fd: i32, bytes: &[u8]) -> Option<Wrote> {
-    // A callback from C keeps the thread, so no hook gets a turn from it.
-    let want = if gc::in_callback() {
-        0
-    } else {
-        hook_awaits_turn()
-    };
+    let want = hook_awaits_turn();
     WANT.store(want, Ordering::SeqCst);
     IN_CALL.store(true, Ordering::SeqCst);
     fence(Ordering::SeqCst);
@@ -384,7 +379,11 @@ fn write_now_hooked(fd: i32, bytes: &[u8]) -> Offer {
 /// # Safety
 /// As for [`crate::shutdown::write`].
 pub(crate) unsafe fn write_hooked(fd: i32, data: *const u8, len: usize) -> isize {
-    if !signals_are_deferred() || FILES.load(Ordering::Relaxed) & file_bit(fd) != 0 {
+    // In a callback from C a signal waits for C to return, so the write is a plain one.
+    if !signals_are_deferred()
+        || gc::in_callback()
+        || FILES.load(Ordering::Relaxed) & file_bit(fd) != 0
+    {
         // SAFETY: The caller's range.
         return unsafe { libc::write(fd, data.cast(), len) };
     }

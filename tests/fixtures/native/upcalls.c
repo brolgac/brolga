@@ -1,6 +1,7 @@
 // C that calls Java back. It is built without frame pointers, so that a walk that follows
 // one through C reads whatever C keeps in that register.
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <fenv.h>
 #include <pthread.h>
 #include <setjmp.h>
@@ -273,4 +274,21 @@ void call_for_good(void (*f)(void)) {
 void call_then_wait(void (*f)(void)) {
     f();
     for (;;) pause();
+}
+
+void raise_term(void) { raise(SIGTERM); }
+
+void nonblocking_input(void) { fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK); }
+
+// Puts a full pipe that does not block in place of standard input. Nothing has written to that
+// descriptor, so the runtime has not yet learned what it is.
+void full_input(void) {
+    int ends[2];
+    char byte[4096] = {0};
+    if (pipe(ends) != 0) abort();
+    fcntl(ends[1], F_SETFL, O_NONBLOCK);
+    while (write(ends[1], byte, sizeof byte) > 0) {}
+    while (write(ends[1], byte, 1) > 0) {}
+    dup2(ends[1], 0);
+    close(ends[1]);
 }
