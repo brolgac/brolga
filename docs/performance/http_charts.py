@@ -22,8 +22,7 @@ NAMES = {"brolgac": "brolga", "native-image": "Native Image", "native-image-orac
          "native-image-pgo": "Native Image (PGO)",
          "java": "OpenJDK"}
 WIDTH, LEFT, RIGHT = 720, 64, 16
-PANELS = ["Median", "p90 (one request in 10 takes longer)", "p99 (one in 100 takes longer)",
-          "p99.9 (one in 1,000 takes longer)"]
+PANELS = ["p50 latency", "p90 latency", "p99 latency", "p99.9 latency"]
 
 TIMES = [(0.1, "0.1 ms"), (1, "1 ms"), (10, "10 ms"), (100, "0.1 s"), (1000, "1 s"), (10000, "10 s"),
          (100000, "100 s")]
@@ -161,7 +160,7 @@ def main():
             runs = {r: results["ramps"][f"{cores}-{r}"] for r in NAMES}
             words = "one core" if cores == "one" else "four cores"
             (out / f"http-response-{cores}-{theme}.svg").write_text(
-                response(theme, runs, f"Response time of an HTTP server on {words} as requests rise"))
+                response(theme, runs, f"End-to-end latency of an HTTP server on {words} as requests rise"))
             (out / f"http-memory-{cores}-{theme}.svg").write_text(
                 memory(theme, runs, f"Memory of an HTTP server on {words} as requests rise"))
 
