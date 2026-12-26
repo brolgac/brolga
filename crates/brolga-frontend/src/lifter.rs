@@ -1300,7 +1300,8 @@ fn asks_to_be_inlined(cp: &ConstantPool, method: &Method) -> Result<bool, Fronte
 }
 
 /// Moves the lines of a regex variant to those of the method it stands in for, so a trace
-/// reads the same through either. The two bodies are written line for line alike.
+/// reads the same through either. A variant that keeps a pattern is written line for line like
+/// its method. One that searches for text is not, so all of it takes the method's first line.
 fn take_written_lines(
     lines: &mut [(usize, u32)],
     cf: &ClassFile<'_>,
@@ -1330,7 +1331,11 @@ fn take_written_lines(
     let first = |table: &[(usize, u32)]| table.iter().map(|&(_, line)| line).min();
     if let (Some(from), Some(to)) = (first(lines), first(&written_lines)) {
         for (_, line) in lines {
-            *line = *line - from + to;
+            *line = if regex_calls::is_plain(&variant.name) {
+                to
+            } else {
+                *line - from + to
+            };
         }
     }
     Ok(())
@@ -2743,20 +2748,41 @@ impl<'a> MethodLifter<'a> {
             .map(|text| message_format::needs(&text))
     }
 
-    /// Renames a call that compiles a constant regular expression to the variant that keeps
-    /// the compiled pattern. The arguments and what the call does stay the same.
-    fn keep_constant_pattern(&self, site: &mut ResolvedCallSite<'_>) {
-        if let Some((variant, operand)) =
-            regex_calls::kept_variant(&site.owner, &site.name, &site.descriptor)
-            && self.constant_text(site.args[operand]).is_some()
-            && self.metadata.get(&site.owner).is_some_and(|class| {
-                class
-                    .methods
-                    .iter()
-                    .any(|m| m.name == variant && m.descriptor == site.descriptor)
+    /// Renames a call that compiles a constant regular expression to the variant that searches
+    /// for its text, or else to the one that keeps the compiled pattern. What the call does stays
+    /// the same. A search takes the text in place of the expression.
+    fn choose_regex_variant(&mut self, bb: Ptr<BasicBlock>, site: &mut ResolvedCallSite<'_>) {
+        let Some(call) = regex_calls::regex_call(&site.owner, &site.name, &site.descriptor) else {
+            return;
+        };
+        let Some(expression) = self.constant_text(site.args[call.expression]) else {
+            return;
+        };
+        let text = regex_calls::literal_text(&expression).filter(|_| {
+            call.replacement.is_none_or(|operand| {
+                self.constant_text(site.args[operand])
+                    .is_some_and(|with| regex_calls::is_literal_replacement(&with))
             })
-        {
-            site.name = Cow::Borrowed(variant);
+        });
+        let variant = if text.is_some() {
+            call.plain
+        } else {
+            call.kept
+        };
+        let declared = self.metadata.get(&site.owner).is_some_and(|class| {
+            class
+                .methods
+                .iter()
+                .any(|m| m.name == variant && m.descriptor == site.descriptor)
+        });
+        if !declared {
+            return;
+        }
+        site.name = Cow::Borrowed(variant);
+        if let Some(text) = text.filter(|text| *text != expression) {
+            let constant = JavaConstStringOp::new(self.ctx, text);
+            constant.get_operation().insert_at_back(bb, self.ctx);
+            site.args[call.expression] = constant.get_result(self.ctx);
         }
     }
 
@@ -3037,7 +3063,7 @@ impl<'a> MethodLifter<'a> {
                 {
                     site.owner = Cow::Borrowed(logging_format::LOG_ZONE);
                 }
-                self.keep_constant_pattern(&mut site);
+                self.choose_regex_variant(*bb, &mut site);
                 if services::needs_logger_finder(self.metadata, &site.owner, &site.name) {
                     return Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
                         FindingKind::ListedLoggerFinder,
@@ -3237,7 +3263,7 @@ impl<'a> MethodLifter<'a> {
                 {
                     site.name = Cow::Borrowed(through_instant);
                 }
-                self.keep_constant_pattern(&mut site);
+                self.choose_regex_variant(*bb, &mut site);
                 let call = JavaInvokeVirtualOp::new(
                     self.ctx,
                     site.owner,

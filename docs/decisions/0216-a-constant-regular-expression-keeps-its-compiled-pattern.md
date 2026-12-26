@@ -1,6 +1,6 @@
 # 0216: A constant regular expression keeps its compiled pattern
 
-- Status: adopted
+- Status: adopted; amended 2026-12-26
 - Date: 2026-12-24
 - Issue: 749
 
@@ -33,3 +33,11 @@ Two other designs were weighed:
 ## What would reopen it
 
 A real program that spends its time compiling a pattern that is not a constant.
+
+## Amendment (2026-12-26, #908)
+
+A constant expression that matches only its own text, such as `","` or `"\\."`, keeps no pattern. Its call goes to a variant that searches for the text and never names `Pattern`, so it links no regex engine. `regex_calls::literal_text` holds the one rule for which expressions these are. `replaceAll` and `replaceFirst` do so only when the replacement is a constant without `$` and `\`. The empty expression, a surrogate without its partner and anything in doubt stay with the engine.
+
+A program that only calls `split(",")` is 743 KB where it was 1,587 KB, and builds in 1.27 G instructions where it took 5.23 G. The rule agreed with the JVM on all 306,778 expressions of up to four units that a probe tried.
+
+What is given up: a trace out of `Pattern.matches` lists fewer library frames, and a `CharSequence` that the program wrote may get other calls of `length` and `charAt` from it.

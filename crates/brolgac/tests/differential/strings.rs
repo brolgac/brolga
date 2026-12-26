@@ -301,6 +301,65 @@ fn only_a_regex_call_with_a_constant_expression_keeps_its_pattern() {
     }
 }
 
+/// Every method that takes a regular expression, with plain and other expressions, each written
+/// in the call and chosen at run time.
+#[test]
+fn regex_calls_with_plain_text_match_openjdk() {
+    assert_fixture_parity_all_modes("PlainSplit", &[]);
+}
+
+/// A constant expression that matches only its own text links no engine, whatever the method.
+/// One chosen by the program, and a replacement that has to be read, still do.
+#[test]
+fn only_a_regex_call_that_needs_the_engine_links_it() {
+    let parser = brolga_frontend::mangle_method_symbol(
+        "java/util/regex/RegexParser",
+        "parse",
+        "()Ljava/util/regex/Rx;",
+    );
+    for (calls, engine) in [
+        (
+            r#"a.split(",").length + a.split("\\.", 2).length + a.splitWithDelimiters(": ", 0).length
+               + a.replaceAll("\\Q+\\E", "-") + a.replaceFirst("ab", "") + a.matches("\\|")
+               + java.util.regex.Pattern.matches("a", a)"#,
+            false,
+        ),
+        ("a.split(a).length", true),
+        (r#"a.replaceAll(",", "$0")"#, true),
+        (r#"a.replaceFirst(",", a)"#, true),
+    ] {
+        let work = TempDir::new().expect("failed to create temp dir");
+        fs::write(
+            work.path().join("Plain.java"),
+            format!(
+                "public class Plain {{ public static void main(String[] args) {{ \
+                 String a = args[0]; System.out.println(\"\" + {calls}); }} }}"
+            ),
+        )
+        .expect("failed to write the source");
+        run_tool(work.path(), "javac", &["-d", ".", "Plain.java"]);
+        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(work.path())
+            .args(["-cp", ".", "--main", "Plain", "--dump-ir", "-o", "plain"])
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib())
+            .output()
+            .expect("failed to run brolgac");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let ir = String::from_utf8_lossy(&out.stdout);
+        let linked = ir
+            .lines()
+            .any(|line| line.contains(&parser) && !line.contains("jrt.removed_method"));
+        assert_eq!(linked, engine, "{calls}");
+    }
+}
+
 /// Every report names a method the program called, and never the variant or the helper that
 /// the library has for a constant expression.
 #[test]
@@ -324,6 +383,13 @@ public class Reports {
         System.out.println("aa".replaceAll("a+", "b"));
         System.out.println("aa".replaceFirst("a+", "b"));
         System.out.println(Pattern.matches("a+", "aa"));
+        System.out.println("a".matches("a"));
+        System.out.println("a b".split(" ").length);
+        System.out.println("a b".split(" ", 2).length);
+        System.out.println("a b".splitWithDelimiters(" ", 0).length);
+        System.out.println("aa".replaceAll("a", "b"));
+        System.out.println("aa".replaceFirst("a", "b"));
+        System.out.println(Pattern.matches("a", "aa"));
     }
 
     static void chosen(String regex) {

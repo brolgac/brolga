@@ -128,6 +128,12 @@ public final class Pattern implements Serializable {
         return __jrtKept(regex).matcher(input).matches();
     }
 
+    /** {@link #matches} for an expression that matches only {@code regex} itself. */
+    public static boolean __jrtPlainMatches(String regex, CharSequence input) {
+        Objects.requireNonNull(input);
+        return regex.contentEquals(input);
+    }
+
     public String[] split(CharSequence input, int limit) {
         return pieces(input, limit, false).toArray(new String[0]);
     }

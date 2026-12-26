@@ -396,7 +396,7 @@ public final class Matcher implements MatchResult {
     }
 
     public String replaceAll(String replacement) {
-        Objects.requireNonNull(replacement);
+        // Only a match reads the replacement, so null passes without one (fixture PlainSplit).
         return replaceAll(r -> replacement);
     }
 
