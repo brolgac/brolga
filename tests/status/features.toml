@@ -372,7 +372,7 @@ fixtures = ["IoUncaught", "IoUncaughtRedirected", "IoUncaughtToString", "StackTr
 [[runtime]]
 name = "Stack traces"
 status = "supported"
-note = "`printStackTrace`, `getStackTrace`, `setStackTrace`, `fillInStackTrace` and `StackTraceElement`, with inlined callees, lambdas and constructors shown as on the JVM. Frames of the library's own packages (`java/`, `brolga/internal/`) print as `java.base` frames, except that a trace leaves out those of `brolga/internal/`, so a program class in `javax.*`, `jdk.*`, `sun.*` or `com.sun.*` is a program frame as on the JVM. A class path class in either library package is refused as a finding; the JVM refuses `java.*` with `SecurityException`. A program class that names a class of `brolga/internal/` other than `TestHooks` is refused as a finding too, in a check and in a build, because the JVM has no such class. The tests compare program frames exactly and leave out frames printed with a module, because the class library is a different implementation; a trace that lost such a frame has its `... n more` count masked."
+note = "`printStackTrace`, `getStackTrace`, `setStackTrace`, `fillInStackTrace` and `StackTraceElement`, with inlined callees, lambdas and constructors shown as on the JVM. Frames of the library's own packages (`java/`, `com/sun/net/httpserver/`, `brolga/internal/`) print as `java.base` frames, except that a trace leaves out those of `brolga/internal/`, so a program class in `javax.*`, `jdk.*`, `sun.*` or another `com.sun.*` package is a program frame as on the JVM. A class path class in a library package is refused as a finding; the JVM refuses `java.*` with `SecurityException`. A program class that names a class of `brolga/internal/` other than `TestHooks` is refused as a finding too, in a check and in a build, because the JVM has no such class. The tests compare program frames exactly and leave out frames printed with a module, because the class library is a different implementation; a trace that lost such a frame has its `... n more` count masked."
 fixtures = ["StackTraces", "StackTraceOverrides", "StackTraceDebugInfo"]
 tests = ["crates/brolgac/tests/differential/build.rs::status_page_quotes_the_library_packages", "crates/brolgac/tests/differential/runtime.rs::stack_traces_of_program_classes_in_jdk_package_names_match_openjdk", "crates/brolgac/tests/differential/runtime.rs::trace_rule_masks_only_traces_that_lost_library_frames", "crates/brolgac/tests/check_mode.rs::class_path_classes_in_reserved_packages_are_refused", "crates/brolgac/tests/check_mode.rs::a_program_class_naming_the_glue_package_is_a_finding", "crates/brolgac/tests/check_mode.rs::names_that_only_resemble_the_glue_package_are_not_findings", "crates/brolgac/tests/differential/classpath.rs::a_program_naming_the_internal_package_is_refused_by_a_check_and_a_build", "crates/brolgac/tests/differential/language.rs::names_resembling_the_internal_package_match_openjdk"]
 
@@ -788,6 +788,20 @@ note = "`ServerSocket` and `Socket` listen, connect, accept, read and write over
 fixtures = ["SocketAddresses", "SocketNames", "SocketLookups", "SocketStuck", "SocketOptionValues", "SocketShutdown", "SocketRefused", "SocketWildcard", "SocketListenOnly", "SocketLoopback", "SocketErrors", "SocketThreads", "SocketEnds", "SocketOpenFiles", "SocketCollect"]
 tests = ["crates/brolgac/tests/differential/io/relay.rs::a_relay_answers_good_and_bad_requests_as_on_openjdk", "crates/brolgac/tests/differential/io/relay.rs::a_relay_answers_for_a_chunked_slow_or_broken_upstream_as_on_openjdk", "crates/brolgac/tests/differential/io/relay.rs::a_relay_answers_for_an_absent_upstream_as_on_openjdk", "crates/brolgac/tests/differential/io/relay.rs::a_relay_drops_an_idle_client_as_on_openjdk", "crates/brolgac/tests/differential/io/relay.rs::a_relay_serves_on_after_a_client_leaves_mid_answer_as_on_openjdk"]
 probes = [{ file = "SocketChannels", finding = { type = "UnresolvedMethod", owner = "java/net/Socket", name = "getChannel" } }]
+
+[[runtime]]
+covers = { classes = ["com/sun/net/httpserver/HttpsServer", "com/sun/net/httpserver/HttpsConfigurator", "com/sun/net/httpserver/HttpsExchange", "com/sun/net/httpserver/HttpsParameters"] }
+explain_name = "HttpServer"
+library_issues = [798]
+gap_answer = "planned"
+name = "HTTP server (`com.sun.net.httpserver`)"
+status = "partial"
+size = "M"
+decision = "0182"
+note = "`HttpServer`, its contexts, filters, authenticators, `Headers`, `HttpHandlers`, `Request` and `HttpServerProvider` answer HTTP/1.0 and HTTP/1.1 over TCP, with any executor, and a provider listed in a service file is used. The `com.sun.net.httpserver.HttpServerProvider` system property chooses only among the providers a service file lists, also for a class on the class path: its value may be known only as the program runs, so the build cannot keep a class for it. A context matches the request's decoded path, so `/%73ecret` reaches the context `/secret` with its authenticator, as on the JVM, though the `HttpServer` class page asks for a literal match. Also as on the JVM, `http://host//secret` and `/%2fsecret` have the path `//secret`, so they reach the context `/` past that authenticator, and a handler of `/` must not take them for `/secret`. Missing: `HttpsServer` and its classes, which need TLS (issue #798), and `SimpleFileServer`. Linux only, as sockets are."
+fixtures = ["HttpServerWire", "HttpServerApi", "HttpServerLoad", "HttpServerLimits", "HttpServerChecks", "HttpServerStop", "HttpServerTimes", "HttpServerPaths", "HttpServerMessages", "HttpServerThreads", "HttpServerHeld", "HttpServerOutlived", "HttpServerDropped", "HttpServerExecutors", "HttpServerTooMany", "HttpHeaders", "HttpHeadersFixed", "HttpBasicAuth"]
+tests = ["crates/brolgac/tests/differential/classpath.rs::a_listed_http_server_provider_is_used_as_on_the_jvm", "crates/brolgac/tests/differential/runtime.rs::the_http_server_package_refuses_changes_and_nulls_as_openjdk_does", "crates/brolgac/tests/differential/runtime.rs::the_http_server_stops_within_its_delay_as_openjdk_does", "crates/brolgac/tests/differential/runtime.rs::the_http_server_matches_every_spelling_of_a_path_as_openjdk_does", "crates/brolgac/tests/differential/runtime.rs::the_http_server_keeps_one_response_whole_across_threads", "crates/brolgac/tests/differential/runtime.rs::http_headers_check_and_store_names_and_values_as_openjdk_does", "crates/brolgac/tests/differential/runtime.rs::http_basic_authentication_answers_as_openjdk_does", "crates/brolgac/tests/differential/runtime.rs::the_http_server_notices_tasks_the_executor_dropped", "crates/brolgac/tests/differential/runtime.rs::the_http_server_treats_executors_and_handlers_as_openjdk_does", "crates/brolgac/tests/differential/runtime.rs::http_headers_of_refuses_every_change_as_openjdk_does", "crates/brolgac/tests/differential/runtime.rs::the_http_server_refuses_a_write_past_the_length_as_openjdk_does", "crates/brolgac/tests/differential/runtime.rs::the_http_server_closes_on_a_short_body_the_handler_catches"]
+probes = [{ file = "HttpsServerUse", finding = { type = "UnresolvedMethod", owner = "com/sun/net/httpserver/HttpsServer", name = "create" } }]
 
 [[runtime]]
 covers = { members = ["java/net/URL.openConnection", "java/net/URL.openStream", "java/net/URL.getContent", "java/net/URLStreamHandler.openConnection", "java/net/URLStreamHandler.getHostAddress"], classes = ["java/net/IDN", "java/net/URLConnection"] }
@@ -1731,6 +1745,62 @@ category = "unsupported"
 text = "`supportedOptions` of `Socket` and `ServerSocket` lists the options of `StandardSocketOptions` that they take, and none of the `jdk.net` options the JVM adds."
 decision = "0182"
 run_probes = ["SocketExtendedOptions"]
+
+[[difference]]
+row = "HTTP server (`com.sun.net.httpserver`)"
+category = "unsupported"
+text = "The server has rules of its own for what a request may be. It answers `400` and closes the connection for a `Content-Length` with a sign, `Transfer-Encoding` on HTTP/1.0, a line of the head that ends in a bare LF, a folded `Content-Length`, `Transfer-Encoding` or `Host` header, and a request line that is not a method token, a non-empty target and `HTTP/` with a version of the form `1.1`; a version other than 1.x is answered `505`. A `Host` value must be a host with an optional port as RFC 3986 writes them, or empty. A target in absolute form must have an authority of that form, so no user information, and an `http` or `https` target must name a host. A target with a fragment, one that neither starts with `/` nor has a scheme, and an opaque one such as `urn:x` are answered `400`; `OPTIONS *` and a `CONNECT` to `host:port` are answered `404`, as no context can have them. For a target in absolute form that has an authority, the request's `Host` header is that authority, whatever the client sent (RFC 9112, 3.2.2), and an empty path means `/`, in the request's URI too. OpenJDK accepts a fragment and a path without `/`, keeps the client's `Host`, answers `404` to an empty path and drops `CONNECT host:port` unanswered. `Connection` and `Expect` are read as lists, every element of every line, an HTTP/1.0 request gets no `100 Continue`, and a tab inside a header value stays a tab. A chunked body may end in trailer fields, which are read and dropped. A trailer line that is not a header field, is folded, or is `Content-Length`, `Transfer-Encoding` or `Host`, a bare CR or LF in a chunk size line or a trailer, and a chunk extension that is not one by RFC 9112's grammar, also blanks after a size with no `;`, are answered `400` if the response has not begun, and the handler's read fails. Well formed extensions are ignored, also with blanks around `;` and `=`."
+decision = "0182"
+tests = ["crates/brolgac/tests/differential/runtime.rs::the_http_server_refuses_ambiguous_requests_and_split_answers", "crates/brolgac/tests/differential/runtime.rs::the_http_server_sends_and_reads_messages_as_the_rfcs_say"]
+
+[[difference]]
+row = "HTTP server (`com.sun.net.httpserver`)"
+category = "unsupported"
+text = "A handler's response headers cannot change how the answer is framed. A line fold is written as one space and another control character as a space, a name that is not a token makes `sendResponseHeaders` throw an `IOException`, and the server drops a `Transfer-Encoding` of the handler's, and a `Content-Length` that contradicts the framing, that a 1xx, a 204 or a 2xx to `CONNECT` may not carry, or that is not one number. `sendResponseHeaders` throws an `IOException` for a code outside 100 to 999, and for a 1xx to an HTTP/1.0 request. The connection closes after a 1xx or a 2xx to `CONNECT`, a 205 is sent with no body, the server's `100 Continue` has no `Content-Length`, and a `Connection: close` among other options of the handler's closes the connection. A `close` of the response body with bytes of the stated length missing throws, as on OpenJDK, and closes the connection, also when the handler catches it, where OpenJDK leaves the client waiting."
+decision = "0182"
+tests = ["crates/brolgac/tests/differential/runtime.rs::the_http_server_refuses_ambiguous_requests_and_split_answers", "crates/brolgac/tests/differential/runtime.rs::the_http_server_sends_and_reads_messages_as_the_rfcs_say"]
+
+[[difference]]
+row = "HTTP server (`com.sun.net.httpserver`)"
+category = "unsupported"
+text = "Limits that OpenJDK does not have by default end a connection: a request head has 30 seconds to arrive, a request body may stall 30 seconds and a response 5 minutes, both must average 500 bytes a second, a trailer section may be as large and have as many fields as a request head, counted apart from it and against the same shared memory, and there are at most 8,192 connections; a handler that is slow by itself has no limit. `jdk.httpserver.maxConnections` changes the last. A request keeps its place under that limit while its handler still runs after the connection has closed or gone on, and while the program's executor still holds the task of a request that was given up before its handler began. Connections are at most the limit and those requests at most the limit too, so the count can reach twice the limit. A task that the program no longer reaches before it began is found by a collection: its exchange ends, its connection closes and its place comes back. When places run out and a task has not begun for a second, the server causes a collection, at most one a second; otherwise the task is found at a collection the program causes itself, so until then a client of a dropped task waits, without a time limit. A program whose tasks begin within a second sees no collection from this; one whose executor keeps tasks longer while every place is taken sees them though it drops none. When handlers that still run take up every place, the next request on a kept connection waits for one, for as long as its head was allowed to take, and then the connection closes. `sun.net.httpserver.maxReqTime` and `maxRspTime` are in seconds, as OpenJDK reads them; its Java 25 module page says milliseconds, which JDK-8388426 corrects. The first covers the request from its head until the handler has read the body, and the second the response from the request being read, or the handler answering, until it is finished, both with the handler's own delays."
+decision = "0182"
+tests = ["crates/brolgac/tests/differential/runtime.rs::the_http_server_gives_up_slow_silent_and_greedy_clients", "crates/brolgac/tests/differential/runtime.rs::the_http_server_times_requests_and_responses_as_openjdk_does", "crates/brolgac/tests/differential/runtime.rs::the_http_server_bounds_what_a_client_can_hold", "crates/brolgac/tests/differential/runtime.rs::the_http_server_lets_go_of_requests_given_up_in_a_queue", "crates/brolgac/tests/differential/runtime.rs::the_http_server_counts_handlers_that_outlive_their_connections", "crates/brolgac/tests/differential/runtime.rs::the_http_server_notices_tasks_the_executor_dropped", "crates/brolgac/tests/differential/runtime.rs::the_http_server_holds_nothing_once_its_exchanges_are_over"]
+
+[[difference]]
+row = "HTTP server (`com.sun.net.httpserver`)"
+category = "unsupported"
+text = "A connection's own thread reads each request, and the executor runs only the filters, the authenticator and the handler. A request that is refused or has no context never reaches the executor. An `Error` a handler throws on the program's executor closes the connection and reaches the executor; OpenJDK leaves the connection open."
+decision = "0182"
+tests = ["crates/brolgac/tests/differential/runtime.rs::the_http_server_notices_tasks_the_executor_dropped", "crates/brolgac/tests/differential/runtime.rs::the_http_server_refuses_ambiguous_requests_and_split_answers"]
+
+[[difference]]
+row = "HTTP server (`com.sun.net.httpserver`)"
+category = "unsupported"
+text = "`stop(delay)` returns when the requests under way are answered or after the delay, whichever is first, and closes idle connections at once; every call does so, also a second one and one on a server never started. It returns though a handler has not, also on the server with no executor, where OpenJDK waits for that handler; the thread `start` made then ends when the handler does. With no executor, a call from a handler that has answered does not wait for that handler, nor for requests queued behind it. An interrupted call returns at once with the interrupt set. A response written after the delay throws an `IOException`."
+decision = "0182"
+tests = ["crates/brolgac/tests/differential/runtime.rs::the_http_server_classes_and_states_match_openjdk", "crates/brolgac/tests/differential/runtime.rs::the_http_server_never_waits_past_the_delay_of_stop"]
+
+[[difference]]
+row = "HTTP server (`com.sun.net.httpserver`)"
+category = "unsupported"
+text = "The package throws where its documentation says to and OpenJDK returns. Read-only `Headers` throw `UnsupportedOperationException` also from `remove(key, value)`, `putIfAbsent`, `compute`, `computeIfAbsent` and `computeIfPresent` when nothing would change. `NullPointerException` is thrown for a null value given to `Headers.remove(key, value)`, for a null exchange given to `Filter.Chain.doFilter`, to a filter of `beforeHandler`, `afterHandler` or `adaptRequest`, or to a handler of `handleOrElse`, and for a null element given to `Request.with` for a name already present."
+decision = "0182"
+tests = ["crates/brolgac/tests/differential/runtime.rs::the_http_server_package_throws_where_its_documentation_says"]
+
+[[difference]]
+row = "HTTP server (`com.sun.net.httpserver`)"
+category = "unsupported"
+text = "`removeContext((HttpContext) null)` throws `NullPointerException`, as its documentation says, where OpenJDK throws `IllegalArgumentException`."
+decision = "0182"
+tests = ["crates/brolgac/tests/differential/runtime.rs::the_http_server_package_throws_where_its_documentation_says"]
+
+[[difference]]
+row = "HTTP server (`com.sun.net.httpserver`)"
+category = "unsupported"
+text = "A class named by the `com.sun.net.httpserver.HttpServerProvider` system property is used only if a `META-INF/services` file lists it. Otherwise `provider()` throws a `ServiceConfigurationError` that names the file."
+decision = "0182"
+tests = ["crates/brolgac/tests/differential/classpath.rs::a_listed_http_server_provider_is_used_as_on_the_jvm"]
 
 [[difference]]
 row = "Generic signatures at run time"

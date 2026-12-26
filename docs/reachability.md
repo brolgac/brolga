@@ -85,7 +85,7 @@ The frontend replaces a general call with a call to a generated method that name
 
 - `ServiceLoader.load(X.class)` goes to a generated `ServiceTable` method for `X`, so a provider is reachable only through a load of its service. (`frontend/lifter.rs`, `try_lift_invoke`; `services.rs`, `plan`)
 - A `load` without a class literal is a finding. (`frontend/lifter.rs`, `try_lift_invoke`)
-- Providers of the services the library loads itself (zone rules, chronologies, file type detectors) work by class replacement. The library's `ClassPathProviders` finds none, and a generated class takes its place when the class path lists a provider. (`services.rs`, `class_path_providers_class`; `frontend/lifter.rs`, `take_library_replacements`)
+- Providers of the services the library loads itself (zone rules, chronologies, file type detectors, HTTP server providers) work by class replacement. The library's `ClassPathProviders` finds none, and a generated class takes its place when the class path lists a provider. (`services.rs`, `class_path_providers_class`; `frontend/lifter.rs`, `take_library_replacements`)
 
 ### Add an edge in the compiler
 

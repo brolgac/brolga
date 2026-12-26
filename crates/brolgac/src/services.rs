@@ -1033,6 +1033,7 @@ mod tests {
                         "java.time.zone.ZoneRulesProvider",
                         "java.time.chrono.Chronology",
                         "java.nio.file.spi.FileTypeDetector",
+                        "com.sun.net.httpserver.spi.HttpServerProvider",
                         "java.lang.System$LoggerFinder",
                     ]
                 );

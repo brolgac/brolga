@@ -1,3 +1,4 @@
+import com.sun.net.httpserver.HttpServer;
 import java.lang.reflect.TypeVariable;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -278,6 +279,13 @@ public class ExplanationReplacements {
     }
     // END replacement: URIAndURL
 
+    // BEGIN replacement: HttpServer
+    static void exampleHttpServer() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.stop(0);
+    }
+    // END replacement: HttpServer
+
     // BEGIN replacement: Sockets
     static void exampleSockets() throws Exception {
         InetAddress host = InetAddress.ofLiteral("127.0.0.1");
@@ -358,6 +366,7 @@ public class ExplanationReplacements {
         exampleLogging();
         exampleURIAndURL();
         exampleSockets();
+        exampleHttpServer();
         exampleJar();
         exampleJMX();
         exampleObservable();

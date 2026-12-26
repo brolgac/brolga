@@ -19,10 +19,10 @@ use super::common::{
     assert_same_output, build_fixture_natively, classes_with_stdlib, collect_files_with_ext,
     compile_java_stages, compile_program_to_executable_with_options,
     compile_program_to_executable_with_opts, copy_dir, dies_with_test, extract_func_ir, fixture,
-    fixtures_dir, java_classpath, javac_command, javac_sources_dir, javac_with_stdlib,
-    join_rethrowing, macos_waits_staticlib, optimizer_runs, run_fixture_natively, run_tool,
-    runtime_staticlib, spawn_in_test, stdlib_classes, test_build, under_asan, under_gc_stress,
-    workspace_root,
+    fixtures_dir, java_classpath, javac_class_dir, javac_command, javac_sources_dir,
+    javac_with_stdlib, jit_repeats_plain_run, join_rethrowing, macos_waits_staticlib,
+    optimizer_runs, run_fixture_natively, run_tool, runtime_staticlib, spawn_in_test,
+    stdlib_classes, test_build, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -8114,4 +8114,617 @@ fn a_struct_by_value_is_refused_when_the_handle_is_made() {
             "{printed}"
         );
     }
+}
+
+/// `com.sun.net.httpserver`: what a server sends for exact request bytes, byte for byte.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn the_http_server_answers_byte_for_byte_as_openjdk_does() {
+    assert_fixture_parity_all_modes("HttpServerWire", &[]);
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn the_http_server_classes_and_states_match_openjdk() {
+    assert_fixture_parity_all_modes("HttpServerApi", &[]);
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn http_headers_check_and_store_names_and_values_as_openjdk_does() {
+    assert_fixture_parity_all_modes("HttpHeaders", &[]);
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn http_basic_authentication_answers_as_openjdk_does() {
+    assert_fixture_parity_all_modes("HttpBasicAuth", &[]);
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn the_http_server_answers_many_connections_on_virtual_threads() {
+    assert_fixture_parity_all_modes("HttpServerLoad", &[]);
+}
+
+/// Every mutator of read-only headers and every documented null check of the package.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn the_http_server_package_refuses_changes_and_nulls_as_openjdk_does() {
+    assert_fixture_parity_all_modes("HttpServerChecks", &[]);
+}
+
+/// The same checks where OpenJDK returns, though the documentation says to throw.
+#[test]
+fn the_http_server_package_throws_where_its_documentation_says() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpServerChecks");
+    let run = Command::new(program)
+        .arg("strict")
+        .test_output("the documented checks");
+    let text = String::from_utf8_lossy(&run.stdout);
+    assert_eq!(text.lines().count(), 45, "{text}");
+    for line in text.lines() {
+        let documented =
+            if line.starts_with("of ") || line.starts_with("with ") || line.starts_with("request ")
+            {
+                "UnsupportedOperationException"
+            } else {
+                "NullPointerException"
+            };
+        assert!(line.ends_with(&format!(": {documented}")), "{line}\n{text}");
+    }
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn the_http_server_stops_within_its_delay_as_openjdk_does() {
+    assert_fixture_parity_all_modes("HttpServerStop", &[]);
+}
+
+/// `stop` where OpenJDK waits past the delay, or out of the documented order.
+#[test]
+fn the_http_server_never_waits_past_the_delay_of_stop() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpServerStop");
+    let race = Command::new(&program)
+        .arg("race")
+        .test_output("start against stop");
+    assert!(race.status.success(), "{race:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&race.stdout),
+        "start against stop: 200 of 200\n"
+    );
+    let run = Command::new(program)
+        .arg("strict")
+        .test_output("the stopping server");
+    let text = String::from_utf8_lossy(&run.stdout);
+    for executor in ["default", "own", "virtual"] {
+        for kind in ["latch", "sleep", "read", "write"] {
+            for delay in [0, 1] {
+                let then = match kind {
+                    "read" | "write" => ", the handler got an IOException",
+                    _ => "",
+                };
+                let line = format!("{executor} {kind} stop({delay}) at the delay{then}\n");
+                assert!(text.contains(&line), "{line}{text}");
+            }
+        }
+        for line in [
+            format!("{executor} stop(30) after the handler true true\n"),
+            format!("{executor} second stop(0) at the delay\nits connection is closed true\n"),
+            format!("{executor} third stop(3) true\n"),
+        ] {
+            assert!(text.contains(&line), "{line}{text}");
+        }
+    }
+    assert!(
+        text.contains("stop(20) with a request queued behind it, early true\n"),
+        "{text}"
+    );
+    for executor in ["default", "own", "virtual"] {
+        for when in ["while waiting", "before"] {
+            let line =
+                format!("{executor} stop(20) interrupted {when}: early true, interrupted true\n");
+            assert!(text.contains(&line), "{line}{text}");
+        }
+    }
+    assert!(
+        text.ends_with(
+            "never started stop(5) early\nnever started again early\nunbound stop(5) early\n"
+        ),
+        "{text}"
+    );
+}
+
+/// What `maxReqTime` and `maxRspTime`, in seconds, cover, and the values that set no limit. The
+/// JVM reads them once, so each value is a run of its own, and all runs go at the same time.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn the_http_server_times_requests_and_responses_as_openjdk_does() {
+    let (folder, program) = build_fixture_natively("HttpServerTimes");
+    let classes = folder.path();
+    let program = program.as_path();
+    let waited = |labels: &[&str], said: &str| -> String {
+        labels
+            .iter()
+            .map(|label| format!("{label}:{said}\n"))
+            .collect()
+    };
+    let failed = " read failed head failed write failed close failed";
+    let before_head = " read head failed write failed close failed";
+    let before_body = " read head write failed close failed";
+    let worked = " read head write close";
+    let request = [
+        ("unfinished head", ""),
+        ("late body", failed),
+        ("body read late", failed),
+        ("body read late, no executor", failed),
+        ("body never read", " head failed"),
+        ("body never sent, answered unread", " head"),
+        ("late trailer", failed),
+        ("slow after reading", worked),
+        ("slow with no body", worked),
+    ];
+    let response = [
+        ("slow before the head", before_head),
+        ("slow before the head, no executor", before_head),
+        ("slow before the body", before_body),
+        ("slow before reading a bodyless request", failed),
+        ("slow after reading", before_head),
+        ("late body is not the response", worked),
+        ("slow before reading", worked),
+    ];
+    let lines = |cases: &[(&str, &str)]| -> String {
+        cases
+            .iter()
+            .map(|(label, said)| waited(&[label], said))
+            .collect()
+    };
+    let unlimited = waited(
+        &[
+            "late body",
+            "body read late",
+            "slow before the head",
+            "slow before the body",
+        ],
+        worked,
+    );
+    let mut runs: Vec<(Vec<&str>, String)> = vec![
+        (vec!["request"], lines(&request)),
+        (vec!["response"], lines(&response)),
+    ];
+    for value in [
+        "2147483647",
+        "4294967297",
+        "9223372036854775807",
+        "99999999999999999999",
+        "0",
+        "-1",
+    ] {
+        runs.push((vec!["both", value], unlimited.clone()));
+    }
+    let native = |args: &[&str]| {
+        let run = Command::new(program)
+            .args(args)
+            .test_output("the timed server");
+        (
+            String::from_utf8_lossy(&run.stdout).into_owned(),
+            String::from_utf8_lossy(&run.stderr).into_owned(),
+        )
+    };
+    std::thread::scope(|scope| {
+        for (args, said) in &runs {
+            spawn_in_test(scope, move || {
+                let (jvm, (stdout, stderr)) = std::thread::scope(|both| {
+                    let jvm = both.spawn(|| {
+                        oracle::java()
+                            .arg("-cp")
+                            .arg(classes)
+                            .arg("HttpServerTimes")
+                            .args(args)
+                            .output()
+                            .expect("failed to invoke java")
+                    });
+                    let ours = native(args);
+                    (join_rethrowing(jvm), ours)
+                });
+                assert!(jvm.status.success(), "{args:?}: {jvm:?}");
+                assert_eq!(stdout, String::from_utf8_lossy(&jvm.stdout), "{args:?}");
+                assert_eq!(&stderr, said, "{args:?}");
+            });
+        }
+        spawn_in_test(scope, || {
+            let (stdout, stderr) = native(&["unread"]);
+            assert_eq!(stdout, "answered unread, then slow: nothing early\n");
+            assert_eq!(
+                stderr,
+                "answered unread, then slow: head write failed flush failed\n"
+            );
+        });
+    });
+}
+
+/// Which context each spelling of a path reaches, and so which paths pass an authenticator by.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn the_http_server_matches_every_spelling_of_a_path_as_openjdk_does() {
+    assert_fixture_parity_all_modes("HttpServerPaths", &[]);
+}
+
+/// The single-file fixture's output in all three builds, for output the JVM does not share.
+fn assert_native_output_all_modes(class_name: &str, expected: &str) {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let folder = workdir.path();
+    compile_java_stages(
+        &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
+        folder,
+    );
+    let mut classes = Vec::new();
+    collect_files_with_ext(folder, "class", &mut classes);
+    let mut binaries = stdlib_classes().to_vec();
+    binaries.extend(
+        classes
+            .iter()
+            .map(|p| fs::read(p).expect("read a fixture class")),
+    );
+    let mut jit_inputs = classes;
+    for (i, bytes) in stdlib_classes().iter().enumerate() {
+        let path = folder.join(format!("stdlib_{i}.class"));
+        fs::write(&path, bytes).expect("write a library class");
+        jit_inputs.push(path);
+    }
+    let check = |label: &str, command: &mut Command| {
+        let run = command.test_output(&format!("{class_name} {label}"));
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            expected,
+            "{label}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    };
+    for (label, opt) in [
+        ("unoptimized", OptConfig::disabled()),
+        ("optimized", OptConfig::all_enabled()),
+    ] {
+        let program = folder.join(label);
+        compile_program_to_executable_with_opts(
+            &binaries,
+            class_name,
+            runtime_staticlib(),
+            &program,
+            opt,
+        )
+        .unwrap_or_else(|e| panic!("{label} compilation of {class_name} failed: {e}"));
+        check(label, &mut Command::new(program));
+    }
+    if !jit_repeats_plain_run() {
+        check(
+            "JIT",
+            Command::new(env!("CARGO_BIN_EXE_brolgac"))
+                .args(&jit_inputs)
+                .args(["--main", class_name, "--run"]),
+        );
+    }
+}
+
+/// Status codes, lengths, lists, versions, trailers and folds, where RFC 9110 and 9112 say
+/// otherwise than the JVM does. The expected output was read line by line against them.
+#[test]
+fn the_http_server_sends_and_reads_messages_as_the_rfcs_say() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_native_output_all_modes(
+        "HttpServerMessages",
+        include_str!("../../../../tests/fixtures/HttpServerMessages.expected"),
+    );
+}
+
+/// Each pair of threads on one exchange, and a context changed while requests read it.
+#[test]
+fn the_http_server_keeps_one_response_whole_across_threads() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpServerThreads");
+    let run = Command::new(program).test_output("the shared exchanges");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        include_str!("../../../../tests/fixtures/HttpServerThreads.expected"),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// Each way an exchange ends, with its connection leaving before and after it: the server then
+/// holds nothing, as it says itself through `TestHooks`.
+#[test]
+fn the_http_server_holds_nothing_once_its_exchanges_are_over() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let folder = javac_class_dir(&[
+        fixtures_dir().join("httpserver/HttpServerHolds.java"),
+        fixtures_dir().join("tasks/jvm/brolga/internal/TestHooks.java"),
+    ]);
+    let mut paths = Vec::new();
+    collect_files_with_ext(folder.path(), "class", &mut paths);
+    paths.retain(|p| !p.starts_with(folder.path().join("brolga")));
+    let mut binaries = stdlib_classes().to_vec();
+    binaries.extend(
+        paths
+            .iter()
+            .map(|p| fs::read(p).expect("read a fixture class")),
+    );
+    let program = folder.path().join("HttpServerHolds");
+    compile_program_to_executable_with_opts(
+        &binaries,
+        "HttpServerHolds",
+        runtime_staticlib(),
+        &program,
+        OptConfig::all_enabled(),
+    )
+    .unwrap_or_else(|e| panic!("HttpServerHolds compilation failed: {e}"));
+    let run = Command::new(program).test_output("the held exchanges");
+    let text = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "{text}{run:?}");
+    let (last, cases) = text
+        .trim_end()
+        .rsplit_once('\n')
+        .map(|(cases, last)| (last, cases))
+        .expect("many lines");
+    assert_eq!(last, "ends with a handler running and a request waiting");
+    for line in cases.lines() {
+        assert!(line.ends_with(": nothing held"), "{line}\n{text}");
+    }
+    assert_eq!(cases.lines().count(), 76, "{text}");
+}
+
+/// The floor rate's cap, kept connections, trailer limits and draining connections. The waits
+/// are shortened through `TestHooks`, so the fixture compiles against a stand-in for it.
+#[test]
+fn the_http_server_bounds_what_a_client_can_hold() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let folder = javac_class_dir(&[
+        fixtures_dir().join("httpserver/HttpServerFloor.java"),
+        fixtures_dir().join("tasks/jvm/brolga/internal/TestHooks.java"),
+    ]);
+    let mut paths = Vec::new();
+    collect_files_with_ext(folder.path(), "class", &mut paths);
+    paths.retain(|p| !p.starts_with(folder.path().join("brolga")));
+    let mut binaries = stdlib_classes().to_vec();
+    binaries.extend(
+        paths
+            .iter()
+            .map(|p| fs::read(p).expect("read a fixture class")),
+    );
+    let program = folder.path().join("HttpServerFloor");
+    compile_program_to_executable_with_opts(
+        &binaries,
+        "HttpServerFloor",
+        runtime_staticlib(),
+        &program,
+        OptConfig::all_enabled(),
+    )
+    .unwrap_or_else(|e| panic!("HttpServerFloor compilation failed: {e}"));
+    let run = Command::new(program).test_output("the bounded server");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "a request that stalls after 16 MB is given up true\n\
+         a response that stalls after 16 MB is given up true\n\
+         kept, later: 100 then 200\n\
+         kept, later: 404\n\
+         kept, later: 400\n\
+         one trailer line within the limit: read\n\
+         two lines past it together: failed, malformed chunked body\n\
+         201 trailer fields: failed, too many trailer fields\n\
+         a line without end, no header limit: failed, too many large request heads at once\n\
+         trailers count against what all may hold: true\n\
+         jdk.httpserver.maxConnections 1 while one drains: it goes on with 200, the other got nothing\n\
+         sun.net.httpserver.maxIdleConnections 1 while one drains: it goes on with 200, the other got 200 then 200\n",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// Requests given up in a queue let go of their memory, and what stays of them holds a place.
+#[test]
+fn the_http_server_lets_go_of_requests_given_up_in_a_queue() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_native_output_all_modes(
+        "HttpServerHeld",
+        "20 MB of heads expired in two queues, and are let go true\n\
+         then both answer true\n\
+         no executor: two expired in the queue, a new connection is refused false\n\
+         no executor: with a handler running, stop returned in time true\n\
+         pool of one: two expired in the queue, a new connection is refused true\n\
+         pool of one: released, then answers true\n\
+         pool of one: with requests expired in the queue, stop returned in time true\n",
+    );
+}
+
+/// Dropped tasks are noticed by collections the server causes, and kept ones stay.
+#[test]
+fn the_http_server_notices_tasks_the_executor_dropped() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_native_output_all_modes(
+        "HttpServerDropped",
+        "dropped, expired: nothing, nothing\n\
+         then answers true\n\
+         waiting, the other task dropped: 204, nothing, 204\n\
+         dropped, clients gone: then answers true\n\
+         dropped, clients waiting: then answers true, they got nothing, nothing\n\
+         dropped, and the program collects: nothing\n\
+         waiting, the other task run late: 204, nothing, 204\n\
+         kept: full true, still waiting, run 204\n\
+         all begun: full true, no collection true\n\
+         full with a task waiting: collects, seldom true\n\
+         an Error: nothing, the executor got from the handler\n\
+         run twice at once: 20 answered, 20 runs\n",
+    );
+}
+
+/// What an executor does with a task, how a handler ends and answers from another thread.
+#[test]
+fn the_http_server_treats_executors_and_handlers_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpServerExecutors", &[]);
+}
+
+/// A write past the stated length, and a body left short.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn the_http_server_refuses_a_write_past_the_length_as_openjdk_does() {
+    assert_fixture_parity_all_modes("HttpServerTooMany", &[]);
+}
+
+/// A short body whose `close` failure the handler catches: OpenJDK leaves the client waiting.
+#[test]
+fn the_http_server_closes_on_a_short_body_the_handler_catches() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpServerTooMany");
+    let run = Command::new(program)
+        .arg("waits")
+        .test_output("the short bodies");
+    let text = String::from_utf8_lossy(&run.stdout);
+    // 2 ways to fall short one byte at a time, 6 by each array method.
+    assert_eq!(text.matches("\n  <closed>\n").count(), 14, "{text}");
+    assert_eq!(
+        text.matches("close=insufficient bytes written to stream")
+            .count(),
+        14,
+        "{text}"
+    );
+}
+
+/// `Headers.of` refuses every change.
+#[test]
+fn http_headers_of_refuses_every_change_as_openjdk_does() {
+    assert_fixture_parity_all_modes("HttpHeadersFixed", &[]);
+}
+
+/// Handlers that outlive their connection or their exchange still count against the limits.
+#[test]
+fn the_http_server_counts_handlers_that_outlive_their_connections() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_native_output_all_modes(
+        "HttpServerOutlived",
+        "two handlers outlive their connections, a new one is refused true\n\
+         released, then answers true\n\
+         with handlers that outlive their connections, stop returned in time true\n\
+         started, then thrown: nothing, a new one is refused true, stop waited for it true\n\
+         kept: 204, then still waiting, released 204\n\
+         with a request waiting for a place, stop returned in time true, it got nothing\n\
+         heads that handlers keep stay counted true\n\
+         released, another is read true\n",
+    );
+}
+
+/// Where the server refuses what the JVM takes: requests two servers in a row could read
+/// differently (RFC 9112), and response headers that would end a line.
+#[test]
+fn the_http_server_refuses_ambiguous_requests_and_split_answers() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpServerWire");
+    let run = Command::new(program)
+        .arg("strict")
+        .test_output("the refusing server");
+    let text = String::from_utf8_lossy(&run.stdout);
+    let refused = text
+        .matches(" -> HTTP/1.1 400 Bad Request answers 1")
+        .count();
+    // 12 heads that are invalid, 9 lone line feeds or carriage returns in a head, 9 in a chunked
+    // body and 16 malformed chunk extensions.
+    assert_eq!(refused, 46, "{text}");
+    assert!(text.contains("path=/echo body=hi"), "blanks: {text}");
+    assert!(
+        text.contains("handler: read failed, code 400")
+            && text.contains("handler: IOException stream is closed"),
+        "{text}"
+    );
+    assert!(text.contains("path=/echo body=hello"), "trailers: {text}");
+    assert!(text.contains("X-later: 1  Injected: yes"), "{text}");
+    assert!(!text.contains("\n  Injected"), "{text}");
+    assert!(
+        text.contains("handler: IOException invalid response header name"),
+        "{text}"
+    );
+    assert!(
+        text.contains("handler: IOException insufficient bytes written to stream"),
+        "{text}"
+    );
+}
+
+/// The limits against slow, silent and greedy clients, most of which the JVM does not have.
+#[test]
+fn the_http_server_gives_up_slow_silent_and_greedy_clients() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpServerLimits");
+    let run = Command::new(program).test_output("the limited server");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "an idle connection ends true\n\
+         an unfinished head ends true\n\
+         an unfinished body ends true\n\
+         its handler was told\n\
+         a client that reads nothing is given up\n\
+         a head past the size limit ends true\n\
+         a head line without end ends true\n\
+         answers beside many large heads true\n\
+         answers beside more silent clients than it keeps true\n\
+         stopped\n",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
 }

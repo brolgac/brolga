@@ -3622,3 +3622,107 @@ fn a_check_without_a_main_class_names_an_unreached_broken_bundle() {
         assert!(said.contains(&names_the_file("Up", defect)), "{said}");
     }
 }
+
+/// `HttpServer.create` uses the provider a service file lists, and the system property picks one
+/// by name, as on the JVM. A provider declares `createHttpsServer` there, whose return type the
+/// library lacks, and still builds because nothing calls it.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn a_listed_http_server_provider_is_used_as_on_the_jvm() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let write = |path: &str, text: &str| {
+        let path = work.join(path);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("folder");
+        fs::write(path, text).expect("write file");
+    };
+    let provider = |name: &str| {
+        format!(
+            "package app; import java.io.IOException; import java.net.InetSocketAddress; \
+             import com.sun.net.httpserver.*; import com.sun.net.httpserver.spi.HttpServerProvider; \
+             public class {name} extends HttpServerProvider {{ \
+             public HttpServer createHttpServer(InetSocketAddress at, int backlog) \
+             throws IOException {{ System.out.println(\"{name}\"); return null; }} \
+             public HttpsServer createHttpsServer(InetSocketAddress at, int backlog) {{ \
+             return null; }} }}"
+        )
+    };
+    write("src/app/First.java", &provider("First"));
+    write("src/app/Second.java", &provider("Second"));
+    write(
+        "src/app/Main.java",
+        "package app; import com.sun.net.httpserver.HttpServer; \
+         import com.sun.net.httpserver.spi.HttpServerProvider; public class Main { \
+         static final String KEY = \"com.sun.net.httpserver.HttpServerProvider\"; \
+         public static void main(String[] args) throws Exception { \
+         System.setProperty(KEY, \"app.Second\"); \
+         System.out.println(HttpServerProvider.provider().getClass().getName()); \
+         System.out.println(HttpServer.create()); } }",
+    );
+    write(
+        "src/app/Listed.java",
+        "package app; import com.sun.net.httpserver.HttpServer; public class Listed { \
+         public static void main(String[] args) throws Exception { \
+         System.out.println(HttpServer.create()); } }",
+    );
+    write(
+        "classes/META-INF/services/com.sun.net.httpserver.spi.HttpServerProvider",
+        "app.First\napp.Second\n",
+    );
+    run_tool(
+        work,
+        "javac",
+        &[
+            "-proc:none",
+            "-d",
+            "classes",
+            "src/app/First.java",
+            "src/app/Second.java",
+            "src/app/Main.java",
+            "src/app/Listed.java",
+        ],
+    );
+    for main in ["app.Main", "app.Listed"] {
+        let jvm = java_classpath(work, "classes", main);
+        assert_eq!(
+            compile_and_run_classpath(work, "classes", Some(main)),
+            jvm,
+            "{main}"
+        );
+    }
+
+    // A name no service file lists: the JVM makes the class, and here the error says what to add.
+    write("src/app/Third.java", &provider("Third"));
+    write(
+        "src/app/Unlisted.java",
+        "package app; import com.sun.net.httpserver.spi.HttpServerProvider; \
+         import java.util.ServiceConfigurationError; public class Unlisted { \
+         public static void main(String[] args) { \
+         System.setProperty(\"com.sun.net.httpserver.HttpServerProvider\", \"app.Third\"); \
+         try { System.out.println(HttpServerProvider.provider().getClass().getName()); } \
+         catch (ServiceConfigurationError e) { System.out.println(e.getMessage()); } } }",
+    );
+    for folder in ["classes", "bare"] {
+        run_tool(
+            work,
+            "javac",
+            &[
+                "-proc:none",
+                "-d",
+                folder,
+                "src/app/Third.java",
+                "src/app/Unlisted.java",
+            ],
+        );
+        assert_eq!(java_classpath(work, folder, "app.Unlisted"), "app.Third\n");
+        let said = compile_and_run_classpath(work, folder, Some("app.Unlisted"));
+        assert!(
+            said.contains("app.Third")
+                && said.contains("META-INF/services/com.sun.net.httpserver.spi.HttpServerProvider"),
+            "{folder}: {said}"
+        );
+    }
+}
