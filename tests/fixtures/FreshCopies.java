@@ -15,13 +15,13 @@ public class FreshCopies {
         try {
             Object result = action.get();
             System.out.println(name + " -> " + show(result));
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | OutOfMemoryError e) {
             System.out.println(name + " threw " + e.getClass().getName() + ": " + message(e));
         }
     }
 
     // A helpful NullPointerException names a local of the library, which differs.
-    static String message(RuntimeException e) {
+    static String message(Throwable e) {
         return e instanceof NullPointerException ? "" : e.getMessage();
     }
 
