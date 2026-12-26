@@ -2329,3 +2329,8 @@ fn a_collection_beside_waiting_socket_calls_leaves_their_arrays() {
 fn line_number_marks_match_openjdk() {
     assert_fixture_parity_all_modes("LineNumberMarks", &[]);
 }
+
+#[test]
+fn device_skips_and_malformed_strings_match_openjdk() {
+    assert_fixture_parity_all_modes("FileStreamDevices", &[]);
+}

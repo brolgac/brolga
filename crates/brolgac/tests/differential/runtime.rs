@@ -21,8 +21,8 @@ use super::common::{
     compile_program_to_executable_with_opts, copy_dir, dies_with_test, extract_func_ir, fixture,
     fixtures_dir, java_classpath, javac_class_dir, javac_command, javac_sources_dir,
     javac_with_stdlib, jit_repeats_plain_run, join_rethrowing, macos_waits_staticlib,
-    optimizer_runs, run_fixture_natively, run_tool, runtime_staticlib, spawn_in_test,
-    stdlib_classes, test_build, under_asan, under_gc_stress, workspace_root,
+    optimizer_runs, run_fixture_natively, run_fixture_natively_with, run_tool, runtime_staticlib,
+    spawn_in_test, stdlib_classes, test_build, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -2121,6 +2121,50 @@ fn shutdown_hooks_match_openjdk() {
             join_rethrowing(run);
         }
     });
+}
+
+/// Logging closes its handlers at every end of a program but `halt`.
+#[test]
+fn a_handler_first_added_by_a_hook_is_closed() {
+    let out = run_fixture_natively("LoggingShutdownLateAdd", &[], &[]);
+    let mut lines: Vec<&str> = out.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(
+        lines,
+        ["closed", "main done", "published during shutdown"],
+        "{out}"
+    );
+}
+
+#[test]
+fn logging_closes_its_handlers_at_the_end_like_openjdk() {
+    let fixture = ModalFixture::new("LoggingShutdown");
+    // Which logger comes first is open, so the lines are compared sorted.
+    let sorted = |bytes: &[u8]| {
+        let text = String::from_utf8_lossy(bytes);
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.sort_unstable();
+        lines.join("\n")
+    };
+    for mode in ["return", "exit", "uncaught", "halt", "signal", "fresh"] {
+        let signalled = [Step::Await("ready"), Step::Signal(libc::SIGTERM)];
+        let steps: &[Step] = if mode == "signal" { &signalled } else { &[] };
+        let run = |how| {
+            let cmd = fixture.command(how, mode, &[]);
+            let what = how.map_or_else(
+                || format!("LoggingShutdown {mode} on the JVM"),
+                |how| fixture.what(how, mode),
+            );
+            let mut output = signalled_process(cmd, steps, &what);
+            output.stdout = sorted(&output.stdout).into_bytes();
+            output
+        };
+        let jvm = run(None);
+        for how in fixture.compiled(mode == "return") {
+            assert_same_output(&fixture.what(how, mode), &run(Some(how)), &jvm);
+        }
+    }
+    assert_fixture_parity_all_modes("LoggingShutdownThreads", &[]);
 }
 
 /// A file that waits for deletion is still deleted at a signal once every hook has been removed.
@@ -7369,17 +7413,19 @@ fn number_text_and_trigonometry_keep_their_results_after_c_changed_the_settings(
         return;
     }
     let env = [("FOREIGN_FP", fp_library())];
-    assert_eq!(
-        run_fixture_natively("ForeignFpOwn", &env, &[]),
-        "down: 0 of true differ\n\
-         up: 0 of true differ\n\
-         zero: 0 of true differ\n\
-         flush: 0 of true differ\n\
-         a new thread reads 0\n\
-         another reads 0\n\
-         the virtual thread that changed reads 1\n\
-         main reads 0\n"
-    );
+    for opt in [OptConfig::all_enabled(), OptConfig::disabled()] {
+        assert_eq!(
+            run_fixture_natively_with("ForeignFpOwn", opt, &env, &[]),
+            "down: 0 of true differ\n\
+             up: 0 of true differ\n\
+             zero: 0 of true differ\n\
+             flush: 0 of true differ\n\
+             a new thread reads 0\n\
+             another reads 0\n\
+             the virtual thread that changed reads 1\n\
+             main reads 0\n"
+        );
+    }
 }
 
 /// A call to C may write any native memory, has effects every time it is made, and is made where
@@ -8151,6 +8197,115 @@ fn a_struct_by_value_is_refused_when_the_handle_is_made() {
             line.starts_with("brolgac does not pass structs or unions by value yet (#379): "),
             "{printed}"
         );
+    }
+}
+
+#[test]
+fn a_stream_handler_closed_while_it_publishes_matches_openjdk() {
+    assert_fixture_parity_all_modes("LoggingStreamClose", &[]);
+}
+
+/// OpenJDK does not start in a deleted folder, so there is no JVM to compare with.
+#[test]
+fn a_deleted_start_folder_fails_only_what_needs_it() {
+    let (workdir, exe) = build_fixture_natively("DeletedStartFolder");
+    let gone = workdir.path().join("gone");
+    fs::create_dir(&gone).expect("create the folder to delete");
+    let out = Command::new("/bin/sh")
+        .args(["-c", r#"cd "$1" && rmdir "$1" && exec "$2""#, "sh"])
+        .arg(&gone)
+        .arg(&exe)
+        .test_output("DeletedStartFolder");
+    assert!(out.status.success(), "{out:?}");
+    let error = "java.lang.Error: Could not determine current working directory";
+    let mut expected = vec![format!("os: {}", platform::OS_NAME)];
+    for what in [
+        "user.dir",
+        "user.dir or",
+        "absolute",
+        "empty",
+        "absoluteFile",
+        "canonical",
+        "toUri",
+        "toAbsolutePath",
+        "path toUri",
+        "toRealPath",
+    ] {
+        expected.push(format!("{what}: {error}"));
+    }
+    expected.extend(
+        [
+            "already absolute: /a /a",
+            "exists: false false",
+            "write: java.nio.file.NoSuchFileException: a",
+            "set: /elsewhere",
+        ]
+        .map(str::to_owned),
+    );
+    let printed = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(printed.lines().collect::<Vec<_>>(), expected);
+}
+
+/// A program that ends with a lock held writes its records wherever the JVM does. Where the JVM
+/// waits for good, on a handler's or its stream's monitor, we end with the deadlock report.
+#[test]
+fn logging_is_closed_with_a_lock_held_like_openjdk() {
+    let fixture = ModalFixture::new("LoggingShutdownLocks");
+    let mut modes = Vec::new();
+    for target in ["out", "custom"] {
+        for lock in [
+            "Logger.class",
+            "logger",
+            "root",
+            "LogRecord.class",
+            "Runtime",
+        ] {
+            for how in ["exit", "other", "hook"] {
+                modes.push(format!("{target} {lock} {how}"));
+            }
+        }
+    }
+    modes.extend(
+        [
+            "custom handler exit",
+            "buffered Logger.class exit",
+            "buffered System.out exit",
+            "printstream Logger.class exit",
+            "printstream System.out exit",
+        ]
+        .map(str::to_owned),
+    );
+    // A hook runs beside the closing of the handlers, so the lines are compared sorted.
+    let sorted = |bytes: &[u8]| {
+        let text = String::from_utf8_lossy(bytes);
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.sort_unstable();
+        lines.join("\n")
+    };
+    for mode in &modes {
+        let run = |how| {
+            let what = format!("LoggingShutdownLocks {mode}");
+            let mut output = signalled_process(fixture.command(how, mode, &[]), &[], &what);
+            output.stdout = sorted(&output.stdout).into_bytes();
+            output
+        };
+        let jvm = run(None);
+        for how in fixture.compiled(false) {
+            let mut actual = run(Some(how));
+            let mut expected = jvm.clone();
+            // A hook runs beside the closing: whether its line gets past a closed stream, and
+            // whether the handler it adds is closed, are both open.
+            if mode.ends_with(" hook") {
+                for output in [&mut actual, &mut expected] {
+                    let text = String::from_utf8_lossy(&output.stdout);
+                    let kept = text
+                        .lines()
+                        .filter(|line| *line != "hook done" && *line != "tail");
+                    output.stdout = kept.collect::<Vec<_>>().join("\n").into_bytes();
+                }
+            }
+            assert_same_output(&fixture.what(how, mode), &actual, &expected);
+        }
     }
 }
 

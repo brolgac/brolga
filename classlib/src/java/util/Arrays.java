@@ -2296,14 +2296,20 @@ public final class Arrays {
 
     // The indexes below count of the elements filter accepts, followed by count, or null if it
     // accepts none.
-    @SuppressWarnings("unchecked")
     static <E> int[] matchingIndexes(Object[] elements, int count, Predicate<? super E> filter) {
+        return matchingIndexes(elements, 0, count, count, filter);
+    }
+
+    // The same over the range from from to to of count elements.
+    @SuppressWarnings("unchecked")
+    static <E> int[] matchingIndexes(Object[] elements, int from, int to, int count,
+            Predicate<? super E> filter) {
         int[] found = null;
         int matches = 0;
-        for (int i = 0; i < count; i++) {
+        for (int i = from; i < to; i++) {
             if (filter.test((E) elements[i])) {
                 if (found == null) {
-                    found = new int[count - i + 1];
+                    found = new int[to - i + 1];
                 }
                 found[matches++] = i;
             }

@@ -748,6 +748,10 @@ class DateTimeBuilder
             return date != null ? (R) LocalDate.from(date) : null;
         } else if (query == TemporalQueries.localTime()) {
             return (R) time;
+        } else if (query == TemporalQueries.offset() && zone instanceof ZoneOffset
+                && !isSupported(OFFSET_SECONDS)) {
+            // brolgac: an offset that is the zone answers too (fixture OffsetZoneParsing).
+            return (R) zone;
         } else if (query == TemporalQueries.zone() || query == TemporalQueries.offset()) {
             return query.queryFrom(this);
         } else if (query == TemporalQueries.precision()) {

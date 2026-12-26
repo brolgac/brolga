@@ -2282,6 +2282,27 @@ fn check_of_a_zone_provider_program_lists_what_a_build_embeds() {
     );
 }
 
+#[test]
+fn class_resource_streams_match_openjdk() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let source = fixtures_dir().join("ResourceStreams.java");
+    run_tool(
+        work,
+        "javac",
+        &["-d", "classes", source.to_str().expect("UTF-8 path")],
+    );
+    let streams = work.join("classes/streams");
+    fs::create_dir(&streams).expect("resource folder");
+    fs::write(streams.join("short.txt"), "abc").expect("resource");
+    fs::write(streams.join("long.txt"), "0123456789".repeat(2000)).expect("resource");
+    fs::write(streams.join("empty.txt"), "").expect("resource");
+    assert_eq!(
+        compile_and_run_classpath(work, "classes", Some("ResourceStreams")),
+        java_classpath(work, "classes", "ResourceStreams")
+    );
+}
+
 /// One way a class path holds a file a program may not use.
 struct Defect {
     name: &'static str,

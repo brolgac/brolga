@@ -141,6 +141,12 @@ class CheckedCollection<E> implements Collection<E> {
         return innerCollection.addAll(Arrays.asList((E[]) items));
     }
 
+    // The collection removes in its own way, which may not use its iterator (fixture BulkSelf).
+    @Override
+    public boolean removeIf(java.util.function.Predicate<? super E> filter) {
+        return innerCollection.removeIf(filter);
+    }
+
     @Override
     public boolean removeAll(Collection<?> c) {
         return innerCollection.removeAll(c);

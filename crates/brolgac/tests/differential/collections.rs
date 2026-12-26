@@ -212,6 +212,49 @@ fn sequenced_and_checked_wrappers_match_openjdk() {
 }
 
 #[test]
+fn a_bad_index_of_a_list_has_the_exception_class_it_has_on_openjdk() {
+    assert_fixture_parity_all_modes("ListIndexErrors", &[]);
+}
+
+#[test]
+fn unmodifiable_lists_and_their_views_refuse_as_on_openjdk() {
+    assert_fixture_parity_all_modes("UnmodifiableListViews", &[]);
+}
+
+#[test]
+fn a_bulk_removal_of_an_array_list_whose_argument_changes_it_matches_openjdk_where_it_is_sound() {
+    assert_fixture_parity_all_modes("ArrayListKeepMutate", &[]);
+}
+
+#[test]
+fn bulk_removals_of_an_array_list_ask_and_keep_as_on_openjdk() {
+    assert_fixture_parity_all_modes("ArrayListBulkByContains", &[]);
+}
+
+/// The JVM can leave an element twice or nowhere here, so this asserts the invariant and not parity.
+#[test]
+fn a_bulk_removal_that_sees_the_list_change_moves_nothing() {
+    let out = run_fixture_natively("ArrayListKeepChanged", &[], &[]);
+    assert_eq!(out.lines().count(), 3 * 2 * 6 * 3, "{out}");
+    for line in out.lines() {
+        assert!(
+            line.ends_with(" ConcurrentModificationException intact=true"),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_late_binding_spliterator_of_a_changed_list_matches_openjdk() {
+    assert_fixture_parity_all_modes("StreamLateBinding", &[]);
+}
+
+#[test]
+fn a_list_changed_at_the_end_of_a_loop_fails_as_on_openjdk() {
+    assert_fixture_parity_all_modes("ListEndChanges", &[]);
+}
+
+#[test]
 fn walks_over_a_changed_collection_match_openjdk() {
     assert_fixture_parity_all_modes("CollectionWalkChanges", &[]);
 }
@@ -229,6 +272,11 @@ fn tree_map_updates_of_a_null_key_match_openjdk() {
 #[test]
 fn checked_iterators_match_openjdk() {
     assert_fixture_parity_all_modes("CheckedIterators", &[]);
+}
+
+#[test]
+fn checked_map_entries_match_openjdk() {
+    assert_fixture_parity_all_modes("CheckedMapEntries", &[]);
 }
 
 #[test]
@@ -1941,4 +1989,84 @@ fn copied_arrays_and_strings_match_the_jvm() {
 #[test]
 fn copies_show_no_old_memory_when_every_allocation_collects() {
     assert_fixture_parity_all_modes("FreshCopies", &[("JRT_GC_STRESS", "1")]);
+}
+
+#[test]
+fn the_views_of_an_identity_map_go_by_identity_as_on_openjdk() {
+    assert_fixture_parity_all_modes("IdentityViews", &[]);
+}
+
+#[test]
+fn a_set_made_from_a_map_calls_the_map_as_on_openjdk() {
+    assert_fixture_parity_all_modes("SetFromMapCalls", &[]);
+}
+
+#[test]
+fn add_all_of_the_collection_itself_matches_openjdk() {
+    assert_fixture_parity_all_modes("AddAllItself", &[]);
+}
+
+#[test]
+fn sorted_map_views_have_the_collection_interfaces_of_openjdk() {
+    assert_fixture_parity_all_modes("SortedMapViewKinds", &[]);
+}
+
+/// Every bulk method with the collection itself or a view of it, for one group of families.
+fn bulk_self(group: &str) {
+    assert_fixture_parity_all_modes("BulkSelf", &[("FAMILIES", group)]);
+}
+
+#[test]
+fn bulk_methods_of_lists_given_their_own_views_match_openjdk() {
+    bulk_self("lists");
+}
+
+#[test]
+fn bulk_methods_of_queues_given_their_own_views_match_openjdk() {
+    bulk_self("deques");
+}
+
+#[test]
+fn bulk_methods_of_sets_given_their_own_views_match_openjdk() {
+    bulk_self("sets");
+}
+
+#[test]
+fn bulk_methods_of_maps_given_their_own_views_match_openjdk() {
+    bulk_self("maps");
+}
+
+#[test]
+fn reversed_lists_asked_to_change_nothing_match_openjdk() {
+    bulk_self("empty");
+}
+
+/// Where the JVM's walk of the source never ends.
+#[test]
+fn a_linked_deque_given_a_view_of_itself_stays_bounded() {
+    let out = run_fixture_natively("DequeViewsBounded", &[], &[]);
+    assert_eq!(
+        out,
+        "ConcurrentLinkedDeque 10 of 10\nLinkedBlockingDeque 10 of 10\n"
+    );
+}
+
+#[test]
+fn concat_binds_its_halves_when_openjdk_does() {
+    assert_fixture_parity_all_modes("ConcatBinding", &[]);
+}
+
+#[test]
+fn list_cursors_over_a_changed_list_match_openjdk() {
+    assert_fixture_parity_all_modes("ListCursorEdges", &[]);
+}
+
+#[test]
+fn an_array_list_compares_and_searches_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ArrayListSearches", &[]);
+}
+
+#[test]
+fn a_list_changed_by_a_callback_answers_as_on_openjdk() {
+    assert_fixture_parity_all_modes("ListCallbackChanges", &[]);
 }

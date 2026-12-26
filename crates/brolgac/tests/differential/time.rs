@@ -25,6 +25,11 @@ use crate::{
 /// A `Clock` subclass the program moves by hand drives a sliding-window limiter and expiring
 /// entries, and `java.time` reads the same clock.
 #[test]
+fn a_fraction_is_parsed_as_on_openjdk() {
+    assert_fixture_parity_all_modes("FractionParsing", &[]);
+}
+
+#[test]
 fn a_hand_driven_clock_runs_window_and_expiry_logic_like_openjdk() {
     assert_fixture_parity_all_modes("ManualClockWindows", &[]);
 }
@@ -1539,4 +1544,9 @@ fn zone_name_parsing_matches_openjdk() {
 #[test]
 fn zone_name_offsets_match_openjdk() {
     assert_fixture_parity_all_modes("ZoneNameOffsets", &[("TZ", "UTC")]);
+}
+
+#[test]
+fn an_offset_as_the_zone_parses_and_prints_like_openjdk() {
+    assert_fixture_parity_all_modes("OffsetZoneParsing", &[]);
 }

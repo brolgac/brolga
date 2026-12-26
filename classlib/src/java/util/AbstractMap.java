@@ -226,6 +226,11 @@ public abstract class AbstractMap<K, V> extends Object implements Map<K, V> {
         return cachedKeySet;
     }
 
+    /** Whether removeIf on the key and value views refuses even a filter that removes nothing. */
+    boolean __jrtRefusesRemoveIf() {
+        return false;
+    }
+
     /** Like __jrtKeySource, for values(). */
     Collection<V> __jrtValueSource() {
         return null;
@@ -310,6 +315,14 @@ public abstract class AbstractMap<K, V> extends Object implements Map<K, V> {
 
     private class KeySet extends AbstractSet<K> {
         @Override
+        public boolean removeIf(java.util.function.Predicate<? super K> filter) {
+            if (__jrtRefusesRemoveIf()) {
+                throw new UnsupportedOperationException();
+            }
+            return super.removeIf(filter);
+        }
+
+        @Override
         public Spliterator<K> spliterator() {
             Set<K> keys = __jrtKeySource();
             return keys == null ? super.spliterator() : keys.spliterator();
@@ -370,6 +383,14 @@ public abstract class AbstractMap<K, V> extends Object implements Map<K, V> {
     }
 
     private class Values extends AbstractCollection<V> {
+        @Override
+        public boolean removeIf(java.util.function.Predicate<? super V> filter) {
+            if (__jrtRefusesRemoveIf()) {
+                throw new UnsupportedOperationException();
+            }
+            return super.removeIf(filter);
+        }
+
         @Override
         public Spliterator<V> spliterator() {
             Collection<V> values = __jrtValueSource();

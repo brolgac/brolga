@@ -325,6 +325,11 @@ abstract class AbstractStringBuilder implements Appendable, CharSequence {
         return append(chars, 0, chars.length);
     }
 
+    // brolgac: the array the chars are in now, which a bound chars() stream reads on.
+    public char[] __jrtBuffer() {
+        return buffer;
+    }
+
     // brolgac: the stream classes behind chars() and codePoints() live in jstdlib.
     @Override
     public IntStream chars() {

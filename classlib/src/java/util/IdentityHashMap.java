@@ -202,7 +202,7 @@ public class IdentityHashMap<K, V> extends AbstractMap<K, V> implements Map<K, V
             associatedMap = hm;
         }
 
-        // The entry and key sets walk themselves whatever the sizes (RemoveAllNull).
+        // The entry and key sets walk themselves whatever the sizes (RemoveAllNull, IdentityViews).
         @Override
         public boolean removeAll(Collection<?> c) {
             Objects.requireNonNull(c);
@@ -460,6 +460,14 @@ public class IdentityHashMap<K, V> extends AbstractMap<K, V> implements Map<K, V
                 }
                 @Override public Iterator<K> iterator() {
                     return new KeyIterator<>(IdentityHashMap.this);
+                }
+                // The sum of the identity hash codes, as the documentation of this class says.
+                @Override public int hashCode() {
+                    int sum = 0;
+                    for (K key : this) {
+                        sum += System.identityHashCode(key);
+                    }
+                    return sum;
                 }
             };
         }

@@ -99,7 +99,26 @@ public class FileInputStream extends InputStream {
         if (moved < 0) {
             throw new IOException(NativeFiles.message((int) -moved));
         }
-        return moved - current;
+        // A device can take the seek and stay where it is. The JVM then answers as if it had read
+        // the bytes away (fixture FileStreamDevices).
+        return n > 0 && moved == current ? drop(n) : moved - current;
+    }
+
+    private long drop(long n) throws IOException {
+        byte[] buffer = new byte[(int) Math.min(n, 8192)];
+        long dropped = 0;
+        while (dropped < n) {
+            int got = NativeFiles.read(descriptor.number(), buffer, 0,
+                    (int) Math.min(n - dropped, buffer.length));
+            if (got < 0 && dropped == 0) {
+                throw new IOException(NativeFiles.message(-got));
+            }
+            if (got <= 0) {
+                break;
+            }
+            dropped += got;
+        }
+        return dropped;
     }
 
     @Override

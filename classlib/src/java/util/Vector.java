@@ -76,21 +76,30 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
             @Override
             public Iterator<E> iterator() {
                 return new Iterator<E>() {
+                    // By probe, a stream read one element at a time visits the count it starts
+                    // with, and fails after reading an element (fixture ListEndChanges).
                     private final int expected = Vector.this.modCount;
+                    private final int count = elementCount;
                     private int next;
 
                     @Override
                     public boolean hasNext() {
-                        return next < elementCount;
+                        return next < count;
                     }
 
                     @Override
                     @SuppressWarnings("unchecked")
                     public E next() {
+                        if (next >= count) {
+                            throw new NoSuchElementException();
+                        }
+                        Object[] items = elementData;
+                        E element = next < items.length ? (E) items[next] : null;
+                        next++;
                         if (Vector.this.modCount != expected) {
                             throw new ConcurrentModificationException();
                         }
-                        return (E) elementData[next++];
+                        return element;
                     }
                 };
             }
@@ -116,6 +125,11 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
             @SuppressWarnings("unchecked")
             public E get(int index) {
                 return (E) elementData[index];
+            }
+
+            @Override
+            public int readable() {
+                return elementData.length;
             }
         }, __jrtCharacteristics());
     }
@@ -260,27 +274,7 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
 
     @Override
     public synchronized boolean equals(Object object) {
-        if (this == object) {
-            return true;
-        }
-        if (object instanceof List) {
-            List<?> list = (List<?>) object;
-            if (list.size() != elementCount) {
-                return false;
-            }
-
-            int index = 0;
-            Iterator<?> it = list.iterator();
-            while (it.hasNext()) {
-                Object e1 = elementData[index++];
-                Object e2 = it.next();
-                if (!Objects.equals(e1, e2)) {
-                    return false;
-                }
-            }
-            return true;
-        }
-        return false;
+        return super.equals(object);
     }
 
     @SuppressWarnings("unchecked")
@@ -319,11 +313,7 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
 
     @Override
     public synchronized int hashCode() {
-        int result = 1;
-        for (int i = 0; i < elementCount; i++) {
-            result = 31 * result + Objects.hashCode(elementData[i]);
-        }
-        return result;
+        return super.hashCode();
     }
 
     @Override
@@ -423,7 +413,9 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
 
     @Override
     public synchronized boolean removeAll(Collection<?> collection) {
-        return super.removeAll(collection);
+        Objects.requireNonNull(collection);
+        // Every element is tested before any is removed, as a JVM probe shows.
+        return removeIf(collection::contains);
     }
 
     public synchronized void removeAllElements() {
@@ -476,7 +468,9 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
 
     @Override
     public synchronized boolean retainAll(Collection<?> collection) {
-        return super.retainAll(collection);
+        Objects.requireNonNull(collection);
+        // Every element is tested before any is removed, as a JVM probe shows.
+        return removeIf(item -> !collection.contains(item));
     }
 
     @SuppressWarnings("unchecked")
@@ -540,28 +534,10 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     }
 
     @Override
+    // equals, hashCode and toString walk the iterator, so a callback that changes the vector is
+    // reported (fixture ListCallbackChanges).
     public synchronized String toString() {
-        if (elementCount == 0) {
-            return "[]";
-        }
-        int length = elementCount - 1;
-        StringBuilder buffer = new StringBuilder();
-        buffer.append('[');
-        for (int i = 0; i < length; i++) {
-            if (elementData[i] == this) {
-                buffer.append("(this Collection)");
-            } else {
-                buffer.append(elementData[i]);
-            }
-            buffer.append(", ");
-        }
-        if (elementData[length] == this) {
-            buffer.append("(this Collection)");
-        } else {
-            buffer.append(elementData[length]);
-        }
-        buffer.append(']');
-        return buffer.toString();
+        return super.toString();
     }
 
     // brolgac: the iterators lock the vector in the calls that read or change it, and not in
@@ -688,6 +664,10 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
         public void forEachRemaining(Consumer<? super E> action) {
             Objects.requireNonNull(action);
             synchronized (Vector.this) {
+                // A walk with nothing to walk reports no change (fixture ListCursorEdges).
+                if (cursor >= elementCount) {
+                    return;
+                }
                 while (cursor < elementCount) {
                     checkModification();
                     last = cursor;

@@ -85,6 +85,8 @@ pub const LISTS_PROCESSES: bool = false;
 
 pub const HOST_WAITS_ARE_MACOS: bool = false;
 
+pub const OS_NAME: &str = "";
+
 pub fn processes() -> Vec<(u32, u32)> {
     unported("processes")
 }

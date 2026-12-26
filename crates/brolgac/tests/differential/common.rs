@@ -1663,6 +1663,10 @@ pub(crate) enum Compiled<'a> {
 
 /// Builds `class_name` with the optimizer on, and returns the folder that holds the program.
 pub(crate) fn build_fixture_natively(class_name: &str) -> (TempDir, PathBuf) {
+    build_fixture_with(class_name, OptConfig::all_enabled())
+}
+
+fn build_fixture_with(class_name: &str, opt: OptConfig) -> (TempDir, PathBuf) {
     let workdir = TempDir::new().expect("failed to create temp dir");
     compile_java_stages(
         &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
@@ -1680,7 +1684,7 @@ pub(crate) fn build_fixture_natively(class_name: &str) -> (TempDir, PathBuf) {
         class_name,
         runtime_staticlib(),
         &exe_path,
-        OptConfig::all_enabled(),
+        opt,
     )
     .unwrap_or_else(|e| panic!("{class_name} compilation failed: {e}"));
     (workdir, exe_path)
@@ -1692,7 +1696,17 @@ pub(crate) fn run_fixture_natively(
     env: &[(&str, &str)],
     unset: &[&str],
 ) -> String {
-    let (_workdir, exe_path) = build_fixture_natively(class_name);
+    run_fixture_natively_with(class_name, OptConfig::all_enabled(), env, unset)
+}
+
+/// [`run_fixture_natively`] with a build of the caller's choosing.
+pub(crate) fn run_fixture_natively_with(
+    class_name: &str,
+    opt: OptConfig,
+    env: &[(&str, &str)],
+    unset: &[&str],
+) -> String {
+    let (_workdir, exe_path) = build_fixture_with(class_name, opt);
     let mut command = Command::new(&exe_path);
     command.envs(env.iter().copied());
     for name in unset {

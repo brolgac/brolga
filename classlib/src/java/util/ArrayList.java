@@ -71,6 +71,11 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
             public E get(int index) {
                 return array[index];
             }
+
+            @Override
+            public int readable() {
+                return array.length;
+            }
         }, __jrtCharacteristics());
     }
 
@@ -268,7 +273,9 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
 
     @Override
     public boolean remove(Object o) {
-        int index = indexOf(o);
+        // Past any override of indexOf, which contains() asks and this does not
+        // (ArrayListSearchProbe, "override").
+        int index = indexWithin(o, 0, size);
         if (index >= 0) {
             remove(index);
             return true;
@@ -353,6 +360,22 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
         }
     }
 
+    // A sublist's removeIf: as the list's own, every element is tested in place before any is
+    // removed, so a set() by the filter stays (fixture ArrayListKeepMutate).
+    boolean removeIf(Predicate<? super E> filter, int from, int to) {
+        int expected = modCount;
+        int[] rejected = Arrays.matchingIndexes(array, from, to, size, filter);
+        if (modCount != expected) {
+            throw new ConcurrentModificationException();
+        }
+        if (rejected == null) {
+            return false;
+        }
+        size = Arrays.closeGaps(array, size, rejected);
+        modCount++;
+        return true;
+    }
+
     // Tests every element before removing any, so a failing filter leaves the list unchanged.
     @Override
     public boolean removeIf(Predicate<? super E> filter) {
@@ -372,12 +395,175 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
     }
 
     @Override
+    public boolean contains(Object o) {
+        return indexOf(o) >= 0;
+    }
+
+    // The searches report no change: they finish on what they started with. A sublist checks for
+    // one afterwards (ArrayListSearchProbe).
+    @Override
+    public int indexOf(Object o) {
+        return indexWithin(o, 0, size);
+    }
+
+    @Override
+    public int lastIndexOf(Object o) {
+        return lastIndexWithin(o, 0, size);
+    }
+
+    // The methods on a range serve the list and its sublists. Each reads the array the list had on
+    // entry, so an element set in place shows and a replaced array does not. A stale sublist's range
+    // may end past the array, which a search meets as an array access does.
+
+    // The index of the first element in the range that matches o, or -1. A match is what
+    // List.indexOf documents, except that o is asked about itself too (ArrayListSearches).
+    final int indexWithin(Object o, int from, int to) {
+        E[] items = array;
+        for (int i = from; i < to; i++) {
+            E element = items[i];
+            if (o == null ? element == null : o.equals(element)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    final int lastIndexWithin(Object o, int from, int to) {
+        E[] items = array;
+        for (int i = to - 1; i >= from; i--) {
+            E element = items[i];
+            if (o == null ? element == null : o.equals(element)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    @Override
+
+    public boolean removeAll(Collection<?> c) {
+        Objects.requireNonNull(c);
+        return removeByContains(c, true, 0, size) != 0;
+    }
+
+    @Override
+    public boolean retainAll(Collection<?> c) {
+        Objects.requireNonNull(c);
+        return removeByContains(c, false, 0, size) != 0;
+    }
+
+    // Asks c about each element from from to to, and removes those for which it answers unwanted,
+    // returning their number. Nothing moves until the last answer. If c changed the list and an
+    // element is to go, that is what is thrown, even over an exception of c, and the list stays as
+    // the change made it (fixture ArrayListKeepChanged). Otherwise a throw by c removes those
+    // already refused and keeps the rest (fixture ArrayListBulkByContains).
+    int removeByContains(Collection<?> c, boolean unwanted, int from, int to) {
+        Object[] elements = array;
+        int expected = modCount;
+        // The elements to stay that follow the first unwanted one, in their order. Each is held as
+        // it was when asked about, whatever c sets there meanwhile.
+        Object[] staying = null;
+        int stayingCount = 0;
+        int first = 0;
+        int next = from;
+        int removed = 0;
+        try {
+            for (; next < to; next++) {
+                Object element = elements[next];
+                if (c.contains(element) == unwanted) {
+                    if (staying == null) {
+                        first = next;
+                        staying = new Object[to - next - 1];
+                    }
+                } else if (staying != null) {
+                    staying[stayingCount++] = element;
+                }
+            }
+        } finally {
+            // next is the first element without an answer.
+            if (staying != null) {
+                if (modCount != expected) {
+                    throw new ConcurrentModificationException();
+                }
+                removed = next - first - stayingCount;
+                System.arraycopy(staying, 0, array, first, stayingCount);
+                System.arraycopy(array, next, array, first + stayingCount, size - next);
+                Arrays.fill(array, size - removed, size, null);
+                size -= removed;
+                modCount += removed;
+            }
+        }
+        return removed;
+    }
+
+    @Override
     public int hashCode() {
+        int expected = modCount;
+        int result = hashWithin(0, size);
+        reportChangeSince(expected);
+        return result;
+    }
+
+    // The calculation List.hashCode documents. A range past the array is refused before any call,
+    // here and in equals (ArrayListSearches, "stale").
+    final int hashWithin(int from, int to) {
+        E[] items = array;
+        if (to > items.length) {
+            throw new ConcurrentModificationException();
+        }
         int result = 1;
-        for (int i = 0; i < size; i++) {
-            result = 31 * result + Objects.hashCode(array[i]);
+        for (int i = from; i < to; i++) {
+            result = 31 * result + Objects.hashCode(items[i]);
         }
         return result;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (o == this) {
+            return true;
+        }
+        if (!(o instanceof List<?> other)) {
+            return false;
+        }
+        int expected = modCount;
+        boolean equal;
+        // Only an argument that is no subclass has its array read. Arrays.equals then answers sizes
+        // that differ without a call, as the JVM does (ArrayListSearches, "equals").
+        if (other.getClass() == ArrayList.class) {
+            ArrayList<?> that = (ArrayList<?>) other;
+            int theirs = that.modCount;
+            equal = Arrays.equals(array, 0, size, that.array, 0, that.size);
+            that.reportChangeSince(theirs);
+        } else {
+            equal = walkMatches(other, 0, size);
+        }
+        reportChangeSince(expected);
+        return equal;
+    }
+
+    private void reportChangeSince(int count) {
+        if (modCount != count) {
+            throw new ConcurrentModificationException();
+        }
+    }
+
+    // Whether other has the elements of the range from from to to, for equals of the list and of its sublists.
+    // Walks other's iterator beside the array held before iterator() ran (ArrayListSearches).
+    final boolean walkMatches(List<?> other, int from, int to) {
+        E[] items = array;
+        if (to > items.length) {
+            throw new ConcurrentModificationException();
+        }
+        Iterator<?> theirs = other.iterator();
+        int i = from;
+        while (theirs.hasNext()) {
+            if (i == to || !Objects.equals(items[i], theirs.next())) {
+                return false;
+            }
+            i++;
+        }
+        return i == to;
     }
 
     @Override

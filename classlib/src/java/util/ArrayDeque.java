@@ -185,6 +185,15 @@ public class ArrayDeque<E> extends AbstractCollection<E> implements Deque<E>, Cl
         return false;
     }
 
+    // The JVM takes its own reversed view, also as a LIFO queue, whose walk here would refuse the
+    // additions (fixtures AddAllItself, BulkSelf).
+    @Override
+    public boolean addAll(Collection<? extends E> c) {
+        Collection<?> source = c instanceof LifoQueue<?> lifo ? lifo.deque : c;
+        boolean reversedSelf = source instanceof ReversedDeque<?> view && view.base == this;
+        return super.addAll(reversedSelf ? new ArrayList<E>(c) : c);
+    }
+
     @Override
     public boolean add(E e) {
         addLast(e);

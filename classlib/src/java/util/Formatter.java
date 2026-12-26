@@ -31,6 +31,7 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.Charset;
 import java.text.DecimalFormatSymbols;
+import java.time.temporal.TemporalAccessor;
 
 // brolgac: TeaVM's constructors and life cycle are kept. The specifier parser and every
 // conversion are written for this project, because TeaVM's lacked %e, %g, %a, BigInteger and
@@ -530,7 +531,9 @@ public final class Formatter implements Closeable, Flushable {
         private void writeTime(Directive d, Object arg) throws IOException {
             if (arg == null) {
                 text(d, "null");
-            } else if (arg instanceof Long) {
+            } else if (arg instanceof Long || arg instanceof Date || arg instanceof Calendar
+                    || arg instanceof TemporalAccessor) {
+                // The argument types the class documents for these (fixture FormatDateArguments).
                 throw new UnsupportedOperationException("date and time conversions are not supported");
             } else {
                 throw new IllegalFormatConversionException(d.timeField, arg.getClass());

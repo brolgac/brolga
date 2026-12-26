@@ -521,7 +521,6 @@ java/text/SimpleDateFormat toString ()Ljava/lang/String; virtual public
 java/time/ZoneOffset normalized ()Ljava/time/ZoneId; virtual public
 java/util/AbstractCollection iterator ()Ljava/util/Iterator; virtual public
 java/util/AbstractCollection size ()I virtual public
-java/util/ArrayDeque addAll (Ljava/util/Collection;)Z virtual public
 java/util/ArrayDeque contains (Ljava/lang/Object;)Z virtual public
 java/util/ArrayDeque forEach (Ljava/util/function/Consumer;)V virtual public
 java/util/ArrayDeque remove (Ljava/lang/Object;)Z virtual public
@@ -530,16 +529,10 @@ java/util/ArrayDeque removeIf (Ljava/util/function/Predicate;)Z virtual public
 java/util/ArrayDeque retainAll (Ljava/util/Collection;)Z virtual public
 java/util/ArrayDeque toArray ()[Ljava/lang/Object; virtual public
 java/util/ArrayDeque toArray ([Ljava/lang/Object;)[Ljava/lang/Object; virtual public
-java/util/ArrayList contains (Ljava/lang/Object;)Z virtual public
-java/util/ArrayList equals (Ljava/lang/Object;)Z virtual public
-java/util/ArrayList indexOf (Ljava/lang/Object;)I virtual public
 java/util/ArrayList isEmpty ()Z virtual public
 java/util/ArrayList iterator ()Ljava/util/Iterator; virtual public
-java/util/ArrayList lastIndexOf (Ljava/lang/Object;)I virtual public
 java/util/ArrayList listIterator ()Ljava/util/ListIterator; virtual public
 java/util/ArrayList listIterator (I)Ljava/util/ListIterator; virtual public
-java/util/ArrayList removeAll (Ljava/util/Collection;)Z virtual public
-java/util/ArrayList retainAll (Ljava/util/Collection;)Z virtual public
 java/util/ArrayList subList (II)Ljava/util/List; virtual public
 java/util/Arrays parallelSetAll ([DLjava/util/function/IntToDoubleFunction;)V static public
 java/util/Arrays parallelSetAll ([ILjava/util/function/IntUnaryOperator;)V static public
@@ -596,10 +589,6 @@ java/util/HashSet toArray ([Ljava/lang/Object;)[Ljava/lang/Object; virtual publi
 java/util/IdentityHashMap forEach (Ljava/util/function/BiConsumer;)V virtual public
 java/util/IdentityHashMap hashCode ()I virtual public
 java/util/IdentityHashMap replaceAll (Ljava/util/function/BiFunction;)V virtual public
-java/util/LinkedList addAll (Ljava/util/Collection;)Z virtual public
-java/util/LinkedList contains (Ljava/lang/Object;)Z virtual public
-java/util/LinkedList indexOf (Ljava/lang/Object;)I virtual public
-java/util/LinkedList lastIndexOf (Ljava/lang/Object;)I virtual public
 java/util/LinkedList toArray ()[Ljava/lang/Object; virtual public
 java/util/LinkedList toArray ([Ljava/lang/Object;)[Ljava/lang/Object; virtual public
 java/util/List add (Ljava/lang/Object;)Z virtual public

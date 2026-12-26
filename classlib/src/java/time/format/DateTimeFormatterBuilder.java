@@ -642,6 +642,13 @@ public final class DateTimeFormatterBuilder {
             }
             // Replace the modified parser with the updated one
             active.printerParsers.set(activeValueParser, basePP);
+        } else if (active.valueParserIndex >= 0
+                && active.printerParsers.get(active.valueParserIndex) instanceof FractionPrinterParser
+                && pp.minWidth == pp.maxWidth && pp.signStyle == SignStyle.NOT_NEGATIVE) {
+            // By probe, a fixed width value after a fraction is adjacent to it (fixture FractionParsing).
+            int activeValueParser = active.valueParserIndex;
+            appendInternal(pp.withFixedWidth());
+            active.valueParserIndex = activeValueParser;
         } else {
             // The new Parser becomes the active parser
             active.valueParserIndex = appendInternal(pp);
@@ -684,7 +691,23 @@ public final class DateTimeFormatterBuilder {
      */
     public DateTimeFormatterBuilder appendFraction(
             TemporalField field, int minWidth, int maxWidth, boolean decimalPoint) {
-        appendInternal(new FractionPrinterParser(field, minWidth, maxWidth, decimalPoint));
+        FractionPrinterParser fraction = new FractionPrinterParser(field, minWidth, maxWidth, decimalPoint);
+        if (minWidth != maxWidth || decimalPoint) {
+            appendInternal(fraction);
+            return this;
+        }
+        // One width and no decimal point takes part in adjacent value parsing: a value before it
+        // leaves room for its digits. By probe, lenient parsing does too (fixture FractionParsing).
+        int activeValueParser = active.valueParserIndex;
+        int index = appendInternal(fraction);
+        if (activeValueParser < 0) {
+            active.valueParserIndex = index;
+        } else {
+            if (active.printerParsers.get(activeValueParser) instanceof NumberPrinterParser value) {
+                active.printerParsers.set(activeValueParser, value.withSubsequentWidth(maxWidth));
+            }
+            active.valueParserIndex = activeValueParser;
+        }
         return this;
     }
 
@@ -2905,10 +2928,10 @@ public final class DateTimeFormatterBuilder {
                 char ch = text.charAt(pos++);
                 int digit = context.getSymbols().convertToDigit(ch);
                 if (digit < 0) {
+                    pos--;
                     if (pos < minEndPos) {
                         return ~position;  // need at least min width digits
                     }
-                    pos--;
                     break;
                 }
                 total = total * 10 + digit;
