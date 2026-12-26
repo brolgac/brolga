@@ -75,12 +75,12 @@ use thiserror::Error;
 pub use crate::{
     check::{
         BuildOutcome, BuildReport, CHECK_JSON_SCHEMA_VERSION, CheckOutputFormat, CheckReport,
-        CheckScope, CheckSummary, ClassGroup, ClassReport, MethodReport, MissingClassMember,
-        MissingClassReport, MissingMemberKind, RankedGap, check_program_bytes,
+        CheckScope, CheckSections, CheckSummary, ClassGroup, ClassReport, MethodReport,
+        MissingClassMember, MissingClassReport, MissingMemberKind, RankedGap, check_program_bytes,
         check_program_bytes_with_stdlib, check_reachable_program_bytes_with_stdlib,
         check_reachable_program_exceptions_with_stdlib,
         check_reachable_program_performance_with_stdlib,
-        check_reachable_program_with_options_with_stdlib,
+        check_reachable_program_with_options_with_stdlib, check_reachable_program_with_sections,
     },
     codegen::{TargetCpu, codegen_was_verified, watch_codegen_verification},
     lowering::{Assertions, Limits, ProgramSettings},
