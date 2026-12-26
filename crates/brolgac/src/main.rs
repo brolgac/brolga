@@ -22,7 +22,7 @@ use brolga_frontend::{ClassFacts, IndexedLibrary, LibraryClasses};
 use brolgac::{
     BuildOutcome, BuildReport, CHECK_JSON_SCHEMA_VERSION, CheckOutputFormat, ExceptionCheckScope,
     OptConfig, Phase, Retained, Symbols, TargetCpu, ThrowsQuery, check_program_bytes_with_stdlib,
-    check_reachable_program_with_options_with_stdlib, check_throws_with_stdlib,
+    check_reachable_program_with_resources, check_throws_with_stdlib,
     compile_class_to_executable_retaining, compile_program_to_executable_retaining,
     project::{self, ProgramTable, Project},
     run_class_jit_with_opts, run_program_jit_with_resources,
@@ -1102,33 +1102,25 @@ fn main() {
         }
         // With `--main`, check only what a normal compile would lower; otherwise every method.
         let report = match &main_class {
-            Some(entry) => check_reachable_program_with_options_with_stdlib(
+            Some(entry) => check_reachable_program_with_resources(
                 &program_binaries,
                 &stdlib_binaries,
                 entry,
                 check_performance,
                 check_exceptions,
                 why_request.as_ref(),
+                loaded.as_ref().map(|cp| brolgac::Resources {
+                    provider: cp,
+                    selection: resource_selection,
+                }),
             ),
             None if why_target.is_some() => {
                 usage_error("--why needs --main, the entry point its chains start from")
             }
             None => check_program_bytes_with_stdlib(&program_binaries, &stdlib_binaries),
         };
-        // The resources a compile would embed, judged from the same reachable code.
+        // Settings and service findings accompany the check and its resource report.
         let report = report.map(|mut report| {
-            if let (Some(cp), Some(entry)) = (&loaded, &main_class) {
-                let resources = brolgac::Resources {
-                    provider: cp,
-                    selection: resource_selection,
-                };
-                // The report stands even when the plan cannot be made.
-                match brolgac::plan_resources(&program_binaries, &stdlib_binaries, entry, resources)
-                {
-                    Ok(plan) => report.resources = Some(plan),
-                    Err(e) => note!("brolgac: no class path resource listing: {e}"),
-                }
-            }
             report.project_overrides = project.overrides.clone();
             report.class_path_findings.extend(services.findings);
             report

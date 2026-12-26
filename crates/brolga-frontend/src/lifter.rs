@@ -189,7 +189,9 @@ enum ClassSlot<'c> {
 /// The class files and synthesized lambda classes that method bodies are lifted from.
 struct MethodBodies<'c> {
     /// Library classes first, then program classes, in class path order.
-    class_files: Vec<ClassSlot<'c>>,
+    class_files: Option<Vec<ClassSlot<'c>>>,
+    /// The original method table length of each input class, excluding appended helpers.
+    input_method_counts: Vec<usize>,
     library: Option<&'c LibraryClasses>,
     lambdas: Vec<SynthesizedLambda>,
     lambda_sites: LambdaSiteMap,
@@ -209,7 +211,11 @@ impl<'c> MethodBodies<'c> {
     /// The class file of class `class`. A library class's file is read, checked against the
     /// index and parsed on first use.
     fn class_file(&self, class: usize) -> Result<&ClassFile<'c>, FrontendError> {
-        match &self.class_files[class] {
+        match &self
+            .class_files
+            .as_ref()
+            .expect("class files remain available while lifting")[class]
+        {
             ClassSlot::Parsed(cf) => Ok(cf),
             ClassSlot::Library { class, parsed } => {
                 if let Some(cf) = parsed.get() {
@@ -228,7 +234,11 @@ impl<'c> MethodBodies<'c> {
 
     /// The class file of class `class`, which a lifted body has already loaded.
     fn loaded_class_file(&self, class: usize) -> &ClassFile<'c> {
-        match &self.class_files[class] {
+        match &self
+            .class_files
+            .as_ref()
+            .expect("class files remain available while lifting")[class]
+        {
             ClassSlot::Parsed(cf) => cf,
             ClassSlot::Library { parsed, .. } => parsed
                 .get()
@@ -238,6 +248,17 @@ impl<'c> MethodBodies<'c> {
 }
 
 impl<'c> LiftedProgram<'c> {
+    /// Releases parsed input and generated class files after lifting and bytecode inspection are
+    /// complete. Metadata, cataloguing, concrete method membership and lifted IR stay available.
+    pub fn release_class_files(&mut self) {
+        drop(
+            self.bodies
+                .class_files
+                .take()
+                .expect("class files are released once"),
+        );
+    }
+
     /// The classes synthesized for lambda and method reference sites.
     pub fn lambdas(&self) -> &[SynthesizedLambda] {
         &self.bodies.lambdas
@@ -352,31 +373,44 @@ impl<'c> LiftedProgram<'c> {
             .iter()
             .map(|f| f.symbol.as_str())
             .collect();
-        let classes = input_methods(&self.bodies)?;
-        Ok(classes
-            .into_iter()
-            .map(|(name, methods)| CheckedClassInfo {
-                name,
-                methods: methods
-                    .into_iter()
-                    .filter(|m| keep(&m.symbol))
-                    .map(|m| {
-                        let lifted = self.func_methods.contains_key(&m.symbol);
-                        assert!(
-                            lifted || failed.contains(m.symbol.as_str()),
-                            "`{}` is catalogued but was never lifted",
-                            m.symbol
-                        );
-                        CheckedMethodInfo {
-                            name: m.name,
-                            descriptor: m.descriptor,
-                            symbol: m.symbol,
-                            partially_analyzed: !lifted,
-                        }
-                    })
-                    .collect(),
-            })
-            .collect())
+        let mut classes = Vec::with_capacity(self.class_names.len());
+        for (class_idx, name) in self.class_names.iter().enumerate() {
+            if is_package_info(name) {
+                continue;
+            }
+            let info = self
+                .metadata
+                .get(name)
+                .expect("an input class has metadata");
+            let mut methods = Vec::new();
+            for method in &info.methods[..self.bodies.input_method_counts[class_idx]] {
+                if method.is_native || method.is_abstract {
+                    continue;
+                }
+                // Runtime binding may rename the metadata symbol; the input declaration keeps
+                // its Java symbol.
+                let symbol = mangle_method_symbol(name, &method.name, &method.descriptor);
+                if !keep(&symbol) {
+                    continue;
+                }
+                let lifted = self.func_methods.contains_key(&symbol);
+                assert!(
+                    lifted || failed.contains(symbol.as_str()),
+                    "`{symbol}` is catalogued but was never lifted"
+                );
+                methods.push(CheckedMethodInfo {
+                    name: method.name.clone(),
+                    descriptor: method.descriptor.clone(),
+                    symbol,
+                    partially_analyzed: !lifted,
+                });
+            }
+            classes.push(CheckedClassInfo {
+                name: name.clone(),
+                methods,
+            });
+        }
+        Ok(classes)
     }
 
     /// Typed `catch` handlers declared in `symbol`'s JVM `Code` exception table, including
@@ -816,15 +850,17 @@ fn lift_every_body(ctx: &mut Context, program: &mut LiftedProgram) -> Result<(),
 
 /// A method of an input class file, as check mode lists it.
 struct InputMethod {
-    name: String,
-    descriptor: String,
     symbol: String,
 }
 
 /// Each input class but `package-info`, with its concrete methods, in class file order.
 fn input_methods(bodies: &MethodBodies) -> Result<Vec<(String, Vec<InputMethod>)>, FrontendError> {
-    let mut classes = Vec::with_capacity(bodies.class_files.len());
-    for class in 0..bodies.class_files.len() {
+    let files = bodies
+        .class_files
+        .as_ref()
+        .expect("class files remain available while cataloguing");
+    let mut classes = Vec::with_capacity(files.len());
+    for class in 0..files.len() {
         let cf = bodies.class_file(class)?;
         let cp = &cf.constant_pool;
         let class_name = cf.class_name()?.to_rust_string();
@@ -841,11 +877,7 @@ fn input_methods(bodies: &MethodBodies) -> Result<Vec<(String, Vec<InputMethod>)
             let name = cp.try_get_utf8(method.name_index)?.to_rust_string();
             let descriptor = cp.try_get_utf8(method.descriptor_index)?.to_rust_string();
             let symbol = mangle_method_symbol(&class_name, &name, &descriptor);
-            methods.push(InputMethod {
-                name,
-                descriptor,
-                symbol,
-            });
+            methods.push(InputMethod { symbol });
         }
         classes.push((class_name, methods));
     }
@@ -892,6 +924,7 @@ fn load_program<'c>(
         class_files.push(cf);
     }
     let class_names: Vec<String> = facts.iter().map(|class| class.info.name.clone()).collect();
+    let input_method_counts = facts.iter().map(|class| class.info.methods.len()).collect();
     let (lambdas, lambda_sites) = name_lambdas(&mut facts);
     let mut static_values = Vec::with_capacity(facts.len());
     let mut source_files = FxHashMap::default();
@@ -1065,7 +1098,7 @@ fn load_program<'c>(
         lambda_captures,
         empty_slot_stubs: BTreeSet::new(),
         bodies: MethodBodies {
-            class_files: {
+            class_files: Some({
                 let mut replacements: FxHashMap<usize, ClassFile<'c>> =
                     replacements.into_iter().collect();
                 (0..library_len)
@@ -1078,7 +1111,8 @@ fn load_program<'c>(
                     })
                     .chain(class_files.into_iter().map(ClassSlot::Parsed))
                     .collect()
-            },
+            }),
+            input_method_counts,
             library,
             lambdas,
             lambda_sites,
@@ -5790,6 +5824,114 @@ mod tests {
             .filter_map(|op| Operation::get_op::<FuncOp>(op, ctx))
             .find(|f| f.get_symbol_name(ctx).to_string() == target)
             .unwrap_or_else(|| panic!("missing lifted function {target}"))
+    }
+
+    #[test]
+    fn releasing_class_files_keeps_lifted_ir_and_concrete_method_membership() {
+        let mut builder = TestClassBuilder::new("Released");
+        builder.add_empty_main();
+        let ctx = &mut Context::new();
+        let mut program = lift_program_for_check(ctx, vec![builder.build()]).unwrap();
+        let before = program.catalog(|_| true).unwrap();
+        assert_eq!(before.len(), 1);
+        program.release_class_files();
+        assert_eq!(program.catalog(|_| true).unwrap(), before);
+        assert!(program.bodies.class_files.is_none());
+        assert!(program.concrete_methods().contains(&mangle_method_symbol(
+            "Released",
+            "main",
+            "([Ljava/lang/String;)V"
+        )));
+        verify_op(&program.module, ctx).unwrap();
+    }
+
+    #[test]
+    fn catalog_keeps_input_symbols_and_omits_metadata_helpers() {
+        let mut builder = TestClassBuilder::new("Catalog");
+        builder.add_empty_main();
+        let ctx = &mut Context::new();
+        let mut program = lift_program_for_check(ctx, vec![builder.build()]).unwrap();
+        let declared: Vec<_> = input_methods(&program.bodies)
+            .unwrap()
+            .into_iter()
+            .map(|(name, methods)| {
+                (
+                    name,
+                    methods.into_iter().map(|m| m.symbol).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        let index = program.metadata.class_index["Catalog"];
+        let methods = &mut program.metadata.classes[index].methods;
+        methods[0].symbol = "runtime_main".to_owned();
+        let mut helper = methods[0].clone();
+        helper.name = "helper".to_owned();
+        helper.symbol = "generated_helper".to_owned();
+        methods.push(helper);
+        program.release_class_files();
+        let catalog: Vec<_> = program
+            .catalog(|_| true)
+            .unwrap()
+            .into_iter()
+            .map(|class| {
+                (
+                    class.name,
+                    class
+                        .methods
+                        .into_iter()
+                        .map(|m| m.symbol)
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(catalog, declared);
+    }
+
+    #[test]
+    fn catalog_matches_the_input_table_with_duplicate_and_native_declarations() {
+        let mut builder = TestClassBuilder::new("CatalogDuplicates");
+        builder.add_empty_main();
+        builder.methods.push(builder.methods[0].clone());
+        let mut native = builder.methods[0].clone();
+        native.access_flags |= MethodAccessFlags::NATIVE;
+        native.attributes.clear();
+        builder.methods.push(native);
+        let ctx = &mut Context::new();
+        let mut program = load_program(ctx, None, vec![builder.build()], None).unwrap();
+        let symbol = mangle_method_symbol("CatalogDuplicates", "main", "([Ljava/lang/String;)V");
+        {
+            let (_, mut lifter) = program.body_lifter();
+            lifter.lift(ctx, &symbol).unwrap();
+        }
+        program.finish_lifting(ctx).unwrap();
+        let declared: Vec<_> = input_methods(&program.bodies)
+            .unwrap()
+            .into_iter()
+            .flat_map(|(_, methods)| methods.into_iter().map(|m| m.symbol))
+            .collect();
+        program.release_class_files();
+        let catalog: Vec<_> = program
+            .catalog(|_| true)
+            .unwrap()
+            .into_iter()
+            .flat_map(|class| class.methods.into_iter().map(|m| m.symbol))
+            .collect();
+        assert_eq!(catalog, declared);
+    }
+
+    #[test]
+    #[should_panic(expected = "class files remain available while lifting")]
+    fn inspecting_bytecode_after_class_files_are_released_panics() {
+        let mut builder = TestClassBuilder::new("Released");
+        builder.add_empty_main();
+        let ctx = &mut Context::new();
+        let mut program = lift_program_for_check(ctx, vec![builder.build()]).unwrap();
+        program.release_class_files();
+        let _ = program.declared_catch_handlers(&mangle_method_symbol(
+            "Released",
+            "main",
+            "([Ljava/lang/String;)V",
+        ));
     }
 
     #[test]

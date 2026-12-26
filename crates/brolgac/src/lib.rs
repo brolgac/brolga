@@ -79,7 +79,7 @@ pub use crate::{
         check_program_bytes_with_stdlib, check_reachable_program_bytes_with_stdlib,
         check_reachable_program_exceptions_with_stdlib,
         check_reachable_program_performance_with_stdlib,
-        check_reachable_program_with_options_with_stdlib,
+        check_reachable_program_with_options_with_stdlib, check_reachable_program_with_resources,
     },
     codegen::{TargetCpu, codegen_was_verified, watch_codegen_verification},
     lowering::{Assertions, Limits, ProgramSettings},
