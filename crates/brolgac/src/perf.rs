@@ -551,6 +551,9 @@ pub(crate) fn final_findings(
     let mut sites = Vec::new();
     for func in functions(ctx, lifted) {
         let func_sym = func.get_symbol_name(ctx).to_string();
+        if log.gone.contains(&func_sym) {
+            continue;
+        }
         let loops = Loops::of(ctx, func);
         for bb in func.get_region(ctx).deref(ctx).iter(ctx) {
             let depth = loops.depth(bb);
