@@ -1,5 +1,4 @@
 import java.lang.reflect.AnnotatedElement;
-import java.lang.reflect.GenericDeclaration;
 import java.lang.reflect.TypeVariable;
 
 /** Calls each member the reflect type interfaces leave out. */
@@ -16,13 +15,13 @@ public class ReflectTypeMembers {
         System.out.println(element.isAnnotationPresent(Mark.class));
     }
 
-    static void signatures(GenericDeclaration declaration, TypeVariable<?> variable) {
-        System.out.println(declaration.getTypeParameters().length);
+    static void variables(TypeVariable<?> variable) {
+        System.out.println(variable.getGenericDeclaration());
         System.out.println(variable.getAnnotatedBounds().length);
     }
 
     public static void main(String[] args) {
         annotations(String.class);
-        signatures(String.class, null);
+        variables(null);
     }
 }

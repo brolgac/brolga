@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     descriptor::{JvmType, MethodSignature},
     enum_shape::StoreElsewhere,
-    facts::{ClassFacts, StaticValue},
+    facts::{ClassFacts, Enclosing, MethodName, StaticValue},
     finding::{BytecodeSite, EnumLabelDefect, MethodId},
     hierarchy::{
         ClassInfo, ClassOrigin, DeclaredNames, EnumInfo, FieldInfo, MethodInfo, Nesting, Visibility,
@@ -443,6 +443,10 @@ impl Encoder {
             info,
             static_values,
             source_file,
+            signature,
+            declaring_class,
+            enclosing,
+            generic_methods,
             clinit_refs,
             lambda_sites,
         } = facts;
@@ -465,11 +469,32 @@ impl Encoder {
             }
         }
         self.opt_str(source_file.as_deref());
+        self.opt_str(signature.as_deref());
+        self.opt_str(declaring_class.as_deref());
+        self.bool(enclosing.is_some());
+        if let Some(Enclosing { class, method }) = enclosing {
+            self.str(class);
+            self.bool(method.is_some());
+            if let Some(method) = method {
+                self.method_name(method);
+            }
+        }
+        self.len(generic_methods.len());
+        for (method, signature) in generic_methods {
+            self.method_name(method);
+            self.str(signature);
+        }
         self.strs(clinit_refs);
         self.len(lambda_sites.len());
         for site in lambda_sites {
             self.lambda_site(site);
         }
+    }
+
+    fn method_name(&mut self, method: &MethodName) {
+        let MethodName { name, descriptor } = method;
+        self.str(name);
+        self.str(descriptor);
     }
 
     fn class_info(&mut self, info: &ClassInfo) {
@@ -850,8 +875,24 @@ impl Decoder<'_> {
             info,
             static_values,
             source_file: self.opt(Self::str)?,
+            signature: self.opt(Self::str)?,
+            declaring_class: self.opt(Self::str)?,
+            enclosing: self.opt(|d| {
+                Ok(Enclosing {
+                    class: d.str()?,
+                    method: d.opt(Self::method_name)?,
+                })
+            })?,
+            generic_methods: self.list(|d| Ok((d.method_name()?, d.str()?)))?,
             clinit_refs: self.strs()?,
             lambda_sites: self.list(Self::lambda_site)?,
+        })
+    }
+
+    fn method_name(&mut self) -> Decoded<MethodName> {
+        Ok(MethodName {
+            name: self.str()?,
+            descriptor: self.str()?,
         })
     }
 
@@ -1065,6 +1106,10 @@ mod tests {
             },
             static_values: values,
             source_file: None,
+            signature: None,
+            declaring_class: None,
+            enclosing: None,
+            generic_methods: Vec::new(),
             clinit_refs: Vec::new(),
             lambda_sites: Vec::new(),
         }

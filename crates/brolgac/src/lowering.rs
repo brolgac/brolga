@@ -1461,6 +1461,8 @@ const CONSOLE: &str = "java/io/Console";
 
 /// Owner of the embedded-resource natives in `resources.rs`.
 const RESOURCES: &str = "brolga/internal/Resources";
+/// Owner of the signature natives in `signatures.rs` of the runtime.
+const SIGNATURES: &str = brolga_frontend::SIGNATURES_HELPER;
 
 /// The runtime function that keeps stack for C. `main` calls it in a program that calls C, which
 /// is how code generation knows one.
@@ -1917,6 +1919,19 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     static_rt(CONSOLE, "echoRestore", "()V", "jrt_console_echo_restore"),
     static_rt(NATIVE_FILES, "localeEncoding", "()I", NAME_ENCODING),
     static_rt(RESOURCES, "find", "([B)I", "jrt_resource_find"),
+    static_rt(
+        SIGNATURES,
+        "record",
+        "(Ljava/lang/Class;)I",
+        "jrt_signature_record",
+    ),
+    static_rt(SIGNATURES, "byteAt", "(I)I", "jrt_signature_byte"),
+    static_rt(
+        SIGNATURES,
+        "classAt",
+        "(I)Ljava/lang/Class;",
+        "jrt_signature_class",
+    ),
     static_rt(RESOURCES, "size", "(I)I", "jrt_resource_size"),
     static_rt(RESOURCES, "copy", "(I[B)V", "jrt_resource_copy"),
     static_rt(ZONE_TABLE, "size", "()I", "jrt_zone_table_size"),

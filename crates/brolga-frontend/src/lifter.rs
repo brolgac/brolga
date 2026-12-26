@@ -895,13 +895,38 @@ fn load_program<'c>(
     let (lambdas, lambda_sites) = name_lambdas(&mut facts);
     let mut static_values = Vec::with_capacity(facts.len());
     let mut source_files = FxHashMap::default();
+    let mut signatures = FxHashMap::default();
+    let mut declaring_classes = FxHashMap::default();
+    let mut enclosing_classes = FxHashMap::default();
+    let mut generic_methods = FxHashMap::default();
+    // `Class` is built in, so it has no class file to say this.
+    signatures.insert(
+        "java/lang/Class".to_owned(),
+        crate::hierarchy::CLASS_SIGNATURE.to_owned(),
+    );
     for class in &mut facts {
+        if let Some(signature) = class.signature.take() {
+            signatures.insert(class.info.name.clone(), signature);
+        }
+        if let Some(outer) = class.declaring_class.take() {
+            declaring_classes.insert(class.info.name.clone(), outer);
+        }
+        if let Some(enclosing) = class.enclosing.take() {
+            enclosing_classes.insert(class.info.name.clone(), enclosing);
+        }
+        for (method, signature) in class.generic_methods.drain(..) {
+            generic_methods.insert((class.info.name.clone(), method), signature);
+        }
         static_values.push(std::mem::take(&mut class.static_values));
         if let Some(file) = class.source_file.take() {
             source_files.insert(class.info.name.clone(), file);
         }
     }
     let mut metadata = build_program_metadata(facts, &lambdas, entry_class)?;
+    metadata.signatures = signatures;
+    metadata.declaring_classes = declaring_classes;
+    metadata.enclosing_classes = enclosing_classes;
+    metadata.generic_methods = generic_methods;
     let module = ModuleOp::new(ctx, make_ident(entry_class.unwrap_or("check")));
 
     let mut sources: FxHashMap<String, BodySource> = FxHashMap::default();
