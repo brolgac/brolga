@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use brolga_frontend::{
-    BytecodeSite, LiftedProgram, MethodId, ProgramMetadata,
+    BytecodeSite, Finding, LiftedProgram, MethodId, ProgramMetadata,
     java_dialect::{
         ElemKind, JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaBinOp, JavaBinOpKind,
         JavaBrOp, JavaCatchExceptionOp, JavaCheckCastOp, JavaCheckExceptionOp,
@@ -114,7 +114,26 @@ impl ThrowsQueryReport {
         )
     }
 
-    pub fn unsupported_program(entry_class: &str, unsupported_findings: usize) -> Self {
+    /// Why class path files the program needs cannot be loaded, when that is why the query
+    /// went unanswered.
+    pub fn class_path_findings(&self) -> &[Finding] {
+        match &self.result {
+            ThrowsQueryResult::Error {
+                error:
+                    ThrowsQueryError::UnsupportedProgram {
+                        class_path_findings,
+                        ..
+                    },
+            } => class_path_findings,
+            _ => &[],
+        }
+    }
+
+    pub fn unsupported_program(
+        entry_class: &str,
+        unsupported_findings: usize,
+        class_path_findings: Vec<Finding>,
+    ) -> Self {
         Self {
             schema_version: THROWS_JSON_SCHEMA_VERSION,
             entry_class: entry_class.to_owned(),
@@ -123,6 +142,7 @@ impl ThrowsQueryReport {
             result: ThrowsQueryResult::Error {
                 error: ThrowsQueryError::UnsupportedProgram {
                     unsupported_findings,
+                    class_path_findings,
                 },
             },
         }
@@ -204,6 +224,8 @@ pub enum ThrowsQueryScope {
 pub enum ThrowsQueryError {
     UnsupportedProgram {
         unsupported_findings: usize,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        class_path_findings: Vec<Finding>,
     },
     InvalidMethodQuery {
         query: String,

@@ -42,7 +42,7 @@ use crate::{
     frames::{Frame, OpFrames},
     handles,
     handles::var_handles,
-    hierarchy::{ClassOrigin, ProgramMetadata, build_program_metadata},
+    hierarchy::{ClassOrigin, ProgramMetadata, Visibility, build_metadata_without},
     index::{IndexedLibrary, LibraryClasses},
     indy::{
         ConcatConstArg, IndySite, LAMBDA_INSTANCE_FIELD, LambdaSiteMap, RECIPE_TAG_ARG,
@@ -693,7 +693,13 @@ pub fn lift_program<'c>(
     class_files: Vec<ClassFile<'c>>,
     entry_class: &str,
 ) -> Result<LiftedProgram<'c>, FrontendError> {
-    let mut program = load_program(ctx, None, class_files, Some(entry_class))?;
+    let mut program = load_program(
+        ctx,
+        None,
+        class_files,
+        KnownFacts::default(),
+        Some(entry_class),
+    )?;
     lift_every_body(ctx, &mut program)?;
     program.finish_lifting(ctx)?;
     Ok(program)
@@ -703,8 +709,9 @@ pub fn lift_program<'c>(
 pub fn lift_program_for_check<'c>(
     ctx: &mut Context,
     class_files: Vec<ClassFile<'c>>,
+    known: KnownFacts,
 ) -> Result<LiftedProgram<'c>, FrontendError> {
-    let mut program = load_program(ctx, None, class_files, None)?;
+    let mut program = load_program(ctx, None, class_files, known, None)?;
     lift_every_body(ctx, &mut program)?;
     program.finish_lifting(ctx)?;
     Ok(program)
@@ -717,9 +724,10 @@ pub fn lift_program_lazily<'c>(
     ctx: &mut Context,
     library: Option<IndexedLibrary<'c>>,
     class_files: Vec<ClassFile<'c>>,
+    known: KnownFacts,
     entry_class: &str,
 ) -> Result<LiftedProgram<'c>, FrontendError> {
-    load_program(ctx, library, class_files, Some(entry_class))
+    load_program(ctx, library, class_files, known, Some(entry_class))
 }
 
 /// Refuses the first class file compiled with `--enable-preview`, before anything reads its
@@ -749,6 +757,68 @@ fn refuse_preview_classes(class_files: &[ClassFile]) -> Result<(), FrontendError
 /// The library classes that a generated class of the same name replaces.
 pub(crate) const REPLACEABLE: [&str; 2] = [services::CLASS_PATH_PROVIDERS, bundles::BUNDLE_FACTORY];
 
+/// Facts already extracted from a run of the class files a lift is given, so that a class
+/// looked at before the lift is not worked through again.
+#[derive(Default)]
+pub struct KnownFacts {
+    first: usize,
+    facts: Vec<ClassFacts>,
+    set_aside: FxHashSet<String>,
+}
+
+/// A class file with its facts, when they are known.
+type ProgramClass<'c> = (ClassFile<'c>, Option<ClassFacts>);
+
+impl KnownFacts {
+    /// `facts` are those of the class files from index `first` on, in their order.
+    pub fn new(first: usize, facts: Vec<ClassFacts>) -> Self {
+        Self {
+            first,
+            facts,
+            set_aside: FxHashSet::default(),
+        }
+    }
+
+    /// With the names of the classes whose files were left out of the program.
+    pub fn without(mut self, set_aside: impl IntoIterator<Item = String>) -> Self {
+        self.set_aside = set_aside.into_iter().collect();
+        self
+    }
+
+    /// The same facts for a list that has `count` more class files ahead.
+    pub(crate) fn after(mut self, count: usize) -> Self {
+        self.first += count;
+        self
+    }
+
+    fn pair_with<'c>(
+        self,
+        class_files: Vec<ClassFile<'c>>,
+    ) -> Result<Vec<ProgramClass<'c>>, FrontendError> {
+        let mut facts = self.facts.into_iter();
+        let mut out = Vec::with_capacity(class_files.len());
+        for (index, cf) in class_files.into_iter().enumerate() {
+            let known = (index >= self.first).then(|| facts.next()).flatten();
+            if let Some(known) = &known {
+                debug_assert_eq!(known.info.name, cf.class_name()?.to_rust_string());
+            }
+            out.push((cf, known));
+        }
+        assert!(
+            facts.next().is_none(),
+            "facts for a class file that is not there"
+        );
+        Ok(out)
+    }
+}
+
+fn facts_of(cf: &ClassFile, known: Option<ClassFacts>) -> Result<ClassFacts, FrontendError> {
+    match known {
+        Some(facts) => Ok(facts),
+        None => ClassFacts::from_class_file(cf),
+    }
+}
+
 /// Splits the generated classes that replace an indexed library class from `class_files`: each
 /// such class with the library slot it takes. Only the [`REPLACEABLE`] classes are replaced.
 #[allow(
@@ -757,31 +827,31 @@ pub(crate) const REPLACEABLE: [&str; 2] = [services::CLASS_PATH_PROVIDERS, bundl
 )]
 fn take_library_replacements<'c>(
     library: &[ClassFacts],
-    class_files: Vec<ClassFile<'c>>,
-) -> Result<(Vec<(usize, ClassFile<'c>)>, Vec<ClassFile<'c>>), FrontendError> {
+    class_files: Vec<ProgramClass<'c>>,
+) -> Result<(Vec<(usize, ProgramClass<'c>)>, Vec<ProgramClass<'c>>), FrontendError> {
     let mut replacements = Vec::new();
-    let mut rest: Vec<ClassFile<'c>> = Vec::with_capacity(class_files.len());
-    for cf in class_files {
-        let name = cf.class_name()?.to_rust_string();
+    let mut rest: Vec<ProgramClass<'c>> = Vec::with_capacity(class_files.len());
+    for class in class_files {
+        let name = class.0.class_name()?.to_rust_string();
         let slot = if REPLACEABLE.contains(&name.as_str()) {
             library.iter().position(|class| class.info.name == name)
         } else {
             None
         };
         match slot {
-            Some(slot) => replacements.push((slot, cf)),
+            Some(slot) => replacements.push((slot, class)),
             // With the library among the input class files, the later, generated class wins.
             None => {
                 if REPLACEABLE.contains(&name.as_str()) {
                     let mut kept = Vec::with_capacity(rest.len() + 1);
                     for earlier in rest {
-                        if earlier.class_name()?.to_rust_string() != name {
+                        if earlier.0.class_name()?.to_rust_string() != name {
                             kept.push(earlier);
                         }
                     }
                     rest = kept;
                 }
-                rest.push(cf);
+                rest.push(class);
             }
         }
     }
@@ -855,11 +925,13 @@ fn input_methods(bodies: &MethodBodies) -> Result<Vec<(String, Vec<InputMethod>)
 /// Builds the class-level parts of a program from `library`'s classes followed by
 /// `class_files`: the metadata, a class declaration per user class, every static field, and
 /// where each concrete method's body comes from. Everything but the bodies comes from each
-/// class's [`ClassFacts`]: the index's for a library class, extracted here for the others.
+/// class's [`ClassFacts`]: the index's for a library class, the `known` ones, and extracted here
+/// for the others.
 fn load_program<'c>(
     ctx: &mut Context,
     library: Option<IndexedLibrary<'c>>,
     class_files: Vec<ClassFile<'c>>,
+    known: KnownFacts,
     entry_class: Option<&str>,
 ) -> Result<LiftedProgram<'c>, FrontendError> {
     refuse_preview_classes(&class_files)?;
@@ -875,14 +947,23 @@ fn load_program<'c>(
         None => (None, Vec::new()),
     };
     let library_len = facts.len();
+    let mut known = known;
+    let set_aside = std::mem::take(&mut known.set_aside);
+    let class_files = known.pair_with(class_files)?;
     let (replacements, class_files) = take_library_replacements(&facts, class_files)?;
-    for (slot, cf) in &replacements {
-        facts[*slot] = ClassFacts::from_class_file(cf)?;
+    let mut replaced = Vec::with_capacity(replacements.len());
+    for (slot, (cf, known)) in replacements {
+        facts[slot] = facts_of(&cf, known)?;
+        replaced.push((slot, cf));
     }
+    let replacements = replaced;
     facts.reserve(class_files.len());
-    for cf in &class_files {
-        facts.push(ClassFacts::from_class_file(cf)?);
+    let mut program = Vec::with_capacity(class_files.len());
+    for (cf, known) in class_files {
+        facts.push(facts_of(&cf, known)?);
+        program.push(cf);
     }
+    let class_files = program;
     // The classes of the program's method handles follow every class of its own.
     let handles = handles::plan(&class_files, &facts)?;
     let vars = var_handles::plan(&class_files, &facts, &handles.classes)?;
@@ -922,7 +1003,7 @@ fn load_program<'c>(
             source_files.insert(class.info.name.clone(), file);
         }
     }
-    let mut metadata = build_program_metadata(facts, &lambdas, entry_class)?;
+    let mut metadata = build_metadata_without(facts, &lambdas, entry_class, &set_aside)?;
     metadata.signatures = signatures;
     metadata.declaring_classes = declaring_classes;
     metadata.enclosing_classes = enclosing_classes;
@@ -1344,6 +1425,9 @@ fn lift_method(
     let lift_res: Result<(), FrontendError> = (|| {
         if !metadata.unloadable.is_empty() {
             lifter.check_loadable()?;
+        }
+        if !is_library_class(lifter.class_name) {
+            lifter.check_private_access()?;
         }
         while let Some(block_pc) = lifter.worklist.pop_front() {
             lifter.lift_block(block_pc)?;
@@ -3473,6 +3557,121 @@ impl<'a> MethodLifter<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Refuses the method if an instruction uses a private member of another class that the
+    /// JVM would not let it use, because the two classes are not in one nest (JVMS §5.4.4).
+    /// A class reaches the check only when it names a nest itself, as each class that javac
+    /// lets use another's private members does.
+    fn check_private_access(&self) -> Result<(), FrontendError> {
+        for (pc, instruction) in self.instructions.iter().enumerate() {
+            match instruction {
+                Instruction::Getfield(index)
+                | Instruction::Putfield(index)
+                | Instruction::Getstatic(index)
+                | Instruction::Putstatic(index) => {
+                    let (class, name_and_type) = self.cp.try_get_field_ref(*index)?;
+                    let owner = self.cp.try_get_class(*class)?.to_str_lossy();
+                    if self.may_need_nest(&owner) {
+                        let (name, descriptor) = self.member_name(*name_and_type)?;
+                        if let Some(field) = self.metadata.resolve_field(&owner, &name, &descriptor)
+                            && field.field.visibility == Visibility::Private
+                        {
+                            self.check_nestmate(
+                                &field.declarer.name,
+                                (&owner, &name, &descriptor),
+                                pc,
+                            )?;
+                        }
+                    }
+                }
+                Instruction::Invokevirtual(index)
+                | Instruction::Invokespecial(index)
+                | Instruction::Invokestatic(index)
+                | Instruction::Invokeinterface(index, _) => {
+                    let (class, name_and_type, _) = self.either_method_ref(*index)?;
+                    let owner = self.cp.try_get_class(class)?.to_str_lossy();
+                    if self.may_need_nest(&owner) {
+                        let (name, descriptor) = self.member_name(name_and_type)?;
+                        self.check_private_method((&owner, &name, &descriptor), pc)?;
+                    }
+                }
+                Instruction::Invokedynamic(_) => {
+                    let site = IndySite {
+                        method: self.method_id.clone(),
+                        bytecode_offset: self.offsets.byte_offset(pc),
+                    };
+                    if let Some(lambda) = self.lambda_sites.get(&site)
+                        && self.may_need_nest(&lambda.impl_owner)
+                    {
+                        let member = (
+                            lambda.impl_owner.as_str(),
+                            lambda.impl_name.as_str(),
+                            lambda.impl_descriptor.as_str(),
+                        );
+                        self.check_private_method(member, pc)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn may_need_nest(&self, owner: &str) -> bool {
+        owner != self.class_name && !is_library_class(owner)
+    }
+
+    fn member_name(
+        &self,
+        name_and_type: u16,
+    ) -> Result<(Cow<'a, str>, Cow<'a, str>), FrontendError> {
+        let (name, descriptor) = self.cp.try_get_name_and_type(name_and_type)?;
+        Ok((
+            self.cp.try_get_utf8(*name)?.to_str_lossy(),
+            self.cp.try_get_utf8(*descriptor)?.to_str_lossy(),
+        ))
+    }
+
+    fn check_private_method(
+        &self,
+        member: (&str, &str, &str),
+        pc: usize,
+    ) -> Result<(), FrontendError> {
+        let (owner, name, descriptor) = member;
+        match self.metadata.resolve_method(owner, name, descriptor) {
+            Some(found) if found.method.visibility == Visibility::Private => {
+                self.check_nestmate(&found.declarer.name, member, pc)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Refuses a use at `pc` of `member`, a private member that `declarer` declares.
+    fn check_nestmate(
+        &self,
+        declarer: &str,
+        member: (&str, &str, &str),
+        pc: usize,
+    ) -> Result<(), FrontendError> {
+        if declarer == self.class_name || self.metadata.nestmates(self.class_name, declarer) {
+            return Ok(());
+        }
+        // A host that cannot be loaded is what the user has to repair.
+        for class in [self.class_name, declarer] {
+            if let Some(host) = self.metadata.named_nest_host(class) {
+                self.refuse_unloadable(host, self.location_for_pc(pc))?;
+                if self.metadata.get(host).is_none() {
+                    let kind = FindingKind::UnresolvedClass {
+                        class: host.to_owned(),
+                    };
+                    let finding = Finding::unsupported(kind, self.location_for_pc(pc));
+                    return Err(FrontendError::Unsupported(Box::new(finding)));
+                }
+            }
+        }
+        let (owner, name, descriptor) = member;
+        Err(self.unproven_access(owner, name, descriptor, pc))
     }
 
     fn refuse_unloadable(

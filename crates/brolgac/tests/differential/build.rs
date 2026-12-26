@@ -436,7 +436,10 @@ fn library_index_round_trips_every_class() {
     for (i, facts) in index.facts.iter().enumerate() {
         let bytes = index.files.read(i).unwrap_or_else(|e| panic!("{e}"));
         let cf = ristretto_classfile::ClassFile::from_slice(&bytes).unwrap();
-        let parsed = ClassFacts::from_class_file(&cf).unwrap();
+        let mut parsed = ClassFacts::from_class_file(&cf).unwrap();
+        // The index leaves out nests, because no program class is in one with a library class.
+        parsed.nest_host = None;
+        parsed.nest_members.clear();
         assert!(
             *facts == parsed,
             "{}: the index's facts differ from a parse of the file",
@@ -600,6 +603,7 @@ fn library_index_compiles_match_full_parse() {
                         facts,
                     }),
                     &program,
+                    Default::default(),
                     entry,
                     runtime,
                     &indexed,
@@ -4391,7 +4395,7 @@ fn the_agents_guide_takes_a_jar_on_every_class_path() {
 }
 
 #[test]
-fn a_class_nothing_uses_can_fail_the_check_the_agents_guide_names() {
+fn a_class_nothing_uses_fails_only_a_check_without_a_main_class() {
     let work = guide_project(APP_THAT_CALLS_THE_JAR);
     let dir = work.path();
     // Primitive types in patterns are a preview feature in Java 25, so javac marks the class.
@@ -4423,7 +4427,7 @@ fn a_class_nothing_uses_can_fail_the_check_the_agents_guide_names() {
     let guide = printed(&["--agents.md"]);
     for said in [
         "(exit 3: yes; without a main class, a completed check lists gaps and exits 0)",
-        "every class must load; on failure, read stderr",
+        "only a class it needs must load; on failure, read stderr",
     ] {
         assert!(guide.contains(said), "{said:?} is not in:\n{guide}");
     }
@@ -4442,12 +4446,14 @@ fn a_class_nothing_uses_can_fail_the_check_the_agents_guide_names() {
         .position(|word| word == "--main")
         .expect("the check names a main class");
     without_main.drain(main..=main + 1);
-    for command in [check, &without_main] {
-        let out = run_as_written(dir, command);
-        assert_eq!(out.status.code(), Some(3), "{command:?}");
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.contains("error[PreviewClassFile]"), "{stderr}");
-    }
+    let out = run_as_written(dir, check);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains("PreviewClassFile"), "{stderr}");
+    let out = run_as_written(dir, &without_main);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
+    assert!(stderr.contains("error[PreviewClassFile]"), "{stderr}");
 
     // A check of a jar that cannot be read does not complete either.
     fs::write(dir.join("lib.jar"), "not an archive").expect("the jar writes");

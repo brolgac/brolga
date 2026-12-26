@@ -449,6 +449,9 @@ impl Encoder {
             generic_methods,
             clinit_refs,
             lambda_sites,
+            // The library's classes are in nests of their own, which no program class is in.
+            nest_host: _,
+            nest_members: _,
         } = facts;
         self.class_info(info);
         self.len(static_values.len());
@@ -886,6 +889,9 @@ impl Decoder<'_> {
             generic_methods: self.list(|d| Ok((d.method_name()?, d.str()?)))?,
             clinit_refs: self.strs()?,
             lambda_sites: self.list(Self::lambda_site)?,
+            // No program class is in a nest with a library class.
+            nest_host: None,
+            nest_members: Vec::new(),
         })
     }
 
@@ -1086,6 +1092,8 @@ mod tests {
     /// The facts of an empty class, with `values` for its static fields, of which it has none.
     fn facts_with_values(values: Vec<Option<StaticValue>>) -> ClassFacts {
         ClassFacts {
+            nest_host: None,
+            nest_members: Vec::new(),
             info: ClassInfo {
                 name: "A".to_owned(),
                 super_name: None,

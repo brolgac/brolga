@@ -345,6 +345,14 @@ pub enum FindingKind {
     /// which the JVM refuses with `SecurityException`, or the compiler's runtime glue package.
     /// A trace would print such a class's frames as library frames.
     ReservedPackage { class: String },
+    /// The class path holds a file for `class` that no JVM would load it from. A file the
+    /// program does not need is not reported.
+    UnusableClassFile {
+        class: String,
+        /// The file, as `dir/pkg/Name.class` or `jar!pkg/Name.class`.
+        file: String,
+        reason: UnusableReason,
+    },
     /// A class of the program refers to `target`, a class in the compiler's runtime glue package.
     /// No JVM has that class, so the program would stop there with `NoClassDefFoundError`.
     ReservedPackageReference { class: String, target: String },
@@ -691,6 +699,19 @@ impl From<LoadFailure> for FindingKind {
     }
 }
 
+/// Why a class path file cannot supply a class.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[serde(tag = "type")]
+pub enum UnusableReason {
+    /// The bytes are not a class file.
+    Malformed { detail: String },
+    /// The file or jar entry cannot be read.
+    Unreadable { detail: String },
+    /// The file declares another class than its path names, in folder, name or case.
+    Misplaced { declares: String },
+}
+
 /// Where a class names a supertype.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
@@ -902,6 +923,27 @@ impl fmt::Display for FindingKind {
                 f,
                 "the class path defines {class} in a package reserved for the standard library"
             ),
+            Self::UnusableClassFile {
+                class,
+                file,
+                reason,
+            } => match reason {
+                UnusableReason::Malformed { detail } => write!(
+                    f,
+                    "{class} cannot be loaded: {file} is not a readable class file: {detail}"
+                ),
+                UnusableReason::Unreadable { detail } => {
+                    write!(
+                        f,
+                        "{class} cannot be loaded: {file} cannot be read: {detail}"
+                    )
+                }
+                UnusableReason::Misplaced { declares } => write!(
+                    f,
+                    "{class} cannot be loaded: {file} declares {declares}, which is only loaded \
+                     from {declares}.class below a class path entry"
+                ),
+            },
             Self::ReservedPackageReference { class, target } => write!(
                 f,
                 "{class} refers to {target}, a class in a package reserved for the standard \
@@ -1033,9 +1075,8 @@ impl fmt::Display for FindingKind {
                 let separator = if descriptor.starts_with('(') { "" } else { ":" };
                 write!(
                     f,
-                    "{owner}.{name}{separator}{descriptor} no longer matches this instruction, \
-                     and the compiler cannot show that this class may access it, which the JVM \
-                     checks first"
+                    "the compiler cannot show that this class may access \
+                     {owner}.{name}{separator}{descriptor}, which the JVM checks first"
                 )
             }
             Self::DynamicServiceLoad { descriptor } => write!(
@@ -1537,6 +1578,13 @@ mod tests {
             FindingKind::CircularHierarchy { class: s("app/C") },
             FindingKind::ReservedPackage {
                 class: s("java/foo/A"),
+            },
+            FindingKind::UnusableClassFile {
+                class: s("app/C"),
+                file: s("cp/app/C.class"),
+                reason: UnusableReason::Malformed {
+                    detail: s("Unexpected end of input"),
+                },
             },
             FindingKind::ReservedPackageReference {
                 class: s("app/C"),

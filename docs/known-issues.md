@@ -34,7 +34,6 @@ What to watch for in brolgac 0.2.0, and what to do instead. [Differences from th
 - A map from `Collections.checkedMap` lets a value or key of the wrong type through in one call that OpenJDK refuses. Which call isn't known yet. The methods that add or replace entries refuse them (#839).
 - `LinkedList.addAll` with the list itself throws. Add a copy (#816).
 - A class resource can still be read after its stream was closed (#819). Six smaller differences are listed in #828.
-- Class files below a class path folder are all read, wherever they are. A copy such as `backup/Main.class` stops the build with `DuplicateClass`. Keep copies out of the folder (#818).
 - A program that drops many objects of one size and then makes many of another can need more memory than on OpenJDK. Set a larger heap limit (#812).
 - If you override `LogRecord.getSourceClassName()`, return a stable value. A getter that changes on each call can put a different source in the log than on OpenJDK.
 

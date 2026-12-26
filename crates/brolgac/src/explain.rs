@@ -809,7 +809,7 @@ fn human_message(kind: &FindingKind) -> String {
         } => {
             let separator = if descriptor.starts_with('(') { "" } else { ":" };
             format!(
-                "{owner}.{name}{separator}{} no longer matches this instruction, and the compiler cannot show that this class may access it, which the JVM checks first",
+                "the compiler cannot show that this class may access {owner}.{name}{separator}{}, which the JVM checks first",
                 java_descriptor(descriptor)
             )
         }
