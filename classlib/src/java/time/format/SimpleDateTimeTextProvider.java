@@ -344,8 +344,9 @@ final class SimpleDateTimeTextProvider extends DateTimeTextProvider {
      * any other. A null calendar type throws, as on the JDK.
      */
     private static String eraTextName(Chronology chrono) {
-        boolean builtIn = chrono == JapaneseChronology.INSTANCE || chrono == ThaiBuddhistChronology.INSTANCE
-                || chrono == MinguoChronology.INSTANCE;
+        // By class: reading an INSTANCE would link that chronology into every program that prints text.
+        boolean builtIn = chrono instanceof JapaneseChronology || chrono instanceof ThaiBuddhistChronology
+                || chrono instanceof MinguoChronology;
         return builtIn ? chrono.getId() : Objects.requireNonNull(chrono.getCalendarType());
     }
 

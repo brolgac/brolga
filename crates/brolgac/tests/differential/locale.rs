@@ -85,6 +85,11 @@ fn region_overrides_keep_only_matching_number_data() {
 }
 
 #[test]
+fn region_overrides_select_the_exponent_symbol() {
+    assert_fixture_parity_all_modes("LocaleRegionSymbols", &[]);
+}
+
+#[test]
 fn currency_text_uses_root_data_for_unmatched_scripts() {
     assert_fixture_parity_all_modes("ScriptCurrencyData", &[]);
 }

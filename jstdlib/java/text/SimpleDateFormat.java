@@ -409,18 +409,24 @@ public class SimpleDateFormat extends DateFormat {
         switch (letter) {
             case 'G' -> {
                 requireText(eraFormatItem());
-                out.append(symbols.eras[c.get(Calendar.ERA)]);
+                // A null name writes nothing, here and below (fixture FormatNulls).
+                out.append(Objects.toString(symbols.eras[c.get(Calendar.ERA)], ""));
             }
             case 'y' -> year(c.get(Calendar.YEAR), count, out);
             case 'Y' -> year(c.isWeekDateSupported() ? c.getWeekYear() : c.get(Calendar.YEAR), count, out);
             case 'M', 'L' -> {
                 int month = c.get(Calendar.MONTH);
+                String name = null;
                 if (count >= 4) {
                     symbols.requireValue(fullMonthItem(letter), month + 1);
-                    out.append(symbols.months[month]);
+                    name = symbols.months[month];
                 } else if (count == 3) {
                     requireText(LocaleSupport.DateTimeItem.MONTH_SHORT);
-                    out.append(symbols.shortMonths[month]);
+                    name = symbols.shortMonths[month];
+                }
+                // A null month name leaves the number (fixture FormatNulls).
+                if (name != null) {
+                    out.append(name);
                 } else {
                     number(month + 1, count, out);
                 }
@@ -428,7 +434,7 @@ public class SimpleDateFormat extends DateFormat {
             case 'E' -> {
                 int day = c.get(Calendar.DAY_OF_WEEK);
                 requireText(count >= 4 ? fullDayItem() : LocaleSupport.DateTimeItem.DAY_SHORT);
-                out.append(count >= 4 ? symbols.weekdays[day] : symbols.shortWeekdays[day]);
+                out.append(Objects.toString(count >= 4 ? symbols.weekdays[day] : symbols.shortWeekdays[day], ""));
             }
             case 'u' -> {
                 int day = c.get(Calendar.DAY_OF_WEEK);
@@ -436,7 +442,7 @@ public class SimpleDateFormat extends DateFormat {
             }
             case 'a' -> {
                 requireText(LocaleSupport.DateTimeItem.AM_PM);
-                out.append(symbols.ampms[c.get(Calendar.AM_PM)]);
+                out.append(Objects.toString(symbols.ampms[c.get(Calendar.AM_PM)], ""));
             }
             case 'k' -> {
                 int hour = c.get(Calendar.HOUR_OF_DAY);
@@ -778,7 +784,8 @@ public class SimpleDateFormat extends DateFormat {
                     continue;
                 }
                 String name = names[i];
-                if (name.length() > bestLength && text.regionMatches(true, start, name, 0, name.length())) {
+                if (name != null && name.length() > bestLength
+                        && text.regionMatches(true, start, name, 0, name.length())) {
                     best = i;
                     bestLength = name.length();
                 }
@@ -966,7 +973,7 @@ public class SimpleDateFormat extends DateFormat {
 
     private static String[] row(String[][] rows, String id) {
         for (String[] row : rows) {
-            if (row[0].equals(id)) {
+            if (id.equals(row[0])) {
                 return row;
             }
         }
