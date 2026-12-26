@@ -127,9 +127,13 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
         }
     }
 
-    // Copies the elements into a new Object[], which Arrays.copyOf would make through reflection.
+    // A new Object[] of the list's elements, null after them. Where the copy takes exactly size
+    // elements of the array, it is filled without being zeroed first.
     @SuppressWarnings("unchecked")
     private E[] copyArray(int length) {
+        if (length == size || size == array.length) {
+            return Arrays.copyOf(array, length);
+        }
         E[] copy = (E[]) new Object[length];
         System.arraycopy(array, 0, copy, 0, size);
         return copy;

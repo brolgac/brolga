@@ -51,7 +51,7 @@ use std::{
     collections::HashMap,
     ffi::{CStr, c_char},
     fmt::{self, Write as _},
-    mem::{offset_of, size_of},
+    mem::{MaybeUninit, offset_of, size_of},
     ptr, slice,
     sync::{
         OnceLock,
@@ -63,7 +63,7 @@ use crate::gc::{
     ARRAY_PAYLOAD_OFFSET, CLASS_FLAG_ARRAY, CLASS_FLAG_INTERFACE, CLASS_FLAG_PRIMITIVE,
     CLASS_FLAG_STRING, CLASS_MODIFIERS_SHIFT, ClassMeta, EMPTY_EULER_INTERVAL, EnumValues,
     ITableEntry, JrtArrayHeader, JrtClassHeader, JrtObjectHeader, JrtStringHeader,
-    RuntimeClassMetas, THROWABLE_CAUSE_OFFSET, THROWABLE_CAUSE_SET_OFFSET,
+    RuntimeClassMetas, STRING_PAYLOAD_OFFSET, THROWABLE_CAUSE_OFFSET, THROWABLE_CAUSE_SET_OFFSET,
     THROWABLE_DETAIL_MSG_OFFSET, THROWABLE_STACK_TRACE_DISABLED_OFFSET,
     THROWABLE_SUPPRESSED_OFFSET, THROWABLE_SUPPRESSION_DISABLED_OFFSET, alloc_string_from_utf16,
     alloc_string_with, get_or_alloc_class_object, get_pending_exception, intern_string_utf16,
@@ -592,28 +592,31 @@ fn alloc_string_from_fmt(args: fmt::Arguments<'_>) -> *mut JrtObjectHeader {
             Ok(())
         }
     }
-    struct Fill<'a>(slice::IterMut<'a, u16>);
+    struct Fill<'a>(slice::IterMut<'a, MaybeUninit<u16>>);
     impl fmt::Write for Fill<'_> {
         fn write_str(&mut self, s: &str) -> fmt::Result {
             for unit in s.encode_utf16() {
-                *self
-                    .0
+                self.0
                     .next()
-                    .expect("a message formats to the same length twice") = unit;
+                    .expect("a message formats to the same length twice")
+                    .write(unit);
             }
             Ok(())
         }
     }
     let mut count = Count(0);
     fmt::write(&mut count, args).expect("message formatting does not fail");
-    alloc_string_with(count.0, |units| {
-        let mut fill = Fill(units.iter_mut());
-        fmt::write(&mut fill, args).expect("message formatting does not fail");
-        assert!(
-            fill.0.next().is_none(),
-            "a message formats to the same length twice"
-        );
-    })
+    // SAFETY: the closure panics unless the message fills every unit.
+    unsafe {
+        alloc_string_with(count.0, |units| {
+            let mut fill = Fill(units.iter_mut());
+            fmt::write(&mut fill, args).expect("message formatting does not fail");
+            assert!(
+                fill.0.next().is_none(),
+                "a message formats to the same length twice"
+            );
+        })
+    }
 }
 
 /// Throws a fresh instance of the built-in exception `meta`, with the message `msg` formats.
@@ -3082,6 +3085,72 @@ pub unsafe extern "C" fn jrt_string_from_chars(
     unsafe { gc::alloc_substring(value.cast_mut(), begin, begin + count as usize) }
 }
 
+/// A new `char[]` of `this`'s units, for `String.toCharArray` of a long string.
+///
+/// # Safety
+/// `this` must be a valid `String`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_string_to_char_array(
+    this: *mut JrtObjectHeader,
+) -> *mut JrtObjectHeader {
+    let _entry = enter_runtime_entry!(jrt_string_to_char_array);
+    const { assert!(STRING_PAYLOAD_OFFSET == ARRAY_PAYLOAD_OFFSET) }
+    let meta = runtime_class_meta(|m| m.char_array);
+    // SAFETY: A string holds `length` code units where a `char[]` holds its elements, and its
+    // length is where an array has its own, so it is copied as an array of them.
+    unsafe {
+        let length = (*(this as *const JrtStringHeader)).length;
+        gc::alloc_array_copy(meta, this, 0, length)
+    }
+}
+
+/// `String.repeat`: `count` copies of `this`. `String` handles the counts and lengths that need
+/// no new string, and refuses a result longer than an `int` can say.
+///
+/// # Safety
+/// `this` must be a valid `String`, not empty, and `count` at least 2.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_string_repeated(
+    this: *mut JrtObjectHeader,
+    count: i32,
+) -> *mut JrtObjectHeader {
+    let _entry = enter_runtime_entry!(jrt_string_repeated);
+    // SAFETY: `this` is a valid string.
+    let units = unsafe { string_utf16_slice(this) };
+    let length = units.len() * count as usize;
+    // The longest result is that of the longest `char[]`, as for the JDK's other long strings.
+    if length > gc::MAX_ARRAY_LENGTH as usize {
+        gc::throw_array_size_limit();
+        return ptr::null_mut();
+    }
+    // `this` is rooted while the result allocates; the collector does not move it.
+    with_gc_roots([this], |_| {
+        // SAFETY: the first copy and the ones after it reach the end of `out`.
+        unsafe {
+            alloc_string_with(length, |out| {
+                if let [unit] = units {
+                    out.fill(MaybeUninit::new(*unit));
+                    return;
+                }
+                out[..units.len()].write_copy_of_slice(units);
+                // Doubling a short block, then copying that block, which stays in the cache.
+                let mut done = units.len();
+                while done < out.len() && done < 2048 {
+                    let more = done.min(out.len() - done);
+                    out.copy_within(..more, done);
+                    done += more;
+                }
+                let block = done;
+                while done < out.len() {
+                    let more = block.min(out.len() - done);
+                    out.copy_within(..more, done);
+                    done += more;
+                }
+            })
+        }
+    })
+}
+
 /// Copies `length` units of `this` from `begin` into the `char[]` `dst` at `dst_begin`.
 /// `String` checks both ranges before calling.
 ///
@@ -4066,11 +4135,14 @@ pub unsafe extern "C" fn jrt_string_replace_char(
     }
     // `this` is rooted while the result allocates; the collector does not move it.
     with_gc_roots([this], |_| {
-        alloc_string_with(units.len(), |replaced| {
-            for (out, &unit) in replaced.iter_mut().zip(units) {
-                *out = if unit == old_u { new_u } else { unit };
-            }
-        })
+        // SAFETY: `replaced` is as long as `units`, so the loop writes all of it.
+        unsafe {
+            alloc_string_with(units.len(), |replaced| {
+                for (out, &unit) in replaced.iter_mut().zip(units) {
+                    out.write(if unit == old_u { new_u } else { unit });
+                }
+            })
+        }
     })
 }
 
@@ -4085,34 +4157,35 @@ pub unsafe extern "C" fn jrt_array_clone(arr: *mut JrtObjectHeader) -> *mut JrtO
         return ptr::null_mut();
     }
     // SAFETY: `arr` is a non-null `JrtArrayHeader` with a valid static array `ClassMeta`.
-    let (meta, len, byte_len) = unsafe {
+    let (meta, len) = unsafe {
         let hdr = arr as *const JrtArrayHeader;
-        let meta = (*hdr).class_meta;
-        assert!(
-            !meta.is_null(),
-            "jrt_array_clone called on array with null ClassMeta"
-        );
-        let len = (*hdr).length;
-        let byte_len = (len as usize) * ((*meta).elem_size as usize);
-        (meta, len, byte_len)
+        ((*hdr).class_meta, (*hdr).length)
     };
+    assert!(
+        !meta.is_null(),
+        "jrt_array_clone called on array with null ClassMeta"
+    );
+    // SAFETY: A copy of the whole array, with the array's own class.
+    unsafe { gc::alloc_array_copy(meta, arr, 0, len) }
+}
 
-    with_gc_roots([arr], |_| {
-        // SAFETY: `meta` is the source array's valid static `ClassMeta`.
-        let cloned = unsafe { jrt_alloc_array(meta, len) };
-        if !cloned.is_null() && byte_len > 0 {
-            // SAFETY: Both arrays hold `byte_len` element bytes starting at `ARRAY_PAYLOAD_OFFSET`
-            // and do not overlap.
-            unsafe {
-                ptr::copy_nonoverlapping(
-                    (arr as *const u8).add(ARRAY_PAYLOAD_OFFSET),
-                    (cloned as *mut u8).add(ARRAY_PAYLOAD_OFFSET),
-                    byte_len,
-                );
-            }
-        }
-        cloned
-    })
+/// A new array of `src`'s class with `length` elements: those of `src` from `from` on, as many as
+/// there are, and zeros after them. `Arrays.copyOf` and `copyOfRange` check their arguments
+/// before they call this.
+///
+/// # Safety
+/// `src` must be a valid array with `0 <= from <= src.length`, and `length` not negative.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_arrays_copy(
+    src: *mut JrtObjectHeader,
+    from: i32,
+    length: i32,
+) -> *mut JrtObjectHeader {
+    let _entry = enter_runtime_entry!(jrt_arrays_copy);
+    // SAFETY: `src` is a valid array, per the caller.
+    let meta = unsafe { (*src).class_meta };
+    // SAFETY: The copy has the source's own class, and the caller checked the range.
+    unsafe { gc::alloc_array_copy(meta, src, from, length) }
 }
 
 /// Allocates a multidimensional array for `multianewarray`. `counts` holds `dims` lengths,
@@ -4283,33 +4356,36 @@ impl Piece<'_> {
 /// does not move objects. Null with `OutOfMemoryError` pending when the string cannot be
 /// allocated.
 pub(crate) fn alloc_string_joined(pieces: &[Piece<'_>]) -> *mut JrtObjectHeader {
-    alloc_string_with(pieces.iter().map(Piece::len).sum(), |units| {
-        let mut at = 0;
-        for piece in pieces {
-            match piece {
-                Piece::Text(text) => {
-                    for unit in text.encode_utf16() {
-                        units[at] = unit;
-                        at += 1;
-                    }
-                }
-                Piece::ClassName(name) => {
-                    let mut pair = [0u16; 2];
-                    for ch in name.chars() {
-                        let ch = if ch == '/' { '.' } else { ch };
-                        for &unit in ch.encode_utf16(&mut pair).iter() {
-                            units[at] = unit;
+    // SAFETY: the pieces are as long together as `units`, and each is written after the one before.
+    unsafe {
+        alloc_string_with(pieces.iter().map(Piece::len).sum(), |units| {
+            let mut at = 0;
+            for piece in pieces {
+                match piece {
+                    Piece::Text(text) => {
+                        for unit in text.encode_utf16() {
+                            units[at].write(unit);
                             at += 1;
                         }
                     }
-                }
-                Piece::Units(copied) => {
-                    units[at..at + copied.len()].copy_from_slice(copied);
-                    at += copied.len();
+                    Piece::ClassName(name) => {
+                        let mut pair = [0u16; 2];
+                        for ch in name.chars() {
+                            let ch = if ch == '/' { '.' } else { ch };
+                            for &unit in ch.encode_utf16(&mut pair).iter() {
+                                units[at].write(unit);
+                                at += 1;
+                            }
+                        }
+                    }
+                    Piece::Units(copied) => {
+                        units[at..at + copied.len()].write_copy_of_slice(copied);
+                        at += copied.len();
+                    }
                 }
             }
-        }
-    })
+        })
+    }
 }
 
 /// The interned string for a class's name with dots, or null with `OutOfMemoryError` pending
@@ -4349,11 +4425,14 @@ fn intern_ascii(text: &str) -> *mut JrtObjectHeader {
 /// A Java string holding `text`, made without the Rust heap. Null with `OutOfMemoryError`
 /// pending when the string cannot be allocated.
 fn alloc_string_from_str(text: &str) -> *mut JrtObjectHeader {
-    alloc_string_with(text.encode_utf16().count(), |units| {
-        for (unit, encoded) in units.iter_mut().zip(text.encode_utf16()) {
-            *unit = encoded;
-        }
-    })
+    // SAFETY: `units` is as long as the encoded text, so the loop writes all of it.
+    unsafe {
+        alloc_string_with(text.encode_utf16().count(), |units| {
+            for (unit, encoded) in units.iter_mut().zip(text.encode_utf16()) {
+                unit.write(encoded);
+            }
+        })
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -4951,7 +5030,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 419 } else { 418 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 422 } else { 421 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -5875,6 +5954,13 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             .with_throws(RuntimeThrows::RECV_NPE),
             rt1("jrt_array_clone", jrt_array_clone, MayThrow::Yes)
                 .with_throws(RuntimeThrows::RECV_NPE),
+            rt3("jrt_arrays_copy", jrt_arrays_copy, MayThrow::Yes),
+            rt1(
+                "jrt_string_to_char_array",
+                jrt_string_to_char_array,
+                MayThrow::Yes,
+            ),
+            rt2("jrt_string_repeated", jrt_string_repeated, MayThrow::Yes),
             rt3("jrt_multianewarray", jrt_multianewarray, MayThrow::Yes).with_throws(
                 RuntimeThrows::exact(&["java/lang/NegativeArraySizeException"]),
             ),
@@ -8198,7 +8284,10 @@ mod tests {
         crate::gc::throw_out_of_memory();
         take_pending();
 
-        let made = crate::gc::alloc_string_with(past, |_| panic!("an oversized string is filled"));
+        // SAFETY: the closure never returns.
+        let made = unsafe {
+            crate::gc::alloc_string_with(past, |_| panic!("an oversized string is filled"))
+        };
         assert!(made.is_null());
         assert_eq!(take_pending(), overflow);
 
@@ -8555,6 +8644,9 @@ mod tests {
             "jrt_fs_write",
             "jrt_reference_init",
             "jrt_string_decode_single",
+            "jrt_arrays_copy",
+            "jrt_string_repeated",
+            "jrt_string_to_char_array",
         ];
 
         for spec in runtime_fn_specs() {
@@ -8907,13 +8999,16 @@ mod tests {
         for len in [4usize, 4096] {
             // The earlier round's string is garbage now.
             crate::gc::jrt_gc_collect();
-            let made = gc::alloc_string_with(len, |units| {
-                let before = crate::gc::JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed);
-                crate::gc::jrt_gc_collect();
-                let after = crate::gc::JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed);
-                assert_eq!(after, before, "{len} units");
-                units.fill(0x41);
-            });
+            // SAFETY: the closure ends by filling all of `units`.
+            let made = unsafe {
+                gc::alloc_string_with(len, |units| {
+                    let before = crate::gc::JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed);
+                    crate::gc::jrt_gc_collect();
+                    let after = crate::gc::JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed);
+                    assert_eq!(after, before, "{len} units");
+                    units.fill(MaybeUninit::new(0x41));
+                })
+            };
             // SAFETY: `made` is a valid string.
             let units = unsafe { string_utf16_slice(made) };
             assert!(units.len() == len && units.iter().all(|&unit| unit == 0x41));

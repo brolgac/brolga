@@ -497,10 +497,18 @@ public final class String implements Serializable, Comparable<String>, CharSeque
     }
 
     public char[] toCharArray() {
-        char[] array = new char[length()];
-        copyChars(this, 0, array, 0, array.length);
+        int length = length();
+        // The runtime fills a long array without zeroing it first. A short one is quicker to
+        // allocate and fill here.
+        if (length >= 48) {
+            return charsOf(this);
+        }
+        char[] array = new char[length];
+        copyChars(this, 0, array, 0, length);
         return array;
     }
+
+    private static native char[] charsOf(String text);
 
     @Override
     public IntStream chars() {
@@ -995,50 +1003,18 @@ public final class String implements Serializable, Comparable<String>, CharSeque
         if (count < 0) {
             throw new IllegalArgumentException("count is negative: " + count);
         }
+        // One copy is this string itself, even when it is empty and not "" (DocumentedMethods).
         if (count == 1) {
             return this;
         }
-        int length = length();
-        if (length == 0 || count == 0) {
+        if (count == 0 || isEmpty()) {
             return "";
         }
-        if ((long) length * count > Integer.MAX_VALUE) {
-            throw new OutOfMemoryError("Required length exceeds implementation limit");
-        }
-        var chars = new char[length * count];
-        if (length == 1) {
-            Arrays.fill(chars, charAt(0));
-        } else {
-            // The filling is chosen by the times of tests/probes/RepeatFillBench.java. First a
-            // block of whole copies at the start, about blockSize characters and at least one
-            // copy; then that block, as one range, as often as the rest takes it. The block
-            // stays small, so what is copied from stays close however long the result is.
-            // Every index stays at or below chars.length, apart from one in the strided loop,
-            // which stays below blockSize + mostStrided.
-            final int blockSize = 256;
-            final int mostStrided = 4;
-            int block = length * Math.min(count, Math.max(1, blockSize / length));
-            if (length <= mostStrided) {
-                // A call per copy costs more than these few characters do.
-                for (int i = 0; i < length; i++) {
-                    char c = charAt(i);
-                    for (int at = i; at < block; at += length) {
-                        chars[at] = c;
-                    }
-                }
-            } else {
-                for (int at = 0; at < block; at += length) {
-                    copyChars(this, 0, chars, at, length);
-                }
-            }
-            for (int at = block; at < chars.length;) {
-                int n = Math.min(block, chars.length - at);
-                System.arraycopy(chars, 0, chars, at, n);
-                at += n;
-            }
-        }
-        return fromChars(chars, 0, chars.length);
+        return repeated(this, count);
     }
+
+    // count copies of text, which is not empty, for a count of at least 2.
+    private static native String repeated(String text, int count);
 
     public String translateEscapes() {
         if (indexOf('\\') < 0) {

@@ -17,7 +17,7 @@ use std::{
     alloc::{Layout, alloc, alloc_zeroed, dealloc},
     cell::UnsafeCell,
     collections::HashMap,
-    mem::offset_of,
+    mem::{MaybeUninit, offset_of},
     ptr, slice,
     sync::{
         OnceLock,
@@ -737,6 +737,8 @@ pub struct RuntimeClassMetas {
     pub soe: *const ClassMeta,
     /// `long[]`, which holds a throwable's captured return addresses.
     pub long_array: *const ClassMeta,
+    /// `char[]`, which `String.toCharArray()` returns.
+    pub char_array: *const ClassMeta,
     /// `IncompatibleClassChangeError`, which a receiver that lacks an interface throws.
     pub icce: *const ClassMeta,
     /// `IllegalAccessError`, which `invokespecial` in an interface throws for such a receiver.
@@ -763,6 +765,7 @@ impl RuntimeClassMetas {
             oom: ptr::null(),
             soe: ptr::null(),
             long_array: ptr::null(),
+            char_array: ptr::null(),
             icce: ptr::null(),
             illegal_access: ptr::null(),
         }
@@ -1204,6 +1207,29 @@ fn carve_slab(state: &mut GcState, slab: *mut u8, class_idx: usize) -> *mut GcHe
 /// releasing the GC state.
 #[inline]
 fn alloc_raw(state: &mut GcState, payload_size: usize, entry_fp: usize) -> *mut JrtObjectHeader {
+    alloc_payload::<true>(state, payload_size, entry_fp)
+}
+
+/// As `alloc_raw`, but the payload holds whatever the memory held, for a caller that writes all
+/// of it. A debug build fills it with the poison byte, so that a byte left unwritten shows.
+///
+/// The caller writes the whole aligned payload, the object's header included, before anything
+/// that could collect and before the object can be reached.
+#[inline]
+fn alloc_unfilled(
+    state: &mut GcState,
+    payload_size: usize,
+    entry_fp: usize,
+) -> *mut JrtObjectHeader {
+    let obj = alloc_payload::<false>(state, payload_size, entry_fp);
+    poison_unfilled(obj, payload_size);
+    obj
+}
+
+/// The allocation that cannot collect, and so needs neither roots nor the collector's state: a
+/// free slot of a slab size class under the threshold. Null when there is none.
+#[inline]
+fn pop_free_slot<const ZEROED: bool>(payload_size: usize) -> *mut JrtObjectHeader {
     let aligned_payload = align_gc_payload(payload_size);
     let total_size = GC_HEADER_SIZE + aligned_payload;
     let bytes_live = JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed);
@@ -1221,7 +1247,9 @@ fn alloc_raw(state: &mut GcState, payload_size: usize, entry_fp: usize) -> *mut 
                 let hdr = hdr as *mut GcHeader;
                 write_slab_header(hdr, total_size);
                 let payload = header_to_payload(hdr);
-                ptr::write_bytes(payload as *mut u8, 0, aligned_payload);
+                if ZEROED {
+                    ptr::write_bytes(payload as *mut u8, 0, aligned_payload);
+                }
                 JRT_GC_ALLOC
                     .bytes_live
                     .store(bytes_live + total_size, Ordering::Relaxed);
@@ -1229,11 +1257,46 @@ fn alloc_raw(state: &mut GcState, payload_size: usize, entry_fp: usize) -> *mut 
             }
         }
     }
-    alloc_slow(state, payload_size, entry_fp)
+    ptr::null_mut()
+}
+
+/// Fills an unfilled allocation with the poison byte in a debug build.
+#[inline]
+fn poison_unfilled(obj: *mut JrtObjectHeader, payload_size: usize) {
+    if cfg!(debug_assertions) && !obj.is_null() {
+        // SAFETY: A fresh allocation holds the aligned payload.
+        unsafe {
+            ptr::write_bytes(
+                obj.cast::<u8>(),
+                GC_POISON_BYTE,
+                align_gc_payload(payload_size),
+            );
+        }
+    }
+}
+
+/// The allocation behind `alloc_raw` and `alloc_unfilled`; `ZEROED` says whether the payload is
+/// cleared.
+#[inline]
+fn alloc_payload<const ZEROED: bool>(
+    state: &mut GcState,
+    payload_size: usize,
+    entry_fp: usize,
+) -> *mut JrtObjectHeader {
+    let obj = pop_free_slot::<ZEROED>(payload_size);
+    if !obj.is_null() {
+        return obj;
+    }
+    alloc_slow(state, payload_size, ZEROED, entry_fp)
 }
 
 #[inline(never)]
-fn alloc_slow(state: &mut GcState, payload_size: usize, entry_fp: usize) -> *mut JrtObjectHeader {
+fn alloc_slow(
+    state: &mut GcState,
+    payload_size: usize,
+    zeroed: bool,
+    entry_fp: usize,
+) -> *mut JrtObjectHeader {
     let aligned_payload = align_gc_payload(payload_size);
     let total_size = GC_HEADER_SIZE + aligned_payload;
 
@@ -1265,15 +1328,16 @@ fn alloc_slow(state: &mut GcState, payload_size: usize, entry_fp: usize) -> *mut
 
     // When the system allocator refuses, the allocation collects once and asks again. A
     // reserve scope then draws on the cushion.
+    let clear = if zeroed { aligned_payload } else { 0 };
     let (hdr, placement) = loop {
-        match place(state, total_size, aligned_payload) {
+        match place(state, total_size, clear) {
             Ok(placed) => break placed,
             Err(_) if !collected => {
                 collect_locked(state, entry_fp);
                 collected = true;
             }
             Err(_) if in_reserve && !state.cushion.blocks.is_empty() => {
-                if let Some(placed) = place_from_cushion(state, total_size, aligned_payload) {
+                if let Some(placed) = place_from_cushion(state, total_size, clear) {
                     break placed;
                 }
             }
@@ -1333,11 +1397,12 @@ enum Placement {
 
 /// Takes a free slot of `total_size`'s size class, carving a new slab when the class has none,
 /// or a block of its own for a large object. Returns the layout the system allocator refused
-/// otherwise.
+/// otherwise. `clear` is the number of payload bytes to zero: all of the aligned payload, or 0
+/// for an allocation the caller fills.
 fn place(
     state: &mut GcState,
     total_size: usize,
-    aligned_payload: usize,
+    clear: usize,
 ) -> Result<(*mut GcHeader, Placement), Layout> {
     if let Some(class_idx) = size_class_for(total_size) {
         let block = JRT_GC_ALLOC.free_lists[class_idx].load(Ordering::Relaxed);
@@ -1354,16 +1419,16 @@ fn place(
             }
             slab
         };
-        // SAFETY: `hdr` owns at least `GC_HEADER_SIZE + aligned_payload` bytes.
+        // SAFETY: `hdr` owns at least `GC_HEADER_SIZE + clear` bytes.
         unsafe {
             let payload = header_to_payload(hdr) as *mut u8;
-            ptr::write_bytes(payload, 0, aligned_payload);
+            ptr::write_bytes(payload, 0, clear);
         }
         Ok((hdr, Placement::Slab))
     } else {
         let layout = large_layout(counted_size(total_size));
         // SAFETY: The layout is non-zero.
-        let raw = unsafe { system_alloc(layout, true) };
+        let raw = unsafe { system_alloc(layout, clear != 0) };
         if raw.is_null() {
             return Err(layout);
         }
@@ -1383,21 +1448,20 @@ fn place(
 fn place_from_cushion(
     state: &mut GcState,
     total_size: usize,
-    aligned_payload: usize,
+    clear: usize,
 ) -> Option<(*mut GcHeader, Placement)> {
     let block = state.cushion.blocks.pop().expect("the caller saw a block");
     match size_class_for(total_size) {
         Some(class_idx) => {
             // Arming the cushion and every refill keep room in the slab list for each block.
             let hdr = carve_slab(state, block, class_idx);
-            // SAFETY: `hdr` is the slab's first slot, at least `GC_HEADER_SIZE +
-            // aligned_payload` bytes.
-            unsafe { ptr::write_bytes(header_to_payload(hdr) as *mut u8, 0, aligned_payload) };
+            // SAFETY: `hdr` is the slab's first slot, at least `GC_HEADER_SIZE + clear` bytes.
+            unsafe { ptr::write_bytes(header_to_payload(hdr) as *mut u8, 0, clear) };
             Some((hdr, Placement::Slab))
         }
         None => {
             state.cushion.give_back(block);
-            place(state, total_size, aligned_payload).ok()
+            place(state, total_size, clear).ok()
         }
     }
 }
@@ -2647,6 +2711,82 @@ fn string_meta(state: &GcState) -> *const ClassMeta {
     meta
 }
 
+/// Zeroes the last word of the aligned payload of an unfilled string of `len` code units, so that
+/// its padding is zero once the header and the units are written over the rest.
+///
+/// # Safety
+/// `obj` must be an allocation of a string of `len` code units, none of it written yet.
+unsafe fn clear_string_padding(obj: *mut JrtObjectHeader, len: usize) {
+    let words = align_gc_payload(STRING_PAYLOAD_OFFSET + len * 2) / size_of::<u64>();
+    // SAFETY: The aligned payload is that many 8-byte words, at least two.
+    unsafe { obj.cast::<u64>().add(words - 1).write(0) };
+}
+
+/// Allocates a new array of the class `meta` with `length` elements: the elements of `src` from
+/// `from` on, as many as there are up to `length`, and zeros after them. The array is filled
+/// before anything can collect. Fails as `jrt_alloc_array` does.
+///
+/// # Safety
+/// `src` must be a valid array with `0 <= from <= src.length`, and `meta` an array class record
+/// with `src`'s element size whose elements can hold each of `src`'s. `length` is not negative.
+pub(crate) unsafe fn alloc_array_copy(
+    meta: *const ClassMeta,
+    src: *mut JrtObjectHeader,
+    from: i32,
+    length: i32,
+) -> *mut JrtObjectHeader {
+    const { assert!(size_of::<JrtArrayHeader>() <= ARRAY_PAYLOAD_OFFSET) }
+    assert!(length >= 0, "the caller refused a negative length");
+    if length > MAX_ARRAY_LENGTH {
+        throw_array_size_limit();
+        return ptr::null_mut();
+    }
+    // SAFETY: The caller passes a valid record and a valid array.
+    let (elem_size, src_len) = unsafe {
+        (
+            (*meta).elem_size as usize,
+            (*src.cast::<JrtArrayHeader>()).length,
+        )
+    };
+    assert!(0 <= from && from <= src_len);
+    let entry_fp = current_frame_pointer();
+    let payload_size = ARRAY_PAYLOAD_OFFSET + length as usize * elem_size;
+    let mut obj = pop_free_slot::<false>(payload_size);
+    if obj.is_null() {
+        // `src` is rooted while the allocation may collect; the collector does not move it.
+        obj = with_gc_roots([src], |_| {
+            with_gc(|state| alloc_unfilled(state, payload_size, entry_fp))
+        });
+    } else {
+        poison_unfilled(obj, payload_size);
+    }
+    if obj.is_null() {
+        throw_out_of_memory();
+        return obj;
+    }
+    let copied = length.min(src_len - from) as usize * elem_size;
+    // SAFETY: `obj` is unfilled with `payload_size` bytes, the header and the copy fit in them,
+    // and the elements copied lie inside `src`. Nothing here can collect.
+    unsafe {
+        ptr::write_bytes(obj.cast::<u8>(), 0, ARRAY_PAYLOAD_OFFSET);
+        let header = obj.cast::<JrtArrayHeader>();
+        (*header).class_meta = meta;
+        (*header).length = length;
+        let skipped = from as usize * elem_size;
+        let elements = src.cast::<u8>().add(ARRAY_PAYLOAD_OFFSET).add(skipped);
+        let dst = obj.cast::<u8>().add(ARRAY_PAYLOAD_OFFSET);
+        let end = align_gc_payload(payload_size) - ARRAY_PAYLOAD_OFFSET;
+        // Neither call is made for nothing, which is most of what a short copy would cost.
+        if copied != 0 {
+            ptr::copy_nonoverlapping(elements, dst, copied);
+        }
+        if end != copied {
+            ptr::write_bytes(dst.add(copied), 0, end - copied);
+        }
+    }
+    obj
+}
+
 /// Allocates a new `java.lang.String` object from UTF-16 code units.
 pub fn alloc_string_from_utf16(units: &[u16]) -> *mut JrtObjectHeader {
     if units.len() > MAX_STRING_LENGTH {
@@ -2657,7 +2797,7 @@ pub fn alloc_string_from_utf16(units: &[u16]) -> *mut JrtObjectHeader {
     let payload_size = 16 + units.len() * 2;
     let obj = with_gc(|state| {
         let meta = string_meta(state);
-        let obj = alloc_raw(state, payload_size, entry_fp);
+        let obj = alloc_unfilled(state, payload_size, entry_fp);
         if !obj.is_null() {
             // SAFETY: `obj` is freshly allocated with 16 header bytes followed by `units.len()`
             // `u16`s.
@@ -2671,10 +2811,16 @@ pub fn alloc_string_from_utf16(units: &[u16]) -> *mut JrtObjectHeader {
     obj
 }
 
-/// Allocates a `java.lang.String` of `len` code units, which `fill` writes. On failure `fill` is
+/// Allocates a `java.lang.String` of `len` code units, all of which `fill` writes. On failure `fill` is
 /// not called, the result is null, and `OutOfMemoryError` is pending. A `len` over
 /// `MAX_STRING_LENGTH` fails before any allocation.
-pub fn alloc_string_with(len: usize, fill: impl FnOnce(&mut [u16])) -> *mut JrtObjectHeader {
+///
+/// # Safety
+/// `fill` must write every unit it is given before it returns. They hold whatever the memory held.
+pub unsafe fn alloc_string_with(
+    len: usize,
+    fill: impl FnOnce(&mut [MaybeUninit<u16>]),
+) -> *mut JrtObjectHeader {
     if len > MAX_STRING_LENGTH {
         throw_string_length_overflow();
         return ptr::null_mut();
@@ -2682,11 +2828,14 @@ pub fn alloc_string_with(len: usize, fill: impl FnOnce(&mut [u16])) -> *mut JrtO
     let entry_fp = current_frame_pointer();
     let obj = with_gc(|state| {
         let meta = string_meta(state);
-        let obj = alloc_raw(state, 16 + len * 2, entry_fp);
+        let obj = alloc_unfilled(state, 16 + len * 2, entry_fp);
         if !obj.is_null() {
             // SAFETY: `obj` is a fresh allocation of a 16-byte string header followed by `len`
-            // zeroed code units.
-            unsafe { write_string_header(obj, meta, len) };
+            // code units, which `fill` writes below.
+            unsafe {
+                clear_string_padding(obj, len);
+                write_string_header(obj, meta, len);
+            }
         }
         obj
     });
@@ -2700,19 +2849,25 @@ pub fn alloc_string_with(len: usize, fill: impl FnOnce(&mut [u16])) -> *mut JrtO
         // SAFETY: The payload after the header holds `len` code units and nothing else refers
         // to it. Collections do not move objects.
         fill(unsafe {
-            slice::from_raw_parts_mut((obj as *mut u8).add(STRING_PAYLOAD_OFFSET) as *mut u16, len)
+            slice::from_raw_parts_mut(
+                (obj as *mut u8)
+                    .add(STRING_PAYLOAD_OFFSET)
+                    .cast::<MaybeUninit<u16>>(),
+                len,
+            )
         });
     });
     obj
 }
 
-/// Writes a string's header and code units into a fresh allocation.
+/// Writes a string's header and code units into a fresh allocation, filling all of it.
 ///
 /// # Safety
 /// `obj` must be a fresh allocation of `16 + units.len() * 2` payload bytes.
 unsafe fn fill_string(obj: *mut JrtObjectHeader, meta: *const ClassMeta, units: &[u16]) {
     // SAFETY: Caller guarantees the allocation holds the header and `units.len()` code units.
     unsafe {
+        clear_string_padding(obj, units.len());
         write_string_header(obj, meta, units.len());
         let dst = (obj as *mut u8).add(STRING_PAYLOAD_OFFSET) as *mut u16;
         ptr::copy_nonoverlapping(units.as_ptr(), dst, units.len());
@@ -2825,13 +2980,17 @@ pub unsafe fn alloc_widened(
     begin: usize,
     len: usize,
 ) -> *mut JrtObjectHeader {
-    // SAFETY: The fill reads the bytes the caller says `src` holds, and writes the `len` units
-    // of the fresh, zeroed string.
+    // SAFETY: The fill reads the bytes the caller says `src` holds, and writes the header and the
+    // `len` units of the fresh string.
     unsafe {
         alloc_string_from(src, len, |obj, meta| {
+            clear_string_padding(obj, len);
             write_string_header(obj, meta, len);
             let bytes = src.cast::<u8>().add(ARRAY_PAYLOAD_OFFSET + begin);
-            let units = obj.cast::<u8>().add(STRING_PAYLOAD_OFFSET).cast::<u16>();
+            let units = obj
+                .cast::<u8>()
+                .add(STRING_PAYLOAD_OFFSET)
+                .cast::<MaybeUninit<u16>>();
             crate::bulk::widen(
                 slice::from_raw_parts(bytes, len),
                 slice::from_raw_parts_mut(units, len),
@@ -2846,7 +3005,8 @@ pub unsafe fn alloc_widened(
 /// so `fill` reads straight from it afterwards.
 ///
 /// # Safety
-/// `src` must point to a valid object, and `fill` must write the header and `len` units.
+/// `src` must point to a valid object, and `fill` must write the header, `len` units and what
+/// zeros in the padding after them.
 #[inline(always)]
 unsafe fn alloc_string_from(
     src: *mut JrtObjectHeader,
@@ -2865,7 +3025,7 @@ unsafe fn alloc_string_from(
         };
         state.top_frame = &raw mut frame;
         let size = STRING_PAYLOAD_OFFSET + len * size_of::<u16>();
-        let obj = alloc_raw(state, size, entry_fp);
+        let obj = alloc_unfilled(state, size, entry_fp);
         state.top_frame = frame.prev;
         if !obj.is_null() {
             fill(obj, meta);
@@ -3743,6 +3903,77 @@ mod tests {
             assert_eq!(*((reused as *const u8).add(16) as *const i64), 0);
         }
 
+        reset_runtime();
+    }
+
+    /// A copy is handed memory that nothing cleared. Every byte of its aligned payload is
+    /// written: the header, the elements copied, the zeros after them and the padding.
+    #[test]
+    fn an_array_copy_writes_every_byte_of_its_payload() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_runtime();
+
+        static BYTES_META: ClassMeta = ClassMeta {
+            name_ptr: b"[B".as_ptr(),
+            name_len: 2,
+            instance_size: 0,
+            flags: CLASS_FLAG_ARRAY,
+            elem_size: 1,
+            ref_field_count: 0,
+            ref_offsets: ptr::null(),
+            super_meta: ptr::null(),
+            vtable_len: 0,
+            itable_len: 0,
+            vtable: ptr::null(),
+            itable: ptr::null(),
+            euler_in: 9,
+            euler_out: 9,
+            component_meta: ptr::null(),
+            elem_euler_in: 0,
+            elem_euler_out: 0,
+        };
+
+        // Slab slots and large objects, with and without padding.
+        const CASES: [(i32, i32, i32); 7] = [
+            (0, 0, 0),
+            (3, 0, 3),
+            (3, 1, 13),
+            (200, 7, 100),
+            (200, 200, 5),
+            (6000, 1, 5999),
+            (100, 0, 9001),
+        ];
+        // With a collection at every allocation, and with none, where a free slot is taken
+        // without the collector's state.
+        for (interval, (source, from, length)) in
+            [1, 0].into_iter().flat_map(|i| CASES.map(|case| (i, case)))
+        {
+            set_stress_interval(interval);
+            let mut slots = [ptr::null_mut::<JrtObjectHeader>()];
+            with_gc_roots(slots, |_| {
+                // SAFETY: `BYTES_META` is a valid static array record.
+                slots[0] = unsafe { jrt_alloc_array(&BYTES_META, source) };
+                // SAFETY: The array has `source` elements.
+                unsafe {
+                    let elements = slots[0].cast::<u8>().add(ARRAY_PAYLOAD_OFFSET);
+                    ptr::write_bytes(elements, 0x5A, source as usize);
+                }
+                // SAFETY: `from` is within the source, and the class is the source's own.
+                let copy = unsafe { alloc_array_copy(&BYTES_META, slots[0], from, length) };
+                let size = align_gc_payload(ARRAY_PAYLOAD_OFFSET + length as usize);
+                // SAFETY: The copy's aligned payload is `size` bytes.
+                let payload = unsafe { slice::from_raw_parts(copy.cast::<u8>(), size) };
+                let copied = length.min(source - from) as usize;
+                let elements = &payload[ARRAY_PAYLOAD_OFFSET..];
+                assert!(elements[..copied].iter().all(|&b| b == 0x5A), "{length}");
+                assert!(elements[copied..].iter().all(|&b| b == 0), "{length}");
+                // SAFETY: As above.
+                let header = unsafe { &*copy.cast::<JrtArrayHeader>() };
+                assert_eq!(header.length, length);
+                assert_eq!(header.class_meta, &raw const BYTES_META);
+                assert_eq!(payload[12..ARRAY_PAYLOAD_OFFSET], [0; 4]);
+            });
+        }
         reset_runtime();
     }
 

@@ -1,5 +1,7 @@
 //! Comparing and converting runs of elements a block at a time, inside the slices only.
 
+use std::mem::MaybeUninit;
+
 /// Bytes compared by one `memcmp`, which the C library vectorizes.
 const BLOCK: usize = 128;
 
@@ -71,10 +73,11 @@ pub(crate) fn narrow_prefix(src: &[u16], dst: &mut [u8], limit: u16) -> usize {
 }
 
 /// Writes each byte of `src` to `dst`, of the same length, as the unit of its value.
-pub(crate) fn widen(src: &[u8], dst: &mut [u16]) {
+/// Afterwards all of `dst` is initialized.
+pub(crate) fn widen(src: &[u8], dst: &mut [MaybeUninit<u16>]) {
     assert_eq!(src.len(), dst.len());
     for (out, &byte) in dst.iter_mut().zip(src) {
-        *out = u16::from(byte);
+        out.write(u16::from(byte));
     }
 }
 
@@ -146,8 +149,10 @@ mod tests {
     fn widening_keeps_each_byte_s_value() {
         for len in 0..=70usize {
             let src: Box<[u8]> = (0..len).map(|i| 250u8.wrapping_add(i as u8)).collect();
-            let mut dst = vec![0u16; len].into_boxed_slice();
+            let mut dst = Box::new_uninit_slice(len);
             widen(&src, &mut dst);
+            // SAFETY: `widen` initializes every unit.
+            let dst = unsafe { dst.assume_init() };
             assert!(src.iter().zip(&dst).all(|(&s, &d)| u16::from(s) == d));
         }
     }

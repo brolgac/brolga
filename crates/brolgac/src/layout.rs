@@ -296,7 +296,8 @@ pub(crate) fn unused_native_symbol(runtime: &str) -> String {
 
 /// Array types the runtime creates whatever the program contains: `main`'s arguments,
 /// `Throwable.getSuppressed()` and a throwable's captured return addresses.
-pub const RUNTIME_ARRAY_TYPES: &[&str] = &["[Ljava/lang/String;", "[Ljava/lang/Throwable;", "[J"];
+pub const RUNTIME_ARRAY_TYPES: &[&str] =
+    &["[Ljava/lang/String;", "[Ljava/lang/Throwable;", "[J", "[C"];
 
 /// Every array type `module` creates, tests, casts to or names as a class constant.
 pub fn array_types_in(ctx: &Context, module: ModuleOp) -> BTreeSet<String> {
