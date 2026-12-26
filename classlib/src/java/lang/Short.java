@@ -86,7 +86,7 @@ public final class Short extends Number implements Comparable<Short>, Constable 
     }
 
     public static String toString(short value) {
-        return new StringBuilder().append(value).toString();
+        return String.valueOf((int) value);
     }
 
     @Override

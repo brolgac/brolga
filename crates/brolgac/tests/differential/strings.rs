@@ -107,6 +107,11 @@ fn documented_library_methods_match_openjdk() {
 }
 
 #[test]
+fn number_text_matches_openjdk() {
+    assert_fixture_parity_all_modes("NumberText", &[]);
+}
+
+#[test]
 fn number_parsing_matches_openjdk() {
     assert_fixture_parity_all_modes("NumberParsing", &[]);
 }

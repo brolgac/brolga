@@ -81,7 +81,7 @@ public final class Byte extends Number implements Comparable<Byte>, Constable {
     }
 
     public static String toString(byte value) {
-        return new StringBuilder().append(value).toString();
+        return String.valueOf((int) value);
     }
 
     @Override
