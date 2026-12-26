@@ -2197,6 +2197,27 @@ fn names_are_looked_up_as_on_openjdk() {
     }
 }
 
+/// The cache times of `networkaddress.cache.*`, each set in a run of its own.
+#[test]
+fn security_properties_set_how_long_a_name_is_kept() {
+    if on_linux("needs a macOS port: name lookups are refused there") {
+        assert_resolver_parity(
+            "SecurityNameCache",
+            "two.invalid",
+            &[
+                &["none"],
+                &["unreadable"],
+                &["late"],
+                &["localFirst"],
+                &["stale"],
+                &["waiting"],
+            ],
+            &[],
+        );
+        assert_resolver_parity("SecurityNameCache", "once-h.invalid", &[&["local"]], &[]);
+    }
+}
+
 /// A connect to `0.0.0.0` or `::` goes to the address of the machine's name, on machines whose name
 /// resolves as it does here, to another address than loopback's, and not at all.
 #[test]

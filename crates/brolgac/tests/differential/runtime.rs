@@ -6432,6 +6432,23 @@ fn a_programs_own_message_digest_behaves_as_on_the_jvm() {
     assert_fixture_parity_all_modes("MessageDigestSubclasses", &[]);
 }
 
+/// `Permission`, `PermissionCollection`, `Guard` and `AccessControlException`.
+#[test]
+fn security_permissions_match_openjdk() {
+    assert_fixture_parity_all_modes("SecurityPermissions", &[]);
+}
+
+#[test]
+fn security_permission_streams_match_openjdk() {
+    assert_fixture_parity_all_modes("SecurityPermissionStreams", &[]);
+}
+
+/// The security properties a program sets itself. No name a JVM presets is read.
+#[test]
+fn security_properties_a_program_sets_match_openjdk() {
+    assert_fixture_parity_all_modes("SecurityProperties", &[]);
+}
+
 /// Loads and stores of every value layout in native memory, and each check in the order a JVM
 /// makes it.
 #[test]
