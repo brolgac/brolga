@@ -109,6 +109,12 @@ fn readers_and_writers_end_close_and_fail_as_on_the_jvm() {
     assert_fixture_parity_all_modes("ReadersAndWriters", &[]);
 }
 
+/// A range that does not fit throws the JVM's class of exception from each writer.
+#[test]
+fn writers_refuse_a_range_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("WriterRanges", &[]);
+}
+
 #[test]
 fn url_encoding_and_decoding_match_the_jvm() {
     assert_uri_fixture_parity("UrlCoding");
@@ -879,6 +885,38 @@ fn most_used_io_members_match_openjdk() {
 #[test]
 fn io_streams_match_openjdk() {
     assert_fixture_parity_all_modes("IoStreams", &[]);
+}
+
+/// `PushbackReader.unread` refuses an array as the JVM does.
+#[test]
+fn io_pushback_range_matches_openjdk() {
+    assert_fixture_parity_all_modes("IoPushbackRange", &[]);
+}
+
+/// The file streams and `RandomAccessFile` with no open descriptor fail as on the JVM.
+#[test]
+fn file_stream_skip_closed_matches_openjdk() {
+    assert_fixture_parity_all_modes("FileStreamSkipClosed", &[]);
+    // One run for each standard descriptor, because each run closes it.
+    let (workdir, program) = build_fixture_natively("FileStreamSkipClosed");
+    for descriptor in ["in", "out", "err"] {
+        let args = [descriptor];
+        let native = Command::new(&program)
+            .args(args)
+            .test_output("FileStreamSkipClosed");
+        let jvm = oracle::java()
+            .arg("-cp")
+            .arg(workdir.path())
+            .arg("FileStreamSkipClosed")
+            .args(args)
+            .output()
+            .expect("run JVM");
+        assert_eq!(
+            (native.status.code(), native.stdout, native.stderr),
+            (jvm.status.code(), jvm.stdout, jvm.stderr),
+            "FileStreamSkipClosed {descriptor}"
+        );
+    }
 }
 
 #[test]

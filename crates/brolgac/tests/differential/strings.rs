@@ -176,6 +176,12 @@ fn regex_semantics_match_openjdk() {
     assert_fixture_parity_all_modes("RegexSemantics", &[]);
 }
 
+/// `Pattern.compile` reports unknown flags as the JVM does.
+#[test]
+fn regex_flags_matches_openjdk() {
+    assert_fixture_parity_all_modes("RegexFlags", &[]);
+}
+
 #[test]
 fn regex_lookbehind_over_supplementary_characters_matches_openjdk() {
     assert_fixture_parity_all_modes("RegexLookbehindSupplementary", &[]);

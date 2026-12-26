@@ -1020,6 +1020,22 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
             return map.remove(o) != null;
         }
 
+        // This set is walked only for a larger set. Otherwise the argument is, and a null in it is
+        // refused (RemoveAllNull).
+        @Override
+        public boolean removeAll(Collection<?> c) {
+            if (c instanceof Set<?> && c.size() > size()) {
+                return super.removeAll(c);
+            }
+            boolean changed = false;
+            for (Object key : c) {
+                if (map.remove(key) != null) {
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
         @Override
         public void clear() {
             map.clear();
@@ -1086,6 +1102,21 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
     }
 
     private final class Entries extends AbstractSet<Map.Entry<K, V>> {
+        // The sides are chosen as in the key set (EqualsReceiver, RemoveAllNull).
+        @Override
+        public boolean removeAll(Collection<?> c) {
+            if (c instanceof Set<?> && c.size() > size()) {
+                return super.removeAll(c);
+            }
+            boolean changed = false;
+            for (Object entry : c) {
+                if (remove(entry)) {
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+
         @Override
         public int size() {
             return size;

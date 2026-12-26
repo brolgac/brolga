@@ -178,6 +178,18 @@ class CheckedMap<K, V> implements Map<K, V> {
     private final class CheckedEntrySet extends AbstractSet<Map.Entry<K, V>> {
         private final Set<Map.Entry<K, V>> inner = innerMap.entrySet();
 
+        // Unlike the other sets' equals, this one lets an element's exception out
+        // (CollectionEqualsForeign).
+        @Override
+        public boolean equals(Object o) {
+            return o == this || o instanceof Set<?> other && other.size() == size() && containsAll(other);
+        }
+
+        @Override
+        public int hashCode() {
+            return super.hashCode();
+        }
+
         @Override
         public int size() {
             return inner.size();

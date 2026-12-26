@@ -1420,6 +1420,13 @@ fn message_fixture_links_dates(class_name: &str) -> bool {
     links(&opt)
 }
 
+/// `MessageFormat.parse` gives the arguments the JVM gives where one has no text after it or occurs
+/// more than once.
+#[test]
+fn message_format_parses_repeated_arguments_as_on_openjdk() {
+    assert_fixture_parity_all_modes("MessageFormatRepeated", &[]);
+}
+
 /// `MessageFormat` date and time elements, with patterns built at run time: every style and a
 /// custom pattern, a `Date` and a `Long`, `toPattern`, parsing and the errors.
 #[test]

@@ -89,6 +89,18 @@ class UnmodifiableEntrySet<K, V> extends UnmodifiableSet<Map.Entry<K, V>> {
         }
     }
 
+    // brolgac: unlike the other sets' equals, this one lets an element's exception out
+    // (CollectionEqualsForeign).
+    @Override
+    public boolean equals(Object o) {
+        return o == this || o instanceof Set<?> other && other.size() == size() && containsAll(other);
+    }
+
+    @Override
+    public int hashCode() {
+        return super.hashCode();
+    }
+
     // brolgac: the underlying spliterator, handing out read-only entries.
     @Override
     public Spliterator<Map.Entry<K, V>> spliterator() {

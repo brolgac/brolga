@@ -422,7 +422,9 @@ public class MessageFormat extends Format {
             Object parse;
             Format format = formats[i];
             if (format == null) {
-                if (i + 1 < strings.length) {
+                // With no text before the next element, the argument takes all that is left
+                // (MessageFormatRepeated).
+                if (i + 1 < strings.length && !strings[i + 1].isEmpty()) {
                     int next = string.indexOf(strings[i + 1], offset);
                     if (next == -1) {
                         position.setErrorIndex(offset);
