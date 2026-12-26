@@ -19,6 +19,8 @@
  */
 package java.lang;
 
+import java.lang.constant.ConstantDesc;
+import java.lang.constant.Constable;
 import java.io.Serializable;
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.Charset;
@@ -42,7 +44,8 @@ import java.util.stream.Stream;
  * factory with the same parameters; the constructors' bodies never run. Native methods are
  * runtime functions that the compiler binds by name.
  */
-public final class String implements Serializable, Comparable<String>, CharSequence {
+public final class String implements Serializable, Comparable<String>, CharSequence,
+        Constable, ConstantDesc {
     public static final Comparator<String> CASE_INSENSITIVE_ORDER = (o1, o2) -> o1.compareToIgnoreCase(o2);
 
     public String() {

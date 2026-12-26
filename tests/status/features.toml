@@ -414,6 +414,12 @@ run_probes = ["ThreadOtherStack"]
 code = [{ file = "docs/decisions/0014-jtreg-unread-tests.md", contains = "Fifth run" }]
 
 [[runtime]]
+name = "`java.util.Timer` and `TimerTask`"
+status = "supported"
+note = "Each `Timer` has one thread. One-time, fixed-delay and fixed-rate tasks, `Date` times, `cancel`, `purge`, `scheduledExecutionTime`, the daemon flag, thread names and the refusals behave as the JDK documents and a JVM shows. Tasks due at the same millisecond run in the order they were scheduled, which the documentation does not fix and a JVM does otherwise. A timer whose program has dropped it ends its thread once no task is left and a collection has run, which it looks for every 500 milliseconds, so an idle timer's `Thread.getState` is `TIMED_WAITING` where the JVM shows `WAITING`. As on any thread here, a long task gives the others no turn until it blocks, yields or ends (row \"Threads\")."
+fixtures = ["TimerTimes", "TimerErrors", "TimerThread", "TimerCancels", "TimerReach"]
+
+[[runtime]]
 name = "Scoped values"
 status = "supported"
 note = "`ScopedValue` with `newInstance`, `where`, `get`, `isBound`, `orElse` and `orElseThrow`, its `Carrier` with `where`, `get`, `run` and `call`, and `CallableOp` behave as on the JVM, with its exceptions: a `null` key, operation, supplier or `orElse` argument is refused with `NullPointerException` and a bound value may be `null` (fixture `ScopedValueBindings`). A binding ends with its `run` or `call`, also when the operation throws an exception or an error or overflows the stack. A thread sees its own bindings only: a platform or virtual thread, an executor's thread, a common pool thread and a shutdown hook start with none, whatever the thread that made them has bound (fixtures `ScopedValueThreads`, `ScopedValueSignal`). The JDK hands bindings to other threads only through `StructuredTaskScope`, a preview API that this library does not have. A parallel stream runs on the calling thread here (row \"Streams\"), so every element sees the caller's bindings, where on the JVM the elements that other threads take see none. A read looks through the `run` and `call` scopes around it, innermost first, so reading a key costs more the more of them are nested between its binding and the read. A program that never names `ScopedValue` links none of it."
@@ -560,7 +566,7 @@ probes = [{ file = "SoftReferences", finding = { type = "UnresolvedClass", class
 [[runtime]]
 name = "`Class` metadata queries and `ClassValue`"
 status = "supported"
-note = "`getInterfaces`, `asSubclass`, `isEnum`, `isRecord`, `isAnnotation`, `isSynthetic`, `getPackageName`, `getTypeName`, `getEnclosingClass`, `getDeclaringClass`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and `ClassValue`. A program carries interface and nesting data only for the queries it makes. Where the enclosing class is missing or cannot be loaded, the nesting questions, `getSimpleName` and `getCanonicalName` throw as on a JVM; an enclosing class whose superclass is a JDK class that this library lacks counts as missing here, though a JVM loads it. `getInterfaces` leaves out an interface that this class library lacks: `Constable`, `ConstantDesc`, `TypeDescriptor`, `java.nio.file.Watchable` and `java.lang.annotation.Annotation`, so an annotation interface lists none. The same holds for any other JDK interface a class declares and the library lacks."
+note = "`getInterfaces`, `asSubclass`, `isEnum`, `isRecord`, `isAnnotation`, `isSynthetic`, `getPackageName`, `getTypeName`, `getEnclosingClass`, `getDeclaringClass`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and `ClassValue`. A program carries interface and nesting data only for the queries it makes. Where the enclosing class is missing or cannot be loaded, the nesting questions, `getSimpleName` and `getCanonicalName` throw as on a JVM; an enclosing class whose superclass is a JDK class that this library lacks counts as missing here, though a JVM loads it. `getInterfaces` leaves out an interface that a JDK class declares and this class library lacks. `Watchable`, `Constable`, `ConstantDesc` and `TypeDescriptor` are there and listed, but declare no method, so a call of `register` or `describeConstable` is a build error."
 fixtures = ["ClassKinds", "ClassLibraryInterfaces", "ClassValues", "ClassMetadataUnused"]
 
 [[runtime]]

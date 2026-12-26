@@ -19,9 +19,11 @@
  */
 package java.lang;
 
+import java.lang.constant.ConstantDesc;
+import java.lang.constant.Constable;
 import java.util.Objects;
 
-public final class Long extends Number implements Comparable<Long> {
+public final class Long extends Number implements Comparable<Long>, Constable, ConstantDesc {
     public static final long MIN_VALUE = -0x8000000000000000L;
     public static final long MAX_VALUE = 0x7FFFFFFFFFFFFFFFL;
     public static final Class<Long> TYPE = long.class;

@@ -3620,6 +3620,37 @@ fn a_new_thread_inherits_its_daemon_flag_unless_set() {
     assert_fixture_parity_all_modes("ThreadDaemons", &[]);
 }
 
+/// A timer runs its tasks by time, at a fixed delay or a fixed rate.
+#[test]
+fn a_timer_runs_tasks_by_time_at_a_fixed_delay_or_rate() {
+    assert_fixture_parity_all_modes("TimerTimes", &[]);
+}
+
+/// A timer refuses what the JVM refuses, and `cancel` and `purge` count as there.
+#[test]
+fn a_timer_refuses_cancels_and_purges_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("TimerErrors", &[]);
+}
+
+/// A run cancelled before it is due never happens, and a waiting timer keeps no finished task.
+#[test]
+fn a_timer_drops_cancelled_runs_and_frees_finished_tasks() {
+    assert_fixture_parity_all_modes("TimerCancels", &[]);
+}
+
+/// A timer that only the running `schedule` call refers to still takes the task.
+#[test]
+fn a_timer_stays_reachable_while_it_schedules() {
+    assert_fixture_parity_all_modes("TimerReach", &[]);
+}
+
+/// A timer's thread ends at `cancel`, at a throwing task, or once a dropped timer has no task
+/// left; only a daemon one lets the program end first.
+#[test]
+fn a_timer_thread_ends_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("TimerThread", &[]);
+}
+
 /// Each shutdown hook runs on a thread of its own, so hooks wait for each other; a hook started
 /// before the shutdown does not run again; the process ends when the hooks end, even with a
 /// non-daemon thread a hook started still asleep.
