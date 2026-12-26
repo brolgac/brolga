@@ -13,16 +13,17 @@ use tempfile::TempDir;
 
 use super::common::{
     CachedJavac, Compiled, Invocation, IrText, apply_trace_rule, assert_class_dir_parity_all_modes,
-    assert_class_dir_parity_in, assert_differential_parity, assert_differential_parity_with_opts,
-    assert_fixture_merged_streams_parity, assert_fixture_parity_all_modes,
-    assert_fixture_parity_keeping_ir, assert_multi_source_differential_parity_with_env,
-    assert_same_output, build_fixture_natively, classes_with_stdlib, collect_files_with_ext,
-    compile_java_stages, compile_program_to_executable_with_options,
-    compile_program_to_executable_with_opts, copy_dir, dies_with_test, extract_func_ir, fixture,
-    fixtures_dir, java_classpath, javac_class_dir, javac_command, javac_sources_dir,
-    javac_with_stdlib, jit_repeats_plain_run, join_rethrowing, macos_waits_staticlib,
-    optimizer_runs, run_fixture_natively, run_fixture_natively_with, run_tool, runtime_staticlib,
-    spawn_in_test, stdlib_classes, test_build, under_asan, under_gc_stress, workspace_root,
+    assert_class_dir_parity_in, assert_class_dir_parity_in_with, assert_differential_parity,
+    assert_differential_parity_with_opts, assert_fixture_merged_streams_parity,
+    assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
+    assert_multi_source_differential_parity_with_env, assert_same_output, build_fixture_natively,
+    classes_with_stdlib, collect_files_with_ext, compile_java_stages,
+    compile_program_to_executable_with_options, compile_program_to_executable_with_opts, copy_dir,
+    dies_with_test, extract_func_ir, fixture, fixtures_dir, java_classpath, javac_class_dir,
+    javac_command, javac_sources_dir, javac_with_stdlib, jit_repeats_plain_run, join_rethrowing,
+    macos_waits_staticlib, optimizer_runs, run_fixture_natively, run_fixture_natively_with,
+    run_tool, runtime_staticlib, spawn_in_test, stdlib_classes, test_build, under_asan,
+    under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -472,6 +473,14 @@ fn assert_fixture_parity_with_settings(
     class_name: &str,
     settings: ProgramSettings,
 ) -> (CompileArtifacts, CompileArtifacts) {
+    assert_fixture_parity_with_jvm_options(class_name, settings, &[])
+}
+
+fn assert_fixture_parity_with_jvm_options(
+    class_name: &str,
+    settings: ProgramSettings,
+    jvm_options: &[&str],
+) -> (CompileArtifacts, CompileArtifacts) {
     let workdir = TempDir::new().expect("failed to create temp dir");
     compile_java_stages(
         &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
@@ -480,7 +489,10 @@ fn assert_fixture_parity_with_settings(
     assert_class_dir_parity_in(
         workdir.path(),
         class_name,
-        &[Invocation::default()],
+        &[Invocation {
+            jvm_options,
+            ..Default::default()
+        }],
         settings,
         None,
         IrText::Drop,
@@ -757,9 +769,78 @@ fn out_of_memory_error_matches_openjdk() {
     assert_fixture_parity_with_settings("HeapLimit", settings);
 }
 
+/// Ordinary objects cannot consume reclaimed error slots or large trace backing.
+#[test]
+fn repeated_full_heap_errors_keep_their_reserve_private() {
+    for name in [
+        "ReserveProgress",
+        "ReserveLargeProgress",
+        "ReserveKeptErrors",
+    ] {
+        let mib = if under_gc_stress() && name != "ReserveKeptErrors" {
+            3
+        } else {
+            8
+        };
+        // G1 can fail outside the caught operation on a full small heap. Use the serial
+        // collector as in the address-space-refusal comparison.
+        assert_fixture_parity_with_jvm_options(
+            name,
+            ProgramSettings {
+                limits: Limits {
+                    max_heap: Some(mib << 20),
+                    stack_size: None,
+                },
+                ..Default::default()
+            },
+            &["-XX:+UseSerialGC"],
+        );
+    }
+}
+
 /// Error reporting on a full heap depends on whether the filler stays reachable after unwind.
 #[test]
 fn full_heap_error_traces_match_openjdk_with_and_without_retained_filler() {
+    fn compare(
+        run: &Invocation<'_>,
+        what: &str,
+        actual: &std::process::Output,
+        jvm: &std::process::Output,
+    ) {
+        assert_eq!(
+            actual.status.code(),
+            jvm.status.code(),
+            "{what}: exit status"
+        );
+        assert_eq!(actual.stdout, jvm.stdout, "{what}: stdout");
+        if run.args == ["0"] {
+            // A mapped cap can leave a free slot for the prefix before the handler runs out of
+            // memory. Permit only that prefix before the JVM's exact fatal line, with no frames.
+            assert_eq!(
+                jvm.stderr
+                    .split(|&byte| byte == b'\n')
+                    .filter(|line| !line.is_empty())
+                    .count(),
+                1,
+                "{what}: the retained filler prevents a trace"
+            );
+            let stderr = actual
+                .stderr
+                .strip_prefix(b"Exception in thread \"main\" ")
+                .unwrap_or(&actual.stderr);
+            assert_eq!(stderr, jvm.stderr, "{what}: retained-filler diagnostic");
+        } else {
+            let frames = String::from_utf8_lossy(&jvm.stderr)
+                .lines()
+                .filter(|line| line.starts_with("\tat FullTrace."))
+                .count();
+            assert!(
+                frames > 0,
+                "{what}: the released filler permits the full captured trace"
+            );
+            assert_eq!(actual.stderr, jvm.stderr, "{what}: full trace");
+        }
+    }
     let workdir = TempDir::new().expect("a fixture directory can be made");
     compile_java_stages(&[vec![fixture("FullTrace.java")]], workdir.path());
     // Stress visits the whole list at every allocation. Bound the quadratic walk while still
@@ -770,7 +851,7 @@ fn full_heap_error_traces_match_openjdk_with_and_without_retained_filler() {
         &[16, 32][..]
     };
     for &mib in limits {
-        assert_class_dir_parity_in(
+        assert_class_dir_parity_in_with(
             workdir.path(),
             "FullTrace",
             &[
@@ -792,6 +873,74 @@ fn full_heap_error_traces_match_openjdk_with_and_without_retained_filler() {
             },
             None,
             IrText::Drop,
+            compare,
+        );
+    }
+}
+
+/// Capturing the capped trace under allocation failure and printing it after releasing filler.
+#[test]
+fn a_full_heap_captures_and_prints_a_capped_trace() {
+    let workdir = TempDir::new().expect("a fixture directory can be made");
+    compile_java_stages(&[vec![fixture("FullHeapTrace.java")]], workdir.path());
+    let limits = if under_gc_stress() {
+        &[4usize][..]
+    } else {
+        &[16, 32][..]
+    };
+    for &mib in limits {
+        assert_class_dir_parity_in_with(
+            workdir.path(),
+            "FullHeapTrace",
+            &[Invocation {
+                args: &["1024"],
+                ..Default::default()
+            }],
+            ProgramSettings {
+                limits: Limits {
+                    max_heap: Some(mib << 20),
+                    stack_size: None,
+                },
+                ..Default::default()
+            },
+            None,
+            IrText::Drop,
+            |_, what, actual, jvm| {
+                // OpenJDK's emergency OOME has 32 frames here. Its depth is unspecified;
+                // the native reserve must still support its complete 1,024-frame runtime cap.
+                assert_eq!(actual.status.code(), jvm.status.code(), "{what}: status");
+                assert_eq!(actual.stdout, jvm.stdout, "{what}: stdout");
+                let native_text = String::from_utf8_lossy(&actual.stderr);
+                let oracle_text = String::from_utf8_lossy(&jvm.stderr);
+                let native: Vec<_> = native_text.lines().collect();
+                let oracle: Vec<_> = oracle_text.lines().collect();
+                assert!(
+                    !oracle.is_empty() && !native.is_empty(),
+                    "{what}: diagnostic"
+                );
+                assert_eq!(native[0], oracle[0], "{what}: error description");
+                assert_eq!(brolga_rt::stack_trace::MAX_STACK_TRACE_DEPTH, 1024);
+                assert_eq!(
+                    native.len() - 1,
+                    brolga_rt::stack_trace::MAX_STACK_TRACE_DEPTH,
+                    "{what}: native trace depth"
+                );
+                assert!(
+                    native[1..]
+                        .iter()
+                        .all(|line| line.starts_with("\tat FullHeapTrace.deep(")),
+                    "{what}: only the captured application frames"
+                );
+                assert!(
+                    oracle.len() <= native.len(),
+                    "{what}: native trace covers the oracle"
+                );
+                assert_eq!(
+                    &native[..oracle.len()],
+                    oracle.as_slice(),
+                    "{what}: every JVM frame matches"
+                );
+            },
         );
     }
 }
@@ -824,8 +973,38 @@ fn runtime_memory_matches_openjdk() {
     assert_fixture_parity_with_settings("RuntimeMemory", ProgramSettings::default());
 }
 
-/// `maxMemory` is the limit in force: the environment's, else the program's, else the
-/// machine's physical memory.
+/// Finite backing budgets cover scalar/array/string/native owners and a task's first allocation.
+#[test]
+fn finite_heap_allocation_paths_match_openjdk() {
+    for mib in [16, 32] {
+        assert_fixture_parity_with_settings(
+            "MappedHeapPaths",
+            ProgramSettings {
+                limits: Limits {
+                    max_heap: Some(mib << 20),
+                    stack_size: None,
+                },
+                ..Default::default()
+            },
+        );
+    }
+}
+
+/// The tightest `memory.max` of this process's cgroups, which also holds for the programs it runs.
+fn container_memory_limit() -> Option<i64> {
+    let groups = fs::read_to_string("/proc/self/cgroup").ok()?;
+    let own = groups.lines().find_map(|line| line.strip_prefix("0::/"))?;
+    Path::new(own)
+        .ancestors()
+        .filter_map(|group| {
+            let file = Path::new("/sys/fs/cgroup").join(group).join("memory.max");
+            fs::read_to_string(file).ok()?.trim().parse().ok()
+        })
+        .min()
+}
+
+/// `maxMemory` is the limit in force: the environment's, else the program's, else what a
+/// container leaves the heap, else the machine's physical memory.
 #[test]
 fn runtime_max_memory_is_the_limit_in_force() {
     let physical = on_linux("needs a macOS port: physical memory is read from `/proc/meminfo`")
@@ -839,6 +1018,10 @@ fn runtime_max_memory_is_the_limit_in_force() {
                 .parse::<i64>()
                 .expect("a number")
                 * 1024
+        })
+        .map(|physical| match container_memory_limit() {
+            Some(limit) if limit < physical => limit - (16 << 20) - limit / 10,
+            _ => physical,
         });
     let (workdir, binaries) = javac_with_stdlib(&[fixture("RuntimeMemory.java")]);
     for (compiled, runs) in [
@@ -1185,9 +1368,25 @@ fn limit_settings_follow_the_environment() {
     assert!(out.ends_with("depth 20000\n"), "{out}");
 
     let startup = |what: &str| format!("Error occurred during initialization\n{what}\n");
+    let (status, out, diagnostic) = run(&[("BROLGA_MAX_HEAP", "1")]);
+    assert_eq!((status, out.as_str()), (Some(1), ""));
+    let minimum = diagnostic
+        .strip_prefix("Error occurred during initialization\nToo small maximum heap: minimum is ")
+        .and_then(|text| text.strip_suffix(" bytes\n"))
+        .expect("startup names the minimum heap")
+        .parse::<usize>()
+        .expect("a byte count");
+    assert_eq!(minimum % (1 << 20), 0);
+    assert!(minimum >= 3 << 20);
+    for size in [minimum - 1, minimum / 2] {
+        assert_eq!(
+            run(&[("BROLGA_MAX_HEAP", &size.to_string())]),
+            (Some(1), String::new(), diagnostic.clone())
+        );
+    }
     assert_eq!(
-        run(&[("BROLGA_MAX_HEAP", "1")]),
-        (Some(1), String::new(), startup("Too small maximum heap"))
+        run(&[("BROLGA_MAX_HEAP", &minimum.to_string())]),
+        (Some(0), fails.to_owned(), String::new())
     );
     assert_eq!(
         run(&[("BROLGA_STACK_SIZE", "1")]),
@@ -1616,6 +1815,33 @@ fn a_descendant_is_ended_though_the_root_ended_before_the_signals() {
 )]
 fn system_allocator_refusal_throws_as_on_the_jvm() {
     assert_parity_under_address_limit("SystemMemoryLimit");
+}
+
+/// Private slots stay private with no heap maximum when the system refuses backing.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: refused backing requires an address-space limit"
+)]
+fn repeated_errors_keep_their_reserve_private_under_system_refusal() {
+    assert_parity_under_address_limit("ReserveProgress");
+}
+
+/// Every implicit check and failed-initialization reuse remains catchable on a full finite heap.
+#[test]
+fn implicit_errors_on_a_full_finite_heap_match_openjdk() {
+    let mib = if under_gc_stress() { 4 } else { 16 };
+    assert_fixture_parity_with_jvm_options(
+        "SystemMemoryLimit",
+        ProgramSettings {
+            limits: Limits {
+                max_heap: Some(mib << 20),
+                stack_size: None,
+            },
+            ..Default::default()
+        },
+        &["-XX:+UseSerialGC"],
+    );
 }
 
 /// The runtime's own buffers (number and name formatting, string building, case mapping,

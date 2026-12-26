@@ -7,6 +7,7 @@
 mod bulk;
 pub mod c_calls;
 pub mod case_locale;
+mod cgroup;
 pub mod class_init;
 pub mod class_names;
 pub mod console;
@@ -8709,7 +8710,7 @@ mod tests {
         assert!(growth.is_empty(), "allocations by rank: {growth:?}");
     }
 
-    /// A refusal by either heap is an `OutOfMemoryError` that leaves no record behind.
+    /// Refused record storage is not published; already owned slab room remains usable at a cap.
     #[test]
     fn a_refused_array_record_is_not_published() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -8739,9 +8740,10 @@ mod tests {
         let component = get_or_alloc_class_object(CLASS_CLASS_META.get(), &AE_ARRAY_META);
         assert!(!component.is_null());
         crate::gc::set_heap_max(0);
-        refused(new_array_of(&AE_ARRAY_META));
+        let made = new_array_of(&AE_ARRAY_META);
+        assert!(!made.is_null(), "owned slots need no backing acquisition");
         crate::gc::set_heap_max(usize::MAX);
-        let next = id_of(meta_of(new_array_of(&AE_ARRAY_META)));
+        let next = id_of(meta_of(made));
         assert_eq!(next, first_id + 2);
         reset_runtime();
     }

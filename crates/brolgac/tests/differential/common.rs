@@ -917,6 +917,8 @@ pub(crate) fn assert_class_dir_parity_all_modes(
 /// What every run of one differential test hands the program, the JVM's included.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Invocation<'a> {
+    /// JVM options before the class name, such as its collector selection.
+    pub(crate) jvm_options: &'a [&'a str],
     /// Environment variables to set.
     pub(crate) env: &'a [(&'a str, &'a str)],
     /// A file every run reads as standard input.
@@ -992,6 +994,29 @@ pub(crate) fn assert_class_dir_parity_in(
         scratch,
         ir,
         ExpectedExit::Any,
+        |_, what, actual, jvm| assert_same_output(what, actual, jvm),
+    )
+}
+
+/// Uses a fixture-specific comparison for a documented difference in error reporting.
+pub(crate) fn assert_class_dir_parity_in_with(
+    class_dir: &Path,
+    entry: &str,
+    invocations: &[Invocation<'_>],
+    settings: ProgramSettings,
+    scratch: Option<fn(&Path)>,
+    ir: IrText,
+    compare: fn(&Invocation<'_>, &str, &std::process::Output, &std::process::Output),
+) -> (CompileArtifacts, CompileArtifacts) {
+    assert_class_dir_with_exit_in(
+        class_dir,
+        entry,
+        invocations,
+        settings,
+        scratch,
+        ir,
+        ExpectedExit::Any,
+        compare,
     )
 }
 
@@ -1012,6 +1037,7 @@ pub(crate) fn assert_class_dir_success_in(
         scratch,
         ir,
         ExpectedExit::Success,
+        |_, what, actual, jvm| assert_same_output(what, actual, jvm),
     )
 }
 
@@ -1020,6 +1046,10 @@ enum ExpectedExit {
     Success,
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one private body for three public shapes"
+)]
 fn assert_class_dir_with_exit_in(
     class_dir: &Path,
     entry: &str,
@@ -1028,6 +1058,7 @@ fn assert_class_dir_with_exit_in(
     scratch: Option<fn(&Path)>,
     ir: IrText,
     exit: ExpectedExit,
+    compare: fn(&Invocation<'_>, &str, &std::process::Output, &std::process::Output),
 ) -> (CompileArtifacts, CompileArtifacts) {
     let enable = settings.assertions == Assertions::Enabled;
     let limits = settings.limits;
@@ -1065,6 +1096,7 @@ fn assert_class_dir_with_exit_in(
             }
             let output = jvm_cmd
                 .args(enable.then_some("-ea"))
+                .args(run.jvm_options)
                 .args(&jvm_limits)
                 .arg("-cp")
                 .arg(class_dir)
@@ -1137,7 +1169,8 @@ fn assert_class_dir_with_exit_in(
                         .args(run.args)
                         .envs(run.env.iter().copied())
                         .test_output_with_input(&format!("{entry} {label}"), stdin_file(run.stdin));
-                    assert_same_output(
+                    compare(
+                        run,
                         &format!("{entry} {label} {:?}", run.args),
                         &native_out,
                         jvm_out,
@@ -1164,7 +1197,12 @@ fn assert_class_dir_with_exit_in(
                         .args(run.args)
                         .envs(run.env.iter().copied())
                         .test_output_with_input(&format!("{entry} JIT"), stdin_file(run.stdin));
-                    assert_same_output(&format!("{entry} JIT {:?}", run.args), &jit_out, jvm_out);
+                    compare(
+                        run,
+                        &format!("{entry} JIT {:?}", run.args),
+                        &jit_out,
+                        jvm_out,
+                    );
                 }
             })
         });

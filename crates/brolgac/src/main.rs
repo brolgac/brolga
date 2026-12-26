@@ -193,8 +193,10 @@ Code generation:
                        enable `assert` in every class whose name is outside java.*: the
                        program's classes and its libraries, as `java -ea`. Off by default, as
                        on the JVM. In brolga.toml: assertions = true.
-  --max-heap=<size>    the program's maximum heap, as -Xmx (default none). BROLGA_MAX_HEAP
-                       overrides it when the program runs.
+  --max-heap=<size>    the most memory the heap may hold, unused parts and collector tables
+                       included, as -Xmx. Code, stacks and native memory are outside it.
+                       BROLGA_MAX_HEAP overrides it when the program runs. Without either, a
+                       container's memory limit sets it, and otherwise there is none.
   --stack-size=<size>  the program's stack size, as -Xss (default the JVM's: 1m on x86-64,
                        2040k on aarch64). BROLGA_STACK_SIZE overrides it when the program runs.
   --opt-java=on|off    the Java-level optimizer (default on).

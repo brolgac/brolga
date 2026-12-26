@@ -13,7 +13,7 @@ A slab stayed with its size class for the life of the program, so a program whos
 - **Same size.** A pooled slab that serves its old size again keeps the chain of free slots that the sweep built. Another size writes its slots anew, in steps (decision 0237).
 - **Refusals.** When the system refuses memory, the pool is released before the allocation is tried again or a reserve is spent.
 
-The heap limit still counts the bytes of objects, and not mapped memory (decisions 0087 and 0099).
+The heap limit counted the bytes of objects here, and not mapped memory. Decision 0234 changed that.
 
 ## Evidence
 
