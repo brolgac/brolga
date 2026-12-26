@@ -8834,3 +8834,65 @@ fn check_and_run_exit_3_exactly_when_the_build_would_be_refused() {
         .expect("run brolgac");
     assert_eq!(out.status.code(), Some(3), "{out:?}");
 }
+
+#[test]
+fn resource_listing_reuses_the_checked_program_without_changing_its_report() {
+    let source_dir = TempDir::new().unwrap();
+    let source = source_dir.path().join("ResourceApp.java");
+    fs::write(
+        &source,
+        r#"
+public class ResourceApp {
+    public static void main(String[] args) {
+        System.out.println(ResourceApp.class.getResourceAsStream("/data.txt"));
+        System.out.println(ResourceApp.class.getResourceAsStream(args[0]));
+        Gone.away();
+    }
+}
+class Gone { static void away() {} }
+"#,
+    )
+    .unwrap();
+    let (classes, paths) = compile_java_sources(&[source], &[]);
+    fs::write(classes.path().join("data.txt"), "data").unwrap();
+    fs::write(classes.path().join(".hidden"), "hidden").unwrap();
+    for missing in [false, true] {
+        let binaries: Vec<Vec<u8>> = paths
+            .iter()
+            .filter(|path| !missing || path.file_name().unwrap() != "Gone.class")
+            .map(|path| fs::read(path).unwrap())
+            .collect();
+        let provider = brolgac::classpath::Classpath::load(&[classes.path().to_path_buf()]);
+        for selection in [
+            brolgac::ResourceSelection::Referenced,
+            brolgac::ResourceSelection::All,
+        ] {
+            let resources = brolgac::Resources {
+                provider: &provider,
+                selection,
+            };
+            let mut expected = check_reachable_program_bytes_with_stdlib(
+                &binaries,
+                stdlib_classes(),
+                "ResourceApp",
+            )
+            .unwrap();
+            expected.resources = Some(
+                brolgac::plan_resources(&binaries, stdlib_classes(), "ResourceApp", resources)
+                    .unwrap(),
+            );
+            let actual = brolgac::check_reachable_program_with_resources(
+                &binaries,
+                stdlib_classes(),
+                "ResourceApp",
+                false,
+                None,
+                None,
+                Some(resources),
+            )
+            .unwrap();
+            assert_eq!(actual.format_text(), expected.format_text());
+            assert_eq!(actual.format_json(), expected.format_json());
+        }
+    }
+}

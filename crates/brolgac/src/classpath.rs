@@ -21,8 +21,7 @@ use std::{
 };
 
 use brolga_frontend::{
-    Finding, FindingKind, FindingLocation, MAX_CLASS_FILE_MAJOR, is_library_class, java_release,
-    newer_class_finding,
+    Finding, FindingKind, FindingLocation, MAX_CLASS_FILE_MAJOR, java_release, newer_class_finding,
 };
 use ristretto_classfile::{ClassFile, Constant, attributes::Attribute};
 use serde::Serialize;
@@ -294,22 +293,19 @@ impl Classpath {
         self.classes
             .iter()
             .filter_map(|entry| {
-                let class = ClassFile::from_slice(&entry.bytes).ok()?;
-                let name = class.class_name().ok()?.to_str_lossy().into_owned();
-                is_library_class(&name).then(|| {
-                    Finding::unsupported(
-                        FindingKind::ReservedPackage {
-                            class: name.clone(),
-                        },
-                        FindingLocation {
-                            class: name,
-                            method_name: String::new(),
-                            method_descriptor: String::new(),
-                            bytecode_offset: None,
-                            line: None,
-                        },
-                    )
-                })
+                let name = brolga_frontend::reserved_class_name(&entry.bytes)?;
+                Some(Finding::unsupported(
+                    FindingKind::ReservedPackage {
+                        class: name.clone(),
+                    },
+                    FindingLocation {
+                        class: name,
+                        method_name: String::new(),
+                        method_descriptor: String::new(),
+                        bytecode_offset: None,
+                        line: None,
+                    },
+                ))
             })
             .collect()
     }

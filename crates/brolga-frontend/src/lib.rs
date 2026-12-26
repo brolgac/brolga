@@ -35,7 +35,9 @@ use ristretto_classfile::ClassFile;
 use thiserror::Error;
 
 use class_version::parse_program_class;
-pub use class_version::{MAX_CLASS_FILE_MAJOR, java_release, newer_class_finding};
+pub use class_version::{
+    MAX_CLASS_FILE_MAJOR, java_release, newer_class_finding, reserved_class_name,
+};
 pub use facts::{ClassFacts, Enclosing, MethodName, StaticValue};
 pub use finding::{
     BootstrapMismatch, BytecodeSite, CallKind, CheckedClassInfo, CheckedMethodInfo, ConcatPart,
