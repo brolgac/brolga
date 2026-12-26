@@ -1075,10 +1075,15 @@ fn unicode_forms_in_globs_differ_from_openjdk_where_intended() {
 /// composes to.
 #[test]
 fn a_bracket_and_its_negation_never_agree() {
-    assert_eq!(
-        run_fixture_natively("GlobComplements", UTF_8_LOCALE, &[]).trim_end(),
-        "186288 checks, 658 lists refused, 0 wrong"
-    );
+    // Every list, or one in seven under GC stress and ASan.
+    let (step, expected) = if under_gc_stress() || under_asan() {
+        ("7", "26616 checks, 94 lists refused, 0 wrong")
+    } else {
+        ("1", "186288 checks, 658 lists refused, 0 wrong")
+    };
+    let env = [UTF_8_LOCALE, &[("GLOB_STEP", step)]].concat();
+    let printed = run_fixture_natively("GlobComplements", &env, &[]);
+    assert_eq!(printed.trim_end(), expected);
 }
 
 #[test]

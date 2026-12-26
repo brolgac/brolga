@@ -8,6 +8,7 @@ import java.util.regex.PatternSyntaxException;
 /**
  * For any list, {@code [list]} and {@code [!list]} never agree on a name of one character. Where one
  * is refused, so is the other. This holds in every Unicode form, over lists of up to three parts.
+ * GLOB_STEP=n checks every nth list.
  */
 public class GlobComplements {
     static final String[] PARTS = {
@@ -70,8 +71,9 @@ public class GlobComplements {
             }
             from = to;
         }
-        for (String list : lists.subList(1, lists.size())) {
-            check(list);
+        int step = Integer.parseInt(System.getenv("GLOB_STEP"));
+        for (int i = 1; i < lists.size(); i += step) {
+            check(lists.get(i));
         }
         System.out.println(checks + " checks, " + refused + " lists refused, " + wrong + " wrong");
     }
