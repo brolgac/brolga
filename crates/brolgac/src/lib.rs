@@ -624,7 +624,7 @@ fn prune_to_reachable(
     opt::domtree::clear_cache();
     lowering::bind_runtime_natives(&mut lifted.metadata);
     let mut layout = ProgramLayout::build_classes(&lifted.metadata);
-    let mut reach = reach::analyze(ctx, lifted, &layout, record_edges)?;
+    let mut reach = reach::analyze(ctx, lifted, &layout, platform, record_edges)?;
     lifted.finish_lifting(ctx)?;
     let mut findings: Vec<_> = lowering::reached_failures(lifted, Some(&reach.methods))
         .map(|failure| failure.finding.clone())
@@ -911,7 +911,7 @@ pub fn plan_resources(
     )?;
     lowering::bind_runtime_natives(&mut lifted.metadata);
     let layout = ProgramLayout::build_classes(&lifted.metadata);
-    let reach = reach::analyze(ctx, &mut lifted, &layout, false)?;
+    let reach = reach::analyze(ctx, &mut lifted, &layout, platform::host(), false)?;
     lifted.finish_lifting(ctx)?;
     reach::prune(ctx, &lifted, &reach);
     Ok(resources::plan(

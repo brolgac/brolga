@@ -3175,6 +3175,55 @@ public class Main {
     assert_eq!(why["status"], "not_reached", "{why}");
 }
 
+/// Only macOS composes the names that `java.io.File` gives, so a program built for Linux links no
+/// normalization tables for them.
+#[test]
+fn a_program_that_lists_files_links_normalization_only_where_names_are_composed() {
+    let work = TempDir::new().expect("temp dir");
+    let work = work.path();
+    let main = r#"package app;
+import java.io.File;
+public class Main {
+    public static void main(String[] args) throws Exception {
+        System.out.println(new File(".").list().length + new File(".").getCanonicalPath());
+    }
+}
+"#;
+    why_sources(work, "names", &[("Main", main)], &[]);
+    let why = why_report(work, "names", "brolga.internal.Normalization");
+    let linked = why["status"] != "not_reached";
+    let composes = !on_linux("Linux only: names stay as the folder stores them");
+    assert_eq!(linked, composes, "{why}");
+}
+
+/// What a program is built for decides whether it composes names, and not the machine that builds
+/// it.
+#[test]
+fn an_object_for_macos_composes_file_names_on_any_host() {
+    use object::{Object, ObjectSymbol};
+
+    let class = "ListedNamesExist";
+    let (_classes, binaries) = javac_with_stdlib(&[fixture(&format!("{class}.java"))]);
+    let dir = TempDir::new().unwrap();
+    let object_path = dir.path().join("apple.o");
+    brolgac::testing::compile_program_to_apple_object(
+        &binaries,
+        class,
+        &object_path,
+        OptConfig::default(),
+        b"",
+    )
+    .expect("the Apple object");
+    let bytes = fs::read(&object_path).unwrap();
+    let object = object::File::parse(&*bytes).expect("an object");
+    let composes = object.symbols().any(|symbol| {
+        symbol
+            .name()
+            .is_ok_and(|name| name.contains("Normalization"))
+    });
+    assert!(composes);
+}
+
 /// Every generated factory implements one `create`, so each call to it dispatches to every
 /// provider and bundle class. A chain to a provider or a bundle's neighbour still runs through
 /// the lookup that lists it, and names no shared call beside it: with two services, one
