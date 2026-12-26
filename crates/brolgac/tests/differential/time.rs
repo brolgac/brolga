@@ -1503,6 +1503,34 @@ fn message_patterns_without_the_newer_elements_link_no_list_formatting() {
     assert_eq!([lists, formatter], [false, false]);
 }
 
+/// Custom zone IDs, the default zone made from them and zone names behave as on the JVM, and
+/// link no regex engine.
+#[test]
+fn the_default_zone_links_no_regex_engine() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let class_name = "TimeZoneCustomIds";
+    compile_java_stages(
+        &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
+        workdir.path(),
+    );
+    let (unopt, opt) = assert_class_dir_parity_in(
+        workdir.path(),
+        class_name,
+        &[Invocation {
+            env: &[("TZ", "UTC")],
+            ..Default::default()
+        }],
+        Default::default(),
+        None,
+        IrText::Keep,
+    );
+    for artifacts in [&unopt, &opt] {
+        let ir = artifacts.java_ir_before_opt();
+        assert!(ir.contains("jm_java_util_DefaultZone_"));
+        assert!(!ir.contains("jm_java_util_regex_"));
+    }
+}
+
 #[test]
 fn zone_name_parsing_matches_openjdk() {
     assert_fixture_parity_all_modes("ZoneNameParse", &[("TZ", "UTC")]);

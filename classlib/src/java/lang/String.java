@@ -1185,4 +1185,89 @@ public final class String implements Serializable, Comparable<String>, CharSeque
         boolean pair = end + 1 < length() && charAt(end) == '\r' && charAt(end + 1) == '\n';
         return end + (pair ? 2 : 1);
     }
+
+    /*
+     * The variants for a constant expression that matches only {@code text}: the lifter renames
+     * such calls and passes the text. None names Pattern (fixture PlainSplit).
+     */
+
+    private boolean __jrtPlainMatches(String text) {
+        return equals(text);
+    }
+
+    private String[] __jrtPlainSplit(String text) {
+        return __jrtPlainSplit(text, 0);
+    }
+
+    private String[] __jrtPlainSplit(String text, int limit) {
+        // The search for a longer text is apart, which keeps this method small enough to take in.
+        return text.length() == 1 ? splitByChar(text.charAt(0), limit) : splitByText(text, limit);
+    }
+
+    private String[] splitByText(String text, int limit) {
+        int width = text.length();
+        int count = 1;
+        for (int at = indexOf(text); at >= 0 && (limit <= 0 || count < limit); at = indexOf(text, at + width)) {
+            ++count;
+        }
+        var result = new String[count];
+        int start = 0;
+        for (int i = 0; i < count - 1; ++i) {
+            int at = indexOf(text, start);
+            result[i] = substring(start, at);
+            start = at + width;
+        }
+        result[count - 1] = substring(start);
+        // Without a match the string stays whole, even when it is empty.
+        if (limit != 0 || count == 1) {
+            return result;
+        }
+        while (count > 0 && result[count - 1].isEmpty()) {
+            --count;
+        }
+        if (count == result.length) {
+            return result;
+        }
+        var trimmed = new String[count];
+        System.arraycopy(result, 0, trimmed, 0, count);
+        return trimmed;
+    }
+
+    private String[] __jrtPlainSplitWithDelimiters(String text, int limit) {
+        int width = text.length();
+        int cuts = 0;
+        for (int at = indexOf(text); at >= 0 && (limit <= 0 || cuts < limit - 1); at = indexOf(text, at + width)) {
+            ++cuts;
+        }
+        // More elements than an array holds ask for the largest one, which is out of memory.
+        var result = new String[cuts < 1 << 30 ? 2 * cuts + 1 : Integer.MAX_VALUE];
+        int start = 0;
+        for (int i = 0; i < cuts; ++i) {
+            int at = indexOf(text, start);
+            result[2 * i] = substring(start, at);
+            result[2 * i + 1] = substring(at, at + width);
+            start = at + width;
+        }
+        result[2 * cuts] = substring(start);
+        // Only the last element can be an empty one that limit zero drops.
+        if (limit != 0 || cuts == 0 || start < length()) {
+            return result;
+        }
+        var trimmed = new String[2 * cuts];
+        System.arraycopy(result, 0, trimmed, 0, 2 * cuts);
+        return trimmed;
+    }
+
+    private String __jrtPlainReplaceAll(String text, String replacement) {
+        return replace(text, replacement);
+    }
+
+    private String __jrtPlainReplaceFirst(String text, String replacement) {
+        int at = indexOf(text);
+        if (at < 0) {
+            return this;
+        }
+        return new StringBuilder().append(this, 0, at).append(replacement)
+                .append(this, at + text.length(), length()).toString();
+    }
 }
