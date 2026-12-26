@@ -179,9 +179,10 @@ public final class System {
         }
         String userDirectory = p.getProperty("user.dir");
         StartDirectory.set(userDirectory, !userDirectory.equals(workingDirectory));
-        // COMPAT names the native encoding, and the property says which it is.
+        // COMPAT, written exactly so, names the native encoding, and the property says which it is
+        // (fixture CharsetProperties).
         String encoding = p.getProperty("file.encoding");
-        if (encoding.equalsIgnoreCase("COMPAT")) {
+        if ("COMPAT".equals(encoding)) {
             encoding = p.getProperty("native.encoding");
             p.setProperty("file.encoding", encoding);
         }

@@ -1116,7 +1116,7 @@ public final class String implements Serializable, Comparable<String>, CharSeque
                 }
                 default:
                     throw new IllegalArgumentException("Invalid escape sequence: \\" + escape + " \\\\u"
-                            + Integer.toHexString(escape | 0x10000).substring(1).toUpperCase(Locale.ROOT));
+                            + Character.capitalHex(escape | 0x10000).substring(1));
             }
         }
         return new String(chars, 0, j);

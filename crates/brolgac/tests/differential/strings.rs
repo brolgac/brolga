@@ -127,6 +127,44 @@ fn character_unicode_block_matches_openjdk() {
     assert_fixture_parity_all_modes("CharacterUnicodeBlock", &[]);
 }
 
+fn assert_links_no_character_table(ir: &str) {
+    for call in [
+        "jrt_string_to_upper_case",
+        "jrt_string_to_lower_case",
+        "jrt_string_equals_ignore_case",
+        "jrt_char_to_upper_case",
+        "jrt_char_to_lower_case",
+        "jrt_char_type",
+    ] {
+        // Quoted, so the record of a removed method, `jnative_unused_jrt_…`, does not count.
+        assert!(!ir.contains(&format!("\"{call}")), "calls {call}\n{ir}");
+    }
+}
+
+#[test]
+fn code_point_messages_match_openjdk() {
+    assert_fixture_parity_all_modes("CodePointMessages", &[]);
+}
+
+#[test]
+fn charset_names_match_openjdk() {
+    assert_fixture_parity_all_modes("CharsetNames", &[]);
+}
+
+/// Looking a charset up by name links no character table.
+#[test]
+fn only_a_program_that_uses_case_or_properties_links_tables_beside_a_charset_name() {
+    let (_, optimized) = assert_fixture_parity_keeping_ir("CharsetsByNameWithoutCharacterTables");
+    assert_links_no_character_table(optimized.jrt_ir());
+}
+
+/// Checking a code point and reading escapes link no character table, messages included.
+#[test]
+fn only_a_program_that_uses_case_or_properties_links_the_character_tables() {
+    let (_, optimized) = assert_fixture_parity_keeping_ir("CodePointsWithoutCharacterTables");
+    assert_links_no_character_table(optimized.jrt_ir());
+}
+
 #[test]
 fn boxes_and_primitive_types_match_openjdk() {
     assert_fixture_parity_all_modes("BoxesAndTypes", &[]);

@@ -5344,6 +5344,27 @@ fn a_relative_user_dir_gives_a_canonical_path_as_on_openjdk() {
     );
 }
 
+/// `file.encoding` and `stdin.encoding` name a charset in any case, and a value outside ASCII
+/// names none.
+#[test]
+fn a_system_property_selects_a_charset_by_any_case_of_its_name() {
+    let launched = Launched::new("CharsetProperties");
+    for name in [
+        "ISO-8859-1",
+        "LATIN1",
+        "l1",
+        "\u{130}SO-8859-1",
+        "I\u{17f}O-8859-1",
+        "nosuch",
+        "COMPAT",
+        "compat",
+        "Compat",
+    ] {
+        let options = format!("-Dfile.encoding={name} -Dstdin.encoding={name}");
+        launched.assert_parity(&[(TOOL_OPTIONS, options.as_str()), ("LC_ALL", "C.UTF-8")]);
+    }
+}
+
 /// The default charset, the temporary folder and the date `Properties.store` writes are the ones
 /// the program started with.
 #[test]
