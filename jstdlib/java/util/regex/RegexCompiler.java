@@ -142,7 +142,8 @@ final class RegexCompiler {
             op(RegexCode.ATOMIC_END);
             return;
         }
-        boolean unit = r.loopsGroup() && Rx.choiceFree(body);
+        // By probe, a body that runs at most once gives its captures back (fixture RegexGroupSpans).
+        boolean unit = r.max() > 1 && r.loopsGroup() && Rx.choiceFree(body);
         emitLoop(unit ? keepingCaptures(body, r.capture()) : body, r.min(), r.max(), r.mode());
     }
 

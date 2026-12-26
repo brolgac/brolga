@@ -41,7 +41,7 @@ use macos as os;
 use unported as os;
 
 pub use os::{
-    HOST_WAITS_ARE_MACOS, LANGUAGE_FROM_ENVIRONMENT, LANGUAGE_SETTINGS, LISTS_PROCESSES,
+    HOST_WAITS_ARE_MACOS, LANGUAGE_FROM_ENVIRONMENT, LANGUAGE_SETTINGS, LISTS_PROCESSES, OS_NAME,
     ProcessHandle, SLEEPING_THREAD, Volume, address_space_limit, cpu_ticks, end_connection,
     end_with_starting_thread, executable, fill_pipe, full_stream, has_attribute, hold_child,
     kill_group, memory_peaks, pipe_capacity, preload, process_name, process_state, processes,

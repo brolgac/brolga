@@ -1075,6 +1075,12 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
     }
 
     private final class Values extends AbstractCollection<V> {
+        // Refused even with nothing to add, as a JVM probe shows.
+        @Override
+        public boolean addAll(Collection<? extends V> c) {
+            throw new UnsupportedOperationException();
+        }
+
         @Override
         public int size() {
             return size;

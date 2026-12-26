@@ -384,6 +384,8 @@ public class SimpleDateFormat extends DateFormat {
 
     @Override
     public StringBuffer format(Date date, StringBuffer toAppendTo, FieldPosition pos) {
+        // By probe, the position is zeroed first, so a field the text lacks leaves 0-0 (fixture FieldPositions).
+        pos.clear();
         calendar.setTime(date);
         boolean found = false;
         for (Element e : elements) {

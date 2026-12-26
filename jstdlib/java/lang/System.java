@@ -84,12 +84,21 @@ public final class System {
 
     public static String getProperty(String key) {
         checkKey(key);
+        requireStartFolder(key);
         return props().getProperty(key);
     }
 
     public static String getProperty(String key, String def) {
         checkKey(key);
+        requireStartFolder(key);
         return props().getProperty(key, def);
+    }
+
+    // user.dir is missing where the program started in a deleted folder (DeletedStartFolder).
+    private static void requireStartFolder(String key) {
+        if (key.equals("user.dir") && !props().containsKey(key) && StartDirectory.isUnknown()) {
+            throw StartDirectory.unknown();
+        }
     }
 
     public static String setProperty(String key, String value) {
@@ -178,7 +187,8 @@ public final class System {
             p.setProperty(host[i], host[i + 1]);
         }
         String userDirectory = p.getProperty("user.dir");
-        StartDirectory.set(userDirectory, !userDirectory.equals(workingDirectory));
+        StartDirectory.set(userDirectory,
+                userDirectory != null && !userDirectory.equals(workingDirectory));
         // COMPAT, written exactly so, names the native encoding, and the property says which it is
         // (fixture CharsetProperties).
         String encoding = p.getProperty("file.encoding");

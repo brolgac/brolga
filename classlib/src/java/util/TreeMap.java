@@ -107,6 +107,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
     private int modCount;
     private EntrySet<K, V> cachedEntrySet;
     private NavigableKeySet<K, V> cachedNavigableKeySet;
+    private NavigableMap<K, V> cachedDescendingMap;
 
     public TreeMap() {
         this((Comparator<? super K>) null);
@@ -692,9 +693,13 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
 
     @Override
     public NavigableMap<K, V> descendingMap() {
-        MapView<K, V> view = new MapView<>(this, null, false, false, null, false, false, true);
-        view.sizedKeys = true;
-        return view;
+        // One object for every call, as a JVM probe shows.
+        if (cachedDescendingMap == null) {
+            MapView<K, V> view = new MapView<>(this, null, false, false, null, false, false, true);
+            view.sizedKeys = true;
+            cachedDescendingMap = view;
+        }
+        return cachedDescendingMap;
     }
 
     @Override
@@ -758,6 +763,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
             map.modCount = 0;
             map.cachedEntrySet = null;
             map.cachedNavigableKeySet = null;
+            map.cachedDescendingMap = null;
             map.putAll(this);
 
             return map;
@@ -766,7 +772,9 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         }
     }
 
-    static class EntrySet<K, V> extends AbstractSet<Entry<K, V>> implements SequencedSet<Entry<K, V>> {
+    // Not a SequencedSet, as on the JVM: sequencedEntrySet() gives the sequenced view (fixture
+    // SortedMapViewKinds).
+    static class EntrySet<K, V> extends AbstractSet<Entry<K, V>> {
         private int modCount = -1;
         private TreeMap<K, V> owner;
         private K from;
@@ -905,8 +913,8 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
             return true;
         }
 
-        @Override
-        public SequencedSet<Entry<K, V>> reversed() {
+        /** The same entries in the other order. */
+        EntrySet<K, V> reversed() {
             return new EntrySet<>(owner, from, fromIncluded, fromChecked, to, toIncluded, toChecked, !reverse);
         }
     }
@@ -1011,6 +1019,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         private EntrySet<K, V> entrySetCache;
         private boolean reverse;
         private NavigableKeySet<K, V> cachedNavigableKeySet;
+        private NavigableMap<K, V> cachedDescendingMap;
 
         /** Whether a spliterator or stream of the keys knows its size. */
         private boolean sizedKeys;
@@ -1049,7 +1058,11 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
 
         @Override
         public Set<Entry<K, V>> entrySet() {
-            return sequencedEntrySet();
+            if (entrySetCache == null) {
+                entrySetCache = new EntrySet<>(owner, from, fromIncluded,
+                        fromChecked, to, toIncluded, toChecked, reverse);
+            }
+            return entrySetCache;
         }
 
         @Override
@@ -1314,29 +1327,19 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
 
         @Override
         public Collection<V> values() {
-            return sequencedValues();
-        }
-
-        @Override
-        public SequencedCollection<V> sequencedValues() {
             if (cachedValues == null) {
                 cachedValues = new NavigableMapValues<>(this);
             }
-            return (SequencedCollection<V>) cachedValues;
-        }
-
-        @Override
-        public SequencedSet<Entry<K, V>> sequencedEntrySet() {
-            if (entrySetCache == null) {
-                entrySetCache = new EntrySet<>(owner, from, fromIncluded,
-                        fromChecked, to, toIncluded, toChecked, reverse);
-            }
-            return entrySetCache;
+            return cachedValues;
         }
 
         @Override
         public NavigableMap<K, V> descendingMap() {
-            return new MapView<>(owner, from, fromIncluded, fromChecked, to, toIncluded, toChecked, !reverse);
+            if (cachedDescendingMap == null) {
+                cachedDescendingMap = new MapView<>(owner, from, fromIncluded, fromChecked,
+                        to, toIncluded, toChecked, !reverse);
+            }
+            return cachedDescendingMap;
         }
 
         @Override
@@ -1581,7 +1584,7 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
         }
     }
 
-    static class NavigableMapValues<K, V> extends AbstractCollection<V> implements SequencedCollection<V> {
+    static class NavigableMapValues<K, V> extends AbstractCollection<V> {
         private final NavigableMap<K, V> map;
 
         NavigableMapValues(NavigableMap<K, V> map) {
@@ -1631,11 +1634,6 @@ public class TreeMap<K, V> extends AbstractMap<K, V> implements NavigableMap<K, 
                 }
             }
             return false;
-        }
-
-        @Override
-        public SequencedCollection<V> reversed() {
-            return new NavigableMapValues<>(map.reversed());
         }
     }
 }

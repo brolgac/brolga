@@ -117,8 +117,18 @@ fn number_parsing_matches_openjdk() {
 }
 
 #[test]
+fn what_a_matcher_holds_between_match_operations_matches_openjdk() {
+    assert_fixture_parity_all_modes("MatcherState", &[]);
+}
+
+#[test]
 fn float_parsing_matches_openjdk() {
     assert_fixture_parity_all_modes("FloatParsing", &[]);
+}
+
+#[test]
+fn long_decimal_numerals_match_openjdk() {
+    assert_fixture_parity_all_modes("LongDecimals", &[]);
 }
 
 #[test]
@@ -246,11 +256,29 @@ fn regex_lookbehind_agrees_with_a_forward_match() {
     );
 }
 
+#[test]
+fn regex_groups_that_a_match_goes_back_on_match_openjdk() {
+    assert_fixture_parity_all_modes("RegexGroupSpans", &[]);
+}
+
+/// Where the JVM keeps an earlier span of a group than the documentation allows, the answer is
+/// checked against the same pattern written out, within one program.
+#[test]
+fn regex_a_group_holds_what_it_matched_last() {
+    let out = run_fixture_natively("RegexGroupSpansDocumented", &[], &[]);
+    assert_eq!(out.trim_end(), "checked 11");
+}
+
 /// The group lookups by name refuse a null name, a name that no group has and a result with no
 /// match as the JVM does.
 #[test]
 fn match_result_group_names_match_the_jvm() {
     assert_fixture_parity_all_modes("MatchResultNames", &[]);
+}
+
+#[test]
+fn refused_floating_point_text_has_the_message_it_has_on_openjdk() {
+    assert_fixture_parity_all_modes("ParseDoubleMessages", &[]);
 }
 
 #[test]
@@ -501,6 +529,22 @@ fn big_number_edges_match_openjdk() {
 #[test]
 fn format_specifiers_match_openjdk() {
     assert_fixture_parity_all_modes("FormatSpecifiers", &[]);
+}
+
+#[test]
+fn the_end_of_the_previous_match_is_where_openjdk_has_it() {
+    assert_fixture_parity_all_modes("GAnchor", &[]);
+}
+
+#[test]
+fn a_field_position_is_left_as_on_openjdk() {
+    // Every position, or one in seven under GC stress and ASan.
+    let step = if under_gc_stress() || under_asan() {
+        "7"
+    } else {
+        "1"
+    };
+    assert_fixture_parity_all_modes("FieldPositions", &[("POSITION_STEP", step)]);
 }
 
 #[test]
@@ -1110,4 +1154,16 @@ fn comparing_and_coding_at_every_length_matches_openjdk() {
 #[test]
 fn comparing_and_coding_around_a_block_matches_openjdk() {
     assert_fixture_parity_all_modes("BulkTextEdges", &[]);
+}
+
+#[test]
+fn date_conversions_blame_what_is_no_date_like_openjdk() {
+    assert_fixture_parity_all_modes("FormatDateArguments", &[]);
+}
+
+/// 31 conversions, three forms each and 20 types.
+#[test]
+fn date_conversions_say_that_they_are_not_supported() {
+    let out = run_fixture_natively("FormatDatesRefused", &[], &[]);
+    assert_eq!(out, "refused 1860\n");
 }

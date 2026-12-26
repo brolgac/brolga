@@ -272,6 +272,9 @@ pub const LISTS_PROCESSES: bool = true;
 /// Whether the host's own runtime has the waits of macOS.
 pub const HOST_WAITS_ARE_MACOS: bool = true;
 
+/// What a program reads as `os.name`.
+pub const OS_NAME: &str = "Mac OS X";
+
 /// Every pid from `proc_listallpids`.
 fn all_pids() -> Vec<u32> {
     let mut pids: Vec<libc::pid_t> = vec![0; 4096];

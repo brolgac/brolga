@@ -19,6 +19,8 @@
  */
 package java.util;
 
+import java.util.function.Predicate;
+
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import java.util.Objects;
@@ -47,6 +49,20 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
             @Override public boolean hasNext() {
                 return index != size();
             }
+            // By probe, only an ArrayList reports a change at the last element (fixture
+            // ListEndChanges). Its cursor at or past the size walks nothing and reports nothing
+            // (fixture ListCursorEdges).
+            @Override public void forEachRemaining(Consumer<? super E> action) {
+                boolean array = AbstractList.this instanceof ArrayList;
+                if (array && index >= size()) {
+                    Objects.requireNonNull(action);
+                    return;
+                }
+                Iterator.super.forEachRemaining(action);
+                if (array) {
+                    checkConcurrentModification();
+                }
+            }
             @Override public E next() {
                 checkConcurrentModification();
                 if (index >= size()) {
@@ -56,6 +72,11 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
                 return get(index++);
             }
             @Override public void remove() {
+                // By probe, these two refuse before they look for a current element.
+                if (AbstractList.this instanceof Arrays.ArrayAsList) {
+                    throw new UnsupportedOperationException();
+                }
+                refuseCursorChange();
                 if (removeIndex < 0) {
                     throw new IllegalStateException();
                 }
@@ -73,6 +94,14 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
                 }
             }
         };
+    }
+
+    // An iterator of a list of List.of or toList refuses a change in any state (fixture
+    // UnmodifiableListViews).
+    private void refuseCursorChange() {
+        if (this instanceof TemplateCollections.AbstractUnmodifiableList) {
+            throw new UnsupportedOperationException();
+        }
     }
 
     @Override
@@ -102,12 +131,15 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
         throw new UnsupportedOperationException();
     }
 
+    // A walk of the list iterator, as the documentation says, so a callback that changes the list
+    // is reported (fixture ListCallbackChanges).
     @Override
     public int indexOf(Object o) {
-        int sz = size();
-        for (int i = 0; i < sz; ++i) {
-            if (o == null ? get(i) == null : o.equals(get(i))) {
-                return i;
+        ListIterator<E> walk = listIterator();
+        while (walk.hasNext()) {
+            E element = walk.next();
+            if (o == null ? element == null : o.equals(element)) {
+                return walk.previousIndex();
             }
         }
         return -1;
@@ -115,10 +147,11 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
 
     @Override
     public int lastIndexOf(Object o) {
-        int sz = size();
-        for (int i = sz - 1; i >= 0; --i) {
-            if (o == null ? get(i) == null : o.equals(get(i))) {
-                return i;
+        ListIterator<E> walk = listIterator(size());
+        while (walk.hasPrevious()) {
+            E element = walk.previous();
+            if (o == null ? element == null : o.equals(element)) {
+                return walk.nextIndex();
             }
         }
         return -1;
@@ -146,6 +179,19 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
             throw new ConcurrentModificationException();
         }
         modCount++;
+    }
+
+    /** Whether {@code list} is one that refuses every change, or a view of one. */
+    static boolean isUnmodifiable(List<?> list) {
+        while (true) {
+            if (list instanceof SubAbstractList<?> view) {
+                list = view.fullList;
+            } else if (list instanceof ReversedList<?> view) {
+                list = view.base;
+            } else {
+                return list instanceof TemplateCollections.AbstractUnmodifiableList<?>;
+            }
+        }
     }
 
     static void checkInsertIndex(int index, int size) {
@@ -201,22 +247,27 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
         return hashCode;
     }
 
+    // Both lists are walked in step and neither is asked for its size. A list is equal to itself
+    // without a call, and an element is asked about itself, as JVM probes show (fixture
+    // ListCallbackChanges).
     @Override
     public boolean equals(Object other) {
-        if (!(other instanceof List)) {
+        if (other == this) {
+            return true;
+        }
+        if (!(other instanceof List<?> list)) {
             return false;
         }
-        @SuppressWarnings("unchecked")
-        List<Object> list = (List<Object>) other;
-        if (size() != list.size()) {
-            return false;
-        }
-        for (int i = 0; i < list.size(); ++i) {
-            if (!Objects.equals(get(i), list.get(i))) {
+        ListIterator<E> mine = listIterator();
+        ListIterator<?> theirs = list.listIterator();
+        while (mine.hasNext() && theirs.hasNext()) {
+            E element = mine.next();
+            Object matching = theirs.next();
+            if (element == null ? matching != null : !element.equals(matching)) {
                 return false;
             }
         }
-        return true;
+        return !mine.hasNext() && !theirs.hasNext();
     }
 
     private class TListIteratorImpl implements ListIterator<E> {
@@ -231,6 +282,20 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
         @Override public boolean hasNext() {
             return i != size();
         }
+        // By probe, only an ArrayList reports a change at the last element (fixture
+        // ListEndChanges). Its cursor at or past the size walks nothing and reports nothing
+        // (fixture ListCursorEdges).
+        @Override public void forEachRemaining(Consumer<? super E> action) {
+            boolean array = AbstractList.this instanceof ArrayList;
+            if (array && i >= size()) {
+                Objects.requireNonNull(action);
+                return;
+            }
+            ListIterator.super.forEachRemaining(action);
+            if (array) {
+                checkConcurrentModification();
+            }
+        }
         @Override public E next() {
             checkConcurrentModification();
             if (i >= size()) {
@@ -240,6 +305,7 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
             return get(i++);
         }
         @Override public void remove() {
+            refuseCursorChange();
             if (j == -1) {
                 throw new IllegalStateException();
             }
@@ -271,6 +337,7 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
             return i - 1;
         }
         @Override public void set(E e) {
+            refuseCursorChange();
             if (j == -1) {
                 throw new IllegalStateException();
             }
@@ -308,27 +375,75 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
         private static final class SubAbstractListIterator<E> implements ListIterator<E> {
             private final SubAbstractList<E> subList;
             private final ListIterator<E> iterator;
-            private int start;
-            private int end;
+            private final int start;
+            private final boolean ofArrayList;
+            // The ArrayList under the view, through reversed views too, or null.
+            private final ArrayList<E> array;
 
-            SubAbstractListIterator(ListIterator<E> it, SubAbstractList<E> list, int offset, int length) {
+            // The count of the array's changes this iterator has seen.
+            private int expected;
+
+            SubAbstractListIterator(ListIterator<E> it, SubAbstractList<E> list, int offset) {
                 super();
                 iterator = it;
                 subList = list;
                 start = offset;
-                end = start + length;
+                List<E> root = list.fullList;
+                boolean reversed = false;
+                while (true) {
+                    if (root instanceof SubAbstractList<E> view) {
+                        root = view.fullList;
+                    } else if (root instanceof ReversedList<E> view) {
+                        root = view.base;
+                        reversed = true;
+                    } else {
+                        break;
+                    }
+                }
+                array = root instanceof ArrayList<E> a ? a : null;
+                ofArrayList = array != null && !reversed;
+                expected = array == null ? 0 : array.modCount;
             }
 
             @Override
             public void add(E object) {
                 iterator.add(object);
                 subList.sizeChanged(true);
-                end++;
+                seen();
             }
 
+            // The view's size now: a removal before the last element ends the loop, and an addition
+            // at it makes next() fail, as on the JVM (fixture ListEndChanges).
             @Override
             public boolean hasNext() {
-                return iterator.nextIndex() < end;
+                int position = iterator.nextIndex() - start;
+                // By probe, a view of an ArrayList goes on past a size that fell below the
+                // position, and next() then fails.
+                return ofArrayList ? position != subList.size : position < subList.size;
+            }
+
+            // By probe, a view of an ArrayList reports a change at the last element, and a view of
+            // another list does not (fixture ListEndChanges).
+            @Override
+            public void forEachRemaining(Consumer<? super E> action) {
+                boolean walks = hasNext();
+                ListIterator.super.forEachRemaining(action);
+                if (walks && ofArrayList) {
+                    checkArray();
+                }
+            }
+
+            private void seen() {
+                if (array != null) {
+                    expected = array.modCount;
+                }
+            }
+
+            // Fails if the ArrayList under the view changed behind the iterator.
+            private void checkArray() {
+                if (array != null && array.modCount != expected) {
+                    throw new ConcurrentModificationException();
+                }
             }
 
             @Override
@@ -338,9 +453,11 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
 
             @Override
             public E next() {
-                if (iterator.nextIndex() < end) {
+                if (hasNext()) {
                     return iterator.next();
                 }
+                // By probe, through a reversed view too (fixture ListCursorEdges).
+                checkArray();
                 throw new NoSuchElementException();
             }
 
@@ -353,6 +470,9 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
             public E previous() {
                 if (iterator.previousIndex() >= start) {
                     return iterator.previous();
+                }
+                if (ofArrayList) {
+                    checkArray();
                 }
                 throw new NoSuchElementException();
             }
@@ -370,7 +490,7 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
             public void remove() {
                 iterator.remove();
                 subList.sizeChanged(false);
-                end--;
+                seen();
             }
 
             @Override
@@ -398,8 +518,39 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
             }
         }
 
+        // A view of an unmodifiable list refuses a change before it looks at the arguments.
+        private void refuseIfUnmodifiable() {
+            if (isUnmodifiable(fullList)) {
+                throw new UnsupportedOperationException();
+            }
+        }
+
+        // By probe, an empty view of an unmodifiable list refuses these (fixture ListIndexErrors).
+        @Override
+        public E removeFirst() {
+            refuseIfViewOfUnmodifiable();
+            return super.removeFirst();
+        }
+
+        @Override
+        public E removeLast() {
+            refuseIfViewOfUnmodifiable();
+            return super.removeLast();
+        }
+
+        private void refuseIfViewOfUnmodifiable() {
+            AbstractList<E> root = fullList;
+            while (root instanceof SubAbstractList<E> view) {
+                root = view.fullList;
+            }
+            if (root instanceof TemplateCollections.AbstractUnmodifiableList) {
+                throw new UnsupportedOperationException();
+            }
+        }
+
         @Override
         public void add(int location, E object) {
+            refuseIfUnmodifiable();
             checkInsertIndex(location, size);
             checkModCount();
             fullList.add(offset + location, object);
@@ -408,6 +559,7 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
 
         @Override
         public boolean addAll(int location, Collection<? extends E> collection) {
+            refuseIfUnmodifiable();
             checkInsertIndex(location, size);
             int added = collection.size();
             if (added == 0) {
@@ -423,6 +575,134 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
         @Override
         public boolean addAll(Collection<? extends E> collection) {
             return addAll(size, collection);
+        }
+
+        @Override
+        public boolean removeIf(Predicate<? super E> filter) {
+            Objects.requireNonNull(filter);
+            ArrayList<E> array = arrayRoot();
+            if (array == null) {
+                return super.removeIf(filter);
+            }
+            checkModCount();
+            int before = array.__jrtSize();
+            int start = arrayOffset();
+            return shrunk(array, before, array.removeIf(filter, start, start + size));
+        }
+
+        @Override
+        public boolean removeAll(Collection<?> c) {
+            ArrayList<E> array = arrayRoot();
+            return array == null ? super.removeAll(c) : removeByContains(array, c, true);
+        }
+
+        @Override
+        public boolean retainAll(Collection<?> c) {
+            ArrayList<E> array = arrayRoot();
+            return array == null ? super.retainAll(c) : removeByContains(array, c, false);
+        }
+
+        // A view out of date is reported before a null argument (fixture ArrayListBulkByContains).
+        // After a throw by c the views keep their old counts, and so are out of date if the list
+        // lost elements, as on the JVM.
+        private boolean removeByContains(ArrayList<E> array, Collection<?> c, boolean unwanted) {
+            checkModCount();
+            Objects.requireNonNull(c);
+            int before = array.__jrtSize();
+            int start = arrayOffset();
+            int removed = array.removeByContains(c, unwanted, start, start + size);
+            return removed != 0 && shrunk(array, before, true);
+        }
+
+        // A view of an ArrayList compares and searches its array, and reports a change to the list
+        // once the whole method has run, whatever it found. A change made through this view or one
+        // taken from it is not reported (ArrayListViewChangeProbe).
+        @Override
+        public boolean equals(Object other) {
+            ArrayList<E> array = arrayRoot();
+            if (array == null) {
+                return super.equals(other);
+            }
+            if (other == this) {
+                return true;
+            }
+            if (!(other instanceof List<?> list)) {
+                return false;
+            }
+            int start = arrayOffset();
+            boolean equal = array.walkMatches(list, start, start + size);
+            checkModCount();
+            return equal;
+        }
+
+        @Override
+        public int hashCode() {
+            ArrayList<E> array = arrayRoot();
+            if (array == null) {
+                return super.hashCode();
+            }
+            int start = arrayOffset();
+            int result = array.hashWithin(start, start + size);
+            checkModCount();
+            return result;
+        }
+
+        @Override
+        public boolean contains(Object o) {
+            return arrayRoot() == null ? super.contains(o) : indexOf(o) >= 0;
+        }
+
+        @Override
+        public int indexOf(Object o) {
+            ArrayList<E> array = arrayRoot();
+            if (array == null) {
+                return super.indexOf(o);
+            }
+            int start = arrayOffset();
+            int found = array.indexWithin(o, start, start + size);
+            checkModCount();
+            return found < 0 ? -1 : found - start;
+        }
+
+        @Override
+        public int lastIndexOf(Object o) {
+            ArrayList<E> array = arrayRoot();
+            if (array == null) {
+                return super.lastIndexOf(o);
+            }
+            int start = arrayOffset();
+            int found = array.lastIndexWithin(o, start, start + size);
+            checkModCount();
+            return found < 0 ? -1 : found - start;
+        }
+
+        private AbstractList<E> root() {
+            AbstractList<E> root = fullList;
+            while (root instanceof SubAbstractList<E> sub) {
+                root = sub.fullList;
+            }
+            return root;
+        }
+
+        private ArrayList<E> arrayRoot() {
+            return root() instanceof ArrayList<E> array ? array : null;
+        }
+
+        private int arrayOffset() {
+            int start = 0;
+            for (SubAbstractList<E> view = this; view != null; view = view.outer) {
+                start += view.offset;
+            }
+            return start;
+        }
+
+        private boolean shrunk(ArrayList<E> array, int before, boolean changed) {
+            int removed = before - array.__jrtSize();
+            for (SubAbstractList<E> view = this; view != null; view = view.outer) {
+                view.size -= removed;
+                view.modCount = array.modCount;
+            }
+            return changed;
         }
 
         @Override
@@ -454,10 +734,21 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
                     return SubAbstractList.this.size;
                 }
 
+                // The view's own count is what is bound, and the list's what is compared with it, so
+                // that a view already out of date is reported after the traversal (StreamLateBinding).
+                @Override
+                public int boundModCount() {
+                    return SubAbstractList.this.modCount;
+                }
+
                 @Override
                 public int modCount() {
-                    checkModCount();
-                    return SubAbstractList.this.modCount;
+                    return array.modCount;
+                }
+
+                @Override
+                public int readable() {
+                    return Integer.MAX_VALUE;
                 }
 
                 @Override
@@ -476,13 +767,13 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
 
         @Override
         public Stream<E> __jrtStream() {
-            AbstractList<E> root = fullList;
-            while (root instanceof SubAbstractList<E> sub) {
-                root = sub.fullList;
+            ArrayList<E> array = arrayRoot();
+            if (array == null) {
+                return super.__jrtStream();
             }
-            return root instanceof ArrayList
-                    ? Stream.__jrtFromTraversal(this, action -> spliterator().forEachRemaining(action))
-                    : super.__jrtStream();
+            // The view's own count, so that a change before the traversal shows after it, as on the
+            // JVM (fixture StreamLateBinding).
+            return Stream.__jrtFromArrayList(array, this, arrayOffset(), () -> size, () -> modCount);
         }
 
         @Override
@@ -494,11 +785,12 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
         public ListIterator<E> listIterator(int location) {
             checkModCount();
             checkInsertIndex(location, size);
-            return new SubAbstractListIterator<>(fullList.listIterator(offset + location), this, offset, size);
+            return new SubAbstractListIterator<>(fullList.listIterator(offset + location), this, offset);
         }
 
         @Override
         public E remove(int location) {
+            refuseIfUnmodifiable();
             Objects.checkIndex(location, size);
             checkModCount();
             E removed = fullList.remove(offset + location);
@@ -516,6 +808,7 @@ public abstract class AbstractList<E> extends AbstractCollection<E> implements L
 
         @Override
         public E set(int location, E object) {
+            refuseIfUnmodifiable();
             Objects.checkIndex(location, size);
             checkModCount();
             return fullList.set(offset + location, object);

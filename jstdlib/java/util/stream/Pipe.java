@@ -139,6 +139,28 @@ abstract class Pipe {
     /** The number of elements, read when the terminal operation starts; -1 when only traversal tells. */
     abstract long knownSize();
 
+    /**
+     * Binds the source to what it holds now. By the Spliterator documentation, a late-binding
+     * spliterator does that at its first query for the size.
+     */
+    void bindSource() {
+        if (upstream != null) {
+            upstream.bindSource();
+        }
+    }
+
+    /**
+     * What concat does to a half as it is built. The JVM asks each half's size then, which binds a
+     * late-binding source under any stages (fixture ConcatBinding).
+     */
+    void bindAsHalf() {
+        if (upstream != null) {
+            upstream.bindAsHalf();
+        } else {
+            bindSource();
+        }
+    }
+
     /** Marks this stage used by an operation, or throws if it already was. */
     final void link() {
         if (used) {
@@ -224,6 +246,9 @@ abstract class Pipe {
         }
 
         long estimate() {
+            if (!started) {
+                bindSource();
+            }
             long n = left();
             return n < 0 ? Pipe.this.estimate() : n;
         }

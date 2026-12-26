@@ -300,6 +300,7 @@ public class Hashtable<K, V> extends Dictionary<K, V> implements Map<K, V>,
             Hashtable<K, V> hashtable = (Hashtable<K, V>) super.clone();
             hashtable.elementData = new Entry[elementData.length];
             hashtable.hashing = false;
+            hashtable.cachedValues = null;
             Entry<K, V> entry;
             for (int i = elementData.length; --i >= 0;) {
                 entry = elementData[i];
@@ -1232,28 +1233,34 @@ public class Hashtable<K, V> extends Dictionary<K, V> implements Map<K, V>,
         return buffer.toString();
     }
 
+    private transient Collection<V> cachedValues;
+
     @Override
     public Collection<V> values() {
-        return new SynchronizedCollections.OfCollection<>(new AbstractCollection<V>() {
-            @Override
-            public boolean contains(Object object) {
-                return Hashtable.this.contains(object);
-            }
+        // One object for every call, as a JVM probe shows.
+        if (cachedValues == null) {
+            cachedValues = new SynchronizedCollections.OfCollection<>(new AbstractCollection<V>() {
+                @Override
+                public boolean contains(Object object) {
+                    return Hashtable.this.contains(object);
+                }
 
-            @Override
-            public int size() {
-                return elementCount;
-            }
+                @Override
+                public int size() {
+                    return elementCount;
+                }
 
-            @Override
-            public void clear() {
-                Hashtable.this.clear();
-            }
+                @Override
+                public void clear() {
+                    Hashtable.this.clear();
+                }
 
-            @Override
-            public Iterator<V> iterator() {
-                return viewIterator(entry -> entry.getValue());
-            }
-        }, this);
+                @Override
+                public Iterator<V> iterator() {
+                    return viewIterator(entry -> entry.getValue());
+                }
+            }, this);
+        }
+        return cachedValues;
     }
 }

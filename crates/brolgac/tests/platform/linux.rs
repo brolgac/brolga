@@ -254,6 +254,9 @@ pub const LISTS_PROCESSES: bool = true;
 /// Whether the host's own runtime has the waits of macOS.
 pub const HOST_WAITS_ARE_MACOS: bool = false;
 
+/// What a program reads as `os.name`.
+pub const OS_NAME: &str = "Linux";
+
 /// Every running process with its parent's pid.
 pub fn processes() -> Vec<(u32, u32)> {
     let mut found = Vec::new();

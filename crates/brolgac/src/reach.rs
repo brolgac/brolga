@@ -972,7 +972,7 @@ impl Analysis<'_> {
                 self.reach(&upcalls::RUN_SYMBOL);
             }
             // The runtime calls the hooks' runner, in a program that can register a hook.
-            if symbol == *shutdown::ADD_SYMBOL {
+            if symbol == *shutdown::ADD_SYMBOL || symbol == *shutdown::AT_END_SYMBOL {
                 self.reach(&shutdown::RUNNER_SYMBOL);
             }
             if symbol == *shutdown::DELETE_ADD_SYMBOL {

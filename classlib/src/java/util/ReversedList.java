@@ -21,16 +21,19 @@ package java.util;
 
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
 class ReversedList<E> extends AbstractList<E> {
-    private final List<E> base;
+    final List<E> base;
 
     ReversedList(List<E> base) {
         this.base = base;
     }
 
+    // A bad index is refused as the view's own, in the view's terms (fixture ListIndexErrors).
     @Override
     public E get(int index) {
+        Objects.checkIndex(index, size());
         return base.get(size() - index - 1);
     }
 
@@ -41,17 +44,63 @@ class ReversedList<E> extends AbstractList<E> {
 
     @Override
     public E set(int index, E element) {
+        // An unmodifiable list refuses the change before it looks at the index.
+        if (!isUnmodifiable(base)) {
+            Objects.checkIndex(index, size());
+        }
         return base.set(size() - index - 1, element);
     }
 
     @Override
     public void add(int index, E element) {
+        if (!isUnmodifiable(base)) {
+            checkInsertIndex(index, size());
+        }
         base.add(size() - index, element);
     }
 
     @Override
     public E remove(int index) {
+        if (!isUnmodifiable(base)) {
+            Objects.checkIndex(index, size());
+        }
         return base.remove(size() - index - 1);
+    }
+
+    // The source is asked once, for its array, before the list changes, and the list gets one
+    // insert, and none for nothing, as the JVM does over an unmodifiable wrapper (fixture BulkSelf).
+    @Override
+    public boolean addAll(Collection<? extends E> c) {
+        Object[] added = c.toArray();
+        return added.length != 0 && base.addAll(0, new Turned<E>(added));
+    }
+
+    @Override
+    public boolean addAll(int index, Collection<? extends E> c) {
+        if (isUnmodifiable(base)) {
+            throw new UnsupportedOperationException();
+        }
+        int size = size();
+        checkInsertIndex(index, size);
+        Object[] added = c.toArray();
+        return added.length != 0 && base.addAll(size - index, new Turned<E>(added));
+    }
+
+    // A range of this view is the reversed view of the same elements' range in the base, so two
+    // reversals cancel (fixture ListIndexErrors). The List documentation gives a range in the wrong
+    // order IndexOutOfBoundsException, as the JVM does here.
+    @Override
+    public List<E> subList(int fromIndex, int toIndex) {
+        int size = size();
+        Objects.checkFromToIndex(fromIndex, toIndex, size);
+        return base.subList(size - toIndex, size - fromIndex).reversed();
+    }
+
+    // The base sorts, with the order turned, so a list that refuses or needs no sort decides that
+    // itself (fixtures ListIndexErrors, UnmodifiableListViews).
+    @Override
+    public void sort(Comparator<? super E> c) {
+        base.sort(Collections.reverseOrder(c));
     }
 
     @Override
@@ -122,6 +171,7 @@ class ReversedList<E> extends AbstractList<E> {
 
     @Override
     public ListIterator<E> listIterator(int idx) {
+        checkInsertIndex(idx, size());
         return new ReversedListIterator<>(this, base.listIterator(base.size() - idx));
     }
 
@@ -135,6 +185,19 @@ class ReversedList<E> extends AbstractList<E> {
         return base.contains(o);
     }
 
+    // The base's search from the other end, turned by its size afterwards (ListCallbackChanges).
+    @Override
+    public int indexOf(Object o) {
+        int found = base.lastIndexOf(o);
+        return found < 0 ? -1 : base.size() - found - 1;
+    }
+
+    @Override
+    public int lastIndexOf(Object o) {
+        int found = base.indexOf(o);
+        return found < 0 ? -1 : base.size() - found - 1;
+    }
+
     @Override
     public List<E> reversed() {
         return base;
@@ -146,9 +209,47 @@ class ReversedList<E> extends AbstractList<E> {
         return Spliterators.__jrtOver(this, __jrtCharacteristics(), null);
     }
 
+    // Through spliterator(), so a stream over a view of a random access list fails where the
+    // JVM's does (fixture ListEndChanges), rather than reading by position.
+    @Override
+    public Stream<E> __jrtStream() {
+        return Stream.__jrtFromCollection(this);
+    }
+
     static class RandomAccess<E> extends ReversedList<E> implements java.util.RandomAccess {
         RandomAccess(List<E> base) {
             super(base);
+        }
+    }
+
+    /** An array turned round in place, which the first {@code toArray} gives away uncopied. */
+    private static final class Turned<E> extends AbstractCollection<E> {
+        private final Object[] items;
+        private boolean given;
+
+        Turned(Object[] items) {
+            Collections.reverse(Arrays.asList(items));
+            this.items = items;
+        }
+
+        @Override
+        public int size() {
+            return items.length;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public Iterator<E> iterator() {
+            return (Iterator<E>) Arrays.asList(items).iterator();
+        }
+
+        @Override
+        public Object[] toArray() {
+            if (given) {
+                return items.clone();
+            }
+            given = true;
+            return items;
         }
     }
 

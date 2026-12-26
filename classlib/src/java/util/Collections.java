@@ -272,6 +272,10 @@ public final class Collections {
             @Override Collection<V> __jrtValueSource() {
                 return singleton(entries.iterator().next().getValue());
             }
+            // By probe, as the entry set does (fixture UnmodifiableListViews).
+            @Override boolean __jrtRefusesRemoveIf() {
+                return true;
+            }
             @Override public V remove(Object k) {
                 if (containsKey(k)) {
                     throw new UnsupportedOperationException();
@@ -297,6 +301,11 @@ public final class Collections {
             }
             @Override public int size() {
                 return n;
+            }
+            // A part of it is immutable as it is (fixture ListIndexErrors).
+            @Override public List<T> subList(int fromIndex, int toIndex) {
+                checkSubListRange(fromIndex, toIndex, n);
+                return nCopies(toIndex - fromIndex, o);
             }
             // As on the JVM, no size of it splits and an empty one reports no order.
             @Override public Spliterator<T> spliterator() {
@@ -634,6 +643,17 @@ public final class Collections {
         }
         @Override public int size() {
             return list.size();
+        }
+        // The list's own iterators, so that the view fails as fast as the list and walks a
+        // linked list once (fixture AddAllItself).
+        @Override public Iterator<T> iterator() {
+            return new UnmodifiableIterator<>(list.iterator());
+        }
+        @Override public ListIterator<T> listIterator() {
+            return new UnmodifiableListIterator<>(list.listIterator());
+        }
+        @Override public ListIterator<T> listIterator(int index) {
+            return new UnmodifiableListIterator<>(list.listIterator(index));
         }
         @Override
         @SuppressWarnings("unchecked")

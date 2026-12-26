@@ -77,14 +77,21 @@ class CheckedMap<K, V> implements Map<K, V> {
 
     @Override
     public void putAll(Map<? extends K, ? extends V> m) {
-        // brolgac: the first walk refuses a bad entry before anything is added. The second goes
-        // through this map's put, which checks what the argument gives this time, so nothing has
-        // to be held between the two.
-        m.forEach((key, value) -> {
-            checkKey(key);
-            checkValue(value);
-        });
-        m.forEach(this::put);
+        // Every entry of one toArray() is read and checked before the first put (CheckedMapEntries,
+        // "putAll asked").
+        Object[] entries = m.entrySet().toArray();
+        List<K> keys = new ArrayList<>(entries.length);
+        List<V> values = new ArrayList<>(entries.length);
+        for (Object element : entries) {
+            Map.Entry<?, ?> entry = (Map.Entry<?, ?>) element;
+            Object key = entry.getKey();
+            Object value = entry.getValue();
+            keys.add(checkKey(key));
+            values.add(checkValue(value));
+        }
+        for (int i = 0; i < keys.size(); i++) {
+            innerMap.put(keys.get(i), values.get(i));
+        }
     }
 
     @Override
@@ -188,6 +195,13 @@ class CheckedMap<K, V> implements Map<K, V> {
         @Override
         public int hashCode() {
             return super.hashCode();
+        }
+
+        // The view walks itself and asks the argument, which may be a view of the map (BulkSelf).
+        @Override
+        public boolean removeAll(Collection<?> c) {
+            Objects.requireNonNull(c);
+            return removeIf(c::contains);
         }
 
         @Override

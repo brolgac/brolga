@@ -275,6 +275,12 @@ final class LongSources {
         c.state.pastArraySize = Pipe.pastArraySize(a) || Pipe.pastArraySize(b);
         c.state.addHandler(a::close);
         c.state.addHandler(b::close);
+        if (a instanceof LongPipe pipe) {
+            pipe.bindAsHalf();
+        }
+        if (b instanceof LongPipe pipe) {
+            pipe.bindAsHalf();
+        }
         return c;
     }
 
@@ -295,6 +301,17 @@ final class LongSources {
                 return sa < 0 || sb < 0 ? -1 : sa + sb;
             }
             return -1;
+        }
+
+        // An outer concat asks the halves of an inner one again, as the JVM does.
+        @Override
+        void bindAsHalf() {
+            if (a instanceof LongPipe pipe) {
+                pipe.bindAsHalf();
+            }
+            if (b instanceof LongPipe pipe) {
+                pipe.bindAsHalf();
+            }
         }
 
         /** What both inputs report, less DISTINCT and SORTED. */
@@ -366,6 +383,7 @@ final class LongSources {
                 @Override
                 public boolean step() {
                     if (!ended) {
+                        drainHalf(second ? b : a);
                         if (current.step()) {
                             return true;
                         }
@@ -381,6 +399,13 @@ final class LongSources {
                     return false;
                 }
             };
+        }
+
+        /** A forEachRemaining of the joined stream is one of the half being read. */
+        private void drainHalf(LongStream s) {
+            if (s instanceof LongPipe pipe) {
+                pipe.state.draining = state.draining && !pipe.state.shortCircuit;
+            }
         }
 
         private static Cursor start(LongStream s, LongStages.Forward forward) {
@@ -445,6 +470,12 @@ final class LongSources {
         @Override
         void forEachNull() {
             bind().forEachRemaining((LongConsumer) null);
+        }
+
+        /** A supplier is asked for its spliterator here, and the spliterator for its size. */
+        @Override
+        void bindAsHalf() {
+            bind().estimateSize();
         }
 
         /** With no operation on it, the stream hands back the spliterator it was given. */

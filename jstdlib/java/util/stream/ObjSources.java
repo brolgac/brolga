@@ -8,6 +8,7 @@ import java.util.ConcurrentModificationException;
 import java.util.Iterator;
 import java.util.Spliterator;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -36,6 +37,22 @@ final class ObjSources {
         @Override
         long knownSize() {
             return -1;
+        }
+
+        /** The spliterator of the collection this source reads, or null where it has none. */
+        Collection<T> spliterated() {
+            return null;
+        }
+
+        /** With no stage on it, the stream gives the collection's own spliterator, as the JVM does. */
+        @Override
+        public Spliterator<T> spliterator() {
+            Collection<T> own = spliterated();
+            if (own == null || unorderedChanged()) {
+                return super.spliterator();
+            }
+            linkTerminal();
+            return own.spliterator();
         }
     }
 
@@ -114,16 +131,32 @@ final class ObjSources {
     }
 
     /**
-     * An ArrayList, bound when the terminal operation starts. It walks the backing array up to the
-     * size it had then. A change to the list throws ConcurrentModificationException: after every
-     * element when the pipeline can stop early, otherwise once after the last element. That is when
-     * the JVM throws it.
+     * An ArrayList or a range of it, bound when the terminal operation starts or the size is first
+     * asked for. It walks the backing array up to the size it had then. A change to the list throws
+     * ConcurrentModificationException: after every element when the pipeline can stop early,
+     * otherwise once after the last element. That is when the JVM throws it.
      */
     static final class OfArrayList<T> extends Source<T> {
         private final ArrayList<T> list;
+        /** The list or the sublist the stream is of. */
+        private final Collection<T> view;
+        private final int from;
+        /** A sublist's own size and count of changes, both null for the whole list. */
+        private final IntSupplier viewSize;
+        private final IntSupplier viewChanges;
 
-        OfArrayList(ArrayList<T> list) {
+        /** The array bound, or null before that. */
+        private Object[] items;
+        private int size;
+        private int expected;
+
+        OfArrayList(ArrayList<T> list, Collection<T> view, int from, IntSupplier viewSize,
+                IntSupplier viewChanges) {
             this.list = list;
+            this.view = view;
+            this.from = from;
+            this.viewSize = viewSize;
+            this.viewChanges = viewChanges;
         }
 
         @Override
@@ -132,31 +165,55 @@ final class ObjSources {
         }
 
         @Override
-        long knownSize() {
-            return list.__jrtSize();
+        Collection<T> spliterated() {
+            return view;
         }
 
         @Override
+        long knownSize() {
+            return items != null ? size : currentSize();
+        }
+
+        private int currentSize() {
+            return viewSize == null ? list.__jrtSize() : viewSize.getAsInt();
+        }
+
+        @Override
+        void bindSource() {
+            if (items == null) {
+                size = currentSize();
+                expected = viewChanges == null ? list.__jrtModCount() : viewChanges.getAsInt();
+                items = list.__jrtArray();
+            }
+        }
+
+        /** A sublist that has outgrown the array has changed. */
         @SuppressWarnings("unchecked")
+        private T at(int index) {
+            if (from + index >= items.length) {
+                throw new ConcurrentModificationException();
+            }
+            return (T) items[from + index];
+        }
+
+        @Override
         void push(Receiver<? super T> r) {
-            Object[] items = list.__jrtArray();
-            int size = list.__jrtSize();
-            int expected = list.__jrtModCount();
+            bindSource();
             boolean eager = state.shortCircuit;
             for (int i = 0; i < size; i++) {
-                boolean more = r.take((T) items[i]);
+                boolean more = r.take(at(i));
                 if (eager) {
-                    check(expected);
+                    check();
                 }
                 if (!more) {
                     break;
                 }
             }
-            check(expected);
+            check();
             r.done();
         }
 
-        private void check(int expected) {
+        private void check() {
             if (list.__jrtModCount() != expected) {
                 throw new ConcurrentModificationException();
             }
@@ -166,31 +223,23 @@ final class ObjSources {
         @Override
         Cursor cursor(Receiver<? super T> r) {
             return new Step(r::done) {
-                private Object[] items;
-                private int size;
-                private int expected;
                 private int i;
                 private boolean unchecked;
 
                 @Override
-                @SuppressWarnings("unchecked")
                 boolean advance() {
-                    if (items == null) {
-                        items = list.__jrtArray();
-                        size = list.__jrtSize();
-                        expected = list.__jrtModCount();
-                    }
+                    bindSource();
                     if (i == size) {
                         if (unchecked) {
-                            check(expected);
+                            check();
                         }
                         return false;
                     }
-                    boolean more = r.take((T) items[i++]);
+                    boolean more = r.take(at(i++));
                     if (state.draining) {
                         unchecked = true;
                     } else {
-                        check(expected);
+                        check();
                     }
                     return more;
                 }
@@ -204,9 +253,47 @@ final class ObjSources {
      */
     abstract static class OfElements<T> extends Source<T> {
         final Collection<T> collection;
+        /** The collection's spliterator once the size was asked for, and the size it had then. */
+        Spliterator<T> bound;
+        private long boundSize;
 
         OfElements(Collection<T> collection) {
             this.collection = collection;
+        }
+
+        @Override
+        final Collection<T> spliterated() {
+            return collection;
+        }
+
+        @Override
+        final void bindSource() {
+            if (bound == null) {
+                bound = collection.spliterator();
+                boundSize = bound.estimateSize();
+            }
+        }
+
+        /** A whole traversal of the bound spliterator. */
+        final void pushBound(Receiver<? super T> r) {
+            if (state.shortCircuit) {
+                Taker<T> taker = new Taker<>(r);
+                while (bound.tryAdvance(taker) && taker.more) {
+                }
+            } else {
+                bound.forEachRemaining(r::take);
+            }
+            r.done();
+        }
+
+        /** Feeds from the bound spliterator: all of it when draining, or else one element. */
+        final boolean advanceBound(Receiver<? super T> r) {
+            if (state.draining) {
+                bound.forEachRemaining(r::take);
+                return false;
+            }
+            Taker<T> taker = new Taker<>(r);
+            return bound.tryAdvance(taker) && taker.more;
         }
 
         @Override
@@ -222,13 +309,19 @@ final class ObjSources {
 
         @Override
         final long knownSize() {
-            return (collection.__jrtCharacteristics() & Spliterator.SIZED) != 0 ? collection.size() : -1;
+            if ((collection.__jrtCharacteristics() & Spliterator.SIZED) == 0) {
+                return -1;
+            }
+            return bound != null ? boundSize : collection.size();
         }
 
         /** A concurrent collection guesses its size without being SIZED. */
         @Override
         final long estimate() {
             int guesses = Spliterator.SIZED | Spliterator.CONCURRENT;
+            if (bound != null && (collection.__jrtCharacteristics() & Spliterator.SIZED) != 0) {
+                return boundSize;
+            }
             return (collection.__jrtCharacteristics() & guesses) != 0 ? collection.size() : Long.MAX_VALUE;
         }
     }
@@ -241,8 +334,18 @@ final class ObjSources {
 
         @Override
         void push(Receiver<? super T> r) {
+            if (bound != null) {
+                pushBound(r);
+                return;
+            }
             Iterator<T> it = collection.iterator();
-            while (it.hasNext() && r.take(it.next())) {
+            if (state.shortCircuit) {
+                while (it.hasNext() && r.take(it.next())) {
+                }
+            } else {
+                // By probe, a stream that cannot stop early drains through forEachRemaining, which
+                // is where a list's iterator reports a late change (fixture ListEndChanges).
+                it.forEachRemaining(r::take);
             }
             r.done();
         }
@@ -254,6 +357,9 @@ final class ObjSources {
 
                 @Override
                 boolean advance() {
+                    if (bound != null) {
+                        return advanceBound(r);
+                    }
                     if (it == null) {
                         it = collection.iterator();
                     }
@@ -278,6 +384,10 @@ final class ObjSources {
 
         @Override
         void push(Receiver<? super T> r) {
+            if (bound != null) {
+                pushBound(r);
+                return;
+            }
             if (state.shortCircuit) {
                 Iterator<T> it = collection.iterator();
                 while (it.hasNext() && r.take(it.next())) {
@@ -304,6 +414,9 @@ final class ObjSources {
 
                 @Override
                 boolean advance() {
+                    if (bound != null) {
+                        return advanceBound(r);
+                    }
                     if (walked) {
                         return false;
                     }
@@ -510,6 +623,12 @@ final class ObjSources {
         c.state.pastArraySize = Pipe.pastArraySize(a) || Pipe.pastArraySize(b);
         c.state.addHandler(a::close);
         c.state.addHandler(b::close);
+        if (a instanceof ObjPipe<? extends T> pipe) {
+            pipe.bindAsHalf();
+        }
+        if (b instanceof ObjPipe<? extends T> pipe) {
+            pipe.bindAsHalf();
+        }
         return c;
     }
 
@@ -530,6 +649,17 @@ final class ObjSources {
                 return sa < 0 || sb < 0 ? -1 : sa + sb;
             }
             return -1;
+        }
+
+        // An outer concat asks the halves of an inner one again, as the JVM does.
+        @Override
+        void bindAsHalf() {
+            if (a instanceof ObjPipe<? extends T> pipe) {
+                pipe.bindAsHalf();
+            }
+            if (b instanceof ObjPipe<? extends T> pipe) {
+                pipe.bindAsHalf();
+            }
         }
 
         /** What both inputs report, less DISTINCT and SORTED. */
@@ -601,6 +731,7 @@ final class ObjSources {
                 @Override
                 public boolean step() {
                     if (!ended) {
+                        drainHalf(second ? b : a);
                         if (current.step()) {
                             return true;
                         }
@@ -616,6 +747,13 @@ final class ObjSources {
                     return false;
                 }
             };
+        }
+
+        /** A forEachRemaining of the joined stream is one of the half being read. */
+        private void drainHalf(Stream<? extends T> s) {
+            if (s instanceof ObjPipe<? extends T> pipe) {
+                pipe.state.draining = state.draining && !pipe.state.shortCircuit;
+            }
         }
 
         private static <T> Cursor start(Stream<? extends T> s, ObjStages.Forward<T> forward) {
@@ -680,6 +818,12 @@ final class ObjSources {
         @Override
         void forEachNull() {
             bind().forEachRemaining((Consumer<? super T>) null);
+        }
+
+        /** A supplier is asked for its spliterator here, and the spliterator for its size. */
+        @Override
+        void bindAsHalf() {
+            bind().estimateSize();
         }
 
         /** With no operation on it, the stream hands back the spliterator it was given. */

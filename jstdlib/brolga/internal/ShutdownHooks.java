@@ -24,7 +24,28 @@ public final class ShutdownHooks {
     /** The registered hooks, in order; null before the first registration. */
     private static Thread[] hooks;
 
+    /**
+     * Logging's closing of its handlers, which runs as one more hook after the registered ones;
+     * null without one. It runs as a task beside them, as on the JVM.
+     */
+    private static Runnable last;
+
+    /** Whether a program with threads has started every hook it was going to. */
+    private static boolean allStarted;
+
     private ShutdownHooks() {
+    }
+
+    /** Has {@code task} run at the end of the program. Called once. */
+    public static void atEnd(Runnable task) {
+        // A hook can ask after the others were started, and then the task starts at once: the JVM
+        // closes a handler that a hook adds first (test a_handler_first_added_by_a_hook_is_closed).
+        if (allStarted) {
+            ThreadAccess.threads.startHook(new Thread(task, "Logging-Cleaner"));
+            return;
+        }
+        last = task;
+        setCount((hooks == null ? 0 : hooks.length) + 1);
     }
 
     /** How many hooks have started: the running thread's number in a program without threads. */
@@ -84,7 +105,7 @@ public final class ShutdownHooks {
 
     private static void replace(Thread[] next) {
         hooks = next;
-        setCount(next.length);
+        setCount(next.length + (last == null ? 0 : 1));
     }
 
     /** Tells the runtime how many hooks there are. With none, a signal ends the process at once. */
@@ -160,8 +181,15 @@ public final class ShutdownHooks {
         if (!Threads.cooperative() && mainReturned()) {
             ThreadAccess.threads.endMain();
         }
-        while (hooks != null && started < hooks.length) {
-            Thread hook = hooks[started++];
+        while (hooks != null && started < hooks.length || last != null) {
+            Thread hook;
+            if (hooks != null && started < hooks.length) {
+                hook = hooks[started++];
+            } else {
+                // The JVM's name for the thread, which a handler's close can read.
+                hook = new Thread(last, "Logging-Cleaner");
+                last = null;
+            }
             if (Threads.cooperative()) {
                 ThreadAccess.threads.startHook(hook);
                 continue;
@@ -174,6 +202,9 @@ public final class ShutdownHooks {
             } catch (Throwable thrown) {
                 report(hook, thrown);
             }
+        }
+        if (Threads.cooperative()) {
+            allStarted = true;
         }
     }
 

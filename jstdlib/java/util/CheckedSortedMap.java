@@ -1,16 +1,13 @@
 package java.util;
 
-import java.util.function.BiConsumer;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 /**
- * The wrapper of {@code Collections.checkedSortedMap}. Keys and values are checked when they are
- * put, when a function gives a value to store and through its entries; its ranges check in the same
- * way, and its key set and values are the map's own (fixture {@code CollectionsCheckedSorted}).
+ * The wrapper of {@code Collections.checkedSortedMap}. Keys and values are checked as by
+ * {@code checkedMap}; its ranges check in the same way, and its key set and values are the map's own
+ * (fixtures {@code CollectionsCheckedSorted} and {@code CheckedMapEntries}).
  */
 final class CheckedSortedMap<K, V> extends CheckedMap<K, V> implements SortedMap<K, V> {
     private final SortedMap<K, V> map;
@@ -23,14 +20,6 @@ final class CheckedSortedMap<K, V> extends CheckedMap<K, V> implements SortedMap
         this.map = map;
         this.keyType = keyType;
         this.valueType = valueType;
-    }
-
-    private K checkKey(Object key) {
-        if (key != null && !keyType.isInstance(key)) {
-            throw new ClassCastException("Attempt to insert " + key.getClass()
-                    + " key into map with key type " + keyType);
-        }
-        return keyType.cast(key);
     }
 
     private V checkValue(Object value) {
@@ -92,56 +81,6 @@ final class CheckedSortedMap<K, V> extends CheckedMap<K, V> implements SortedMap
             set = entries = new Entries(map.entrySet());
         }
         return set;
-    }
-
-    @Override
-    public void forEach(BiConsumer<? super K, ? super V> action) {
-        map.forEach(action);
-    }
-
-    @Override
-    public void replaceAll(BiFunction<? super K, ? super V, ? extends V> function) {
-        Objects.requireNonNull(function);
-        map.replaceAll((k, v) -> checkValue(function.apply(k, v)));
-    }
-
-    @Override
-    public V putIfAbsent(K key, V value) {
-        return map.putIfAbsent(checkKey(key), checkValue(value));
-    }
-
-    @Override
-    public V replace(K key, V value) {
-        return map.replace(checkKey(key), checkValue(value));
-    }
-
-    @Override
-    public boolean replace(K key, V oldValue, V newValue) {
-        return map.replace(checkKey(key), oldValue, checkValue(newValue));
-    }
-
-    @Override
-    public V computeIfAbsent(K key, Function<? super K, ? extends V> function) {
-        Objects.requireNonNull(function);
-        return map.computeIfAbsent(key, k -> checkValue(function.apply(k)));
-    }
-
-    @Override
-    public V computeIfPresent(K key, BiFunction<? super K, ? super V, ? extends V> function) {
-        Objects.requireNonNull(function);
-        return map.computeIfPresent(key, (k, v) -> checkValue(function.apply(k, v)));
-    }
-
-    @Override
-    public V compute(K key, BiFunction<? super K, ? super V, ? extends V> function) {
-        Objects.requireNonNull(function);
-        return map.compute(key, (k, v) -> checkValue(function.apply(k, v)));
-    }
-
-    @Override
-    public V merge(K key, V value, BiFunction<? super V, ? super V, ? extends V> function) {
-        Objects.requireNonNull(function);
-        return map.merge(checkKey(key), checkValue(value), (a, b) -> checkValue(function.apply(a, b)));
     }
 
     /**
