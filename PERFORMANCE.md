@@ -6,7 +6,7 @@ How brolga compares with OpenJDK 25 and GraalVM Native Image on ten programs, me
 - **Peak memory:** less than a quarter of OpenJDK's on all ten.
 - **Build time:** 6 to 43 times faster than Native Image. The lead shrinks as programs grow.
 
-These are small programs that run for less than two seconds. [What these numbers leave out](#what-these-numbers-leave-out) says what that means, and [Methodology](#methodology) describes the programs and how we measured.
+These are small programs that run for less than two seconds. A [small HTTP server](#an-http-server) runs for five minutes under rising load. [What these numbers leave out](#what-these-numbers-leave-out) says what that means, and [Methodology](#methodology) describes the programs and how we measured.
 
 ## Run time
 
@@ -86,13 +86,45 @@ Seconds for the ten programs on this page. Both compilers start from class files
 
 brolgac also builds its class library once after it is installed, which took 3.9 seconds.
 
+## An HTTP server
+
+A small shop on the JDK's own HTTP server, measured on 2026-12-26. Every request looks up 60 products, sorts them and answers with JSON. Native Image runs three times here: built by the Community Edition, by Oracle GraalVM, and by Oracle GraalVM with profile-guided optimization (PGO), which the Community Edition doesn't have.
+
+The bars show the most requests a second each one answers.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-limit-dark.svg">
+  <img alt="Most requests a second: on one core brolga 30,278, Native Image 27,482, Native Image from Oracle 34,121, with PGO 37,392, and OpenJDK 38,047; on four cores 30,570, 120,294, 142,981, 159,502 and 165,413." src="docs/performance/http-limit-light.svg">
+</picture>
+
+On one core, brolga answers a tenth more than the Community Edition's Native Image, a tenth less than Oracle's, and a fifth less than OpenJDK and Native Image with PGO. With four cores it falls far behind, because threads in a brolga program take turns on one core.
+
+The next two charts show five minutes on one core. The load starts at 5,000 requests a second and rises every minute.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-response-one-dark.svg">
+  <img alt="Response time of the five servers on one core. Up to 20,000 requests a second all five answer half of the requests within 0.1 ms." src="docs/performance/http-response-one-light.svg">
+</picture>
+
+- Up to 20,000 requests a second, all five answer half of the requests within 0.1 ms.
+- At 35,000 requests a second only OpenJDK and Native Image with PGO keep up. For the other three, requests arrive faster than they can be answered, so the wait grows by the second.
+- Up to 20,000 a second, one in 100 of brolga's requests takes 0.6 to 0.9 ms or longer. That is 0.1 to 0.6 ms for the others once they are warm.
+- In its first minute, one in 100 of OpenJDK's requests takes 0.17 seconds or longer, while it warms up.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-memory-one-dark.svg">
+  <img alt="Memory of the five servers on one core during the same five minutes." src="docs/performance/http-memory-one-light.svg">
+</picture>
+
+brolga needs 21 to 23 MiB throughout. The Native Image servers peak at 69 to 76 MiB in the first minute and settle at 35 to 43, and OpenJDK takes 89 to 97. [results.md](tests/benchmarks/http-server/results.md) has every number, the same ramp on four cores, the build options and how to run it.
+
 ## What these numbers leave out
 
 - **Long runs.** OpenJDK keeps optimizing while a program runs, so we expect it to win over minutes and hours.
-- **Parallel work.** Every program here uses one Java thread. Threads in a brolga program take turns on one core.
+- **Parallel work.** Only the HTTP server uses more than one Java thread. Threads in a brolga program take turns on one core.
 - **Large programs.** The largest program we ran has 892 methods of its own, and the largest we built has 998.
-- **Files and networks.** The programs make their own input and print a short result.
-- **Oracle GraalVM.** It has a stronger optimizer than the Community Edition used here, and can optimize from a recorded profile.
+- **Files and networks.** The ten programs make their own input and print a short result. The HTTP server is only reached from the same machine.
+- **Oracle GraalVM.** It has a stronger optimizer than the Community Edition, and can optimize from a recorded profile. Only the HTTP server was measured with it.
 - **What each one supports.** Native Image runs far more of Java, and part of brolgac's faster build comes from doing less.
 
 ## Methodology
