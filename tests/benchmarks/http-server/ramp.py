@@ -3,11 +3,10 @@
 
 usage: ramp.py WORK JDK RUNTIME CPUS SECONDS RATE,RATE,... NAME
 
-WORK is the folder that build.sh filled, RUNTIME is brolgac, java, native-image,
-native-image-oracle or native-image-pgo,
-and SECONDS is the length of a step. Writes three files to WORK/runs: NAME.load has every request,
-NAME.mem has one line a second (seconds, resident KiB, CPU ticks, threads), and NAME.txt describes
-the run.
+WORK is the folder that build.sh filled, RUNTIME is brolgac, java, java-100m, native-image,
+native-image-oracle or native-image-pgo, and SECONDS is the length of a step. Writes three files to
+WORK/runs: NAME.load has every request, NAME.mem has one line a second (seconds, resident KiB, CPU
+ticks, threads), and NAME.txt describes the run.
 """
 import json
 import os
@@ -23,6 +22,7 @@ LOAD_THREADS, CONNECTIONS = "4", "128"
 COMMANDS = {
     "brolgac": ["/w/shop-brolgac"],
     "java": ["/jdk/bin/java", "-cp", "/w/classes", "Shop"],
+    "java-100m": ["/jdk/bin/java", "-Xmx100m", "-cp", "/w/classes", "Shop"],
     "native-image": ["/w/shop-ni"],
     "native-image-oracle": ["/w/shop-ni-oracle"],
     "native-image-pgo": ["/w/shop-ni-pgo"],
