@@ -202,6 +202,13 @@ public class IdentityHashMap<K, V> extends AbstractMap<K, V> implements Map<K, V
             associatedMap = hm;
         }
 
+        // The entry and key sets walk themselves whatever the sizes (RemoveAllNull).
+        @Override
+        public boolean removeAll(Collection<?> c) {
+            Objects.requireNonNull(c);
+            return removeIf(c::contains);
+        }
+
         IdentityHashMap<K, V> hashMap() {
             return associatedMap;
         }
@@ -434,6 +441,10 @@ public class IdentityHashMap<K, V> extends AbstractMap<K, V> implements Map<K, V
                     return Spliterator.DISTINCT | Spliterator.SIZED;
                 }
 
+                @Override public boolean removeAll(Collection<?> c) {
+                    Objects.requireNonNull(c);
+                    return removeIf(c::contains);
+                }
                 @Override public boolean contains(Object object) {
                     return containsKey(object);
                 }

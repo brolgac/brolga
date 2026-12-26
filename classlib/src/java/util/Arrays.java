@@ -144,7 +144,7 @@ public final class Arrays {
     }
 
     public static boolean[] copyOfRange(boolean[] array, int from, int to) {
-        int length = checkCopyOfRange(from, to);
+        int length = checkCopyOfRange(array, from, to);
         if (length >= RUNTIME_COPY_BYTES) {
             return longCopyOfRange(array, from, length);
         }
@@ -164,7 +164,7 @@ public final class Arrays {
     }
 
     public static byte[] copyOfRange(byte[] array, int from, int to) {
-        int length = checkCopyOfRange(from, to);
+        int length = checkCopyOfRange(array, from, to);
         if (length >= RUNTIME_COPY_BYTES) {
             return longCopyOfRange(array, from, length);
         }
@@ -184,7 +184,7 @@ public final class Arrays {
     }
 
     public static char[] copyOfRange(char[] array, int from, int to) {
-        int length = checkCopyOfRange(from, to);
+        int length = checkCopyOfRange(array, from, to);
         if (length >= RUNTIME_COPY_BYTES / Character.BYTES) {
             return longCopyOfRange(array, from, length);
         }
@@ -204,7 +204,7 @@ public final class Arrays {
     }
 
     public static short[] copyOfRange(short[] array, int from, int to) {
-        int length = checkCopyOfRange(from, to);
+        int length = checkCopyOfRange(array, from, to);
         if (length >= RUNTIME_COPY_BYTES / Short.BYTES) {
             return longCopyOfRange(array, from, length);
         }
@@ -224,7 +224,7 @@ public final class Arrays {
     }
 
     public static int[] copyOfRange(int[] array, int from, int to) {
-        int length = checkCopyOfRange(from, to);
+        int length = checkCopyOfRange(array, from, to);
         if (length >= RUNTIME_COPY_BYTES / Integer.BYTES) {
             return longCopyOfRange(array, from, length);
         }
@@ -244,7 +244,7 @@ public final class Arrays {
     }
 
     public static long[] copyOfRange(long[] array, int from, int to) {
-        int length = checkCopyOfRange(from, to);
+        int length = checkCopyOfRange(array, from, to);
         if (length >= RUNTIME_COPY_BYTES / Long.BYTES) {
             return longCopyOfRange(array, from, length);
         }
@@ -264,7 +264,7 @@ public final class Arrays {
     }
 
     public static float[] copyOfRange(float[] array, int from, int to) {
-        int length = checkCopyOfRange(from, to);
+        int length = checkCopyOfRange(array, from, to);
         if (length >= RUNTIME_COPY_BYTES / Float.BYTES) {
             return longCopyOfRange(array, from, length);
         }
@@ -284,7 +284,7 @@ public final class Arrays {
     }
 
     public static double[] copyOfRange(double[] array, int from, int to) {
-        int length = checkCopyOfRange(from, to);
+        int length = checkCopyOfRange(array, from, to);
         if (length >= RUNTIME_COPY_BYTES / Double.BYTES) {
             return longCopyOfRange(array, from, length);
         }
@@ -354,6 +354,15 @@ public final class Arrays {
             throw new IllegalArgumentException(from + " > " + to);
         }
         return length;
+    }
+
+    // Of a primitive array: the JVM reports a null one before it looks at a range that starts at 0
+    // (fixture ArrayCopyOfNull).
+    private static int checkCopyOfRange(Object array, int from, int to) {
+        if (from == 0 && array == null) {
+            throw new NullPointerException();
+        }
+        return checkCopyOfRange(from, to);
     }
 
     /** Checks the requested half-open range before an array operation. */

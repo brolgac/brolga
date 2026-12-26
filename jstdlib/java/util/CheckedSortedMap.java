@@ -245,17 +245,14 @@ final class CheckedSortedMap<K, V> extends CheckedMap<K, V> implements SortedMap
             return checked;
         }
 
-        // The map's set never gets the caller's array, so no unchecked entry can be in it: the
-        // checked entries of toArray() are copied over ("es array" in CollectionsCheckedSorted).
+        // The walk is this set's own, so the entries are checked. A null array is refused before it,
+        // as Set.toArray documents (fixture CollectionsCheckedSorted, "es toArray null").
         @Override
         public <T> T[] toArray(T[] a) {
-            Object[] checked = toArray();
-            T[] result = a.length < checked.length ? Arrays.copyOf(a, checked.length) : a;
-            System.arraycopy(checked, 0, result, 0, checked.length);
-            if (result.length > checked.length) {
-                result[checked.length] = null;
-            }
-            return result;
+            Objects.requireNonNull(a);
+            List<Entry<K, V>> list = new ArrayList<>();
+            forEach(list::add);
+            return list.toArray(a);
         }
 
         @SuppressWarnings("unchecked")
@@ -288,8 +285,9 @@ final class CheckedSortedMap<K, V> extends CheckedMap<K, V> implements SortedMap
     private final class Checked implements Entry<K, V> {
         private final Entry<K, V> entry;
 
+        // A null entry of the map's set is refused (fixture CollectionsCheckedSorted).
         Checked(Entry<K, V> entry) {
-            this.entry = entry;
+            this.entry = Objects.requireNonNull(entry);
         }
 
         @Override

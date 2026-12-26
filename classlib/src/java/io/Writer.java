@@ -57,7 +57,8 @@ public abstract class Writer implements Appendable, Closeable, Flushable {
 
     public void write(String str, int offset, int count) throws IOException {
         if (count < 0) {
-            throw new StringIndexOutOfBoundsException();
+            throw new StringIndexOutOfBoundsException(
+                    "Range [" + offset + ", " + (offset + count) + ") out of bounds for length " + str.length());
         }
         char[] buf = new char[count];
         str.getChars(offset, offset + count, buf, 0);

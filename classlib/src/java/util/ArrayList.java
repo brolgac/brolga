@@ -305,12 +305,15 @@ public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAcce
         if (start > end) {
             throw new IndexOutOfBoundsException("From Index: " + start + " > To Index: " + end);
         }
-        // arraycopy refuses a range that leaves the list.
-        System.arraycopy(array, end, array, start, size - end);
+        // arraycopy refuses a range that leaves the list, after the change is counted (fixture
+        // VectorRemoveRange). An empty one inside it has nothing to move.
+        modCount++;
+        if (start != end || start < 0 || start > size) {
+            System.arraycopy(array, end, array, start, size - end);
+        }
         int kept = size - (end - start);
         Arrays.fill(array, kept, size, null);
         size = kept;
-        modCount++;
     }
 
     private void checkIndex(int index) {

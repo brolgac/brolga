@@ -458,27 +458,20 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
         modCount++;
     }
 
+    // brolgac: a range is checked only by the copy of what follows it, after the change is counted.
+    // A reversed range that the copy accepts repeats elements (fixture VectorRemoveRange).
     @Override
     protected void removeRange(int start, int end) {
-        if (start >= 0 && start <= end && end <= elementCount) {
-            if (start == end) {
-                // Counted as a change, as ArrayList does and as the JVM does (fixture MembersCollections).
-                modCount++;
-                return;
-            }
-            if (end != elementCount) {
-                System.arraycopy(elementData, end, elementData, start, elementCount - end);
-                int newCount = elementCount - (end - start);
-                Arrays.fill(elementData, newCount, elementCount, null);
-                elementCount = newCount;
-            } else {
-                Arrays.fill(elementData, start, elementCount, null);
-                elementCount = start;
-            }
-            modCount++;
-        } else {
-            throw new IndexOutOfBoundsException();
+        modCount++;
+        // An empty range inside the vector would copy the tail onto itself; a bad one still reaches the copy.
+        if (start != end || start < 0 || start > elementCount) {
+            System.arraycopy(elementData, end, elementData, start, elementCount - end);
         }
+        int newCount = elementCount - (end - start);
+        if (newCount < elementCount) {
+            Arrays.fill(elementData, newCount, elementCount, null);
+        }
+        elementCount = newCount;
     }
 
     @Override

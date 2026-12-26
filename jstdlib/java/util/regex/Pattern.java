@@ -41,12 +41,13 @@ public final class Pattern implements Serializable {
 
     private Pattern(String pattern, int flags) {
         if ((flags & ~ALL_FLAGS) != 0) {
-            throw new IllegalArgumentException("Unknown flag 0x" + Integer.toHexString(flags & ~ALL_FLAGS));
+            throw new IllegalArgumentException("Unknown flag 0x" + Integer.toHexString(flags));
         }
         if ((flags & UNICODE_CHARACTER_CLASS) != 0) {
             flags |= UNICODE_CASE;
         }
-        this.pattern = pattern;
+        // Unknown flags are reported before a null pattern (fixture RegexFlags).
+        this.pattern = Objects.requireNonNull(pattern);
         RegexParser parser = new RegexParser(pattern, flags);
         Rx tree = parser.parse();
         this.flags = parser.flags();
@@ -61,7 +62,7 @@ public final class Pattern implements Serializable {
     }
 
     public static Pattern compile(String regex, int flags) {
-        return new Pattern(Objects.requireNonNull(regex), flags);
+        return new Pattern(regex, flags);
     }
 
     /**

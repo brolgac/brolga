@@ -7,6 +7,7 @@ import brolga.internal.NativeFiles;
 public class FileInputStream extends InputStream {
     private final FileDescriptor descriptor;
     private boolean closed;
+    private static final int EBADF = 9;
 
     public FileInputStream(String name) throws FileNotFoundException {
         this(new File(Objects.requireNonNull(name)));
@@ -67,11 +68,34 @@ public class FileInputStream extends InputStream {
         return result > 0 ? result : -1;
     }
 
+    // By probe, with no descriptor these two answer as the system does, not as read does (fixture
+    // FileStreamSkipClosed).
+    @Override
+    public byte[] readNBytes(int len) throws IOException {
+        if (len > 0) {
+            requireDescriptor();
+        }
+        return super.readNBytes(len);
+    }
+
+    @Override
+    public byte[] readAllBytes() throws IOException {
+        requireDescriptor();
+        return super.readAllBytes();
+    }
+
+    private void requireDescriptor() throws IOException {
+        if (!descriptor.valid()) {
+            throw new IOException(NativeFiles.message(EBADF));
+        }
+    }
+
     @Override
     public long skip(long n) throws IOException {
-        ensureOpen();
-        long current = NativeFiles.seek(descriptor.number(), 0, 1);
-        long moved = current < 0 ? current : NativeFiles.seek(descriptor.number(), n, 1);
+        // A closed descriptor is asked about as -1, for the system's words (fixture FileStreamSkipClosed).
+        int fd = descriptor.valid() ? descriptor.number() : -1;
+        long current = NativeFiles.seek(fd, 0, 1);
+        long moved = current < 0 ? current : NativeFiles.seek(fd, n, 1);
         if (moved < 0) {
             throw new IOException(NativeFiles.message((int) -moved));
         }

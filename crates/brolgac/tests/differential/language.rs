@@ -23,6 +23,12 @@ use super::common::{
 };
 use crate::{oracle, test_program::TestProgram};
 
+/// `MethodType.dropParameterTypes` refuses a range with the JVM's message.
+#[test]
+fn method_type_drop_refuses_a_range_as_on_openjdk() {
+    assert_fixture_parity_all_modes("MethodTypeDrop", &[]);
+}
+
 /// Names that resemble the library's internal package, and calls into library classes that use
 /// it, run as they do on the JVM.
 #[test]

@@ -107,7 +107,10 @@ public final class MethodType implements Constable, TypeDescriptor.OfMethod<Clas
     }
 
     public MethodType dropParameterTypes(int start, int end) {
-        Objects.checkFromToIndex(start, end, parameters.length);
+        // The message is the JVM's (MethodTypeDrop).
+        if (start < 0 || start > end || end > parameters.length) {
+            throw new IndexOutOfBoundsException("start=" + start + " end=" + end);
+        }
         Class<?>[] kept = new Class<?>[parameters.length - (end - start)];
         System.arraycopy(parameters, 0, kept, 0, start);
         System.arraycopy(parameters, end, kept, start, parameters.length - end);
