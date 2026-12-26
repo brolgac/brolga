@@ -5776,3 +5776,610 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
 reason = "A null check and a call to this library's own source of an endless stream."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Nameprep.java"
+method = "Nameprep.contains(int[],int)"
+sha256 = "ff809646ba87c9755d0b688fe3b5f7c1b4c1220358c3a7d1d63d6b2d941599c6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "A binary search over sorted range ends, then a look at whether the place is odd."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Nameprep.java"
+method = "Nameprep.find(int[],int)"
+sha256 = "a387da56313d834d4487f764eea570c1db75798f8f880574c44b47a9133e1b96"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "A binary search over this library's own table of ranges, three numbers to a range."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Nameprep.java"
+method = "Nameprep.map(int,StringBuilder)"
+sha256 = "3813a355a3c22cc66786698f29aca210aec7bdcaa2654473cef8d58d8d7501a4"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "It reads this library's own compressed table of mappings, which has three kinds of rows."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Punycode.java"
+method = "Punycode.decode(String,int)"
+sha256 = "1a03c6c5c620c0c1766adeb0f93bb9b7e749f12d518a1ea12988ce28c58236ab"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "RFC 3492, section 6.2, gives the steps as pseudocode, down to each overflow check. A decoder has to follow them."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/Punycode.java"
+method = "Punycode.encode(String,StringBuilder)"
+sha256 = "827d2056e162edd77e2d613cca70f77142cb26afaf3e18df4fdf3ff2e6ec50ae"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "RFC 3492, section 6.3, gives the steps as pseudocode, down to each overflow check. An encoder has to follow them."
+
+[[verdict]]
+file = "jstdlib/java/net/IDN.java"
+method = "IDN.equalsAsciiIgnoreCase(String,String)"
+sha256 = "48f846217195079307380931749fadb36b12ce607c4878076326b347d79feeb0"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "RFC 3490, section 4.2, asks for a comparison that ignores the case of ASCII letters. It compares the lengths, then the characters."
+
+[[verdict]]
+file = "jstdlib/java/net/IDN.java"
+method = "IDN.hasAcePrefix(String)"
+sha256 = "d5f0d2d1cd8820521496e681ccf68d149306ebd4f248655f8e2bfe6c347f7a83"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "RFC 3490, section 5, asks for the prefix xn-- without regard to case."
+
+[[verdict]]
+file = "jstdlib/java/security/NameCacheProperties.java"
+method = "NameCacheProperties.seconds(String,int,int)"
+sha256 = "194a2fb74cec3dd379e0ab4628f5fc8c3ccd7dbbdf4ef3458963d552460de0e0"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "It reads a number from a property, with one default for a missing value and one for a bad value."
+
+[[verdict]]
+file = "jstdlib/java/security/PermissionCollection.java"
+method = "PermissionCollection.elementsAsStream()"
+sha256 = "a75eae48e627b1ba270e055c781e4a433df1b0e81c82a20798bb818789c3ff64"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The documentation and JVM probes fix the characteristics and the order of the calls. The walk over the elements is this library's own."
+
+[[verdict]]
+file = "classlib/src/java/nio/charset/Charset.java"
+method = "Charset.forName(String,Charset)"
+sha256 = "8ff44a6a122187168d889d990e8cf26f96bb4574ec9602ae1318c479f6c9509d"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The documentation says when the fallback is given and that a null name is refused. Little else is left to write."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/Connection.java"
+method = "Connection.read(byte[],int,int,Pace)"
+sha256 = "c13eb5567e49366e4c6730ce0d7cc72508e913987e54d0887ef36f750ebde64b"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "It hands out buffered bytes first, and charges the time of each refill to this server's own rate limit."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/Exchange.java"
+method = "Exchange.refuse(Refusal)"
+sha256 = "8d09de50d161333f153a4ff8e139d49f50e9ae9872e18752fdadf5dccaba8555"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The output lock coordinates with header writes, the atomic end competes with timeout, and ended() shares the project's settlement path with completion and abort."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/Exchange.java"
+method = "Exchange.sendResponseHeaders(int,long)"
+sha256 = "b6b2e0468e1c2ec1c5b76d746fa4c82b70cf37a3a8d12d91d08a1ec93c7f6f92"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "A lock around this server's own sendHead, so that a time limit and a handler can't both write the head."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/Exchange.java"
+method = "Exchange.setStreams(InputStream,OutputStream)"
+sha256 = "99511ffc8d82267889c3a7da4b2616ca3eb2c5faa1ba5541a3001828bb11685d"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Package setStreams explicitly makes each null argument leave that stream unchanged. Wire streams exercises wrapping."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/HeadReader.java"
+method = "HeadReader.isNameChar(char)"
+sha256 = "37cc1f42891f3d2b8e91e1e3e71ab95e04c2d1a46344d810c43df46076d149df"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The ranges and punctuation lookup are ordinary grammar transcription."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/HeadReader.java"
+method = "HeadReader.isToken(String)"
+sha256 = "67a0386eb9ce16c31e4a239d76a4e1d98e0ff23cc4689898b442e923f2937bb9"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "I see the standard nonempty, all-characters-valid loop."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/HeadReader.java"
+method = "HeadReader.isTokenChar(char)"
+sha256 = "bd359bf18799e03d9788efa01686eadc605a8971057150f362b03a327096454e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "I see a conventional ASCII token alphabet test."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/RequestBody.java"
+method = "RequestBody.read()"
+sha256 = "3958a8e045c71c50c1316399f7bc3f541196b49f913a371c2d1f7aa0a4001a48"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "I recognise the standard single-byte adapter idiom."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/ResponseBody.java"
+method = "ResponseBody.send(byte[],int,int)"
+sha256 = "0b3c25baa63a409834403cefca77d422297c6798e9b4e63f7c3ca0f53083da3b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Filling the available space, advancing both cursors and emitting a full buffer is routine. The framing branches share this stream's failure handling with flush()."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/Server.java"
+method = "Server.exact(String)"
+sha256 = "48d38b7943256c3f5947c288cafb4a82a9a5a28de6deb391274d848278359fd4"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "I see an ordinary linear equality search."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpserver/Server.java"
+method = "Server.setExecutor(Executor)"
+sha256 = "1f95e226a9035afe64af8e7567a0d6cfc9fbfbe795f363ffc4a0e5dd506799cd"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Package setExecutor allows null and rejects changes after start. API executor stopped confirms that stopping does not reopen configuration. Locking is conventional."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.close()"
+sha256 = "8184f6973365ba55e1d4ee10591b6fef00ad132cf69014faa24e68e9d6bd4763"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves closing the exchange without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getAttribute(String)"
+sha256 = "6323bfe0d61ffe4a54c98135e9d209fca8100337afb8381bcc85d3e48d269cc4"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves attribute lookup without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getHttpContext()"
+sha256 = "2a534b24ed9f8c2646ac3477009b19eecc1851743552d763755ace4c1ffa9d97"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves context identity without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getLocalAddress()"
+sha256 = "ab2d8e55c62f32ddcfa442f62275cf2a28b29f7c19a0ae96b912e2647c7ed2b9"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves local endpoint without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getPrincipal()"
+sha256 = "1080cdfca65c0667c91eca1e395c0955f8ab52128de64ebf40606d91c007e89f"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves authenticated principal without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getProtocol()"
+sha256 = "b52fb860b6cd3c42cd148fb849825457b6bf9c1a68bdb4e4019500cab747faa8"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves protocol without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getRemoteAddress()"
+sha256 = "6d368d2cb4cf2e883146a4fbfdb1df8b354019e88dc24b8dd97e59c1dd895249"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves peer endpoint without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getRequestBody()"
+sha256 = "a6e5b387b72f1df2c4d632ba3c5f486d192954e4659896549c001cf52b2704fb"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves request stream without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getRequestHeaders()"
+sha256 = "898a4fb283b4049726f751d9fdb2cdb7b23a15203ab762620cbe72fb8867c358"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note makes the returned Request authoritative for headers. Wire /filtered exercises adaptation."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getRequestMethod()"
+sha256 = "e08a55a079d96ea3d65e31f8d5e84b8a595e759a706e1ef4c1127b9c49234f51"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note makes the returned Request authoritative for method. Wire /filtered exercises adaptation."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getRequestURI()"
+sha256 = "41b69db9316de34d7d7b3ebe41c81f67dddaad7b6ddf9bde267329740ee23714"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note makes the returned Request authoritative for URI. Wire /filtered exercises adaptation."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getResponseBody()"
+sha256 = "b69f708dc1fec7c4082c83f92555794b9f5ed1fba2e05327106ea5fc3c876f4c"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves response stream without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getResponseCode()"
+sha256 = "1f5b7849641ab5b5dce8d0dee7dad2459971cccbc6e79e86ec54f3dbb09bfbe5"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves current status without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.getResponseHeaders()"
+sha256 = "a8dd6a6db92e9dba5ac2cd33d42db9984f705dd5eaa0c68e1440a395a292d22e"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves response header map without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.sendResponseHeaders(int,long)"
+sha256 = "19e0da978b8d9601cd64282bb63937f6285588976566aacee21508872f80bad6"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves status and length transmission without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.setAttribute(String,Object)"
+sha256 = "54c6c3c90f1756b9e06d47d2dd06f1f94f5542af4c97886b17e5dc7614b406b5"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves attribute mutation without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/AdaptedExchange.java"
+method = "AdaptedExchange.setStreams(InputStream,OutputStream)"
+sha256 = "639769e9dcb6581552fbf320129b90c36347843381ae2d6251dfce343aa32f49"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The adaptRequest API note requires an otherwise equivalent exchange. Forwarding preserves stream replacement without separate state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Filter.java"
+method = "Filter.<anonymous1>.description()"
+sha256 = "f98b613b507381886dac943a8a7484cdf5c59f3ada5a7f362c77b49c42daa895"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The after filter exposes its supplied label through the same trivial getter. Repetition adds no distinctive logic."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Filter.java"
+method = "Filter.<anonymous1>.doFilter(HttpExchange,Chain)"
+sha256 = "35689a642a05ca9268cfef3ebc1df0e7a48c27f216443cd9fb16825b6b2ed9a8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "An entry null check and two calls in before-handler order are routine. The check protects the callback from a null exchange."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Filter.java"
+method = "Filter.<anonymous2>.description()"
+sha256 = "f98b613b507381886dac943a8a7484cdf5c59f3ada5a7f362c77b49c42daa895"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The after filter exposes its supplied label through the same trivial getter. Repetition adds no distinctive logic."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Filter.java"
+method = "Filter.<anonymous2>.doFilter(HttpExchange,Chain)"
+sha256 = "85d5535c321a8087747f8d8b65eaee248802d72ac0a9f6a4f405af9a5499ea70"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Delegating and then invoking a callback on normal return is a standard after hook. The explicit entry check fits the other filters."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Filter.java"
+method = "Filter.<anonymous3>.doFilter(HttpExchange,Chain)"
+sha256 = "e12c233fdbbfeab199416ea4da6085d6df356b71d7c9b2deafdc668dc68a5d75"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Applying a request transform and passing a wrapper to an exchange-typed chain is a conventional adapter. The nested expression is routine."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Filter.java"
+method = "Filter.adaptRequest(String,UnaryOperator<Request>)"
+sha256 = "fb09a4715b2e2e91e96a00f5f16df5e55fe08050f700a9fd731e2be7397b5a14"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The API note of adaptRequest names the order: the operator, then the chain with an exchange that shows the new request state."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Filter.java"
+method = "Filter.afterHandler(String,Consumer<HttpExchange>)"
+sha256 = "e9d0e86436aa8d2fc9cea823767a7b75566d51d68872b28a35903646c12626f8"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The documentation puts the chain before the consumer. Nothing else is left to choose."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Filter.java"
+method = "Filter.beforeHandler(String,Consumer<HttpExchange>)"
+sha256 = "9100fe7c38a828b83bc2073afa2deb79c533f3fa1238ea77e972dab6329710da"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The documentation puts the consumer before the chain. Nothing else is left to choose."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.add(String,String)"
+sha256 = "c399b40890ad2841f598a42e123dc3d5c2adea3c467e77ee65115b9aafed06f2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The API says create if absent and append. HttpHeaders shows shared bucket order and no nested put override. Direct backing map get and put are conventional."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.clear()"
+sha256 = "c47b6a7312a2ad2b8cd5412f16ebbbb90858d69dc1f350ec6d82e007f5456f80"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Map.clear requires removal of all mappings. A single backing call has no distinctive choices."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.containsKey(Object)"
+sha256 = "20fb776cb4619508f5e1b0e51b66bfc7efdc2221a37b8ba50e761101c0b246b8"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "API contains and contains null distinguish nonstrings from null and require case handling. The type pattern is routine."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.containsValue(Object)"
+sha256 = "ff5dd896be883f6e8664bdeb63e7ac4dc18e507849fc4e8bbd01e24cccb81b09"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "API value null settles the optional Map null exception. The rest is delegation."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.entrySet()"
+sha256 = "18e91671fdca69e16a18f8ded7bdf825b1a4f98cc60f865f826b9507ad64fe31"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Map.entrySet requires a live view with removal. The backing set already provides it."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.equals(Object)"
+sha256 = "51a7429b95665fa4129ce372ce3081d7f7315363b89d5678a66a791f88b5374b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Map equality and API equals support comparing mappings. The identity shortcut is conventional and optional."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.get(Object)"
+sha256 = "9f63fa6c93769e11d1d9a9de294e415b0c3507d07b6e728cc9da4024aa3ba405"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "API get null and get int distinguish null rejection from a failed cast. Package Headers requires case-insensitive lookup."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.hashCode()"
+sha256 = "afe81c70ca8f8d9a0e1618a005226b8fa145ea89fbbeda5b0f4da19cf414815e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "API equals shows matching hashes. Delegating the map hash is routine."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.isEmpty()"
+sha256 = "e43b0427c0c1f87796f53506146c43f7c8b18627b8923752a5eeb51748e7cb01"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The backing map already knows whether any mappings exist."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.keySet()"
+sha256 = "34fe84b479a3b22faf9e264712305e5cbe06c043a05b16f06fdcedfe9dc0704e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Package keySet requires a backed set. Returning the existing view is direct."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.of(Map<String,List<String>>)"
+sha256 = "c0a468bca859f49753e3af6d4bd8543bebe59747bbd695f8e87fac2c7ad4ae53"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Package of(Map) requires immutable contents and API of map shows isolation. Wrapping a copy is conventional."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.of(String...)"
+sha256 = "0a872ad70cd7b36bc7ad7e97d015268f113597fbb229462548dc9d6f0ed96ce3"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpHeaders shows odd counts beat nulls and a later null beats an earlier malformed value. The API requires immutable paired output. That explains the conspicuous separate passes."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.put(String,List<String>)"
+sha256 = "654bdf2ba8166c4c7825c98fb5b3f5feb89e1dbdcd08dcd82f321e70e1b96447"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Map requires returning the old value. HttpHeaders shows invalid names and elements fail. Checking the supplied list before storing it is conventional."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.putAll(Map<?extendsString,?extendsList<String>>)"
+sha256 = "98d85906b6a8e676d0317d62cec52eb3bb57d8e613aaa66ea15cc0c18da974be"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Applying put to each mapping reuses the header validation and case rules. This is ordinary Map composition."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.remove(Object)"
+sha256 = "26f683352663caf15c1301b252dcc7cfbcbfc0d5e20000243f3684cdda2c1420"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Package Headers requires nonnull case-insensitive keys and remove returns the old list. API remove exercises this. Wrong-type removal is less clear."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.remove(Object,Object)"
+sha256 = "bf877250392ac37f7e906beb3dd9d72fc1344b5cbac328a7fae8748e80ae4eb6"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The package documentation refuses null values, so an explicit check stands before the default method of Map."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.set(String,String)"
+sha256 = "924919e661d04ae9a208ab2bb42bc1b3d584eafaae75a6fb41f3977194edc343"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpHeaders logs put b [1] for set. The API requires one value and subsequent additions need a mutable list. A fresh ArrayList is ordinary."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.size()"
+sha256 = "bac0bbc15576d2c3fb29b99f6e37e932b458fe5ba5cd4775daf6e53e73d8fb78"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "One backing mapping per header name makes delegation direct."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Headers.java"
+method = "Headers.values()"
+sha256 = "244e890c05658b7d6a88ae4d3e60257b50a5118ae024d1cf6b0a777f2deb75dd"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Package values requires a live collection supporting removal. The backing collection fits directly."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/HttpHandlers.java"
+method = "HttpHandlers.of(int,Headers,String)"
+sha256 = "e9138d88d4bad7f4c7affdf292c621813022b5377fc4970faa6ff9ecff55330f"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The documentation asks to discard the request body first, to encode in UTF-8 and to send the length, with an empty body as a case of its own."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/HttpHandlers.java"
+method = "HttpHandlers.try(InputStreamin=exchange.())"
+sha256 = "615b6fce7eff3a151dc382d8f9a4479fec187797f6c8879c3db4443f9851afe6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "This is a fragment of of. Its documented discard requirement explains the read loop. Scoped close and a 4 KiB buffer are ordinary choices."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/Request.java"
+method = "Request.with(String,List<String>)"
+sha256 = "225763d0d7a8223dbb119f2459e64acba31938ed72d4debde21b9f96c48bccd7"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The implementation requirements ask for a copy of the headers, an entry only where the name is missing, a read-only view and delegated getters."
