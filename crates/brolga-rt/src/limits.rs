@@ -88,13 +88,15 @@ pub fn parse_size(text: &str) -> Option<usize> {
     count.checked_mul(unit)
 }
 
-/// The heap limit: the one compiled in, else the one `JAVA_TOOL_OPTIONS` gives, else none. The
+/// The heap limit a setting gives: the one compiled in, else the one `JAVA_TOOL_OPTIONS` gives,
+/// else none, which leaves it to the container. The
 /// compiled one stands for the JVM's command line, which wins over the variable.
 fn heap_limit(compiled: usize, options: Option<usize>) -> usize {
     match (compiled, options) {
-        (0, Some(from_options)) => from_options,
+        (0, Some(from_options)) => from_options.min(isize::MAX.unsigned_abs()),
         (0, None) => usize::MAX,
-        (compiled, _) => compiled,
+        // The largest number stands for no setting, so a maximum that large is cut to half.
+        (compiled, _) => compiled.min(isize::MAX.unsigned_abs()),
     }
 }
 
@@ -124,6 +126,7 @@ pub(crate) fn setting(
         return compiled;
     };
     match raw.to_str().and_then(parse_size).filter(|&v| accept(v)) {
+        Some(value) if var == MAX_HEAP_VAR => value.min(isize::MAX.unsigned_abs()),
         Some(value) => value,
         None => invalid(var, what, &raw),
     }
@@ -163,8 +166,26 @@ pub extern "C" fn jrt_arm_limits(max_heap: usize, stack_size: usize) {
         0 => DEFAULT_STACK_SIZE,
         size => size,
     };
-    gc::set_heap_max(heap);
+    if heap != usize::MAX {
+        let minimum = gc::minimum_heap();
+        if heap < minimum {
+            crate::report(format_args!(
+                "Error occurred during initialization\nToo small maximum heap: minimum is {minimum} bytes"
+            ));
+            std::process::exit(1);
+        }
+    }
+    match heap {
+        usize::MAX => gc::set_heap_max_from_container(),
+        limit => gc::set_heap_max(limit),
+    }
     gc::arm_cushion();
+    if gc::heap_over_limit() {
+        crate::report(format_args!(
+            "Error occurred during initialization\nToo small maximum heap"
+        ));
+        std::process::exit(1);
+    }
     let main_thread = is_main_thread();
     let low = thread_stack_low(main_thread);
     let reserve = stack_reserve(gc::current_frame_pointer() - low);
@@ -653,6 +674,8 @@ mod tests {
         assert_eq!(heap_limit(0, Some(64 << 20)), 64 << 20);
         assert_eq!(heap_limit(64 << 20, None), 64 << 20);
         assert_eq!(heap_limit(0, None), usize::MAX);
+        assert_eq!(heap_limit(usize::MAX, None), isize::MAX.unsigned_abs());
+        assert_eq!(heap_limit(0, Some(usize::MAX)), isize::MAX.unsigned_abs());
     }
 
     #[test]

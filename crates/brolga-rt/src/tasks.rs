@@ -287,6 +287,9 @@ fn page_size() -> usize {
         .expect("the page size is positive")
 }
 
+/// Address space a start leaves for the heap: one region of slabs, and the tables beside it.
+const HEAP_ROOM: usize = 2 * gc::SLAB_REGION_SIZE;
+
 /// A task's stack: one mapping whose lowest page is a guard.
 ///
 /// One guard page is enough only because of the floor margin ([`Shape`]). Cranelift emits no
@@ -338,6 +341,31 @@ impl Stack {
         let guarded = unsafe { libc::mprotect(base, page, libc::PROT_NONE) };
         // Dropping `stack` unmaps it.
         (guarded == 0).then_some(stack)
+    }
+
+    /// Maps a new task's stack. Under an address-space limit it also needs [`HEAP_ROOM`] left
+    /// over, or a program that catches the refusal could not make the objects to report it.
+    fn map_beside_heap(len: usize, page: usize) -> Option<Stack> {
+        let stack = Stack::map(len, page)?;
+        if crate::limits::address_space_limited() {
+            // SAFETY: An anonymous private mapping with no address hint has no preconditions.
+            let room = unsafe {
+                libc::mmap(
+                    ptr::null_mut(),
+                    HEAP_ROOM,
+                    libc::PROT_NONE,
+                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            };
+            if room == libc::MAP_FAILED {
+                return None;
+            }
+            // SAFETY: The range is the mapping just made, which nothing uses.
+            assert_eq!(unsafe { libc::munmap(room, HEAP_ROOM) }, 0);
+        }
+        Some(stack)
     }
 
     /// The lowest usable address, just above the guard page.
@@ -1249,7 +1277,9 @@ impl Tasks {
         let stack =
             match (if hook { self.hook_stacks.pop() } else { None }).or_else(|| self.pool.pop()) {
                 Some(stack) => stack,
-                None => Stack::map(shape.map_len, self.page)?,
+                // A hook has to run, however little room is left.
+                None if hook => Stack::map(shape.map_len, self.page)?,
+                None => Stack::map_beside_heap(shape.map_len, self.page)?,
             };
         let spawned = if hook {
             self.sched.start_hook_thread(daemon)

@@ -1,8 +1,19 @@
 //! Non-moving mark-sweep garbage collector with Cranelift stack-map root scanning,
 //! Euler-tour subtype intervals, compressed interface tables, and GC-rooted pending exceptions.
 
+mod heap_limit;
 mod references;
+mod reserve;
 mod stack_refs;
+
+pub(crate) use heap_limit::set_heap_max_from_container;
+
+pub(crate) fn minimum_heap() -> usize {
+    heap_limit::minimum()
+}
+pub(crate) fn heap_over_limit() -> bool {
+    heap_limit::over_limit()
+}
 
 pub use stack_refs::{JRT_STACK_CHECK, JRT_TASK_STACK_CHECK, StackCheck, jrt_arm_stack_check};
 
@@ -312,7 +323,7 @@ struct ResolvedSafepoint {
 #[repr(C, align(8))]
 pub struct GcHeader {
     pub state: u8,
-    /// `HEAP_KIND_SLAB` or `HEAP_KIND_LARGE`, so the header alone tells the two apart.
+    /// Slab, ordinary large or reserve large, so large backing keeps its owner through sweep.
     pub kind: u8,
     /// A slab object's header plus aligned payload, which the sweep adds to `bytes_live`;
     /// `SIZE_POISONED` on a slot a stress sweep poisoned. 0 on a large object, whose size is in
@@ -331,6 +342,7 @@ const SIZE_POISONED: u16 = u16::MAX;
 pub const HEAP_KIND_SLAB: u8 = 0;
 /// A large object, with a `LargePrefix` before its header.
 pub const HEAP_KIND_LARGE: u8 = 1;
+const HEAP_KIND_RESERVE_LARGE: u8 = 2;
 
 /// A slab slot on a free list. The link sits in the payload's second word, so the first word,
 /// an object's `class_meta`, stays poisoned in stress mode and a stale reference still faults
@@ -352,7 +364,7 @@ const _: () = {
 };
 
 /// Bookkeeping in front of a large object's `GcHeader`. Only `large_prefix` reaches it, and only
-/// from a header whose kind is `HEAP_KIND_LARGE`.
+/// from a header whose kind identifies ordinary or reserve large backing.
 #[repr(C)]
 struct LargePrefix {
     next: *mut LargePrefix,
@@ -401,9 +413,16 @@ const SLOT_FREE: u8 = GC_POISON_BYTE;
 #[derive(Clone, Copy)]
 struct Slab {
     base: *mut u8,
-    class_idx: usize,
+    class_idx: u8,
     /// Slots exposed by refill; its caller initializes the reserved first header.
     carved: usize,
+    reserved: bool,
+}
+
+impl Slab {
+    fn class(&self) -> usize {
+        usize::from(self.class_idx)
+    }
 }
 
 fn slab_layout() -> Layout {
@@ -425,7 +444,7 @@ const _: () = assert!(std::mem::size_of::<EmptySlab>() <= SIZE_CLASSES[0]);
 const SLAB_PADDING: usize = 4096;
 const SLAB_MAPPING_SIZE: usize = SLAB_SIZE + SLAB_PADDING;
 
-const SLAB_REGION_SIZE: usize = 1024 * 1024;
+pub(crate) const SLAB_REGION_SIZE: usize = 1024 * 1024;
 const SLABS_PER_REGION: usize = SLAB_REGION_SIZE / SLAB_MAPPING_SIZE;
 const REGION_FULL: usize = (1 << SLABS_PER_REGION) - 1;
 
@@ -443,6 +462,7 @@ const _: () = assert!(std::mem::size_of::<SlabRegion>() <= 64 - GC_ALIGN);
 struct SlabRegions {
     head: *mut SlabRegion,
     spare: *mut SlabRegion,
+    count: usize,
 }
 
 impl SlabRegions {
@@ -450,6 +470,7 @@ impl SlabRegions {
         Self {
             head: ptr::null_mut(),
             spare: ptr::null_mut(),
+            count: 0,
         }
     }
 
@@ -493,6 +514,7 @@ fn allocate_slab(regions: &mut SlabRegions, index: usize) -> *mut u8 {
                 (*regions.head).prev = region;
             }
         }
+        regions.count += 1;
         regions.head = region;
         regions.spare = region;
     }
@@ -550,6 +572,7 @@ unsafe fn release_slab(regions: &mut SlabRegions, base: *mut u8) -> bool {
             if !release_region(region) {
                 return false;
             }
+            regions.count -= 1;
             if prev.is_null() {
                 regions.head = next;
             } else {
@@ -765,6 +788,7 @@ const CUSHION_BLOCKS: usize = NUM_SIZE_CLASSES + 6;
 
 #[cfg(test)]
 thread_local! {
+    static TEST_MARK_RESCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static TEST_SLAB_RELEASE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static TEST_REFUSE_SLAB_RELEASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The most bytes the system allocator grants this thread's heap, and the bytes it holds,
@@ -1051,6 +1075,18 @@ struct Interned {
 
 pub(crate) struct GcState {
     large_head: *mut LargePrefix,
+    large_bytes: usize,
+    table_bytes: usize,
+    transient_bytes: usize,
+    table_reservation: Option<heap_limit::TableReservation>,
+    intern_capacity: usize,
+    /// Bytes of the intern table's keys.
+    intern_text_bytes: usize,
+    /// What was given back to the C library since its last trim, which it may still hold.
+    freed_bytes: usize,
+    cgroup_unread: bool,
+    cgroup_retry_at: usize,
+    cgroup_wait: usize,
     slabs: Vec<Slab>,
     regions: SlabRegions,
     /// Descriptor index of a slab with an uncarved tail, or NO_PARTIAL_SLAB.
@@ -1083,22 +1119,20 @@ pub(crate) struct GcState {
     stress_allocs: usize,
     /// What a stress collection checks first, in a program built with proof checks.
     stack_check: Option<&'static StackCheck>,
-    /// The most bytes `bytes_live` may reach outside a reserve scope; `usize::MAX` for none.
+    /// Maximum ordinary backing, included reserve and sampled tables; `usize::MAX` for none.
     heap_max: usize,
-    /// Open reserve scopes. Inside one, allocation ignores `heap_max` and `JRT_STACK_LIMIT`
-    /// holds `stack_floor`.
+    /// Open reserve scopes. Allocation may use private backing and grow it after collection;
+    /// `JRT_STACK_LIMIT` holds `stack_floor`.
     reserve_depth: usize,
     /// The armed stack limit, which `JRT_STACK_LIMIT` holds outside reserve scopes.
     stack_limit: usize,
     /// The stack limit inside a reserve scope.
     stack_floor: usize,
     cushion: Cushion,
-    /// The mark phase's worklist. It keeps its capacity between collections, so a collection
-    /// when the system allocator refuses rarely needs memory from it, and one that does not get
-    /// it rescans instead (see [`Worklist`]). It lies outside the
-    /// maximum heap: a collection pushes each live object at most once, so it holds at most one
-    /// word per live object, and after each collection its capacity is cut to twice the most
-    /// that collection held (`MARK_STACK_KEPT` at least).
+    reserve: reserve::Storage,
+    /// The mark worklist retained between unlimited collections. Finite collections bound its
+    /// growth, allow a small floor near the maximum and release it after collection.
+    /// Refused growth rescans marked objects instead (see [`Worklist`]).
     mark_stack: Vec<*mut JrtObjectHeader>,
     references: references::References,
     #[cfg(test)]
@@ -1109,6 +1143,16 @@ impl GcState {
     const fn new_const() -> Self {
         Self {
             large_head: ptr::null_mut(),
+            large_bytes: 0,
+            table_bytes: 0,
+            transient_bytes: 0,
+            table_reservation: None,
+            intern_capacity: 0,
+            intern_text_bytes: 0,
+            freed_bytes: 0,
+            cgroup_unread: false,
+            cgroup_retry_at: 0,
+            cgroup_wait: 0,
             slabs: Vec::new(),
             regions: SlabRegions::new(),
             partial_slabs: [NO_PARTIAL_SLAB; NUM_SIZE_CLASSES],
@@ -1137,6 +1181,7 @@ impl GcState {
             stack_limit: 0,
             stack_floor: 0,
             cushion: Cushion::new(),
+            reserve: reserve::Storage::new(),
             mark_stack: Vec::new(),
             references: references::References::new(),
             #[cfg(test)]
@@ -1165,6 +1210,7 @@ struct HeapCounts {
     slabs_freed: AtomicUsize,
     large_allocated: AtomicUsize,
     large_freed: AtomicUsize,
+    heap_trims: AtomicUsize,
 }
 
 #[cfg(test)]
@@ -1175,6 +1221,7 @@ impl HeapCounts {
             slabs_freed: AtomicUsize::new(0),
             large_allocated: AtomicUsize::new(0),
             large_freed: AtomicUsize::new(0),
+            heap_trims: AtomicUsize::new(0),
         }
     }
 }
@@ -1203,6 +1250,7 @@ impl Drop for GcState {
             self.counts.large_freed.fetch_add(1, Ordering::Relaxed);
         }
         self.large_head = ptr::null_mut();
+        reserve::release_storage(self);
         // The region owner frees active and pooled ordinary slabs with one call per region.
         #[cfg(test)]
         self.counts.slabs_freed.fetch_add(
@@ -1390,7 +1438,10 @@ pub unsafe fn identity_hash(obj: *const JrtObjectHeader) -> i32 {
 unsafe fn large_prefix(hdr: *mut GcHeader) -> *mut LargePrefix {
     // SAFETY: The caller guarantees `hdr` is an object's header.
     let kind = unsafe { (*hdr).kind };
-    assert_eq!(kind, HEAP_KIND_LARGE, "header is not a large object's");
+    assert!(
+        matches!(kind, HEAP_KIND_LARGE | HEAP_KIND_RESERVE_LARGE),
+        "header is not a large object's"
+    );
     // SAFETY: A large object's header follows its prefix in the same block.
     unsafe { (hdr as *mut u8).sub(LARGE_PREFIX_SIZE) as *mut LargePrefix }
 }
@@ -1418,7 +1469,7 @@ fn large_layout(block_size: usize) -> Layout {
 fn refill_size_class(state: &mut GcState, class_idx: usize) -> *mut GcHeader {
     let partial = state.partial_slabs[class_idx];
     if partial != NO_PARTIAL_SLAB {
-        assert_eq!(state.slabs[partial].class_idx, class_idx);
+        assert_eq!(state.slabs[partial].class(), class_idx);
         return extend_slab(state, partial);
     }
     if !state.empty_slabs.is_null() {
@@ -1438,28 +1489,41 @@ fn refill_size_class(state: &mut GcState, class_idx: usize) -> *mut GcHeader {
         state.counts.slabs_allocated.fetch_sub(1, Ordering::Relaxed);
         return result;
     }
-    let slab = allocate_slab(&mut state.regions, state.slabs.len());
-    if slab.is_null() {
-        return ptr::null_mut();
-    }
-    let needed = state.slabs.len() + 1 + state.cushion.blocks.len();
-    if !reserve_slab_list(&mut state.slabs, needed) {
-        // If the system refuses this too, the position stays taken until the heap is torn down.
-        // SAFETY: `slab` came from `allocate_slab` and was never used.
-        unsafe { release_slab(&mut state.regions, slab) };
-        return ptr::null_mut();
-    }
+    let slab = if state.heap_max == usize::MAX {
+        let slab = allocate_slab(&mut state.regions, state.slabs.len());
+        if slab.is_null() {
+            return ptr::null_mut();
+        }
+        let needed = state.slabs.len() + 1 + state.cushion.blocks.len();
+        if !reserve_slab_list(&mut state.slabs, needed) {
+            // SAFETY: The newly acquired slab is unused; its region owner retains it on refusal.
+            unsafe { release_slab(&mut state.regions, slab) };
+            return ptr::null_mut();
+        }
+        slab
+    } else {
+        let slab = heap_limit::acquire_slab(state);
+        if slab.is_null() {
+            return ptr::null_mut();
+        }
+        slab
+    };
     carve_slab(state, slab, class_idx)
 }
 
 /// Makes the slab list hold `needed` slabs, or says the allocator refused. The list grows to a
-/// power of two of at least twice the cushion, so a small program's first refill is its only
+/// power of two or twice the cushion, whichever is larger, so a small program's first refill is its only
 /// growth, whether or not the cushion is armed yet.
+#[inline(always)]
 fn reserve_slab_list(slabs: &mut Vec<Slab>, needed: usize) -> bool {
     needed <= slabs.capacity()
         || slabs
-            .try_reserve_exact(needed.next_power_of_two().max(2 * CUSHION_BLOCKS) - slabs.len())
+            .try_reserve_exact(slab_list_capacity(needed) - slabs.len())
             .is_ok()
+}
+
+fn slab_list_capacity(needed: usize) -> usize {
+    needed.next_power_of_two().max(2 * CUSHION_BLOCKS)
 }
 
 /// Carves a fresh, pooled or cushion block into a slab of `class_idx`.
@@ -1478,8 +1542,9 @@ fn add_slab(state: &mut GcState, base: *mut u8, class_idx: usize, carved: usize)
     let index = state.slabs.len();
     state.slabs.push(Slab {
         base,
-        class_idx,
+        class_idx: u8::try_from(class_idx).expect("the size class fits in a byte"),
         carved,
+        reserved: false,
     });
     if carved < SLAB_SIZE / SIZE_CLASSES[class_idx] {
         state.partial_slabs[class_idx] = index;
@@ -1508,7 +1573,7 @@ fn reuse_slab(state: &mut GcState, slab: *mut u8, class_idx: usize) -> *mut GcHe
 /// Prepares the next bounded run, leaving its first slot to the caller. No tail byte is read.
 fn extend_slab(state: &mut GcState, index: usize) -> *mut GcHeader {
     let slab = &mut state.slabs[index];
-    let class = slab.class_idx;
+    let class = slab.class();
     let slot_size = SIZE_CLASSES[class];
     let start = slab.carved;
     let end = (start + (CARVE_BYTES / slot_size).max(1)).min(SLAB_SIZE / slot_size);
@@ -1655,16 +1720,12 @@ fn alloc_slow(
 
     let counted = counted_size(total_size);
     let bytes_live = JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed);
-    // The threshold never exceeds the maximum heap, so an allocation past the maximum has
-    // collected here first.
+    // A threshold collection also satisfies the one-collection allowance on refusal.
     let mut collected = stress_triggered || bytes_live + counted > state.gc_threshold;
     if collected {
         collect_locked(state, entry_fp);
     }
     let in_reserve = state.reserve_depth > 0;
-    if !in_reserve && JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed) + counted > state.heap_max {
-        return ptr::null_mut();
-    }
 
     // When the system allocator refuses, the allocation collects once and asks again, which a
     // slab that the collection found empty can serve. After that the pool goes back to the
@@ -1674,18 +1735,29 @@ fn alloc_slow(
     let (hdr, placement) = loop {
         match place(state, total_size, clear) {
             Ok(placed) => break placed,
+            // Private room that is free already needs no collection, or each error at a full heap
+            // would cost one.
+            Err(_) if in_reserve && reserve::has_room(state, total_size) => {
+                break reserve::place(state, total_size, clear).expect("private room is free");
+            }
             Err(_) if !collected => {
                 collect_locked(state, entry_fp);
                 collected = true;
             }
             Err(_) if !released_spares => {
                 release_empty_slabs(state, true);
+                if state.heap_max != usize::MAX {
+                    heap_limit::release_cached_slabs(state);
+                    heap_limit::trim_tables(state, size_class_for(total_size).is_some());
+                    state.sample_tables();
+                }
                 released_spares = true;
             }
-            Err(_) if in_reserve && !state.cushion.blocks.is_empty() => {
-                if let Some(placed) = place_from_cushion(state, total_size, clear) {
+            Err(refused) if in_reserve => {
+                if let Some(placed) = reserve::place(state, total_size, clear) {
                     break placed;
                 }
+                return system_allocator_failed(true, refused);
             }
             Err(refused) => return system_allocator_failed(in_reserve, refused),
         }
@@ -1696,26 +1768,38 @@ fn alloc_slow(
     unsafe {
         match placement {
             Placement::Slab => write_slab_header(hdr, total_size),
-            Placement::Large => {
+            Placement::Large | Placement::ReserveLarge(_) => {
                 hdr.write(GcHeader {
                     state: SLOT_UNMARKED,
-                    kind: HEAP_KIND_LARGE,
+                    kind: if matches!(placement, Placement::ReserveLarge(_)) {
+                        HEAP_KIND_RESERVE_LARGE
+                    } else {
+                        HEAP_KIND_LARGE
+                    },
                     size: 0,
                     word: 0,
                 });
                 let prefix = large_prefix(hdr);
                 prefix.write(LargePrefix {
                     next: state.large_head,
-                    size: counted,
+                    size: match placement {
+                        Placement::ReserveLarge(size) => size,
+                        _ => counted,
+                    },
                 });
                 state.large_head = prefix;
             }
         }
     }
     let live_after_gc = JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed);
-    JRT_GC_ALLOC
-        .bytes_live
-        .store(live_after_gc + counted, Ordering::Relaxed);
+    JRT_GC_ALLOC.bytes_live.store(
+        live_after_gc
+            + match placement {
+                Placement::ReserveLarge(size) => size,
+                _ => counted,
+            },
+        Ordering::Relaxed,
+    );
     state.sync_fast_threshold();
 
     // SAFETY: `hdr` points to the `GcHeader` prefix of the allocation just created.
@@ -1723,7 +1807,7 @@ fn alloc_slow(
 }
 
 /// The bytes an allocation of `total_size` adds to `bytes_live`, and so the bytes the threshold
-/// and the maximum heap are checked against. A slab object counts its header and payload, a
+/// is checked against. A slab object counts its header and payload, a
 /// large object its whole block, prefix included.
 fn counted_size(total_size: usize) -> usize {
     match size_class_for(total_size) {
@@ -1739,6 +1823,8 @@ enum Placement {
     Slab,
     /// A block of its own, which `alloc_slow` links into `GcState::large_head`.
     Large,
+    /// Backing owned by reserve scopes, including its reusable capacity.
+    ReserveLarge(usize),
 }
 
 /// Takes a free slot of `total_size`'s size class, carving a new slab when the class has none,
@@ -1773,11 +1859,16 @@ fn place(
         Ok((hdr, Placement::Slab))
     } else {
         let layout = large_layout(counted_size(total_size));
+        if !state.may_acquire(layout.size()) {
+            return Err(layout);
+        }
+        heap_limit::release_freed(state, layout.size());
         // SAFETY: The layout is non-zero.
         let raw = unsafe { system_alloc(layout, clear != 0) };
         if raw.is_null() {
             return Err(layout);
         }
+        state.large_bytes += layout.size();
         #[cfg(test)]
         state.counts.large_allocated.fetch_add(1, Ordering::Relaxed);
         // SAFETY: The block holds the prefix, then the header and payload.
@@ -1785,30 +1876,6 @@ fn place(
             unsafe { raw.add(LARGE_PREFIX_SIZE) } as *mut GcHeader,
             Placement::Large,
         ))
-    }
-}
-
-/// Places an allocation of a reserve scope from one cushion block. A slab size class takes the
-/// block as its new slab. A large object gives the block back to the system allocator and asks
-/// again, which fails when the object needs more than the blocks given back so far.
-fn place_from_cushion(
-    state: &mut GcState,
-    total_size: usize,
-    clear: usize,
-) -> Option<(*mut GcHeader, Placement)> {
-    let block = state.cushion.blocks.pop().expect("the caller saw a block");
-    match size_class_for(total_size) {
-        Some(class_idx) => {
-            // Arming the cushion and every refill keep room in the slab list for each block.
-            let hdr = carve_slab(state, block, class_idx);
-            // SAFETY: `hdr` is the slab's first slot, at least `GC_HEADER_SIZE + clear` bytes.
-            unsafe { ptr::write_bytes(header_to_payload(hdr) as *mut u8, 0, clear) };
-            Some((hdr, Placement::Slab))
-        }
-        None => {
-            state.cushion.give_back(block);
-            place(state, total_size, clear).ok()
-        }
     }
 }
 
@@ -1844,6 +1911,9 @@ pub fn arm_cushion() {
     with_gc(|state| {
         assert!(state.cushion.region.is_null(), "the limits are armed once");
         for count in (1..=CUSHION_BLOCKS).rev() {
+            if !state.may_acquire(count * SLAB_SIZE) {
+                continue;
+            }
             let region = system_map(count * SLAB_SIZE);
             if region.is_null() {
                 continue;
@@ -1865,14 +1935,15 @@ pub fn arm_cushion() {
             if !reserve_slab_list(&mut state.slabs, needed) {
                 state.cushion = Cushion::new();
             }
+            state.sample_tables();
             return;
         }
     });
 }
 
-/// Runs `f` with the heap maximum lifted and the stack limit lowered to its floor, for work
-/// whose total is bounded: building errors and their messages, `Class` objects, string
-/// literals. Scopes nest.
+/// Runs `f` with private reserve backing and the stack limit lowered to its floor: building
+/// errors, their messages, `Class` objects and literals. Kept errors may grow past the maximum.
+/// Scopes nest.
 pub fn in_reserve<R>(f: impl FnOnce() -> R) -> R {
     with_gc(|state| {
         if state.reserve_depth == 0 {
@@ -2008,7 +2079,11 @@ pub fn stack_exhausted() -> bool {
 /// Sets the maximum heap, `usize::MAX` for none.
 pub fn set_heap_max(max: usize) {
     with_gc(|state| {
+        state.cgroup_unread = false;
+        state.cgroup_retry_at = 0;
+        state.cgroup_wait = 0;
         state.heap_max = max;
+        state.sample_tables();
         state.gc_threshold = state.gc_threshold.min(max);
         state.sync_fast_threshold();
     });
@@ -2016,7 +2091,10 @@ pub fn set_heap_max(max: usize) {
 
 /// The maximum heap, `usize::MAX` when there is none.
 pub fn heap_max() -> usize {
-    with_gc(|state| state.heap_max)
+    with_gc(|state| {
+        state.read_container_limit();
+        state.heap_max
+    })
 }
 
 /// The heap as `Runtime`'s memory methods report it. `free <= total <= max` always holds.
@@ -2024,34 +2102,22 @@ pub fn heap_max() -> usize {
 pub struct HeapMemory {
     /// The maximum heap, or [`physical_memory`] when there is none.
     pub max: usize,
-    /// The bytes the heap may reach before the next collection, or the bytes it holds when
-    /// that is more.
+    /// Owned backing plus sampled collector storage, bounded by the selected maximum.
     pub total: usize,
-    /// The part of `total` that no object occupies. Garbage not yet collected still counts as
-    /// occupied.
+    /// Approximate object room in owned backing, excluding tables and the reserve. Garbage not
+    /// yet collected counts as used.
     pub free: usize,
 }
 
 pub fn heap_memory() -> HeapMemory {
     with_gc(|state| {
-        let max = match state.heap_max {
-            usize::MAX => physical_memory(),
-            limit => limit,
-        };
-        // A reserve scope may have passed the maximum, and so may the collection threshold of
-        // a heap with none.
-        let used = JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed).min(max);
-        let total = state.gc_threshold.max(used).min(max);
-        HeapMemory {
-            max,
-            total,
-            free: total - used,
-        }
+        state.read_container_limit();
+        heap_limit::memory(state)
     })
 }
 
 /// The machine's physical memory in bytes, or `usize::MAX` when the system does not say. A
-/// cgroup's memory limit is not read.
+/// container's tighter limit is applied separately.
 #[cfg(not(miri))]
 pub fn physical_memory() -> usize {
     static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -2085,12 +2151,20 @@ fn java_size(bytes: usize) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_max_memory() -> i64 {
-    java_size(heap_memory().max)
+    let maximum = heap_max();
+    java_size(if maximum == usize::MAX {
+        physical_memory()
+    } else {
+        maximum
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_total_memory() -> i64 {
-    java_size(heap_memory().total)
+    java_size(with_gc(|state| {
+        state.read_container_limit();
+        heap_limit::totals(state).1
+    }))
 }
 
 #[unsafe(no_mangle)]
@@ -2439,6 +2513,7 @@ fn assert_no_lock(word: u32) {
 }
 
 fn collect_locked(state: &mut GcState, entry_fp: usize) {
+    state.read_container_limit();
     if state.stress_interval.unwrap_or(0) > 0 {
         audit_string_hashes(state);
         if let Some(check) = state.stack_check {
@@ -2448,8 +2523,10 @@ fn collect_locked(state: &mut GcState, entry_fp: usize) {
     if state.collections == 0 {
         crate::stack_trace::decode_frame_table();
     }
+    let capacity_limit = state.mark_capacity_limit();
     let mut worklist = Worklist {
         stack: std::mem::take(&mut state.mark_stack),
+        capacity_limit,
         overflowed: false,
         thin_locked: 0,
     };
@@ -2536,7 +2613,8 @@ fn collect_locked(state: &mut GcState, entry_fp: usize) {
 
     // An entry for a string nothing reaches goes before the sweep frees the string.
     if let Some(interned_map) = &mut state.interned_strings {
-        interned_map.retain(|_, entry| {
+        state.intern_capacity = state.intern_capacity.max(interned_map.capacity());
+        interned_map.retain(|key, entry| {
             if entry.pinned {
                 return true;
             }
@@ -2544,21 +2622,17 @@ fn collect_locked(state: &mut GcState, entry_fp: usize) {
             // the entries of the objects it frees.
             match unsafe { (*payload_to_header(entry.string)).state } {
                 SLOT_MARKED => true,
-                SLOT_UNMARKED => false,
+                SLOT_UNMARKED => {
+                    state.intern_text_bytes -= heap_limit::key_bytes(key);
+                    state.freed_bytes += heap_limit::key_bytes(key);
+                    false
+                }
                 other => panic!("interned string has corrupted state {other:#x}"),
             }
         });
     }
 
-    let kept = (2 * peak).max(MARK_STACK_KEPT);
-    if worklist.stack.capacity() > 2 * kept {
-        // A smaller stack the allocator refuses leaves the larger one in place.
-        let mut smaller = Vec::new();
-        if smaller.try_reserve_exact(kept).is_ok() {
-            worklist.stack = smaller;
-        }
-    }
-    state.mark_stack = worklist.stack;
+    finish_mark_stack(state, &mut worklist, peak);
 
     let poison = state.stress_interval.unwrap_or(0) > 0;
     // One slab must remain with its class, so there can be nothing new to pool.
@@ -2569,7 +2643,22 @@ fn collect_locked(state: &mut GcState, entry_fp: usize) {
     };
     trim_empty_slabs(state);
 
-    // Sweep large objects, which each own a separate allocation.
+    live_bytes += sweep_large(state, poison);
+
+    JRT_GC_ALLOC.bytes_live.store(live_bytes, Ordering::Relaxed);
+    state.live_after = live_bytes;
+    state.peak_live = state.peak_live.max(live_bytes);
+    state.gc_threshold = (state.peak_live.saturating_mul(2))
+        .max(INITIAL_GC_THRESHOLD)
+        .min(state.heap_max);
+    state.sync_fast_threshold();
+    state.sample_tables();
+    state.collections += 1;
+}
+
+#[inline(never)]
+fn sweep_large(state: &mut GcState, poison: bool) -> usize {
+    let mut live_bytes = 0;
     let mut prev: *mut LargePrefix = ptr::null_mut();
     let mut cur = state.large_head;
     while !cur.is_null() {
@@ -2598,22 +2687,40 @@ fn collect_locked(state: &mut GcState, entry_fp: usize) {
                         size - LARGE_PREFIX_SIZE - GC_HEADER_SIZE,
                     );
                 }
-                system_dealloc(cur as *mut u8, large_layout(size));
-                #[cfg(test)]
-                state.counts.large_freed.fetch_add(1, Ordering::Relaxed);
+                if (*hdr).kind == HEAP_KIND_RESERVE_LARGE {
+                    (*hdr).state = SLOT_FREE;
+                    (*cur).next = state.reserve.free_large;
+                    state.reserve.free_large = cur;
+                } else {
+                    system_dealloc(cur as *mut u8, large_layout(size));
+                    state.large_bytes -= size;
+                    state.freed_bytes += size;
+                    #[cfg(test)]
+                    state.counts.large_freed.fetch_add(1, Ordering::Relaxed);
+                }
             }
             cur = next;
         }
     }
 
-    JRT_GC_ALLOC.bytes_live.store(live_bytes, Ordering::Relaxed);
-    state.live_after = live_bytes;
-    state.peak_live = state.peak_live.max(live_bytes);
-    state.gc_threshold = (state.peak_live.saturating_mul(2))
-        .max(INITIAL_GC_THRESHOLD)
-        .min(state.heap_max);
-    state.sync_fast_threshold();
-    state.collections += 1;
+    live_bytes
+}
+
+#[inline(never)]
+fn finish_mark_stack(state: &mut GcState, worklist: &mut Worklist, peak: usize) {
+    let mut stack = std::mem::take(&mut worklist.stack);
+    if state.heap_max != usize::MAX {
+        state.freed_bytes += heap_limit::vector_bytes(&stack);
+        return;
+    }
+    let kept = (2 * peak).max(MARK_STACK_KEPT);
+    if stack.capacity() > 2 * kept {
+        let mut smaller = Vec::new();
+        if smaller.try_reserve_exact(kept).is_ok() {
+            stack = smaller;
+        }
+    }
+    state.mark_stack = stack;
 }
 
 #[inline(always)]
@@ -2625,11 +2732,16 @@ fn sweep_slabs<const POOL: bool>(state: &mut GcState, poison: bool) -> usize {
     for slot in &JRT_GC_ALLOC.free_lists {
         slot.store(ptr::null_mut(), Ordering::Relaxed);
     }
+    state.reserve.heads.fill(ptr::null_mut());
     let mut empty_classes = [false; NUM_SIZE_CLASSES];
     let mut pooled = false;
     for slab in state.slabs.iter_mut().rev() {
-        let slot_size = SIZE_CLASSES[slab.class_idx];
-        let previous_head = JRT_GC_ALLOC.free_lists[slab.class_idx].load(Ordering::Relaxed);
+        let slot_size = SIZE_CLASSES[slab.class()];
+        let previous_head = if slab.reserved {
+            state.reserve.heads[slab.class()]
+        } else {
+            JRT_GC_ALLOC.free_lists[slab.class()].load(Ordering::Relaxed)
+        };
         let before = live_bytes;
         let mut free_head = previous_head;
 
@@ -2669,9 +2781,9 @@ fn sweep_slabs<const POOL: bool>(state: &mut GcState, poison: bool) -> usize {
                 free_head = free;
             }
         }
-        if POOL && live_bytes == before && !state.cushion.holds(base) {
+        if POOL && live_bytes == before && !slab.reserved {
             // Keep one empty slab per class on its list for small heaps and the inline path.
-            if empty_classes[slab.class_idx] {
+            if empty_classes[slab.class()] {
                 // Only a class's newest slab has an uncarved tail, and the reverse walk kept it.
                 assert_eq!(slab.carved, SLAB_SIZE / slot_size);
                 // No published list contains this slab: its temporary chain ends at previous_head.
@@ -2681,7 +2793,7 @@ fn sweep_slabs<const POOL: bool>(state: &mut GcState, poison: bool) -> usize {
                     empty.write(EmptySlab {
                         next: state.empty_slabs,
                         retired: state.collections,
-                        class_idx: slab.class_idx,
+                        class_idx: slab.class(),
                     });
                 }
                 state.empty_slabs = empty;
@@ -2690,9 +2802,13 @@ fn sweep_slabs<const POOL: bool>(state: &mut GcState, poison: bool) -> usize {
                 pooled = true;
                 continue;
             }
-            empty_classes[slab.class_idx] = true;
+            empty_classes[slab.class()] = true;
         }
-        JRT_GC_ALLOC.free_lists[slab.class_idx].store(free_head, Ordering::Relaxed);
+        if slab.reserved {
+            state.reserve.heads[slab.class()] = free_head;
+        } else {
+            JRT_GC_ALLOC.free_lists[slab.class()].store(free_head, Ordering::Relaxed);
+        }
     }
     if pooled {
         state.slabs.retain(|slab| !slab.base.is_null());
@@ -2706,8 +2822,8 @@ fn sweep_slabs<const POOL: bool>(state: &mut GcState, poison: bool) -> usize {
 fn index_partial_slabs(state: &mut GcState) {
     state.partial_slabs.fill(NO_PARTIAL_SLAB);
     for (index, slab) in state.slabs.iter().enumerate() {
-        if slab.carved < SLAB_SIZE / SIZE_CLASSES[slab.class_idx] {
-            state.partial_slabs[slab.class_idx] = index;
+        if !slab.reserved && slab.carved < SLAB_SIZE / SIZE_CLASSES[slab.class()] {
+            state.partial_slabs[slab.class()] = index;
         }
     }
 }
@@ -2761,6 +2877,8 @@ fn release_empty_slabs(state: &mut GcState, all: bool) {
 /// at most as many passes as live objects, and in practice one.
 fn trace_overflowed(state: &GcState, worklist: &mut Worklist, peak: &mut usize) {
     while worklist.overflowed {
+        #[cfg(test)]
+        TEST_MARK_RESCANS.set(TEST_MARK_RESCANS.get() + 1);
         worklist.overflowed = false;
         for_each_marked_object(state, |obj| {
             // SAFETY: Marked objects are live GC objects with valid records.
@@ -2775,6 +2893,7 @@ fn trace_overflowed(state: &GcState, worklist: &mut Worklist, peak: &mut usize) 
 /// the collector then finds that object again through [`for_each_marked_object`].
 struct Worklist {
     stack: Vec<*mut JrtObjectHeader>,
+    capacity_limit: usize,
     overflowed: bool,
     /// How many objects marked so far are held by a thin lock.
     thin_locked: u32,
@@ -2795,7 +2914,21 @@ impl Worklist {
     #[cold]
     #[inline(never)]
     fn grow(&mut self) -> bool {
-        self.stack.try_reserve(1).is_ok()
+        if self.capacity_limit == usize::MAX {
+            return self.stack.try_reserve(1).is_ok();
+        }
+        if self.stack.len() >= self.capacity_limit {
+            return false;
+        }
+        let capacity = self
+            .stack
+            .capacity()
+            .max(4)
+            .saturating_mul(2)
+            .min(self.capacity_limit);
+        self.stack
+            .try_reserve_exact(capacity - self.stack.len())
+            .is_ok()
     }
 
     /// Marks the objects `obj`'s reference fields or elements hold.
@@ -2848,7 +2981,7 @@ fn for_each_marked_object(state: &GcState, mut visit: impl FnMut(*mut JrtObjectH
 /// Visits the header of every slab slot, free or not, and of every large object.
 fn for_each_object(state: &GcState, mut visit: impl FnMut(*mut GcHeader)) {
     for slab in &state.slabs {
-        let slot_size = SIZE_CLASSES[slab.class_idx];
+        let slot_size = SIZE_CLASSES[slab.class()];
         for i in 0..slab.carved {
             // SAFETY: Refill initialized every header in this prefix.
             visit(unsafe { slab.base.add(i * slot_size) } as *mut GcHeader);
@@ -3523,7 +3656,9 @@ pub(crate) fn add_class_object(
         {
             return false;
         }
+        state.table_reservation = Some(heap_limit::TableReservation::ClassObject);
         let obj = alloc_raw(state, size_of::<JrtClassHeader>(), entry_fp);
+        state.table_reservation = None;
         if obj.is_null() {
             return false;
         }
@@ -3562,7 +3697,11 @@ pub fn intern_string_utf8(utf8: &str) -> *mut JrtObjectHeader {
         return ptr::null_mut();
     }
     units.extend(utf8.encode_utf16());
-    intern_string_utf16(&units)
+    let bytes = units.capacity() * size_of::<u16>();
+    with_gc(|state| state.transient_bytes += bytes);
+    let object = intern_string_utf16(&units);
+    with_gc(|state| state.transient_bytes -= bytes);
+    object
 }
 
 /// Returns the interned string with exactly the UTF-16 code units `units`, allocating it once.
@@ -3588,12 +3727,24 @@ pub fn intern_string_utf16(units: &[u16]) -> *mut JrtObjectHeader {
         }
         key.extend_from_slice(units);
         let payload_size = 16 + units.len() * 2;
-        let obj = alloc_raw(state, payload_size, entry_fp);
+        let fast = pop_free_slot::<true>(payload_size);
+        let obj = if fast.is_null() {
+            let key_bytes = heap_limit::key_bytes(&key);
+            state.transient_bytes += key_bytes;
+            state.table_reservation = Some(heap_limit::TableReservation::Intern);
+            let object = alloc_slow(state, payload_size, true, entry_fp);
+            state.table_reservation = None;
+            state.transient_bytes -= key_bytes;
+            object
+        } else {
+            fast
+        };
         if obj.is_null() {
             return obj;
         }
         // SAFETY: `obj` is freshly allocated with 16 header bytes followed by `units.len()` `u16`s.
         unsafe { fill_string(obj, meta, units) };
+        state.intern_text_bytes += heap_limit::key_bytes(&key);
         state
             .interned_strings
             .as_mut()
@@ -3635,6 +3786,7 @@ pub unsafe fn intern_string_object(string: *mut JrtObjectHeader) -> *mut JrtObje
             return ptr::null_mut();
         }
         key.extend_from_slice(units);
+        state.intern_text_bytes += heap_limit::key_bytes(&key);
         table.insert(
             key,
             Interned {
@@ -3807,7 +3959,7 @@ mod tests {
                         let obj = alloc_raw(s, size - GC_HEADER_SIZE, 0);
                         assert!(!obj.is_null());
                         let slab = s.slabs.last().expect("allocation has a slab");
-                        assert_eq!(slab.class_idx, class);
+                        assert_eq!(slab.class(), class);
                         assert_eq!(
                             obj.addr(),
                             slab.base.addr() + (i % count) * size + GC_HEADER_SIZE
@@ -3849,7 +4001,7 @@ mod tests {
                     unsafe { (*obj).class_meta = &raw const PLAIN_META };
                     with_gc(|s| {
                         let slab = s.slabs.last().expect("the object has a slab");
-                        assert_eq!(slab.class_idx, class);
+                        assert_eq!(slab.class(), class);
                         let bytes = slab.carved * size;
                         // SAFETY: Poison only the uncarved tail, which no heap walk may inspect.
                         unsafe { ptr::write_bytes(slab.base.add(bytes), 0xA5, SLAB_SIZE - bytes) };
@@ -3946,7 +4098,7 @@ mod tests {
                         let slab = s
                             .slabs
                             .iter()
-                            .find(|slab| slab.class_idx == class)
+                            .find(|slab| slab.class() == class)
                             .expect("each class keeps its slab");
                         let next = slab.base.wrapping_add(slab.carved * SIZE_CLASSES[class]);
                         assert_eq!(refill_size_class(s, class).cast::<u8>(), next);
@@ -4295,7 +4447,7 @@ mod tests {
                 with_gc(|s| {
                     while let Some(block) = s.cushion.blocks.pop() {
                         let header =
-                            carve_slab(s, block, size_class_for(1024).expect("a slab class"));
+                            reserve::carve(s, block, size_class_for(1024).expect("a slab class"));
                         // SAFETY: The first slot belongs to this owned cushion block.
                         unsafe { (*header).state = SLOT_FREE };
                     }
@@ -4371,7 +4523,7 @@ mod tests {
                 assert_eq!(s.empty_count, 1);
                 let slab = s.slabs.last().unwrap();
                 assert_eq!(slab.base, base);
-                assert_eq!(slab.class_idx, NUM_SIZE_CLASSES - 1);
+                assert_eq!(slab.class(), NUM_SIZE_CLASSES - 1);
             });
             // Recarved slots have initialized states and valid links at their new spacing.
             jrt_gc_collect();
@@ -4486,10 +4638,16 @@ mod tests {
             reset_runtime();
             set_stress_interval(0);
             arm_cushion();
+            // Native covers the smallest slots; Miri bounds the fully carved input.
+            let class = if cfg!(miri) {
+                size_class_for(1024).expect("a slab class")
+            } else {
+                0
+            };
             with_gc(|s| {
                 for _ in 0..2 {
                     let block = s.cushion.blocks.pop().unwrap();
-                    let header = carve_slab(s, block, 0);
+                    let header = reserve::carve(s, block, class);
                     // SAFETY: Carve returned an owned first slot; all remaining slots are free.
                     unsafe { (*header).state = SLOT_FREE };
                 }
@@ -4840,7 +4998,7 @@ mod tests {
             let slabs: Vec<(usize, usize)> = with_gc(|s| {
                 s.slabs
                     .iter()
-                    .map(|slab| (slab.base.addr(), slab.class_idx))
+                    .map(|slab| (slab.base.addr(), slab.class()))
                     .collect()
             });
             let pooled = with_gc(|s| {
@@ -5216,7 +5374,7 @@ mod tests {
         reset_runtime();
     }
 
-    static PLAIN_META: ClassMeta = ClassMeta {
+    pub(super) static PLAIN_META: ClassMeta = ClassMeta {
         name_ptr: b"Plain".as_ptr(),
         name_len: 5,
         instance_size: 16,
@@ -5396,7 +5554,7 @@ mod tests {
     }
 
     /// From now on the system allocator refuses any memory beyond what this thread's heap holds.
-    fn refuse_new_system_memory() {
+    pub(super) fn refuse_new_system_memory() {
         let (_, held) = TEST_SYSTEM_GRANT.get();
         TEST_SYSTEM_GRANT.set((held, held));
     }
@@ -5507,8 +5665,9 @@ mod tests {
         // With no maximum, the machine's memory bounds the heap.
         assert_eq!(ordered().max, physical_memory());
         assert!(physical_memory() > INITIAL_GC_THRESHOLD);
+        let before = ordered().total;
         with_gc(|s| s.gc_threshold = usize::MAX);
-        assert_eq!(ordered().total, physical_memory());
+        assert_eq!(ordered().total, before);
         with_gc(|s| s.gc_threshold = INITIAL_GC_THRESHOLD);
 
         let empty = ordered();
@@ -5517,16 +5676,28 @@ mod tests {
         let after = ordered();
         let used = JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed);
         assert!(used > 0);
-        assert_eq!(after.total - after.free, used);
+        assert!(after.total - after.free >= used);
 
         // A maximum below the first collection threshold bounds the total too.
         set_heap_max(INITIAL_GC_THRESHOLD / 2);
         assert_eq!(ordered().total, INITIAL_GC_THRESHOLD / 2);
 
-        // A reserve scope allocates past the maximum.
-        set_heap_max(1);
-        in_reserve(|| assert!(!alloc_or_null(&LARGE_META).is_null()));
-        assert_eq!((ordered().total, ordered().free), (1, 0));
+        reset_runtime();
+        set_stress_interval(0);
+        arm_cushion();
+        let backing = with_gc(|s| s.backing_bytes());
+        set_heap_max(backing + with_gc(|s| heap_limit::table_bytes(s)));
+        in_reserve(|| assert!(!alloc_or_null(&PLAIN_META).is_null()));
+        assert_eq!(with_gc(|s| s.backing_bytes()), backing);
+        let after = ordered();
+        assert_eq!(
+            after.total,
+            backing + with_gc(|s| heap_limit::table_bytes(s))
+        );
+        assert!(
+            after.total < after.max,
+            "pressure returned spare descriptor capacity"
+        );
         reset_runtime();
     }
 
@@ -5679,6 +5850,8 @@ mod tests {
         reset_runtime();
         with_gc(|s| s.stress_interval = Some(0));
         arm_cushion();
+        let full = with_gc(|s| s.backing_bytes() + heap_limit::table_bytes(s));
+        set_heap_max(full);
         refuse_new_system_memory();
         let place = |total: usize| {
             let payload = total - GC_HEADER_SIZE;
@@ -5687,10 +5860,16 @@ mod tests {
             // SAFETY: The fresh object has room for its class word.
             unsafe { (*object).class_meta = &raw const PLAIN_META };
         };
-        for size in SIZE_CLASSES {
+        // Full carving of the smallest classes is expensive under Stacked Borrows.
+        let classes = SIZE_CLASSES
+            .into_iter()
+            .filter(|&size| !cfg!(miri) || size >= 1024);
+        let mut used = 0;
+        for size in classes {
             place(size);
+            used += 1;
         }
-        assert_eq!(cushion_blocks(), CUSHION_BLOCKS - NUM_SIZE_CLASSES);
+        assert_eq!(cushion_blocks(), CUSHION_BLOCKS - used);
         // The array of a trace of 1,024 frames is the largest object of an error.
         place(8 * 1024 + 48);
         reset_runtime();

@@ -26,7 +26,7 @@ pub const REFERENCE_QUEUE_OFFSET: usize = offset_of!(JrtReferenceHeader, queue);
 /// The entries a list keeps room for however few it holds.
 const LIST_KEPT: usize = if cfg!(test) { 4 } else { 64 };
 
-/// The collector's lists. Neither is a root by itself, and both lie outside the maximum heap.
+/// The collector's lists. Neither is a root by itself; their capacity counts as heap storage.
 ///
 /// `pending.capacity() >= pending.len() + registered.len()` always holds, so that a collection
 /// moves references from one to the other without asking the allocator for memory.
@@ -50,6 +50,17 @@ impl References {
 }
 
 impl References {
+    pub(super) fn storage_bytes(&self) -> usize {
+        (self.registered.capacity() + self.pending.capacity()) * size_of::<*mut JrtObjectHeader>()
+    }
+
+    pub(super) fn trim(&mut self) {
+        let registered = self.registered.len();
+        let pending = self.pending.len() + registered;
+        super::heap_limit::trim_vector(&mut self.registered, registered);
+        super::heap_limit::trim_vector(&mut self.pending, pending);
+    }
+
     /// Every reference either list holds.
     pub(super) fn listed(&self) -> impl Iterator<Item = &*mut JrtObjectHeader> {
         self.registered.iter().chain(&self.pending)
