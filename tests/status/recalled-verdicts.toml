@@ -5413,3 +5413,254 @@ verdict = "forced"
 ground = "documentation"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
 reason = "The API's identity and widening rule gives short, int, long, float and double. ReflectArray confirms these successes and rejects byte and char."
+
+[[verdict]]
+file = "classlib/src/java/lang/String.java"
+method = "String.__jrtMatches(String)"
+sha256 = "75aaa9d0cac5201a8cd09ad44830fa1a0e1cada9d1af28c955d78018a27e43bd"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The local public matches already uses the ordinary full-match idiom. The constant-pattern helper changes only how it obtains the Pattern."
+
+[[verdict]]
+file = "classlib/src/java/lang/String.java"
+method = "String.__jrtReplaceAll(String,String)"
+sha256 = "25e5657e20d01787f7e29f1f268580889a8f453f8a5c6de776b361848913ca9c"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The replaceAll contract prints the matcher expression. TeaVM TString also uses it. The local helper substitutes a retained pattern."
+
+[[verdict]]
+file = "classlib/src/java/lang/String.java"
+method = "String.__jrtReplaceFirst(String,String)"
+sha256 = "0a90d302ee87365905d00048447d0cd604bbff2752e86357724c53def7e03e9c"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The replaceFirst example gives the exact delegation after obtaining the pattern, including forwarding the replacement to the matcher."
+
+[[verdict]]
+file = "classlib/src/java/lang/String.java"
+method = "String.__jrtSplit(String)"
+sha256 = "1bd5cb8a054b0b33353a3b536dc2d563e25421e480c5ebe5389e2a6a3492113f"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The public one-argument split contract explicitly specifies the two-argument operation with zero. TeaVM TString delegates that way too."
+
+[[verdict]]
+file = "classlib/src/java/lang/String.java"
+method = "String.__jrtSplitWithDelimiters(String,int)"
+sha256 = "e0368407f53d8e9f2ec4bad71df279af0443baee0b357163b4ab3c1f786da3eb"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The API Note shows Pattern.splitWithDelimiters with the input and limit in this order. The local helper changes only pattern acquisition."
+
+[[verdict]]
+file = "classlib/src/java/util/AbstractSet.java"
+method = "AbstractSet.equals(Object)"
+sha256 = "65adbbef43a88b3cce25a23a503196dffb308edb2e76b33a0cbf4650d3dfb0af"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "AbstractSet specifies the sequence through containsAll. The reported false results for null and foreign elements explain the conventional multi-catch."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.CheckedEntrySet.equals(Object)"
+sha256 = "1556390991507b13b00ca15c7a2f402fcaf5d023edb503a74b5144a924b5878d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "A standard short-circuit rendering of documented set equality. The reported propagation of entry exceptions explains why the view overrides equals."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.clone()"
+sha256 = "75305fc42325ca1e5527b49eda1ea1bcb2503aceb0b84b16b899592cd733766a"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The superclass clone idiom is routine. Resetting the active computation guard and revisiting keys reflect this class’s own state and lookup policy."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.compute(Object,BiFunction<?superObject,?superObject,?>)"
+sha256 = "55dbdf4c05a0a97929789cb51e2f247e61f58b7339e2a4c3032a0884a662baa6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The compute contract specifies what happens for absent keys and null results. Forwarding both arguments unchanged is routine."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.computeIfAbsent(Object,Function<?superObject,?>)"
+sha256 = "e6ac10f088fa5c8e980882351fc34d4c3167660c179adb685b707262d9b19a0a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The API limits when the mapping function runs. A one-call override leaves that decision to the parent."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.computeIfPresent(Object,BiFunction<?superObject,?superObject,?>)"
+sha256 = "02b5a959484006c0264fe12bd10ae86a8fd25a3943c742600df0bb07bac52386"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The documented present-only rule and removal on null explain the operation. The synchronized super call is ordinary reuse."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.entrySet()"
+sha256 = "9b20a2259d28e3b1edf098bc06c6b72104693b540047b37b4b5b6110eb1b431c"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The API requires a live removable view. PropertiesSet supplies local removeAll behaviour and OfSet supplies locking. The extra layer is a choice."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.hashCode()"
+sha256 = "f5a71c0373150e518132239d7a4a28d63a3ca0edc2423e6b67e996231a52b5cf"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The API refers to Map hashing. The held(false) argument ties the sum to this library’s snapshot machinery."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.isSpace(char)"
+sha256 = "b034e814fa6c4012e40d4cf28f5f02060690cf6afeddf917b57f9c3bf5550687"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "Three literal comparisons are an ordinary way to express a small parser alphabet. There is no private API text here."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.keyEnumeration()"
+sha256 = "2626af3dc8d1541963e406f48180b53fcfbcb5525ed2579b111f3a8af70e0fb5"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "Projecting the key through Walk fits the shared enumeration and iterator types in this file."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.keySet()"
+sha256 = "ba1a2e941e6bab6261739e2566a7480c822ab1b83f713001a99d660c5ff013ea"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "A backed key view with removal is documented. The same local bulk-removal adapter serves both key and entry sets under the table lock."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.merge(Object,Object,BiFunction<?superObject,?superObject,?>)"
+sha256 = "ad3e58a357d47beba117d80dfb01f7e1a71f585ee3d6f659b833d208cc77b6c9"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The merge text explicitly requires a non-null incoming value. Checking it at the delegation boundary is conventional."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.put(Object,Object)"
+sha256 = "ba1a6d466bb6badde16c0a041976c4fe408c0b7838db2aef91666498ac79c2d4"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The API specifies the prior value and null rejection. A straight super call introduces no separate algorithm."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.putIfAbsent(Object,Object)"
+sha256 = "75d63394ae07f1e22310c8192210fbed88d23e45d7649ac6a336ab4fe17d5eb7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "No matching API text is supplied. Passing the pair to the inherited operation is routine."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.remove(Object,Object)"
+sha256 = "00d3bd8a69c389d588c401eae4ff9f319a99685876302d76d7c876b1716c8604"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The excerpt covers one-argument remove. The null shortcut and key validation are ordinary boundary checks before delegation."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.removeKey(Object)"
+sha256 = "4844e94011bedf5d82d6823882d3322bb77d89c9c8c311f487149a0a7f13ab92"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "ViewWalk removes by key through this table’s writeHash, find and drop operations. The lookup and conditional deletion fit those interfaces."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.replace(Object,Object)"
+sha256 = "1ddf2a57115e8e7c853003847e592df3e6948e3e97eb91ee0885369cff75274a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "No matching excerpt is supplied. This is a direct forward of the replacement pair."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.replace(Object,Object,Object)"
+sha256 = "cf5a8aad161aaea0a6fb50ba43d8b20265b6119ae65069ede90999b3bae2390e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The three arguments go to the corresponding parent overload without additional decisions. No API excerpt is supplied."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.skipSpaces(CharSequence,int)"
+sha256 = "f47cd042c1488b9b166829b679f0116b48ef048602f1a14fe901ab39633fac59"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The length guard protects charAt and the index advances while the local predicate holds. This is a conventional scan."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.stringPropertyNames()"
+sha256 = "722538850bc05c6a5f043d6f4497022b666b9438286a00beb660659ec252e34a"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The API requires distinct string pairs including defaults, a detached result and no mutation. Collecting keys into a fresh set and wrapping it follows directly."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.toString()"
+sha256 = "b890c2b0464f3d145af467c79ba2fabe461f0fe4e89d560b48a2572745754fec"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "Callback output explains saving the current value and skipping removed entries. The class supplies the walk, the API supplies the format, and the self marker is a reported JVM difference."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.valueEnumeration()"
+sha256 = "2b0dd45f0da00372f684280769a125e3fd0e77e9ccfc28f1a538b53635b8a59c"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The value projection reuses Walk just as the key projection does. The pair fits the local entry abstraction."
+
+[[verdict]]
+file = "classlib/src/java/util/Properties.java"
+method = "Properties.viewIterator(MapEntry.Type<E,Object,Object>)"
+sha256 = "ab0acb98987a4ff899a66d86fb6ef5160b55e763d56a37424819861805d56aea"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25"
+reason = "The MapEntry.Type parameter plugs directly into ViewWalk, the local iterator with key-based removal."
