@@ -121,6 +121,10 @@ page = "Sockets"
 code = true
 
 [[replacement]]
+page = "HttpServer"
+code = true
+
+[[replacement]]
 page = "Jar"
 code = true
 

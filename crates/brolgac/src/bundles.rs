@@ -243,9 +243,15 @@ fn kind(index: &ClassIndex, class: &str) -> Kind {
 /// Whether `class` is in one of the library's packages. Loose input class files can hold the
 /// library's own classes, as the differential tests' JIT run does.
 fn is_library(class: &str) -> bool {
-    ["java/", "javax/", "jdk/", "brolga/"]
-        .iter()
-        .any(|package| class.starts_with(package))
+    [
+        "java/",
+        "javax/",
+        "jdk/",
+        "com/sun/net/httpserver/",
+        "brolga/",
+    ]
+    .iter()
+    .any(|package| class.starts_with(package))
 }
 
 /// Whether a program class refers to a method with `newBundle`'s name and descriptor. The

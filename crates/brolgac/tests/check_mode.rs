@@ -1497,13 +1497,15 @@ fn check_mode_clean_on_all_differential_fixtures() {
     // Task fixtures compile with `lib/Tasks` and against the JVM's `TestHooks`, whose class the
     // library's replaces.
     let tasks_dir = fixtures_dir.join("tasks");
+    // So do the fixtures under `httpserver/`, which call one of the hooks.
+    let httpserver_dir = fixtures_dir.join("httpserver");
     let task_sources = [
         tasks_dir.join("lib/Tasks.java"),
         tasks_dir.join("jvm/brolga/internal/TestHooks.java"),
     ];
     let sockets = on_linux("needs a macOS port: sockets are refused there");
     let check_fixture = |fixture: &Path| {
-        let task = fixture.starts_with(&tasks_dir);
+        let task = fixture.starts_with(&tasks_dir) || fixture.starts_with(&httpserver_dir);
         let mut sources = vec![fixture.to_path_buf()];
         if task {
             sources.extend(task_sources.iter().cloned());
