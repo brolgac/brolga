@@ -991,6 +991,96 @@ fn glob_generated_errors_match_openjdk() {
     assert_fixture_parity_all_modes("GlobClasses412", &[]);
 }
 
+/// On macOS a glob and a name match in either Unicode form.
+#[test]
+fn globs_match_names_in_either_unicode_form_as_on_the_jvm() {
+    assert_fixture_parity_in_scratch_dir("GlobForms", UTF_8_LOCALE, |_| {});
+}
+
+/// On macOS a glob compares both sides in Normalization Form C, and a regular expression compares
+/// the chars as they are. The JVM there uses rules of its own for both. It composes a bracket
+/// expression as a whole, so `a-e` and an accent matches `f`, and it refuses some ranges.
+#[test]
+fn unicode_forms_in_globs_differ_from_openjdk_where_intended() {
+    let composes = !on_linux("Linux only: a glob compares the chars as they are");
+    let expected = [
+        (
+            "a letter and a star match the letter with an accent",
+            !composes,
+        ),
+        ("an omega matches the ohm sign", composes),
+        ("two question marks match three jamo", false),
+        (
+            "two question marks match two marks that do not compose",
+            composes,
+        ),
+        ("a regular expression matches the other form", false),
+        ("a range from the Kelvin sign matches a K", composes),
+        ("a range after a decomposed letter matches", true),
+        (
+            "a letter that stays two chars matches itself in brackets",
+            !composes,
+        ),
+        (
+            "a negated letter and accent match the accented letter",
+            !composes,
+        ),
+        ("a negated letter and accent match the letter", false),
+        ("a negated letter and accent match the accent", false),
+        (
+            "a decomposed letter in brackets matches the composed one",
+            composes,
+        ),
+        (
+            "a decomposed letter in brackets matches the letter alone",
+            true,
+        ),
+        ("three jamo in brackets match their syllable", composes),
+        (
+            "a range with a backslash before the Kelvin sign matches a K",
+            true,
+        ),
+        ("a backslash and the Kelvin sign match a K", composes),
+        ("a negated range matches the Kelvin sign in it", composes),
+    ]
+    .map(|(what, answer)| format!("{what}: {answer}"));
+    // The same on both systems.
+    let brackets = "\
+[a-e<301>]: a b e <301>
+[a-e<323><301>]: a b e <301> <323>
+[a-<301><323>]: a b e f z <e9> <301> <323>
+[!a-e<301>]: B L f z <e9> <302> <323> <915> <93c> <ff21> <1d157> <1d165> <1f600>
+[e<301>-<302>]: e <301> <302>
+[<301><323>-<330>]: <301> <323>
+[!e<301>-<302>]: B L a b f z <e9> <323> <915> <93c> <ff21> <1d157> <1d165> <1f600>
+[A-<212a>]: B L a b e f z <e9> <301> <302> <323> <915> <93c>
+[a-<212a>]: a b e f z <e9> <301> <302> <323> <915> <93c>
+[!a-<212a>]: B L <ff21> <1d157> <1d165> <1f600>
+[<212a>-<212b>]:
+[<958>]:
+[!<958>]: B L a b e f z <e9> <301> <302> <323> <915> <93c> <ff21> <1d157> <1d165> <1f600>
+[<958>-<960>]:
+[<1d15e>]:
+[!<1d15e>]: B L a b e f z <e9> <301> <302> <323> <915> <93c> <ff21> <1d157> <1d165> <1f600>
+[!<212a>-<1f600>]: B L a b e f z <e9> <301> <302> <323> <915> <93c>
+[A-\\<212a>]: B L a b e f z <e9> <301> <302> <323> <915> <93c>
+[A-\\e<301>] is refused: ^[[^/]&&[A-\\e<301>]]$";
+    assert_eq!(
+        run_fixture_natively("GlobFormDifferences", UTF_8_LOCALE, &[]).trim_end(),
+        format!("{}\n{brackets}", expected.join("\n"))
+    );
+}
+
+/// A bracket expression and its negation never agree on a name of one character, whatever its list
+/// composes to.
+#[test]
+fn a_bracket_and_its_negation_never_agree() {
+    assert_eq!(
+        run_fixture_natively("GlobComplements", UTF_8_LOCALE, &[]).trim_end(),
+        "186288 checks, 658 lists refused, 0 wrong"
+    );
+}
+
 #[test]
 fn glob_bracket_expressions_match_openjdk() {
     assert_fixture_parity_all_modes("GlobBrackets", &[]);
