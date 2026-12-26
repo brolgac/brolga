@@ -42,6 +42,7 @@ use brolga_frontend::{
     },
     mangle_method_symbol,
     services::SERVICE_TABLE,
+    shown_name,
 };
 use pliron::{
     basic_block::BasicBlock,
@@ -596,8 +597,9 @@ fn finish_graph(ctx: &Context, program: &LiftedProgram, log: EdgeLog) -> ReachGr
 
 /// What an op names: the method it calls, the class it creates or initializes, or the field.
 fn referenced(ctx: &Context, op: Ptr<Operation>) -> String {
-    let member =
-        |owner: String, name: String, descriptor: String| format!("{owner}.{name}{descriptor}");
+    let member = |owner: String, name: String, descriptor: String| {
+        format!("{owner}.{}{descriptor}", shown_name(&owner, &name))
+    };
     if let Some(call) = Operation::get_op::<JavaInvokeStaticOp>(op, ctx) {
         member(call.owner(ctx), call.name(ctx), call.descriptor(ctx))
     } else if let Some(call) = Operation::get_op::<JavaInvokeSpecialOp>(op, ctx) {

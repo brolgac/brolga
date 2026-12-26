@@ -70,7 +70,7 @@ use crate::{
     locking, logging_format, mangle_field_symbol, mangle_method_symbol,
     message_format::{self, MESSAGE_FORMAT},
     null_messages::{self, LocalName, LocalNames, NullAction, NullMessage, Sources},
-    services, spliterator_streams,
+    regex_calls, services, spliterator_streams,
 };
 
 mod method_handle;
@@ -1118,6 +1118,43 @@ fn asks_to_be_inlined(cp: &ConstantPool, method: &Method) -> Result<bool, Fronte
     Ok(false)
 }
 
+/// Moves the lines of a regex variant to those of the method it stands in for, so a trace
+/// reads the same through either. The two bodies are written line for line alike.
+fn take_written_lines(
+    lines: &mut [(usize, u32)],
+    cf: &ClassFile<'_>,
+    variant: &MethodId,
+) -> Result<(), FrontendError> {
+    let written = regex_calls::written_name(&variant.class, &variant.name);
+    if written == variant.name || regex_calls::is_helper(&variant.class, &variant.name) {
+        return Ok(());
+    }
+    let cp = &cf.constant_pool;
+    let mut found = None;
+    for method in &cf.methods {
+        if cp.try_get_utf8(method.name_index)?.to_rust_string() != written
+            || cp.try_get_utf8(method.descriptor_index)?.to_rust_string() != variant.descriptor
+        {
+            continue;
+        }
+        found = method.attributes.iter().find_map(|a| match a {
+            Attribute::Code {
+                code, attributes, ..
+            } => Some((code, attributes, &method.attributes)),
+            _ => None,
+        });
+    }
+    let (code, code_attrs, method_attrs) = found.expect("a regex variant has its written method");
+    let written_lines = extract_line_table(code_attrs, method_attrs, &CodeOffsets::new(code))?;
+    let first = |table: &[(usize, u32)]| table.iter().map(|&(_, line)| line).min();
+    if let (Some(from), Some(to)) = (first(lines), first(&written_lines)) {
+        for (_, line) in lines {
+            *line = *line - from + to;
+        }
+    }
+    Ok(())
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "A method is lifted from its class, the program's tables and the lists lifting appends to."
@@ -1162,7 +1199,8 @@ fn lift_method(
         .ok_or_else(|| FrontendError::MissingCode(format!("{class_name}.{method_name}")))?;
 
     let offsets = CodeOffsets::new(instructions);
-    let line_table = extract_line_table(code_attrs, &method.attributes, &offsets)?;
+    let mut line_table = extract_line_table(code_attrs, &method.attributes, &offsets)?;
+    take_written_lines(&mut line_table, cf, method_id)?;
 
     let mut handlers = Vec::with_capacity(raw_handlers.len());
     for entry in raw_handlers {
@@ -2507,6 +2545,23 @@ impl<'a> MethodLifter<'a> {
             .is_some_and(|text| !message_format::may_need_dates(&text))
     }
 
+    /// Renames a call that compiles a constant regular expression to the variant that keeps
+    /// the compiled pattern. The arguments and what the call does stay the same.
+    fn keep_constant_pattern(&self, site: &mut ResolvedCallSite<'_>) {
+        if let Some((variant, operand)) =
+            regex_calls::kept_variant(&site.owner, &site.name, &site.descriptor)
+            && self.constant_text(site.args[operand]).is_some()
+            && self.metadata.get(&site.owner).is_some_and(|class| {
+                class
+                    .methods
+                    .iter()
+                    .any(|m| m.name == variant && m.descriptor == site.descriptor)
+            })
+        {
+            site.name = Cow::Borrowed(variant);
+        }
+    }
+
     /// The text of `value` when a `java.const_string` op defines it.
     fn constant_text(&self, value: Value) -> Option<Vec<u16>> {
         let DefiningEntity::Op(def) = value.defining_entity() else {
@@ -2769,6 +2824,7 @@ impl<'a> MethodLifter<'a> {
                 {
                     site.owner = Cow::Borrowed(logging_format::LOG_ZONE);
                 }
+                self.keep_constant_pattern(&mut site);
                 if services::needs_logger_finder(self.metadata, &site.owner, &site.name) {
                     return Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
                         FindingKind::ListedLoggerFinder,
@@ -2960,6 +3016,7 @@ impl<'a> MethodLifter<'a> {
                 {
                     site.name = Cow::Borrowed(through_instant);
                 }
+                self.keep_constant_pattern(&mut site);
                 let call = JavaInvokeVirtualOp::new(
                     self.ctx,
                     site.owner,

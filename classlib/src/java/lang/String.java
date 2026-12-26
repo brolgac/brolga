@@ -877,6 +877,14 @@ public final class String implements Serializable, Comparable<String>, CharSeque
         return Pattern.compile(regex).matcher(this).matches();
     }
 
+    /**
+     * {@link #matches} for a constant expression: the lifter renames such calls, here and below.
+     * Private, so that a program without such a call carries nothing for them.
+     */
+    private boolean __jrtMatches(String regex) {
+        return Pattern.__jrtKept(regex).matcher(this).matches();
+    }
+
     public String[] split(String regex) {
         return split(regex, 0);
     }
@@ -893,7 +901,23 @@ public final class String implements Serializable, Comparable<String>, CharSeque
         return Pattern.compile(regex).splitWithDelimiters(this, limit);
     }
 
-    /** The character a one-character regex matches literally, or -1 when it is not one. */
+    private String[] __jrtSplit(String regex) {
+        return __jrtSplit(regex, 0);
+    }
+
+    private String[] __jrtSplit(String regex, int limit) {
+        int ch = literalChar(regex);
+        if (ch >= 0) {
+            return splitByChar((char) ch, limit);
+        }
+        return Pattern.__jrtKept(regex).split(this, limit);
+    }
+
+    private String[] __jrtSplitWithDelimiters(String regex, int limit) {
+        return Pattern.__jrtKept(regex).splitWithDelimiters(this, limit);
+    }
+
+    /** The character a one-character regex matches literally, or -1 when it is not one. From TeaVM's SplitFastPath. */
     private static int literalChar(String regex) {
         if (regex.length() == 1) {
             char c = regex.charAt(0);
@@ -955,6 +979,14 @@ public final class String implements Serializable, Comparable<String>, CharSeque
 
     public String replaceFirst(String regex, String replacement) {
         return Pattern.compile(regex).matcher(this).replaceFirst(replacement);
+    }
+
+    private String __jrtReplaceAll(String regex, String replacement) {
+        return Pattern.__jrtKept(regex).matcher(this).replaceAll(replacement);
+    }
+
+    private String __jrtReplaceFirst(String regex, String replacement) {
+        return Pattern.__jrtKept(regex).matcher(this).replaceFirst(replacement);
     }
 
     public static String join(CharSequence delimiter, CharSequence... elements) {

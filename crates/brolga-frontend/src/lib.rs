@@ -22,8 +22,10 @@ pub mod locking;
 pub mod logging_format;
 pub mod message_format;
 pub mod null_messages;
+pub mod regex_calls;
 pub mod resolve;
 pub mod services;
+pub mod shown_names;
 pub mod spliterator_streams;
 pub mod subtypes;
 
@@ -56,6 +58,7 @@ pub use lifter::{
 pub use linkage::{EmptySlot, SlotError};
 pub use null_messages::{NullAction, NullMessage, NullSource};
 pub use resolve::{ResolvedField, ResolvedMethod};
+pub use shown_names::shown_name;
 
 #[derive(Debug, Error)]
 pub enum FrontendError {

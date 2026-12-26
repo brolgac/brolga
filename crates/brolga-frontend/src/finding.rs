@@ -8,7 +8,7 @@ use ristretto_classfile::{
 };
 use serde::Serialize;
 
-use crate::{FrontendError, MAX_CLASS_FILE_MAJOR, java_release, locking::LockingFault};
+use crate::{FrontendError, MAX_CLASS_FILE_MAJOR, java_release, locking::LockingFault, shown_name};
 
 /// The packages of Java SE that are outside `java/` and `javax/`. Libraries add packages beside
 /// these, such as `org/w3c/dom/svg`, so each is matched whole.
@@ -1139,7 +1139,7 @@ impl FindingLocation {
     pub fn from_method_site(method: &MethodId, site: Option<BytecodeSite>) -> Self {
         Self {
             class: method.class.clone(),
-            method_name: method.name.clone(),
+            method_name: shown_name(&method.class, &method.name).to_owned(),
             method_descriptor: method.descriptor.clone(),
             bytecode_offset: site.map(|s| s.bytecode_offset),
             line: site.and_then(|s| s.line),
