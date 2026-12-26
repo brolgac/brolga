@@ -264,9 +264,7 @@ pub fn check_program_bytes_with_stdlib(
         KnownFacts::default(),
         stdlib_binaries,
         None,
-        false,
-        None,
-        None,
+        CheckSections::default(),
     )
 }
 
@@ -283,9 +281,7 @@ pub fn check_reachable_program_bytes_with_stdlib(
         KnownFacts::default(),
         stdlib_binaries,
         Some(entry_class),
-        false,
-        None,
-        None,
+        CheckSections::default(),
     )
 }
 
@@ -303,9 +299,10 @@ pub fn check_reachable_program_performance_with_stdlib(
         KnownFacts::default(),
         stdlib_binaries,
         Some(entry_class),
-        true,
-        None,
-        None,
+        CheckSections {
+            performance: true,
+            ..CheckSections::default()
+        },
     )
 }
 
@@ -322,9 +319,10 @@ pub fn check_reachable_program_exceptions_with_stdlib(
         KnownFacts::default(),
         stdlib_binaries,
         Some(entry_class),
-        false,
-        Some(scope),
-        None,
+        CheckSections {
+            exceptions: Some(scope),
+            ..CheckSections::default()
+        },
     )
 }
 
@@ -344,9 +342,41 @@ pub fn check_reachable_program_with_options_with_stdlib(
         known,
         stdlib_binaries,
         Some(entry_class),
-        performance,
-        exceptions,
-        why,
+        CheckSections {
+            performance,
+            exceptions,
+            why,
+            resources: None,
+        },
+    )
+}
+
+/// What a check reports beside its findings.
+#[derive(Clone, Copy, Default)]
+pub struct CheckSections<'a> {
+    pub performance: bool,
+    pub exceptions: Option<ExceptionCheckScope>,
+    /// The chain to a class or package, for `--why`.
+    pub why: Option<&'a crate::why::WhyRequest>,
+    /// The class path resources that a compile would embed.
+    pub resources: Option<crate::Resources<'a>>,
+}
+
+/// Checks what can execute from `entry_class`'s `main`, and adds `sections` from the same lifted
+/// program.
+pub fn check_reachable_program_with_sections(
+    program_binaries: &[Vec<u8>],
+    known: KnownFacts,
+    stdlib_binaries: &[Vec<u8>],
+    entry_class: &str,
+    sections: CheckSections<'_>,
+) -> Result<CheckReport, CompilerError> {
+    check_program(
+        program_binaries,
+        known,
+        stdlib_binaries,
+        Some(entry_class),
+        sections,
     )
 }
 
@@ -355,9 +385,12 @@ fn check_program(
     known: KnownFacts,
     stdlib_binaries: &[Vec<u8>],
     entry_class: Option<&str>,
-    performance: bool,
-    exceptions_scope: Option<ExceptionCheckScope>,
-    why: Option<&crate::why::WhyRequest>,
+    CheckSections {
+        performance,
+        exceptions: exceptions_scope,
+        why,
+        resources,
+    }: CheckSections<'_>,
 ) -> Result<CheckReport, CompilerError> {
     let mut ctx = Context::new();
     let mut lifted = lift_program_bytes_for_check_with_stdlib(
@@ -370,6 +403,7 @@ fn check_program(
     crate::lowering::bind_runtime_natives(&mut lifted.metadata);
     let mut layout = ProgramLayout::build_classes(&lifted.metadata);
     // With an entry class, the analysis lifts each body it reaches, as a compile does.
+    let mut resource_plan = None;
     let reach = match entry_class {
         Some(_) => {
             let mut reach = reach::analyze(
@@ -381,6 +415,9 @@ fn check_program(
             )?;
             lifted.finish_lifting(&mut ctx)?;
             reach::prune(&mut ctx, &lifted, &reach);
+            resource_plan = resources.map(|resources| {
+                crate::resources::plan(resources, &crate::resources::lookups(&ctx, &lifted))
+            });
             reach.class_init = class_init::plan(&ctx, lifted.module, &lifted.metadata, &reach);
             class_init::elide_guards(
                 &mut ctx,
@@ -396,6 +433,10 @@ fn check_program(
         &lifted.metadata,
         &crate::layout::array_types_in(&ctx, lifted.module),
     );
+    let finalizer_warnings = reach.as_ref().map_or_else(Vec::new, |reach| {
+        lifted.finalizer_warnings(&reach.instantiated)
+    });
+    lifted.release_class_files();
     let is_library = lifted.library_classes();
     let native_dispatch = match entry_class {
         // Reachability analysis reports these for the calls it reaches.
@@ -460,9 +501,8 @@ fn check_program(
             ClassGroup::Program
         }
     });
-    if let Some(reach) = &reach {
-        report.class_path_findings = lifted.finalizer_warnings(&reach.instantiated);
-    }
+    report.class_path_findings = finalizer_warnings;
+    report.resources = resource_plan;
     report.performance = performance;
     report.hierarchy = hierarchy;
     report.exceptions = exceptions;
