@@ -6,6 +6,7 @@ Where a test goes and what it must do. The other Rust conventions are in [`AGENT
 - The differential tests are one test binary, `crates/brolgac/tests/differential.rs`, whose modules live in `crates/brolgac/tests/differential/`. A new test goes in the module for what it covers: `language` (semantics, class initialization, lambdas, linkage), `optimizer` (what is proven and removed), `strings`, `collections`, `time`, `locale`, `io`, `runtime` (collector, stack traces, limits, signals), `build` (options, project file, caches, linker), `classpath` (jars, resources, bundles, providers), `programs` (JIT, fuzz programs). A helper used by two modules goes in `common`.
 - `check_mode.rs` runs the whole-program and the reachable check on the `.java` files under `tests/fixtures/` and fails on any finding. A fixture that must produce findings goes in `tests/fixtures/findings/`, which it skips. A fixture whose gaps sit only in code that cannot execute goes in `tests/fixtures/gaps/`, which gets the reachable check alone.
 - A test that asserts optimizer IR or `opt_stats` guards those assertions with `if optimizer_runs()`, so `BROLGAC_TEST_BUILD=unopt` still passes.
+- A fix comes with a test of the whole category the bug belongs to, such as every style, overload or kind of argument, and not only the case that failed.
 - A test name says what holds, with no `test_` prefix.
 - No bare `#[ignore]`. A test Miri cannot run is `#[cfg_attr(miri, ignore = "reason")]`.
 - A unit test sits in `#[cfg(test)] mod tests` at the foot of its file.
