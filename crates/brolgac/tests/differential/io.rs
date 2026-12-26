@@ -486,6 +486,11 @@ fn scanner_match_results_match_openjdk() {
 }
 
 #[test]
+fn scanner_match_result_methods_match_openjdk() {
+    assert_fixture_parity_all_modes("ScannerMatchResult", SCANNER_ENV);
+}
+
+#[test]
 fn scanner_searches_match_openjdk() {
     assert_fixture_parity_all_modes("ScannerFind", SCANNER_ENV);
 }
