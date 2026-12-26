@@ -75,9 +75,12 @@ use crate::{
 
 mod method_handle;
 
-/// The library's file natives, whose `COMPOSED_NAME` puts a file name in Normalization Form C and
-/// whose `STORED_NAME` returns it as it is.
-const NATIVE_FILES: &str = "brolga/internal/NativeFiles";
+/// The library's classes whose `COMPOSED_NAME` works with file names in Normalization Form C and
+/// whose `STORED_NAME` does the same with the names as they are.
+const COMPOSES_NAMES: [&str; 2] = [
+    "brolga/internal/NativeFiles",
+    "java/nio/file/UnixPathMatcher",
+];
 const COMPOSED_NAME: &str = "composed";
 const STORED_NAME: &str = "asStored";
 
@@ -2804,7 +2807,7 @@ impl<'a> MethodLifter<'a> {
                     }
                 }
                 if !self.metadata.composes_file_names
-                    && site.owner == NATIVE_FILES
+                    && COMPOSES_NAMES.contains(&site.owner.as_ref())
                     && site.name == COMPOSED_NAME
                 {
                     site.name = Cow::Borrowed(STORED_NAME);

@@ -3232,17 +3232,20 @@ public class Main {
     assert_eq!(why["status"], "not_reached", "{why}");
 }
 
-/// Only macOS composes the names that `java.io.File` gives, so a program built for Linux links no
-/// normalization tables for them.
+/// Only macOS composes the names that `java.io.File` gives and a glob compares, so a program built
+/// for Linux links no normalization tables for them.
 #[test]
 fn a_program_that_lists_files_links_normalization_only_where_names_are_composed() {
     let work = TempDir::new().expect("temp dir");
     let work = work.path();
     let main = r#"package app;
 import java.io.File;
+import java.nio.file.FileSystems;
+import java.nio.file.Path;
 public class Main {
     public static void main(String[] args) throws Exception {
         System.out.println(new File(".").list().length + new File(".").getCanonicalPath());
+        System.out.println(FileSystems.getDefault().getPathMatcher("glob:*").matches(Path.of(".")));
     }
 }
 "#;
