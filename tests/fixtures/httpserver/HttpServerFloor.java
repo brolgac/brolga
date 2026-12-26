@@ -178,6 +178,9 @@ public class HttpServerFloor {
         System.out.println("one trailer line within the limit: " + trailers("1000", line + "\r\n"));
         System.out.println("two lines past it together: " + trailers("1000", line + line + "\r\n"));
         System.out.println("201 trailer fields: " + trailers(null, "T: 1\r\n".repeat(201) + "\r\n"));
+    }
+
+    static void largeTrailers() throws Exception {
         System.out.println("a line without end, no header limit: "
                 + trailers("-1", "T: " + "a".repeat(40 * MB)));
 
@@ -250,6 +253,9 @@ public class HttpServerFloor {
         TestHooks.shortenHttpWaits(600_000_000_000L);
         keptConnection();
         trailerLimits();
+        if (!"no".equals(System.getenv("HTTP_LARGE_HEADS"))) {
+            largeTrailers();
+        }
         draining("jdk.httpserver.maxConnections", "1");
         draining("sun.net.httpserver.maxIdleConnections", "1");
         System.exit(0);
