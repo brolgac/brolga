@@ -313,6 +313,19 @@ pub(crate) fn heap_mark() -> (usize, usize) {
     })
 }
 
+/// A collection for a waiting `ReferenceQueue.remove`, while something else will wake a thread,
+/// waits for this part of the live bytes to be allocated, and at least [`REST_MINIMUM`].
+const REST_SHARE: usize = 4;
+const REST_MINIMUM: usize = 1 << 18;
+
+/// Whether enough has been allocated since the last collection for such a collection to pay.
+pub(crate) fn rest_collection_pays() -> bool {
+    with_gc(|state| {
+        let allocated = JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed) - state.live_after;
+        allocated >= (state.live_after / REST_SHARE).max(REST_MINIMUM)
+    })
+}
+
 /// `Reference.reachabilityFence(obj)`: a call compiled code cannot see into, so `obj` is live at
 /// every safepoint before it.
 #[unsafe(no_mangle)]

@@ -1400,8 +1400,11 @@ impl Tasks {
             self.sched.wake_queue_waiters();
         } else {
             let allocated = self.collect_mark != gc::heap_mark();
-            self.sched
-                .set_collectable(gc::has_registered_references(), allocated);
+            self.sched.set_collectable(
+                gc::has_registered_references(),
+                allocated,
+                gc::rest_collection_pays(),
+            );
         }
     }
 

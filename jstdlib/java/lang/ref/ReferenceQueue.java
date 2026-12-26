@@ -133,6 +133,12 @@ public class ReferenceQueue<T> {
         return take();
     }
 
+    /** Whether a reference is here to be taken, the collector's cleared ones moved in first. */
+    final boolean hasWaiting() {
+        drain();
+        return newest != null;
+    }
+
     /** Moves every reference the collector has cleared into its queue. */
     static void drain() {
         for (Reference<?> next = takeCleared(); next != null; next = takeCleared()) {

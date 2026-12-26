@@ -617,7 +617,7 @@ fn render_feature_line(
             " Use a Java implementation, or the planned foreign function API for native code.",
         );
     } else if entry.short == "Finalization" {
-        line.push_str(" Use explicit close or try-with-resources; Cleaner is planned.");
+        line.push_str(" Use explicit close or try-with-resources, or java.lang.ref.Cleaner.");
     } else if let Some(remedy) = &entry.remedy {
         line.push_str(" Use ");
         let mut chars = remedy.chars();
@@ -1432,7 +1432,8 @@ mod tests {
         )
         .expect("finalization row");
         assert!(
-            finalization.contains("Use explicit close or try-with-resources; Cleaner is planned."),
+            finalization
+                .contains("Use explicit close or try-with-resources, or java.lang.ref.Cleaner."),
             "{finalization}"
         );
         let security = feature_line(

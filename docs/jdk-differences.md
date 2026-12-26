@@ -24,7 +24,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | Reflection | Code generated at build time, as an annotation processor writes it, which calls the members directly and runs on a JVM too |
 | Hijrah calendar | A JVM |
 | `SecurityManager` | Nothing. The JDK has disabled or removed it too |
-| Finalization | `java.lang.ref.Cleaner` (planned, [#127](https://github.com/brolgac/brolga/issues/127)) |
+| Finalization | `java.lang.ref.Cleaner` |
 | `Thread.stop`, `suspend` and `resume` | Nothing. The JDK has disabled or removed it too |
 | Loading classes at run time | A JVM |
 | Agents and instrumentation | A JVM |
@@ -44,7 +44,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | Module path | [#472](https://github.com/brolgac/brolga/issues/472) |
 | `java.util.zip` compression and archives | [#398](https://github.com/brolgac/brolga/issues/398) |
 | `java.util.jar` | [#423](https://github.com/brolgac/brolga/issues/423) |
-| Soft references and `Cleaner` | [#127](https://github.com/brolgac/brolga/issues/127) |
+| Soft references | [#127](https://github.com/brolgac/brolga/issues/127) |
 | `Package` | [#448](https://github.com/brolgac/brolga/issues/448) |
 | Atomic field updaters | [#449](https://github.com/brolgac/brolga/issues/449) |
 | Class path resource URLs | [#416](https://github.com/brolgac/brolga/issues/416) |

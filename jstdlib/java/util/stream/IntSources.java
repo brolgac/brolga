@@ -88,6 +88,7 @@ final class IntSources {
         Range(int start, long end) {
             this.start = start;
             this.end = end;
+            state.noteSize(end - start);
         }
 
         @Override
@@ -307,21 +308,36 @@ final class IntSources {
         }
     }
 
+    /**
+     * generate, and the streams that random generators report a size for (fixture
+     * RandomStreamCharacteristics).
+     */
     static final class Generate extends Source {
         private final IntSupplier supplier;
+        /** How many values there are; negative for the endless stream of generate. */
+        private final long size;
 
-        Generate(IntSupplier supplier) {
+        Generate(IntSupplier supplier, long size) {
             this.supplier = supplier;
+            this.size = size;
+            state.noteSize(size);
         }
 
         @Override
         int ownCharacteristics() {
-            return Spliterator.IMMUTABLE;
+            return size < 0 ? Spliterator.IMMUTABLE
+                    : Spliterator.IMMUTABLE | Spliterator.NONNULL | Spliterator.SUBSIZED;
+        }
+
+        @Override
+        long knownSize() {
+            return size;
         }
 
         @Override
         void push(IntReceiver r) {
-            while (r.take(supplier.getAsInt())) {
+            // A negative count never reaches 0.
+            for (long left = size; left != 0 && r.take(supplier.getAsInt()); left--) {
             }
             r.done();
         }
@@ -329,8 +345,14 @@ final class IntSources {
         @Override
         Cursor cursor(IntReceiver r) {
             return new ObjSources.Step(r::done) {
+                private long left = size;
+
                 @Override
                 boolean advance() {
+                    if (left == 0) {
+                        return false;
+                    }
+                    left--;
                     return r.take(supplier.getAsInt());
                 }
             };
@@ -374,6 +396,7 @@ final class IntSources {
         Concat c = new Concat(a, b);
         // Read once, here: a later change to an input does not show (probe ConcatParallelMode).
         c.state.parallel = a.isParallel() || b.isParallel();
+        c.state.pastArraySize = Pipe.pastArraySize(a) || Pipe.pastArraySize(b);
         c.state.addHandler(a::close);
         c.state.addHandler(b::close);
         return c;

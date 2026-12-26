@@ -124,6 +124,21 @@ fn stream_spliterators_match_openjdk() {
     assert_fixture_parity_all_modes("StreamSpliterators", &[]);
 }
 
+#[test]
+fn random_streams_report_the_jvms_characteristics() {
+    assert_fixture_parity_all_modes("RandomStreamCharacteristics", &[]);
+}
+
+#[test]
+fn a_sort_of_an_endless_stream_is_refused_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("RandomStreamSorted", &[]);
+}
+
+#[test]
+fn random_streams_of_known_size_stay_lazy() {
+    assert_fixture_parity_all_modes("RandomStreamDraws", &[]);
+}
+
 /// Which streams of tree, concurrent and set-backed map views know their size.
 #[test]
 fn view_stream_sizes_match_openjdk() {

@@ -1,6 +1,6 @@
 # 0204: `ReferenceQueue.remove` waits in the scheduler, which collects for it
 
-- Status: adopted
+- Status: adopted. Amended by 0222.
 - Date: 2026-12-23
 - Issues: #127
 
@@ -10,7 +10,7 @@ A thread in `ReferenceQueue.remove` waits in the scheduler like one that sleeps 
 
 - a reference is registered with a queue,
 - no thread can run,
-- something was allocated since the last collection for this thread, or the program would otherwise end with a deadlock report. In the second case it collects once.
+- enough was allocated since the last collection for this thread to pay for one (0222), or the program would otherwise end with a deadlock report. In the second case it collects once.
 
 Also:
 
@@ -30,9 +30,9 @@ On a JVM a thread of its own queues the references after a collection. Here Java
 ## What is given up
 
 - While other threads only sleep and nothing allocates, a waiting thread isn't woken by a collection.
-- Beside a thread that sleeps and allocates in turn, `remove` costs one collection for each sleep.
+- Beside a thread that sleeps and allocates in turn, a dead object waits until the allocation pays for a collection (0222).
 
 ## What would reopen it
 
-- A program in which these collections cost noticeable time. A minimum of allocated bytes between them would then help.
+- A program in which these collections still cost noticeable time.
 - Java threads on several OS threads.
