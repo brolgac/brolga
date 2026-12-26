@@ -99,17 +99,19 @@ The bars show the most requests a second each one answers.
 
 On one core, brolga answers a tenth more than the Community Edition's Native Image, a tenth less than Oracle's, and a fifth less than OpenJDK and Native Image with PGO. With four cores it falls far behind, because threads in a brolga program take turns on one core.
 
-The next two charts show five minutes on one core. The load starts at 5,000 requests a second and rises every minute.
+The next chart shows end-to-end latency over five minutes on one core: the time from the moment a request is due until the client has the whole response. The load starts at 5,000 requests a second and rises every minute.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-response-one-dark.svg">
-  <img alt="Response time of the five servers on one core. Up to 20,000 requests a second all five answer half of the requests within 0.1 ms." src="docs/performance/http-response-one-light.svg">
+  <img alt="End-to-end latency of the five servers on one core at p50, p90, p99 and p99.9. Up to 20,000 requests a second the p50 of all five is 0.1 ms or lower." src="docs/performance/http-response-one-light.svg">
 </picture>
 
-- Up to 20,000 requests a second, all five answer half of the requests within 0.1 ms.
+- Up to 20,000 requests a second, p50 is 0.1 ms or lower for all five.
 - At 35,000 requests a second only OpenJDK and Native Image with PGO keep up. For the other three, requests arrive faster than they can be answered, so the wait grows by the second.
-- Up to 20,000 a second, one in 100 of brolga's requests takes 0.6 to 0.9 ms or longer. That is 0.1 to 0.6 ms for the others once they are warm.
-- In its first minute, one in 100 of OpenJDK's requests takes 0.17 seconds or longer, while it warms up.
+- Up to 20,000 a second, brolga's p99 is 0.6 to 0.9 ms. The others are at 0.1 to 0.6 ms once they are warm.
+- In its first minute, OpenJDK's p99 is 0.17 seconds, while it warms up.
+
+Memory during the same five minutes:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-memory-one-dark.svg">

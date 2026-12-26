@@ -23,7 +23,7 @@ Profile-guided optimization exists only in Oracle GraalVM. A profile turns on `-
 - Each server starts cold in a container with 2 GB of memory, and runs with its default settings. One core is CPU 0, four are CPUs 0, 2, 4 and 6.
 - The load generator, `load.rs`, runs beside it on CPUs 8, 10, 12 and 14, with 128 connections over loopback.
 - A ramp has five steps of 60 seconds. Requests come at random moments with the step's mean rate.
-- A response time counts from the moment the request was due. A server that falls behind can't hide it, and requests from one step can still wait in the next.
+- Latency is end to end, as the client sees it: from the moment the request was due until the whole response has arrived. A server that falls behind can't hide it, and requests from one step can still wait in the next.
 - CPU is a share of one core, so four cores can reach 400%. OpenJDK chooses its serial collector on one core.
 
 ## The most each server answers
@@ -40,7 +40,7 @@ Requests a second with 128 connections that never pause. Each of the three round
 
 ## One core
 
-| Requests/s | Server | Median | p90 | p99 | p99.9 | Answered | CPU | Peak memory |
+| Requests/s | Server | p50 | p90 | p99 | p99.9 | Answered | CPU | Peak memory |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 5,000 | brolga | 0.03 ms | 0.08 ms | 0.64 ms | 0.79 ms | 100% | 22% | 21 MiB |
 | 5,000 | Native Image | 0.04 ms | 0.08 ms | 0.13 ms | 2.07 ms | 100% | 30% | 72 MiB |
@@ -74,7 +74,7 @@ OpenJDK's slowest requests all fall in the first minute, while it warms up on th
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../../docs/performance/http-response-four-dark.svg">
-  <img alt="Response time on four cores as requests rise from 10,000 to 130,000 a second." src="../../../docs/performance/http-response-four-light.svg">
+  <img alt="End-to-end latency on four cores as requests rise from 10,000 to 130,000 a second." src="../../../docs/performance/http-response-four-light.svg">
 </picture>
 
 <picture>
@@ -82,7 +82,7 @@ OpenJDK's slowest requests all fall in the first minute, while it warms up on th
   <img alt="Memory on four cores during the same five minutes." src="../../../docs/performance/http-memory-four-light.svg">
 </picture>
 
-| Requests/s | Server | Median | p90 | p99 | p99.9 | Answered | CPU | Peak memory |
+| Requests/s | Server | p50 | p90 | p99 | p99.9 | Answered | CPU | Peak memory |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 10,000 | brolga | 0.03 ms | 0.08 ms | 0.68 ms | 0.78 ms | 100% | 36% | 21 MiB |
 | 10,000 | Native Image | 0.03 ms | 0.08 ms | 0.13 ms | 2.49 ms | 100% | 51% | 71 MiB |
