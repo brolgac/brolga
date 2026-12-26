@@ -51,6 +51,11 @@ public class GlobForms {
             System.out.println(line);
         }
 
+        // Each bracket lists K twice in Form C. This ends only if none of them tries both.
+        PathMatcher repeated = FileSystems.getDefault().getPathMatcher("glob:" + "[K\u212a]".repeat(40) + "x");
+        System.out.println("40 brackets: " + repeated.matches(Path.of("K".repeat(40) + "y"))
+                + " " + repeated.matches(Path.of("K".repeat(40) + "x")));
+
         Path folder = Files.createDirectory(Path.of("folder"));
         for (String name : new String[] {"xe\u0301.txt", "y\u00e9.txt", "ze.txt"}) {
             Files.createFile(folder.resolve(name));

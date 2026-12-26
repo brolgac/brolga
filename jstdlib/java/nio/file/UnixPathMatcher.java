@@ -21,54 +21,67 @@ final class UnixPathMatcher {
             throw new UnsupportedOperationException("Syntax '" + syntax + "' not recognized");
         }
         String body = syntaxAndPattern.substring(colon + 1);
-        return glob ? composed(Pattern.compile(globRegex(body))) : asStored(Pattern.compile(body));
+        return glob ? composed(globRegex(body)) : matcher(Pattern.compile(body));
+    }
+
+    /** A matcher that compares the chars as they are. */
+    private static PathMatcher matcher(Pattern pattern) {
+        return path -> pattern.matcher(path.toString()).matches();
     }
 
     /**
      * A matcher for {@code glob} on macOS, where a file is found by either Unicode form of its name.
-     * It compares the path in Normalization Form C, and {@link Regex} has put the glob in that form.
-     * So {@code ?} is a letter with its accent.
+     * It compares the path in Normalization Form C with an expression in that form. So {@code ?} is
+     * a letter with its accent.
      *
-     * <p>In a build for Linux the compiler calls the {@code asStored} of the same parameter in place
-     * of each {@code composed} here.
+     * <p>In a build for Linux the compiler calls {@link #asStored} in place of this method.
      */
-    private static PathMatcher composed(Pattern glob) {
-        return path -> glob.matcher(Normalization.nfc(path.toString())).matches();
+    private static PathMatcher composed(Regex glob) {
+        Pattern pattern;
+        try {
+            pattern = Pattern.compile(composedText(glob));
+        } catch (PatternSyntaxException e) {
+            // The message is to show what the program wrote.
+            Pattern.compile(glob.text.toString());
+            throw e;
+        }
+        return path -> pattern.matcher(Normalization.nfc(path.toString())).matches();
     }
 
-    /** A matcher that compares the chars as they are. */
-    private static PathMatcher asStored(Pattern pattern) {
-        return path -> pattern.matcher(path.toString()).matches();
-    }
-
-    private static String composed(String text) {
-        return Normalization.nfc(text);
-    }
-
-    private static String asStored(String text) {
-        return text;
+    private static PathMatcher asStored(Regex glob) {
+        return matcher(Pattern.compile(glob.text.toString()));
     }
 
     /**
-     * {@code written}, the regular expression of a bracket expression, for a path in Form C.
-     * {@code list} is what stands between its brackets, after a '!'.
+     * The regular expression of {@code glob} for a path in Form C.
      *
-     * <p>What is written stays as it is, and the other form of what it lists goes into a class of
-     * its own beside it. So the expression only gains, or with '!' only loses, the other form of a
-     * char it lists. To compose the text itself would join chars that do not belong together: a
+     * <p>A bracket expression stays as it is, and the other form of what it lists goes into a class
+     * of its own beside it. So the expression only gains, or with '!' only loses, the other form of
+     * a char it lists. To compose the text itself would join chars that do not belong together: a
      * range from a to e and an accent after it would become one from a to the accented e.
      */
-    private static String composed(String written, String list, boolean negated) {
-        String others = otherForms(list);
-        if (others.isEmpty()) {
-            return written;
+    private static String composedText(Regex glob) {
+        StringBuilder composed = new StringBuilder();
+        int from = 0;
+        for (Listed bracket : glob.brackets) {
+            composed.append(Normalization.nfc(glob.text.substring(from, bracket.start())));
+            String written = glob.text.substring(bracket.start(), bracket.end());
+            String others = otherForms(bracket.list());
+            if (others.isEmpty()) {
+                composed.append(written);
+            } else if (bracket.negated()) {
+                composed.append("(?![").append(others).append("])").append(written);
+            } else {
+                // Atomic, because a char in both classes would be tried twice in each bracket.
+                composed.append("(?>[").append(others).append("]|").append(written).append(')');
+            }
+            from = bracket.end();
         }
-        return negated ? "(?![" + others + "])" + written : "(?:[" + others + "]|" + written + ")";
+        return composed.append(Normalization.nfc(glob.text.substring(from))).toString();
     }
 
-    private static String asStored(String written, String list, boolean negated) {
-        return written;
-    }
+    /** No code point stands for more than this many, so a longer run is never one in Form C. */
+    private static final int MOST_COMPOSED = 4;
 
     /**
      * The code points that are the Form C of another code point in {@code list}, listed alone or as
@@ -90,14 +103,16 @@ final class UnixPathMatcher {
                 continue;
             }
             int end = next;
-            while (end < list.length() && joins(list.codePointAt(end))) {
+            int count = 1;
+            while (count <= MOST_COMPOSED && end < list.length() && joins(list.codePointAt(end))) {
                 int after = list.offsetByCodePoints(end, 1);
                 if (list.startsWith("-", after) && after + 1 < list.length()) {
                     break;
                 }
                 end = after;
+                count++;
             }
-            if (end > next) {
+            if (count > 1 && count <= MOST_COMPOSED) {
                 addOtherForm(list.substring(at, end), others);
             }
             at = next;
@@ -120,11 +135,10 @@ final class UnixPathMatcher {
         };
     }
 
-    /** The regular expression of a glob, as it is written. */
+    /** The regular expression of a glob, as it is written, and where its bracket expressions are. */
     private static final class Regex {
-        private final StringBuilder done = new StringBuilder();
-        /** What follows {@code done}, up to the next bracket expression. */
-        private final StringBuilder text = new StringBuilder();
+        final StringBuilder text = new StringBuilder();
+        final List<Listed> brackets = new ArrayList<>();
 
         void append(char c) {
             text.append(c);
@@ -135,21 +149,17 @@ final class UnixPathMatcher {
         }
 
         void append(Bracket bracket, String list) {
-            endText();
-            StringBuilder written = new StringBuilder();
-            bracket.appendTo(written);
-            done.append(composed(written.toString(), list, bracket.negated()));
+            int start = text.length();
+            bracket.appendTo(text);
+            brackets.add(new Listed(start, text.length(), list, bracket.negated()));
         }
+    }
 
-        String end() {
-            endText();
-            return done.toString();
-        }
-
-        private void endText() {
-            done.append(composed(text.toString()));
-            text.setLength(0);
-        }
+    /**
+     * A bracket expression from {@code start} to {@code end} of the regular expression.
+     * {@code list} is what stands between the brackets in the glob, after a '!'.
+     */
+    private record Listed(int start, int end, String list, boolean negated) {
     }
 
     /** The chars from {@code from} to {@code to}. A char listed alone is a range of one. */
@@ -256,12 +266,12 @@ final class UnixPathMatcher {
         regex.append(c);
     }
 
-    private static String globRegex(String glob) {
+    private static Regex globRegex(String glob) {
         Regex regex = new Regex();
         regex.append('^');
         appendSequence(glob, 0, false, regex);
         regex.append('$');
-        return regex.end();
+        return regex;
     }
 
     /**

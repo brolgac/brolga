@@ -1036,6 +1036,10 @@ fn unicode_forms_in_globs_differ_from_openjdk_where_intended() {
             true,
         ),
         ("three jamo in brackets match their syllable", composes),
+        (
+            "a range with a backslash before the Kelvin sign matches a K",
+            true,
+        ),
         ("a backslash and the Kelvin sign match a K", composes),
         ("a negated range matches the Kelvin sign in it", composes),
     ]
@@ -1045,22 +1049,22 @@ fn unicode_forms_in_globs_differ_from_openjdk_where_intended() {
 [a-e<301>]: a b e <301>
 [a-e<323><301>]: a b e <301> <323>
 [a-<301><323>]: a b e f z <e9> <301> <323>
-[!a-e<301>]: L f z <e9> <302> <323> <915> <ff21> <1d157> <1d165> <1f600>
+[!a-e<301>]: B L f z <e9> <302> <323> <915> <93c> <ff21> <1d157> <1d165> <1f600>
 [e<301>-<302>]: e <301> <302>
 [<301><323>-<330>]: <301> <323>
-[!e<301>-<302>]: L a b f z <e9> <323> <915> <ff21> <1d157> <1d165> <1f600>
-[A-<212a>]: L a b e f z <e9> <301> <302> <323> <915>
-[a-<212a>]: a b e f z <e9> <301> <302> <323> <915>
-[!a-<212a>]: L <ff21> <1d157> <1d165> <1f600>
+[!e<301>-<302>]: B L a b f z <e9> <323> <915> <93c> <ff21> <1d157> <1d165> <1f600>
+[A-<212a>]: B L a b e f z <e9> <301> <302> <323> <915> <93c>
+[a-<212a>]: a b e f z <e9> <301> <302> <323> <915> <93c>
+[!a-<212a>]: B L <ff21> <1d157> <1d165> <1f600>
 [<212a>-<212b>]:
 [<958>]:
-[!<958>]: L a b e f z <e9> <301> <302> <323> <915> <ff21> <1d157> <1d165> <1f600>
+[!<958>]: B L a b e f z <e9> <301> <302> <323> <915> <93c> <ff21> <1d157> <1d165> <1f600>
 [<958>-<960>]:
 [<1d15e>]:
-[!<1d15e>]: L a b e f z <e9> <301> <302> <323> <915> <ff21> <1d157> <1d165> <1f600>
-[!<212a>-<1f600>]: L a b e f z <e9> <301> <302> <323> <915>
-[A-\\<212a>]: L a b e f z <e9> <301> <302> <323> <915>
-[A-\\e<301>] is refused";
+[!<1d15e>]: B L a b e f z <e9> <301> <302> <323> <915> <93c> <ff21> <1d157> <1d165> <1f600>
+[!<212a>-<1f600>]: B L a b e f z <e9> <301> <302> <323> <915> <93c>
+[A-\\<212a>]: B L a b e f z <e9> <301> <302> <323> <915> <93c>
+[A-\\e<301>] is refused: ^[[^/]&&[A-\\e<301>]]$";
     assert_eq!(
         run_fixture_natively("GlobFormDifferences", UTF_8_LOCALE, &[]).trim_end(),
         format!("{}\n{brackets}", expected.join("\n"))

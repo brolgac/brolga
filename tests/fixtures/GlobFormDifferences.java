@@ -30,13 +30,14 @@ public class GlobFormDifferences {
         print("a decomposed letter in brackets matches the composed one", "glob:f[e\u0301]", "f\u00e9");
         print("a decomposed letter in brackets matches the letter alone", "glob:f[e\u0301]", "fe");
         print("three jamo in brackets match their syllable", "glob:[\u1112\u1161\u11ab]", "\ud55c");
+        print("a range with a backslash before the Kelvin sign matches a K", "glob:[A-\\\u212a]", "K");
         print("a backslash and the Kelvin sign match a K", "glob:[\\\u212a]", "K");
         // Only what is listed gets its other form, and not a char inside a range.
         print("a negated range matches the Kelvin sign in it", "glob:[!\u2129-\u212b]", "\u212a");
 
         // A bracket expression keeps to what is written in it, whatever its chars would compose to.
         String[] names = {
-            "L", "a", "b", "e", "f", "z", "\u00e9", "\u0301", "\u0302", "\u0323", "\u0915", "\uff21",
+            "B", "L", "a", "b", "e", "f", "z", "\u00e9", "\u0301", "\u0302", "\u0323", "\u0915", "\u093c", "\uff21",
             "\ud834\udd57", "\ud834\udd65", "\ud83d\ude00",
         };
         String[] globs = {
@@ -58,7 +59,7 @@ public class GlobFormDifferences {
             try {
                 matcher = FileSystems.getDefault().getPathMatcher("glob:" + glob);
             } catch (PatternSyntaxException e) {
-                System.out.println(text(glob) + " is refused");
+                System.out.println(text(glob) + " is refused: " + text(e.getPattern()));
                 continue;
             }
             StringBuilder line = new StringBuilder(text(glob)).append(":");
