@@ -24,6 +24,11 @@ use super::common::{
 use crate::test_program::TestProgram;
 
 #[test]
+fn composed_callbacks_preserve_calls_exceptions_and_class_identity() {
+    assert_fixture_parity_all_modes("ComposedCallbacks", &[]);
+}
+
+#[test]
 fn class_comparisons_use_header_metadata_and_match_openjdk() {
     let (unopt, opt) = assert_fixture_parity_keeping_every_body("ClassCompare");
     for artifacts in [&unopt, &opt] {
