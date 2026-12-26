@@ -1,5 +1,6 @@
 //! Closed-world class and interface hierarchy metadata extracted from JVM class files.
 
+use crate::resolve::package_of;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{borrow::Cow, collections::BTreeSet, sync::OnceLock};
 
@@ -285,9 +286,60 @@ pub struct NullnessMetadata {
     pub native_nonnull_returns: FxHashSet<String>,
 }
 
+/// What a class file says about its nest (JVMS §5.4.4).
+#[derive(Debug, Clone)]
+pub(crate) struct Nest {
+    host: Option<String>,
+    members: Vec<String>,
+}
+
+/// The nests that the class files of `facts` name.
+pub(crate) fn nests(facts: &[ClassFacts]) -> FxHashMap<String, Nest> {
+    facts
+        .iter()
+        .filter(|class| class.nest_host.is_some() || !class.nest_members.is_empty())
+        .map(|class| {
+            let nest = Nest {
+                host: class.nest_host.clone(),
+                members: class.nest_members.clone(),
+            };
+            (class.info.name.clone(), nest)
+        })
+        .collect()
+}
+
+/// The host of `class`'s nest as a JVM determines it: the class its `NestHost` names when that
+/// one is in the program, is of the same package and lists it, and else `class` itself.
+pub(crate) fn nest_host_of<'a>(nests: &'a FxHashMap<String, Nest>, class: &'a str) -> &'a str {
+    nests
+        .get(class)
+        .and_then(|nest| nest.host.as_deref())
+        .filter(|host| {
+            package_of(host) == package_of(class)
+                && nests
+                    .get(*host)
+                    .is_some_and(|nest| nest.members.iter().any(|member| member == class))
+        })
+        .unwrap_or(class)
+}
+
+impl ProgramMetadata {
+    /// The class that `class`'s `NestHost` names.
+    pub(crate) fn named_nest_host(&self, class: &str) -> Option<&str> {
+        self.nests.get(class)?.host.as_deref()
+    }
+
+    /// Whether the two classes are in one nest, so that each may use the other's private members.
+    pub(crate) fn nestmates(&self, first: &str, second: &str) -> bool {
+        nest_host_of(&self.nests, first) == nest_host_of(&self.nests, second)
+    }
+}
+
 /// Topologically ordered class and interface hierarchy (superclasses/superinterfaces first).
 #[derive(Debug, Clone)]
 pub struct ProgramMetadata {
+    /// The nest attributes of the classes that have them.
+    pub(crate) nests: FxHashMap<String, Nest>,
     pub classes: Vec<ClassInfo>,
     pub class_index: FxHashMap<String, usize>,
     pub interface_ids: FxHashMap<String, u32>,
@@ -1097,6 +1149,18 @@ pub fn build_program_metadata(
     lambdas: &[SynthesizedLambda],
     entry_class: Option<&str>,
 ) -> Result<ProgramMetadata, FrontendError> {
+    build_metadata_without(classes, lambdas, entry_class, &FxHashSet::default())
+}
+
+/// [`build_program_metadata`] for a program that left out the files of the classes in
+/// `set_aside`, which are therefore no gap of the library.
+pub(crate) fn build_metadata_without(
+    classes: Vec<ClassFacts>,
+    lambdas: &[SynthesizedLambda],
+    entry_class: Option<&str>,
+    set_aside: &FxHashSet<String>,
+) -> Result<ProgramMetadata, FrontendError> {
+    let class_nests = nests(&classes);
     let mut raw_classes = builtin_classes();
 
     let mut nullness = NullnessMetadata::default();
@@ -1312,7 +1376,7 @@ pub fn build_program_metadata(
 
     let mut unloadable = FxHashMap::default();
     for (idx, info) in sorted.iter().enumerate() {
-        if let Some(failure) = load_failure(info, &sorted, &class_index, &unloadable) {
+        if let Some(failure) = load_failure(info, &sorted, &class_index, &unloadable, set_aside) {
             unloadable.insert(info.name.clone(), failure);
         }
         class_index.insert(info.name.clone(), idx);
@@ -1344,6 +1408,7 @@ pub fn build_program_metadata(
     };
 
     Ok(ProgramMetadata {
+        nests: class_nests,
         signatures: FxHashMap::default(),
         declaring_classes: FxHashMap::default(),
         enclosing_classes: FxHashMap::default(),
@@ -1370,12 +1435,13 @@ pub fn build_program_metadata(
 /// `unloadable` hold every supertype of `info` that is in the program.
 ///
 /// A missing interface of the JDK is a gap in the class library, and the class is laid out
-/// correctly without it.
+/// correctly without it, unless the program has a file of that name in `set_aside`.
 fn load_failure(
     info: &ClassInfo,
     classes: &[ClassInfo],
     class_index: &FxHashMap<String, usize>,
     unloadable: &FxHashMap<String, LoadFailure>,
+    set_aside: &FxHashSet<String>,
 ) -> Option<LoadFailure> {
     let forbidden = match &info.super_name {
         None => info.name != "java/lang/Object",
@@ -1397,7 +1463,10 @@ fn load_failure(
         .map(|name| (name, SupertypeEdge::Superinterface));
     superclass.chain(interfaces).find_map(|(name, edge)| {
         let Some(&idx) = class_index.get(name) else {
-            let tolerated = edge == SupertypeEdge::Superinterface && is_jdk_class(name);
+            // A name the class path holds a file for, which cannot be loaded, is no library gap.
+            let tolerated = edge == SupertypeEdge::Superinterface
+                && is_jdk_class(name)
+                && !set_aside.contains(name);
             return (!tolerated).then(|| {
                 LoadFailure::MissingSupertype(MissingSupertype {
                     class: info.name.clone(),

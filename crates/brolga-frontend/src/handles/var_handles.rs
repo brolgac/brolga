@@ -22,7 +22,7 @@ use ristretto_classfile::{ClassFile, FieldAccessFlags, attributes::Instruction};
 use super::assembler::descriptor_of;
 use super::{
     Body, LOOKUP, METHOD_HANDLES, Site, bodies,
-    classes::{Classes, nest_host, package},
+    classes::{Classes, nest_hosts, package},
     flow, method_references,
 };
 use crate::{
@@ -309,6 +309,33 @@ struct Scan {
     stores: Vec<((String, String), flow::Value)>,
 }
 
+/// Checks that each `putstatic` of `cf` names a field, as [`scan_body`] reads every one.
+pub(super) fn check_stores(cf: &ClassFile) -> Result<(), FrontendError> {
+    let cp = &cf.constant_pool;
+    for method in &cf.methods {
+        for attribute in &method.attributes {
+            let ristretto_classfile::attributes::Attribute::Code { code, .. } = attribute else {
+                continue;
+            };
+            for instruction in code {
+                if let &Instruction::Putstatic(field) = instruction {
+                    let (class, name_and_type) = cp.try_get_field_ref(field)?;
+                    let (name, descriptor) = cp.try_get_name_and_type(*name_and_type)?;
+                    cp.try_get_class(*class)?;
+                    cp.try_get_utf8(*name)?;
+                    cp.try_get_utf8(*descriptor)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Checks that the sites of `body` can be read.
+pub(super) fn check_sites(body: &Body<'_, '_>) -> Result<(), FrontendError> {
+    scan_body(body, &mut Scan::default())
+}
+
 /// Reads the sites of `body` into `scan`.
 fn scan_body(body: &Body<'_, '_>, scan: &mut Scan) -> Result<(), FrontendError> {
     let cp = &body.cf.constant_pool;
@@ -461,9 +488,7 @@ pub(crate) fn plan(
     // A method handle's class calls the method too, so a computed lookup counts.
     let mut views = handle_classes.iter().any(views::asks_for_one);
     let mut lookup_classes = BTreeSet::new();
-    let mut nest_hosts = FxHashMap::default();
     for cf in &program {
-        nest_hosts.extend(nest_host(cf)?);
         views |= views::asks_for_one(cf);
         for (class, name, _) in method_references(cf) {
             if class == VAR_HANDLE && is_access_mode(&name)
@@ -492,7 +517,7 @@ pub(crate) fn plan(
                 .map(|class| (class.info.name.as_str(), &class.info))
                 .collect(),
             builtin: builtin_classes(),
-            nest_hosts,
+            nest_hosts: nest_hosts(facts),
         },
         lookup_classes,
     };

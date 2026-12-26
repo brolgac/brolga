@@ -820,7 +820,7 @@ fn a_garbage_class_in_a_jar_is_a_structured_problem() {
             assert_eq!(out.status.code(), Some(1), "{extra:?}: {stderr}");
             assert!(!stderr.contains("panicked"), "{extra:?}: {stderr}");
             assert!(
-                stderr.contains("g.jar!X.class: refused: not a readable class file"),
+                stderr.contains("g.jar!X.class is not a readable class file"),
                 "{extra:?}: {stderr}"
             );
         }
@@ -834,9 +834,9 @@ fn set_major_version(path: &Path, major: u16) {
     fs::write(path, bytes).expect("write class");
 }
 
-/// A class file newer than Java 25 is refused in the JVM's words by a build, a run and a check,
-/// which name every such class at once. That holds for a version the parser reads (70) and one
-/// it does not (99), and for a class the program never reaches.
+/// A class file of a later release is refused as the JVM refuses it, in a finding that names the
+/// class, when the program needs it. That holds for a version the parser reads (70) and one it
+/// does not (99). Class files given as arguments are all needed.
 #[test]
 fn a_class_file_newer_than_java_25_is_refused() {
     let tmp = TempDir::new().expect("temp dir");
@@ -893,9 +893,16 @@ fn a_class_file_newer_than_java_25_is_refused() {
                 .expect("run compiler");
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert_eq!(out.status.code(), Some(1), "{inputs:?} {mode:?}: {stderr}");
-            for expected in [jvm_words, unused, advice] {
+            for expected in [jvm_words, advice] {
                 assert!(stderr.contains(expected), "{inputs:?} {mode:?}: {stderr}");
             }
+            // A class file given as an argument is part of the program; one on the class path
+            // counts only when the program needs it.
+            assert_eq!(
+                stderr.contains(unused),
+                inputs == ["classes"],
+                "{inputs:?} {mode:?}: {stderr}"
+            );
             assert!(
                 !stderr.contains("panicked"),
                 "{inputs:?} {mode:?}: {stderr}"
@@ -1842,7 +1849,7 @@ fn build_findings_as_json_match_the_text_finding_by_finding() {
         (
             "app/Main.java",
             "package app;\npublic class Main {\n    public static void main(String[] a) {\n        \
-             System.out.println(\"ran\");\n    }\n}\n",
+             System.out.println(new Later());\n    }\n}\n",
         ),
         (
             "dyn/Dyn.java",
@@ -1887,12 +1894,12 @@ fn build_findings_as_json_match_the_text_finding_by_finding() {
         (
             &["-cp", "classes", "--main", "app.Main", "-o", "out"],
             1,
-            &["ReservedPackage", "ReservedPackage", "NewerClassFile"],
+            &["NewerClassFile"],
         ),
         (
-            &["-cp", "classes", "--main", "app.Main", "--check"],
+            &["-cp", "classes", "--check"],
             1,
-            &["ReservedPackage", "ReservedPackage", "NewerClassFile"],
+            &["NewerClassFile", "ReservedPackage", "ReservedPackage"],
         ),
         (
             &["-cp", "dyn-classes", "--main", "dyn.Dyn", "-o", "dyn"],
@@ -2272,4 +2279,1346 @@ fn check_of_a_zone_provider_program_lists_what_a_build_embeds() {
         Some(1),
         "{check_report}"
     );
+}
+
+/// One way a class path holds a file a program may not use.
+struct Defect {
+    name: &'static str,
+    /// The class path entries in order, each with the files it adds.
+    entries: Vec<Vec<(&'static str, Vec<u8>)>>,
+    /// A program that needs the class the files are about.
+    needs: &'static str,
+    /// What that program meets in a folder and in a jar.
+    folder: Needed,
+    jar: Needed,
+}
+
+#[derive(Clone, Copy)]
+enum Needed {
+    /// The class loads, on a JVM and here.
+    Loads,
+    /// Neither loads it: the finding, and the file it names when it names one.
+    Refused(&'static str, &'static str),
+    /// A JVM loads it and the build refuses it.
+    OnlyOnJvm(&'static str),
+}
+
+/// A class file with a name, a superclass and nothing else.
+fn bare_class(name: &str, superclass: &str) -> Vec<u8> {
+    let mut pool = Vec::new();
+    for (index, text) in [(1u16, name), (3, superclass)] {
+        pool.push(1);
+        pool.extend(
+            u16::try_from(text.len())
+                .expect("a short name")
+                .to_be_bytes(),
+        );
+        pool.extend(text.as_bytes());
+        pool.push(7);
+        pool.extend(index.to_be_bytes());
+    }
+    let mut out = vec![0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 69, 0, 5];
+    out.extend(pool);
+    out.extend([0, 0x21, 0, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0]);
+    out
+}
+
+fn write_tree(root: &Path, files: &[(&str, Vec<u8>)]) {
+    fs::create_dir_all(root).expect("class path folder");
+    for (name, bytes) in files {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().expect("a file below the root")).expect("folder");
+        fs::write(path, bytes).expect("write file");
+    }
+}
+
+fn write_jar(path: &Path, files: &[(&str, Vec<u8>)]) {
+    use std::io::Write as _;
+    let file = fs::File::create(path).expect("jar file");
+    let mut zip = zip::ZipWriter::new(file);
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, bytes) in files {
+        zip.start_file(*name, stored).expect("entry");
+        zip.write_all(bytes).expect("entry bytes");
+    }
+    zip.finish().expect("jar");
+}
+
+fn brolgac_in(work: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .current_dir(work)
+        .arg("--no-project")
+        .args(args)
+        .arg("--stdlib")
+        .arg(stdlib_dir())
+        .arg("--runtime")
+        .arg(runtime_staticlib())
+        .output()
+        .expect("run compiler")
+}
+
+/// The programs of the class path defect tests, compiled into `work`, and the class files they
+/// are built against.
+struct DefectPrograms {
+    classes: std::path::PathBuf,
+}
+
+impl DefectPrograms {
+    fn compile(work: &Path) -> Self {
+        let sources: &[(&str, &str)] = &[
+            (
+                "pkg/A.java",
+                "package pkg; public class A { public int f() { return 1; } }",
+            ),
+            ("pkg/I.java", "package pkg; public interface I {}"),
+            ("pkg/P.java", "package pkg; public class P implements I {}"),
+            (
+                "pkg/Msgs.java",
+                "package pkg; public class Msgs extends java.util.ListResourceBundle { \
+                 protected Object[][] getContents() { return new Object[][] {{\"k\", \"v\"}}; } }",
+            ),
+            ("u/V.java", "package u; public class V {}"),
+            ("u/U.java", "package u; public class U extends V {}"),
+            (
+                "brolga/internal/Own.java",
+                "package brolga.internal; public class Own {}",
+            ),
+            (
+                "Plain.java",
+                "public class Plain { public static void main(String[] a) { \
+                 System.out.println(\"ok\"); } }",
+            ),
+            (
+                "UseA.java",
+                "public class UseA { public static void main(String[] a) { \
+                 System.out.println(new pkg.A().f()); } }",
+            ),
+            (
+                "UseU.java",
+                "public class UseU { public static void main(String[] a) { \
+                 System.out.println(new u.U() != null); } }",
+            ),
+            (
+                "UseOwn.java",
+                "public class UseOwn { public static void main(String[] a) { \
+                 System.out.println(new brolga.internal.Own() != null); } }",
+            ),
+            (
+                "UseService.java",
+                "public class UseService { public static void main(String[] a) { \
+                 for (pkg.I i : java.util.ServiceLoader.load(pkg.I.class)) \
+                 System.out.println(i.getClass().getName()); } }",
+            ),
+            (
+                "UseBundle.java",
+                "public class UseBundle { public static void main(String[] a) { \
+                 System.out.println(java.util.ResourceBundle.getBundle(\"pkg.Msgs\")\
+                 .getString(\"k\")); } }",
+            ),
+        ];
+        let mut args = vec!["-d".to_owned(), "classes".to_owned()];
+        for (path, text) in sources {
+            let path = Path::new("src").join(path);
+            write_tree(
+                work,
+                &[(path.to_str().expect("UTF-8"), text.as_bytes().to_vec())],
+            );
+            args.push(path.to_str().expect("UTF-8").to_owned());
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        run_tool(work, "javac", &args);
+        // A class of a new `java` package, which `javac` writes only as part of a JDK module.
+        let stubs = [
+            (
+                "stubs/java/util/Added.java",
+                b"package java.util; public class Added {}".to_vec(),
+            ),
+            (
+                "stubs/UseJava.java",
+                b"public class UseJava { public static void main(String[] a) { \
+                  System.out.println(new java.util.Added() != null); } }"
+                    .to_vec(),
+            ),
+        ];
+        write_tree(work, &stubs);
+        run_tool(
+            work,
+            "javac",
+            &[
+                "--patch-module",
+                "java.base=stubs",
+                "-d",
+                "classes",
+                "stubs/java/util/Added.java",
+            ],
+        );
+        run_tool(
+            work,
+            "javac",
+            &[
+                "--patch-module",
+                "java.base=classes",
+                "-d",
+                "classes",
+                "stubs/UseJava.java",
+            ],
+        );
+        Self {
+            classes: work.join("classes"),
+        }
+    }
+
+    fn bytes(&self, name: &str) -> Vec<u8> {
+        fs::read(self.classes.join(name)).expect("a compiled class")
+    }
+}
+
+fn defects(p: &DefectPrograms) -> Vec<Defect> {
+    use Needed::{Loads, OnlyOnJvm, Refused};
+    let a = p.bytes("pkg/A.class");
+    let good = || ("pkg/A.class", a.clone());
+    let junk = || b"junk".to_vec();
+    let version = |minor: u16, major: u16| {
+        let mut bytes = a.clone();
+        bytes[4..6].copy_from_slice(&minor.to_be_bytes());
+        bytes[6..8].copy_from_slice(&major.to_be_bytes());
+        bytes
+    };
+    let both = |name, files: Vec<(&'static str, Vec<u8>)>, needed| Defect {
+        name,
+        entries: vec![files],
+        needs: "UseA",
+        folder: needed,
+        jar: needed,
+    };
+    let unusable = |file| Refused("UnusableClassFile", file);
+    vec![
+        both(
+            "wrong-folder",
+            vec![("backup/pkg/A.class", a.clone())],
+            unusable("backup/pkg/A.class"),
+        ),
+        both(
+            "copy-beside",
+            vec![
+                good(),
+                ("backup/pkg/A.class", a.clone()),
+                ("pkg/A copy.class", a.clone()),
+            ],
+            Loads,
+        ),
+        both(
+            "wrong-case-folder",
+            vec![("Pkg/A.class", a.clone())],
+            unusable("Pkg/A.class"),
+        ),
+        both(
+            "wrong-case-file",
+            vec![("pkg/a.class", a.clone())],
+            unusable("pkg/a.class"),
+        ),
+        both(
+            "empty",
+            vec![("pkg/A.class", Vec::new())],
+            unusable("pkg/A.class"),
+        ),
+        both(
+            "junk",
+            vec![("pkg/A.class", junk())],
+            unusable("pkg/A.class"),
+        ),
+        both(
+            "truncated",
+            vec![("pkg/A.class", a[..40].to_vec())],
+            unusable("pkg/A.class"),
+        ),
+        both(
+            "trailing-bytes",
+            vec![("pkg/A.class", [a.as_slice(), b"xx"].concat())],
+            unusable("pkg/A.class"),
+        ),
+        both(
+            "hidden-and-appledouble",
+            vec![
+                good(),
+                (".hidden.class", Vec::new()),
+                ("pkg/._A.class", junk()),
+            ],
+            Loads,
+        ),
+        both(
+            "newer",
+            vec![("pkg/A.class", version(0, 70))],
+            Refused("NewerClassFile", ""),
+        ),
+        both(
+            "preview",
+            vec![("pkg/A.class", version(0xffff, 69))],
+            Refused("PreviewClassFile", ""),
+        ),
+        both(
+            "older-than-the-first",
+            vec![("pkg/A.class", version(0, 44))],
+            unusable("pkg/A.class"),
+        ),
+        Defect {
+            name: "shadowed-junk",
+            entries: vec![vec![good()], vec![("pkg/A.class", junk())]],
+            needs: "UseA",
+            folder: Loads,
+            jar: Loads,
+        },
+        Defect {
+            name: "junk-shadows",
+            entries: vec![vec![("pkg/A.class", junk())], vec![good()]],
+            needs: "UseA",
+            folder: unusable("pkg/A.class"),
+            jar: unusable("pkg/A.class"),
+        },
+        Defect {
+            name: "wrong-name-shadows",
+            entries: vec![
+                vec![("pkg/A.class", bare_class("pkg/Z", "java/lang/Object"))],
+                vec![good()],
+            ],
+            needs: "UseA",
+            folder: unusable("pkg/A.class"),
+            jar: unusable("pkg/A.class"),
+        },
+        Defect {
+            name: "new-java-package-class",
+            entries: vec![vec![(
+                "java/util/Added.class",
+                p.bytes("java/util/Added.class"),
+            )]],
+            needs: "UseJava",
+            folder: Refused("ReservedPackage", ""),
+            jar: Refused("ReservedPackage", ""),
+        },
+        both(
+            "copies-of-jdk-classes",
+            vec![
+                good(),
+                ("java/lang/Object.class", junk()),
+                (
+                    "java/lang/String.class",
+                    bare_class("java/lang/String", "java/lang/Object"),
+                ),
+            ],
+            Loads,
+        ),
+        Defect {
+            name: "runtime-glue-package",
+            entries: vec![vec![(
+                "brolga/internal/Own.class",
+                p.bytes("brolga/internal/Own.class"),
+            )]],
+            needs: "UseOwn",
+            folder: OnlyOnJvm("ReservedPackageReference"),
+            jar: OnlyOnJvm("ReservedPackageReference"),
+        },
+        both(
+            "module-and-package-info",
+            vec![
+                good(),
+                ("module-info.class", junk()),
+                ("pkg/module-info.class", junk()),
+                ("pkg/package-info.class", junk()),
+            ],
+            Loads,
+        ),
+        both(
+            "under-meta-inf",
+            vec![
+                good(),
+                ("META-INF/versions/17/pkg/A.class", junk()),
+                ("META-INF/other/B.class", junk()),
+            ],
+            Loads,
+        ),
+        Defect {
+            name: "multi-release",
+            entries: vec![vec![
+                ("META-INF/MANIFEST.MF", b"Multi-Release: true\n".to_vec()),
+                good(),
+                ("META-INF/versions/17/pkg/A.class", junk()),
+                ("META-INF/versions/99/pkg/A.class", junk()),
+            ]],
+            needs: "UseA",
+            // A folder has no versions.
+            folder: Loads,
+            jar: unusable("pkg/A.class"),
+        },
+        Defect {
+            name: "circle",
+            entries: vec![vec![
+                ("u/U.class", bare_class("u/U", "u/V")),
+                ("u/V.class", bare_class("u/V", "u/U")),
+            ]],
+            needs: "UseU",
+            folder: Refused("CircularHierarchy", ""),
+            jar: Refused("CircularHierarchy", ""),
+        },
+        Defect {
+            name: "service-provider",
+            entries: vec![vec![
+                ("pkg/I.class", p.bytes("pkg/I.class")),
+                ("pkg/P.class", junk()),
+                ("META-INF/services/pkg.I", b"pkg.P\n".to_vec()),
+            ]],
+            needs: "UseService",
+            folder: unusable("pkg/P.class"),
+            jar: unusable("pkg/P.class"),
+        },
+        // A copy beside a bundle class has a name a locale's bundle could have.
+        Defect {
+            name: "copied-bundle",
+            entries: vec![vec![
+                ("pkg/Msgs.class", p.bytes("pkg/Msgs.class")),
+                ("pkg/Msgs_backup.class", p.bytes("pkg/Msgs.class")),
+            ]],
+            needs: "UseBundle",
+            folder: Loads,
+            jar: Loads,
+        },
+        Defect {
+            name: "resource-bundle",
+            entries: vec![vec![("pkg/Msgs.class", junk())]],
+            needs: "UseBundle",
+            folder: unusable("pkg/Msgs.class"),
+            jar: unusable("pkg/Msgs.class"),
+        },
+    ]
+}
+
+/// Builds the program that needs nothing of `defect`, then the one that does, and compares each
+/// with `java -cp` on the same class path.
+fn check_defect(work: &Path, programs: &DefectPrograms, defect: &Defect, jar: bool) {
+    let form = if jar { "jar" } else { "folder" };
+    let case = format!("{}-{form}", defect.name);
+    let dir = work.join(&case);
+    let mains = dir.join("mains");
+    for main in ["Plain", defect.needs] {
+        let file = format!("{main}.class");
+        write_tree(&mains, &[(&file, programs.bytes(&file))]);
+    }
+    let mut classpath = vec!["mains".to_owned()];
+    for (index, files) in defect.entries.iter().enumerate() {
+        if jar {
+            let name = format!("e{index}.jar");
+            write_jar(&dir.join(&name), files);
+            classpath.push(name);
+        } else {
+            let name = format!("e{index}");
+            write_tree(&dir.join(&name), files);
+            classpath.push(name);
+        }
+    }
+    let classpath = classpath.join(":");
+    let jvm = |main: &str| {
+        oracle::java()
+            .current_dir(&dir)
+            .args(["-cp", &classpath, main])
+            .output()
+            .expect("run java")
+    };
+    let build = |main: &str| brolgac_in(&dir, &["-cp", &classpath, "--main", main, "-o", main]);
+    let assert_same_run = |main: &str| {
+        let out = build(main);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{case} {main}: {stderr}");
+        let native = Command::new(dir.join(main)).test_output(main);
+        let expected = jvm(main);
+        assert!(expected.status.success(), "{case} {main} on the JVM");
+        assert_eq!(native.stdout, expected.stdout, "{case} {main}");
+        assert!(native.status.success(), "{case} {main}");
+    };
+    assert_same_run("Plain");
+    let (kind, file, on_jvm) = match if jar { defect.jar } else { defect.folder } {
+        Needed::Loads => return assert_same_run(defect.needs),
+        Needed::Refused(kind, file) => (kind, file, false),
+        Needed::OnlyOnJvm(kind) => (kind, "", true),
+    };
+    assert_eq!(
+        jvm(defect.needs).status.success(),
+        on_jvm,
+        "{case} on the JVM"
+    );
+    let out = build(defect.needs);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{case}: {stderr}");
+    assert!(
+        stderr.contains(&format!("error[{kind}]")),
+        "{case}: {stderr}"
+    );
+    assert!(stderr.contains(file), "{case}: {stderr}");
+    let checked = brolgac_in(
+        &dir,
+        &["-cp", &classpath, "--main", defect.needs, "--check"],
+    );
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert!(!checked.status.success(), "{case} --check: {report}");
+    assert!(report.contains(file), "{case} --check: {report}");
+}
+
+/// A file on the class path that the program does not need never stops a build, whatever is
+/// wrong with it, and one that it does need is refused by name. Each row of the table runs in a
+/// folder and in a jar, against `java -cp`.
+#[test]
+fn class_path_defects_stop_only_the_programs_that_need_the_class() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let programs = DefectPrograms::compile(work);
+    let table = defects(&programs);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(defect) = table.get(index / 2) else {
+                        break;
+                    };
+                    check_defect(work, &programs, defect, index % 2 == 1);
+                }
+            });
+        }
+    });
+}
+
+/// A main class that no path supplies is named with the file that declares it, a damaged jar
+/// entry and an unreadable file stop only a program that needs them, and a check without a main
+/// class covers every class of the class path.
+#[test]
+fn class_path_defects_outside_the_table() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let programs = DefectPrograms::compile(work);
+    let plain = ("Plain.class", programs.bytes("Plain.class"));
+    let use_a = ("UseA.class", programs.bytes("UseA.class"));
+    let a = programs.bytes("pkg/A.class");
+    let refused = |args: &[&str], text: &str| {
+        let out = brolgac_in(work, args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stderr}");
+        assert!(stderr.contains(text), "{args:?}: {stderr}");
+    };
+    let builds = |args: &[&str]| {
+        let out = brolgac_in(work, args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{args:?}: {stderr}");
+    };
+
+    // The class path starts inside the package folder.
+    write_tree(
+        &work.join("deep"),
+        &[(
+            "sub/App.class",
+            bare_class("pkg/sub/App", "java/lang/Object"),
+        )],
+    );
+    refused(
+        &["-cp", "deep", "--main", "pkg.sub.App", "-o", "out"],
+        "deep/sub/App.class declares pkg/sub/App",
+    );
+
+    // A stored entry whose bytes no longer match its checksum.
+    write_jar(
+        &work.join("crc.jar"),
+        &[plain.clone(), use_a.clone(), ("pkg/A.class", a.clone())],
+    );
+    let mut jar = fs::read(work.join("crc.jar")).expect("jar");
+    let at = jar
+        .windows(a.len())
+        .position(|w| w == a.as_slice())
+        .expect("the stored entry");
+    jar[at + a.len() - 1] ^= 1;
+    fs::write(work.join("crc.jar"), jar).expect("jar");
+    builds(&["-cp", "crc.jar", "--main", "Plain", "-o", "out"]);
+    refused(
+        &["-cp", "crc.jar", "--main", "UseA", "-o", "out"],
+        "crc.jar!pkg/A.class",
+    );
+
+    write_tree(
+        &work.join("locked"),
+        &[plain.clone(), use_a, ("pkg/A.class", a)],
+    );
+    let file = work.join("locked/pkg/A.class");
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o0);
+    fs::set_permissions(&file, mode).expect("permissions");
+    // A privileged user reads it anyway.
+    if fs::File::open(&file).is_err() {
+        builds(&["-cp", "locked", "--main", "Plain", "-o", "out"]);
+        refused(
+            &["-cp", "locked", "--main", "UseA", "-o", "out"],
+            "locked/pkg/A.class cannot be read",
+        );
+    }
+
+    write_tree(
+        &work.join("all"),
+        &[
+            plain,
+            ("pkg/A.class", b"junk".to_vec()),
+            ("copy/Plain.class", programs.bytes("Plain.class")),
+        ],
+    );
+    refused(&["-cp", "all", "--check"], "all/pkg/A.class");
+}
+
+/// Compiles the sources, each a path and its text, into `work`/`cls`.
+fn compile_into_cls(work: &Path, sources: &[(&str, &str)]) {
+    let mut args = vec!["-d".to_owned(), "cls".to_owned()];
+    for (path, text) in sources {
+        let path = format!("src/{path}");
+        write_tree(work, &[(path.as_str(), text.as_bytes().to_vec())]);
+        args.push(path);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_tool(work, "javac", &args);
+}
+
+/// Asserts that neither the JVM nor the compiler takes `main` from `cls`, and that the compiler
+/// says `text`.
+fn refused_as_on_the_jvm(work: &Path, main: &str, text: &str) {
+    let jvm = oracle::java()
+        .current_dir(work)
+        .args(["-cp", "cls", main])
+        .output()
+        .expect("failed to run java");
+    assert!(!jvm.status.success(), "the JVM runs {main}");
+    let out = brolgac_in(work, &["-cp", "cls", "--main", main, "-o", "prog"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{main} builds");
+    assert!(stderr.contains(text), "{main}: {stderr}");
+}
+
+/// Asserts that `main` builds from `cls` and prints what it prints on the JVM.
+fn runs_as_on_the_jvm(work: &Path, main: &str) {
+    let out = brolgac_in(work, &["-cp", "cls", "--main", main, "-o", "prog"]);
+    assert!(
+        out.status.success(),
+        "{main}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(work.join("prog")).output().expect("run");
+    assert!(run.status.success(), "{main}");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        java_classpath(work, "cls", main),
+        "{main}"
+    );
+}
+
+#[test]
+fn a_provider_under_a_supertype_that_cannot_load_is_refused() {
+    for interface in [false, true] {
+        for steps in [1, 2] {
+            for fits in [false, true] {
+                for defect in ["broken", "misplaced", "missing"] {
+                    let tmp = TempDir::new().expect("temp dir");
+                    let work = tmp.path();
+                    let (kind, extends, implements) = if interface {
+                        ("interface", "extends", "implements")
+                    } else {
+                        ("class", "extends", "extends")
+                    };
+                    let service = match (fits, interface) {
+                        (false, _) => "",
+                        (true, false) => "implements S",
+                        (true, true) => "extends S",
+                    };
+                    let up = format!("public {kind} Up {service} {{}}");
+                    let mid = format!("public {kind} Mid {extends} Up {{}}");
+                    let above = if steps == 1 { "Up" } else { "Mid" };
+                    let provider = format!("public class P {implements} {above} {{}}");
+                    let mut sources = vec![
+                        ("Up.java", up.as_str()),
+                        ("P.java", provider.as_str()),
+                        ("S.java", "public interface S {}"),
+                        (
+                            "Main.java",
+                            "public class Main { public static void main(String[] a) { \
+                             for (S s : java.util.ServiceLoader.load(S.class)) {} } }",
+                        ),
+                    ];
+                    if steps == 2 {
+                        sources.push(("Mid.java", mid.as_str()));
+                    }
+                    compile_into_cls(work, &sources);
+                    write_tree(
+                        &work.join("cls"),
+                        &[("META-INF/services/S", b"P\n".to_vec())],
+                    );
+                    let file = work.join("cls/Up.class");
+                    let bytes = fs::read(&file).expect("class");
+                    fs::remove_file(&file).expect("remove");
+                    match defect {
+                        "broken" => fs::write(&file, &bytes[..20]).expect("write"),
+                        "misplaced" => {
+                            write_tree(&work.join("cls"), &[("backup/Up.class", bytes)]);
+                        }
+                        _ => {}
+                    }
+                    refused_as_on_the_jvm(work, "Main", "Up");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn private_access_between_nest_members_needs_their_host() {
+    let uses = [
+        (
+            "System.out.println(B.secret());",
+            "private static String secret() { return \"s\"; }",
+        ),
+        (
+            "System.out.println(B.x);",
+            "private static String x = \"x\" + 1;",
+        ),
+        ("new B();", "private B() {}"),
+        ("System.out.println(new B().y);", "private int y = 2;"),
+        (
+            "java.util.function.Supplier<String> s = B::secret; System.out.println(s.get());",
+            "private static String secret() { return \"s\"; }",
+        ),
+    ];
+    let main = "public class Main { public static void main(String[] a) throws Throwable { \
+                Outer.A.go(); } }";
+    for (use_, member) in uses {
+        let tmp = TempDir::new().expect("temp dir");
+        let work = tmp.path();
+        let outer = format!(
+            "public class Outer {{ public static class A {{ public static void go() {{ {use_} }} }} \
+             public static class B {{ {member} }} }}"
+        );
+        compile_into_cls(work, &[("Outer.java", &outer), ("Main.java", main)]);
+        runs_as_on_the_jvm(work, "Main");
+        let host = work.join("cls/Outer.class");
+        let bytes = fs::read(&host).expect("class");
+        fs::write(&host, &bytes[..20]).expect("write");
+        refused_as_on_the_jvm(work, "Main", "cls/Outer.class");
+        fs::remove_file(&host).expect("remove");
+        refused_as_on_the_jvm(work, "Main", "Outer");
+        // A host that lists no member.
+        let other = TempDir::new().expect("temp dir");
+        compile_into_cls(other.path(), &[("Outer.java", "public class Outer {}")]);
+        fs::copy(other.path().join("cls/Outer.class"), &host).expect("copy");
+        refused_as_on_the_jvm(work, "Main", "UnprovenAccess");
+    }
+}
+
+/// A member that became private after its user was compiled is refused, as the JVM refuses each
+/// use, whether or not one of the two classes names a nest.
+#[test]
+fn a_member_that_became_private_is_refused() {
+    let members = [
+        ("static int x = 5;", "Other.x"),
+        ("static int x = 5;", "(Other.x = 6)"),
+        ("int x = 5;", "new Other().x"),
+        ("int x = 5;", "(new Other().x = 6)"),
+        ("static int m() { return 6; }", "Other.m()"),
+        ("int m() { return 7; }", "new Other().m()"),
+        ("Other() {}", "(new Other() != null)"),
+        (
+            "static int m() { return 8; }",
+            "((java.util.function.IntSupplier) Other::m).getAsInt()",
+        ),
+    ];
+    let nests = [
+        ("", ""),
+        ("static class In {}", ""),
+        ("", "static class In {}"),
+    ];
+    for (member, use_) in members {
+        for (user, declarer) in nests {
+            let tmp = TempDir::new().expect("temp dir");
+            let work = tmp.path();
+            let other = |access: &str| format!("class Other {{ {access} {member} {declarer} }}");
+            let main = format!(
+                "public class Main {{ {user} public static void main(String[] a) {{ \
+                 System.out.println({use_}); }} }}"
+            );
+            compile_into_cls(work, &[("Other.java", &other("")), ("Main.java", &main)]);
+            runs_as_on_the_jvm(work, "Main");
+            compile_into_cls(work, &[("Other.java", &other("private"))]);
+            refused_as_on_the_jvm(work, "Main", "UnprovenAccess");
+        }
+    }
+}
+
+#[test]
+fn a_method_handle_of_a_nest_member_needs_their_host() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    compile_into_cls(
+        work,
+        &[
+            (
+                "Outer.java",
+                "import java.lang.invoke.*; public class Outer { public static class A { \
+                 public static void go() throws Throwable { try { \
+                 MethodHandle h = MethodHandles.lookup().findStatic(B.class, \"secret\", \
+                 MethodType.methodType(String.class)); \
+                 System.out.println((String) h.invokeExact()); } \
+                 catch (IllegalAccessException e) { System.out.println(\"denied\"); } } } \
+                 public static class B { private static String secret() { return \"s\"; } } }",
+            ),
+            (
+                "Main.java",
+                "public class Main { public static void main(String[] a) throws Throwable { \
+                 Outer.A.go(); } }",
+            ),
+        ],
+    );
+    runs_as_on_the_jvm(work, "Main");
+    fs::remove_file(work.join("cls/Outer.class")).expect("remove");
+    runs_as_on_the_jvm(work, "Main");
+}
+
+/// The method handle and `VarHandle` analyses read every class, so one they cannot read is set
+/// aside, and a nest attribute that names no class stops only a program that uses its class.
+#[test]
+fn an_unused_class_that_the_handle_analyses_cannot_read_does_not_stop_a_build() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    compile_into_cls(
+        work,
+        &[
+            (
+                "Main.java",
+                "public class Main { static int f = 3; \
+                 public static void main(String[] a) throws Throwable { \
+                 var h = java.lang.invoke.MethodHandles.lookup()\
+                 .findStaticVarHandle(Main.class, \"f\", int.class); \
+                 System.out.println((int) h.get()); } }",
+            ),
+            (
+                "Store.java",
+                "public class Store { static int f; static void p() { f = 1; } }",
+            ),
+            (
+                "Nested.java",
+                "public class Nested { public static class N {} }",
+            ),
+            (
+                "UseNested.java",
+                "public class UseNested { public static void main(String[] a) { \
+                 System.out.println(new Nested.N() != null); } }",
+            ),
+        ],
+    );
+    let patch = |file: &str, from: &[u8], to: &[u8]| {
+        let path = work.join("cls").join(file);
+        let mut bytes = fs::read(&path).expect("class");
+        let at = bytes
+            .windows(from.len())
+            .position(|w| w == from)
+            .expect("the bytes to patch");
+        bytes[at..at + to.len()].copy_from_slice(to);
+        fs::write(path, bytes).expect("write");
+    };
+    // `iconst_1; putstatic` with an index past the pool.
+    patch("Store.class", &[0x04, 0xb3], &[0x04, 0xb3, 0xff, 0xf0]);
+    // The `NestHost` attribute is last but for `InnerClasses`; its length is 2.
+    let path = work.join("cls/Nested$N.class");
+    let bytes = fs::read(&path).expect("class");
+    let class = ristretto_classfile::ClassFile::from_slice(&bytes).expect("parses");
+    let (name_index, host) = class
+        .attributes
+        .iter()
+        .find_map(|a| match a {
+            ristretto_classfile::attributes::Attribute::NestHost {
+                name_index,
+                host_class_index,
+            } => Some((*name_index, *host_class_index)),
+            _ => None,
+        })
+        .expect("a nested class names its host");
+    let attribute = |host: u16| {
+        let mut out = name_index.to_be_bytes().to_vec();
+        out.extend(2u32.to_be_bytes());
+        out.extend(host.to_be_bytes());
+        out
+    };
+    patch("Nested$N.class", &attribute(host), &attribute(0xfff0));
+    runs_as_on_the_jvm(work, "Main");
+    refused_as_on_the_jvm(work, "UseNested", "Nested$N.class");
+}
+
+#[test]
+fn a_finding_names_the_versioned_entry_that_was_read() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    compile_into_cls(
+        work,
+        &[
+            ("pkg/A.java", "package pkg; public class A {}"),
+            (
+                "Main.java",
+                "public class Main { public static void main(String[] a) { new pkg.A(); } }",
+            ),
+        ],
+    );
+    let read = |name: &str| fs::read(work.join("cls").join(name)).expect("class");
+    write_jar(
+        &work.join("mr.jar"),
+        &[
+            (
+                "META-INF/MANIFEST.MF",
+                b"Manifest-Version: 1.0\nMulti-Release: true\n".to_vec(),
+            ),
+            ("Main.class", read("Main.class")),
+            ("pkg/A.class", read("pkg/A.class")),
+            ("META-INF/versions/17/pkg/A.class", b"junk".to_vec()),
+        ],
+    );
+    let out = brolgac_in(work, &["-cp", "mr.jar", "--main", "Main", "-o", "prog"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("mr.jar!META-INF/versions/17/pkg/A.class"),
+        "{stderr}"
+    );
+}
+
+/// `javac` writes a `java` class only as part of a JDK module, so it is compiled that way and
+/// its user against the result.
+#[test]
+fn a_class_that_implements_a_set_aside_java_interface_is_refused() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let sources = [
+        (
+            "src/java/custom/Marker.java",
+            "package java.custom; public interface Marker {}",
+        ),
+        (
+            "src/Main.java",
+            "public class Main implements java.custom.Marker { \
+             public static void main(String[] a) { new Main(); } }",
+        ),
+    ];
+    for (path, text) in sources {
+        write_tree(work, &[(path, text.as_bytes().to_vec())]);
+    }
+    run_tool(
+        work,
+        "javac",
+        &[
+            "--patch-module",
+            "java.base=src",
+            "-d",
+            "cls",
+            "src/java/custom/Marker.java",
+            "src/Main.java",
+        ],
+    );
+    refused_as_on_the_jvm(work, "Main", "java/custom/Marker");
+}
+
+#[test]
+fn a_broken_main_class_is_named_beside_a_loose_class() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    compile_into_cls(work, &[("Helper.java", "public class Helper {}")]);
+    fs::rename(work.join("cls/Helper.class"), work.join("Helper.class")).expect("rename");
+    write_jar(
+        &work.join("app.jar"),
+        &[("app/Main.class", b"junk".to_vec())],
+    );
+    let out = brolgac_in(
+        work,
+        &[
+            "Helper.class",
+            "-cp",
+            "app.jar",
+            "--main",
+            "app.Main",
+            "-o",
+            "prog",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("app.jar!app/Main.class"), "{stderr}");
+}
+
+/// Makes the class file of `class` in `cls` one that cannot supply it.
+fn damage(cls: &Path, class: &str, defect: &str) {
+    let file = cls.join(format!("{class}.class"));
+    let bytes = fs::read(&file).expect("class");
+    fs::remove_file(&file).expect("remove");
+    match defect {
+        "broken" => fs::write(&file, &bytes[..20]).expect("write"),
+        "misplaced" => write_tree(cls, &[(format!("backup/{class}.class").as_str(), bytes)]),
+        "missing" => {}
+        _ => unreachable!("no such defect"),
+    }
+}
+
+/// What a finding says about the file of `class` damaged by `defect`.
+fn names_the_file(class: &str, defect: &str) -> String {
+    match defect {
+        "broken" => format!("cls/{class}.class"),
+        "misplaced" => format!("cls/backup/{class}.class"),
+        _ => class.to_owned(),
+    }
+}
+
+/// Looks `Messages` up through each route `getBundle` has. The `FORMAT_CLASS` lookup takes no
+/// properties file, so it shows the class's failure even where one stands in.
+const BUNDLE_LOOKUPS: &str = "
+import java.util.*;
+public class Main {
+    static void look(Locale locale, ResourceBundle.Control control) {
+        ResourceBundle.clearCache();
+        try {
+            ResourceBundle b = control == null
+                ? ResourceBundle.getBundle(\"Messages\", locale)
+                : ResourceBundle.getBundle(\"Messages\", locale, control);
+            System.out.println(b.getString(\"k\"));
+        } catch (MissingResourceException e) {
+            System.out.println(\"missing \" + (e.getCause() instanceof LinkageError));
+        }
+    }
+    public static void main(String[] args) {
+        look(Locale.ROOT, null);
+        look(Locale.FRANCE, null);
+        look(Locale.ROOT, ResourceBundle.Control.getControl(ResourceBundle.Control.FORMAT_CLASS));
+        look(Locale.ROOT, new ResourceBundle.Control() {});
+    }
+}
+";
+
+/// Names the class at run time, so only a direct `newBundle` call reaches it.
+const BUNDLE_DIRECT_LOOKUP: &str = "
+import java.util.*;
+public class Direct {
+    public static void main(String[] args) throws Exception {
+        String name = args.length > 0 ? args[0] : String.valueOf(new char[] {'M','e','s','s','a','g','e','s'});
+        try {
+            new ResourceBundle.Control() {}.newBundle(
+                name, Locale.ROOT, \"java.class\", Direct.class.getClassLoader(), false);
+            System.out.println(\"created\");
+        } catch (LinkageError e) {
+            System.out.println(System.getenv(\"KIND\") == null ? \"linkage error\" : e.getClass().getName());
+        }
+    }
+}
+";
+
+const BUNDLE_CONTENTS: &str =
+    "protected Object[][] getContents() { return new Object[][] {{\"k\", \"class\"}}; }";
+
+/// `Messages` under a supertype `Up`, `steps` above it, or on its own with no steps.
+fn bundle_sources(work: &Path, interface: bool, steps: u8) {
+    let list = "java.util.ListResourceBundle";
+    let above = if steps == 1 { "Up" } else { "Mid" };
+    let messages = match (steps, interface) {
+        (0, _) => format!("public class Messages extends {list} {{ {BUNDLE_CONTENTS} }}"),
+        (_, false) => format!("public class Messages extends {above} {{}}"),
+        (_, true) => format!(
+            "public class Messages extends {list} implements {above} {{ {BUNDLE_CONTENTS} }}"
+        ),
+    };
+    let up = if interface {
+        "public interface Up {}".to_owned()
+    } else {
+        format!("public class Up extends {list} {{ {BUNDLE_CONTENTS} }}")
+    };
+    let mid = if interface {
+        "public interface Mid extends Up {}"
+    } else {
+        "public class Mid extends Up {}"
+    };
+    let mut sources = vec![
+        ("Messages.java", messages.as_str()),
+        ("Main.java", BUNDLE_LOOKUPS),
+        ("Direct.java", BUNDLE_DIRECT_LOOKUP),
+    ];
+    if steps > 0 {
+        sources.push(("Up.java", up.as_str()));
+    }
+    if steps == 2 {
+        sources.push(("Mid.java", mid));
+    }
+    compile_into_cls(work, &sources);
+}
+
+/// A bundle class that cannot be loaded, itself or through a superclass or interface, stops a
+/// build whose lookup nothing else satisfies. With a properties file of its name, the program
+/// prints what it prints on the JVM, and so does a direct `newBundle` call either way.
+#[test]
+fn a_bundle_that_cannot_load_is_refused_unless_a_properties_file_stands_in() {
+    let shapes = [(false, 0), (false, 1), (false, 2), (true, 1), (true, 2)];
+    std::thread::scope(|scope| {
+        for (interface, steps) in shapes {
+            for defect in ["broken", "misplaced", "missing"] {
+                // With the bundle's own file missing there is no class at all.
+                if steps == 0 && defect == "missing" {
+                    continue;
+                }
+                scope.spawn(move || check_broken_bundle(interface, steps, defect));
+            }
+        }
+    });
+}
+
+fn check_broken_bundle(interface: bool, steps: u8, defect: &str) {
+    let damaged = if steps == 0 { "Messages" } else { "Up" };
+    // With nothing at the path of the bundle's own file there is no class at all.
+    let absent = steps == 0 && defect != "broken";
+    for fallback in [false, true] {
+        let case = format!("interface {interface}, steps {steps}, {defect}, fallback {fallback}");
+        let tmp = TempDir::new().expect("temp dir");
+        let work = tmp.path();
+        bundle_sources(work, interface, steps);
+        damage(&work.join("cls"), damaged, defect);
+        if fallback {
+            write_tree(
+                &work.join("cls"),
+                &[("Messages.properties", b"k=properties\n".to_vec())],
+            );
+        }
+        if fallback || absent {
+            runs_as_on_the_jvm(work, "Main");
+        } else {
+            let out = brolgac_in(work, &["-cp", "cls", "--main", "Main", "-o", "prog"]);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success(), "{case}: it builds");
+            assert!(
+                stderr.contains(&names_the_file(damaged, defect)),
+                "{case}: {stderr}"
+            );
+        }
+        runs_as_on_the_jvm(work, "Direct");
+        // The JVM's error for a damaged file is a `ClassFormatError`.
+        let run = Command::new(work.join("prog"))
+            .env("KIND", "")
+            .output()
+            .expect("run");
+        let kind = if absent {
+            "created\n"
+        } else {
+            "java.lang.NoClassDefFoundError\n"
+        };
+        assert_eq!(String::from_utf8_lossy(&run.stdout), kind, "{case}");
+    }
+}
+
+/// A lookup for a locale tries the classes of its parents too. A properties file of the broken
+/// class's name, or of a parent of it, keeps the program as on the JVM. With none, the JVM still
+/// finds the other class and the build is refused, as for any class the program needs.
+#[test]
+fn a_locales_broken_bundle_class_needs_a_properties_file_to_stand_in() {
+    let list = "java.util.ListResourceBundle";
+    // The name of a base bundle can hold an underscore, and `My` is no parent of it.
+    for base in ["Messages", "My_Messages"] {
+        let child = format!("{base}_fr");
+        let main = format!(
+            "public class Main {{ public static void main(String[] args) {{ \
+             System.out.println(java.util.ResourceBundle.getBundle(\"{base}\", \
+             java.util.Locale.FRANCE).getString(\"k\")); }} }}"
+        );
+        // The broken one is the child locale's class, then the parent's.
+        for broken in [child.as_str(), base] {
+            for properties in [None, Some(base), Some(child.as_str()), Some("My")] {
+                let tmp = TempDir::new().expect("temp dir");
+                let work = tmp.path();
+                let class = |name: &str, above: &str| {
+                    let source =
+                        format!("public class {name} extends {above} {{ {BUNDLE_CONTENTS} }}");
+                    (format!("{name}.java"), source)
+                };
+                let above = |name| if name == broken { "Up" } else { list };
+                let sources = [
+                    class("Up", list),
+                    class(base, above(base)),
+                    class(&child, above(&child)),
+                    ("Main.java".to_owned(), main.clone()),
+                ];
+                let sources: Vec<(&str, &str)> = sources
+                    .iter()
+                    .map(|(file, source)| (file.as_str(), source.as_str()))
+                    .collect();
+                compile_into_cls(work, &sources);
+                damage(&work.join("cls"), "Up", "broken");
+                if let Some(name) = properties {
+                    let file = format!("{name}.properties");
+                    write_tree(
+                        &work.join("cls"),
+                        &[(file.as_str(), b"k=properties\n".to_vec())],
+                    );
+                }
+                // A child's file does not stand in for its parent.
+                let stands_in =
+                    properties.is_some_and(|name| name == base || name == child && broken == child);
+                if stands_in {
+                    runs_as_on_the_jvm(work, "Main");
+                } else {
+                    java_classpath(work, "cls", "Main");
+                    let out = brolgac_in(work, &["-cp", "cls", "--main", "Main", "-o", "prog"]);
+                    let stderr = String::from_utf8_lossy(&out.stderr);
+                    assert!(!out.status.success(), "{broken} {properties:?} builds");
+                    assert!(stderr.contains("cls/Up.class"), "{stderr}");
+                }
+            }
+        }
+    }
+}
+
+/// Every way the compiler can end names the file of a class it needs and cannot load, and ends
+/// with status 1. A lookup that nothing reaches stops only a check without `--main`.
+#[test]
+fn every_way_to_end_names_the_file_of_a_class_that_cannot_load() {
+    let list = "java.util.ListResourceBundle";
+    let messages = "public class Messages extends Dmg {}";
+    let dmg_bundle = format!("public class Dmg extends {list} {{ {BUNDLE_CONTENTS} }}");
+    let main = |body: &str| {
+        format!("public class Main {{ public static void main(String[] args) {{ {body} }} }}")
+    };
+    let cases: [(&str, Vec<(&str, String)>); 6] = [
+        (
+            "used",
+            vec![
+                (
+                    "Dmg.java",
+                    "public class Dmg { public static void run() {} }".into(),
+                ),
+                ("Main.java", main("Dmg.run();")),
+            ],
+        ),
+        (
+            "superclass",
+            vec![
+                ("Dmg.java", "public class Dmg {}".into()),
+                ("Sub.java", "public class Sub extends Dmg {}".into()),
+                ("Main.java", main("new Sub();")),
+            ],
+        ),
+        (
+            "mains-superclass",
+            vec![
+                ("Dmg.java", "public class Dmg {}".into()),
+                (
+                    "Main.java",
+                    "public class Main extends Dmg { public static void main(String[] a) {} }"
+                        .into(),
+                ),
+            ],
+        ),
+        ("main", vec![("Main.java", main(""))]),
+        (
+            "provider",
+            vec![
+                ("S.java", "public interface S {}".into()),
+                ("Dmg.java", "public class Dmg implements S {}".into()),
+                (
+                    "Main.java",
+                    main("for (S s : java.util.ServiceLoader.load(S.class)) {}"),
+                ),
+            ],
+        ),
+        (
+            "bundle",
+            vec![
+                ("Dmg.java", dmg_bundle),
+                ("Messages.java", messages.into()),
+                (
+                    "Main.java",
+                    main("java.util.ResourceBundle.getBundle(\"Messages\");"),
+                ),
+            ],
+        ),
+    ];
+    let routes: [&[&str]; 11] = [
+        &["--main", "Main", "-o", "prog"],
+        &["--main", "Main", "--run"],
+        &["--check"],
+        &["--main", "Main", "--check"],
+        &["--main", "Main", "--check", "--why=Dmg"],
+        &["--main", "Main", "--size-drivers", "-o", "prog"],
+        &["--main", "Main", "--check", "--perf"],
+        &["--main", "Main", "--check", "--check-exceptions=immediate"],
+        &["--main", "Main", "--check", "--check-exceptions=transitive"],
+        &["--main", "Main", "--check", "--throws=Main.main"],
+        &["--main", "Main", "--check", "--throws-all"],
+    ];
+    std::thread::scope(|scope| {
+        for (case, sources) in &cases {
+            scope.spawn(move || {
+                let tmp = TempDir::new().expect("temp dir");
+                let work = tmp.path();
+                let sources: Vec<(&str, &str)> = sources
+                    .iter()
+                    .map(|(name, text)| (*name, text.as_str()))
+                    .collect();
+                compile_into_cls(work, &sources);
+                let damaged = if *case == "main" { "Main" } else { "Dmg" };
+                damage(&work.join("cls"), damaged, "broken");
+                if *case == "provider" {
+                    write_tree(
+                        &work.join("cls"),
+                        &[("META-INF/services/S", b"Dmg\n".to_vec())],
+                    );
+                }
+                for route in routes {
+                    for json in [false, true] {
+                        // Under `--run` the output is the program's.
+                        if json && route.contains(&"--run") {
+                            continue;
+                        }
+                        let mut args = vec!["-cp", "cls"];
+                        args.extend(route);
+                        if json {
+                            args.push("--format=json");
+                        }
+                        let out = brolgac_in(work, &args);
+                        let said = [out.stdout, out.stderr].concat();
+                        let said = String::from_utf8_lossy(&said);
+                        assert_eq!(out.status.code(), Some(1), "{case} {args:?}: {said}");
+                        assert!(
+                            said.contains(&format!("cls/{damaged}.class")),
+                            "{case} {args:?}: {said}"
+                        );
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// A check without `--main` covers a bundle that no build would look at.
+#[test]
+fn a_check_without_a_main_class_names_an_unreached_broken_bundle() {
+    for defect in ["broken", "misplaced", "missing"] {
+        let tmp = TempDir::new().expect("temp dir");
+        let work = tmp.path();
+        bundle_sources(work, false, 1);
+        compile_into_cls(
+            work,
+            &[(
+                "Main.java",
+                "public class Main { public static void main(String[] args) {} }",
+            )],
+        );
+        damage(&work.join("cls"), "Up", defect);
+        runs_as_on_the_jvm(work, "Main");
+        let out = brolgac_in(work, &["-cp", "cls", "--check"]);
+        let said = [out.stdout, out.stderr].concat();
+        let said = String::from_utf8_lossy(&said);
+        // A check reports a dependency that is not there and does not fail for it.
+        assert_eq!(out.status.success(), defect != "broken", "{said}");
+        assert!(said.contains(&names_the_file("Up", defect)), "{said}");
+    }
 }

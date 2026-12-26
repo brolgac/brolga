@@ -127,6 +127,7 @@ mod gated {
         };
         brolgac::check_reachable_program_with_options_with_stdlib(
             program,
+            Default::default(),
             stdlib,
             entry_class,
             false,
@@ -2007,16 +2008,25 @@ fn class_path_classes_in_reserved_packages_are_refused() {
         paths.push(path);
     }
     let (workdir, _class_paths) = compile_java_sources(&paths, &[]);
-    let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
-        .arg("--check")
-        .arg("--stdlib")
-        .arg(stdlib_classes_dir())
-        .arg("-cp")
-        .arg(workdir.path())
-        .arg("--main")
-        .arg("app.Main")
-        .output()
-        .expect("failed to invoke brolgac --check");
+    let check = |main: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .arg("--check")
+            .arg("--stdlib")
+            .arg(stdlib_classes_dir())
+            .arg("-cp")
+            .arg(workdir.path())
+            .args(main)
+            .output()
+            .expect("failed to invoke brolgac --check")
+    };
+    // The program needs neither class, so the check of what it reaches is clean.
+    let needed = check(&["--main", "app.Main"]);
+    assert!(
+        needed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&needed.stderr)
+    );
+    let out = check(&[]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         !out.status.success(),
