@@ -434,8 +434,8 @@ fn a_lookup_of_an_unnamed_class_is_a_finding() {
     );
 }
 
-/// The members of the reflect type interfaces that read an annotation or a generic signature are
-/// findings.
+/// The members of the reflect type interfaces that read an annotation, or a variable's
+/// declaration, are findings.
 #[test]
 fn members_left_out_of_the_reflect_type_interfaces_are_findings() {
     let source = workspace_root().join("tests/fixtures/findings/ReflectTypeMembers.java");
@@ -461,8 +461,8 @@ fn members_left_out_of_the_reflect_type_interfaces_are_findings() {
             element("getDeclaredAnnotations"),
             element("getDeclaredAnnotationsByType"),
             element("isAnnotationPresent"),
-            "java/lang/reflect/GenericDeclaration.getTypeParameters".to_owned(),
             "java/lang/reflect/TypeVariable.getAnnotatedBounds".to_owned(),
+            "java/lang/reflect/TypeVariable.getGenericDeclaration".to_owned(),
         ]
     );
 }

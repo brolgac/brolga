@@ -54,8 +54,6 @@ java/lang/Class getEnclosingConstructor ()Ljava/lang/reflect/Constructor; virtua
 java/lang/Class getEnclosingMethod ()Ljava/lang/reflect/Method; virtual public
 java/lang/Class getField (Ljava/lang/String;)Ljava/lang/reflect/Field; virtual public
 java/lang/Class getFields ()[Ljava/lang/reflect/Field; virtual public
-java/lang/Class getGenericInterfaces ()[Ljava/lang/reflect/Type; virtual public
-java/lang/Class getGenericSuperclass ()Ljava/lang/reflect/Type; virtual public
 java/lang/Class getMethod (Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method; virtual public
 java/lang/Class getMethods ()[Ljava/lang/reflect/Method; virtual public
 java/lang/Class getModifiers ()I virtual public
@@ -68,7 +66,6 @@ java/lang/Class getProtectionDomain ()Ljava/security/ProtectionDomain; virtual p
 java/lang/Class getRecordComponents ()[Ljava/lang/reflect/RecordComponent; virtual public
 java/lang/Class getResource (Ljava/lang/String;)Ljava/net/URL; virtual public
 java/lang/Class getSigners ()[Ljava/lang/Object; virtual public
-java/lang/Class getTypeParameters ()[Ljava/lang/reflect/TypeVariable; virtual public
 java/lang/Class isAnnotationPresent (Ljava/lang/Class;)Z virtual public
 java/lang/Class isAssignableFrom (Ljava/lang/Class;)Z virtual public
 java/lang/Class isHidden ()Z virtual public
@@ -377,8 +374,8 @@ java/lang/reflect/AnnotatedElement getDeclaredAnnotation (Ljava/lang/Class;)Ljav
 java/lang/reflect/AnnotatedElement getDeclaredAnnotations ()[Ljava/lang/annotation/Annotation; virtual public
 java/lang/reflect/AnnotatedElement getDeclaredAnnotationsByType (Ljava/lang/Class;)[Ljava/lang/annotation/Annotation; virtual public
 java/lang/reflect/AnnotatedElement isAnnotationPresent (Ljava/lang/Class;)Z virtual public
-java/lang/reflect/GenericDeclaration getTypeParameters ()[Ljava/lang/reflect/TypeVariable; virtual public
 java/lang/reflect/TypeVariable getAnnotatedBounds ()[Ljava/lang/reflect/AnnotatedType; virtual public
+java/lang/reflect/TypeVariable getGenericDeclaration ()Ljava/lang/reflect/GenericDeclaration; virtual public
 java/net/Inet4Address equals (Ljava/lang/Object;)Z virtual public
 java/net/Inet4Address getAddress ()[B virtual public
 java/net/Inet4Address isMCNodeLocal ()Z virtual public

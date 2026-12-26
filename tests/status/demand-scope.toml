@@ -160,6 +160,15 @@ classes = [
     "java.lang.reflect.GenericArrayType", "java.lang.reflect.GenericDeclaration",
 ]
 
+[[rule]]
+bucket = "release"
+reason = "generic signatures"
+record = "issue #718"
+classes = [
+    "java.lang.reflect.GenericSignatureFormatError",
+    "java.lang.reflect.MalformedParameterizedTypeException",
+]
+
 # The parts of `java.lang.reflect` that decision 0154 keeps planned or leaves unsettled: dynamic
 # proxies and generic types. This rule comes before the one that declines the
 # rest of the package.
@@ -170,8 +179,6 @@ record = "decision 0154"
 classes = [
     "java.lang.reflect.Proxy", "java.lang.reflect.InvocationHandler",
     "java.lang.reflect.UndeclaredThrowableException",
-    "java.lang.reflect.GenericSignatureFormatError",
-    "java.lang.reflect.MalformedParameterizedTypeException",
 ]
 
 [[rule]]

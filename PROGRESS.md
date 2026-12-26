@@ -620,6 +620,7 @@ These are decisions, not gaps. The status page shows each as "not planned" with 
 | Feature | Reason |
 | --- | --- |
 | `SecurityManager` | Permanently disabled in recent JDKs |
+| `TypeVariable.getGenericDeclaration` | A method's variable is declared by a `Method`, which a program cannot have ([decision 0229](docs/decisions/0229-generic-signatures.md)) |
 | Finalization (`Object.finalize`) | Deprecated for removal, and it complicates the collector. A build warns about a class that the program creates and whose `finalize()` does something. `Cleaner` is the replacement if one is needed |
 | `Thread.stop`, `suspend`, `resume` | Removed or throwing in the JDK |
 | `jsr` and `ret` bytecodes | Only class files older than Java 6 contain them; the input is `javac` 25 output |

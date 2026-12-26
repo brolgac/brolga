@@ -1,3 +1,4 @@
+import java.lang.reflect.TypeVariable;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.io.InputStream;
@@ -66,13 +67,9 @@ public class ExplanationReplacements {
 
     // BEGIN replacement: GenericSignatures
     static void exampleGenericSignatures() throws Exception {
-        Type element = String.class;
-        ParameterizedType names = new ParameterizedType() {
-            public Type[] getActualTypeArguments() { return new Type[] {element}; }
-            public Type getRawType() { return List.class; }
-            public Type getOwnerType() { return null; }
-        };
-        System.out.println(names.getRawType().getTypeName() + " of " + names.getActualTypeArguments()[0].getTypeName());
+        Class<?> declaring = ArrayList.class;
+        TypeVariable<?> element = declaring.getTypeParameters()[0];
+        System.out.println(element.getName() + " is declared by " + declaring.getSimpleName());
     }
     // END replacement: GenericSignatures
 

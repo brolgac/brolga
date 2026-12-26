@@ -11,6 +11,7 @@ use crate::{
     descriptor::{parse_field_descriptor, parse_method_descriptor},
     enum_shape,
     finding::{Finding, FindingKind, FindingLocation},
+    generic_signature::method_type_parameters,
     glue_references::refuse_glue_references,
     hierarchy::{
         ClassInfo, ClassOrigin, DeclaredNames, EnumInfo, FieldInfo, MethodInfo, Nesting,
@@ -29,12 +30,36 @@ pub struct ClassFacts {
     pub static_values: Vec<Option<StaticValue>>,
     /// The `SourceFile` attribute.
     pub source_file: Option<String>,
+    /// The `Signature` attribute of the class (JVMS 4.7.9).
+    pub signature: Option<String>,
+    /// The class this one is a member of, from its own `InnerClasses` entry.
+    pub declaring_class: Option<String>,
+    /// The `EnclosingMethod` attribute of a local or anonymous class.
+    pub enclosing: Option<Enclosing>,
+    /// The methods whose `Signature` declares type parameters or cannot be read, with it.
+    pub generic_methods: Vec<(MethodName, String)>,
     /// The other classes that `<clinit>` and the static methods name in `getstatic`,
     /// `putstatic`, `invokestatic` and `new`, sorted and without duplicates.
     pub clinit_refs: Vec<String>,
     /// The `LambdaMetafactory` sites, in method and instruction order. They get class names
     /// once every class in the program is known.
     pub lambda_sites: Vec<LambdaSite>,
+}
+
+/// Where a local or anonymous class is declared (JVMS 4.7.7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Enclosing {
+    pub class: String,
+    /// The enclosing method, where one is named.
+    pub method: Option<MethodName>,
+}
+
+/// A method's name and descriptor. A name may hold `(`, so the two are never joined.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct MethodName {
+    pub name: String,
+    /// Where an `EnclosingMethod` attribute gives it, this may be a field's descriptor.
+    pub descriptor: String,
 }
 
 /// What a static field's `ConstantValue` attribute starts it as.
@@ -179,6 +204,26 @@ impl ClassFacts {
             });
         }
 
+        let mut generic_methods = Vec::new();
+        for method in &cf.methods {
+            for attr in &method.attributes {
+                if let Attribute::Signature {
+                    signature_index, ..
+                } = attr
+                {
+                    let signature = cp.try_get_utf8(*signature_index)?.to_rust_string();
+                    // One that declares no type parameters matters only if it cannot be read.
+                    if signature.starts_with('<') || method_type_parameters(&signature).is_err() {
+                        let method = MethodName {
+                            name: cp.try_get_utf8(method.name_index)?.to_rust_string(),
+                            descriptor: cp.try_get_utf8(method.descriptor_index)?.to_rust_string(),
+                        };
+                        generic_methods.push((method, signature));
+                    }
+                }
+            }
+        }
+
         let mut source_file = None;
         for attr in &cf.attributes {
             if let Attribute::SourceFile {
@@ -189,6 +234,46 @@ impl ClassFacts {
             }
         }
 
+        let mut signature = None;
+        let mut declaring_class = None;
+        let mut enclosing = None;
+        for attr in &cf.attributes {
+            match attr {
+                Attribute::EnclosingMethod {
+                    class_index,
+                    method_index,
+                    ..
+                } => {
+                    let method = if *method_index == 0 {
+                        None
+                    } else {
+                        let (name, descriptor) = cp.try_get_name_and_type(*method_index)?;
+                        Some(MethodName {
+                            name: cp.try_get_utf8(*name)?.to_rust_string(),
+                            descriptor: cp.try_get_utf8(*descriptor)?.to_rust_string(),
+                        })
+                    };
+                    enclosing = Some(Enclosing {
+                        class: cp.try_get_class(*class_index)?.to_rust_string(),
+                        method,
+                    });
+                }
+                Attribute::Signature {
+                    signature_index, ..
+                } => signature = Some(cp.try_get_utf8(*signature_index)?.to_rust_string()),
+                Attribute::InnerClasses { classes, .. } => {
+                    for inner in classes {
+                        if inner.outer_class_info_index != 0
+                            && cp.try_get_class(inner.class_info_index)?.to_rust_string() == name
+                        {
+                            let outer = cp.try_get_class(inner.outer_class_info_index)?;
+                            declaring_class = Some(outer.to_rust_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let clinit_refs = clinit_refs(cf, &name);
         let modifiers = modifiers(cf, &name)?;
         let declared_names = declared_names(cf, &name)?;
@@ -213,14 +298,19 @@ impl ClassFacts {
             },
             static_values,
             source_file,
+            signature,
+            declaring_class,
+            enclosing,
+            generic_methods,
             clinit_refs,
             lambda_sites,
         })
     }
 }
 
-/// Refuses a malformed array class name or method descriptor, as the JVM does when it loads the
-/// class. Later stages parse both and expect them to be well formed.
+/// Refuses a malformed array class name, method descriptor or `EnclosingMethod` descriptor, as
+/// the JVM does when it loads the class. Later stages parse the first two and expect them to be
+/// well formed.
 fn check_descriptors(cf: &ClassFile, class: &str) -> Result<(), FrontendError> {
     let cp = &cf.constant_pool;
     let refused = |method_name: &str, descriptor: &str| {
@@ -254,6 +344,21 @@ fn check_descriptors(cf: &ClassFile, class: &str) -> Result<(), FrontendError> {
         if parse_method_descriptor(descriptor).is_err() {
             let name = &*cp.try_get_utf8(method.name_index)?.to_str_lossy();
             return Err(refused(name, descriptor));
+        }
+    }
+    for attr in &cf.attributes {
+        if let Attribute::EnclosingMethod { method_index, .. } = attr
+            && *method_index != 0
+        {
+            let (_, descriptor) = cp.try_get_name_and_type(*method_index)?;
+            let descriptor = &*cp.try_get_utf8(*descriptor)?.to_str_lossy();
+            // The JVM loads a field's descriptor here, and refuses it only when asked for the
+            // method.
+            if parse_method_descriptor(descriptor).is_err()
+                && parse_field_descriptor(descriptor).is_err()
+            {
+                return Err(refused("", descriptor));
+            }
         }
     }
     Ok(())

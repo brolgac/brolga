@@ -303,6 +303,7 @@ pub(super) struct ModuleCodegenState {
     pub frames: JrtFrames,
     /// The embedded resource table, when the program has resources.
     pub resource_table: Option<DataId>,
+    pub signature_table: Option<DataId>,
     /// Static fields that start as a string literal, with the literal's slot.
     pub string_globals: Vec<(DataId, StringLiteralSlot)>,
     /// The `ClassInitRecord` of each class initialized at first use.
@@ -1234,6 +1235,10 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
         if let Some(table_id) = self.state.resource_table {
             let table = self.data_address(table_id);
             self.call_runtime_void("jrt_register_resources", &[table])?;
+        }
+        if let Some(table_id) = self.state.signature_table {
+            let table = self.data_address(table_id);
+            self.call_runtime_void("jrt_register_signatures", &[table])?;
         }
 
         // Every record's `error` slot is a root before any initializer can fail.

@@ -33,6 +33,7 @@ pub mod runtime_writes;
 mod sched;
 mod search;
 pub mod shutdown;
+pub mod signatures;
 mod stack_text;
 pub mod stack_trace;
 pub mod stdio;
@@ -5025,6 +5026,7 @@ pub fn reset_runtime() {
     class_init::reset();
     ASSERTIONS_ENABLED.store(false, Ordering::Relaxed);
     resources::reset();
+    signatures::reset();
     case_locale::reset();
     shutdown::reset();
     tasks::reset();
@@ -5229,7 +5231,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 430 } else { 429 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 434 } else { 433 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -5809,6 +5811,26 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             ),
             rt1("jrt_class_get_name", jrt_class_get_name, MayThrow::Yes)
                 .with_throws(RuntimeThrows::RECV_NPE),
+            rt1(
+                "jrt_register_signatures",
+                signatures::jrt_register_signatures,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_signature_record",
+                signatures::jrt_signature_record,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_signature_byte",
+                signatures::jrt_signature_byte,
+                MayThrow::No,
+            ),
+            rt1(
+                "jrt_signature_class",
+                signatures::jrt_signature_class,
+                MayThrow::Yes,
+            ),
             rt1("jrt_class_to_string", jrt_class_to_string, MayThrow::Yes)
                 .with_throws(RuntimeThrows::RECV_NPE),
             rt1(
@@ -9025,6 +9047,7 @@ mod tests {
             "jrt_class_declared_simple_name",
             "jrt_class_declared_canonical_name",
             "jrt_class_outer_fault_text",
+            "jrt_signature_class",
             "jrt_fd_write",
             "jrt_fs_write",
             "jrt_reference_init",

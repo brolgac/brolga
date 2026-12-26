@@ -9,7 +9,7 @@ use ristretto_classfile::{
 };
 
 use crate::{
-    FrontendError,
+    Enclosing, FrontendError, MethodName,
     descriptor::{ArrayComponent, JvmType, array_component, element_class},
     enum_shape::StoreElsewhere,
     facts::{ClassFacts, is_package_info},
@@ -74,12 +74,21 @@ pub struct MethodInfo {
     pub declared_exceptions: Vec<String>,
 }
 
+/// The generic signature `java.lang.Class` would have, with the interfaces it has here.
+pub(crate) const CLASS_SIGNATURE: &str = "<T:Ljava/lang/Object;>Ljava/lang/Object;Ljava/io/Serializable;\
+     Ljava/lang/reflect/GenericDeclaration;Ljava/lang/reflect/Type;\
+     Ljava/lang/reflect/AnnotatedElement;";
+
 /// The standard library class whose static methods implement `Class`'s resource methods.
 const RESOURCES_HELPER: &str = "brolga/internal/Resources";
 
 /// The standard library class whose static methods implement `Class`'s simple and canonical
 /// names. A program carries the declared-name data only when it compiles one of them.
 pub const CLASS_NAMES_HELPER: &str = "brolga/internal/Classes";
+
+/// The standard library class whose static methods implement `Class`'s generic signature
+/// methods. A program carries the signature table only when it compiles one of them.
+pub const SIGNATURES_HELPER: &str = "brolga/internal/Signatures";
 
 /// The standard library class whose static methods implement `Object`'s monitor methods.
 const MONITORS_HELPER: &str = "brolga/internal/Monitors";
@@ -290,6 +299,15 @@ pub struct ProgramMetadata {
     /// reason. These include every class that is outside the superclass tree under `Object`, so
     /// no code may test for, allocate or call through one.
     pub unloadable: FxHashMap<String, LoadFailure>,
+    /// Each class's generic signature, for the classes that have one.
+    pub signatures: FxHashMap<String, String>,
+    /// The class each member class is declared in.
+    pub declaring_classes: FxHashMap<String, String>,
+    /// Where each local and anonymous class is declared.
+    pub enclosing_classes: FxHashMap<String, Enclosing>,
+    /// The signature of each method that declares type parameters, by class and by name
+    /// followed by descriptor.
+    pub generic_methods: FxHashMap<(String, MethodName), String>,
     /// The classes whose `<clinit>` only stores a new instance of the class itself, which no code
     /// can observe. The lambda classes that capture nothing are these.
     unobservable_initializers: FxHashSet<String>,
@@ -725,6 +743,24 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     "()Ljava/lang/String;",
                     CLASS_NAMES_HELPER,
                     "(Ljava/lang/Class;)Ljava/lang/String;",
+                ),
+                MethodInfo::java_helper(
+                    "getGenericSuperclass",
+                    "()Ljava/lang/reflect/Type;",
+                    SIGNATURES_HELPER,
+                    "(Ljava/lang/Class;)Ljava/lang/reflect/Type;",
+                ),
+                MethodInfo::java_helper(
+                    "getGenericInterfaces",
+                    "()[Ljava/lang/reflect/Type;",
+                    SIGNATURES_HELPER,
+                    "(Ljava/lang/Class;)[Ljava/lang/reflect/Type;",
+                ),
+                MethodInfo::java_helper(
+                    "getTypeParameters",
+                    "()[Ljava/lang/reflect/TypeVariable;",
+                    SIGNATURES_HELPER,
+                    "(Ljava/lang/Class;)[Ljava/lang/reflect/TypeVariable;",
                 ),
                 MethodInfo::runtime("toString", "()Ljava/lang/String;", "jrt_class_to_string"),
                 MethodInfo::runtime("getName", "()Ljava/lang/String;", "jrt_class_get_name"),
@@ -1308,6 +1344,10 @@ pub fn build_program_metadata(
     };
 
     Ok(ProgramMetadata {
+        signatures: FxHashMap::default(),
+        declaring_classes: FxHashMap::default(),
+        enclosing_classes: FxHashMap::default(),
+        generic_methods: FxHashMap::default(),
         classes: sorted,
         class_index,
         interface_ids,

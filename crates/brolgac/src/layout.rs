@@ -177,6 +177,8 @@ pub struct ProgramLayout {
     pub array_interface_ids: Vec<u32>,
     /// The first subtype id after every class interval, where array type ids start.
     array_id_base: u32,
+    /// The generic signatures, in a program that asks for one.
+    pub(crate) signature_table: Option<crate::signatures::SignatureTable>,
 }
 
 /// The table entries [`ProgramLayout::retarget_uninstantiated`] points away from removed
@@ -485,6 +487,7 @@ impl ProgramLayout {
             array_index: FxHashMap::default(),
             array_interface_ids,
             array_id_base: timer,
+            signature_table: None,
         };
         let classes = layout.view(metadata);
 

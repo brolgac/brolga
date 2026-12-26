@@ -19,6 +19,13 @@
  */
 package java.lang.reflect;
 
-/** A marker here: {@code getTypeParameters} reads a generic signature (#718). */
 public interface GenericDeclaration extends AnnotatedElement {
+    default TypeVariable<?>[] getTypeParameters() {
+        // A Class object inherits this method, so it answers for itself (fixture GenericTypes).
+        Object self = this;
+        if (self instanceof Class<?> cls) {
+            return cls.getTypeParameters();
+        }
+        throw new AbstractMethodError();
+    }
 }

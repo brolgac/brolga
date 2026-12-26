@@ -8,6 +8,7 @@ pub mod enum_shape;
 pub mod facts;
 pub mod finding;
 pub mod frames;
+pub mod generic_signature;
 mod glue_references;
 pub mod handles;
 pub mod hierarchy;
@@ -35,7 +36,7 @@ use thiserror::Error;
 
 use class_version::parse_program_class;
 pub use class_version::{MAX_CLASS_FILE_MAJOR, java_release, newer_class_finding};
-pub use facts::{ClassFacts, StaticValue};
+pub use facts::{ClassFacts, Enclosing, MethodName, StaticValue};
 pub use finding::{
     BootstrapMismatch, BytecodeSite, CallKind, CheckedClassInfo, CheckedMethodInfo, ConcatPart,
     ConstantKind, EnumLabelDefect, Finding, FindingCategory, FindingKind, FindingLocation,
@@ -48,7 +49,8 @@ pub use frames::{
 };
 pub use hierarchy::{
     CLASS_NAMES_HELPER, CLASS_REFLECT_INTERFACES, ClassInfo, ClassOrigin, DeclaredNames, EnumInfo,
-    FieldInfo, MethodInfo, Nesting, NullnessMetadata, ProgramMetadata, Visibility,
+    FieldInfo, MethodInfo, Nesting, NullnessMetadata, ProgramMetadata, SIGNATURES_HELPER,
+    Visibility,
 };
 pub use index::{IndexError, IndexedLibrary, LibraryClasses};
 pub use lifter::{

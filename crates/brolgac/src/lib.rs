@@ -27,6 +27,7 @@ pub mod reach;
 pub mod resources;
 pub mod services;
 mod shutdown;
+mod signatures;
 pub mod stack_check;
 pub mod stdlib;
 mod sync_methods;
@@ -38,7 +39,7 @@ mod upcalls;
 pub mod why;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     path::{Path, PathBuf},
     process::Command,
@@ -47,6 +48,7 @@ use std::{
 
 use brolga_frontend::{
     FrontendError, IndexedLibrary, LiftedProgram, ProgramMetadata, is_library_class,
+    java_dialect::JavaConstClassOp,
     lift_class_bytes, lift_program_bytes, lift_program_bytes_for_check_with_stdlib,
     lift_program_with_library,
     spliterator_streams::{
@@ -54,7 +56,17 @@ use brolga_frontend::{
     },
 };
 use cranelift_module::FuncId;
-use pliron::{builtin::ops::ModuleOp, context::Context, op::Op, printable::Printable};
+use pliron::{
+    builtin::{
+        op_interfaces::{OneRegionInterface, SingleBlockRegionInterface},
+        ops::{FuncOp, ModuleOp},
+    },
+    context::Context,
+    linked_list::ContainsLinkedList,
+    op::Op,
+    operation::Operation,
+    printable::Printable,
+};
 use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -117,6 +129,8 @@ pub enum CompilerError {
          compiled brolgac standard library."
     )]
     MissingStandardLibrary,
+    #[error("the generic signatures of the program's classes take more than 2 GB")]
+    SignatureTableTooLarge,
     #[error("code generation error: {0}")]
     Codegen(String),
     #[error(transparent)]
@@ -678,16 +692,30 @@ fn prune_to_reachable(
         reach.class_init.assume_ready(class);
     }
     class_init::elide_guards(ctx, lifted, &mut reach.class_init, proof_checks);
-    layout.add_array_types(
-        &lifted.metadata,
-        &layout::array_types_in(ctx, lifted.module),
-    );
+    let mut array_types = layout::array_types_in(ctx, lifted.module);
+    let signature_table = signatures::asked(|symbol| reach.methods.contains(symbol)).then(|| {
+        signatures::plan(
+            &lifted.metadata,
+            class_object_classes(ctx, lifted, &reach, &array_types),
+        )
+    });
+    let signature_table = signature_table.transpose()?;
+    if let Some(table) = &signature_table {
+        array_types.extend(table.array_types());
+    }
+    layout.add_array_types(&lifted.metadata, &array_types);
     layout.retarget_uninstantiated(
         &reach.instantiated,
         &reach.methods,
         &reach.dispatched_natives,
     );
     lay_out_emitted_classes(&layout, lifted, &reach);
+    if let Some(table) = signature_table {
+        for name in table.classes.keys() {
+            layout.view(&lifted.metadata).class(name);
+        }
+        layout.signature_table = Some(table);
+    }
     verify_spliterator_streams(layout.view(&lifted.metadata), &lifted.metadata, &reach);
     Ok((layout, reach))
 }
@@ -730,28 +758,60 @@ fn verify_spliterator_streams(layouts: Layouts, metadata: &ProgramMetadata, reac
     }
 }
 
-/// Lays out each class whose tables codegen reads without lowering naming it: every
-/// instantiated or initialized class, the owner of every compiled method, and the classes the
-/// runtime creates. Lowering lays out any other class it names, and codegen emits metadata for
-/// the classes laid out.
-fn lay_out_emitted_classes(layout: &ProgramLayout, lifted: &LiftedProgram, reach: &Reachability) {
-    let layouts = layout.view(&lifted.metadata);
+/// The classes that codegen reads tables of without lowering naming them: every instantiated or
+/// initialized class, the owner of every compiled method, and the classes the runtime creates.
+fn emitted_classes<'a>(
+    lifted: &'a LiftedProgram,
+    reach: &'a Reachability,
+) -> impl Iterator<Item = &'a str> {
     let owners = reach
         .methods
         .iter()
         .filter_map(|symbol| lifted.func_methods.get(symbol))
         .map(|method| method.class.as_str());
     let runtime = layout::RUNTIME_CLASSES.iter().map(|&(class, _)| class);
-    for class in reach
+    reach
         .instantiated
         .iter()
         .chain(&reach.initialized)
         .map(String::as_str)
         .chain(owners)
         .chain(runtime)
-    {
+}
+
+/// Lays out [`emitted_classes`]. Lowering lays out any other class it names, and codegen emits
+/// metadata for the classes laid out.
+fn lay_out_emitted_classes(layout: &ProgramLayout, lifted: &LiftedProgram, reach: &Reachability) {
+    let layouts = layout.view(&lifted.metadata);
+    for class in emitted_classes(lifted, reach) {
         layouts.class(class);
     }
+}
+
+/// The classes and array types that a `Class` object can stand for, short of those reached
+/// through another's supertypes or signature: [`emitted_classes`], class literals, and array
+/// types with their elements.
+fn class_object_classes(
+    ctx: &Context,
+    lifted: &LiftedProgram,
+    reach: &Reachability,
+    array_types: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut classes: BTreeSet<String> = emitted_classes(lifted, reach)
+        .map(str::to_owned)
+        .chain(array_types.iter().cloned())
+        .collect();
+    for op in lifted.module.get_body(ctx, 0).deref(ctx).iter(ctx) {
+        let Some(func) = Operation::get_op::<FuncOp>(op, ctx) else {
+            continue;
+        };
+        for block in func.get_region(ctx).deref(ctx).iter(ctx) {
+            classes.extend(block.deref(ctx).iter(ctx).filter_map(|op| {
+                Operation::get_op::<JavaConstClassOp>(op, ctx).map(|c| c.class_name(ctx))
+            }));
+        }
+    }
+    classes
 }
 
 /// What the binary holds besides the code reachable from the entry point.

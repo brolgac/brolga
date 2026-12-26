@@ -75,6 +75,7 @@ use pliron::{
 use self::emit::{CodegenCx, DispatchTrap, EmitCranelift, Host, ModuleCodegenState, ModuleEmitter};
 pub use self::jit_module::JitModule;
 use crate::lowering::ARRAY_RECORDS_SYMBOL;
+use crate::signatures::{self, SignatureTable};
 use crate::{
     CompilerError,
     jrt_dialect::{
@@ -715,6 +716,7 @@ fn emit_to_module<M: Module>(
         continuations,
         frames,
         resource_table,
+        signature_table: None,
         string_globals: Vec::new(),
         init_records: BTreeMap::new(),
     };
@@ -920,6 +922,14 @@ fn emit_to_module<M: Module>(
         "(Ljava/lang/Class;I)Ljava/lang/Object;",
     )) {
         emit_array_records(module, layout, &state.meta_datas)?;
+    }
+    if let Some(table) = &layout.signature_table {
+        state.signature_table = Some(emit_signature_table(
+            module,
+            layout,
+            table,
+            &state.meta_datas,
+        )?);
     }
     let entries: Vec<(FuncId, String)> = entry_ids
         .into_iter()
@@ -1322,6 +1332,10 @@ fn emit_all_class_metadata<M: Module>(
             .get(&cls.class_name)
             .map(|own| class_relations::define(module, &cls.meta_symbol, own, meta_datas))
             .transpose()?;
+        let record = layout
+            .signature_table
+            .as_ref()
+            .map_or(0, |table| signature_record(table, &cls.class_name));
         emit_class_meta(
             module,
             cls,
@@ -1334,6 +1348,7 @@ fn emit_all_class_metadata<M: Module>(
             names,
             simple_tail,
             own,
+            record,
         )?;
     }
 
@@ -1518,6 +1533,7 @@ fn emit_class_meta<M: Module>(
     names: Option<&DeclaredNames>,
     simple_tail: u32,
     relations: Option<DataId>,
+    signature_record: u32,
 ) -> Result<(), CompilerError> {
     let name_sym = format!("{}_name", cls.meta_symbol);
     let mut name_bytes = cls.class_name.as_bytes().to_vec();
@@ -1616,6 +1632,11 @@ fn emit_class_meta<M: Module>(
     );
     write_le_u32(
         &mut bytes,
+        offset_of!(ClassMeta, elem_size),
+        signature_record,
+    );
+    write_le_u32(
+        &mut bytes,
         offset_of!(ClassMeta, instance_size),
         cls.instance_size,
     );
@@ -1688,6 +1709,64 @@ fn emit_class_meta<M: Module>(
 }
 
 const CLASS_CLASS: &str = "java/lang/Class";
+
+/// Emits the table `brolga_rt::signatures` reads, laid out as its module documentation says.
+fn emit_signature_table<M: Module>(
+    module: &mut M,
+    layout: &ProgramLayout,
+    table: &SignatureTable,
+    meta_datas: &FxHashMap<String, DataId>,
+) -> Result<DataId, CompilerError> {
+    let codegen = |e: cranelift_module::ModuleError| CompilerError::Codegen(e.to_string());
+    let id = module
+        .declare_data("jrt_signature_table", Linkage::Local, false, false)
+        .map_err(codegen)?;
+    let header = signatures::HEADER;
+    let mut raw = vec![0; header + 8 * table.references.len()];
+    raw.extend_from_slice(&table.records);
+    let message = signatures::MISSING_ENTRY;
+    for (word, value) in [
+        signature_record(table, CLASS_CLASS),
+        u32::try_from(table.references.len()).expect("classes are counted in 32 bits"),
+        u32::try_from(raw.len()).expect("the table's size was checked"),
+        u32::try_from(message.len()).expect("the message is short"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        write_le_u32(&mut raw, 4 * word, value);
+    }
+    raw.extend_from_slice(message);
+    let mut desc = DataDescription::new();
+    desc.set_align(8);
+    desc.define(raw.into_boxed_slice());
+    for (index, name) in table.references.iter().enumerate() {
+        let symbol = if name.starts_with('[') {
+            let array = layout.array(name);
+            &array
+                .expect("a referenced array type is laid out")
+                .meta_symbol
+        } else {
+            let class = layout.laid_out_class(name);
+            &class.expect("a referenced class is laid out").meta_symbol
+        };
+        let value = module.declare_data_in_data(meta_datas[symbol], &mut desc);
+        desc.write_data_addr(offset_u32(header + 8 * index), value, 0);
+    }
+    module.define_data(id, &desc).map_err(codegen)?;
+    Ok(id)
+}
+
+/// What the record of `class` holds in `ClassMeta::elem_size`, which only arrays otherwise use:
+/// 0 for a class the table has no answer for, 1 for one with no record, and otherwise the
+/// record's offset plus 2.
+fn signature_record(table: &SignatureTable, class: &str) -> u32 {
+    match table.classes.get(class) {
+        None => 0,
+        Some(None) => 1,
+        Some(Some(at)) => at.checked_add(2).expect("the table's size was checked"),
+    }
+}
 
 /// Emits the itable of the class `class_name`, whose entries `placed` holds by slot. In a class
 /// that `may_be_empty`, a slot with no method, or with one that was removed, stays empty.
@@ -3543,6 +3622,7 @@ mod tests {
             continuations: FxHashSet::default(),
             frames: JrtFrames::default(),
             resource_table: None,
+            signature_table: None,
             string_globals: Vec::new(),
             init_records: BTreeMap::new(),
         }

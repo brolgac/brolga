@@ -1,8 +1,8 @@
-import java.lang.reflect.GenericDeclaration;
+import java.lang.reflect.TypeVariable;
 
-public class GenericSignatures {
+public class GenericSignatures<T> {
     public static void main(String[] args) {
-        GenericDeclaration declaration = GenericSignatures.class;
-        System.out.println(declaration.getTypeParameters().length);
+        TypeVariable<?> variable = GenericSignatures.class.getTypeParameters()[0];
+        System.out.println(variable.getGenericDeclaration());
     }
 }

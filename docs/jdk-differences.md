@@ -21,6 +21,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | Not planned | Use instead |
 | --- | --- |
 | JNI (`native` methods) | `java.lang.foreign` to call native code |
+| `TypeVariable.getGenericDeclaration` | Start from the class whose `getTypeParameters` lists the variable, and keep that class beside the variable |
 | Reflection | Code generated at build time, as an annotation processor writes it, which calls the members directly and runs on a JVM too |
 | Hijrah calendar | A JVM |
 | `SecurityManager` | Nothing. The JDK has disabled or removed it too |
@@ -66,7 +67,6 @@ A program that uses a missing class or member does not build, and the compiler n
 | `javax.script` and JShell | [#442](https://github.com/brolgac/brolga/issues/442) |
 | `java.util.prefs.Preferences` | [#443](https://github.com/brolgac/brolga/issues/443) |
 | `javax.lang.model` | [#444](https://github.com/brolgac/brolga/issues/444) |
-| Generic signatures at run time | [#718](https://github.com/brolgac/brolga/issues/718) |
 | `java.time` text in other locales | [#474](https://github.com/brolgac/brolga/issues/474) |
 <!-- left-out:end -->
 
@@ -78,6 +78,10 @@ Where a program can print or do something other than on OpenJDK. Each decision r
 | Feature | Difference | Decision | JDK page |
 | --- | --- | --- | --- |
 | TCP sockets | `supportedOptions` of `Socket` and `ServerSocket` lists the options of `StandardSocketOptions` that they take, and none of the `jdk.net` options the JVM adds. | [0182](decisions/0182-sockets-wait-in-one-poller-and-files-stay-direct-calls.md) | — |
+| Generic signatures at run time | `getGenericSuperclass` returns null for an interface whose signature cannot be read, where OpenJDK throws `GenericSignatureFormatError`. | [0229](decisions/0229-generic-signatures.md) | [java.lang.Class](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html) |
+| Generic signatures at run time | A signature whose type argument lists and member type suffixes nest more than 100 deep cannot be read: asking for it throws `GenericSignatureFormatError`, with a message that names the bound. The program builds. | [0229](decisions/0229-generic-signatures.md) | — |
+| Generic signatures at run time | Some class files that OpenJDK refuses to load with `ClassFormatError` build: an illegal class or method name in an `EnclosingMethod`, `InnerClasses` or `NestMembers` attribute, an `EnclosingMethod` descriptor that names an empty class or has more than 255 dimensions, an array class as an outer class, and a `NestMembers` index that names no class. Such a class answers as far as its attributes can be read. `javac` writes none of these. | [0229](decisions/0229-generic-signatures.md) | — |
+| Generic signatures at run time | Where an `InnerClasses` attribute names an outer class that does not list the member, OpenJDK throws `IncompatibleClassChangeError`. Here the outer class is used as named. Class files compiled together agree. | [0229](decisions/0229-generic-signatures.md) | — |
 | Atomics and `ConcurrentHashMap` | A `ConcurrentHashMap` iterates in insertion order, the same on every run and in every build. OpenJDK's order follows the keys' hash codes. | [0125](decisions/0125-concurrent-hash-map-and-atomics-hold-across-switches.md) | [java.util.concurrent.ConcurrentHashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html) |
 | `HashMap` and `HashSet` | Nine or more keys that share a bucket can iterate in another order than OpenJDK's, in a table of 64 buckets or more. | [0005](decisions/0005-hashmap-iteration-order.md) | [java.util.HashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashMap.html) |
 | Library classes shared between threads | `Properties` hands out its keys in the order of the `Hashtable` it extends, in `toString`, `list`, `keySet` and `storeToXML`. OpenJDK's order is another one. `store` sorts the keys on both, as documented. | [0068](decisions/0068-properties-order-not-matched.md) | [java.util.Set](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html) |
