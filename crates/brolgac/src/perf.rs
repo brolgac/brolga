@@ -16,10 +16,10 @@ use brolga_frontend::{
     FindingCategory, FindingLocation, LiftedProgram, MethodId,
     java_dialect::{
         ElemKind, JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaCheckCastOp,
-        JavaConstIntOp, JavaConstLongOp, JavaConstStringOp, JavaGetFieldOp, JavaInstanceOfOp,
-        JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp,
-        JavaNewOp, JavaPutFieldOp,
+        JavaConstIntOp, JavaConstLongOp, JavaGetFieldOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
+        JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaNewOp, JavaPutFieldOp,
     },
+    shown_name,
 };
 use pliron::{
     basic_block::BasicBlock,
@@ -115,10 +115,10 @@ pub const FEATURE_TABLE: &[FeatureEntry] = &[
         kind: PerfKind::RegexCompiledPerCall,
         category: FindingCategory::InherentlySlow,
         reason: "String.matches, replaceAll, replaceFirst, splitWithDelimiters and \
-                 Pattern.matches compile the regular expression on every call, here and on the \
-                 JVM, and so does split when its pattern is more than one literal character; \
-                 compile it once into a static final Pattern. A judgment: a compiler could \
-                 cache a constant pattern, but the program asks for the work and the fix is local",
+                 Pattern.matches compile a regular expression that is not a constant where they \
+                 are called on every call; compile it once and keep the Pattern. A judgment: the \
+                 program asks for the work and the fix is local. A constant one is kept and used \
+                 again while it is among the 64 the table holds",
     },
     FeatureEntry {
         kind: PerfKind::FormatParsedPerCall,
@@ -347,6 +347,7 @@ fn written_feature(owner: &str, name: &str, descriptor: &str) -> Option<PerfKind
     ];
     match (owner, name) {
         (_, "valueOf") if BOXES.contains(&(owner, descriptor)) => Some(PerfKind::Boxing),
+        // The lifter renames the calls with a constant expression, which keep their pattern.
         ("java/lang/String", "matches" | "replaceAll" | "replaceFirst" | "splitWithDelimiters")
         | ("java/util/regex/Pattern", "matches") => Some(PerfKind::RegexCompiledPerCall),
         ("java/lang/String", "format" | "formatted")
@@ -355,28 +356,6 @@ fn written_feature(owner: &str, name: &str, descriptor: &str) -> Option<PerfKind
         }
         _ => None,
     }
-}
-
-/// Whether `split` compiles its pattern: true when the pattern is a constant other than one
-/// literal character. Mirrors `String.literalChar` in the class library, which splits on one
-/// literal character without a regular expression. A pattern that is not a constant is not
-/// reported.
-fn split_compiles(ctx: &Context, call: Ptr<Operation>) -> bool {
-    let pattern = call.deref(ctx).get_operand(1);
-    let DefiningEntity::Op(def) = pattern.defining_entity() else {
-        return false;
-    };
-    let Some(constant) = Operation::get_op::<JavaConstStringOp>(def, ctx) else {
-        return false;
-    };
-    const BACKSLASH: u16 = b'\\' as u16;
-    let units = constant.units(ctx);
-    let literal = match units[..] {
-        [c] => char::from_u32(u32::from(c)).is_some_and(|c| !".$|()[{^?*+\\".contains(c)),
-        [BACKSLASH, c] => u8::try_from(c).is_ok_and(|c| c.is_ascii() && !c.is_ascii_alphanumeric()),
-        _ => false,
-    };
-    !literal
 }
 
 /// Whether the `valueOf` call `call` of box class `owner` boxes a constant that the class's
@@ -461,13 +440,7 @@ pub(crate) fn written_features(ctx: &Context, lifted: &LiftedProgram) -> Vec<Raw
                     });
                     continue;
                 }
-                let split =
-                    owner == "java/lang/String" && name == "split" && split_compiles(ctx, op);
-                let kind = if split {
-                    PerfKind::RegexCompiledPerCall
-                } else if let Some(kind) = written_feature(&owner, &name, &descriptor) {
-                    kind
-                } else {
+                let Some(kind) = written_feature(&owner, &name, &descriptor) else {
                     continue;
                 };
                 if kind == PerfKind::Boxing && boxes_a_cached_constant(ctx, op, &owner) {
@@ -599,6 +572,7 @@ pub(crate) fn final_findings(
                 }
 
                 if let Some((owner, name, _)) = callee(ctx, op) {
+                    let name = shown_name(&owner, &name);
                     let call = format!("{}.{name}", java_name(&owner));
                     if Operation::is_op::<JavaInvokeInterfaceOp>(op, ctx) {
                         push(

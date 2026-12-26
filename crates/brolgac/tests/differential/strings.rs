@@ -13,7 +13,7 @@ use super::common::{
     CachedJavac, assert_fixture_parity_all_modes, assert_fixture_parity_with_stdin,
     collect_files_with_ext, compile_and_run_classpath, compile_program_to_executable_with_opts,
     java_classpath, javac_command, run_fixture_natively, run_tool, runtime_staticlib, stdin_file,
-    stdlib_classes, under_asan, under_gc_stress, workspace_root,
+    stdlib_classes, stdlib_dir, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{oracle, regex_battery, test_program};
 
@@ -198,6 +198,165 @@ fn regex_lookbehind_agrees_with_a_forward_match() {
 #[test]
 fn match_result_group_names_match_the_jvm() {
     assert_fixture_parity_all_modes("MatchResultNames", &[]);
+}
+
+#[test]
+fn regex_calls_with_a_kept_pattern_match_openjdk() {
+    assert_fixture_parity_all_modes("KeptPatterns", &[]);
+}
+
+/// The variant that keeps a compiled pattern is linked where an expression is a constant, and
+/// not where only the program chooses it. The fixture's output is the same either way.
+#[test]
+fn only_a_regex_call_with_a_constant_expression_keeps_its_pattern() {
+    let symbol = brolga_frontend::mangle_method_symbol(
+        "java/lang/String",
+        "__jrtMatches",
+        "(Ljava/lang/String;)Z",
+    );
+    for (expression, kept) in [("\"a+\"", true), ("args[0]", false)] {
+        let work = TempDir::new().expect("failed to create temp dir");
+        fs::write(
+            work.path().join("Call.java"),
+            format!(
+                "public class Call {{ public static void main(String[] args) {{ \
+                 System.out.println(\"aa\".matches({expression})); }} }}"
+            ),
+        )
+        .expect("failed to write the source");
+        run_tool(work.path(), "javac", &["-d", ".", "Call.java"]);
+        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(work.path())
+            .args(["-cp", ".", "--main", "Call", "--dump-ir", "-o", "call"])
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib())
+            .output()
+            .expect("failed to run brolgac");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let ir = String::from_utf8_lossy(&out.stdout);
+        // A method that nothing reaches leaves only a `jrt.removed_method` line.
+        let linked = ir
+            .lines()
+            .any(|line| line.contains(&symbol) && !line.contains("jrt.removed_method"));
+        assert_eq!(linked, kept, "{expression}");
+    }
+}
+
+/// Every report names a method the program called, and never the variant or the helper that
+/// the library has for a constant expression.
+#[test]
+fn no_report_shows_the_methods_behind_a_constant_regex() {
+    let work = TempDir::new().expect("failed to create temp dir");
+    fs::write(
+        work.path().join("Reports.java"),
+        r#"import java.util.regex.Pattern;
+
+public class Reports {
+    public static void main(String[] args) {
+        constant();
+        chosen(args[0]);
+    }
+
+    static void constant() {
+        System.out.println("a".matches("a+"));
+        System.out.println("a b".split(" +").length);
+        System.out.println("a b".split(" +", 2).length);
+        System.out.println("a b".splitWithDelimiters(" +", 0).length);
+        System.out.println("aa".replaceAll("a+", "b"));
+        System.out.println("aa".replaceFirst("a+", "b"));
+        System.out.println(Pattern.matches("a+", "aa"));
+    }
+
+    static void chosen(String regex) {
+        System.out.println("a".matches(regex));
+        System.out.println(Pattern.matches(regex, "aa"));
+    }
+}
+"#,
+    )
+    .expect("failed to write the source");
+    run_tool(work.path(), "javac", &["-d", ".", "Reports.java"]);
+    let brolgac = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(work.path())
+            .args(["-cp", ".", "--main", "Reports"])
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib())
+            .args(args)
+            .output()
+            .expect("failed to run brolgac");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // A query that names several methods fails and still prints its answer.
+        let ambiguous = text.contains("\"ambiguous_method\"");
+        assert!(out.status.success() || ambiguous, "{args:?}: {text}");
+        assert!(!text.contains("__jrt"), "{args:?}: {text}");
+        text
+    };
+    for format in ["--format=text", "--format=json"] {
+        brolgac(&["--check", "--perf", format]);
+        brolgac(&["-o", "reports", "--size-drivers=100", format]);
+        for target in ["java.util.regex.RegexParser", "java.util.regex.Pattern"] {
+            let why = format!("--why={target}");
+            brolgac(&["--check", &why, format]);
+        }
+    }
+    brolgac(&["--check", "--check-exceptions=transitive"]);
+    brolgac(&["--check", "--throws-all"]);
+    let query = |method: &str| -> serde_json::Value {
+        let text = brolgac(&["--check", &format!("--throws={method}")]);
+        serde_json::from_str(&text).expect("a query answers in JSON")
+    };
+    for method in [
+        "java.lang.String.matches",
+        "java.lang.String.splitWithDelimiters",
+        "java.lang.String.replaceAll",
+        "java.lang.String.replaceFirst",
+        "java.util.regex.Pattern.matches",
+        "java.util.regex.Pattern.compile(Ljava/lang/String;)Ljava/util/regex/Pattern;",
+    ] {
+        let answer = query(method);
+        assert_eq!(answer["status"], "ok", "{method}: {answer}");
+    }
+    // One candidate for each overload that the program can name.
+    let split = query("java.lang.String.split");
+    assert_eq!(
+        split["error"]["candidates"].as_array().map(Vec::len),
+        Some(2),
+        "{split}"
+    );
+}
+
+/// Without a library, the finding names the call as the program wrote it.
+#[test]
+fn a_regex_call_without_a_library_is_named_as_written() {
+    let work = TempDir::new().expect("failed to create temp dir");
+    fs::write(
+        work.path().join("Bare.java"),
+        "public class Bare { public static void main(String[] args) { \
+         System.out.println(\"a\".matches(\"a+\")); } }",
+    )
+    .expect("failed to write the source");
+    run_tool(work.path(), "javac", &["-d", ".", "Bare.java"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .current_dir(work.path())
+        .args(["Bare.class", "--main", "Bare", "--check"])
+        .output()
+        .expect("failed to run brolgac");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("java.lang.String.matches(String)"), "{text}");
+    assert!(!text.contains("__jrt"), "{text}");
 }
 
 #[test]

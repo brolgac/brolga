@@ -27,6 +27,11 @@ public final class Pattern implements Serializable {
 
     private static final int ALL_FLAGS = 0x1FF;
 
+    private static final int KEPT = 64;
+
+    /** The patterns that {@link #__jrtKept} holds, in sets of two with the newer one first. */
+    private static Pattern[] kept;
+
     private final String pattern;
     private final int flags;
     final transient RegexCode code;
@@ -59,6 +64,35 @@ public final class Pattern implements Serializable {
         return new Pattern(Objects.requireNonNull(regex), flags);
     }
 
+    /**
+     * The pattern without flags for a constant {@code regex}, for a caller that does not let it
+     * escape. The same object may serve many calls. A constant is one string object, so the
+     * lookup compares by identity.
+     */
+    public static Pattern __jrtKept(String regex) {
+        // Two tasks in here at once can only compile twice or drop an entry: each returns its own
+        // local, and a slot is null or a finished pattern.
+        int hash = Objects.requireNonNull(regex).hashCode();
+        Pattern[] table = kept;
+        if (table == null) {
+            // Made here and not in a class initializer, which an OutOfMemoryError would leave failed.
+            kept = table = new Pattern[KEPT];
+        }
+        int set = (hash ^ (hash >>> 16)) & (KEPT - 2);
+        Pattern newer = table[set];
+        if (newer != null && newer.pattern == regex) {
+            return newer;
+        }
+        Pattern older = table[set + 1];
+        if (older != null && older.pattern == regex) {
+            return older;
+        }
+        Pattern compiled = compile(regex);
+        table[set + 1] = newer;
+        table[set] = compiled;
+        return compiled;
+    }
+
     public String pattern() {
         return pattern;
     }
@@ -86,6 +120,11 @@ public final class Pattern implements Serializable {
 
     public static boolean matches(String regex, CharSequence input) {
         return compile(regex).matcher(input).matches();
+    }
+
+    /** {@link #matches} for a constant expression: the lifter renames such calls. */
+    public static boolean __jrtMatches(String regex, CharSequence input) {
+        return __jrtKept(regex).matcher(input).matches();
     }
 
     public String[] split(CharSequence input, int limit) {

@@ -11,7 +11,7 @@ use std::{
 use brolga_frontend::{
     CallKind, CheckedClassInfo, CheckedMethodInfo, Finding, FindingCategory, FindingKind,
     FindingLocation, LiftedProgram, MethodId, lift_program_bytes_for_check_with_stdlib,
-    mangle_method_symbol,
+    mangle_method_symbol, shown_name,
 };
 use pliron::context::Context;
 use serde::Serialize;
@@ -691,11 +691,23 @@ pub fn build_check_report(
             .copied()
             .expect("every checked class must be classified");
 
+        // Findings are located by the shown name, under which a variant and the method it
+        // stands in for are one.
         let mut sorted_methods = cls.methods.clone();
+        for method in &mut sorted_methods {
+            method.name = shown_name(&cls.name, &method.name).to_owned();
+        }
         sorted_methods.sort_by(|a, b| {
             a.name
                 .cmp(&b.name)
                 .then_with(|| a.descriptor.cmp(&b.descriptor))
+        });
+        sorted_methods.dedup_by(|later, kept| {
+            let same = (&later.name, &later.descriptor) == (&kept.name, &kept.descriptor);
+            if same {
+                kept.partially_analyzed |= later.partially_analyzed;
+            }
+            same
         });
 
         let mut method_reports = Vec::with_capacity(sorted_methods.len());

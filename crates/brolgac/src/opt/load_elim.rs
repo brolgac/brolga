@@ -68,6 +68,7 @@ use brolga_frontend::{
         JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp, JavaViewLoadOp,
         JavaViewStoreOp,
     },
+    shown_name,
 };
 use pliron::{
     basic_block::BasicBlock,
@@ -1068,6 +1069,7 @@ impl<'a> FuncPass<'a> {
                 class: label.class_name(ctx),
             }
         } else if let Some((owner, name, _)) = crate::perf::callee(ctx, at) {
+            let name = shown_name(&owner, &name).to_owned();
             LoadKiller::Call { owner, name }
         } else {
             LoadKiller::Other {
