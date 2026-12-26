@@ -1262,6 +1262,26 @@ fn week_pattern_letters_and_aligned_weeks_match_openjdk() {
     assert_fixture_parity_all_modes("TimeWeekDates", &[]);
 }
 
+#[test]
+fn week_letters_parse_next_to_numbers_like_openjdk() {
+    assert_fixture_parity_all_modes("TimeWeekLetterParsing", &[]);
+}
+
+#[test]
+fn week_letters_format_like_openjdk() {
+    assert_fixture_parity_all_modes("TimeWeekLetterFormatting", &[]);
+}
+
+#[test]
+fn week_letters_on_custom_values_format_like_openjdk() {
+    assert_fixture_parity_all_modes("TimeWeekLetterCustomValues", &[]);
+}
+
+#[test]
+fn wide_numbers_format_like_openjdk() {
+    assert_fixture_parity_all_modes("TimeWideNumbers", &[]);
+}
+
 /// `resolveDate` documents that the day of the week is the next or same one once the weeks are
 /// added, and `WeekFields` that smart mode takes a week 53 into the following year. A JVM counts
 /// the day of the week as days and refuses the week.
@@ -1544,6 +1564,30 @@ fn zone_name_parsing_matches_openjdk() {
 #[test]
 fn zone_name_offsets_match_openjdk() {
     assert_fixture_parity_all_modes("ZoneNameOffsets", &[("TZ", "UTC")]);
+}
+
+/// Every offset style followed by every kind of element, read back, and what each reads from other texts.
+#[test]
+fn time_offset_patterns_match_openjdk() {
+    assert_fixture_parity_all_modes("TimeOffsetPatterns", &[]);
+}
+
+/// Where a parse fails and what it says: fractions, invalid fields, day periods, quarters and zones.
+#[test]
+fn time_parse_faults_match_openjdk() {
+    assert_fixture_parity_all_modes("TimeParseFaults", &[]);
+}
+
+/// Zone letters and `TimeZone` names for offsets under a second, under a minute and past 100 hours.
+#[test]
+fn zone_sign_limits_match_openjdk() {
+    assert_fixture_parity_all_modes("ZoneSignLimits", &[]);
+}
+
+/// Counts of `B` and `v` letters that no pattern takes, and month names that are null.
+#[test]
+fn pattern_letter_counts_and_null_months_match_openjdk() {
+    assert_fixture_parity_all_modes("PatternLetters", &[]);
 }
 
 #[test]

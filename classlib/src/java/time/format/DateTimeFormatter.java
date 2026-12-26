@@ -336,7 +336,9 @@ public final class DateTimeFormatter {
         ISO_OFFSET_DATE_TIME = new DateTimeFormatterBuilder()
             .parseCaseInsensitive()
             .append(ISO_LOCAL_DATE_TIME)
+            .parseLenient()
             .appendOffsetId()
+            .parseStrict()
             .toFormatter(ResolverStyle.STRICT).withChronology(IsoChronology.INSTANCE);
     }
 
