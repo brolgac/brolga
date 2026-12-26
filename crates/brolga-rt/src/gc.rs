@@ -77,7 +77,8 @@ pub const EMPTY_EULER_INTERVAL: (u32, u32) = (1, 0);
 /// Runtime metadata emitted per class and array type by `brolgac` (96 bytes, 8-byte aligned).
 /// Field layout and offsets are part of the ABI contract with `brolgac/src/codegen.rs`.
 ///
-/// Every array type has its own record. A reference array's `component_meta` is its element
+/// Every array type has its own record. A record that is not an array uses `component_meta` for
+/// its [`ClassRelations`]. A reference array's `component_meta` is its element
 /// class, and `[elem_euler_in, elem_euler_out]` is that class's Euler interval, which a stored
 /// element's `euler_in` must fall in to pass the inline store check. The interval is
 /// `[u32::MAX, u32::MAX]`, which no class matches, when the element class is an interface.
@@ -104,6 +105,44 @@ pub struct ClassMeta {
 
 // SAFETY: ClassMeta records are immutable read-only descriptors with static lifetime.
 unsafe impl Sync for ClassMeta {}
+
+/// The declaration facts a class's `Class` object reports, in a program that asks for them. The
+/// record of a class that is not an array points to one with `component_meta`, or holds null
+/// when there is nothing to say. `interface_count` pointers to the records of the direct
+/// superinterfaces, in declaration order, follow the fields.
+#[repr(C)]
+pub struct ClassRelations {
+    /// The immediately enclosing class, or null.
+    pub enclosing: *const ClassMeta,
+    /// One of the `NESTING_` values.
+    pub nesting: u32,
+    pub interface_count: u32,
+    /// Why a JVM cannot load the immediately enclosing class, or null.
+    pub enclosing_fault: *const LoadFault,
+    /// The same for the first class of the chain that `getCanonicalName` walks, or null.
+    pub canonical_fault: *const LoadFault,
+}
+
+/// Why a class a record names cannot be loaded. `len` bytes of UTF-8 follow the fields: the
+/// missing class's internal name, or the message of the other error.
+#[repr(C)]
+pub struct LoadFault {
+    /// One of the `FAULT_` values.
+    pub kind: u32,
+    pub len: u32,
+}
+
+/// No fault.
+pub const FAULT_NONE: u32 = 0;
+/// A class is missing: `NoClassDefFoundError`.
+pub const FAULT_MISSING: u32 = 1;
+/// A supertype is of the wrong kind: `IncompatibleClassChangeError`.
+pub const FAULT_INCOMPATIBLE: u32 = 2;
+
+pub const NESTING_TOP_LEVEL: u32 = 0;
+pub const NESTING_MEMBER: u32 = 1;
+pub const NESTING_LOCAL: u32 = 2;
+pub const NESTING_ANONYMOUS: u32 = 3;
 
 /// Common 8-byte header at offset 0 of every heap-allocated Java object.
 #[repr(C)]
@@ -794,6 +833,8 @@ pub(crate) struct GcState {
     /// Interned strings, keyed by their UTF-16 code units.
     interned_strings: Option<HashMap<Vec<u16>, Interned>>,
     class_objects: Option<HashMap<usize, *mut JrtObjectHeader>>,
+    /// How many entries `class_objects` has room promised for.
+    class_object_slots: usize,
     enum_values: Option<HashMap<usize, EnumValues>>,
     exception_metas: RuntimeClassMetas,
     gc_threshold: usize,
@@ -841,6 +882,7 @@ impl GcState {
             global_roots: Vec::new(),
             interned_strings: None,
             class_objects: None,
+            class_object_slots: 0,
             enum_values: None,
             exception_metas: RuntimeClassMetas::new_const(),
             gc_threshold: INITIAL_GC_THRESHOLD,
@@ -3057,11 +3099,57 @@ const RUNTIME_DEFINED_CLASSES: usize = 32;
 /// `X.class` can never fail for want of Rust memory.
 pub fn reserve_class_objects(count: usize) {
     with_gc(|state| {
+        state.class_object_slots = count + RUNTIME_DEFINED_CLASSES;
         state
             .class_objects
             .get_or_insert_with(HashMap::new)
-            .reserve(count + RUNTIME_DEFINED_CLASSES);
+            .reserve(state.class_object_slots);
     });
+}
+
+/// Makes and caches the `Class` object of a record built at run time, before anything can ask
+/// for it, so that asking allocates nothing. False, with the cache as it was, when the table
+/// cannot take another entry or the Java heap the object.
+pub(crate) fn add_class_object(
+    class_meta: *const ClassMeta,
+    target_meta: *const ClassMeta,
+) -> bool {
+    let entry_fp = current_frame_pointer();
+    with_gc(|state| {
+        let slots = state.class_object_slots + 1;
+        let table = state.class_objects.get_or_insert_with(HashMap::new);
+        // Room for this record and for every one not yet asked about.
+        if table
+            .try_reserve(slots.saturating_sub(table.len()).max(1))
+            .is_err()
+        {
+            return false;
+        }
+        let obj = alloc_raw(state, size_of::<JrtClassHeader>(), entry_fp);
+        if obj.is_null() {
+            return false;
+        }
+        // SAFETY: `obj` was just allocated, zeroed, with `size_of::<JrtClassHeader>()` bytes.
+        let header = unsafe { &mut *obj.cast::<JrtClassHeader>() };
+        fill_class(header, class_meta, target_meta);
+        state
+            .class_objects
+            .get_or_insert_with(HashMap::new)
+            .insert(target_meta.addr(), obj);
+        state.class_object_slots = slots;
+        true
+    })
+}
+
+/// Writes the fields of a new `Class` object.
+fn fill_class(
+    header: &mut JrtClassHeader,
+    class_meta: *const ClassMeta,
+    target_meta: *const ClassMeta,
+) {
+    header.class_meta = class_meta;
+    header.target_meta = target_meta;
+    header.enum_constants_unassigned = false;
 }
 
 /// Returns an interned `java.lang.String` for a UTF-8 constant pool literal, or null with
@@ -3186,15 +3274,11 @@ pub fn get_or_alloc_class_object(
         }
         let obj = alloc_raw(state, std::mem::size_of::<JrtClassHeader>(), entry_fp);
         state.reserve_depth -= 1;
-        // The table was sized for every class record (`reserve_class_objects`), so this insert
-        // does not allocate.
-        // SAFETY: `obj` was just allocated with `size_of::<JrtClassHeader>()` bytes.
-        unsafe {
-            let hdr = obj as *mut JrtClassHeader;
-            (*hdr).class_meta = class_meta;
-            (*hdr).target_meta = target_meta;
-            (*hdr).enum_constants_unassigned = false;
-        }
+        // The table has room for every class record (`class_object_slots`), so this insert does
+        // not allocate.
+        // SAFETY: `obj` was just allocated, zeroed, with `size_of::<JrtClassHeader>()` bytes.
+        let header = unsafe { &mut *obj.cast::<JrtClassHeader>() };
+        fill_class(header, class_meta, target_meta);
         state
             .class_objects
             .get_or_insert_with(HashMap::new)

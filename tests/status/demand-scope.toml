@@ -134,20 +134,42 @@ packages = ["javax"]
 
 # ---- deferred past 0.1 ------------------------------------------------------------------------
 
-# The parts of `java.lang.reflect` that decision 0154 keeps planned or leaves unsettled: arrays,
-# modifiers, dynamic proxies and generic types. This rule comes before the one that declines the
+# The type interfaces of `java.lang.reflect` exist (#717), but for the two members that read a
+# generic signature or an annotation.
+[[rule]]
+bucket = "deferred"
+reason = "generic signatures (#718)"
+record = "decision 0154"
+classes = ["java.lang.reflect.GenericDeclaration"]
+members = ["getTypeParameters"]
+
+[[rule]]
+bucket = "not_planned"
+reason = "reflective access to members"
+record = "PROGRESS.md, Not Planned table (decision 0154)"
+classes = ["java.lang.reflect.TypeVariable"]
+members = ["getAnnotatedBounds"]
+
+[[rule]]
+bucket = "release"
+reason = "type interfaces"
+record = "issue #717"
+classes = [
+    "java.lang.reflect.Type", "java.lang.reflect.ParameterizedType",
+    "java.lang.reflect.TypeVariable", "java.lang.reflect.WildcardType",
+    "java.lang.reflect.GenericArrayType", "java.lang.reflect.GenericDeclaration",
+]
+
+# The parts of `java.lang.reflect` that decision 0154 keeps planned or leaves unsettled: dynamic
+# proxies and generic types. This rule comes before the one that declines the
 # rest of the package.
 [[rule]]
 bucket = "deferred"
 reason = "reflection that decision 0154 does not decline"
 record = "decision 0154"
 classes = [
-    "java.lang.reflect.Array", "java.lang.reflect.Modifier",
     "java.lang.reflect.Proxy", "java.lang.reflect.InvocationHandler",
     "java.lang.reflect.UndeclaredThrowableException",
-    "java.lang.reflect.Type", "java.lang.reflect.ParameterizedType",
-    "java.lang.reflect.TypeVariable", "java.lang.reflect.WildcardType",
-    "java.lang.reflect.GenericArrayType", "java.lang.reflect.GenericDeclaration",
     "java.lang.reflect.GenericSignatureFormatError",
     "java.lang.reflect.MalformedParameterizedTypeException",
 ]
@@ -223,11 +245,7 @@ bucket = "deferred"
 reason = "reflection"
 record = "decision 0153"
 classes = ["java.lang.Class"]
-members = [
-    "asSubclass", "getDeclaringClass", "getEnclosingClass", "getInterfaces", "getTypeName",
-    "isAnnotation", "isAnonymousClass", "isEnum", "isLocalClass", "isMemberClass", "isRecord",
-    "isSynthetic", "getPackage", "getPackageName",
-]
+members = ["getPackage"]
 
 [[rule]]
 bucket = "not_planned"
@@ -240,7 +258,7 @@ bucket = "deferred"
 reason = "reflection"
 record = "decision 0153"
 classes = [
-    "java.lang.Package", "java.lang.ClassValue",
+    "java.lang.Package",
     "java.util.concurrent.atomic.AtomicIntegerFieldUpdater",
     "java.util.concurrent.atomic.AtomicLongFieldUpdater",
     "java.util.concurrent.atomic.AtomicReferenceFieldUpdater",

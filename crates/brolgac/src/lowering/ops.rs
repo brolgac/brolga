@@ -754,7 +754,7 @@ impl LowerToJrt for JavaInstanceOfOp {
         cx.assert_loadable(&target);
         let obj = cx.operand(self, 0);
         let src_res = self.get_result(cx.ctx);
-        if let Some(iface) = cx.layout.interfaces.get(&target) {
+        if let Some(iface) = cx.layout.asked_interface(&target) {
             let check = JrtInstanceOfInterfaceOp::new(cx.ctx, obj, iface.interface_id);
             cx.emit_and_bind(src_res, check);
         } else if let Some(arr) = cx.layout.array(&target) {
@@ -782,7 +782,7 @@ impl LowerToJrt for JavaCheckReceiverOp {
             return Ok(());
         }
         let obj = cx.operand(self, 0);
-        let Some(iface) = cx.layout.interfaces.get(&interface) else {
+        let Some(iface) = cx.layout.asked_interface(&interface) else {
             // Lifting does not report this as it does a type test. The call after the check
             // names the same interface, and lowering that call reports it.
             assert!(
@@ -1275,7 +1275,7 @@ impl LowerToJrt for JavaNonnullFoldCheckOp {
 fn lower_type_test_target(cx: &LowerCx<'_>, target: &str) -> TypeTestTarget {
     cx.assert_loadable(target);
     let layout = cx.layout;
-    if let Some(iface) = layout.interfaces.get(target) {
+    if let Some(iface) = layout.asked_interface(target) {
         TypeTestTarget::Interface {
             interface_id: iface.interface_id,
         }

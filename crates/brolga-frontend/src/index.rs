@@ -27,7 +27,7 @@ use crate::{
     facts::{ClassFacts, StaticValue},
     finding::{BytecodeSite, EnumLabelDefect, MethodId},
     hierarchy::{
-        ClassInfo, ClassOrigin, DeclaredNames, EnumInfo, FieldInfo, MethodInfo, Visibility,
+        ClassInfo, ClassOrigin, DeclaredNames, EnumInfo, FieldInfo, MethodInfo, Nesting, Visibility,
     },
     indy::LambdaSite,
 };
@@ -504,6 +504,13 @@ impl Encoder {
         self.uint(u64::from(*modifiers));
         self.str(&declared_names.simple);
         self.opt_str(declared_names.canonical.as_deref());
+        self.u8(match declared_names.nesting {
+            Nesting::TopLevel => 0,
+            Nesting::Member => 1,
+            Nesting::Local => 2,
+            Nesting::Anonymous => 3,
+        });
+        self.opt_str(declared_names.enclosing.as_deref());
         for fields in [instance_fields, static_fields] {
             self.len(fields.len());
             for FieldInfo {
@@ -857,6 +864,14 @@ impl Decoder<'_> {
         let declared_names = DeclaredNames {
             simple: self.str()?,
             canonical: self.opt(Self::str)?,
+            nesting: match self.u8()? {
+                0 => Nesting::TopLevel,
+                1 => Nesting::Member,
+                2 => Nesting::Local,
+                3 => Nesting::Anonymous,
+                _ => return Err(Malformed),
+            },
+            enclosing: self.opt(Self::str)?,
         };
         let instance_fields = self.list(Self::field)?;
         let static_fields = self.list(Self::field)?;

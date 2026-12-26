@@ -45,7 +45,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | `java.util.zip` compression and archives | [#398](https://github.com/brolgac/brolga/issues/398) |
 | `java.util.jar` | [#423](https://github.com/brolgac/brolga/issues/423) |
 | Soft references and `Cleaner` | [#127](https://github.com/brolgac/brolga/issues/127) |
-| `Class` metadata, `Package` and `ClassValue` | [#448](https://github.com/brolgac/brolga/issues/448), [#451](https://github.com/brolgac/brolga/issues/451) |
+| `Package` | [#448](https://github.com/brolgac/brolga/issues/448) |
 | Atomic field updaters | [#449](https://github.com/brolgac/brolga/issues/449) |
 | Class path resource URLs | [#416](https://github.com/brolgac/brolga/issues/416) |
 | `java.nio.channels` and direct buffers | [#51](https://github.com/brolgac/brolga/issues/51) |
@@ -66,6 +66,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | `javax.script` and JShell | [#442](https://github.com/brolgac/brolga/issues/442) |
 | `java.util.prefs.Preferences` | [#443](https://github.com/brolgac/brolga/issues/443) |
 | `javax.lang.model` | [#444](https://github.com/brolgac/brolga/issues/444) |
+| Generic signatures at run time | [#718](https://github.com/brolgac/brolga/issues/718) |
 | `java.time` text in other locales | [#474](https://github.com/brolgac/brolga/issues/474) |
 <!-- left-out:end -->
 

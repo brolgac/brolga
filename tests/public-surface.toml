@@ -661,6 +661,12 @@ why = "the pages of the two findings of method handle lookups (#379)"
 names = ["DynamicMethodLookup", "MethodLookupReference"]
 
 [[approved]]
+sort = "explanation"
+by = "pending"
+why = "the page of the missing generic signature queries (#718), added with the reflect type interfaces (#717); the implementer proposed the name"
+names = ["GenericSignatures"]
+
+[[approved]]
 sort = "json"
 by = "#437"
 why = "the finding of a field lookup that runs when the program does (#437)"

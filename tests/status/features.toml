@@ -558,16 +558,27 @@ note = "`SoftReference` and `Cleaner` do not exist (deferred past 0.1 by decisio
 probes = [{ file = "SoftReferences", finding = { type = "UnresolvedClass", class = "java/lang/ref/SoftReference" } }]
 
 [[runtime]]
-covers = { classes = ["java/lang/ClassValue", "java/lang/Package", "java/lang/reflect/Array", "java/lang/reflect/Modifier"], members = ["java/lang/Class.getInterfaces", "java/lang/Class.asSubclass", "java/lang/Class.getPackage", "java/lang/Class.isEnum", "java/lang/Class.getEnclosingClass", "java/lang/Class.isAnnotation", "java/lang/Class.isAnonymousClass", "java/lang/Class.isMemberClass", "java/lang/Class.getDeclaringClass", "java/lang/Class.isLocalClass", "java/lang/Class.getPackageName", "java/lang/Class.getTypeName", "java/lang/Class.isRecord", "java/lang/Class.isSynthetic"] }
-issue_by = { "java/lang/reflect/Array" = 451, "java/lang/reflect/Modifier" = 451 }
+name = "`Class` metadata queries and `ClassValue`"
+status = "supported"
+note = "`getInterfaces`, `asSubclass`, `isEnum`, `isRecord`, `isAnnotation`, `isSynthetic`, `getPackageName`, `getTypeName`, `getEnclosingClass`, `getDeclaringClass`, `isMemberClass`, `isLocalClass`, `isAnonymousClass` and `ClassValue`. A program carries interface and nesting data only for the queries it makes. Where the enclosing class is missing or cannot be loaded, the nesting questions, `getSimpleName` and `getCanonicalName` throw as on a JVM; an enclosing class whose superclass is a JDK class that this library lacks counts as missing here, though a JVM loads it. `getInterfaces` leaves out an interface that this class library lacks: `Constable`, `ConstantDesc`, `TypeDescriptor`, `java.nio.file.Watchable` and `java.lang.annotation.Annotation`, so an annotation interface lists none. The same holds for any other JDK interface a class declares and the library lacks."
+fixtures = ["ClassKinds", "ClassLibraryInterfaces", "ClassValues", "ClassMetadataUnused"]
+
+[[runtime]]
+name = "`java.lang.reflect.Array` and `Modifier`"
+status = "supported"
+note = "Every member of both. `Array.newInstance` makes an array of any class or primitive type the program holds, also one no code creates an array of."
+fixtures = ["ReflectArray", "ReflectArrayOrder", "ReflectArrayWrites", "ReflectArrayClasses", "ReflectModifier"]
+
+[[runtime]]
+covers = { classes = ["java/lang/Package"], members = ["java/lang/Class.getPackage"] }
 explain_name = "ClassMetadata"
-name = "`Class` metadata, `Package` and `ClassValue`"
+name = "`Package`"
 status = "missing"
 size = "M"
-library_issues = [448, 451]
+library_issues = [448]
 decision = "0153"
-note = "The remaining `Class` metadata queries (`getInterfaces`, `isEnum`, `isRecord`, `getPackage`, `getEnclosingClass`, `asSubclass` and the rest of the 14 listed in decision 0153), `Package`, `ClassValue`, and `java.lang.reflect.Array` and `Modifier` do not exist. They are deferred past 0.1 by decision 0153. Finding members and annotations is not planned (row \"Reflection\")."
-probes = [{ file = "ClassMetadata", finding = { type = "UnresolvedMethod", owner = "java/lang/Class", name = "getInterfaces" } }]
+note = "`Package` and `Class.getPackage` do not exist. They are deferred past 0.1 by decision 0153. `Class.getPackageName` gives the name. Finding members and annotations is not planned (row \"Reflection\")."
+probes = [{ file = "ClassMetadata", finding = { type = "UnresolvedMethod", owner = "java/lang/Class", name = "getPackage" } }]
 
 [[runtime]]
 covers = { classes = ["java/util/concurrent/atomic/AtomicIntegerFieldUpdater", "java/util/concurrent/atomic/AtomicLongFieldUpdater", "java/util/concurrent/atomic/AtomicReferenceFieldUpdater"] }
@@ -967,6 +978,24 @@ fixtures = ["HashtableCalls", "HashtableChanges", "LockMapBuffer", "LockMapColle
 tests = ["crates/brolgac/tests/differential/runtime.rs::thread_local_random_draws_are_not_changed_by_another_thread", "crates/brolgac/tests/differential/strings.rs::string_buffer_locks_what_the_jvm_locks", "crates/brolgac/tests/differential/collections.rs::synchronized_collections_lock_what_the_jvm_locks", "crates/brolgac/tests/differential/collections.rs::sorted_synchronized_wrappers_lock_what_the_jvm_locks", "crates/brolgac/tests/differential/collections.rs::properties_xml_differs_from_openjdk_where_intended", "crates/brolgac/tests/differential/io.rs::streams_lock_what_the_jvm_locks", "crates/brolgac/tests/differential/runtime/tasks.rs::only_a_program_that_reaches_the_runner_links_the_scheduler", "crates/brolgac/tests/differential/classpath.rs::bundles_loaded_by_two_threads_at_once_find_their_own_classes"]
 
 [[runtime]]
+name = "`java.lang.reflect.Type` and the interfaces below it"
+status = "supported"
+note = "`Type`, `ParameterizedType`, `GenericArrayType`, `TypeVariable`, `WildcardType` and `GenericDeclaration`, for a program's own implementations, and `Class` as a `Type`, a `GenericDeclaration` and an `AnnotatedElement`, with `getTypeName`. No method here returns a generic type of a class or member (row \"Generic signatures at run time\")."
+fixtures = ["ReflectTypes"]
+tests = ["crates/brolgac/tests/differential/language.rs::types_and_class_objects_share_the_reflect_interfaces"]
+
+[[runtime]]
+covers = { members = ["java/lang/Class.getGenericSuperclass", "java/lang/Class.getGenericInterfaces", "java/lang/Class.getTypeParameters", "java/lang/reflect/GenericDeclaration.getTypeParameters"] }
+explain_name = "GenericSignatures"
+name = "Generic signatures at run time"
+status = "missing"
+size = "M"
+library_issues = [718]
+decision = "0154"
+note = "`Class.getGenericSuperclass`, `getGenericInterfaces` and `getTypeParameters`, and `GenericDeclaration.getTypeParameters`, do not exist. Decision 0154 leaves them unsettled."
+probes = [{ file = "GenericSignatures", finding = { type = "UnresolvedMethod", owner = "java/lang/reflect/GenericDeclaration", name = "getTypeParameters" } }]
+
+[[runtime]]
 name = "`Class` objects"
 status = "supported"
 note = "`getClass`, `getName`, `getSimpleName`, `getCanonicalName`, `isInstance`, `cast`, `isArray`, `isInterface`, `isAssignableFrom`, `getModifiers`, component types, enum constants, the primitive `TYPE` classes. Simple and canonical names come from the class's own `InnerClasses` entry, so a `$` inside a declared name (`record Price$USD`) is kept, and a program that asks for neither carries no declared-name data."
@@ -974,13 +1003,13 @@ fixtures = ["ClassNames", "ClassNamesDollar", "ClassQueries", "ArrayTypes", "Box
 tests = ["crates/brolgac/tests/differential/strings.rs::class_names_follow_declared_names_that_contain_a_dollar", "crates/brolgac/tests/differential/strings.rs::only_programs_that_report_class_names_carry_declared_names"]
 
 [[runtime]]
-covers = { classes = ["java/lang/reflect/AccessibleObject", "java/lang/reflect/Constructor", "java/lang/reflect/Executable", "java/lang/reflect/Field", "java/lang/reflect/Method", "java/lang/reflect/Parameter"], members = ["java/lang/Class.getAnnotation", "java/lang/Class.getAnnotations", "java/lang/Class.getConstructor", "java/lang/Class.getConstructors", "java/lang/Class.getDeclaredAnnotations", "java/lang/Class.getDeclaredConstructor", "java/lang/Class.getDeclaredConstructors", "java/lang/Class.getDeclaredField", "java/lang/Class.getDeclaredFields", "java/lang/Class.getDeclaredMethod", "java/lang/Class.getDeclaredMethods", "java/lang/Class.getField", "java/lang/Class.getFields", "java/lang/Class.getMethod", "java/lang/Class.getMethods", "java/lang/Class.isAnnotationPresent"] }
+covers = { classes = ["java/lang/reflect/AccessibleObject", "java/lang/reflect/Constructor", "java/lang/reflect/Executable", "java/lang/reflect/Field", "java/lang/reflect/Method", "java/lang/reflect/Parameter"], members = ["java/lang/Class.getAnnotation", "java/lang/Class.getAnnotations", "java/lang/Class.getConstructor", "java/lang/Class.getConstructors", "java/lang/Class.getDeclaredAnnotations", "java/lang/Class.getDeclaredConstructor", "java/lang/Class.getDeclaredConstructors", "java/lang/Class.getDeclaredField", "java/lang/Class.getDeclaredFields", "java/lang/Class.getDeclaredMethod", "java/lang/Class.getDeclaredMethods", "java/lang/Class.getField", "java/lang/Class.getFields", "java/lang/Class.getMethod", "java/lang/Class.getMethods", "java/lang/Class.isAnnotationPresent", "java/lang/reflect/AnnotatedElement.getAnnotation", "java/lang/reflect/AnnotatedElement.getAnnotations", "java/lang/reflect/AnnotatedElement.getAnnotationsByType", "java/lang/reflect/AnnotatedElement.getDeclaredAnnotation", "java/lang/reflect/AnnotatedElement.getDeclaredAnnotations", "java/lang/reflect/AnnotatedElement.getDeclaredAnnotationsByType", "java/lang/reflect/AnnotatedElement.isAnnotationPresent", "java/lang/reflect/TypeVariable.getAnnotatedBounds"] }
 explain_name = "Reflection"
 name = "Reflection"
 status = "not planned"
 decision = "0154"
 progress = "Reflective access to members"
-note = "Calling a method, reading or writing a field, or constructing an object through `java.lang.reflect`, and finding members or annotations (`java.lang.annotation.Annotation`) at run time, hide from the compiler what a direct call shows it, so such code cannot be optimized as direct code is. `java.lang.reflect` does not exist (including members whose signatures name its types other than `Array` and `Modifier`, which remain planned; see row \"`Class` metadata, `Package` and `ClassValue`\"), and `Class` has no member lookups. What a `Class` answers about its own type is supported. `Class.forName` of a string constant is not planned on its own; the any-name form needs its own decision (decision 0156, issue #104)."
+note = "Calling a method, reading or writing a field, or constructing an object through `java.lang.reflect`, and finding members or annotations (`java.lang.annotation.Annotation`) at run time, hide from the compiler what a direct call shows it, so such code cannot be optimized as direct code is. Of `java.lang.reflect`, only the type interfaces (row \"`java.lang.reflect.Type` and the interfaces below it\"), `Array` and `Modifier` exist. `AnnotatedElement` has no members, and `TypeVariable` has no `getAnnotatedBounds`. Its other classes, and members whose signatures name them, do not exist. `Class` has no member lookups. What a `Class` answers about its own type is supported. `Class.forName` of a string constant is not planned on its own; the any-name form needs its own decision (decision 0156, issue #104)."
 use_instead = { text = "Code generated at build time, as an annotation processor writes it, which calls the members directly and runs on a JVM too.", row = "`Class` objects" }
 probes = [{ file = "Reflection", finding = { type = "UnresolvedMethod", owner = "java/lang/Class", name = "getMethod" } }]
 

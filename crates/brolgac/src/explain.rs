@@ -1161,7 +1161,7 @@ mod tests {
         );
         assert_eq!(
             cause(
-                &unresolved("java/lang/Class", "getInterfaces", None),
+                &unresolved("java/lang/Class", "getPackage", None),
                 &Parents::new()
             ),
             Some("ClassMetadata")
@@ -1201,7 +1201,7 @@ mod tests {
     fn selectors_cover_the_operations_named_on_their_pages() {
         let parents = Parents::new();
         for (owner, member, expected) in [
-            ("java/lang/Class", "isRecord", "ClassMetadata"),
+            ("java/lang/Class", "getPackage", "ClassMetadata"),
             (
                 "java/util/concurrent/CompletableFuture",
                 "delayedExecutor",
@@ -1209,7 +1209,7 @@ mod tests {
             ),
             ("java/lang/Class", "getResource", "ResourceURLs"),
             ("java/util/logging/Logger", "getResourceBundle", "Logging"),
-            ("java/lang/reflect/Array", "newInstance", "ClassMetadata"),
+            ("java/lang/Package", "getName", "ClassMetadata"),
             ("javax/crypto/KEM", "getInstance", "KEM"),
             ("java/lang/Thread", "stop", "ThreadControl"),
             ("java/lang/Thread", "suspend", "ThreadControl"),
@@ -1534,13 +1534,7 @@ mod tests {
                 "CompletableFuture",
                 "#339",
             ),
-            (
-                "java/lang/reflect/Array",
-                "getLength",
-                "ClassMetadata",
-                "#451",
-            ),
-            ("java/lang/Class", "getInterfaces", "ClassMetadata", "#448"),
+            ("java/lang/Class", "getPackage", "ClassMetadata", "#448"),
             (
                 "java/nio/channels/FileChannel",
                 "open",

@@ -195,6 +195,19 @@ pub struct DeclaredNames {
     /// The name as written in source with its enclosing classes, or `None` for a local or
     /// anonymous class and for a member of one.
     pub canonical: Option<String>,
+    pub nesting: Nesting,
+    /// The binary name of the immediately enclosing class. `None` for a top-level class, and for
+    /// a local or anonymous class whose class file names none.
+    pub enclosing: Option<String>,
+}
+
+/// Where a class is declared (JLS 8, 14.3, 15.9.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Nesting {
+    TopLevel,
+    Member,
+    Local,
+    Anonymous,
 }
 
 impl DeclaredNames {
@@ -206,6 +219,8 @@ impl DeclaredNames {
                 .map_or(binary, |(_, simple)| simple)
                 .to_owned(),
             canonical: Some(binary.replace('/', ".")),
+            nesting: Nesting::TopLevel,
+            enclosing: None,
         }
     }
 }
@@ -293,6 +308,26 @@ const CLS_SYSTEM: &str = "java/lang/System";
 /// the runtime's static metadata for `Class` names it.
 pub const SERIALIZABLE: &str = "java/io/Serializable";
 pub const SERIALIZABLE_INTERFACE_ID: u32 = 0;
+
+/// The interfaces of `java.lang.reflect` that `Class` implements beside `Serializable`. The
+/// runtime's `Class` record does not list them; a program that needs one installs a table.
+pub const CLASS_REFLECT_INTERFACES: &[&str] = &[
+    "java/lang/reflect/GenericDeclaration",
+    "java/lang/reflect/Type",
+    "java/lang/reflect/AnnotatedElement",
+];
+
+/// The interfaces that take their ids after every other interface, so that a program that names
+/// none of them numbers its interfaces as if the library lacked them.
+const LATE_INTERFACES: &[&str] = &[
+    "java/lang/reflect/AnnotatedElement",
+    "java/lang/reflect/GenericArrayType",
+    "java/lang/reflect/GenericDeclaration",
+    "java/lang/reflect/ParameterizedType",
+    "java/lang/reflect/Type",
+    "java/lang/reflect/TypeVariable",
+    "java/lang/reflect/WildcardType",
+];
 
 /// The interfaces every array type implements (JLS 10.8).
 pub const ARRAY_INTERFACES: &[&str] = &["java/lang/Cloneable", "java/io/Serializable"];
@@ -650,7 +685,10 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
         ClassInfo {
             name: "java/lang/Class".to_owned(),
             super_name: Some("java/lang/Object".to_owned()),
-            interfaces: vec![SERIALIZABLE.to_owned()],
+            interfaces: std::iter::once(SERIALIZABLE)
+                .chain(CLASS_REFLECT_INTERFACES.iter().copied())
+                .map(str::to_owned)
+                .collect(),
             is_interface: false,
             is_abstract: false,
             is_final: true,
@@ -668,6 +706,12 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                 ),
                 MethodInfo::java_helper(
                     "getSimpleName",
+                    "()Ljava/lang/String;",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;)Ljava/lang/String;",
+                ),
+                MethodInfo::java_helper(
+                    "getTypeName",
                     "()Ljava/lang/String;",
                     CLASS_NAMES_HELPER,
                     "(Ljava/lang/Class;)Ljava/lang/String;",
@@ -707,6 +751,78 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     "jrt_class_desired_assertion_status",
                 ),
                 MethodInfo::runtime("isArray", "()Z", "jrt_class_is_array"),
+                MethodInfo::java_helper(
+                    "isEnum",
+                    "()Z",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;)Z",
+                ),
+                MethodInfo::java_helper(
+                    "isRecord",
+                    "()Z",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;)Z",
+                ),
+                MethodInfo::java_helper(
+                    "isAnnotation",
+                    "()Z",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;)Z",
+                ),
+                MethodInfo::java_helper(
+                    "isSynthetic",
+                    "()Z",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;)Z",
+                ),
+                MethodInfo::java_helper(
+                    "getInterfaces",
+                    "()[Ljava/lang/Class;",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;)[Ljava/lang/Class;",
+                ),
+                MethodInfo::java_helper(
+                    "getPackageName",
+                    "()Ljava/lang/String;",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;)Ljava/lang/String;",
+                ),
+                MethodInfo::java_helper(
+                    "asSubclass",
+                    "(Ljava/lang/Class;)Ljava/lang/Class;",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;Ljava/lang/Class;)Ljava/lang/Class;",
+                ),
+                MethodInfo::java_helper(
+                    "getEnclosingClass",
+                    "()Ljava/lang/Class;",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;)Ljava/lang/Class;",
+                ),
+                MethodInfo::java_helper(
+                    "getDeclaringClass",
+                    "()Ljava/lang/Class;",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;)Ljava/lang/Class;",
+                ),
+                MethodInfo::java_helper(
+                    "isMemberClass",
+                    "()Z",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;)Z",
+                ),
+                MethodInfo::java_helper(
+                    "isLocalClass",
+                    "()Z",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;)Z",
+                ),
+                MethodInfo::java_helper(
+                    "isAnonymousClass",
+                    "()Z",
+                    CLASS_NAMES_HELPER,
+                    "(Ljava/lang/Class;)Z",
+                ),
                 MethodInfo::java_helper(
                     "getResourceAsStream",
                     "(Ljava/lang/String;)Ljava/io/InputStream;",
@@ -1156,8 +1272,18 @@ pub fn build_program_metadata(
         class_index.insert(info.name.clone(), idx);
         if info.name == SERIALIZABLE {
             interface_ids.insert(info.name.clone(), SERIALIZABLE_INTERFACE_ID);
-        } else if info.is_interface {
+        } else if info.is_interface && !LATE_INTERFACES.contains(&info.name.as_str()) {
             interface_ids.insert(info.name.clone(), next_iface_id);
+            next_iface_id += 1;
+        }
+    }
+
+    for &name in LATE_INTERFACES {
+        if class_index
+            .get(name)
+            .is_some_and(|&i| sorted[i].is_interface)
+        {
+            interface_ids.insert(name.to_owned(), next_iface_id);
             next_iface_id += 1;
         }
     }

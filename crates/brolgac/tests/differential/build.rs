@@ -1219,6 +1219,63 @@ fn a_stale_library_is_not_replaced_while_a_reader_holds_it() {
     assert_ne!(fs::read_to_string(&stamp).expect("stamp"), "1 2 3 4\n");
 }
 
+/// The data that only `Class.getInterfaces`, the members about nesting and `Array.newInstance`
+/// give a binary, by the symbols of `fixture` built with its symbols kept.
+fn class_metadata_symbols(fixture: &str) -> Vec<String> {
+    use object::{Object, ObjectSymbol};
+
+    let work = TempDir::new().expect("temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join(format!("{fixture}.java"))]],
+        work.path(),
+    );
+    let exe = work.path().join("program");
+    let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .arg("--no-strip")
+        .arg("-cp")
+        .arg(work.path())
+        .args(["--main", fixture, "--no-project", "-o"])
+        .arg(&exe)
+        .arg("--stdlib")
+        .arg(stdlib_dir())
+        .arg("--runtime")
+        .arg(runtime_staticlib())
+        .output()
+        .expect("brolgac");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let bytes = fs::read(exe).expect("the binary is readable");
+    let file = object::File::parse(&*bytes).expect("the binary is an object file");
+    file.symbols()
+        .filter_map(|symbol| symbol.name().ok())
+        // `_R` begins a function of the runtime's, which an unoptimized one keeps.
+        .filter(|name| !name.starts_with("_R"))
+        .filter(|name| name.ends_with("_relations") || name.ends_with("jrt_array_records"))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_program_that_asks_for_no_class_metadata_carries_none() {
+    assert_eq!(
+        class_metadata_symbols("ClassMetadataUnused"),
+        Vec::<String>::new()
+    );
+    let asked = class_metadata_symbols("ClassKinds");
+    assert!(
+        asked.iter().any(|name| name.ends_with("_relations")),
+        "{asked:?}"
+    );
+    let made = class_metadata_symbols("ReflectArrayClasses");
+    assert!(
+        made.iter().any(|name| name.ends_with("jrt_array_records")),
+        "{made:?}"
+    );
+}
+
 /// Whether the binary at `exe` has a static symbol table, and whether it names the program's
 /// methods. A stripped Mach-O binary still has a table, so there the names answer both.
 fn symbol_table(exe: &Path) -> (bool, bool) {
