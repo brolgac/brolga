@@ -3,7 +3,7 @@
 use ristretto_classfile::{
     ClassAccessFlags, ClassFile, ConstantPool, Field, FieldAccessFlags, FieldType, JAVA_25, Method,
     MethodAccessFlags,
-    attributes::{Attribute, Instruction},
+    attributes::{Annotation, Attribute, Instruction},
 };
 
 use crate::{FrontendError, finding::CodeOffsets};
@@ -316,6 +316,33 @@ impl Builder {
             field_type,
             attributes: Vec::new(),
         });
+        Ok(())
+    }
+
+    /// Has the method last declared ask its callers to take it in, as `@brolga.internal.Inline`
+    /// does.
+    pub(crate) fn request_inline(&mut self) -> Result<(), FrontendError> {
+        let cp = &mut self.class.constant_pool;
+        let name_index = cp
+            .add_utf8("RuntimeInvisibleAnnotations")
+            .map_err(class_file_error)?;
+        let type_index = cp
+            .add_utf8(crate::lifter::INLINE_ANNOTATION)
+            .map_err(class_file_error)?;
+        let method = self
+            .class
+            .methods
+            .last_mut()
+            .expect("a method was declared");
+        method
+            .attributes
+            .push(Attribute::RuntimeInvisibleAnnotations {
+                name_index,
+                annotations: vec![Annotation {
+                    type_index,
+                    elements: Vec::new(),
+                }],
+            });
         Ok(())
     }
 

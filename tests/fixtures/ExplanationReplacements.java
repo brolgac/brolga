@@ -59,13 +59,6 @@ public class ExplanationReplacements {
     }
     // END replacement: ClassMetadata
 
-    // BEGIN replacement: AtomicFieldUpdaters
-    static void exampleAtomicFieldUpdaters() throws Exception {
-        AtomicInteger count = new AtomicInteger(); System.out.println(count.incrementAndGet());
-        AtomicLong countLong = new AtomicLong(); System.out.println(countLong.incrementAndGet());
-    }
-    // END replacement: AtomicFieldUpdaters
-
     // BEGIN replacement: GenericSignatures
     static void exampleGenericSignatures() throws Exception {
         Class<?> declaring = ArrayList.class;
@@ -342,7 +335,6 @@ public class ExplanationReplacements {
     public static void main(String[] args) throws Exception {
         exampleReferences();
         exampleClassMetadata();
-        exampleAtomicFieldUpdaters();
         exampleResourceURLs();
         exampleGenericSignatures();
         exampleNioChannels();

@@ -881,6 +881,8 @@ mod tests {
                 jvm_type: JvmType::Int,
                 visibility: Visibility::Public,
                 is_final: false,
+                is_volatile: false,
+                is_transient: false,
             }],
             static_fields: Vec::new(),
             methods: Vec::new(),
@@ -2292,6 +2294,8 @@ mod tests {
                 jvm_type: ty.clone(),
                 visibility: Visibility::Public,
                 is_final: false,
+                is_volatile: false,
+                is_transient: false,
             })
             .collect();
         meta.classes.push(narrow);

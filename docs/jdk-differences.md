@@ -47,7 +47,6 @@ A program that uses a missing class or member does not build, and the compiler n
 | `java.util.jar` | [#423](https://github.com/brolgac/brolga/issues/423) |
 | Soft references | [#127](https://github.com/brolgac/brolga/issues/127) |
 | `Package` | [#448](https://github.com/brolgac/brolga/issues/448) |
-| Atomic field updaters | [#449](https://github.com/brolgac/brolga/issues/449) |
 | Class path resource URLs | [#416](https://github.com/brolgac/brolga/issues/416) |
 | `java.nio.channels` and direct buffers | [#51](https://github.com/brolgac/brolga/issues/51) |
 | `java.sql` | [#112](https://github.com/brolgac/brolga/issues/112) |

@@ -18,7 +18,7 @@ use crate::{
     descriptor::{JvmType, MethodSignature, parse_field_descriptor, parse_method_descriptor},
     finding::{Finding, FindingKind},
     handles::{
-        self,
+        self, updaters,
         var_handles::{self, Access, Find, ViewAccess},
     },
     java_dialect::{
@@ -282,8 +282,51 @@ impl<'a> MethodLifter<'a> {
         pc: usize,
         site: ResolvedCallSite<'a>,
     ) -> Result<StepOutcome, FrontendError> {
-        let at = self.site_at(pc);
-        let owner = match self.handle_sites.var_finds.get(&at) {
+        let find = self.handle_sites.var_finds.get(&self.site_at(pc));
+        self.emit_field_find(
+            bb,
+            stack,
+            pc,
+            find,
+            var_handles::GENERATED_FIND,
+            var_handles::GENERATED_FIND_DESCRIPTOR,
+            site.args.clone(),
+        )
+    }
+
+    /// `newUpdater`, which a generated method of the same descriptor answers.
+    pub(super) fn lift_new_updater(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        stack: &mut Vec<Value>,
+        pc: usize,
+        site: ResolvedCallSite<'a>,
+    ) -> Result<StepOutcome, FrontendError> {
+        let find = self.handle_sites.updater_finds.get(&self.site_at(pc));
+        self.emit_field_find(
+            bb,
+            stack,
+            pc,
+            find,
+            updaters::GENERATED_FIND,
+            &site.descriptor,
+            site.args.clone(),
+        )
+    }
+
+    /// The call that a lookup of a field becomes.
+    #[allow(clippy::too_many_arguments, reason = "the parts of one call")]
+    fn emit_field_find(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        stack: &mut Vec<Value>,
+        pc: usize,
+        find: Option<&Find>,
+        method: &str,
+        descriptor: &str,
+        args: Vec<Value>,
+    ) -> Result<StepOutcome, FrontendError> {
+        let owner = match find {
             Some(Find::Call(owner)) => owner,
             Some(Find::Lacking {
                 owner,
@@ -304,15 +347,8 @@ impl<'a> MethodLifter<'a> {
             }
             None => panic!("every lookup of a program class is planned"),
         };
-        let handle = self.emit_static(
-            bb,
-            pc,
-            owner,
-            var_handles::GENERATED_FIND,
-            var_handles::GENERATED_FIND_DESCRIPTOR,
-            site.args.clone(),
-        )?;
-        stack.extend(handle);
+        let made = self.emit_static(bb, pc, owner, method, descriptor, args)?;
+        stack.extend(made);
         Ok(StepOutcome::Continue)
     }
 

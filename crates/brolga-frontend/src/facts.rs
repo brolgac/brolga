@@ -136,6 +136,8 @@ impl ClassFacts {
                 Visibility::Package
             };
             let is_final = field.access_flags.contains(FieldAccessFlags::FINAL);
+            let is_volatile = field.access_flags.contains(FieldAccessFlags::VOLATILE);
+            let is_transient = field.access_flags.contains(FieldAccessFlags::TRANSIENT);
             if field.access_flags.contains(FieldAccessFlags::STATIC) {
                 let value =
                     match constant_value(cp, &field.attributes, &fdesc).map_err(|reason| {
@@ -154,6 +156,8 @@ impl ClassFacts {
                     jvm_type,
                     visibility,
                     is_final,
+                    is_volatile,
+                    is_transient,
                 });
             } else {
                 instance_fields.push(FieldInfo {
@@ -162,6 +166,8 @@ impl ClassFacts {
                     jvm_type,
                     visibility,
                     is_final,
+                    is_volatile,
+                    is_transient,
                 });
             }
         }
