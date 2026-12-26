@@ -69,8 +69,8 @@ fixtures = ["PrimitivesAndBitwise", "LanguageForms", "IntDivision"]
 [[language]]
 name = "Floating-point arithmetic"
 status = "supported"
-note = "`+`, `-`, `*`, `/`, `%` on double and float, and every conversion to and from them, match the JVM bit for bit: `FloatArithmeticBits` checks every pair of 24 special values and 20,000 seeded operand pairs per operation, across all exponents including subnormals. NaN comparisons follow the JVMS, and casts to int and long saturate. `Math`'s transcendental functions are compared rounded to float, because the JDK allows them an error of an ulp; see the `Math` row under runtime."
-fixtures = ["FloatArithmeticBits", "PrimitivesAndBitwise", "LangMath", "FloatParsing"]
+note = "`+`, `-`, `*`, `/`, `%` on double and float, and every conversion to and from them, match the JVM bit for bit: `FloatArithmeticBits` checks every pair of 24 special values and 20,000 seeded operand pairs per operation, across all exponents including subnormals. NaN comparisons follow the JVMS, and casts to int and long saturate. `Math.min`, `max` and `clamp`, and `double` operations on widened `float`s narrowed at once, such as `(float) Math.sqrt(x)`, match on every pair of a table of special values, as constants and as run-time values (`FloatOps`), where a `min`, `max` or `clamp` that is NaN counts as NaN whatever its bits. `Math`'s transcendental functions are compared rounded to float, because the JDK allows them an error of an ulp; see the `Math` row under runtime."
+fixtures = ["FloatArithmeticBits", "FloatOps", "PrimitivesAndBitwise", "LangMath", "FloatParsing"]
 
 [[language]]
 name = "Control flow"

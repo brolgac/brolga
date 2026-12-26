@@ -5,6 +5,7 @@
 mod class_relations;
 mod compilers;
 mod emit;
+mod float_ops;
 mod frame_table;
 mod itable_slots;
 mod jit_module;
