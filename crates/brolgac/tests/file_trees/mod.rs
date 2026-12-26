@@ -4434,9 +4434,13 @@ fn a_move_to_a_small_volume_keeps_the_resource_fork_or_the_source() {
                     assert_eq!(said, "failed\n", "{what}: {output:?}");
                     assert_eq!(fs::read(&source).expect("the source"), b"new", "{what}");
                     assert!(volume.resource_fork(&source) == *fork, "{what}: the fork");
-                    assert_eq!(names(&folder), before, "{what}");
+                    assert_eq!(names(&folder), before, "{what}: {output:?}");
                     if replaces {
-                        assert_eq!(fs::read(&target).expect("the target"), b"old", "{what}");
+                        assert_eq!(
+                            fs::read(&target).expect("the target"),
+                            b"old",
+                            "{what}: {output:?}"
+                        );
                         fs::remove_file(&target).expect("the target goes");
                     }
                     fs::remove_file(&source).expect("the source goes");
