@@ -6444,3 +6444,161 @@ verdict = "origin"
 ground = "origin"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
 reason = "It is the appendValue helper of ThreeTen, from which this file was imported, widened to week letters and fractions."
+
+[[verdict]]
+file = "classlib/src/java/time/format/SimpleDateTimeTextProvider.java"
+method = "SimpleDateTimeTextProvider.<block17>()"
+sha256 = "80a284807db113c29fdcc7cef406b9588cf3e0d5ef413a439a8460d40a0012d9"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Four consecutive quarter labels follow the existing full and short quarter tables. The initializer contains no distinctive algorithm."
+
+[[verdict]]
+file = "classlib/src/java/util/ArrayList.java"
+method = "ArrayList.contains(Object)"
+sha256 = "fc2a1a354b99e88d8753f3b29ff7de5207b6b00cdbe3976864306a310351a026"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The override trace shows contains calling indexOf. Testing for a nonnegative result follows directly from the documented index range."
+
+[[verdict]]
+file = "classlib/src/java/util/ArrayList.java"
+method = "ArrayList.hashCode()"
+sha256 = "b1ad6e40e4393cf98a279b98b5ee5dab0024fe3f3ed3b613c88e93bdbeb4f81f"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The add and clearThrow hash traces require a delayed change check that lets a callback exception escape. Sharing a range calculation with views is routine."
+
+[[verdict]]
+file = "classlib/src/java/util/ArrayList.java"
+method = "ArrayList.hashWithin(int,int)"
+sha256 = "a604dce745a355a6257d7f0ad47ff8c5f228a77c31774daaab649a7ff6977ec7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The standard list hash fold and the stale, set and growSet traces account for the loop, array reference and early range check."
+
+[[verdict]]
+file = "classlib/src/java/util/ArrayList.java"
+method = "ArrayList.indexOf(Object)"
+sha256 = "26f1ad8a038d82fa48ac643e9a74c0c3412cd3803ef52ccf1040c809aaa9c204"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "A whole-list call to the forward range search is routine reuse across list, sublist and removal. The callback trace supports the original limit."
+
+[[verdict]]
+file = "classlib/src/java/util/ArrayList.java"
+method = "ArrayList.lastIndexOf(Object)"
+sha256 = "df43f2a8fa6533dc803803e0db7553be1db06283a5eef8feaf52c8b3f19cb124"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The reverse search covers the same range as the forward search. Separate directional helpers are a conventional way to share searches with views."
+
+[[verdict]]
+file = "classlib/src/java/util/ArrayList.java"
+method = "ArrayList.remove(Object)"
+sha256 = "7036f2920b62ec24928eb10ab04e7826579a93ef0e31b4ce9e57b09d691ef551"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The override trace distinguishes removal from contains. Reusing the internal search and then calling indexed removal is a natural local choice."
+
+[[verdict]]
+file = "classlib/src/java/util/ArrayList.java"
+method = "ArrayList.removeAll(Collection<?>)"
+sha256 = "740c949d8b4b98742f55e8dd62e7563db31869a60431f8c23cb7170a2ac34f80"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Null rejection and the change flag are specified. A shared filter returning a removal count naturally serves both lists and views."
+
+[[verdict]]
+file = "classlib/src/java/util/ArrayList.java"
+method = "ArrayList.reportChangeSince(int)"
+sha256 = "6efe60375754033c7843b91306f4b3b738e8f41c325cb0253cf090cbd7b6c586"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Comparing a saved modification count with the current one and throwing on inequality is a routine guard shared by equality and hashing."
+
+[[verdict]]
+file = "classlib/src/java/util/ArrayList.java"
+method = "ArrayList.retainAll(Collection<?>)"
+sha256 = "f0cd08c39c77e7e01fa510946a81408f12e36c409d9e5f70154a8f673ae5444a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The contract directly reverses the membership condition. Selecting false in the same count-based filter is ordinary reuse."
+
+[[verdict]]
+file = "classlib/src/java/util/ArrayList.java"
+method = "ArrayList.walkMatches(List<?>,int,int)"
+sha256 = "664e54e17cc0e8876056eb6ade0bafa48fccbde467cb6975fcd0852258c4177f"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Own traces constrain iterator calls and trimmed views fail before iteration. Driving the walk from the argument and testing range exhaustion is a natural independent choice."
+
+[[verdict]]
+file = "classlib/src/java/util/CheckedMap.java"
+method = "CheckedMap.putAll(Map<?extendsK,?extendsV>)"
+sha256 = "95bfafaf6d82951a563d81b64f7f92e717431111dd285added5ab6e731e63667"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The putAll asked traces fix the reads, checks and individual writes. Separate ordered buffers preserve repeated keys and give an independent way to stage the data."
+
+[[verdict]]
+file = "classlib/src/java/util/Vector.java"
+method = "Vector.equals(Object)"
+sha256 = "e693d8cd50d874575410e4f1c1f3dad673340a89e63529644b0f4431edc4a2e9"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Synchronizing an inherited list comparison is idiomatic. The callback trace is consistent with iterator comparison."
+
+[[verdict]]
+file = "classlib/src/java/util/Vector.java"
+method = "Vector.hashCode()"
+sha256 = "e23be7f6a79d536e5892439e0f894f1c447c536d2a6a88439735aff42d2fba7a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Reusing the inherited list hash under synchronization is conventional. The probe supports ordered callbacks and mutation detection."
+
+[[verdict]]
+file = "classlib/src/java/util/Vector.java"
+method = "Vector.retainAll(Collection<?>)"
+sha256 = "c30db32b7a45388c97bf02e004820acef8f6d1c3c73b640acbb4f81479eb1b30"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "No distinctive match. Negating membership translates the Vector contract directly into a removal predicate."
+
+[[verdict]]
+file = "classlib/src/java/util/Vector.java"
+method = "Vector.toString()"
+sha256 = "ebbc71c896f46c181410c904061f6bdd7c53b17f5a5126a53a70adaef05ffbc9"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The inherited collection formatter already serves the documented purpose. A synchronized forwarding method is a standard adapter."
+
+[[verdict]]
+file = "classlib/src/java/util/stream/Stream.java"
+method = "Stream.__jrtFromArrayList(ArrayList<T>)"
+sha256 = "4be4f5abc7a3e4edfd67e329c625ac20e46f0f31ed11d4b80c5f92b1857a677e"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "No distinctive match. The two list arguments fill separate owner and view roles in this project’s OfArrayList source."
+
+[[verdict]]
+file = "classlib/src/java/util/stream/Stream.java"
+method = "Stream.__jrtFromArrayList(ArrayList<T>,Collection<T>,int,IntSupplier,IntSupplier)"
+sha256 = "30b9871117ca6e794c924cce4b2bfc51345eb15b9ea048816ac9614cdf583895"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "No distinctive match. This factory simply forwards the local source constructor’s five inputs."
