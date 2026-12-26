@@ -2176,7 +2176,7 @@ row = "`WeakHashMap`"
 category = "allowed"
 text = "A `WeakHashMap` iterates in another order than OpenJDK's."
 decision = "0196"
-quote = "Some map implementations, like the TreeMap class, make specific guarantees as to their order; others, like the HashMap class, do not."
+quote = "Some map implementations, like the TreeMap class, make specific guarantees as to their encounter order; others, like the HashMap class, do not."
 page = "java.base/java/util/Map.html"
 run_probes = ["WeakHashMapOrder"]
 
