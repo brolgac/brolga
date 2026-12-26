@@ -998,7 +998,8 @@ fn globs_match_names_in_either_unicode_form_as_on_the_jvm() {
 }
 
 /// On macOS a glob compares both sides in Normalization Form C, and a regular expression compares
-/// the chars as they are. The JVM there uses rules of its own for both, and refuses the range.
+/// the chars as they are. The JVM there uses rules of its own for both. It composes a bracket
+/// expression as a whole, so `a-e` and an accent matches `f`, and it refuses some ranges.
 #[test]
 fn unicode_forms_in_globs_differ_from_openjdk_where_intended() {
     let composes = !on_linux("Linux only: a glob compares the chars as they are");
@@ -1014,12 +1015,33 @@ fn unicode_forms_in_globs_differ_from_openjdk_where_intended() {
             composes,
         ),
         ("a regular expression matches the other form", false),
-        ("a range up to the Kelvin sign matches a letter", true),
+        ("a range from the Kelvin sign matches a K", composes),
+        ("a range after a decomposed letter matches", true),
+        (
+            "a letter that stays two chars matches itself in brackets",
+            !composes,
+        ),
     ]
     .map(|(what, answer)| format!("{what}: {answer}"));
+    // The same on both systems.
+    let brackets = "\
+[a-e<301>]: a b e <301>
+[a-e<323><301>]: a b e <301> <323>
+[a-<301><323>]: a b e f z <e9> <301> <323>
+[!a-e<301>]: L f z <e9> <302> <323> <915>
+[e<301>-<302>]: e <301> <302>
+[<301><323>-<330>]: <301> <323>
+[!e<301>-<302>]: L a b f z <e9> <323> <915>
+[A-<212a>]: L a b e f z <e9> <301> <302> <323> <915>
+[a-<212a>]: a b e f z <e9> <301> <302> <323> <915>
+[!a-<212a>]: L
+[<212a>-<212b>]:
+[<958>]:
+[!<958>]: L a b e f z <e9> <301> <302> <323> <915>
+[<958>-<960>]:";
     assert_eq!(
         run_fixture_natively("GlobFormDifferences", UTF_8_LOCALE, &[]).trim_end(),
-        expected.join("\n")
+        format!("{}\n{brackets}", expected.join("\n"))
     );
 }
 

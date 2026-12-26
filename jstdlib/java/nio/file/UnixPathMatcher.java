@@ -26,31 +26,104 @@ final class UnixPathMatcher {
 
     /**
      * A matcher for {@code glob} on macOS, where a file is found by either Unicode form of its name.
-     * It compares the glob and the path in Normalization Form C, so {@code ?} is a letter with its
-     * accent. In a build for Linux the compiler calls {@link #asStored} instead.
+     * It compares the path in Normalization Form C, and {@link Regex} has put the glob in that form.
+     * So {@code ?} is a letter with its accent.
+     *
+     * <p>In a build for Linux the compiler calls the {@code asStored} of the same parameter in place
+     * of each {@code composed} here.
      */
     private static PathMatcher composed(Pattern glob) {
-        Pattern pattern = composedPattern(glob);
-        return path -> pattern.matcher(Normalization.nfc(path.toString())).matches();
-    }
-
-    private static Pattern composedPattern(Pattern glob) {
-        String composed = Normalization.nfc(glob.pattern());
-        if (composed.equals(glob.pattern())) {
-            return glob;
-        }
-        try {
-            return Pattern.compile(composed);
-        } catch (PatternSyntaxException e) {
-            // Composing put the ends of a range in the wrong order, as in a range from "a" to the
-            // Kelvin sign U+212A, which becomes a K.
-            return glob;
-        }
+        return path -> glob.matcher(Normalization.nfc(path.toString())).matches();
     }
 
     /** A matcher that compares the chars as they are. */
     private static PathMatcher asStored(Pattern pattern) {
         return path -> pattern.matcher(path.toString()).matches();
+    }
+
+    private static String composed(String text) {
+        return Normalization.nfc(text);
+    }
+
+    private static String asStored(String text) {
+        return text;
+    }
+
+    /**
+     * {@code bracket} for a path in Form C. Chars listed one by one are composed where they stand
+     * side by side, so a letter and its accent are one. A range stays as written, and the composed
+     * form of each end is listed after it. A char whose Form C is more than one char stays as it is.
+     * So the expression never matches a char that nobody wrote, as it would if the whole text were
+     * composed: that makes a range from a to e and an accent one from a to the accented e.
+     */
+    private static Bracket composed(Bracket bracket) {
+        List<Range> ranges = new ArrayList<>();
+        StringBuilder alone = new StringBuilder();
+        for (Range range : bracket.ranges()) {
+            if (!range.hyphenated() && Normalization.nfc(String.valueOf(range.from())).length() == 1) {
+                alone.append(range.from());
+                continue;
+            }
+            addComposed(alone, ranges);
+            ranges.add(range);
+            if (range.hyphenated()) {
+                for (char end : new char[] {range.from(), range.to()}) {
+                    if (composedEnd(end) != end) {
+                        ranges.add(Range.of(composedEnd(end)));
+                    }
+                }
+            }
+        }
+        addComposed(alone, ranges);
+        return new Bracket(bracket.negated(), ranges, bracket.end());
+    }
+
+    private static Bracket asStored(Bracket bracket) {
+        return bracket;
+    }
+
+    /** Lists the chars of the Form C of {@code alone} in {@code ranges}, and empties it. */
+    private static void addComposed(StringBuilder alone, List<Range> ranges) {
+        for (char c : Normalization.nfc(alone.toString()).toCharArray()) {
+            ranges.add(Range.of(c));
+        }
+        alone.setLength(0);
+    }
+
+    /** The Form C of {@code c}, or {@code c} where that is more than one char. */
+    private static char composedEnd(char c) {
+        String composed = Normalization.nfc(String.valueOf(c));
+        return composed.length() == 1 ? composed.charAt(0) : c;
+    }
+
+    /** The regular expression of a glob, as it is written. */
+    private static final class Regex {
+        private final StringBuilder done = new StringBuilder();
+        /** What follows {@code done}, up to the next bracket expression. */
+        private final StringBuilder text = new StringBuilder();
+
+        void append(char c) {
+            text.append(c);
+        }
+
+        void append(String s) {
+            text.append(s);
+        }
+
+        void append(Bracket bracket) {
+            endText();
+            composed(bracket).appendTo(done);
+        }
+
+        String end() {
+            endText();
+            return done.toString();
+        }
+
+        private void endText() {
+            done.append(composed(text.toString()));
+            text.setLength(0);
+        }
     }
 
     /** The chars from {@code from} to {@code to}. A char listed alone is a range of one. */
@@ -150,7 +223,7 @@ final class UnixPathMatcher {
         }
     }
 
-    private static void appendLiteral(char c, StringBuilder regex) {
+    private static void appendLiteral(char c, Regex regex) {
         if ("$()*+.?[\\]^{|".indexOf(c) >= 0) {
             regex.append('\\');
         }
@@ -158,16 +231,18 @@ final class UnixPathMatcher {
     }
 
     private static String globRegex(String glob) {
-        StringBuilder regex = new StringBuilder("^");
+        Regex regex = new Regex();
+        regex.append('^');
         appendSequence(glob, 0, false, regex);
-        return regex.append('$').toString();
+        regex.append('$');
+        return regex.end();
     }
 
     /**
      * Appends what stands from {@code from} on, and returns where it stopped: at the end of the
      * glob, or, for an alternative of a group, at the ',' or '}' that ends it.
      */
-    private static int appendSequence(String glob, int from, boolean alternative, StringBuilder regex) {
+    private static int appendSequence(String glob, int from, boolean alternative, Regex regex) {
         int at = from;
         for (; at < glob.length(); at++) {
             char c = glob.charAt(at);
@@ -189,7 +264,7 @@ final class UnixPathMatcher {
                 case '?' -> regex.append("[^/]");
                 case '[' -> {
                     Bracket bracket = Bracket.read(glob, at);
-                    bracket.appendTo(regex);
+                    regex.append(bracket);
                     at = bracket.end();
                 }
                 case '{' -> {
@@ -211,7 +286,7 @@ final class UnixPathMatcher {
     }
 
     /** Appends the group that opens at {@code open}, and returns the index of the brace that closes it. */
-    private static int appendGroup(String glob, int open, StringBuilder regex) {
+    private static int appendGroup(String glob, int open, Regex regex) {
         regex.append("(?:(?:");
         int end = appendSequence(glob, open + 1, true, regex);
         while (end < glob.length() && glob.charAt(end) == ',') {

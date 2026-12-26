@@ -18,7 +18,7 @@ public class GlobForms {
     static final String[] GLOBS = {
         "f\u00e9", "fe\u0301", "f?", "f??", "f???", "f[\u00e9]", "f[e\u0301]", "f[\u00e9]*", "f[!e]", "f[a-z]?",
         "f{\u00e9,x}", "f{e\u0301,x}", "f\\\u00e9", "???", "\ud55c", "\u1112\u1161\u11ab", "\u1eb9\u0301",
-        "e\u0301\u0323", "[\uac00-\ud7a3]", "F\u00e9", "a/f\u00e9", "**\u00e9", "**/f?",
+        "e\u0301\u0323", "[\uac00-\ud7a3]", "F\u00e9", "\u2126", "\u212b", "\ufb01", "a/f\u00e9", "**\u00e9", "**/f?",
         // Refused, and the message has the text as it was given.
         "fe\u0301[", "fe\u0301[z-a]", "[e\u0301", "fe\u0301{a", "[e\u0301-f]", "fe\u0301\\",
     };
