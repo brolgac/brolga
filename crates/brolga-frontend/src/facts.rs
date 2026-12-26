@@ -19,6 +19,7 @@ use crate::{
     },
     indy::{LambdaSite, lambda_sites},
     mangle_method_symbol,
+    unique_attributes::check_unique_attributes,
 };
 
 /// What one class file says about its class, short of method bodies.
@@ -44,6 +45,34 @@ pub struct ClassFacts {
     /// The `LambdaMetafactory` sites, in method and instruction order. They get class names
     /// once every class in the program is known.
     pub lambda_sites: Vec<LambdaSite>,
+    /// The class that the `NestHost` attribute names, if it names one.
+    pub nest_host: Option<String>,
+    /// The classes that the `NestMembers` attribute lists.
+    pub nest_members: Vec<String>,
+}
+
+/// The nest host and members that `cf` names. Each has to be a class constant, which a JVM asks of
+/// a class it loads.
+fn nest_of(cf: &ClassFile) -> Result<(Option<String>, Vec<String>), FrontendError> {
+    let class = |index: u16| -> Result<String, FrontendError> {
+        Ok(cf.constant_pool.try_get_class(index)?.to_rust_string())
+    };
+    let mut host = None;
+    let mut members = Vec::new();
+    for attribute in &cf.attributes {
+        match attribute {
+            Attribute::NestHost {
+                host_class_index, ..
+            } => host = Some(class(*host_class_index)?),
+            Attribute::NestMembers { class_indexes, .. } => {
+                for index in class_indexes {
+                    members.push(class(*index)?);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok((host, members))
 }
 
 /// Where a local or anonymous class is declared (JVMS 4.7.7).
@@ -75,6 +104,7 @@ impl ClassFacts {
     pub fn from_class_file(cf: &ClassFile) -> Result<Self, FrontendError> {
         let cp = &cf.constant_pool;
         let name = cf.class_name()?.to_rust_string();
+        check_unique_attributes(cf, &name)?;
         check_descriptors(cf, &name)?;
         refuse_glue_references(cf, &name)?;
         let lambda_sites = lambda_sites(cf, &name)?;
@@ -277,6 +307,7 @@ impl ClassFacts {
         let clinit_refs = clinit_refs(cf, &name);
         let modifiers = modifiers(cf, &name)?;
         let declared_names = declared_names(cf, &name)?;
+        let (nest_host, nest_members) = nest_of(cf)?;
         Ok(Self {
             info: ClassInfo {
                 name,
@@ -304,6 +335,8 @@ impl ClassFacts {
             generic_methods,
             clinit_refs,
             lambda_sites,
+            nest_host,
+            nest_members,
         })
     }
 }
@@ -492,25 +525,21 @@ enum InitialValue {
     String(u16),
 }
 
-/// The `ConstantValue` of a static field, checked against its descriptor and for uniqueness as
-/// JVMS 4.7.2 requires. The error says why the attribute is invalid.
+/// The `ConstantValue` of a static field, checked against its descriptor as JVMS 4.7.2 requires.
+/// The error says why the attribute is invalid.
 fn constant_value(
     cp: &ConstantPool,
     attrs: &[Attribute],
     descriptor: &str,
 ) -> Result<Option<InitialValue>, String> {
-    let mut indices = attrs.iter().filter_map(|attr| match attr {
+    let index = attrs.iter().find_map(|attr| match attr {
         Attribute::ConstantValue {
             constant_value_index,
             ..
         } => Some(constant_value_index),
         _ => None,
     });
-    let first = indices.next();
-    if indices.next().is_some() {
-        return Err("more than one ConstantValue attribute".to_owned());
-    }
-    let Some(&index) = first else {
+    let Some(&index) = index else {
         return Ok(None);
     };
     let (value, kind, fits) = match cp.get(index) {

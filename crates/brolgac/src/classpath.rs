@@ -20,15 +20,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use brolga_frontend::{
-    Finding, FindingKind, FindingLocation, MAX_CLASS_FILE_MAJOR, is_library_class, java_release,
-    newer_class_finding,
-};
+use brolga_frontend::{MAX_CLASS_FILE_MAJOR, java_release};
 use ristretto_classfile::{ClassFile, Constant, attributes::Attribute};
 use serde::Serialize;
 use zip::{CompressionMethod, ZipArchive};
 
-use crate::resources::ResourceError;
+use crate::{resources::ResourceError, unloadable::Unreadable};
 
 /// The Java feature release the compiler targets; multi-release entries above it are ignored.
 const JAVA_RELEASE: u32 = java_release(MAX_CLASS_FILE_MAJOR) as u32;
@@ -78,8 +75,6 @@ pub struct Problem {
 pub enum ProblemKind {
     /// The archive cannot be read as a zip file.
     Malformed { detail: String },
-    /// A `.class` entry does not parse as a class file.
-    MalformedClass { detail: String },
     /// A file in a class path directory cannot be read.
     Unreadable { detail: String },
     /// An entry name is absolute, contains `..`, `\` or NUL, or is not UTF-8.
@@ -116,7 +111,6 @@ impl ProblemKind {
         matches!(
             self,
             Self::Malformed { .. }
-                | Self::MalformedClass { .. }
                 | Self::Unreadable { .. }
                 | Self::UnsafeEntryName
                 | Self::DuplicateEntry
@@ -138,9 +132,6 @@ impl fmt::Display for Problem {
         }
         let message = match &self.kind {
             ProblemKind::Malformed { detail } => format!("not a readable zip archive: {detail}"),
-            ProblemKind::MalformedClass { detail } => {
-                format!("not a readable class file: {detail}")
-            }
             ProblemKind::Unreadable { detail } => format!("cannot be read: {detail}"),
             ProblemKind::UnsafeEntryName => "entry name escapes the archive root".to_owned(),
             ProblemKind::DuplicateEntry => "two entries have this name".to_owned(),
@@ -180,6 +171,8 @@ pub struct ClassEntry {
     pub bytes: Vec<u8>,
     /// The directory or jar it came from.
     pub source: PathBuf,
+    /// The `N` of the `META-INF/versions/N/` entry of a multi-release jar that was read.
+    pub version: Option<u32>,
 }
 
 /// A non-class file found on the class path, named by its path (`pkg/data.txt`). Its bytes are
@@ -231,6 +224,8 @@ pub struct Classpath {
     /// `Main-Class` of the last jar named directly on the class path that was accepted.
     named_jar_main_class: Option<String>,
     seen_classes: FxHashSet<String>,
+    /// The classes whose bytes could not be read, in class path order.
+    unreadable: Unreadable,
     /// Each resource name, with its index in `resources`.
     resource_index: FxHashMap<String, usize>,
     /// Every file in `META-INF/services`, in class path order, shadowed copies included. They
@@ -286,47 +281,6 @@ impl Classpath {
             cp.main_class = cp.named_jar_main_class.take();
         }
         cp
-    }
-
-    /// A finding for each class that declares itself in a package only the standard library may
-    /// use (`is_library_class`). A class that does not parse is reported by the lifter.
-    pub fn reserved_package_findings(&self) -> Vec<Finding> {
-        self.classes
-            .iter()
-            .filter_map(|entry| {
-                let class = ClassFile::from_slice(&entry.bytes).ok()?;
-                let name = class.class_name().ok()?.to_str_lossy().into_owned();
-                is_library_class(&name).then(|| {
-                    Finding::unsupported(
-                        FindingKind::ReservedPackage {
-                            class: name.clone(),
-                        },
-                        FindingLocation {
-                            class: name,
-                            method_name: String::new(),
-                            method_descriptor: String::new(),
-                            bytecode_offset: None,
-                            line: None,
-                        },
-                    )
-                })
-            })
-            .collect()
-    }
-
-    /// A finding for each class of a later release than the compiler reads, with the directory
-    /// or jar that holds it. Every class counts, whether or not the program reaches it.
-    pub fn newer_class_findings(&self) -> Vec<Finding> {
-        self.classes
-            .iter()
-            .filter_map(|entry| {
-                let mut finding = newer_class_finding(&entry.bytes, &entry.name)?;
-                if let FindingKind::NewerClassFile { source, .. } = &mut finding.kind {
-                    *source = Some(entry.source.display().to_string());
-                }
-                Some(finding)
-            })
-            .collect()
     }
 
     /// Whether any problem refused an archive.
@@ -448,7 +402,7 @@ impl Classpath {
     }
 
     /// Shadowing is by path, as the JVM looks a class up by the path its name maps to.
-    fn add_class(&mut self, source: &Path, name: String, bytes: Vec<u8>) {
+    fn add_class(&mut self, source: &Path, version: Option<u32>, name: String, bytes: Vec<u8>) {
         if name == "module-info" {
             self.module_infos.push(ModuleInfo {
                 source: source.to_path_buf(),
@@ -459,26 +413,28 @@ impl Classpath {
                 name,
                 bytes,
                 source: source.to_path_buf(),
+                version,
             });
         }
     }
 
-    /// The classes whose bytes do not parse as a class file, each as a problem naming its
-    /// entry. Compiling parses every class anyway, so this runs only to explain a failure.
-    pub fn unreadable_classes(&self) -> Vec<Problem> {
-        self.classes
-            .iter()
-            .filter_map(|class| {
-                let error = brolga_frontend::check_class_bytes(&class.bytes).err()?;
-                Some(Problem {
-                    source: class.source.clone(),
-                    entry: Some(format!("{}.class", class.name)),
-                    kind: ProblemKind::MalformedClass {
-                        detail: error.to_string(),
-                    },
-                })
-            })
-            .collect()
+    /// A class whose file cannot be read. It shadows later files of its name, as a JVM stops
+    /// at the first file it finds.
+    fn add_unreadable(
+        &mut self,
+        source: &Path,
+        version: Option<u32>,
+        name: String,
+        detail: String,
+    ) {
+        if name != "module-info" && self.seen_classes.insert(name.clone()) {
+            self.unreadable
+                .push((name, source.to_path_buf(), version, detail));
+        }
+    }
+
+    pub(crate) fn take_unreadable(&mut self) -> Unreadable {
+        std::mem::take(&mut self.unreadable)
     }
 
     fn add_resource(&mut self, name: String, size: u64, hidden: bool, origin: Origin) {
@@ -586,14 +542,14 @@ impl Classpath {
         }
         self.total_bytes += total;
         for (name, size, file) in accepted {
-            match name.strip_suffix(".class") {
+            match name.strip_suffix(".class").filter(|_| !name_is_meta(&name)) {
                 Some(class) => {
                     let mut bytes = Vec::new();
                     match fs::File::open(&file)
                         .and_then(|f| f.take(size.saturating_add(1)).read_to_end(&mut bytes))
                     {
                         Ok(_) if bytes.len() as u64 == size => {
-                            self.add_class(root, class.to_owned(), bytes);
+                            self.add_class(root, None, class.to_owned(), bytes);
                         }
                         Ok(_) => self.problem(
                             root,
@@ -602,13 +558,7 @@ impl Classpath {
                                 detail: "changed size while it was read".to_owned(),
                             },
                         ),
-                        Err(e) => self.problem(
-                            root,
-                            Some(&name),
-                            ProblemKind::Unreadable {
-                                detail: e.to_string(),
-                            },
-                        ),
+                        Err(e) => self.add_unreadable(root, None, class.to_owned(), e.to_string()),
                     }
                 }
                 None => {
@@ -655,8 +605,11 @@ impl Classpath {
         if contents.signed {
             self.problem(jar, None, ProblemKind::SignatureNotVerified);
         }
-        for (name, bytes) in contents.classes {
-            self.add_class(jar, name, bytes);
+        for (name, version, bytes) in contents.classes {
+            match bytes {
+                Ok(bytes) => self.add_class(jar, version, name, bytes),
+                Err(detail) => self.add_unreadable(jar, version, name, detail),
+            }
         }
         self.total_bytes += contents.total_bytes;
         for (name, size, entry) in contents.resources {
@@ -848,10 +801,14 @@ fn parse_manifest(text: &str) -> Manifest {
     manifest
 }
 
+/// A class of a jar: the name its path gives, the version folder its entry is in, and its bytes
+/// or why they cannot be read.
+type JarClass = (String, Option<u32>, Result<Vec<u8>, String>);
+
 struct JarContents {
     /// Every entry in the central directory, counted against [`Limits::max_entries`].
     entries: usize,
-    classes: Vec<(String, Vec<u8>)>,
+    classes: Vec<JarClass>,
     /// Resource name, size and the entry that holds it.
     resources: Vec<(String, u64, String)>,
     manifest_class_path: Vec<String>,
@@ -867,6 +824,26 @@ type JarError = (Option<String>, ProblemKind);
 struct Budget {
     entries: usize,
     bytes: u64,
+}
+
+/// The most one read of an entry unpacks.
+const UNPACK_CHUNK: usize = 8 << 10;
+
+/// Appends what `entry` unpacks to `into`, which keeps what came before a failure. `chunk` is
+/// the room for one read.
+fn unpack(
+    entry: &mut impl Read,
+    chunk: &mut [u8; UNPACK_CHUNK],
+    into: &mut Vec<u8>,
+) -> io::Result<()> {
+    loop {
+        match entry.read(chunk) {
+            Ok(0) => return Ok(()),
+            Ok(read) => into.extend_from_slice(&chunk[..read]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Reads a jar within `budget`.
@@ -898,6 +875,7 @@ fn read_jar(jar: &Path, limits: Limits, budget: Budget) -> Result<JarContents, J
     let mut signed = false;
     let mut entries = Vec::new();
     let mut total = 0u64;
+    let mut chunk = [0; UNPACK_CHUNK];
     for index in 0..archive.len() {
         // The header is checked before anything is decompressed.
         let name = {
@@ -941,24 +919,36 @@ fn read_jar(jar: &Path, limits: Limits, budget: Budget) -> Result<JarContents, J
         let is_class = logical.ends_with(".class") && !name_is_meta(logical);
         // Class bytes and the manifest are read now, other entries only when embedded. Either
         // way the size counted is what decompression produced, or the header's for unread ones.
+        let mut unpacked = None;
         let bytes = if is_class || is_manifest {
+            // No further than one byte past what the limits still allow, whatever the header says.
+            let allowed = limits.max_entry_bytes.min(budget.bytes - total);
             let mut bytes = Vec::new();
-            file.by_ref()
-                .take(limits.max_entry_bytes.saturating_add(1))
-                .read_to_end(&mut bytes)
-                .map_err(|e| {
-                    (
-                        Some(name.clone()),
-                        ProblemKind::Malformed {
-                            detail: e.to_string(),
-                        },
-                    )
-                })?;
-            Some(bytes)
+            let read = unpack(
+                &mut file.by_ref().take(allowed.saturating_add(1)),
+                &mut chunk,
+                &mut bytes,
+            );
+            match read {
+                Ok(()) => {
+                    unpacked = Some(bytes.len() as u64);
+                    Some(Ok(bytes))
+                }
+                // A damaged class entry matters only to a program that asks for the class. The
+                // read that failed may have unpacked up to a chunk that it did not hand over.
+                Err(e) if is_class => {
+                    unpacked = Some(bytes.len() as u64 + UNPACK_CHUNK as u64);
+                    Some(Err(e.to_string()))
+                }
+                Err(e) => {
+                    let detail = e.to_string();
+                    return Err((Some(name.clone()), ProblemKind::Malformed { detail }));
+                }
+            }
         } else {
             None
         };
-        let size = bytes.as_ref().map_or(file.size(), |b| b.len() as u64);
+        let size = unpacked.unwrap_or_else(|| file.size());
         if size > limits.max_entry_bytes {
             return Err(too_large(format!("{}-byte entry", limits.max_entry_bytes)));
         }
@@ -971,10 +961,8 @@ fn read_jar(jar: &Path, limits: Limits, budget: Budget) -> Result<JarContents, J
                 )));
             }
         }
-        if is_manifest {
-            manifest = parse_manifest(&String::from_utf8_lossy(
-                bytes.as_deref().unwrap_or_default(),
-            ));
+        if is_manifest && let Some(Ok(bytes)) = &bytes {
+            manifest = parse_manifest(&String::from_utf8_lossy(bytes));
         }
         entries.push((name, size, bytes));
     }
@@ -1003,11 +991,13 @@ fn read_jar(jar: &Path, limits: Limits, budget: Budget) -> Result<JarContents, J
     let mut classes = Vec::new();
     let mut resources = Vec::new();
     for logical in order {
-        let index = chosen[&logical].1;
+        let (version, index) = chosen[&logical];
         let (entry, size, bytes) = &mut entries[index];
         match logical.strip_suffix(".class") {
             Some(class) if !name_is_meta(&logical) => {
-                classes.push((class.to_owned(), bytes.take().expect("class bytes read")));
+                let version = (version > 0).then_some(version);
+                let bytes = bytes.take().expect("class bytes read");
+                classes.push((class.to_owned(), version, bytes));
             }
             _ => resources.push((logical, *size, entry.clone())),
         }
@@ -1420,6 +1410,49 @@ mod tests {
         assert!(
             matches!(only_problem(&cp), ProblemKind::TooLarge { limit } if limit.contains("entries"))
         );
+    }
+
+    #[test]
+    fn a_damaged_entry_counts_what_it_unpacked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zeros = vec![0u8; 900 << 10];
+        let limits = Limits {
+            max_entry_bytes: 1 << 20,
+            max_total_bytes: 3 << 19,
+            ..Limits::default()
+        };
+        // A wrong checksum fails the read at its end; `claimed` is the size the headers give.
+        let jar = |name: &str, entries: &[&str], claimed: u32| {
+            let path = tmp.path().join(name);
+            let entries: Vec<(&str, &[u8])> = entries.iter().map(|&e| (e, &zeros[..])).collect();
+            write_jar(&path, &entries, CompressionMethod::Deflated);
+            let mut crc = flate2::Crc::new();
+            crc.update(&zeros);
+            patch(&path, &crc.sum().to_le_bytes(), &[1, 2, 3, 4]);
+            let size = u32::try_from(zeros.len()).unwrap();
+            patch(&path, &size.to_le_bytes(), &claimed.to_le_bytes());
+            Classpath::load_with_limits(&[path], limits)
+        };
+        let honest = u32::try_from(zeros.len()).unwrap();
+
+        let cp = jar("one.jar", &["A.class"], honest);
+        assert!(cp.problems.is_empty(), "{:?}", cp.problems);
+        assert!(cp.classes.is_empty() && cp.unreadable.len() == 1);
+        assert!(cp.total_bytes >= zeros.len() as u64);
+
+        let cp = jar("many.jar", &["A.class", "B.class"], honest);
+        assert!(
+            matches!(only_problem(&cp), ProblemKind::TooLarge { limit } if limit.contains("class path"))
+        );
+
+        // An entry is stopped where it passes what its header claims, and what it unpacked is
+        // counted, not the claim.
+        for claimed in [1, 1 << 30] {
+            let cp = jar(&format!("{claimed}.jar"), &["A.class"], claimed);
+            assert!(cp.problems.is_empty(), "{claimed}: {:?}", cp.problems);
+            assert!(cp.total_bytes >= UNPACK_CHUNK as u64);
+            assert!(cp.total_bytes <= (zeros.len() + UNPACK_CHUNK) as u64);
+        }
     }
 
     #[test]

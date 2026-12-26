@@ -360,6 +360,48 @@ fn method_references(cf: &ClassFile) -> Vec<(String, String, String)> {
         .collect()
 }
 
+/// Checks that the method handle and `VarHandle` analyses can read the code of `cf`. They read
+/// every class of a program that uses those types, whether or not anything uses the class.
+pub fn check_planned_code(cf: &ClassFile) -> Result<(), FrontendError> {
+    let cp = &cf.constant_pool;
+    var_handles::check_stores(cf)?;
+    // Only a class that calls a method of one of the two types has a site whose stack is
+    // followed. Most classes name `Lookup` for their lambdas without calling it.
+    let calls = cp.iter().any(|constant| {
+        let (Constant::MethodRef { class_index, .. }
+        | Constant::InterfaceMethodRef { class_index, .. }) = constant
+        else {
+            return false;
+        };
+        cp.try_get_class(*class_index).is_ok_and(|class| {
+            let class = class.as_bytes();
+            class == LOOKUP.as_bytes() || class == var_handles::VAR_HANDLE.as_bytes()
+        })
+    });
+    if !calls {
+        return Ok(());
+    }
+    for body in bodies(cf)? {
+        var_handles::check_sites(&body)?;
+        let finds: Vec<usize> = body
+            .instructions
+            .iter()
+            .enumerate()
+            .filter(|(_, instruction)| {
+                body.invoked(instruction)
+                    .is_some_and(|(class, name, descriptor)| {
+                        is_find(&class, &name) && descriptor == FIND_DESCRIPTOR
+                    })
+            })
+            .map(|(at, _)| at)
+            .collect();
+        if !finds.is_empty() {
+            body.stacks_before(&finds)?;
+        }
+    }
+    Ok(())
+}
+
 /// The written name of a method that the compiler answers where it is called, so that a method
 /// reference to it has nothing to run.
 pub(crate) fn answered_at_call(class: &str, name: &str) -> Option<&'static str> {
@@ -745,5 +787,5 @@ pub(crate) fn plan(class_files: &[ClassFile], facts: &[ClassFacts]) -> Result<Pl
         )
         .collect();
     lookups.sort_by(|a, b| a.site.cmp(&b.site));
-    generate::generate(&program, facts, &called, upcalls, &lookup_classes, lookups)
+    generate::generate(facts, &called, upcalls, &lookup_classes, lookups)
 }

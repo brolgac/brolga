@@ -18,7 +18,8 @@ use std::{
 
 mod cli;
 
-use brolga_frontend::{ClassFacts, IndexedLibrary, LibraryClasses};
+use brolga_frontend::{ClassFacts, IndexedLibrary, KnownFacts, LibraryClasses};
+use brolgac::unloadable::Unloadable;
 use brolgac::{
     BuildOutcome, BuildReport, CHECK_JSON_SCHEMA_VERSION, CheckOutputFormat, ExceptionCheckScope,
     OptConfig, Phase, Retained, Symbols, TargetCpu, ThrowsQuery, check_program_bytes_with_stdlib,
@@ -385,6 +386,8 @@ fn print_warnings(findings: &[brolga_frontend::Finding]) {
 struct FindingOutput {
     json: Option<Vec<brolga_frontend::Finding>>,
     hierarchy: brolgac::explain::Parents,
+    /// The class path files that cannot be loaded, which explain a class found missing.
+    unloadable: Unloadable,
     /// The answers to `--why` and `--size-drivers`, for the JSON report.
     why: brolgac::why::WhyReport,
 }
@@ -394,6 +397,7 @@ impl FindingOutput {
         Self {
             json: (format == CheckOutputFormat::Json).then(Vec::new),
             hierarchy: brolgac::explain::Parents::new(),
+            unloadable: Unloadable::default(),
             why: brolgac::why::WhyReport::default(),
         }
     }
@@ -402,9 +406,30 @@ impl FindingOutput {
         self.json.is_some()
     }
 
-    /// Reports each of the findings that stopped a build or a check.
+    /// Ends a build that `stopped` stopped before it compiled anything.
+    fn refuse_for(&mut self, stopped: &[brolga_frontend::Finding]) -> ! {
+        self.report_all(stopped);
+        self.finish(BuildOutcome::Refused, None);
+        let status = stopped
+            .iter()
+            .find_map(brolgac::unloadable::input_status)
+            .unwrap_or(EXIT_UNSUPPORTED);
+        process::exit(status)
+    }
+
+    /// The status of a build that `error` stopped.
+    fn status(&self, error: &brolgac::CompilerError) -> i32 {
+        self.unloadable
+            .explain(error.findings())
+            .iter()
+            .find_map(brolgac::unloadable::input_status)
+            .unwrap_or_else(|| failure_status(error))
+    }
+
+    /// Reports each of the findings that stopped a build or a check, naming the class path
+    /// file behind a class that could not be loaded.
     fn report_all(&mut self, stopped: &[brolga_frontend::Finding]) {
-        for finding in stopped {
+        for finding in &self.unloadable.explain(stopped) {
             let text = brolgac::explain::format_finding(finding, &self.hierarchy);
             self.report(finding, || text);
         }
@@ -452,6 +477,12 @@ impl FindingOutput {
     }
 }
 
+/// Whether the class file `bytes` declares the class `name`.
+fn declares(bytes: &[u8], name: &str) -> bool {
+    ristretto_classfile::ClassFile::from_slice(bytes)
+        .is_ok_and(|class| class.class_name().is_ok_and(|n| n.to_str_lossy() == name))
+}
+
 /// The classes `ServiceLoader` needs, with each service file problem printed.
 fn plan_services(
     program: &[Vec<u8>],
@@ -460,7 +491,7 @@ fn plan_services(
     findings: &mut FindingOutput,
 ) -> brolgac::services::ServicePlan {
     let provider = classpath.map(|cp| cp as &dyn brolgac::resources::ResourceProvider);
-    match brolgac::services::plan(program, stdlib, provider) {
+    match brolgac::services::plan(program, stdlib, provider, &findings.unloadable) {
         Ok(plan) => {
             for problem in &plan.problems {
                 note!("brolgac: {problem}");
@@ -475,9 +506,11 @@ fn plan_services(
 fn plan_bundles(
     program: &[Vec<u8>],
     stdlib: &dyn Fn() -> Result<Vec<Vec<u8>>, brolgac::CompilerError>,
+    classpath: Option<&brolgac::classpath::Classpath>,
     findings: &mut FindingOutput,
 ) -> brolgac::bundles::BundlePlan {
-    brolgac::bundles::plan(program, stdlib)
+    let provider = classpath.map(|cp| cp as &dyn brolgac::resources::ResourceProvider);
+    brolgac::bundles::plan(program, stdlib, provider, &findings.unloadable)
         .unwrap_or_else(|e| findings.fail(format!("brolgac: finding resource bundle classes: {e}")))
 }
 
@@ -969,7 +1002,7 @@ fn main() {
             None => Ok(Vec::new()),
         }
     };
-    let loaded = classpath
+    let mut loaded = classpath
         .as_deref()
         .map(brolgac::classpath::Classpath::load);
     if !check_only && !run_jit {
@@ -1012,21 +1045,6 @@ fn main() {
                 entry.display()
             );
         }
-        let reserved = cp.reserved_package_findings();
-        for finding in &reserved {
-            findings.report(finding, || {
-                brolgac::explain::format_finding(finding, &brolgac::explain::Parents::new())
-            });
-        }
-        for finding in cp.newer_class_findings() {
-            findings.report(&finding, || {
-                brolgac::explain::format_finding(&finding, &brolgac::explain::Parents::new())
-            });
-            newer_classes = true;
-        }
-        if !reserved.is_empty() || newer_classes {
-            findings.refuse(1);
-        }
         if cp.refused() {
             // Each problem is on stderr above.
             findings.finish(
@@ -1039,6 +1057,16 @@ fn main() {
     if newer_classes {
         findings.refuse(1);
     }
+    // The class path's classes follow the loose ones in the program.
+    let known = match &mut loaded {
+        Some(cp) => {
+            let (unloadable, facts) = Unloadable::take_from(cp);
+            let set_aside: Vec<String> = unloadable.names().map(str::to_owned).collect();
+            findings.unloadable = unloadable;
+            KnownFacts::new(loose_binaries.len(), facts).without(set_aside)
+        }
+        None => KnownFacts::default(),
+    };
     let classpath_binaries: Vec<Vec<u8>> = loaded
         .as_ref()
         .map(|cp| cp.classes.iter().map(|c| c.bytes.clone()).collect())
@@ -1048,6 +1076,27 @@ fn main() {
     }
     if loaded.is_some() && main_class.is_none() && !check_only {
         usage_error("no --main, and the class path is not a single jar with a Main-Class");
+    }
+    // The class every build needs, when only the class path could supply it.
+    if let (Some(entry), Some(cp)) = (&main_class, &loaded)
+        && !loose_binaries
+            .iter()
+            .any(|bytes| declares(bytes, &entry.replace('.', "/")))
+        && !cp
+            .classes
+            .iter()
+            .any(|class| class.name == entry.replace('.', "/"))
+        && let Some(finding) = findings.unloadable.finding(&entry.replace('.', "/"))
+    {
+        let finding = finding.clone();
+        findings.refuse_for(&[finding]);
+    }
+    // A check without an entry class covers every class, so every defect stops it.
+    if check_only && main_class.is_none() {
+        let defects: Vec<_> = findings.unloadable.defects().cloned().collect();
+        if !defects.is_empty() {
+            findings.refuse_for(&defects);
+        }
     }
 
     if check_only {
@@ -1070,6 +1119,7 @@ fn main() {
         let bundles = plan_bundles(
             &program_binaries,
             &|| Ok(stdlib_binaries.clone()),
+            loaded.as_ref(),
             &mut findings,
         );
         program_binaries.extend(bundles.classes);
@@ -1083,19 +1133,39 @@ fn main() {
             let entry = main_class
                 .as_deref()
                 .expect("--throws requires --main, checked above");
-            match check_throws_with_stdlib(&program_binaries, &stdlib_binaries, entry, query) {
+            match check_throws_with_stdlib(
+                &program_binaries,
+                known,
+                &stdlib_binaries,
+                entry,
+                query,
+                &findings.unloadable,
+            ) {
                 Ok((report, _)) => {
                     print_report(&report.format_json());
                     if report.refuses_build() {
-                        process::exit(EXIT_UNSUPPORTED);
+                        let status = report
+                            .class_path_findings()
+                            .iter()
+                            .find_map(brolgac::unloadable::input_status)
+                            .unwrap_or(EXIT_UNSUPPORTED);
+                        process::exit(status);
                     } else if !report.is_ok() {
                         process::exit(1);
                     }
                 }
                 Err(e) => {
                     note!("check failed: {e}");
-                    explain_failure(loaded.as_ref(), &e);
-                    process::exit(failure_status(&e));
+                    for finding in findings.unloadable.explain(e.findings()) {
+                        note!(
+                            "{}",
+                            brolgac::explain::format_finding(
+                                &finding,
+                                &brolgac::explain::Parents::new()
+                            )
+                        );
+                    }
+                    process::exit(findings.status(&e));
                 }
             }
             return;
@@ -1104,6 +1174,7 @@ fn main() {
         let report = match &main_class {
             Some(entry) => check_reachable_program_with_options_with_stdlib(
                 &program_binaries,
+                known,
                 &stdlib_binaries,
                 entry,
                 check_performance,
@@ -1131,6 +1202,8 @@ fn main() {
             }
             report.project_overrides = project.overrides.clone();
             report.class_path_findings.extend(services.findings);
+            let why = findings.unloadable.behind(&report);
+            report.class_path_findings.extend(why);
             report
         });
         match report {
@@ -1140,7 +1213,12 @@ fn main() {
                     CheckOutputFormat::Json => print_report(&report.format_json()),
                 }
                 if report.refuses_build() {
-                    process::exit(EXIT_UNSUPPORTED);
+                    let status = report
+                        .class_path_findings
+                        .iter()
+                        .find_map(brolgac::unloadable::input_status)
+                        .unwrap_or(EXIT_UNSUPPORTED);
+                    process::exit(status);
                 }
             }
             Err(e) => {
@@ -1157,14 +1235,14 @@ fn main() {
                     }
                     None => note!("check failed: {e}"),
                 }
-                explain_failure(loaded.as_ref(), &e);
-                process::exit(failure_status(&e));
+                process::exit(findings.status(&e));
             }
         }
         return;
     }
 
-    if class_paths.is_empty() && classpath_binaries.is_empty() {
+    // A class path whose every file was set aside still has a main class to report as absent.
+    if class_paths.is_empty() && classpath_binaries.is_empty() && findings.unloadable.is_empty() {
         note!(
             "brolgac: no class files to compile. -cp takes jars and folders of .class files; \
              compile Java source first with `javac -d <folder>`"
@@ -1187,7 +1265,7 @@ fn main() {
         });
     }
     binaries.extend(services.classes);
-    let bundles = plan_bundles(&binaries, &library_bytes, &mut findings);
+    let bundles = plan_bundles(&binaries, &library_bytes, loaded.as_ref(), &mut findings);
     binaries.extend(bundles.classes);
     if let Some(request) = &mut opt_config.why {
         request.names = generated_names(&services.names, &bundles.names);
@@ -1235,6 +1313,7 @@ fn main() {
                 run_program_jit_with_resources(
                     indexed,
                     &binaries,
+                    known,
                     &entry,
                     opt_config,
                     settings,
@@ -1267,14 +1346,13 @@ fn main() {
                     let mut hierarchy_bytes = binaries.clone();
                     hierarchy_bytes.extend(library_bytes().unwrap_or_default());
                     let parents = brolgac::explain::hierarchy_from_bytes(&hierarchy_bytes);
-                    for finding in e.findings() {
+                    for finding in &findings.unloadable.explain(e.findings()) {
                         note!("{}", brolgac::explain::format_finding(finding, &parents));
                     }
                 } else {
                     note!("JIT execution failed: {e}");
                 }
-                explain_failure(loaded.as_ref(), &e);
-                process::exit(failure_status(&e));
+                process::exit(findings.status(&e));
             }
         }
         return;
@@ -1304,6 +1382,7 @@ fn main() {
         compile_program_to_executable_retaining(
             indexed,
             &binaries,
+            known,
             &entry,
             &runtime,
             &output,
@@ -1367,7 +1446,6 @@ fn main() {
                 ),
                 None => note!("compilation failed: {e}"),
             }
-            explain_failure(loaded.as_ref(), &e);
             if no_library {
                 note!(
                     "brolgac: class files given as arguments compile without the standard \
@@ -1379,7 +1457,7 @@ fn main() {
                      not compile"
                 );
             }
-            process::exit(failure_status(&e));
+            process::exit(findings.status(&e));
         }
     }
 }
@@ -1482,19 +1560,6 @@ fn run_through_test_jit_cache(
 fn print_resource_plan(plan: &brolgac::ResourcePlan) {
     for line in plan.lines() {
         note!("brolgac: {line}");
-    }
-}
-
-/// After a class failed to parse, names the class path entries that hold unreadable classes.
-fn explain_failure(loaded: Option<&brolgac::classpath::Classpath>, error: &brolgac::CompilerError) {
-    if let (
-        Some(cp),
-        brolgac::CompilerError::Frontend(brolga_frontend::FrontendError::ClassFile(_)),
-    ) = (loaded, error)
-    {
-        for problem in cp.unreadable_classes() {
-            note!("brolgac: {problem}");
-        }
     }
 }
 

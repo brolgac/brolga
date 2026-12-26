@@ -671,3 +671,30 @@ sort = "json"
 by = "#437"
 why = "the finding of a field lookup that runs when the program does (#437)"
 names = ["PerfKind.ComputedFieldLookup"]
+
+[[approved]]
+sort = "json"
+by = "pending"
+why = "The finding for a class path file that a needed class cannot be loaded from (#818)."
+names = [
+    "FindingKind.UnusableClassFile", "FindingKind.UnusableClassFile.class", "FindingKind.UnusableClassFile.file",
+    "FindingKind.UnusableClassFile.reason", "UnusableReason.type", "UnusableReason.Malformed",
+    "UnusableReason.Malformed.detail", "UnusableReason.Unreadable", "UnusableReason.Unreadable.detail",
+    "UnusableReason.Misplaced", "UnusableReason.Misplaced.declares",
+]
+
+[[approved]]
+sort = "explanation"
+by = "pending"
+why = "The explanation page of the finding for a needed class path file that cannot be used (#818)."
+names = [
+    "UnusableClassFile",
+]
+
+[[approved]]
+sort = "json"
+by = "pending"
+why = "Why a `--throws` query went unanswered when a needed class path file cannot be loaded (#818); the key is the check report's."
+names = [
+    "ThrowsQueryError.unsupported_program.class_path_findings",
+]

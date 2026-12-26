@@ -10,7 +10,7 @@ use std::{
 
 use brolga_frontend::{
     CallKind, CheckedClassInfo, CheckedMethodInfo, Finding, FindingCategory, FindingKind,
-    FindingLocation, LiftedProgram, MethodId, lift_program_bytes_for_check_with_stdlib,
+    FindingLocation, KnownFacts, LiftedProgram, MethodId, lift_program_bytes_for_check_with_stdlib,
     mangle_method_symbol, shown_name,
 };
 use pliron::context::Context;
@@ -259,7 +259,15 @@ pub fn check_program_bytes_with_stdlib(
     program_binaries: &[Vec<u8>],
     stdlib_binaries: &[Vec<u8>],
 ) -> Result<CheckReport, CompilerError> {
-    check_program(program_binaries, stdlib_binaries, None, false, None, None)
+    check_program(
+        program_binaries,
+        KnownFacts::default(),
+        stdlib_binaries,
+        None,
+        false,
+        None,
+        None,
+    )
 }
 
 /// Checks only what can execute from `entry_class`'s `main`. A program whose reachable check is
@@ -272,6 +280,7 @@ pub fn check_reachable_program_bytes_with_stdlib(
 ) -> Result<CheckReport, CompilerError> {
     check_program(
         program_binaries,
+        KnownFacts::default(),
         stdlib_binaries,
         Some(entry_class),
         false,
@@ -291,6 +300,7 @@ pub fn check_reachable_program_performance_with_stdlib(
 ) -> Result<CheckReport, CompilerError> {
     check_program(
         program_binaries,
+        KnownFacts::default(),
         stdlib_binaries,
         Some(entry_class),
         true,
@@ -309,6 +319,7 @@ pub fn check_reachable_program_exceptions_with_stdlib(
 ) -> Result<CheckReport, CompilerError> {
     check_program(
         program_binaries,
+        KnownFacts::default(),
         stdlib_binaries,
         Some(entry_class),
         false,
@@ -321,6 +332,7 @@ pub fn check_reachable_program_exceptions_with_stdlib(
 /// finding reports, and with `why`, the chain to its target class or package (`--why`).
 pub fn check_reachable_program_with_options_with_stdlib(
     program_binaries: &[Vec<u8>],
+    known: KnownFacts,
     stdlib_binaries: &[Vec<u8>],
     entry_class: &str,
     performance: bool,
@@ -329,6 +341,7 @@ pub fn check_reachable_program_with_options_with_stdlib(
 ) -> Result<CheckReport, CompilerError> {
     check_program(
         program_binaries,
+        known,
         stdlib_binaries,
         Some(entry_class),
         performance,
@@ -339,6 +352,7 @@ pub fn check_reachable_program_with_options_with_stdlib(
 
 fn check_program(
     program_binaries: &[Vec<u8>],
+    known: KnownFacts,
     stdlib_binaries: &[Vec<u8>],
     entry_class: Option<&str>,
     performance: bool,
@@ -349,6 +363,7 @@ fn check_program(
     let mut lifted = lift_program_bytes_for_check_with_stdlib(
         &mut ctx,
         program_binaries,
+        known,
         stdlib_binaries,
         entry_class,
     )?;
