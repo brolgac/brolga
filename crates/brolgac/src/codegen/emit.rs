@@ -13,9 +13,9 @@ use brolga_frontend::{
 };
 use brolga_rt::RemovedCheck;
 use brolga_rt::gc::{
-    ARRAY_PAYLOAD_OFFSET, CLASS_FLAG_BOOLEAN_ARRAY, GC_ALIGN, GC_HEADER_SIZE, GC_HEADER_SIZE_SHIFT,
-    GC_HEADER_WORD_OFFSET, INLINE_ARRAY_MAX_TOTAL_SIZE, align_gc_payload, size_class_for,
-    slab_header_word,
+    ARRAY_PAYLOAD_OFFSET, CLASS_FLAG_BOOLEAN_ARRAY, FRAME_HEADER_WORD, GC_ALIGN, GC_HEADER_SIZE,
+    GC_HEADER_SIZE_SHIFT, GC_HEADER_WORD_OFFSET, INLINE_ARRAY_MAX_TOTAL_SIZE, align_gc_payload,
+    size_class_for, slab_header_word,
 };
 use brolga_rt::proof_checks::DISPATCH_VTABLE;
 use brolga_rt::tasks::{THIN_COUNT_SHIFT, THIN_MAX};
@@ -951,6 +951,20 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             self.call_runtime_void("jrt_install_panic_hook", &[])?;
         }
         self.call_runtime_void("jrt_install_signal_handlers", &[])?;
+        if self.state.proof_checks == ProofChecks::Trap {
+            // A stress collection looks for references into stacks, task stacks included.
+            let tasks = self.state.java_func(crate::tasks::RUNNER_SYMBOL.as_str());
+            let check = if tasks.is_some() {
+                "JRT_TASK_STACK_CHECK"
+            } else {
+                "JRT_STACK_CHECK"
+            };
+            let check = self
+                .module
+                .declare_data(check, Linkage::Import, false, false)?;
+            let check = self.data_address(check);
+            self.call_runtime_void("jrt_arm_stack_check", &[check])?;
+        }
         let runner = self
             .state
             .java_func(crate::shutdown::RUNNER_SYMBOL.as_str());
@@ -1614,6 +1628,42 @@ fn emit_const_size_slab_alloc(
     Ok(cx.builder.block_params(merge_bb)[0])
 }
 
+/// An object in a stack slot of its own. Its header says it is marked, so the collector stops at
+/// it: it has no reference fields, and it is in no slab for the sweep to see.
+fn emit_frame_object(
+    cx: &mut CodegenCx<'_, '_>,
+    meta_ptr: ClifValue,
+    aligned_payload: usize,
+) -> ClifValue {
+    let size = u32::try_from(GC_HEADER_SIZE + aligned_payload).expect("a small object");
+    let slot = cx.builder.create_sized_stack_slot(StackSlotData::new(
+        StackSlotKind::ExplicitSlot,
+        size,
+        3,
+    ));
+    let ptr_ty = cx.ptr_ty();
+    let header = cx.builder.ins().stack_addr(ptr_ty, slot, 0);
+    let obj = cx.builder.ins().iadd_imm_s(
+        header,
+        i64::try_from(GC_HEADER_SIZE).expect("a header size"),
+    );
+    let marked = cx
+        .builder
+        .ins()
+        .iconst(types::I64, FRAME_HEADER_WORD.cast_signed());
+    let flags = MemFlagsData::trusted();
+    cx.builder.ins().store(flags, marked, header, 0);
+    cx.builder
+        .ins()
+        .store(flags, meta_ptr, obj, OBJECT_CLASS_META_OFFSET);
+    let zero = cx.builder.ins().iconst(types::I64, 0);
+    for offset in (OBJECT_HEADER_SIZE..aligned_payload).step_by(8) {
+        let offset = i32::try_from(offset).expect("a small object");
+        cx.builder.ins().store(flags, zero, obj, offset);
+    }
+    obj
+}
+
 #[op_interface_impl]
 impl EmitCranelift for JrtAllocObjectOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
@@ -1628,7 +1678,9 @@ impl EmitCranelift for JrtAllocObjectOp {
         let aligned_payload = align_gc_payload(payload_size);
         let total_size = GC_HEADER_SIZE + aligned_payload;
 
-        let obj = if let Some(class_idx) = size_class_for(total_size) {
+        let obj = if self.in_frame(cx.ctx) {
+            emit_frame_object(cx, meta_ptr, aligned_payload)
+        } else if let Some(class_idx) = size_class_for(total_size) {
             emit_const_size_slab_alloc(
                 cx,
                 class_idx,

@@ -1805,6 +1805,16 @@ fn main_returned(status: i32) -> i32 {
     transfer(to).expect("the OS stack resumes only to end the process")
 }
 
+/// Calls `visit` with each mapped task stack, as `[low, high)`.
+pub(crate) fn for_each_stack(visit: &mut dyn FnMut(usize, usize)) {
+    with_tasks(|t| {
+        let records = t.records.iter().flatten().map(|record| &record.stack);
+        for stack in records.chain(&t.pool).chain(&t.hook_stacks).chain(&t.dead) {
+            visit(stack.low(), stack.top());
+        }
+    });
+}
+
 fn for_each_root(visit: &mut dyn FnMut(TaskRoot)) {
     with_tasks(|t| t.roots(visit));
 }

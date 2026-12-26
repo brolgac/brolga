@@ -666,6 +666,9 @@ impl LowerToJrt for JavaNewOp {
         let instance_size = cls.instance_size;
         let src_res = self.get_result(cx.ctx);
         let alloc = JrtAllocObjectOp::new(cx.ctx, meta_sym, instance_size);
+        if self.in_frame(cx.ctx) {
+            alloc.set_in_frame(cx.ctx);
+        }
         cx.emit_and_bind(src_res, alloc);
         Ok(())
     }

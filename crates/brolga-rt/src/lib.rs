@@ -4951,7 +4951,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 418 } else { 417 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 419 } else { 418 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -6215,6 +6215,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             ),
             rt3("jrt_reference_init", gc::jrt_reference_init, MayThrow::Yes),
             rt1("jrt_reference_get", gc::jrt_reference_get, MayThrow::No),
+            rt1("jrt_arm_stack_check", gc::jrt_arm_stack_check, MayThrow::No),
             rt2(
                 "jrt_reference_refers_to",
                 gc::jrt_reference_refers_to,
@@ -6443,6 +6444,14 @@ pub fn for_each_runtime_symbol(mut f: impl FnMut(&'static str, *const u8)) {
         (
             "JRT_REFERENCE_PATHS",
             std::ptr::addr_of!(gc::JRT_REFERENCE_PATHS).cast(),
+        ),
+        (
+            "JRT_STACK_CHECK",
+            std::ptr::addr_of!(gc::JRT_STACK_CHECK).cast(),
+        ),
+        (
+            "JRT_TASK_STACK_CHECK",
+            std::ptr::addr_of!(gc::JRT_TASK_STACK_CHECK).cast(),
         ),
         (
             "JRT_TASK_PATHS",

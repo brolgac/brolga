@@ -7,6 +7,7 @@
 //! - JVM-invariant & dominator-based null-check elimination (`null_check`)
 //! - Exact-type and subtype-check elimination (`type_check`)
 //! - Loop and guarded array bounds-check elimination (`bounds_check`)
+//! - Objects that nothing keeps, put in their function's frame (`frame_alloc`)
 //! - Loop bounds tested once, before a copy of the loop (`loop_bounds`)
 
 pub mod bounds_check;
@@ -19,6 +20,7 @@ pub mod domtree;
 pub mod escape;
 pub mod exact_fields;
 pub mod field_facts;
+pub mod frame_alloc;
 mod if_select;
 pub mod inline;
 pub mod load_elim;
@@ -250,6 +252,7 @@ pub struct OptStats {
     /// Loads replaced by the constant a field holds (`constant_fields`).
     pub constant_loads: usize,
     pub allocs_scalar_replaced: usize,
+    pub allocs_in_frame: usize,
     pub null_checks_eliminated: usize,
     pub type_checks_eliminated: usize,
     pub store_checks_elided: usize,
@@ -403,6 +406,8 @@ pub struct Planted<'a> {
     pub loop_bounds_widened: &'a [&'a str],
     /// Functions whose field writes the constant field facts overlook.
     pub field_writes_unwatched: &'a [&'a str],
+    /// Functions whose parameters frame allocation takes as never kept.
+    pub params_assumed_borrowed: &'a [&'a str],
 }
 
 /// Runs the configured `java` dialect optimization pipeline in place on `module`, verifying the
@@ -659,8 +664,25 @@ pub fn optimize_java_module(
         }
     }
 
+    // Last, so that nothing moves what it relied on.
+    if config.escape_sra {
+        stats.allocs_in_frame = frame_alloc::run_frame_alloc(
+            ctx,
+            module,
+            metadata,
+            &reach.instantiated,
+            log,
+            planted.params_assumed_borrowed,
+        );
+    }
+
     match config.verify_ir {
-        VerifyIr::EachPass => exact_fields.verify(ctx, module)?,
+        VerifyIr::EachPass => {
+            exact_fields.verify(ctx, module)?;
+            if stats.allocs_in_frame > 0 {
+                frame_alloc::verify(ctx, module, metadata, &reach.instantiated)?;
+            }
+        }
         VerifyIr::AtEnd => verify_after(ctx, module, Pass::All)?,
     }
     stats.class_init = ClassInitStats::of(&reach.class_init, ctx, module);
