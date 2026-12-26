@@ -64,6 +64,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 from dataclasses import dataclass, field
 
 sys.dont_write_bytecode = True
@@ -925,7 +926,9 @@ def install_host(ctx, folder, problems):
 
 def starts(ctx, folder, problems):
     shown = run([ctx.brolgac, "--version"], folder, ctx.env({}))
-    if shown.status != 0 or "brolgac 0.2.0" not in shown.text():
+    manifest = tomllib.loads((ROOT / "Cargo.toml").read_text())
+    version = manifest["workspace"]["package"]["version"]
+    if shown.status != 0 or f"brolgac {version}" not in shown.text():
         problems.append(f"the unpacked compiler did not start: {excerpt(shown)}")
 
 
