@@ -56,6 +56,8 @@ public class HttpServerLoad {
     }
 
     public static void main(String[] args) throws Exception {
+        // A slow machine can take longer than the usual 30 seconds between two requests.
+        System.setProperty("sun.net.httpserver.idleInterval", "600");
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), CONNECTIONS);
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.createContext("/echo", e -> {

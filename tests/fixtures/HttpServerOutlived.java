@@ -268,7 +268,9 @@ public class HttpServerOutlived {
         startedThenThrown();
         handlersWithoutExchanges(false);
         handlersWithoutExchanges(true);
-        sharedHeads();
+        if (!"no".equals(System.getenv("HTTP_LARGE_HEADS"))) {
+            sharedHeads();
+        }
         System.exit(0);
     }
 }

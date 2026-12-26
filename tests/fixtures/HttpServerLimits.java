@@ -49,6 +49,23 @@ public class HttpServerLimits {
         }
     }
 
+    /** 300 heads of 200 KiB are 60 MB, past what the connections may hold together. */
+    static void largeHeads() throws Exception {
+        List<Socket> large = new ArrayList<>();
+        String head = "GET /ok HTTP/1.1\r\nHost: x\r\nX: " + "a".repeat(200_000);
+        for (int i = 0; i < 300; i++) {
+            try {
+                large.add(open(head));
+            } catch (IOException refused) {
+                // Closed while it was still sending.
+            }
+        }
+        System.out.println("answers beside many large heads " + answers());
+        for (Socket socket : large) {
+            socket.close();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         System.setProperty("sun.net.httpserver.idleInterval", "1");
         System.setProperty("sun.net.httpserver.maxReqTime", "2");
@@ -101,19 +118,8 @@ public class HttpServerLimits {
                 + ended(open("GET /ok HTTP/1.1\r\nHost: x\r\nX: " + "a".repeat(400_000))));
         System.out.println("a head line without end ends " + ended(open("a".repeat(400_000))));
 
-        // 300 heads of 200 KiB are 60 MB, past what the connections may hold together.
-        List<Socket> large = new ArrayList<>();
-        String head = "GET /ok HTTP/1.1\r\nHost: x\r\nX: " + "a".repeat(200_000);
-        for (int i = 0; i < 300; i++) {
-            try {
-                large.add(open(head));
-            } catch (IOException refused) {
-                // Closed while it was still sending.
-            }
-        }
-        System.out.println("answers beside many large heads " + answers());
-        for (Socket socket : large) {
-            socket.close();
+        if (!"no".equals(System.getenv("HTTP_LARGE_HEADS"))) {
+            largeHeads();
         }
 
         List<Socket> silent = new ArrayList<>();

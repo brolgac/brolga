@@ -8287,6 +8287,10 @@ fn the_http_server_never_waits_past_the_delay_of_stop() {
     ignore = "needs a macOS port: sockets are refused there"
 )]
 fn the_http_server_times_requests_and_responses_as_openjdk_does() {
+    // The limits are one second, and a request takes longer when each allocation collects.
+    if under_gc_stress() {
+        return;
+    }
     let (folder, program) = build_fixture_natively("HttpServerTimes");
     let classes = folder.path();
     let program = program.as_path();
@@ -8402,6 +8406,10 @@ fn the_http_server_matches_every_spelling_of_a_path_as_openjdk_does() {
 
 /// The single-file fixture's output in all three builds, for output the JVM does not share.
 fn assert_native_output_all_modes(class_name: &str, expected: &str) {
+    assert_native_output_all_modes_with(class_name, &[], expected);
+}
+
+fn assert_native_output_all_modes_with(class_name: &str, env: &[(&str, &str)], expected: &str) {
     let workdir = TempDir::new().expect("failed to create temp dir");
     let folder = workdir.path();
     compile_java_stages(
@@ -8423,7 +8431,9 @@ fn assert_native_output_all_modes(class_name: &str, expected: &str) {
         jit_inputs.push(path);
     }
     let check = |label: &str, command: &mut Command| {
-        let run = command.test_output(&format!("{class_name} {label}"));
+        let run = command
+            .envs(env.iter().copied())
+            .test_output(&format!("{class_name} {label}"));
         assert_eq!(
             String::from_utf8_lossy(&run.stdout),
             expected,
@@ -8558,9 +8568,17 @@ fn the_http_server_bounds_what_a_client_can_hold() {
         OptConfig::all_enabled(),
     )
     .unwrap_or_else(|e| panic!("HttpServerFloor compilation failed: {e}"));
-    let run = Command::new(program).test_output("the bounded server");
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
+    // The large trailers are 100 MB, which take minutes under ASan.
+    let mut command = Command::new(program);
+    let large = if under_asan() {
+        command.env("HTTP_LARGE_HEADS", "no");
+        ""
+    } else {
+        "a line without end, no header limit: failed, too many large request heads at once\n\
+         trailers count against what all may hold: true\n"
+    };
+    let run = command.test_output("the bounded server");
+    let expected = format!(
         "a request that stalls after 16 MB is given up true\n\
          a response that stalls after 16 MB is given up true\n\
          kept, later: 100 then 200\n\
@@ -8569,10 +8587,13 @@ fn the_http_server_bounds_what_a_client_can_hold() {
          one trailer line within the limit: read\n\
          two lines past it together: failed, malformed chunked body\n\
          201 trailer fields: failed, too many trailer fields\n\
-         a line without end, no header limit: failed, too many large request heads at once\n\
-         trailers count against what all may hold: true\n\
+         {large}\
          jdk.httpserver.maxConnections 1 while one drains: it goes on with 200, the other got nothing\n\
-         sun.net.httpserver.maxIdleConnections 1 while one drains: it goes on with 200, the other got 200 then 200\n",
+         sun.net.httpserver.maxIdleConnections 1 while one drains: it goes on with 200, the other got 200 then 200\n"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        expected,
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );
@@ -8671,17 +8692,26 @@ fn the_http_server_counts_handlers_that_outlive_their_connections() {
     if !on_linux("needs a macOS port: sockets are refused there") {
         return;
     }
-    assert_native_output_all_modes(
-        "HttpServerOutlived",
+    // The large heads are 38 MB, which take minutes under ASan.
+    let (env, heads): (&[_], _) = if under_asan() {
+        (&[("HTTP_LARGE_HEADS", "no")], "")
+    } else {
+        (
+            &[],
+            "heads that handlers keep stay counted true\n\
+             released, another is read true\n",
+        )
+    };
+    let expected = format!(
         "two handlers outlive their connections, a new one is refused true\n\
          released, then answers true\n\
          with handlers that outlive their connections, stop returned in time true\n\
          started, then thrown: nothing, a new one is refused true, stop waited for it true\n\
          kept: 204, then still waiting, released 204\n\
          with a request waiting for a place, stop returned in time true, it got nothing\n\
-         heads that handlers keep stay counted true\n\
-         released, another is read true\n",
+         {heads}"
     );
+    assert_native_output_all_modes_with("HttpServerOutlived", env, &expected);
 }
 
 /// Where the server refuses what the JVM takes: requests two servers in a row could read
@@ -8728,9 +8758,16 @@ fn the_http_server_gives_up_slow_silent_and_greedy_clients() {
         return;
     }
     let (_folder, program) = build_fixture_natively("HttpServerLimits");
-    let run = Command::new(program).test_output("the limited server");
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
+    // The large heads are 60 MB, which take minutes under ASan.
+    let mut command = Command::new(program);
+    let large = if under_asan() {
+        command.env("HTTP_LARGE_HEADS", "no");
+        ""
+    } else {
+        "answers beside many large heads true\n"
+    };
+    let run = command.test_output("the limited server");
+    let expected = format!(
         "an idle connection ends true\n\
          an unfinished head ends true\n\
          an unfinished body ends true\n\
@@ -8738,9 +8775,13 @@ fn the_http_server_gives_up_slow_silent_and_greedy_clients() {
          a client that reads nothing is given up\n\
          a head past the size limit ends true\n\
          a head line without end ends true\n\
-         answers beside many large heads true\n\
+         {large}\
          answers beside more silent clients than it keeps true\n\
-         stopped\n",
+         stopped\n"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        expected,
         "{}",
         String::from_utf8_lossy(&run.stderr)
     );
