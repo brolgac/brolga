@@ -757,6 +757,45 @@ fn out_of_memory_error_matches_openjdk() {
     assert_fixture_parity_with_settings("HeapLimit", settings);
 }
 
+/// Error reporting on a full heap depends on whether the filler stays reachable after unwind.
+#[test]
+fn full_heap_error_traces_match_openjdk_with_and_without_retained_filler() {
+    let workdir = TempDir::new().expect("a fixture directory can be made");
+    compile_java_stages(&[vec![fixture("FullTrace.java")]], workdir.path());
+    // Stress visits the whole list at every allocation. Bound the quadratic walk while still
+    // filling the heap; the regular runs cover both limits from the reserve study.
+    let limits = if under_gc_stress() {
+        &[4usize][..]
+    } else {
+        &[16, 32][..]
+    };
+    for &mib in limits {
+        assert_class_dir_parity_in(
+            workdir.path(),
+            "FullTrace",
+            &[
+                Invocation {
+                    args: &["0"],
+                    ..Default::default()
+                },
+                Invocation {
+                    args: &["1"],
+                    ..Default::default()
+                },
+            ],
+            ProgramSettings {
+                limits: Limits {
+                    max_heap: Some(mib << 20),
+                    stack_size: None,
+                },
+                ..Default::default()
+            },
+            None,
+            IrText::Drop,
+        );
+    }
+}
+
 /// An array longer than the JVM allows throws `OutOfMemoryError` naming the size limit, ahead of
 /// the heap check, for every element type and through every way to allocate one.
 #[test]
