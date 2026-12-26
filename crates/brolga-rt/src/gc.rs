@@ -138,6 +138,8 @@ pub const FAULT_NONE: u32 = 0;
 pub const FAULT_MISSING: u32 = 1;
 /// A supertype is of the wrong kind: `IncompatibleClassChangeError`.
 pub const FAULT_INCOMPATIBLE: u32 = 2;
+/// A supertype may not be accessed: `IllegalAccessError`.
+pub const FAULT_ACCESS: u32 = 3;
 
 pub const NESTING_TOP_LEVEL: u32 = 0;
 pub const NESTING_MEMBER: u32 = 1;

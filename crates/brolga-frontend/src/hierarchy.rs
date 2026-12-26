@@ -19,7 +19,7 @@ use crate::{
         SupertypeEdge, UnloadableSuperclass, WrongSupertype, is_jdk_class,
     },
     indy::{LAMBDA_INSTANCE_FIELD, SynthesizedLambda},
-    mangle_method_symbol,
+    is_library_class, mangle_method_symbol,
     subtypes::SubtypeIndex,
 };
 
@@ -293,9 +293,10 @@ pub(crate) struct Nest {
     members: Vec<String>,
 }
 
-/// The nests that the class files of `facts` name.
+/// The nests that the class files of `facts` name. A host that the JVM could not load is left
+/// with no members, so that each class that names it is its own host (JVMS §5.4.4).
 pub(crate) fn nests(facts: &[ClassFacts]) -> FxHashMap<String, Nest> {
-    facts
+    let mut nests: FxHashMap<String, Nest> = facts
         .iter()
         .filter(|class| class.nest_host.is_some() || !class.nest_members.is_empty())
         .map(|class| {
@@ -305,11 +306,62 @@ pub(crate) fn nests(facts: &[ClassFacts]) -> FxHashMap<String, Nest> {
             };
             (class.info.name.clone(), nest)
         })
-        .collect()
+        .collect();
+    let hosts = |nest: &Nest| !nest.members.is_empty();
+    if nests.values().any(hosts) {
+        let classes: FxHashMap<&str, &ClassInfo> = facts
+            .iter()
+            .map(|class| (class.info.name.as_str(), &class.info))
+            .collect();
+        let mut loads = FxHashMap::default();
+        for (name, nest) in &mut nests {
+            if hosts(nest) && !is_library_class(name) && !loadable(name, &classes, &mut loads) {
+                nest.members.clear();
+            }
+        }
+    }
+    nests
+}
+
+/// Whether the JVM can load the class `name` of `classes`: every supertype is there, is of the
+/// right kind, is not a `final` superclass and is accessible to its subtype (JVMS §5.3.5). The
+/// JDK has a supertype under its names, also one that the class library lacks. `loads` keeps
+/// the answers.
+fn loadable<'a>(
+    name: &'a str,
+    classes: &FxHashMap<&'a str, &'a ClassInfo>,
+    loads: &mut FxHashMap<&'a str, bool>,
+) -> bool {
+    if let Some(&known) = loads.get(name) {
+        return known;
+    }
+    // A class that is its own supertype does not load.
+    loads.insert(name, false);
+    let answer = classes.get(name).is_some_and(|info| {
+        let superclass = info.super_name.iter().map(|name| (name, false));
+        let interfaces = info.interfaces.iter().map(|name| (name, true));
+        info.super_name.is_some()
+            && superclass.chain(interfaces).all(|(supertype, interface)| {
+                if is_library_class(supertype) {
+                    return true;
+                }
+                match classes.get(supertype.as_str()) {
+                    None => is_jdk_class(supertype),
+                    Some(found) => {
+                        found.is_interface == interface
+                            && (interface || !found.is_final)
+                            && (found.is_public || package_of(supertype) == package_of(name))
+                            && loadable(supertype, classes, loads)
+                    }
+                }
+            })
+    });
+    loads.insert(name, answer);
+    answer
 }
 
 /// The host of `class`'s nest as a JVM determines it: the class its `NestHost` names when that
-/// one is in the program, is of the same package and lists it, and else `class` itself.
+/// one can be loaded, is of the same package and lists it, and else `class` itself.
 pub(crate) fn nest_host_of<'a>(nests: &'a FxHashMap<String, Nest>, class: &'a str) -> &'a str {
     nests
         .get(class)
@@ -1375,8 +1427,17 @@ pub(crate) fn build_metadata_without(
     let mut next_iface_id = SERIALIZABLE_INTERFACE_ID + 1;
 
     let mut unloadable = FxHashMap::default();
+    // A lambda's class is made by its site, which is where its interfaces are checked.
+    let closures: FxHashSet<&str> = lambdas.iter().map(|l| l.class_name.as_str()).collect();
     for (idx, info) in sorted.iter().enumerate() {
-        if let Some(failure) = load_failure(info, &sorted, &class_index, &unloadable, set_aside) {
+        let checks_access = !is_library_class(&info.name) && !closures.contains(info.name.as_str());
+        let failure =
+            load_failure(info, &sorted, &class_index, &unloadable, set_aside).or_else(|| {
+                checks_access
+                    .then(|| inaccessible_supertype(info, &sorted, &class_index))
+                    .flatten()
+            });
+        if let Some(failure) = failure {
             unloadable.insert(info.name.clone(), failure);
         }
         class_index.insert(info.name.clone(), idx);
@@ -1484,6 +1545,27 @@ fn load_failure(
         }
         unloadable.get(name).cloned()
     })
+}
+
+/// The first supertype of `info` that it may not access, which stops the JVM from loading it
+/// (JVMS 5.3.5).
+fn inaccessible_supertype(
+    info: &ClassInfo,
+    classes: &[ClassInfo],
+    class_index: &FxHashMap<String, usize>,
+) -> Option<LoadFailure> {
+    info.super_name
+        .iter()
+        .chain(&info.interfaces)
+        .filter(|name| !is_library_class(name))
+        .filter_map(|name| class_index.get(name).map(|&idx| &classes[idx]))
+        .find(|supertype| {
+            !supertype.is_public && package_of(&supertype.name) != package_of(&info.name)
+        })
+        .map(|supertype| LoadFailure::InaccessibleSupertype {
+            class: info.name.clone(),
+            supertype: supertype.name.clone(),
+        })
 }
 
 /// A native method, one with no Java body, that returns a non-null reference on every path that

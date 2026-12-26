@@ -90,6 +90,7 @@ public final class Classes {
     // The values jrt_class_outer_fault returns.
     private static final int NO_FAULT = 0;
     private static final int MISSING = 1;
+    private static final int INACCESSIBLE = 3;
 
     private static native int outerFault(Class<?> cls, boolean canonical);
 
@@ -105,6 +106,9 @@ public final class Classes {
             return;
         }
         String text = outerFaultText(cls, canonical);
+        if (fault == INACCESSIBLE) {
+            throw new IllegalAccessError(text);
+        }
         if (fault != MISSING) {
             throw new IncompatibleClassChangeError(text);
         }
