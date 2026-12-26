@@ -275,6 +275,83 @@ fn url_operations_match_openjdk() {
     assert_fixture_parity_all_modes("UrlOperations", &[("LC_ALL", "C.UTF-8")]);
 }
 
+/// The whole names of `java.net.IDN`: every dot, flag and length, the ACE prefix, and names far
+/// longer than a label.
+#[test]
+fn idn_names_match_openjdk() {
+    // Shorter under GC stress and ASan, where every allocation costs a collection or a check.
+    let length = if under_gc_stress() || under_asan() {
+        "2000"
+    } else {
+        "100000"
+    };
+    assert_fixture_parity_with_args("IdnNames", &[length]);
+}
+
+/// Each step of ToASCII, ToUnicode and Nameprep that can fail, with the exception and its cause.
+#[test]
+fn idn_failures_match_openjdk() {
+    assert_fixture_parity_all_modes("IdnErrors", &[]);
+}
+
+/// Every table of RFC 3454 at the ends of its ranges.
+#[test]
+fn idn_tables_match_openjdk() {
+    assert_fixture_parity_all_modes("IdnTables", &[]);
+}
+
+/// A label can hold a dot or a space after its conversion.
+#[test]
+fn idn_dots_inside_a_label_match_openjdk() {
+    assert_fixture_parity_all_modes("IdnDots", &[]);
+}
+
+/// The sample strings of RFC 3492.
+#[test]
+fn idn_punycode_samples_match_openjdk() {
+    assert_fixture_parity_all_modes("IdnPunycode", &[]);
+}
+
+/// 100,000 random names, to ASCII and back.
+#[test]
+fn idn_round_trips_match_openjdk() {
+    // One name in a hundred under GC stress and ASan.
+    let names = if under_gc_stress() || under_asan() {
+        "1000"
+    } else {
+        "100000"
+    };
+    assert_fixture_parity_with_args("IdnRoundTrips", &[names]);
+}
+
+/// Where `IDN` follows RFC 3454 and its own documentation and OpenJDK 25 does not: direction is
+/// that of Unicode 3.2 (tables D.1 and D.2), a surrogate on its own is prohibited (table C.5), and
+/// a long label gets the documented exception. The fixture's JVM output differs on every line.
+#[test]
+fn idn_differs_from_openjdk_where_intended() {
+    let bidi = "IllegalArgumentException: java.text.ParseException: The input does not conform to \
+                the rules for BiDi code points.";
+    let long = "IllegalArgumentException: The label in the input is too long";
+    let expected = [
+        "braille between Hebrew: xn--4dba963x".to_string(),
+        format!("Khmer vowel between Hebrew: {bidi}"),
+        "unassigned after Latin: xn--a-dec".to_string(),
+        "later Arabic after Latin: xn--a-5nd".to_string(),
+        "later digit between Hebrew: xn--4dba323d".to_string(),
+        format!("later Arabic last: {bidi}"),
+        "surrogates around a soft hyphen: IllegalArgumentException: java.text.ParseException: A \
+         prohibited code point was found in the input"
+            .to_string(),
+        format!("257 units: {long}"),
+        format!("1001 units: {long}"),
+        format!("100000 units: {long}"),
+    ];
+    assert_eq!(
+        run_fixture_natively("IdnDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
 #[test]
 fn a_program_using_files_without_uris_links_no_uri_code() {
     let workdir = TempDir::new().expect("failed to create temp dir");
