@@ -269,6 +269,24 @@ pub(crate) fn product_version() -> Option<Vec<u8>> {
     (rc == 0 && end > 0).then_some(version)
 }
 
+/// The largest buffer a socket may have.
+#[cfg(target_os = "macos")]
+pub(crate) fn largest_socket_buffer() -> Option<i32> {
+    let mut largest = 0_i32;
+    let mut len = size_of::<i32>();
+    // SAFETY: The name is a C string, and `largest` has room for the `len` bytes.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"kern.ipc.maxsockbuf".as_ptr(),
+            (&raw mut largest).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (rc == 0 && len == size_of::<i32>()).then_some(largest)
+}
+
 /// The user's own folder for temporary files, with a slash at its end. `TMPDIR` does not count.
 #[cfg(target_os = "macos")]
 pub(crate) fn temporary_folder() -> Option<Vec<u8>> {
@@ -350,6 +368,16 @@ mod java {
     pub(super) const ENOTEMPTY: i32 = 39;
     pub(super) const ELOOP: i32 = 40;
     pub(super) const EILSEQ: i32 = 84;
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) const EADDRNOTAVAIL: i32 = 99;
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) const ECONNRESET: i32 = 104;
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) const ETIMEDOUT: i32 = 110;
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) const ECONNREFUSED: i32 = 111;
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) const EHOSTUNREACH: i32 = 113;
 }
 
 // These numbers are the same on every system, so they need no translation.
@@ -371,13 +399,26 @@ const _: () = assert!(
 
 /// macOS's numbers for the three errors that differ, each with Java's (`errno.h`).
 #[cfg(any(target_os = "macos", test))]
-const MACOS_ERRNOS: [(i32, i32); 3] =
-    [(66, java::ENOTEMPTY), (62, java::ELOOP), (92, java::EILSEQ)];
+pub(crate) const MACOS_ERRNOS: [(i32, i32); 8] = [
+    (66, java::ENOTEMPTY),
+    (62, java::ELOOP),
+    (92, java::EILSEQ),
+    (54, java::ECONNRESET),
+    (60, java::ETIMEDOUT),
+    (61, java::ECONNREFUSED),
+    (65, java::EHOSTUNREACH),
+    (49, java::EADDRNOTAVAIL),
+];
 #[cfg(target_os = "macos")]
 const _: () = assert!(
     libc::ENOTEMPTY == MACOS_ERRNOS[0].0
         && libc::ELOOP == MACOS_ERRNOS[1].0
         && libc::EILSEQ == MACOS_ERRNOS[2].0
+        && libc::ECONNRESET == MACOS_ERRNOS[3].0
+        && libc::ETIMEDOUT == MACOS_ERRNOS[4].0
+        && libc::ECONNREFUSED == MACOS_ERRNOS[5].0
+        && libc::EHOSTUNREACH == MACOS_ERRNOS[6].0
+        && libc::EADDRNOTAVAIL == MACOS_ERRNOS[7].0
 );
 
 /// Turns the system's error number into the one Java code knows, and back again.
@@ -658,7 +699,16 @@ mod tests {
     fn a_macos_error_number_becomes_javas_and_back() {
         assert_eq!(
             MACOS_ERRNOS.map(|(_, java)| java),
-            [java::ENOTEMPTY, java::ELOOP, java::EILSEQ]
+            [
+                java::ENOTEMPTY,
+                java::ELOOP,
+                java::EILSEQ,
+                java::ECONNRESET,
+                java::ETIMEDOUT,
+                java::ECONNREFUSED,
+                java::EHOSTUNREACH,
+                java::EADDRNOTAVAIL
+            ]
         );
         for (host, java) in MACOS_ERRNOS {
             assert_eq!(swap_errno(host, &MACOS_ERRNOS), java);
@@ -673,6 +723,22 @@ mod tests {
         let mut translated: Vec<i32> = (0..200).map(|n| swap_errno(n, &MACOS_ERRNOS)).collect();
         translated.sort_unstable();
         assert_eq!(translated, (0..200).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn native_sockets_declares_the_numbers_the_runtime_translates_to() {
+        let source = include_str!("../../../jstdlib/brolga/internal/NativeSockets.java");
+        for (name, number) in [
+            ("EINVAL", java::EINVAL),
+            ("EADDRNOTAVAIL", java::EADDRNOTAVAIL),
+            ("ECONNRESET", java::ECONNRESET),
+            ("ETIMEDOUT", java::ETIMEDOUT),
+            ("ECONNREFUSED", java::ECONNREFUSED),
+            ("EHOSTUNREACH", java::EHOSTUNREACH),
+        ] {
+            let declaration = format!("static final int {name} = {number};");
+            assert!(source.contains(&declaration), "{declaration}");
+        }
     }
 
     #[test]

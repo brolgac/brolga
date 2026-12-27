@@ -6935,7 +6935,6 @@ pub fn for_each_runtime_symbol(mut f: impl FnMut(&'static str, *const u8)) {
             "JRT_HOOK_TASK_PATHS",
             std::ptr::addr_of!(tasks::JRT_HOOK_TASK_PATHS).cast(),
         ),
-        #[cfg(target_os = "linux")]
         (
             "JRT_IO_PATHS",
             std::ptr::addr_of!(poller::paths::JRT_IO_PATHS).cast(),
@@ -7036,10 +7035,6 @@ pub fn hook_entries() -> &'static [HookEntry] {
 /// can assert that a path makes none or copes when the allocator refuses. Under refusal an
 /// infallible allocation calls `handle_alloc_error`, which aborts the test binary.
 pub mod net;
-#[cfg_attr(
-    not(target_os = "linux"),
-    allow(dead_code, reason = "no backend waits for I/O on this system")
-)]
 mod poller;
 
 /// The most pieces one concatenation passes on the stack, shared with code generation.
@@ -8118,6 +8113,7 @@ mod tests {
         assert!(seen.contains("JRT_SIZE_CLASS_TABLE"));
         assert!(seen.contains("JRT_MONITOR_TAG"));
         assert!(seen.contains("JRT_THIN_LOCKS"));
+        assert!(seen.contains("JRT_IO_PATHS"));
         assert!(seen.contains("jrt_throw_npe"));
         assert!(seen.contains("jrt_throw_aioobe"));
         assert!(seen.contains("jmeta_java_lang_Class"));

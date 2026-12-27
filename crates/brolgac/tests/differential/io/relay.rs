@@ -338,7 +338,7 @@ fn assert_builds_agree(
     run: Run,
     check: impl Fn(&str, &Exchange, Option<&Exchange>),
 ) {
-    if !on_linux("needs a macOS port: sockets are refused there") {
+    if !on_linux("needs a macOS expectation: how its connections end is known from Linux alone") {
         return;
     }
     let programs = programs();
@@ -656,7 +656,7 @@ fn a_relay_accepts_again_after_a_failed_accept_as_on_openjdk() {
 /// `relay.SendRace`: a write and its time limit that end together agree on the socket.
 #[test]
 fn a_relay_write_and_its_time_limit_agree_on_the_socket_as_on_openjdk() {
-    if !on_linux("needs a macOS port: sockets are refused there") {
+    if !on_linux("needs a macOS expectation: how its connections end is known from Linux alone") {
         return;
     }
     let programs = programs();
@@ -692,7 +692,7 @@ fn a_relay_write_and_its_time_limit_agree_on_the_socket_as_on_openjdk() {
 /// expects an answer against one.
 #[test]
 fn the_relay_clients_fail_when_answers_are_lost() {
-    if !on_linux("needs a macOS port: sockets are refused there") {
+    if !on_linux("needs a macOS expectation: how its connections end is known from Linux alone") {
         return;
     }
     let programs = programs();
@@ -872,7 +872,7 @@ const KIB_PER_IDLE_CONNECTION: u64 = 64;
 
 #[test]
 fn a_relay_holds_thousands_of_idle_connections_in_bounded_memory() {
-    if !on_linux("needs a macOS port: sockets are refused there") {
+    if !on_linux("needs a macOS expectation: how its connections end is known from Linux alone") {
         return;
     }
     // A collection on every allocation looks at every waiting thread.

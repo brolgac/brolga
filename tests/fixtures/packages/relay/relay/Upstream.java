@@ -42,13 +42,14 @@ public final class Upstream {
         boolean log = args.length < 2;
         InetAddress loopback = InetAddress.getLoopbackAddress();
         try (ServerSocket server = new ServerSocket(0, 1024, loopback);
-                // Bound and not listening: the port stays taken and refuses.
-                Socket refusing = new Socket();
+                // The near port of an open connection stays taken and refuses. One that is only bound
+                // refuses on Linux, but on macOS a connect to it waits about 8 seconds and gives up.
+                ServerSocket other = new ServerSocket(0, 1, loopback);
+                Socket refusing = new Socket(loopback, other.getLocalPort());
                 // Listening and never accepting: it takes a connection and reads nothing.
                 ServerSocket deaf = new ServerSocket()) {
             deaf.setReceiveBufferSize(4096);
             deaf.bind(new InetSocketAddress(loopback, 0));
-            refusing.bind(new InetSocketAddress(loopback, 0));
             Files.writeString(Path.of(args[0]),
                     server.getLocalPort() + " "
                     + refusing.getLocalPort() + " " + deaf.getLocalPort() + "\n");
