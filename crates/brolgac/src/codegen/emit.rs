@@ -46,15 +46,15 @@ use super::{
     CLASS_META_FLAGS_OFFSET, CLASS_META_ITABLE_LEN_OFFSET, CLASS_META_ITABLE_OFFSET,
     CLASS_META_VTABLE_OFFSET, GC_ALLOC_BYTES_LIVE_OFFSET, GC_ALLOC_FAST_THRESHOLD_OFFSET,
     GC_ALLOC_FREE_LIST_STRIDE, GC_ALLOC_FREE_LISTS_OFFSET, GC_FREE_SLOT_HEADER_OFFSET,
-    GC_FREE_SLOT_NEXT_OFFSET, GC_HEADER_BYTES, ITABLE_ENTRY_ID_OFFSET, ITABLE_ENTRY_METHODS_OFFSET,
-    ITABLE_ENTRY_SIZE, IndexError, OBJECT_CLASS_META_OFFSET, OBJECT_HEADER_SIZE,
-    RUNTIME_CLASS_METAS_SYMBOL, STRING_HASH_FIELD_OFFSET, SafepointTables, StringLiteralSlot,
-    StringLiteralTable, cmp_pred_to_intcc, compute_array_elem_addr, declare_runtime_import,
-    emit_binop, emit_class_id, emit_euler_interval_check, emit_id_in_interval,
-    emit_inline_bounds_check, emit_inline_null_check, emit_int_div, emit_typed_load,
-    emit_typed_store, emit_unary, emit_zero_array, emit_zero_payload_tail, get_or_declare_local,
-    get_or_define_string_data, inline_array_max_len, is_jrt_ptr, pliron_to_clif_type,
-    record_ssa_value,
+    GC_FREE_SLOT_NEXT_OFFSET, GC_HEADER_BYTES, ITABLE_ENTRY_FIRST_METHOD_OFFSET,
+    ITABLE_ENTRY_ID_OFFSET, ITABLE_ENTRY_METHODS_OFFSET, ITABLE_ENTRY_SIZE, IndexError,
+    OBJECT_CLASS_META_OFFSET, OBJECT_HEADER_SIZE, RUNTIME_CLASS_METAS_SYMBOL,
+    STRING_HASH_FIELD_OFFSET, SafepointTables, StringLiteralSlot, StringLiteralTable,
+    cmp_pred_to_intcc, compute_array_elem_addr, declare_runtime_import, emit_binop, emit_class_id,
+    emit_euler_interval_check, emit_id_in_interval, emit_inline_bounds_check,
+    emit_inline_null_check, emit_int_div, emit_typed_load, emit_typed_store, emit_unary,
+    emit_zero_array, emit_zero_payload_tail, get_or_declare_local, get_or_define_string_data,
+    inline_array_max_len, is_jrt_ptr, pliron_to_clif_type, record_ssa_value,
 };
 use super::{NullLocations, float_ops, frame_table};
 use crate::{
@@ -2631,8 +2631,17 @@ fn emit_itable_entry_load(
     cx.builder.ins().brif(hit, found_bb, &[], lookup_bb, &[]);
 
     cx.builder.switch_to_block(found_bb);
-    let methods = cx.builder.ins().load(ptr_ty, trusted, table, methods_off);
-    let found = cx.builder.ins().load(ptr_ty, trusted, methods, method_off);
+    let found = if slot == 0 {
+        cx.builder.ins().load(
+            ptr_ty,
+            trusted,
+            table,
+            offset_i32(entry_off + ITABLE_ENTRY_FIRST_METHOD_OFFSET),
+        )
+    } else {
+        let methods = cx.builder.ins().load(ptr_ty, trusted, table, methods_off);
+        cx.builder.ins().load(ptr_ty, trusted, methods, method_off)
+    };
     cx.builder.ins().jump(merge_bb, &[BlockArg::Value(found)]);
 
     cx.builder.switch_to_block(lookup_bb);

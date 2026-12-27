@@ -74,6 +74,8 @@ pub struct ITableEntry {
     pub interface_id: u32,
     pub _pad: u32,
     pub methods: *const *const (),
+    /// The first method, also held at `methods[0]`, or null when that slot is empty.
+    pub first_method: *const (),
 }
 
 // SAFETY: ITableEntry arrays are immutable read-only tables emitted with static lifetime.
@@ -974,12 +976,12 @@ impl GcFastAllocState {
 }
 
 /// The link name of `JRT_GC_ALLOC`. Generated code writes slab headers itself, so the name carries
-/// a version of the header's layout, and a program built for one layout does not link against a
+/// a version of the runtime layouts, and a program built for one layout does not link against a
 /// runtime of another. Change it with `GcHeader`, `GcFastAllocState` or `SIZE_CLASSES`, whose
-/// indices are in generated code too.
+/// indices are in generated code too, or `ITableEntry`, which generated code reads.
 macro_rules! gc_alloc_symbol {
     () => {
-        "JRT_GC_ALLOC_V4"
+        "JRT_GC_ALLOC_V5"
     };
 }
 pub const GC_ALLOC_SYMBOL: &str = gc_alloc_symbol!();
@@ -5887,7 +5889,7 @@ mod tests {
     /// Generated code holds indices into the table, so a changed table needs another name.
     #[test]
     fn the_symbol_belongs_to_the_slot_sizes() {
-        assert_eq!(GC_ALLOC_SYMBOL, "JRT_GC_ALLOC_V4");
+        assert_eq!(GC_ALLOC_SYMBOL, "JRT_GC_ALLOC_V5");
         assert_eq!(
             SIZE_CLASSES,
             [

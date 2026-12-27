@@ -290,6 +290,11 @@ fn interfaces_and_itables_match_openjdk() {
 }
 
 #[test]
+fn interface_method_slots_and_diamond_inheritance_match_openjdk() {
+    assert_fixture_parity_all_modes("InterfaceMethodSlots", &[]);
+}
+
+#[test]
 fn type_checks_euler_and_interfaces_match_openjdk() {
     let artifacts = assert_differential_parity("TypeChecks");
     assert!(
