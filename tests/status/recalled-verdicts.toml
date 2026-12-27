@@ -6718,3 +6718,704 @@ ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
 reason = "Geometric growth, a minimum capacity and copying the live prefix before appending are standard dynamic array operations. The 256-byte floor is discretionary."
 
+[[verdict]]
+file = "jstdlib/brolga/internal/ArrayHandles.java"
+method = "ArrayHandles.rank(Class<?>)"
+sha256 = "332d157f27b0c7ec63253171938ba0d83ea1d9989b8a1b99a9ea61f788fcd320"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Class identity tests in widening order are routine. The shared short/char rank and Boolean cutoff serve the local widens predicate. Probes constrain conversions only."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/http/Grammar.java"
+method = "Grammar.isAlphaNumeric(char)"
+sha256 = "235694e63876c0d70486ad6a12a8604f76cdc112fc42da62c41143140773ba55"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Three contiguous ASCII ranges explain the comparisons. Neither their order nor the case split needs a special source."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/http/Grammar.java"
+method = "Grammar.isHex(char)"
+sha256 = "f8254cc3d0b2ed709cc21a0062cbf2cb342adcd0d7a7760bb5c4975d1cc7bb91"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Decimal and both letter ranges define the accepted hex digits. The order is incidental."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/http/Grammar.java"
+method = "Grammar.isToken(String)"
+sha256 = "6499de853a145118ba3e7930931f17cdc21d92c7bc4d3f6f33749fe0be2fd8fa"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "HttpClientRequests shows name validation, but the position of the empty check is a local choice."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Adapters.java"
+method = "Adapters.<anonymous1>.onNext(List<ByteBuffer>)"
+sha256 = "280675e63c31d03fa541e339d4e06b78322858098b68fa6e51e80fd9aa2592fe"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "ClientDefaults shows sizes 3 and 2 before another request, demand after an empty list and no further demand on a throw. HttpClientStreams shows the Optional values."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Adapters.java"
+method = "Adapters.Forwarding.onError(Throwable)"
+sha256 = "9047fc67a5d7b7e9c9181556fcfc56b9356236ef25269e8a6cbb53255e8e48b8"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientStreams shows the callback exception escaping while the body fails with the original IOException. Finally is idiomatic."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Adapters.java"
+method = "Adapters.Publishing.<anonymous1>.Subscription()"
+sha256 = "2f1683359f618d3df973adb4600a1c5e1fd502c2de44201636542ca244cd3cfa"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientStreams shows sub before error on rejection. A subscription with two inert operations is a routine placeholder."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Adapters.java"
+method = "Adapters.Publishing.end(Throwable)"
+sha256 = "3fb257fd62b1256511294c7f53878d26ba0719a811e0ec38bfb487f9560d338f"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientStreams shows completion after subscription. Recording the outcome and sampling joined under the local lock coordinates with join."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Adapters.java"
+method = "Adapters.Publishing.subscribe(Flow.Subscriber<?superList<ByteBuffer>>)"
+sha256 = "ec8b1c3ca4d5c1640975e53a8b4df0c0760c7c3924eaa031a67fd804e9e1f896"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Flow.Publisher specifies null and rejection errors. HttpClientStreams additionally shows sub before error for the second subscriber. The lock and join belong to this adapter."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Adapters.java"
+method = "Adapters.consuming(Consumer<Optional<byte[]>>)"
+sha256 = "7903b0bf59e7d4c380499d78da6ba91e276d0249e048efdd877da62a871da5ff"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "ClientDefaults shows unit demand, per-buffer calls, duplicate cancellation and a pending body on a thrown data callback. HttpClientStreams shows the end marker."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Adapters.java"
+method = "Adapters.limiting(BodySubscriber<T>,long)"
+sha256 = "d7b05bdeb9c632288fdd63600fe39d8d7f20e547f14e5f5a2f23b392edf66849"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientStreams exercises zero and positive capacities. Checking the delegate and lower bound before wrapping is ordinary validation. Joint failure precedence is unclear."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Authentication.java"
+method = "Authentication.Attempts.sign(Message,byte[])"
+sha256 = "09c4d677a895004a56a1c45b7796ad638b1e4341a77752943813daca3a35ece6"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientAuthentication with cookies places Authorization before Cookie. Splicing bytes into a finished head and counting sends reflect this message representation."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Client.java"
+method = "Client.admit(Exchange<?>)"
+sha256 = "5241fbd094f46fa038fc346a3fc81b64f7471037a4bf22ddc73dc38f0297e086"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientLifecycle shows refusal of new work while accepted work finishes. The local running set makes the check and insertion one locked operation."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Client.java"
+method = "Client.isTerminated()"
+sha256 = "91ac752d2fe4ba3e1abbac765e59ab88b68e724da2f28d5fca29e1ae3fdc01dd"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The supplied isTerminated contract requires shutdown and completion of all operations. HttpClientLifecycle confirms the transition. The lock protects the local representation."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Client.java"
+method = "Client.nextLabel()"
+sha256 = "88efdeee9b70bcc445cbe1557ef7371ffb829317f90f50f554f660c2b58b37a6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Incrementing a protected counter and formatting it is routine. The connection traces do not establish the internal numbering scheme."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Client.java"
+method = "Client.over(Exchange<?>)"
+sha256 = "9bf386b5f0301e583204a7a468cec126cb12b1a5890ed496b3909ee5b7c50665"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientLifecycle shows a wait eventually succeeding. Signalling on removal fits the local running set and condition, including repeated cleanup."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Client.java"
+method = "Client.shutdown()"
+sha256 = "60f9cc5e287b8e9dc4c421a077251cfc2321dea6975f3af429ac461d089ed57e"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The shutdown contract and HttpClientLifecycle require refusing new requests while existing ones finish. Waking waiters and closing the pool outside the lock fit this client's ownership rules."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/ClientBuilder.java"
+method = "ClientBuilder.priority(int)"
+sha256 = "36eb9b831038ca2bfa63aa919126d38cdbc1c8aa56028db3f0e1e0d4e9c65b52"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientRequests rejects 0 and 257 with the stated bounds. The two comparisons are conventional. The probe does not settle storage of valid priorities."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Connection.java"
+method = "Connection.close()"
+sha256 = "784f545ae208afaa070a11b08b2c566c6181e46b465239c06a32483dafbc8f54"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientConnections observes socket lifetime. Waking local waiters, closing once and removing pool membership reflect this connection's separate responsibilities."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Connection.java"
+method = "Connection.read(byte[],int,int)"
+sha256 = "bbfc335b8061289af2f2254275eaefd2fbd0f126719939c22cdf4a73dcf6d4c7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientBodies checks large and short responses. Refilling, bounding a copy by available bytes and advancing a cursor are standard buffered input operations."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.Upload.Upload(Connection,Message)"
+sha256 = "e2401d08b7b0754cdbd8487664869458e61f398640d807a2b27663c8c134afe4"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Assigning two parameters to matching final fields in declaration order is routine Java. Neither assignment calls a helper or depends on the other."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.Upload.allWritten()"
+sha256 = "114ce1bf25ae1079dbcbd7a048051aade7aab398b82eb461bc13552f8d351d13"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientRequests observes upload lengths. A locked flag assignment is routine bookkeeping for the separate all-written condition."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.Upload.claim()"
+sha256 = "6730619a252fac48de3822606bb246d7ec3052f67cf74a3f797846cec7cf3f69"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The locked claim combines the upload start flag with exchange failure. HttpClientBodies shows upload failures but cannot establish the internal flag value."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.Upload.current()"
+sha256 = "8806aa95c933c844d921d5288085a678a1f0b904fd725be3ee6268d206ece47d"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Identity with the exchange's current connection ties the upload to its destination. The wire traces do not dictate this identity test."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.Upload.isWritten()"
+sha256 = "a6f128f184d6de0fc3cacb47b6642338f5321eefc996bdf30a30684db93c53dc"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The getter reads the same flag under the writer's lock. HttpClientBodies checks upload results at a higher level."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.Upload.neverStart()"
+sha256 = "78cd6117ef1c9cbf9d27551bf2c403ff50022b210d27363977d1f96eff656683"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Claiming without launching and completing patience fit the local delayed-start race. The traces do not expose the timer mechanism."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.Upload.onComplete()"
+sha256 = "c7c4c97019d3b8b930a1830b038fc53ca772f7b899c63f8de063376972fb149b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Flow describes the final normal event. Setting a flag and waking condition waiters is a conventional way to communicate it to the upload loop."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.Upload.onError(Throwable)"
+sha256 = "759fc6e6b8be35a57135243f8f2a57af042c8241cf4291779fb74c32a70a182d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Flow describes terminal failure and HttpClientBodies shows publisher error propagation. Saving a checked cause and signalling waiters is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.Upload.run()"
+sha256 = "0f547d601262d41875874ce3f4205e9ab506fad59edbb2f7b75df9eb3ebc2fc2"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Gating failure on the current attempt and always leaving fit retries. Async cancellation observations do not require this helper split."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.Upload.start()"
+sha256 = "362b05ae5c411dec1dacfc013220a39d118d63d1237ea0f393a2f9a783c9600e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "A one-shot guard around a virtual thread launch is conventional. Thread choice reflects this client."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.Upload.write(byte[],int)"
+sha256 = "46dd835f7dbf2d2620e27abffd3536f8744ba74171a7f56d4b6e917a187212f3"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Translating a failed prefix write into a boolean is a routine local convention. No public result dictates that return type."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.check()"
+sha256 = "50f4ed830af042da24b7b09ff5ca88b12101db912c795e7557fe86525d85238b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientLifecycle observes interruption and timeout failures. A guarded read and rethrow is the ordinary use of a saved Throwable."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.connectTimedOut()"
+sha256 = "609f6d273fe5338b87f23892b0b7f254c2179663b0191f8a62b098c882bed67b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The design report identifies the connect timeout. HttpClientLifecycle shows other connection failures but does not verify this cause chain. Attaching a cause with initCause is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.disarm()"
+sha256 = "64f0fc3ba55b8ce91cfe737bb0a548886fce745cea1e22113b131d8e53f7eff1"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Detaching the timer under lock and completing outside is ordinary callback safety for this future-based exchange."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/FileBodies.java"
+method = "FileBodies.Stored.onNext(List<ByteBuffer>)"
+sha256 = "3b6addb47ae67d78ff3683b58b3c8925e2ae47b7e6cf57c8a7059619581e6b23"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientStreams shows successful writes and failed option combinations. The null output check inside the loop fits Stored's deferred failure for unwritable options."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/FileBodies.java"
+method = "FileBodies.download(Path,OpenOption...)"
+sha256 = "9c3d113e55fee02dadcf3934eaf0be7ba7120a4741bf2114aa916c59e5d367a6"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "BodyHandlers.ofFileDownload specifies path checks and disposition-based naming. HttpClientStreams distinguishes missing and non-directory paths, rejects DELETE_ON_CLOSE and takes the first header."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Pool.java"
+method = "Pool.close()"
+sha256 = "aa5f51e798fa2a6365191e20ca3aa69c7d599e7fe26d9c98cab98d8e24b68a0f"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientConnections shows reuse and closure. Snapshotting byAge and clearing both indexes before closing fits the pool's reentrant removal path."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Pool.java"
+method = "Pool.remove(Connection)"
+sha256 = "fd88b9036077342136b3435a6dda1e767bc17a0fb7afb2cee133c0d34dff8d99"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientConnections constrains subsequent reuse. Serializing a call to the shared forget helper is an ordinary locking wrapper."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Publishers.java"
+method = "Publishers.<anonymous1>.next()"
+sha256 = "456f7eb0d849e22630aae6acc730e6d3ebe0de24b3c18092b9b98bc04d6d6e0f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientRequests shows a sliced body and HttpClientBodies covers large uploads. Taking the smaller of a chunk and the remainder is ordinary traversal."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Publishers.java"
+method = "Publishers.<anonymous2>.close()"
+sha256 = "988acbb4402b7300d68897e60e5264c7d3cfabe32d4dd2c189b895c41d2bc72a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientBodies shows UncheckedIOException for a stream failure without isolating close. Wrapping checked I/O failures in a callback is standard."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Publishers.java"
+method = "Publishers.copy(byte[],int,int)"
+sha256 = "db8f3ea3a8c1843a8926df5f5e79216c7316250b0900f62d757f0b67d362568f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientRequests confirms the requested slice. Allocating, copying and wrapping is a conventional way to isolate a byte range."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Relay.java"
+method = "Relay.finish()"
+sha256 = "8800dd2d2d792f9e6d96d5c3bdd6a41d9d6d0bc2214843cc05090542199da7d7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientStreams shows single terminal events. Returning whether a protected flag was previously clear is a standard test and set."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Relay.java"
+method = "Relay.onComplete()"
+sha256 = "8504e528a906b00872eb44284d793a6c9c2d40149dd56505c0b58fe054d7cac7"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientStreams shows buffered items preceding completion. Marking input ended and calling the shared delivery routine after unlocking fits Relay's demand handling."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Relay.java"
+method = "Relay.onError(Throwable)"
+sha256 = "2c8000a50224afd95fcdd3f03dab7a04fb38b2ffce950cb9670f7934867c3709"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Flow requires terminal error semantics. Recording the first failure and handing off to deliver fits the shared relay for lines and buffering."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/RequestBuilder.java"
+method = "RequestBuilder.header(String,String)"
+sha256 = "ad18c6cde62ab2b809d005357a66c052e66564566bf72f1615c9c1435b0daf0e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpRequest.Builder.header specifies appending to a list. HttpClientRequests shows B=[1, 3]. Using computeIfAbsent for a multimap is idiomatic."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/RequestBuilder.java"
+method = "RequestBuilder.headers(String...)"
+sha256 = "938b04d0b701e15c4e646ac3d3f3a5a418c4c07752cbabf7c0d328ec6a875580"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientRequests rejects zero and odd counts and retains a=[1] on a bad second pair. Builder.headers specifies alternating names and values. Sequential updates explain the partial result."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Settings.java"
+method = "Settings.number(String,long)"
+sha256 = "6f39dc0962829646c0d9a7822f058bcc27ee6471eddf34697f34c58c768329d1"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Reading a property, stripping whitespace and returning a default on absence or parse failure is conventional. HttpClientLifecycle does not fix malformed numeric handling."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Subscribers.java"
+method = "Subscribers.Gathered.onComplete()"
+sha256 = "789cf5a63fe7efe3f63bd8531d16a9848c028cff2e4097f14bcf03f31cd4261c"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Gathered shows stable repeat results and decoder throws. The closewait report identifies deliberate future failure on decoder error. Dropping pieces before conversion fits local cleanup."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Subscribers.java"
+method = "Subscribers.Gathered.onNext(List<ByteBuffer>)"
+sha256 = "aa6d5e67e57909bc5b7966d914f2d6edae5d8433c378cac6bd35180359342c2b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientBodies confirms combined content across chunks. Copying remaining bytes and maintaining a running length is routine preparation for one final allocation."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Subscribers.java"
+method = "Subscribers.Streamed.<anonymous1>.read()"
+sha256 = "3958a8e045c71c50c1316399f7bc3f541196b49f913a371c2d1f7aa0a4001a48"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientBodies shows byte reads and EOF. Delegating through a one-byte array and masking for unsigned conversion is a standard stream idiom."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Subscribers.java"
+method = "Subscribers.Streamed.end(Throwable)"
+sha256 = "33df50ca6fa58759a4655ddf5fb6ff6d329367ad6fdb0bd9f0155636220d30c6"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientBodies distinguishes clean EOF and short-stream failure. The paired cause and completion fields plus a wakeup fit this stream's waiting readers."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/net/CookieJar.java"
+method = "CookieJar.forgetOthers(HttpCookie,HttpCookie)"
+sha256 = "6e9e70a3558b2d29b86fb4ababac8f6962bc78dd7646ca2874bfd4ea7498b836"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Two-host replacement in HttpClientCookies motivates cleanup. Identity checks while pruning a reverse URI index follow this store design."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/net/CookieJar.java"
+method = "CookieJar.isAddress(String)"
+sha256 = "0b6199b8b68a71230f3d2597aa463260d2395b33364bcc0d8348bc33d0f20603"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Bracket and digit-or-dot checks are commonplace address heuristics. Numeric-looking hostnames remain an ambiguity in this policy."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/net/CookieText.java"
+method = "CookieText.<block2>()"
+sha256 = "77939c9c6a48f1733f15798ee8d8d49c98d53211274a32bd59eb05cdfe377b3c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Calendar order and English month names are ordinary data. HttpClientCookies accepts both Jun and June."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/net/SystemProxies.java"
+method = "SystemProxies.connectFailed(URI,SocketAddress,IOException)"
+sha256 = "f2b4b43edb92d297b3d435bfc57863d065169a5607cc338a8df057f0920063d2"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The enclosing ProxySelector contract requires null rejection and permits leaving selection unchanged. The guard repeats the project's SystemProxies check."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/net/SystemProxies.java"
+method = "SystemProxies.select(URI)"
+sha256 = "5efa1b4a88683f538fe96020b8e67b32cf45ee093c0628e04cc47b32356491ad"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "ProxySelector.select requires URI checks and direct fallback. HttpClientLifecycle shows HTTP bypass behavior. The two switches and port sentinels organize local property lookup."
+
+[[verdict]]
+file = "jstdlib/java/lang/invoke/ByteBufferViewVarHandle.java"
+method = "ByteBufferViewVarHandle.isAccessModeSupported(AccessMode)"
+sha256 = "afd6b6776076acaa9a8840d1c9fa02d5def416b08eb3876469f136aeed24189f"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "The factory documents all three support groups. The probe confirms them for the query. Combining numeric and bitwise cases follows from their identical type restrictions."
+
+[[verdict]]
+file = "jstdlib/java/net/CookieManager.java"
+method = "CookieManager.get(URI,Map<String,List<String>>)"
+sha256 = "94dd1c74b7bf17b15adba5537bd107dd298ba89a97fa1f20cd84620bc6a121e0"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientCookies shows that version markers repeat for cookies equal to the first sent, even across intervening names. Filtering, sorting and formatting are ordinary steps."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.domainMatches(String,String)"
+sha256 = "4fc8e58e4bf3488f8e773ecdd8f920556f5a908aeea07a1ae96aeeb0237fbbb8"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The API gives effective host expansion, embedded dot and single extra label rules. HttpClientCookies and the domain matrix in cookiefresh-derivation cover exceptions."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.getDomain()"
+sha256 = "d5f0a78370ef22782606341bb18416dc4d44946a80a32558f9ab13efd287315e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Returning the stored Domain property is routine. The API fixes the answer."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.getMaxAge()"
+sha256 = "ed0dd3d610f867934b57412ad9ab968cf0d107a8bbbf8393bb8094681af5ad70"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Returning the stored MaxAge property is routine. The API fixes the answer."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.getName()"
+sha256 = "8b07b52b1a40a6e33643e9d268a74ac7e1e491a1654fea06a7ebb7c47091b24f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Returning the stored Name property is routine. The API fixes the answer."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.getPath()"
+sha256 = "b0032349e5658e9d882490113ab64f8dcf89f339ad22a107bcf11e5a603ac084"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Returning the stored Path property is routine. The API fixes the answer."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.getSecure()"
+sha256 = "975a581d50ba05c35c355f940ca0cd235c16fe43e7729566ff7ed5b79492930f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Returning the stored Secure property is routine. The API fixes the answer."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.getValue()"
+sha256 = "7d26dcbef69cf857e47b6cd258e6a7e3d369f689f4bcc3a2e607ed6ca69bb3c0"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Returning the stored Value property is routine. The API fixes the answer."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.getVersion()"
+sha256 = "97df7af491508543f77f2d388ca2c1c0df7d5b39f199171a79957ed35f30540f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Returning the stored Version property is routine. The API fixes the answer."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.isHttpOnly()"
+sha256 = "ff4f91d8f3277228fc102eb236527721690300369be8b98e980bf546cca6cad2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Returning the stored HttpOnly property is routine. The API fixes the answer."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.setDomain(String)"
+sha256 = "6071d556e083d825002d101b837e52c100ac6dd277bc5c38ef4b613237de04e1"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "HttpClientCookies shows lowercased domains and preserved nulls. ROOT is a conventional locale choice."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.setHttpOnly(boolean)"
+sha256 = "a5c8b37825d8a65bff4c356da9eb7f118b3da8761f26f26f5c6ed5826beb9c77"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "A single assignment implements the documented HttpOnly update. Storage is a local choice."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.setMaxAge(long)"
+sha256 = "fe03a59a2b024f445502b803bcd479d59839ad98a6c0983ce78f0b1ef3748b25"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "A single assignment implements the documented MaxAge update. Storage is a local choice."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.setPath(String)"
+sha256 = "70fed61b81a17ae8ebc8db29c5c41c35cbad160b48d1e675bae0812f85cdb6a7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "A single assignment implements the documented Path update. Storage is a local choice."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.setSecure(boolean)"
+sha256 = "4b3c1bb315f44ff615c3d99a845e21c3f3c949720d9458a4c228dc5f158dd65e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "A single assignment implements the documented Secure update. Storage is a local choice."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.setValue(String)"
+sha256 = "d15b11d2b87fe814001c610560f91af68330d84f20e7053d036e3152673a477f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "A single assignment implements the documented Value update. Storage is a local choice."
+
+[[verdict]]
+file = "jstdlib/java/net/HttpCookie.java"
+method = "HttpCookie.setVersion(int)"
+sha256 = "693cc01750df1d1f94cb74e48984c9d38ee99f665aa1997b26350055849972c8"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "Version 2 and minus one throw in HttpClientCookies while zero and one round-trip. Two comparisons are routine."
+
+[[verdict]]
+file = "jstdlib/java/net/ProxySelector.java"
+method = "ProxySelector.<anonymous2>.connectFailed(URI,SocketAddress,IOException)"
+sha256 = "f2b4b43edb92d297b3d435bfc57863d065169a5607cc338a8df057f0920063d2"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The enclosing ProxySelector contract requires null rejection and permits leaving selection unchanged. The guard repeats the project's SystemProxies check."
+
+[[verdict]]
+file = "jstdlib/java/net/ProxySelector.java"
+method = "ProxySelector.<anonymous2>.select(URI)"
+sha256 = "cf117c3e9b8f128723c59f181a5940794ddbb17e916d26a43704e0d6d5218886"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "ProxySelector.of specifies HTTP and HTTPS and disabled proxying for null. The general select contract explains URI and scheme checks and a direct result."
+
+[[verdict]]
+file = "jstdlib/java/net/ProxySelector.java"
+method = "ProxySelector.of(InetSocketAddress)"
+sha256 = "7e4d14b9a0dee9adf03643b622b5cecb47711f889fcd28d422300f4b821e61df"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The of contract fixes the address policy. The selector callbacks implement the abstract interface. Capturing a nullable proxy in an anonymous class is conventional."
+
+[[verdict]]
+file = "jstdlib/java/net/SocketHandle.java"
+method = "SocketHandle.closeAfterFailure(Throwable)"
+sha256 = "5706573a66fcdf8e03f9db7b8b517346151260e7cea89e5bc0ccb928e0fa2f65"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-26"
+reason = "Ordinary manual resource cleanup. Throwable.addSuppressed explicitly describes preserving the primary failure and attaching the close failure."
+
+[[verdict]]
+file = "jstdlib/java/net/http/HttpRequest.java"
+method = "HttpRequest.hashCode()"
+sha256 = "3122743f00e68f0960d995a3359e4f8f80cc37982dc00fc2dd40771873d1e59a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-25 and 26"
+reason = "The documentation names three components. HttpClientRequests checks equal request hashes. Its numeric hash is for HttpHeaders. Multiplying by 31 is conventional."
