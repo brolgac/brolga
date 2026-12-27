@@ -6,6 +6,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 brolgac=$1 jdk=$2 work=$(mkdir -p "$3" && cd "$3" && pwd)
 port=18081
+go=golang:1.27.5-bookworm rust=rust:1.100-bookworm
 box=(docker run --rm --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" -v "$work:/w" -w /w)
 
 native_image() { # IMAGE OPTION...
@@ -16,6 +17,16 @@ mkdir -p "$work/classes"
 "$jdk/bin/javac" --release 25 -d "$work/classes" "$here/Shop.java"
 rustc -O --edition 2021 "$here/load.rs" -o "$work/load"
 "$brolgac" --no-project --main=Shop -o "$work/shop-brolgac" -cp "$work/classes"
+
+# The same shop in Go and Rust, each with its default release build. The network is only there to
+# fetch Rust's crates: what comes from outside is compiled without it.
+mkdir -p "$work/rivals"
+cp -r "$here/go" "$here/rust" "$work/rivals/"
+"${box[@]}" --network none -w /w/rivals/go -e HOME=/tmp "$go" go build -o /w/shop-go .
+crates=(-w /w/rivals/rust -e CARGO_HOME=/w/rivals/cargo "$rust")
+"${box[@]}" "${crates[@]}" cargo fetch --locked
+"${box[@]}" --network none "${crates[@]}" cargo build --release --locked --offline
+cp "$work/rivals/rust/target/release/shop" "$work/shop-rust"
 native_image "$NATIVE_IMAGE" -o shop-ni
 
 # The profile comes from 30 seconds of the ramp's own requests. The server writes it when it is

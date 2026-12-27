@@ -4,8 +4,8 @@
 usage: ramp.py WORK JDK RUNTIME CPUS SECONDS RATE,RATE,... NAME
 
 WORK is the folder that build.sh filled, RUNTIME is brolgac, java, java-100m, native-image,
-native-image-oracle or native-image-pgo, and SECONDS is the length of a step. Writes three files to
-WORK/runs: NAME.load has every request, NAME.mem has one line a second (seconds, resident KiB, CPU
+native-image-oracle, native-image-pgo, go or rust, and SECONDS is the length of a step. Writes three
+files to WORK/runs: NAME.load has every request, NAME.mem has one line a second (seconds, resident KiB, CPU
 ticks, threads), and NAME.txt describes the run.
 """
 import json
@@ -26,6 +26,8 @@ COMMANDS = {
     "native-image": ["/w/shop-ni"],
     "native-image-oracle": ["/w/shop-ni-oracle"],
     "native-image-pgo": ["/w/shop-ni-pgo"],
+    "go": ["/w/shop-go"],
+    "rust": ["/w/shop-rust"],
 }
 
 
