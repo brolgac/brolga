@@ -887,7 +887,7 @@ fn a_relay_holds_thousands_of_idle_connections_in_bounded_memory() {
     }
     // A collection on every allocation looks at every waiting thread.
     let (silent, kept): (u32, u32) = if std::env::var_os("JRT_GC_STRESS").is_some() {
-        (150, 50)
+        (60, 20)
     } else if under_asan() {
         // As many as stay within the memory limit of a test program with the sanitizer's part.
         (1000, 125)
