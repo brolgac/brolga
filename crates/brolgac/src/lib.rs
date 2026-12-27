@@ -140,6 +140,8 @@ pub enum CompilerError {
     Io(#[from] std::io::Error),
     #[error("linker failed: {0}")]
     Linker(String),
+    #[error("{0}")]
+    NoCCompiler(String),
     #[error(
         "cannot make a folder for the linker's output under {}: {source}. Set TMPDIR to a \
          folder brolgac can write",
@@ -2177,12 +2179,7 @@ fn link(
             address_sanitizer: std::env::var("JRT_LINK_ASAN").ok().as_deref() == Some("1"),
         }))
         .output()
-        .map_err(|e| {
-            CompilerError::Linker(format!(
-                "cannot run the C compiler `cc`: {e}. brolgac links with it; {}",
-                platform.missing_linker()
-            ))
-        })?;
+        .map_err(|e| platform.linker_not_started(&e))?;
 
     let printed = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {

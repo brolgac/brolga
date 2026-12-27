@@ -390,8 +390,7 @@ pub enum FindingKind {
     /// A `provides` of a `module-info.class` on the class path, for a service the program can
     /// load, whose provider no `META-INF/services` file lists. `ServiceLoader` does not find it,
     /// on the class path of a JVM or in the built program, though a JVM running the module path
-    /// would. `source` is the folder or jar holding the descriptor. Class files named as
-    /// arguments are not on the class path, so their descriptors are not read.
+    /// would. `source` is the folder or jar holding the descriptor.
     UnreadModuleProvides {
         source: String,
         module: String,

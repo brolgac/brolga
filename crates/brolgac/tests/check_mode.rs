@@ -2224,7 +2224,7 @@ fn class_file_redefining_the_stdlib_string_is_a_finding() {
 }
 
 #[test]
-fn compiling_without_a_standard_library_names_the_missing_class() {
+fn a_library_folder_without_an_index_is_refused() {
     let src_dir = TempDir::new().expect("temp source dir");
     let source = src_dir.path().join("Sum.java");
     fs::write(
@@ -2232,64 +2232,31 @@ fn compiling_without_a_standard_library_names_the_missing_class() {
         "public class Sum { public static void main(String[] args) { int sum = 1 + 2; } }",
     )
     .expect("write Sum.java");
-    let (workdir, classes) = compile_java_sources(&[source], &[]);
+    let (workdir, _) = compile_java_sources(&[source], &[]);
     let empty = workdir.path().join("empty");
     fs::create_dir(&empty).expect("empty input dir");
     let empty = empty.to_str().expect("UTF-8 path");
     let cli = env!("CARGO_BIN_EXE_brolgac");
-    let class = classes[0].to_str().expect("UTF-8 class path");
     let class_dir = workdir.path().to_str().expect("UTF-8 class directory");
 
     // A `--stdlib` folder is read through its index, so a folder without one is refused before
     // any class is looked up, with a message that says how to make one.
     let no_index = format!("{empty} has no library index");
-    let cases: [(&[&str], &[&str]); 4] = [
-        (
-            &[class],
-            &[
-                "standard library class java/lang/String is missing",
-                "--stdlib <dir>",
-            ],
-        ),
-        (
-            &[class, "--main", "Sum"],
-            &[
-                "standard library class java/lang/String is missing",
-                "--stdlib <dir>",
-            ],
-        ),
-        (
-            &[class, "-cp", empty, "--main", "Sum"],
-            &[
-                "standard library class java/lang/String is missing",
-                "--stdlib <dir>",
-            ],
-        ),
-        (
-            &["-cp", class_dir, "--main", "Sum", "--stdlib", empty],
-            &[&no_index, "build one with --build-stdlib"],
-        ),
-    ];
-    for (input, expected) in cases {
-        for mode in [&["-o", "out"][..], &["--run"][..], &["--check"][..]] {
-            // Check mode reads `--stdlib` folders through the index as well.
-            if mode == ["--check"] && !input.contains(&"--stdlib") {
-                continue;
-            }
-            let out = Command::new(cli)
-                .current_dir(workdir.path())
-                .arg("--no-project")
-                .args(input)
-                .args(mode)
-                .output()
-                .expect("run brolgac");
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            assert_eq!(out.status.code(), Some(1), "{input:?} {mode:?}: {stderr}");
-            assert!(
-                expected.iter().all(|text| stderr.contains(text)),
-                "{input:?} {mode:?}: {stderr}"
-            );
-        }
+    let input = ["-cp", class_dir, "--main", "Sum", "--stdlib", empty];
+    for mode in [&["-o", "out"][..], &["--run"], &["--check"]] {
+        let out = Command::new(cli)
+            .current_dir(workdir.path())
+            .arg("--no-project")
+            .args(input)
+            .args(mode)
+            .output()
+            .expect("run brolgac");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{mode:?}: {stderr}");
+        assert!(
+            stderr.contains(&no_index) && stderr.contains("build one with --build-stdlib"),
+            "{mode:?}: {stderr}"
+        );
     }
     assert!(!workdir.path().join("out").exists());
 }
@@ -2320,37 +2287,30 @@ fn first_mistakes_say_what_to_do() {
     let empty = workdir.path().join("empty");
     fs::create_dir(&empty).expect("empty input dir");
     let empty = empty.to_str().expect("UTF-8 path");
-    let build = |input: &[&str], path: Option<&str>| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_brolgac"));
-        command
+    let build = |input: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
             .current_dir(workdir.path())
             .args(["--no-project", "-o", "out", "--runtime", "no-runtime.a"])
-            .args(input);
-        if let Some(path) = path {
-            command.env("PATH", path);
-        }
-        let out = command.output().expect("run brolgac");
+            .args(input)
+            .output()
+            .expect("run brolgac");
         let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
         assert!(!out.status.success(), "{input:?}: {stderr}");
         stderr
     };
-    let with_library =
-        |main: &str| build(&["--stdlib", stdlib, "-cp", classes, "--main", main], None);
+    let with_library = |main: &str| build(&["--stdlib", stdlib, "-cp", classes, "--main", main]);
 
     let cases = [
         (
-            build(&["Greets.java"], None),
+            build(&["Greets.java"]),
             "Greets.java is Java source, and brolgac compiles class files",
         ),
         (
-            build(&["-cp", classes, "--main", "Greets.class"], None),
+            build(&["-cp", classes, "--main", "Greets.class"]),
             "not the file name Greets.class",
         ),
         (
-            build(
-                &["--stdlib", stdlib, "-cp", empty, "--main", "Greets"],
-                None,
-            ),
+            build(&["--stdlib", stdlib, "-cp", empty, "--main", "Greets"]),
             "no class files to compile",
         ),
         (
@@ -2361,17 +2321,6 @@ fn first_mistakes_say_what_to_do() {
             with_library("Connects"),
             "--check in place of -o lists everything",
         ),
-        (
-            build(&["Greets.class", "--main", "Greets"], None),
-            "pass their folder with -cp instead",
-        ),
-        (
-            build(
-                &["--stdlib", stdlib, "-cp", classes, "--main", "Greets"],
-                Some(empty),
-            ),
-            "cannot run the C compiler `cc`",
-        ),
     ];
     for (stderr, expected) in cases {
         assert!(
@@ -2379,6 +2328,71 @@ fn first_mistakes_say_what_to_do() {
             "expected {expected:?} in: {stderr}"
         );
     }
+}
+
+/// A build that cannot link says what to install, by the command of the system it runs on.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: elsewhere one vendor supplies the compiler and the C library"
+)]
+fn a_build_without_a_c_compiler_or_library_says_what_to_install() {
+    let src_dir = TempDir::new().expect("failed to create temp dir");
+    let source = src_dir.path().join("Greets.java");
+    fs::write(
+        &source,
+        "public class Greets { public static void main(String[] args) { System.out.println(1); } }",
+    )
+    .expect("write source");
+    let (workdir, _) = compile_java_sources(&[source], &[]);
+    let tools = workdir.path().join("tools");
+    fs::create_dir(&tools).expect("tools dir");
+    let build = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(workdir.path())
+            .args(["--no-project", "-o", "out", "--runtime", "no-runtime.a"])
+            .args(["--main", "Greets", "--stdlib"])
+            .arg(stdlib_classes_dir())
+            .arg("-cp")
+            .arg(workdir.path())
+            .env("PATH", &tools)
+            .output()
+            .expect("run brolgac");
+        assert!(!out.status.success());
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let one_of = |stderr: &str, before: &str, after: &str| {
+        let known = [
+            "sudo apt install gcc libc6-dev",
+            "sudo dnf install gcc",
+            "sudo pacman -S gcc",
+            "sudo zypper install gcc",
+            "A C compiler (cc, from gcc or clang) and the C library's development files are \
+             needed.",
+        ];
+        assert!(
+            known
+                .iter()
+                .any(|advice| stderr == format!("{before}\n  {advice}\n{after}")),
+            "{stderr:?}"
+        );
+    };
+    one_of(
+        &build(),
+        "brolgac: no C compiler (cc) found to link the program.",
+        "",
+    );
+
+    // A `cc` that fails as GNU ld does without the C library's startup files.
+    let ld = "/usr/bin/ld: cannot find Scrt1.o: No such file or directory";
+    let cc = tools.join("cc");
+    fs::write(&cc, format!("#!/bin/sh\necho '{ld}' >&2\nexit 1\n")).expect("write cc");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc runnable");
+    one_of(
+        &build(),
+        "compilation failed: linker failed: the C library's development files are missing.",
+        &format!("{ld}\n\n"),
+    );
 }
 
 /// A class path file the compiler cannot read is named with the I/O error, both when a build
@@ -2546,7 +2560,7 @@ class InheritsFromFine extends Fine implements GoneFace {}
                 String::from_utf8_lossy(&out.stderr)
             );
             assert!(
-                said.contains(&format!("missing class {missing}, the super"))
+                said.contains(&format!("class {missing} was not found ("))
                     && !said.contains("panicked"),
                 "{class} {mode:?}: {said}"
             );

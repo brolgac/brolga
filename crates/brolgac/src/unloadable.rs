@@ -45,8 +45,12 @@ fn at_class(class: &str, kind: FindingKind) -> Finding {
 }
 
 /// The file that holds class `name` of `source`, as `dir/pkg/Name.class` or `jar!pkg/Name.class`,
-/// below `META-INF/versions/N/` for a versioned entry.
+/// below `META-INF/versions/N/` for a versioned entry. A class file named by itself is its own
+/// source.
 fn file_of(source: &Path, version: Option<u32>, name: &str) -> String {
+    if source.extension().is_some_and(|e| e == "class") && !source.is_dir() {
+        return source.display().to_string();
+    }
     let separator = if source.is_dir() { '/' } else { '!' };
     let folder = version.map_or_else(String::new, |n| format!("META-INF/versions/{n}/"));
     format!("{}{separator}{folder}{name}.class", source.display())

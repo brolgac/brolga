@@ -17,6 +17,7 @@ use std::{
 };
 
 mod cli;
+mod jar_option;
 
 use brolga_frontend::{ClassFacts, IndexedLibrary, KnownFacts, LibraryClasses};
 use brolgac::unloadable::Unloadable;
@@ -24,10 +25,9 @@ use brolgac::{
     BuildOutcome, BuildReport, CHECK_JSON_SCHEMA_VERSION, CheckOutputFormat, CheckSections,
     ExceptionCheckScope, OptConfig, Phase, Retained, Symbols, TargetCpu, ThrowsQuery,
     check_program_bytes_with_stdlib, check_reachable_program_with_sections,
-    check_throws_with_stdlib, compile_class_to_executable_retaining,
-    compile_program_to_executable_retaining,
+    check_throws_with_stdlib, compile_program_to_executable_retaining,
     project::{self, ProgramTable, Project},
-    run_class_jit_with_opts, run_program_jit_with_resources,
+    run_program_jit_with_resources,
 };
 use cli::{Arg, ArgParser, Choice, CliOption};
 
@@ -96,20 +96,22 @@ enum ProjectChoice {
 const EXIT_UNSUPPORTED: i32 = 3;
 
 fn usage() -> &'static str {
-    "Usage: brolgac [-cp <classpath>] [--main=<class>] [-o <output>] [options]\n       brolgac <class file|dir> ... [--main=<class>] [-o <output>] [options]\n       brolgac --explain [name] | --agents.md | --settings=<binary> | --build-stdlib=<dir> | --builtin-classes | --builtin-calls | --notices | --help | --version"
+    "Usage: brolgac [-cp <classpath>] [<class file|folder|jar> ...] [--main=<class>] [-o <output>] [options]\n       brolgac -jar <jar file> [-o <output>] [options]\n       brolgac --explain [name] | --agents.md | --settings=<binary> | --build-stdlib=<dir> | --builtin-classes | --builtin-calls | --notices | --help | --version"
 }
 
 fn help() -> String {
     format!(
         "brolgac {}: compiles Java 25 class files to a native executable.\n\n{}\n
-An option with a value takes `--name=value` or `--name value`; `-o` and `-cp` take `-o value`.
+An option with a value takes `--name=value` or `--name value`; `-o`, `-cp` and `-jar` take
+`-o value`.
 A value that starts with `-` needs the `=` form.\n
 Project file:
   Settings that change what the program does live in brolga.toml, under [program]: main,
   classpath, resources, assertions, max-heap and stack-size, each named as its option below.
   The build reads the nearest brolga.toml from the current directory up, stopping after a
   directory that holds .git. Paths in it are relative to its folder. Each of those options
-  overrides the file. A build that writes a binary prints every override on stderr, and the
+  overrides the file, and so does what is named: class files, folders and jars replace
+  classpath, and the Main-Class of a -jar jar, or a single named class file, replaces main. A build that writes a binary prints every override on stderr, and the
   binary records the settings it was built with; --check lists overrides in its JSON, and --run
   prints nothing about settings, since its output is the program's. Each key may be left out:
       [program]
@@ -131,11 +133,21 @@ Inputs:
                        the class path from them and refuses archives that are malformed or past
                        its size limits. Changes to the class path, output or library folder by
                        another process during a compile are not guarded against.
-  <class file|dir>     class files and folders of them, read as given. For compilation, include
-                       the standard library or pass --stdlib. Positional inputs disable the
-                       default library.
+                       An entry that is `*` or ends in `/*` stands for the .jar and .JAR files
+                       in that folder, in name order, unless a file has that name. Quote it, so
+                       that the shell leaves it alone.
+  -jar <jar file>      as -cp with that one jar, whose manifest must name its Main-Class.
+                       Cannot be combined with -cp or anything else named.
+  <class file|folder|jar>
+                       added to the class path after every -cp entry, so `brolgac classes`
+                       builds what `brolgac -cp classes` builds, and the first definition of a
+                       class still wins. A jar is told by its first bytes; a class file is taken
+                       as it is. One class file, the only thing named beside any -cp, is the
+                       default --main. --check without --main checks every method, unless brolga.toml
+                       has a main, which the class file then replaces.
   --main=<class>       the class whose main method runs, as pkg.Name or pkg/Name.
-  --stdlib=<dir>       a standard library folder built by --build-stdlib; repeatable. The
+  --stdlib=<dir>       a standard library folder built by --build-stdlib, used instead of the
+                       one every build has; repeatable. The
                        compiler reads the folder's index and opens only the class files the
                        program reaches, each checked against the index, and stops if one is
                        missing or changed. An edit to a class file the program does not reach
@@ -272,7 +284,8 @@ Diagnostics:
 
 /// Where the default standard library comes from, for --help.
 #[cfg(not(feature = "dist"))]
-const DEFAULT_LIBRARY: &str = "The standard library comes from --stdlib, or from `stdlib` next to
+const DEFAULT_LIBRARY: &str =
+    "Every build has the standard library. It comes from --stdlib, or from `stdlib` next to
                        this binary, built on first use and rebuilt when the compiler, a library
                        source, the JDK or javac's environment changes. When the javac on PATH is
                        a version manager's shim, a JDK switched by the manager's own settings is
@@ -280,7 +293,8 @@ const DEFAULT_LIBRARY: &str = "The standard library comes from --stdlib, or from
 
 /// Where the default standard library comes from, for --help.
 #[cfg(feature = "dist")]
-const DEFAULT_LIBRARY: &str = "The standard library comes from --stdlib, or from the release's
+const DEFAULT_LIBRARY: &str =
+    "Every build has the standard library. It comes from --stdlib, or from the release's
                        prebuilt library in <prefix>/lib/brolgac, for brolgac in <prefix>/bin.";
 
 /// Where the default runtime comes from, for --help.
@@ -300,49 +314,6 @@ fn usage_error(message: &str) -> ! {
 /// The compiler binary, from which the default runtime and library are found.
 fn compiler_path() -> PathBuf {
     env::current_exe().expect("the running binary has a path")
-}
-
-fn collect_class_paths(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
-    let mut out = Vec::new();
-    for path in paths {
-        collect_one_path(path, &mut out)?;
-    }
-    // A module descriptor defines no class, here as on the class path.
-    out.retain(|path| !path.ends_with("module-info.class"));
-    Ok(out)
-}
-
-fn collect_one_path(path: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    let meta = fs::metadata(path).map_err(|e| format!("failed to stat {}: {e}", path.display()))?;
-    if meta.is_dir() {
-        let mut dir_files = Vec::new();
-        walk_dir_class_files(path, &mut dir_files)?;
-        dir_files.sort();
-        out.extend(dir_files);
-    } else {
-        out.push(path.to_path_buf());
-    }
-    Ok(())
-}
-
-fn walk_dir_class_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .map_err(|e| format!("failed to read directory {}: {e}", dir.display()))?
-        .map(|entry| {
-            entry
-                .map(|e| e.path())
-                .map_err(|e| format!("failed to read directory entry in {}: {e}", dir.display()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    entries.sort();
-    for entry in entries {
-        if entry.is_dir() {
-            walk_dir_class_files(&entry, out)?;
-        } else if entry.extension().and_then(|ext| ext.to_str()) == Some("class") {
-            out.push(entry);
-        }
-    }
-    Ok(())
 }
 
 /// The input among `read` that writing `output` would destroy: the file itself, or a folder that
@@ -485,10 +456,11 @@ impl FindingOutput {
     }
 }
 
-/// Whether the class file `bytes` declares the class `name`.
-fn declares(bytes: &[u8], name: &str) -> bool {
-    ristretto_classfile::ClassFile::from_slice(bytes)
-        .is_ok_and(|class| class.class_name().is_ok_and(|n| n.to_str_lossy() == name))
+/// The class path as a source of resources, which class files alone are not.
+fn resource_source(
+    loaded: Option<&brolgac::classpath::Classpath>,
+) -> Option<&brolgac::classpath::Classpath> {
+    loaded.filter(|cp| !cp.only_class_files)
 }
 
 /// The classes `ServiceLoader` needs, with each service file problem printed.
@@ -530,18 +502,6 @@ fn generated_names(
     let mut names = services.clone();
     names.extend(bundles.iter().map(|(k, v)| (k.clone(), v.clone())));
     names
-}
-
-fn read_class_binaries(paths: &[PathBuf]) -> Vec<Vec<u8>> {
-    paths
-        .iter()
-        .map(|p| {
-            fs::read(p).unwrap_or_else(|e| {
-                note!("failed to read {}: {e}", p.display());
-                process::exit(1);
-            })
-        })
-        .collect()
 }
 
 fn main() {
@@ -689,6 +649,7 @@ fn main() {
     let mut inputs: Vec<PathBuf> = Vec::new();
     let mut stdlib_inputs: Vec<PathBuf> = Vec::new();
     let mut cli_classpath: Option<Vec<PathBuf>> = None;
+    let mut jar: Option<PathBuf> = None;
     // Project settings given here, as written; they override the project file's.
     let mut cli = ProgramTable::default();
     let mut project_choice = ProjectChoice::Discover;
@@ -742,6 +703,7 @@ fn main() {
                     .get_or_insert_with(Vec::new)
                     .extend(brolgac::classpath::split(parsed.path()));
             }
+            CliOption::Jar => jar = Some(parsed.path()),
             CliOption::Run => run_jit = true,
             CliOption::Check => check_only = true,
             CliOption::Perf => check_performance = true,
@@ -883,8 +845,26 @@ fn main() {
         );
     }
     let program_args = program_args.unwrap_or_default();
+    if let Some(jar) = &jar {
+        let refusal = match &cli_classpath {
+            Some(given) => Some(jar_option::beside_class_path(
+                jar,
+                given,
+                cli.main.as_deref(),
+            )),
+            None if !inputs.is_empty() => Some(jar_option::beside_inputs()),
+            None => jar_option::refusal(jar),
+        };
+        if let Some(message) = refusal {
+            note!("brolgac: {message}");
+            process::exit(2);
+        }
+        cli_classpath = Some(vec![jar.clone()]);
+    }
 
-    // Class files named here and `-cp` both stand for the class path, so either overrides the
+    // Whether the program is only what is named without an option.
+    let named_only = cli_classpath.is_none() && !inputs.is_empty();
+    // What is named without an option and `-cp` both stand for the class path, so either overrides the
     // project file's.
     if cli_classpath.is_some() || !inputs.is_empty() {
         let given = cli_classpath.iter().flatten().chain(&inputs);
@@ -893,7 +873,18 @@ fn main() {
     // Only a build that writes a binary reports its settings on stderr. Under `--run` the
     // streams belong to the program, and `--check` carries the overrides in its report.
     let report_settings = !run_jit && !check_only;
-    let project = resolve_project(project_choice, &cli, report_settings);
+    // Whether one thing is named without an option and it is a class file.
+    let lone_class = matches!(&inputs[..], [one] if brolgac::classpath::is_class_file(one));
+    // The class that what is named starts by itself, as `--main` writes it: the manifest's of a jar
+    // given to `-jar`, or a lone class file, also beside `-cp`.
+    let named_main = || match &jar {
+        Some(jar) => jar_option::main_class(jar),
+        None if lone_class => brolgac::classpath::Classpath::load_program(&[], &inputs)
+            .main_class
+            .map(|name| name.replace('/', ".")),
+        None => None,
+    };
+    let project = resolve_project(project_choice, cli, &named_main, report_settings);
     let settings = project.program_settings().unwrap_or_else(|e| {
         note!("brolgac: {e}");
         process::exit(2);
@@ -956,10 +947,10 @@ fn main() {
         ));
     }
 
-    // With -cp and neither --stdlib nor loose inputs, the library beside the compiler is used. The
-    // lease keeps it from being replaced until this process exits.
+    // Without --stdlib, the library beside the compiler is used. The lease keeps it from being
+    // replaced until this process exits.
     let mut _stdlib_lease = None;
-    if classpath.is_some() && stdlib_inputs.is_empty() && inputs.is_empty() {
+    if stdlib_inputs.is_empty() {
         match brolgac::stdlib::default_library(&compiler_path()) {
             Ok((dir, library)) => {
                 if library.built {
@@ -987,10 +978,15 @@ fn main() {
         }
     }
 
-    let class_paths = collect_class_paths(&inputs).unwrap_or_else(|e| {
-        note!("{e}");
-        process::exit(1);
-    });
+    // A name that leads nowhere is a mistake in the command, not an entry to pass over.
+    for input in &inputs {
+        if !brolgac::classpath::is_wildcard(input)
+            && let Err(e) = fs::metadata(input)
+        {
+            note!("failed to stat {}: {e}", input.display());
+            process::exit(1);
+        }
+    }
     // Every library folder is read through its index; a folder without one is refused.
     let (library, library_facts): (Option<LibraryClasses>, Vec<ClassFacts>) =
         if stdlib_inputs.is_empty() {
@@ -1010,14 +1006,18 @@ fn main() {
             None => Ok(Vec::new()),
         }
     };
-    let mut loaded = classpath
-        .as_deref()
-        .map(brolgac::classpath::Classpath::load);
+    let mut loaded = (classpath.is_some() || !inputs.is_empty()).then(|| {
+        brolgac::classpath::Classpath::load_program(
+            classpath.as_deref().unwrap_or_default(),
+            &inputs,
+        )
+    });
     if !check_only && !run_jit {
-        let read = class_paths
+        let read = inputs
             .iter()
             .chain(classpath.iter().flatten())
             .chain(loaded.iter().flat_map(|cp| &cp.followed_manifest_entries))
+            .chain(loaded.iter().flat_map(|cp| &cp.wildcard_jars))
             .chain(&project.file);
         if let Some(input) = input_overwritten_by(&output, read) {
             usage_error(&format!(
@@ -1027,14 +1027,18 @@ fn main() {
             ));
         }
     }
-    let loose_binaries = read_class_binaries(&class_paths);
     let mut findings = FindingOutput::new(check_format);
     // Every class that is too new is named before the build stops.
     let mut newer_classes = false;
-    for (path, bytes) in class_paths.iter().zip(&loose_binaries) {
-        let fallback = path.display().to_string();
-        // Loose inputs may hold the standard library's own class files.
-        if let Some(finding) = brolga_frontend::newer_class_finding(bytes, &fallback)
+    let named_classes = loaded.iter().flat_map(|cp| {
+        cp.classes
+            .iter()
+            .filter(|class| cp.class_files.contains(&class.source))
+    });
+    for class in named_classes {
+        let fallback = class.source.display().to_string();
+        // A class of the library's own name is set aside, as on the class path.
+        if let Some(finding) = brolga_frontend::newer_class_finding(&class.bytes, &fallback)
             && !brolga_frontend::is_library_class(&finding.location.class)
         {
             findings.report(&finding, || {
@@ -1065,13 +1069,25 @@ fn main() {
     if newer_classes {
         findings.refuse(1);
     }
-    // The class path's classes follow the loose ones in the program.
+    if let (Some(jar), Some(fault)) = (&jar, loaded.as_ref().and_then(|cp| cp.launch_fault)) {
+        note!("brolgac: {}", jar_option::cannot_start(jar, fault));
+        process::exit(2);
+    }
+    if let (Some(jar), Some(cp)) = (&jar, &loaded)
+        && cp.main_class.is_none()
+    {
+        note!(
+            "brolgac: {}",
+            jar_option::no_main_class(jar, main_class.as_deref())
+        );
+        process::exit(2);
+    }
     let known = match &mut loaded {
         Some(cp) => {
             let (unloadable, facts) = Unloadable::take_from(cp);
             let set_aside: Vec<String> = unloadable.names().map(str::to_owned).collect();
             findings.unloadable = unloadable;
-            KnownFacts::new(loose_binaries.len(), facts).without(set_aside)
+            KnownFacts::new(0, facts).without(set_aside)
         }
         None => KnownFacts::default(),
     };
@@ -1079,7 +1095,8 @@ fn main() {
         .as_ref()
         .map(|cp| cp.classes.iter().map(|c| c.bytes.clone()).collect())
         .unwrap_or_default();
-    if main_class.is_none() {
+    // A check of one class file looks at every method unless something asks for an entry.
+    if main_class.is_none() && !(check_only && lone_class) {
         main_class = loaded.as_ref().and_then(|cp| cp.main_class.clone());
     }
     if loaded.is_some() && main_class.is_none() && !check_only {
@@ -1087,9 +1104,6 @@ fn main() {
     }
     // The class every build needs, when only the class path could supply it.
     if let (Some(entry), Some(cp)) = (&main_class, &loaded)
-        && !loose_binaries
-            .iter()
-            .any(|bytes| declares(bytes, &entry.replace('.', "/")))
         && !cp
             .classes
             .iter()
@@ -1111,12 +1125,11 @@ fn main() {
         // Check mode lifts library classes from their bytes, read through the index.
         let stdlib_binaries =
             library_bytes().unwrap_or_else(|e| findings.fail(format!("brolgac: {e}")));
-        if class_paths.is_empty() && stdlib_binaries.is_empty() && classpath_binaries.is_empty() {
+        if stdlib_binaries.is_empty() && classpath_binaries.is_empty() {
             note!("no .class files found in input path(s)");
             process::exit(2);
         }
-        let mut program_binaries = loose_binaries;
-        program_binaries.extend(classpath_binaries);
+        let mut program_binaries = classpath_binaries;
         let services = plan_services(
             &program_binaries,
             &|| Ok(stdlib_binaries.clone()),
@@ -1189,7 +1202,7 @@ fn main() {
                     performance: check_performance,
                     exceptions: check_exceptions,
                     why: why_request.as_ref(),
-                    resources: loaded.as_ref().map(|cp| brolgac::Resources {
+                    resources: resource_source(loaded.as_ref()).map(|cp| brolgac::Resources {
                         provider: cp,
                         selection: resource_selection,
                     }),
@@ -1244,22 +1257,14 @@ fn main() {
     }
 
     // A class path whose every file was set aside still has a main class to report as absent.
-    if class_paths.is_empty() && classpath_binaries.is_empty() && findings.unloadable.is_empty() {
+    if classpath_binaries.is_empty() && findings.unloadable.is_empty() {
         note!(
             "brolgac: no class files to compile. -cp takes jars and folders of .class files; \
              compile Java source first with `javac -d <folder>`"
         );
         process::exit(2);
     }
-    // Class files named as arguments come without the default library.
-    let no_library = stdlib_inputs.is_empty()
-        && classpath.is_none()
-        && !class_paths
-            .iter()
-            .any(|p| p.ends_with("java/lang/String.class"));
-
-    let mut binaries = loose_binaries;
-    binaries.extend(classpath_binaries);
+    let mut binaries = classpath_binaries;
     let services = plan_services(&binaries, &library_bytes, loaded.as_ref(), &mut findings);
     for finding in &services.findings {
         findings.report(finding, || {
@@ -1281,49 +1286,41 @@ fn main() {
         Err(e) => findings.fail(format!("brolgac: {e}")),
     });
 
-    let resources = loaded.as_ref().map(|cp| brolgac::Resources {
+    let resources = resource_source(loaded.as_ref()).map(|cp| brolgac::Resources {
         provider: cp,
         selection: resource_selection,
     });
 
-    // A lone class file can supply its own entry class name.
-    let single_class = indexed.is_none()
-        && binaries.len() == 1
-        && main_class.is_none()
-        && settings == Default::default();
     if run_jit {
-        let result = if single_class {
-            run_class_jit_with_opts(&binaries[0], opt_config, &program_args)
-        } else {
-            let entry = main_class.unwrap_or_else(|| {
-                class_paths[0]
-                    .file_stem()
-                    .expect("input path must have a file stem")
-                    .to_string_lossy()
-                    .into_owned()
-            });
-            let cacheable = indexed.is_none() && resources.is_none() && !dump_ir && !print_stats;
-            run_through_test_jit_cache(
-                cacheable,
+        let entry = main_class.expect("a run has a main class");
+        // The test cache takes programs named without an option, which is how the tests give
+        // them theirs.
+        let cacheable = named_only
+            && resources.is_none()
+            && findings.unloadable.is_empty()
+            && !dump_ir
+            && !print_stats;
+        let result = run_through_test_jit_cache(
+            cacheable,
+            &library_bytes,
+            &binaries,
+            &entry,
+            &opt_config,
+            settings,
+            &program_args,
+        )
+        .unwrap_or_else(|| {
+            run_program_jit_with_resources(
+                indexed,
                 &binaries,
+                known,
                 &entry,
-                &opt_config,
+                opt_config,
                 settings,
+                resources,
                 &program_args,
             )
-            .unwrap_or_else(|| {
-                run_program_jit_with_resources(
-                    indexed,
-                    &binaries,
-                    known,
-                    &entry,
-                    opt_config,
-                    settings,
-                    resources,
-                    &program_args,
-                )
-            })
-        };
+        });
 
         match result {
             Ok((exit_code, artifacts)) => {
@@ -1363,37 +1360,20 @@ fn main() {
     if print_timings {
         brolgac::watch_codegen_verification();
     }
-    let result = if single_class {
-        let record = project.record(None, target_cpu);
-        compile_class_to_executable_retaining(
-            &binaries[0],
-            &runtime,
-            &output,
-            opt_config,
-            record.as_bytes(),
-        )
-    } else {
-        let entry = main_class.unwrap_or_else(|| {
-            class_paths[0]
-                .file_stem()
-                .expect("input path must have a file stem")
-                .to_string_lossy()
-                .into_owned()
-        });
-        let record = project.record(Some(&entry), target_cpu);
-        compile_program_to_executable_retaining(
-            indexed,
-            &binaries,
-            known,
-            &entry,
-            &runtime,
-            &output,
-            opt_config,
-            settings,
-            resources,
-            record.as_bytes(),
-        )
-    };
+    let entry = main_class.expect("a build has a main class");
+    let record = project.record(Some(&entry), target_cpu);
+    let result = compile_program_to_executable_retaining(
+        indexed,
+        &binaries,
+        known,
+        &entry,
+        &runtime,
+        &output,
+        opt_config,
+        settings,
+        resources,
+        record.as_bytes(),
+    );
 
     match result {
         Ok((artifacts, retained)) => {
@@ -1437,23 +1417,19 @@ fn main() {
                 hierarchy_bytes.extend(library_bytes().unwrap_or_default());
                 findings.hierarchy = brolgac::explain::hierarchy_from_bytes(&hierarchy_bytes);
             }
+            let failure = match &e {
+                brolgac::CompilerError::NoCCompiler(_) => format!("brolgac: {e}"),
+                _ => format!("compilation failed: {e}"),
+            };
             match e.finding() {
                 Some(_) => {
                     findings.report_all(e.findings());
                     findings.finish(BuildOutcome::Refused, None);
                 }
-                None if findings.is_json() => findings.finish(
-                    BuildOutcome::Failed,
-                    Some(format!("compilation failed: {e}")),
-                ),
-                None => note!("compilation failed: {e}"),
+                None if findings.is_json() => findings.finish(BuildOutcome::Failed, Some(failure)),
+                None => note!("{failure}"),
             }
-            if no_library {
-                note!(
-                    "brolgac: class files given as arguments compile without the standard \
-                     library; pass their folder with -cp instead"
-                );
-            } else if e.finding().is_some() {
+            if e.finding().is_some() {
                 note!(
                     "brolgac: --check in place of -o lists everything in the program that does \
                      not compile"
@@ -1482,8 +1458,14 @@ fn exit_without_freeing(retained: Retained<'_>) -> ! {
 }
 
 /// Reads the project file `choice` names and puts the command line's settings over it. With
-/// `report`, prints where they came from. A bad file ends the build.
-fn resolve_project(choice: ProjectChoice, cli: &ProgramTable, report: bool) -> Project {
+/// `report`, prints where they came from. A bad file ends the build. `named_main`, the class that
+/// what is named starts, counts as given when the file has a `main` and `--main` is not given.
+fn resolve_project(
+    choice: ProjectChoice,
+    mut cli: ProgramTable,
+    named_main: &dyn Fn() -> Option<String>,
+    report: bool,
+) -> Project {
     // macOS cannot name a folder whose parent this user cannot search, and no system names one that
     // is gone.
     let cwd = env::current_dir();
@@ -1499,7 +1481,7 @@ fn resolve_project(choice: ProjectChoice, cli: &ProgramTable, report: bool) -> P
             })
         }
         ProjectChoice::File(path) => Some(path),
-        ProjectChoice::Ignore => return Project::resolve(None, cli),
+        ProjectChoice::Ignore => return Project::resolve(None, &cli),
     };
     let file = path.map(|path| {
         let table = project::load(&path).unwrap_or_else(|e| {
@@ -1511,7 +1493,11 @@ fn resolve_project(choice: ProjectChoice, cli: &ProgramTable, report: bool) -> P
         }
         (path, table)
     });
-    let project = Project::resolve(file, cli);
+    // What is named is read for this only when there is a `main` to replace.
+    if cli.main.is_none() && file.as_ref().is_some_and(|(_, table)| table.main.is_some()) {
+        cli.main = named_main();
+    }
+    let project = Project::resolve(file, &cli);
     if report {
         for line in project.report() {
             note!("brolgac: {line}");
@@ -1524,10 +1510,11 @@ fn resolve_project(choice: ProjectChoice, cli: &ProgramTable, report: bool) -> P
 type JitResult = Result<(i32, brolgac::CompileArtifacts), brolgac::CompilerError>;
 
 /// Runs a `cacheable` program through the test build's JIT cache (`brolgac::jit_cache`) when
-/// `BROLGAC_TEST_JIT_CACHE` names its folder.
+/// `BROLGAC_TEST_JIT_CACHE` names its folder. The cache takes the whole library's class files.
 #[cfg(feature = "test-jit-cache")]
 fn run_through_test_jit_cache(
     cacheable: bool,
+    library: &dyn Fn() -> Result<Vec<Vec<u8>>, brolgac::CompilerError>,
     binaries: &[Vec<u8>],
     entry: &str,
     opt_config: &OptConfig,
@@ -1535,20 +1522,24 @@ fn run_through_test_jit_cache(
     program_args: &[OsString],
 ) -> Option<JitResult> {
     let root = std::env::var_os("BROLGAC_TEST_JIT_CACHE").filter(|_| cacheable)?;
-    Some(brolgac::jit_cache::run(
-        Path::new(&root),
-        binaries,
-        entry,
-        opt_config,
-        settings,
-        program_args,
-    ))
+    Some(library().and_then(|mut all| {
+        all.extend_from_slice(binaries);
+        brolgac::jit_cache::run(
+            Path::new(&root),
+            &all,
+            entry,
+            opt_config,
+            settings,
+            program_args,
+        )
+    }))
 }
 
 /// Release and dist builds have no JIT cache.
 #[cfg(not(feature = "test-jit-cache"))]
 fn run_through_test_jit_cache(
     _: bool,
+    _: &dyn Fn() -> Result<Vec<Vec<u8>>, brolgac::CompilerError>,
     _: &[Vec<u8>],
     _: &str,
     _: &OptConfig,
@@ -1588,7 +1579,7 @@ mod tests {
     fn kind(option: CliOption) -> OptionKind {
         match option {
             CliOption::Main => OptionKind::Project(ProjectSetting::Main),
-            CliOption::Classpath => OptionKind::Project(ProjectSetting::Classpath),
+            CliOption::Classpath | CliOption::Jar => OptionKind::Project(ProjectSetting::Classpath),
             CliOption::Resources => OptionKind::Project(ProjectSetting::Resources),
             CliOption::EnableAssertions => OptionKind::Project(ProjectSetting::Assertions),
             CliOption::MaxHeap => OptionKind::Project(ProjectSetting::MaxHeap),

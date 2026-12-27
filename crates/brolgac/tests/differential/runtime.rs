@@ -20,10 +20,10 @@ use super::common::{
     classes_with_stdlib, collect_files_with_ext, compile_java_stages,
     compile_program_to_executable_with_options, compile_program_to_executable_with_opts, copy_dir,
     dies_with_test, extract_func_ir, fixture, fixtures_dir, java_classpath, javac_class_dir,
-    javac_command, javac_sources_dir, javac_with_stdlib, jit_repeats_plain_run, join_rethrowing,
-    macos_waits_staticlib, optimizer_runs, run_fixture_natively, run_fixture_natively_with,
-    run_tool, runtime_staticlib, spawn_in_test, stdlib_classes, test_build, under_asan,
-    under_gc_stress, workspace_root,
+    javac_command, javac_sources_dir, javac_with_stdlib, jit_arguments, jit_repeats_plain_run,
+    join_rethrowing, macos_waits_staticlib, optimizer_runs, run_fixture_natively,
+    run_fixture_natively_with, run_tool, runtime_staticlib, spawn_in_test, stdlib_classes,
+    test_build, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -2281,15 +2281,7 @@ impl ModalFixture {
             .expect("brolgac compilation failed");
             (label, exe)
         });
-        let stdlib = classes.path().join("jstdlib");
-        fs::create_dir_all(&stdlib).expect("failed to create jstdlib dir");
-        let mut jit_inputs = Vec::new();
-        for (idx, bytes) in stdlib_classes().iter().enumerate() {
-            let p = stdlib.join(format!("stdlib_{idx}.class"));
-            fs::write(&p, bytes).expect("failed to write jstdlib .class file");
-            jit_inputs.push(p);
-        }
-        jit_inputs.extend(app_classes);
+        let jit_inputs = jit_arguments(app_classes);
         Self {
             class,
             waits,
@@ -8913,12 +8905,7 @@ fn assert_native_output_all_modes_with(class_name: &str, env: &[(&str, &str)], e
             .iter()
             .map(|p| fs::read(p).expect("read a fixture class")),
     );
-    let mut jit_inputs = classes;
-    for (i, bytes) in stdlib_classes().iter().enumerate() {
-        let path = folder.join(format!("stdlib_{i}.class"));
-        fs::write(&path, bytes).expect("write a library class");
-        jit_inputs.push(path);
-    }
+    let jit_inputs = jit_arguments(classes);
     let check = |label: &str, command: &mut Command| {
         let run = command
             .envs(env.iter().copied())
