@@ -75,6 +75,13 @@ members = ["defineClass", "defineHiddenClass", "defineHiddenClassWithClassData"]
 
 [[rule]]
 bucket = "not_planned"
+reason = "the declaration of a type variable"
+record = "decision 0229"
+classes = ["java.lang.reflect.TypeVariable"]
+members = ["getGenericDeclaration"]
+
+[[rule]]
+bucket = "not_planned"
 reason = "Hijrah calendar"
 record = "PROGRESS.md, Not Planned table (decision 0163)"
 classes = [
@@ -377,6 +384,13 @@ bucket = "deferred"
 reason = "BreakIterator, Collator and Normalizer (#426)"
 record = "decision 0153"
 classes = ["java.text.BreakIterator", "java.text.Collator", "java.text.Normalizer"]
+
+[[rule]]
+bucket = "deferred"
+reason = "security providers (#961)"
+record = "decision 0195"
+classes = ["java.security.SecureRandom"]
+members = ["getProvider"]
 
 [[rule]]
 bucket = "deferred"
