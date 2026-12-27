@@ -46,11 +46,10 @@ fn word(bytes: &[u8], at: usize) -> u64 {
 /// Units or bytes looked at together, so that the compiler vectorizes the loop over them.
 const LANES: usize = 16;
 
-/// Writes the leading units of `src` that are below `limit`, a power of two, to the front of
-/// `dst` as one byte each, and returns how many there are.
+/// Writes the leading units of `src` that are below `limit`, a power of two up to 0x100, to the
+/// front of `dst` as one byte each, as far as `dst` has room, and returns how many there are.
 pub(crate) fn narrow_prefix(src: &[u16], dst: &mut [u8], limit: u16) -> usize {
-    assert!(limit.is_power_of_two() && limit <= 0x100 && dst.len() >= src.len());
-    let high = !(limit - 1);
+    let high = !limit.wrapping_sub(1);
     let mut done = 0;
     let (runs, _) = src.as_chunks::<LANES>();
     for (from, to) in runs.iter().zip(dst.as_chunks_mut::<LANES>().0) {
@@ -62,14 +61,140 @@ pub(crate) fn narrow_prefix(src: &[u16], dst: &mut [u8], limit: u16) -> usize {
         }
         done += LANES;
     }
-    for (out, &unit) in dst[done..].iter_mut().zip(&src[done..]) {
-        if unit >= limit {
-            break;
+    if let (Some(src), Some(dst)) = (src.get(done..), dst.get_mut(done..)) {
+        for (out, &unit) in dst.iter_mut().zip(src) {
+            if unit >= limit {
+                break;
+            }
+            *out = unit as u8;
+            done += 1;
         }
-        *out = unit as u8;
-        done += 1;
     }
     done
+}
+
+/// As [`narrow_prefix`], from bytes to units; `limit` is 0x80 or 0x100.
+pub(crate) fn widen_prefix(src: &[u8], dst: &mut [u16], limit: u16) -> usize {
+    let high = !limit.wrapping_sub(1) as u8;
+    let mut done = 0;
+    let (runs, _) = src.as_chunks::<LANES>();
+    for (from, to) in runs.iter().zip(dst.as_chunks_mut::<LANES>().0) {
+        if from.iter().fold(0, |any, &byte| any | byte) & high != 0 {
+            break;
+        }
+        for (out, &byte) in to.iter_mut().zip(from) {
+            *out = u16::from(byte);
+        }
+        done += LANES;
+    }
+    if let (Some(src), Some(dst)) = (src.get(done..), dst.get_mut(done..)) {
+        for (out, &byte) in dst.iter_mut().zip(src) {
+            if u16::from(byte) >= limit {
+                break;
+            }
+            *out = u16::from(byte);
+            done += 1;
+        }
+    }
+    done
+}
+
+/// Decodes the leading well-formed UTF-8 of `src`, as far as `dst` has room, and returns how many
+/// bytes it read and units it wrote. It stops before anything else: the coder that calls it
+/// decides what that is.
+///
+/// Like [`encode_utf8_prefix`] it has no operation that can panic: a program that prints links
+/// these, and each such place would add its source location to the binary.
+pub(crate) fn decode_utf8_prefix(src: &[u8], dst: &mut [u16]) -> (usize, usize) {
+    let continuation = |byte: u8| byte & 0xC0 == 0x80;
+    let low_bits = |byte: u8| u32::from(byte & 0x3F);
+    let (mut read, mut written) = (0, 0);
+    while let (Some(from), Some(to)) = (src.get(read..), dst.get_mut(written..)) {
+        match (from, to) {
+            (&[first, ..], to @ [_, ..]) if first < 0x80 => {
+                let run = widen_prefix(from, to, 0x80);
+                read += run;
+                written += run;
+            }
+            (&[first @ 0xC2..=0xDF, second, ..], [unit, ..]) if continuation(second) => {
+                *unit = (u32::from(first & 0x1F) << 6 | low_bits(second)) as u16;
+                read += 2;
+                written += 1;
+            }
+            (&[first @ 0xE0..=0xEF, second, third, ..], [unit, ..])
+                if continuation(second) && continuation(third) =>
+            {
+                let point = u32::from(first & 0x0F) << 12 | low_bits(second) << 6 | low_bits(third);
+                // An overlong form or a surrogate.
+                if point < 0x800 || (0xD800..=0xDFFF).contains(&point) {
+                    break;
+                }
+                *unit = point as u16;
+                read += 3;
+                written += 1;
+            }
+            (&[first @ 0xF0..=0xF4, second, third, fourth, ..], [high, low, ..])
+                if continuation(second) && continuation(third) && continuation(fourth) =>
+            {
+                let point = u32::from(first & 0x07) << 18
+                    | low_bits(second) << 12
+                    | low_bits(third) << 6
+                    | low_bits(fourth);
+                // An overlong form or a point past the last.
+                if !(0x10000..=0x10FFFF).contains(&point) {
+                    break;
+                }
+                *high = 0xD800 | ((point - 0x10000) >> 10) as u16;
+                *low = 0xDC00 | (point & 0x3FF) as u16;
+                read += 4;
+                written += 2;
+            }
+            _ => break,
+        }
+    }
+    (read, written)
+}
+
+/// Encodes the leading units of `src` as UTF-8, as far as `dst` has room, and returns how many
+/// units it read and bytes it wrote. It stops before a surrogate that is not half of a pair here.
+pub(crate) fn encode_utf8_prefix(src: &[u16], dst: &mut [u8]) -> (usize, usize) {
+    let (mut read, mut written) = (0, 0);
+    while let (Some(from), Some(to)) = (src.get(read..), dst.get_mut(written..)) {
+        match (from, to) {
+            (&[unit, ..], to @ [_, ..]) if unit < 0x80 => {
+                let run = narrow_prefix(from, to, 0x80);
+                read += run;
+                written += run;
+            }
+            (&[unit @ 0x80..=0x7FF, ..], [first, second, ..]) => {
+                *first = 0xC0 | (unit >> 6) as u8;
+                *second = 0x80 | (unit & 0x3F) as u8;
+                read += 1;
+                written += 2;
+            }
+            (&[unit @ (0x800..=0xD7FF | 0xE000..), ..], [first, second, third, ..]) => {
+                *first = 0xE0 | (unit >> 12) as u8;
+                *second = 0x80 | (unit >> 6 & 0x3F) as u8;
+                *third = 0x80 | (unit & 0x3F) as u8;
+                read += 1;
+                written += 3;
+            }
+            (
+                &[high @ 0xD800..=0xDBFF, low @ 0xDC00..=0xDFFF, ..],
+                [first, second, third, fourth, ..],
+            ) => {
+                let point = 0x10000 + (u32::from(high & 0x3FF) << 10 | u32::from(low & 0x3FF));
+                *first = 0xF0 | (point >> 18) as u8;
+                *second = 0x80 | (point >> 12 & 0x3F) as u8;
+                *third = 0x80 | (point >> 6 & 0x3F) as u8;
+                *fourth = 0x80 | (point & 0x3F) as u8;
+                read += 2;
+                written += 4;
+            }
+            _ => break,
+        }
+    }
+    (read, written)
 }
 
 /// Writes each byte of `src` to `dst`, of the same length, as the unit of its value.
@@ -120,7 +245,7 @@ mod tests {
 
     #[test]
     fn narrowing_stops_at_the_first_unit_out_of_range() {
-        for len in 0..=70usize {
+        for len in (0..=70usize).step_by(if cfg!(miri) { 7 } else { 1 }) {
             for limit in [0x80u16, 0x100] {
                 for stop in (0..len).chain([usize::MAX]) {
                     for big in [limit, 0x0100, 0x8000, 0xD800, 0xFFFF] {
@@ -141,6 +266,95 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn widening_a_prefix_stops_at_the_first_byte_out_of_range() {
+        for len in (0..=70usize).step_by(if cfg!(miri) { 7 } else { 1 }) {
+            for limit in [0x80u16, 0x100] {
+                for stop in (0..len).chain([usize::MAX]) {
+                    let mut src: Box<[u8]> = (0..len).map(|i| (i * 7 % 128) as u8).collect();
+                    if stop < len {
+                        src[stop] = 0x80 + stop as u8 % 128;
+                    }
+                    let mut dst = vec![0xAAAAu16; len].into_boxed_slice();
+                    let done = widen_prefix(&src, &mut dst, limit);
+                    assert_eq!(done, if limit == 0x80 { stop.min(len) } else { len });
+                    assert!(
+                        src[..done]
+                            .iter()
+                            .zip(&dst)
+                            .all(|(&s, &d)| u16::from(s) == d)
+                    );
+                    assert!(dst[done..].iter().all(|&d| d == 0xAAAA));
+                }
+            }
+        }
+    }
+
+    /// The standard library's own decoder says what the leading well-formed text is.
+    #[test]
+    fn utf8_decoding_stops_where_the_well_formed_text_or_the_output_ends() {
+        let edges = [
+            0x00, 0x41, 0x7F, 0x80, 0x9F, 0xA0, 0xBF, 0xC0, 0xC2, 0xDF, 0xE0, 0xED, 0xEF, 0xF0,
+            0xF4, 0xFF,
+        ];
+        let step = if cfg!(miri) { 997 } else { 1 };
+        for index in (0..edges.len().pow(4)).step_by(step) {
+            let mut src = vec![b'a'; index % 19];
+            src.extend((0..4).map(|k| edges[index / edges.len().pow(k) % edges.len()]));
+            let valid = match std::str::from_utf8(&src) {
+                Ok(text) => text,
+                Err(error) => std::str::from_utf8(&src[..error.valid_up_to()]).expect("valid"),
+            };
+            for room in [0, 1, src.len() / 2, src.len()] {
+                let mut units = 0;
+                let expected: String = valid
+                    .chars()
+                    .take_while(|c| {
+                        units += c.len_utf16();
+                        units <= room
+                    })
+                    .collect();
+                let mut dst = vec![0xAAAA; room].into_boxed_slice();
+                let (read, written) = decode_utf8_prefix(&src, &mut dst);
+                assert_eq!(read, expected.len(), "{src:x?} {room}");
+                assert!(expected.encode_utf16().eq(dst[..written].iter().copied()));
+                assert!(dst[written..].iter().all(|&unit| unit == 0xAAAA));
+            }
+        }
+    }
+
+    #[test]
+    fn utf8_encoding_stops_at_a_lone_surrogate_or_a_full_output() {
+        let edges = [
+            0, 0x41, 0x7F, 0x80, 0x7FF, 0x800, 0xD7FF, 0xD800, 0xDBFF, 0xDC00, 0xDFFF, 0xE000,
+            0xFFFF,
+        ];
+        let step = if cfg!(miri) { 41 } else { 1 };
+        for index in (0..edges.len().pow(3)).step_by(step) {
+            let mut src = vec![u16::from(b'a'); index % 19];
+            src.extend((0..3).map(|k| edges[index / edges.len().pow(k) % edges.len()]));
+            let plain: Vec<char> = char::decode_utf16(src.iter().copied())
+                .map_while(Result::ok)
+                .collect();
+            for room in 0..=src.len() + 6 {
+                let mut expected = String::new();
+                let mut units = 0;
+                for &c in &plain {
+                    if expected.len() + c.len_utf8() > room {
+                        break;
+                    }
+                    expected.push(c);
+                    units += c.len_utf16();
+                }
+                let mut dst = vec![0xFF; room].into_boxed_slice();
+                let (read, written) = encode_utf8_prefix(&src, &mut dst);
+                assert_eq!(read, units, "{src:x?} {room}");
+                assert_eq!(&dst[..written], expected.as_bytes());
+                assert!(dst[written..].iter().all(|&byte| byte == 0xFF));
             }
         }
     }

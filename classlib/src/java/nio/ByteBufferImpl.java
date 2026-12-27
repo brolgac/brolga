@@ -21,10 +21,11 @@ package java.nio;
 
 class ByteBufferImpl extends ByteBuffer {
     private int capacity;
-    private int start;
+    // brolgac: the coders' runs read these from the buffer classes.
+    int start;
     byte[] array;
     private boolean direct;
-    private boolean readOnly;
+    boolean readOnly;
 
     ByteBufferImpl(int capacity, boolean direct) {
         this(0, capacity, new byte[capacity], 0, capacity, direct, false);

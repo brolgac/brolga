@@ -2767,6 +2767,30 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "jrt_string_decode_single",
     ),
     static_rt(
+        "java/nio/ByteBuffer",
+        "widen",
+        "([BI[CIII)I",
+        "jrt_bytes_widen_prefix",
+    ),
+    static_rt(
+        "java/nio/CharBuffer",
+        "narrow",
+        "([CII[BII)I",
+        "jrt_chars_narrow_prefix",
+    ),
+    static_rt(
+        "java/nio/ByteBuffer",
+        "decodeUtf8",
+        "([BII[CII)J",
+        "jrt_utf8_decode_prefix",
+    ),
+    static_rt(
+        "java/nio/CharBuffer",
+        "encodeUtf8",
+        "([CII[BII)J",
+        "jrt_utf8_encode_prefix",
+    ),
+    static_rt(
         "java/util/Arrays",
         "mismatchElements",
         "(Ljava/lang/Object;ILjava/lang/Object;II)I",
