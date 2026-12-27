@@ -21,6 +21,9 @@ final class HttpReader {
     private static final int TRAILER = 5;
     private static final int UNTIL_CLOSE = 6;
 
+    /** Which part of a message is arriving, each of which has a time limit of its own. */
+    enum Part { NONE, HEAD, BODY }
+
     private final boolean response;
     private final int bodyLimit;
 
@@ -60,7 +63,14 @@ final class HttpReader {
 
     /** Whether part of a message has arrived. */
     boolean started() {
-        return state != HEAD || end > start;
+        return part() != Part.NONE;
+    }
+
+    Part part() {
+        if (state != HEAD) {
+            return Part.BODY;
+        }
+        return end > start ? Part.HEAD : Part.NONE;
     }
 
     /** The next whole message, or null if more bytes are needed. */
@@ -73,7 +83,7 @@ final class HttpReader {
                         return null;
                     }
                     head(after);
-                    if (state == HEAD) {
+                    if (state == HEAD && message != null) {
                         return finish();
                     }
                 }
@@ -113,6 +123,8 @@ final class HttpReader {
                     if (line.isEmpty()) {
                         return finish();
                     }
+                    // Trailers are checked as headers are, and dropped.
+                    field(line);
                     trailerBytes += line.length();
                     if (trailerBytes > HEAD_LIMIT) {
                         throw new HttpError(431);
@@ -209,49 +221,135 @@ final class HttpReader {
         String first = lines[0];
         int one = first.indexOf(' ');
         int two = first.indexOf(' ', one + 1);
-        if (one <= 0 || two < 0 && !response) {
+        if (one <= 0 || two < 0) {
             throw new HttpError(400);
         }
         String a = first.substring(0, one);
-        String b = two < 0 ? first.substring(one + 1) : first.substring(one + 1, two);
-        String c = two < 0 ? "" : first.substring(two + 1);
+        String b = first.substring(one + 1, two);
+        String c = first.substring(two + 1);
         String version = response ? a : c;
         if (!version.equals("HTTP/1.1") && !version.equals("HTTP/1.0")) {
             throw new HttpError(400);
         }
-        if (response ? number(b, 3) < 100 : !b.startsWith("/")) {
+        if (response ? b.length() != 3 || number(b, 3) < 100 || !isText(c)
+                : !isToken(a) || !isTarget(b)) {
             throw new HttpError(400);
         }
-        message = new Message(a, b, c, headers(lines));
-        framing();
+        Map<String, String> headers = headers(lines);
+        // An interim reply comes before the real one, and is not passed on.
+        if (response && number(b, 3) < 200) {
+            return;
+        }
+        message = new Message(a, b, c, headers);
+        framing(version);
     }
 
     private static Map<String, String> headers(String[] lines) throws HttpError {
         Map<String, String> headers = new LinkedHashMap<>();
         for (int i = 1; i < lines.length; i++) {
-            int colon = lines[i].indexOf(':');
-            if (colon <= 0 || lines[i].substring(0, colon).indexOf(' ') >= 0) {
+            String[] field = field(lines[i]);
+            String name = field[0];
+            String value = field[1];
+            String old = headers.get(name);
+            // A repeated header's values make a list; a length may only be repeated as it was.
+            if (old != null && !name.equals("content-length")) {
+                value = old + ", " + value;
+            } else if (old != null && !old.equals(value)) {
                 throw new HttpError(400);
             }
-            String name = lines[i].substring(0, colon).toLowerCase(java.util.Locale.ROOT);
-            String value = lines[i].substring(colon + 1).strip();
-            String old = headers.put(name, value);
-            if (old != null && name.equals("content-length") && !old.equals(value)) {
-                throw new HttpError(400);
-            }
+            headers.put(name, value);
         }
         return headers;
     }
 
+    /** A header or trailer line's name, in lower case, and value (RFC 9112, section 5). */
+    private static String[] field(String line) throws HttpError {
+        int colon = line.indexOf(':');
+        if (colon < 0 || !isToken(line.substring(0, colon))) {
+            throw new HttpError(400);
+        }
+        String value = line.substring(colon + 1);
+        if (!isText(value)) {
+            throw new HttpError(400);
+        }
+        return new String[] {
+            line.substring(0, colon).toLowerCase(java.util.Locale.ROOT), trim(value)
+        };
+    }
+
+    private static boolean isBlank(char c) {
+        return c == ' ' || c == '\t';
+    }
+
+    /** Without the spaces and tabs around it, which alone are blanks in HTTP. */
+    static String trim(String text) {
+        int from = 0;
+        int to = text.length();
+        while (from < to && isBlank(text.charAt(from))) {
+            from++;
+        }
+        while (to > from && isBlank(text.charAt(to - 1))) {
+            to--;
+        }
+        return text.substring(from, to);
+    }
+
+    /** Whether a character may stand in a value: a blank, or anything that is not a control. */
+    private static boolean isTextCharacter(char c) {
+        return c == '\t' || c >= ' ' && c != 127;
+    }
+
+    private static boolean isText(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (!isTextCharacter(text.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Where the token that starts at {@code from} ends (RFC 9110, section 5.6.2). */
+    private static int tokenEnd(String text, int from) {
+        int i = from;
+        while (i < text.length()) {
+            char c = text.charAt(i);
+            if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+                    || "!#$%&'*+-.^_`|~".indexOf(c) >= 0)) {
+                break;
+            }
+            i++;
+        }
+        return i;
+    }
+
+    private static boolean isToken(String text) {
+        return !text.isEmpty() && tokenEnd(text, 0) == text.length();
+    }
+
+    /** A path from the root, in visible ASCII, with no fragment. */
+    private static boolean isTarget(String text) {
+        if (!text.startsWith("/")) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c <= ' ' || c >= 127 || c == '#') {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** Decides how the body ends. */
-    private void framing() throws HttpError {
+    private void framing(String version) throws HttpError {
         String coding = message.headers.get("transfer-encoding");
         String length = message.headers.get("content-length");
         if (response && (message.second.equals("204") || message.second.equals("304"))) {
             return;
         }
         if (coding != null) {
-            if (length != null) {
+            // HTTP/1.0 has no transfer codings, so a reader of that version would not see one.
+            if (length != null || version.equals("HTTP/1.0")) {
                 throw new HttpError(400);
             }
             if (!coding.equalsIgnoreCase("chunked")) {
@@ -292,22 +390,72 @@ final class HttpReader {
     }
 
     private int chunkSize(String line) throws HttpError {
-        int semicolon = line.indexOf(';');
-        String digits = semicolon < 0 ? line : line.substring(0, semicolon);
-        if (digits.isEmpty() || digits.length() > 8) {
+        int digits = 0;
+        long size = 0;
+        while (digits < line.length() && Character.digit(line.charAt(digits), 16) >= 0) {
+            size = size * 16 + Character.digit(line.charAt(digits++), 16);
+        }
+        if (digits == 0 || digits > 8) {
             throw new HttpError(400);
         }
-        long size = 0;
-        for (int i = 0; i < digits.length(); i++) {
-            int digit = Character.digit(digits.charAt(i), 16);
-            if (digit < 0) {
-                throw new HttpError(400);
-            }
-            size = size * 16 + digit;
-        }
+        extensions(line, digits);
         if (body.size() + size > bodyLimit) {
             throw new HttpError(413);
         }
         return (int) size;
+    }
+
+    /**
+     * Checks a chunk's extensions, {@code *( ";" name [ "=" value ] )} with blanks allowed around
+     * the two signs only (RFC 9112, section 7.1.1).
+     */
+    private static void extensions(String line, int from) throws HttpError {
+        int i = from;
+        while (i < line.length()) {
+            i = blanksEnd(line, i);
+            if (!line.startsWith(";", i)) {
+                throw new HttpError(400);
+            }
+            i = wordEnd(line, blanksEnd(line, i + 1));
+            int sign = blanksEnd(line, i);
+            if (line.startsWith("=", sign)) {
+                int value = blanksEnd(line, sign + 1);
+                i = line.startsWith("\"", value) ? quotedEnd(line, value) : wordEnd(line, value);
+            }
+        }
+    }
+
+    private static int blanksEnd(String text, int from) {
+        int i = from;
+        while (i < text.length() && isBlank(text.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    /** As {@link #tokenEnd}, where there has to be a token. */
+    private static int wordEnd(String text, int from) throws HttpError {
+        int end = tokenEnd(text, from);
+        if (end == from) {
+            throw new HttpError(400);
+        }
+        return end;
+    }
+
+    /** Where the quoted string that starts at {@code from} ends (RFC 9110, section 5.6.4). */
+    private static int quotedEnd(String text, int from) throws HttpError {
+        for (int i = from + 1; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '"') {
+                return i + 1;
+            }
+            if (c == '\\' && ++i == text.length()) {
+                break;
+            }
+            if (!isTextCharacter(text.charAt(i))) {
+                break;
+            }
+        }
+        throw new HttpError(400);
     }
 }

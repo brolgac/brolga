@@ -69,3 +69,38 @@ The p99.9 of a first second cannot exceed about 1 s, and requests still waiting 
 | 120 | compiled | steady | 5,114 | 23.384 | 25.720 | 7 |
 | 120 | JVM | first second | 1,437 | 53.355 | 257.604 | 191 |
 | 120 | JVM | steady | 7,913 | 15.103 | 16.656 | 191 |
+
+# With a virtual thread per connection (#107)
+
+Measured 2026-12-27 on an i9-13900HX, in queue jobs with the machine to themselves.
+
+- Relay pinned to CPU 2, the JVM upstream to CPUs 4 and 6, the JVM load client to CPUs 8-15 (`taskset`).
+- OpenJDK 25.0.5.1 with no flags, its heap, collector and JIT sharing the relay's one CPU.
+- Load: `LoadClient.java`, warmed for 12 s against a compiled blocking relay; 12 s of the measured relay skipped, then 3 s counted. Median of 3 rounds, each on a new relay. Every reply had CRC-32 2466305119.
+
+```sh
+python3 tests/benchmarks/relay/run.py --brolgac <target>/release/brolgac --work <dir> --seconds 3 --warmup 12 --per-connection 100
+```
+
+Start to first answer, median of 20: compiled blocking 2.3 ms (2.0-3.1), compiled virtual 2.3 ms (2.1-2.4), JVM virtual 92.2 ms (88.5-95.9).
+Binaries: 2.4 MB blocking, 2.5 MB virtual.
+
+**100 requests per connection**
+
+| Connections | Relay | req/s after warm-up (range) | p50 ms | p99.9 ms | req/s first second | Peak MiB |
+|---|---|---|---|---|---|---|
+| 1 | compiled, blocking | 6,886 (6,825–6,921) | 0.140 | 0.252 | 6,851 | 7 |
+| 1 | compiled, virtual | 6,878 (6,829–6,883) | 0.140 | 0.271 | 6,803 | 7 |
+| 1 | JVM, virtual | 8,308 (8,206–8,449) | 0.116 | 0.343 | 1,077 | 213 |
+| 64 | compiled, blocking | 6,689 (6,675–6,699) | 0.141 | 945 | 6,617 | 7 |
+| 64 | compiled, virtual | 6,991 (6,986–7,042) | 9.1 | 17.3 | 7,102 | 12 |
+| 64 | JVM, virtual | 10,472 (10,345–10,661) | 5.7 | 26.1 | 2,049 | 243 |
+| 1,000 | compiled, blocking | 6,730 (6,672–6,769) | 0.141 | 14,648 | 6,635 | 7 |
+| 1,000 | compiled, virtual | 5,943 (5,932–5,945) | 168 | 183 | 5,589 | 88 |
+| 1,000 | JVM, virtual | 8,573 (8,406–8,622) | 105 | 385 | 1,415 | 385 |
+
+Reading the figures:
+
+- Once warm, the JVM serves 1.2 times as many requests with one connection, 1.5 times with 64 and 1.4 times with 1,000. In the first second the compiled relay serves 6.3, 3.5 and 3.9 times as many.
+- The blocking relay with more than one connection serves one to its end while the others wait. Its p50 is that of the served connection, and p99.9 is the queue (and cannot count what was still waiting when the window ended).
+- p50 and p99.9 are over the requests that completed in the 3 s window. They are not the worst of any fixed number of requests.

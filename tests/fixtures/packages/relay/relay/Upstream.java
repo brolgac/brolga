@@ -10,10 +10,11 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
 
 /**
  * The stub upstream. It writes its port and a port that refuses to a file, then serves one
- * connection at a time until it is killed.
+ * connection on a thread until it is killed.
  */
 public final class Upstream {
     static final String ITEMS = items(12);
@@ -33,22 +34,37 @@ public final class Upstream {
         return out.append("]}").toString();
     }
 
+    /** Set once a request for {@code /held} is here, and once it may be answered. */
+    private static final CountDownLatch HELD = new CountDownLatch(1);
+    private static final CountDownLatch RELEASED = new CountDownLatch(1);
+
     public static void main(String[] args) throws IOException, InterruptedException {
         boolean log = args.length < 2;
         InetAddress loopback = InetAddress.getLoopbackAddress();
         try (ServerSocket server = new ServerSocket(0, 1024, loopback);
                 // Bound and not listening: the port stays taken and refuses.
-                Socket refusing = new Socket()) {
+                Socket refusing = new Socket();
+                // Listening and never accepting: it takes a connection and reads nothing.
+                ServerSocket deaf = new ServerSocket()) {
+            deaf.setReceiveBufferSize(4096);
+            deaf.bind(new InetSocketAddress(loopback, 0));
             refusing.bind(new InetSocketAddress(loopback, 0));
             Files.writeString(Path.of(args[0]),
-                    server.getLocalPort() + " " + refusing.getLocalPort() + "\n");
+                    server.getLocalPort() + " "
+                    + refusing.getLocalPort() + " " + deaf.getLocalPort() + "\n");
             for (int connection = 1; ; connection++) {
-                try (Socket socket = server.accept()) {
-                    socket.setTcpNoDelay(true);
-                    serve(socket, connection, log);
-                } catch (IOException | HttpError ignored) {
-                    // The relay gave the connection up.
-                }
+                Socket socket = server.accept();
+                int number = connection;
+                Thread.ofPlatform().start(() -> {
+                    try (socket) {
+                        socket.setTcpNoDelay(true);
+                        serve(socket, number, log);
+                    } catch (IOException | HttpError ignored) {
+                        // The relay gave the connection up.
+                    } catch (InterruptedException impossible) {
+                        throw new AssertionError(impossible);
+                    }
+                });
             }
         }
     }
@@ -109,8 +125,87 @@ public final class Upstream {
                     }
                     return;
                 }
+                case "/held" -> {
+                    HELD.countDown();
+                    RELEASED.await();
+                    send(out, "200 OK", "text/plain", "released");
+                }
+                case "/arrived" -> {
+                    HELD.await();
+                    send(out, "200 OK", "text/plain", "one is held");
+                }
+                case "/release" -> {
+                    RELEASED.countDown();
+                    send(out, "200 OK", "text/plain", "releasing");
+                }
+                case "/empty" -> text(out, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+                case "/chunked-empty" -> text(out,
+                        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
+                case "/none" -> text(out, "HTTP/1.1 204 No Content\r\n\r\n");
+                case "/unchanged" -> text(out, "HTTP/1.1 304 Not Modified\r\n\r\n");
+                case "/interim" -> {
+                    text(out, "HTTP/1.1 100 Continue\r\n\r\n"
+                            + "HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\n");
+                    send(out, "200 OK", "text/plain", "after two interim ones");
+                }
+                case "/old" -> {
+                    text(out, "HTTP/1.0 200 OK\r\n\r\nold and to the end");
+                    return;
+                }
+                case "/extra" -> text(out,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nokleft over");
+                case "/both" -> text(out, "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n"
+                        + "Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
+                case "/bad-length" -> text(out,
+                        "HTTP/1.1 200 OK\r\nContent-Length: x\r\n\r\n");
+                case "/bad-chunk" -> text(out,
+                        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n");
+                case "/too-large" -> text(out,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 999999999\r\n\r\n");
+                case "/cut-head" -> {
+                    text(out, "HTTP/1.1 200 OK\r\nContent-Le");
+                    return;
+                }
+                case "/cut-chunk" -> {
+                    text(out, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nfour");
+                    return;
+                }
+                case "/cut-trailer" -> {
+                    text(out, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nX: y");
+                    return;
+                }
+                case "/reset" -> {
+                    socket.setSoLinger(true, 0);
+                    return;
+                }
+                case "/cut-reset" -> {
+                    text(out, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nonly this");
+                    socket.setSoLinger(true, 0);
+                    return;
+                }
+                case "/stall" -> {
+                    text(out, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nonly this");
+                    while (in.read(chunk) >= 0) {
+                        // Silent until the relay gives up.
+                    }
+                    return;
+                }
                 case "/short" -> {
                     text(out, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nonly this");
+                    return;
+                }
+                case "/odd" -> out.write(Walk.oddReply(request.second.substring(query + 1))
+                        .getBytes(StandardCharsets.ISO_8859_1));
+                case "/no-reason" -> text(out, "HTTP/1.1 200 \r\nContent-Length: 0\r\n\r\n");
+                case "/no-space" -> text(out, "HTTP/1.1 200\r\nContent-Length: 0\r\n\r\n");
+                case "/old-chunked" -> text(out,
+                        "HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
+                case "/trickle-head" -> {
+                    trickle(out, "HTTP/1.1 200 OK\r\nX: ");
+                    return;
+                }
+                case "/trickle-body" -> {
+                    trickle(out, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n");
                     return;
                 }
                 case "/drop" -> {
@@ -135,6 +230,16 @@ public final class Upstream {
                         new String(request.body, StandardCharsets.UTF_8));
                 default -> send(out, "404 Not Found", "text/plain", "no such thing");
             }
+        }
+    }
+
+    /** Sends {@code start}, then a byte every 100 ms for six seconds. */
+    private static void trickle(OutputStream out, String start)
+            throws IOException, InterruptedException {
+        text(out, start);
+        for (int i = 0; i < 60; i++) {
+            Thread.sleep(100);
+            text(out, "a");
         }
     }
 

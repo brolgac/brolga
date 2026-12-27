@@ -14,7 +14,9 @@ import java.util.zip.CRC32;
 
 /**
  * {@code connections} threads connect, send {@code perConnection} requests and start again.
- * Arguments: warm-up port, "-", connections, requests each, seconds skipped, seconds measured.
+ * Arguments: warm-up port, CRC-32 of the one right reply, connections, requests each, seconds
+ * skipped, seconds measured. A reply that differs, a thread that fails or a window without a reply
+ * ends it with status 1.
  */
 public final class LoadClient {
     private static final byte[] REQUEST =
@@ -25,8 +27,6 @@ public final class LoadClient {
         long[] took = new long[1 << 12];
         long[] ended = new long[1 << 12];
         int count;
-        long first = -1;
-        int different;
 
         void add(long from, long to) {
             if (count == took.length) {
@@ -39,7 +39,10 @@ public final class LoadClient {
         }
     }
 
+    private static long expected;
+
     public static void main(String[] args) throws Exception {
+        expected = Long.parseLong(args[1]);
         int connections = Integer.parseInt(args[2]);
         int perConnection = Integer.parseInt(args[3]);
         long skip = Long.parseLong(args[4]) * 1_000_000_000L;
@@ -66,7 +69,7 @@ public final class LoadClient {
             Thread thread = new Thread(() -> {
                 try {
                     load(port, perConnection, until, samples);
-                } catch (IOException e) {
+                } catch (Throwable e) {
                     System.out.println("failed: " + e);
                     System.exit(1);
                 }
@@ -95,12 +98,10 @@ public final class LoadClient {
                     }
                     out.write(REQUEST);
                     long sum = reply(in);
-                    samples.add(from, System.nanoTime());
-                    if (samples.first < 0) {
-                        samples.first = sum;
-                    } else if (sum != samples.first) {
-                        samples.different++;
+                    if (sum != expected) {
+                        throw new IOException("a different reply, crc " + sum);
                     }
+                    samples.add(from, System.nanoTime());
                 }
             }
         }
@@ -136,27 +137,24 @@ public final class LoadClient {
         }
         long[] took = new long[count];
         int in = 0;
-        int different = 0;
-        long sum = -1;
         for (Samples s : all) {
-            different += s.different;
-            if (s.first >= 0) {
-                different += sum >= 0 && s.first != sum ? 1 : 0;
-                sum = s.first;
-            }
             for (int i = 0; i < s.count; i++) {
                 if (s.ended[i] >= from && s.ended[i] < to) {
                     took[in++] = s.took[i];
                 }
             }
         }
+        if (in == 0) {
+            System.out.println("failed: no reply in the " + label + " window");
+            System.exit(1);
+        }
         Arrays.sort(took, 0, in);
-        System.out.printf("%s: %.0f req/s, p50 %.3f ms, p99.9 %.3f ms, requests %d, crc %d, different %d%n",
-                label, in * 1e9 / (to - from), at(took, in, 0.5), at(took, in, 0.999), in, sum,
-                different);
+        System.out.printf("%s: %.0f req/s, p50 %.3f ms, p99.9 %.3f ms, requests %d, crc %d%n",
+                label, in * 1e9 / (to - from), at(took, in, 0.5), at(took, in, 0.999), in,
+                expected);
     }
 
     private static double at(long[] sorted, int count, double part) {
-        return count == 0 ? 0 : sorted[Math.min(count - 1, (int) (count * part))] / 1e6;
+        return sorted[Math.min(count - 1, (int) (count * part))] / 1e6;
     }
 }
