@@ -775,6 +775,61 @@ fn a_byte_array_view_in_a_static_field_is_read_and_written_in_place() {
     }
 }
 
+/// `VarHandle`s of array elements: every element type and access mode.
+#[test]
+fn array_element_handles_match_openjdk() {
+    assert_fixture_parity_all_modes("ArrayHandleModes", &[]);
+}
+
+/// The same accesses through handles of array classes that only the run knows.
+#[test]
+fn computed_array_element_handles_match_openjdk() {
+    assert_fixture_parity_all_modes("ArrayHandleVirtual", &[]);
+}
+
+/// What the factory and the handles of array elements refuse, in what order, and convert.
+#[test]
+fn array_element_handles_refuse_and_convert_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("ArrayHandleRefusals", &[]);
+}
+
+/// Views of a `ByteBuffer`: every type, byte order and access mode on every kind of heap buffer.
+#[test]
+fn a_byte_buffer_view_reads_writes_and_refuses_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("BufferViewModes", &[]);
+}
+
+#[test]
+fn a_byte_buffer_view_answers_and_converts_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("BufferViewRefusals", &[]);
+}
+
+/// A handle of array elements or of a buffer view in a `static final` field becomes the load or
+/// store itself, and an element read on both sides of a write is read twice.
+#[test]
+fn an_indexed_handle_in_a_static_field_is_read_and_written_in_place() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("IndexedHandleFacts");
+    if !optimizer_runs() {
+        return;
+    }
+    let cases = [
+        ("intWrite", "java.array_set", 2, "java.array_get"),
+        ("wordWrite", "java.array_set", 2, "java.array_get"),
+        ("viewWrite", "java.view_store", 2, "java.array_get"),
+        ("viewRead", "java.view_load", 1, "java.view_load"),
+    ];
+    for (method, access, reads, read) in cases {
+        let ir = extract_func_ir(opt.java_ir(), &format!("IndexedHandleFacts__{method}_"));
+        assert_eq!(ir.matches(access).count(), 1, "{method}\n{ir}");
+        assert_eq!(ir.matches(read).count(), reads, "{method}\n{ir}");
+        assert!(
+            !ir.contains("java.invoke_static builtin.string \"brolga")
+                && !ir.contains("java/nio/ByteBufferViews\""),
+            "{method}\n{ir}"
+        );
+    }
+}
+
 /// Views whose type and order are computed, every access mode, and the sites' conversions.
 #[test]
 fn a_computed_byte_array_view_answers_and_refuses_as_on_the_jvm() {

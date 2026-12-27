@@ -15,7 +15,7 @@ public abstract class AtomicReferenceFieldUpdater<T, V> {
     public static <U, W> AtomicReferenceFieldUpdater<U, W> newUpdater(Class<U> tclass, Class<W> vclass,
             String fieldName) {
         // The compiler generates the updaters and calls its own method in place of this one.
-        throw new UnsupportedOperationException("newUpdater is answered where it is called");
+        throw new UnsupportedOperationException("the compiler replaces every call of newUpdater");
     }
 
     public abstract boolean compareAndSet(T obj, V expect, V update);

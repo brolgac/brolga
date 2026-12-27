@@ -78,6 +78,11 @@ public abstract class VarHandle implements Constable {
         this.exact = exact;
     }
 
+    /** For the compiler: the class of the object that an indexed handle's index is into. */
+    public Class<?> __jrtSource() {
+        return null;
+    }
+
     public Class<?> varType() {
         return varType;
     }
