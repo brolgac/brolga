@@ -33,6 +33,7 @@ UNOPT_SAMPLE = [
     "collections::skip_list_maps_and_sets_differ_from_openjdk_where_intended",
     "collections::small_java_util_calls_differ_from_openjdk_where_listed",
     "collections::thread_pools_differ_from_openjdk_only_where_listed",
+    "inflater_streams_answer_after_damage_as_openjdk_does",
     "io::a_bracket_and_its_negation_never_agree",
     "io::a_file_gets_the_time_asked_for_and_keeps_its_name",
     "io::a_listed_name_with_a_mark_outside_the_bmp_is_the_files",
