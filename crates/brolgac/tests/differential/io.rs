@@ -326,105 +326,66 @@ fn url_connections_differ_from_openjdk_where_intended() {
 
 #[test]
 fn http_url_requests_and_answer_heads_match_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpHeaders", &URL_ENV);
 }
 
 #[test]
 fn http_url_errors_and_state_checks_match_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpErrors", &URL_ENV);
 }
 
 #[test]
 fn http_url_connections_are_kept_and_ended_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpConnections", &URL_ENV);
 }
 
 #[test]
 fn http_url_request_bodies_match_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpBodies", &URL_ENV);
 }
 
 #[test]
 fn http_url_waits_for_continue_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpContinue", &URL_ENV);
 }
 
 #[test]
 fn url_request_fields_are_sent_and_redirected_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlRequestFields", &URL_ENV);
 }
 
 #[test]
 fn file_url_hosts_are_local_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlFileHosts", &URL_ENV);
 }
 
 #[test]
 fn http_url_limits_are_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpLimits", &URL_ENV);
 }
 
 #[test]
 fn http_url_redirects_are_followed_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpRedirects", &URL_ENV);
 }
 
 #[test]
 fn http_url_cookies_go_through_the_handler_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpCookies", &URL_ENV);
 }
 
 #[test]
 fn http_url_basic_authentication_matches_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpAuth", &URL_ENV);
 }
 
 #[test]
 fn http_url_connections_take_an_authenticator_when_openjdk_does() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpSetAuthenticator", &URL_ENV);
 }
 
 #[test]
 fn http_url_connections_keep_nothing_of_a_dropped_authenticator() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "UrlHttpAuthenticators",
         include_str!("../../../../tests/fixtures/UrlHttpAuthenticators.expected"),
@@ -433,9 +394,6 @@ fn http_url_connections_keep_nothing_of_a_dropped_authenticator() {
 
 #[test]
 fn http_url_content_keeps_nothing_of_a_type_without_a_handler() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "UrlHttpContentTypes",
         include_str!("../../../../tests/fixtures/UrlHttpContentTypes.expected"),
@@ -444,9 +402,6 @@ fn http_url_content_keeps_nothing_of_a_type_without_a_handler() {
 
 #[test]
 fn http_url_proxies_and_properties_match_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpProxy", &URL_ENV);
 }
 
@@ -462,9 +417,6 @@ fn header_dates_of_a_programs_own_connection_are_read_as_on_openjdk() {
 
 #[test]
 fn http_urls_refuse_ambiguous_answers_and_unsafe_requests() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "UrlHttpStrict",
         include_str!("../../../../tests/fixtures/UrlHttpStrict.expected"),
@@ -473,9 +425,6 @@ fn http_urls_refuse_ambiguous_answers_and_unsafe_requests() {
 
 #[test]
 fn an_https_url_connection_fails_when_it_connects() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "UrlHttps",
         include_str!("../../../../tests/fixtures/UrlHttps.expected"),
@@ -484,9 +433,6 @@ fn an_https_url_connection_fails_when_it_connects() {
 
 #[test]
 fn url_connections_for_jar_ftp_and_jrt_fail_when_they_are_opened() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "UrlOtherProtocols",
         include_str!("../../../../tests/fixtures/UrlOtherProtocols.expected"),
