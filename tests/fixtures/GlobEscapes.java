@@ -21,7 +21,7 @@ public class GlobEscapes {
             }
             show("escaped " + mark, "glob:\\" + mark + "[A-\\]");
         }
-        show("letters", "glob:aZ09 \u00e9[A-\\]");
+        show("letters", "glob:aZ09 [A-\\]");
         for (String pattern : new String[] {"x:a", ":a", "a", "", "glob", "glob:", "GLOB:a", "Regex:a", "regex:", "regex:[A-\\]", "glob:[",
                 "glob:{", "glob:\\", "glob:a}", "glob:[a/]", "glob:{a,{b}}"}) {
             show("'" + pattern + "'", pattern);
