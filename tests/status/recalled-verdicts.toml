@@ -8633,3 +8633,491 @@ sha256 = "fec42649fce3ba8ad7b492ec45d33ceeaf2902351ca11e05966962ca0a4a76e1"
 verdict = "forced"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
 reason = "DeflaterStreams shows pending output draining before new input and a completion query even after input is supplied. The flag and loop are ordinary ways to preserve those calls."
+
+[[verdict]]
+file = "classlib/src/java/net/HttpURLConnection.java"
+method = "HttpURLConnection.checkFixedLength(long)"
+sha256 = "8bdffc1ad26704fffbb23eaa801f1ac17c6970e2650ba98af912c4a96b326b5c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UcHBase shows connected wins even for negative lengths. Sharing the two overloads’ guards is routine. The chunk conflict versus negative precedence is less clear."
+
+[[verdict]]
+file = "classlib/src/java/net/HttpURLConnection.java"
+method = "HttpURLConnection.getResponseCode()"
+sha256 = "cf43cfd0294f9e8c5d3e2e5bd885c117d6ee8890e52917b2a36ef496c57d81c1"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlStatusLines exposes the call order, retry on -1, exception handling, literal space boundaries and message even on bad codes. The remaining parsing operations are routine."
+
+[[verdict]]
+file = "classlib/src/java/net/HttpURLConnection.java"
+method = "HttpURLConnection.setChunkedStreamingMode(int)"
+sha256 = "7e91477b05f2236c73e7ea454fe64ef25f85912c8d0e74e467504f5bcb5763a9"
+verdict = "origin"
+ground = "origin"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "TeaVM checks connection and fixed mode then defaults nonpositive sizes. The long field extends that check. UrlHttpBodies shows default framing for sizes 1–5, which leaves the stored value open."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.URLConnection(URL)"
+sha256 = "040746f8324ed734e43214cf0b7a53bc67048fc7deda1cd595d25b794186fa26"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState shows null URL acceptance and protocol defaults on new instances. The null fallback itself is less certain."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.addRequestProperty(String,String)"
+sha256 = "e4425ea950fede78b08faa27fce03566e787f4d87519675ce61ad09bc1b6898d"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState shows connected beats null key and preserves duplicate values. Parallel lists are a local storage choice."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.checkTimeout(int)"
+sha256 = "a9b20ea3ba9f57520741b37c649a001a6c077f0a38a92d640c6662cdcf20fbe0"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState shows the same negative timeout failure for both setters. Returning the validated value is routine."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.checkUnconnected()"
+sha256 = "609c706e2cc1eb15061edce61ff3537f548bcf2b36581820e6d5bae1e13bf208"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState repeats the same state exception across setters. A single guard is conventional."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getContent()"
+sha256 = "359eac24279a84fc523ef52469e3cb140036987d02714c1f2d18667a460a6d5c"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UcBase traces stream access before type lookup even for a missing type. UcKinds confirms the input failure wins. Handler selection follows the API."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getContent(Class<?>[])"
+sha256 = "ef8e05c9970d23ac1a50d4738854e8c1f415118dc4f4d01b18bd8bf7f974febb"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState traces input before type even for the classes overload. ContentTypes supplies the local handler lookup."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getContentEncoding()"
+sha256 = "16cf6f247cfac323195009cd453e0f1e9a3bcbd2133d78c9f6951da2ae4b9057"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState traces getHeaderField with lowercase content-encoding. TeaVM also delegates."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getContentLength()"
+sha256 = "748a9c884baaa7ed8265dc5f4127cb8c3f8d6ef95a11b477085a633bcbc8fdfa"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState traces the long getter and shows -5 survives while 2147483648 yields -1 as the API requires."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getContentLengthLong()"
+sha256 = "087d18d4d3d146a717a452855e5d99568c4009995555180fcba4cae5d55abc45"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState traces getHeaderFieldLong with content-length and -1. TeaVM uses the same typed accessor."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getContentType()"
+sha256 = "259daf52ac1d58c2bf2429c9a955f553d72f2ad679fcec0fb0bb05731c5c5bdc"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState traces the lowercase content-type lookup. TeaVM also uses a header getter."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getDate()"
+sha256 = "2df8e89d4d6d2e9c998f0d71b21591911656f49bf4d3ecdaaf679307421ee571"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState traces getHeaderFieldDate with date and zero."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getDefaultUseCaches(String)"
+sha256 = "b85b183256d869a0decaff8f26505738e7fd4780a51e6a97e9b08b9e54a85003"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The API specifies case independence and protocol override before global fallback. Locale.ROOT is conventional."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getExpiration()"
+sha256 = "f02f28aea1371d71b9236fda09d767fa430c1ef9cc0032770129b5d9fa243af7"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState exposes the exact expires key and zero default on the date accessor."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getFileNameMap()"
+sha256 = "ef568a43e48877d3c3ed907e57c276f69fa3c08c10991e623dd932181b6c4e7f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The class already initializes a replaceable map from ContentTypes.BY_NAME. Reading that field is an ordinary getter."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getHeaderFieldInt(String,int)"
+sha256 = "8205ee3f4625087a89c0b42ef68acf8d9b3170a02ac713d66b097f7b90abb4b9"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The standard integer parser and format exception are conventional. UcBase lengths confirms signs, whitespace rejection and the int overflow boundary."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getHeaderFieldKey(int)"
+sha256 = "a49a0b117b972518168902b5f7dab7ed8fb46132a545dbdfbe9bf2dddc6a1c28"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The base class supplies no indexed headers. UcBase fields and UcKinds own confirm a null key at zero."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getHeaderFieldLong(String,long)"
+sha256 = "ff50ae0dacd1af0702426d00924c26f6f3a94df3fd75763c36543140ed5077cd"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Long.parseLong with a format exception fallback is idiomatic. UcBase accepts 2147483648 and rejects an oversized decimal and padded input."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getInputStream()"
+sha256 = "f28b9ec892a3d5aef312387aa74f54b055c7711c114c4e7026ce86f516db4570"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The API specifies UnknownServiceException for unsupported input. A single throw contains no discretionary algorithm."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getLastModified()"
+sha256 = "cbbb97c05d355368cc3ff08801617478f8d1331a47c106e423878c3f8c308e27"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState shows repeated last-modified date calls with zero, including after the field changes."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getOutputStream()"
+sha256 = "bf41555c6bb16e51c5a455b17cccb7717a7a1423693cbc0ae7e6837ef5da0032"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The API names UnknownServiceException for unsupported output and UrlConnectionState confirms it."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.getRequestProperty(String)"
+sha256 = "47c553a67b7ffcec65283b8235fd001228b9005e58692fae24aef0e90b96e788"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState shows state rejection and both spellings returning 4. Index lookup follows the paired lists."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.guessContentTypeFromName(String)"
+sha256 = "2e6b2e1df4c102612008dad68c8512e5920cec0199c8780c89148e30f4410da5"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlContentTypes shows the custom map result x/q.txt. Forwarding to the configured map is routine."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.guessContentTypeFromStream(InputStream)"
+sha256 = "61fd13555f3918c8c369f3068b1075cec31a72841c72ac651fa9de3dcd9fd5ab"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlContentTypes shows mark and position effects. This one call places detection in the local ContentTypes class."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.lastRequestProperty(String)"
+sha256 = "7951c685c1ae22e11bbe0bbdc1336128e016d520565e262b8aaad440bd2c4b34"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState shows b and B both find the latest value. A reverse list search is standard."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setAllowUserInteraction(boolean)"
+sha256 = "2212d623c3b4b6dafef83c19a6a7049f92cc6c70ade9b7526ef908e13475ae46"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The contract names the field and requires rejection once connected. A shared state check is routine across this class."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setConnectTimeout(int)"
+sha256 = "5b92477765316f3e262286eda95ded49b8d8d391cf80fa63e78e6e25af6c1168"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState shows negative rejection even after connection. Reusing checkTimeout is ordinary."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setContentHandlerFactory(ContentHandlerFactory)"
+sha256 = "2422147b8ac307f45802ca4312c03c69621d40b8b4dac1e5799fd4a213c0d8e4"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The local ContentTypes class owns factory installation. The API’s single-install rule motivates synchronization but leaves lock placement open."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setDefaultAllowUserInteraction(boolean)"
+sha256 = "dd9a83ec3c14af6333d0b50362a6654c324d508272b6cf126a61c1ebca7854df"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The default applies to future connections. The instance initializer already reads this static field."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setDefaultRequestProperty(String,String)"
+sha256 = "bb719785d43e699c124fddf92db6629fc15cea5a336aab862c3b4e5527e6a150"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The deprecation text explicitly says invocation has no effect. An empty body directly fulfils that instruction."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setDefaultUseCaches(String,boolean)"
+sha256 = "8aab625887d987ca52e0335b50b28e7972c454e32cd8c9c615d0d1c21e043853"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The API requires case-insensitive replacement per protocol. A normalized map put is conventional."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setDefaultUseCaches(boolean)"
+sha256 = "e148b092e82a6cbc7cb13b911bf0c9a650c9c0127afd7da17113186cfd5c8cf8"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The API separates the general default from protocol overrides. UcBase perDefaults shows the setting affecting a new connection."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setDoInput(boolean)"
+sha256 = "16e03f70bde0685add48dae88adeaf312dc236462a16885f7c2e887e830a4d56"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The API requires setting doInput and throwing if connected. The shared check protects the old value."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setDoOutput(boolean)"
+sha256 = "b8bff868ef0f05abf49a891360db885316dd7b1c90530a064ba19b61cc30dd31"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The API specifies the output flag and connected-state exception. UcHttp setters after response confirms the rejection."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setFileNameMap(FileNameMap)"
+sha256 = "39ec7717f48c0fab9ef5d7a27826c5c3185069e62c549d0ef27447515d91497a"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlContentTypes shows null map accepted and text/plain restored. BY_NAME is the local default."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setIfModifiedSince(long)"
+sha256 = "902158812fe37859a3c36a248dee5f4cfee0c33b7f59707d644e541f982634b6"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The setter takes the exact long to store and the API requires the connected-state exception. The helper is conventional."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setReadTimeout(int)"
+sha256 = "63ad3bcc4c121a12e0981cd096d0ccb62b93f3695c5d848e8d6ca4360553bef7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlConnectionState shows the same negative rejection for read and connect. This is ordinary validator reuse."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.setUseCaches(boolean)"
+sha256 = "31cd3ac116388b5ebf6cd8fee3ced386e790e4f8238506f80626ef3c6b055f43"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The API specifies a per-connection flag and rejection after connection. Default selection already happens at construction."
+
+[[verdict]]
+file = "classlib/src/java/net/URLConnection.java"
+method = "URLConnection.toString()"
+sha256 = "8e43bf803395404738aa1a751b9a53c5a187243590f82b93b9848bea4419b19b"
+verdict = "origin"
+ground = "origin"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "TeaVM already joins runtime class name, colon and URL. UrlConnectionState prints T:file:/x. Implicit conversion differs for null."
+
+[[verdict]]
+file = "classlib/src/java/net/URLStreamHandler.java"
+method = "URLStreamHandler.getHostAddress(URL)"
+sha256 = "cbfc5a12304a58fef7e40ed774aa00e22cb92fbf648026699705ae10784321b1"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The API requires null for empty hosts and DNS failure. UrlOwnHandler confirms both and successful resolution. Null host handling is a reasonable extension."
+
+[[verdict]]
+file = "classlib/src/java/util/Base64.java"
+method = "Base64.Decoder.decodeRange(byte[],int,int)"
+sha256 = "d8143a3c37dc4f58c16753ce71ee697105565d7446f474a2e325836d5e0c9a81"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Both callers need a fresh result. With exact sizing and a destination decoder already used by the caller-supplied array overload, allocating, filling and returning is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Connection.java"
+method = "Connection.read(byte[],int,int)"
+sha256 = "e10452b45961752f797cc41b0010f7a5d9d22158108e9594353c11849bd81a31"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Ordinary buffered copying is integrated with the drain budget shared by bound, fill and the single-byte read. That local design accounts for the extra cap."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Pool.java"
+method = "Pool.reclaim(Connection)"
+sha256 = "6495e035b674826b6cc7dc6aede7fd2cd4a4e2ac2c16e0078551ca521bd14946"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Locking around the pool’s own forget operation with finally for release is standard Java practice."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/UrlHttpConnection.java"
+method = "UrlHttpConnection.Upload.send()"
+sha256 = "70e54dddfe19c8d893cec0572af2a6afd516e1a33b3eb99211159bf5451364f9"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlHttpBodies records hexadecimal chunk sizes. The contiguous frame allocation and reset before writing are local choices. Failure after reset could lose buffered data."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/UrlHttpConnection.java"
+method = "UrlHttpConnection.Upload.write(byte[],int,int)"
+sha256 = "5e218caef84b3c1353a7543ef2be5cfa0d5e87ea42f2ac5453b0aaa2cd969614"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The API fixes bounds and closed errors. UrlHttpBodies shows repeated overflow errors and chunk boundaries. The combined counter and buffer loop fits this Upload class."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/UrlHttpConnection.java"
+method = "UrlHttpConnection.again(IOException)"
+sha256 = "b474ed431e05122d67c550bd366a04f9d4886c65d508dd34ae10c8b40536c154"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The explicit switch selects a limited set of failure types. The report acknowledges cause differences, so I doubt full fidelity for other subtypes."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/UrlHttpConnection.java"
+method = "UrlHttpConnection.connect()"
+sha256 = "40e309c987b5d95e185f523af856c81629d47459b08caa272e804566e03082d6"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The exchange lock and separate attempted and connected flags tie this to local open and setter logic. UrlHttpConnections observes reuse, not lock placement."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/UrlHttpConnection.java"
+method = "UrlHttpConnection.cookies(CookieHandler,String,List<String>)"
+sha256 = "8e90e7ff418c4a4e64154ecc806b41cbe99402c5aa1144ea2d8d18ccdf652887"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlHttpCookies pins the request line, exclusions, spelling and order. Pair lists, Grammar filtering and moveBehind fit this client. I cannot infer nested list mutability from the trace."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/UrlHttpConnection.java"
+method = "UrlHttpConnection.held()"
+sha256 = "b2433ed9d7076dd7502203931db8c4304aeed4c0fda001fe460267d26b152fd8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Reading the busy flag and reference under their shared lock is a standard guarded accessor."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/UrlHttpConnection.java"
+method = "UrlHttpConnection.setAuthenticator(Authenticator)"
+sha256 = "0eb5a2b3fa54362ab539b7cd26d50033bcd3595d7f79dae423677eb162e051d3"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The probe requires state errors to win over null even after refused connections. The two assignments fit this class’s own credential store and authenticator fields."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/UrlHttpConnection.java"
+method = "UrlHttpConnection.setRequestMethod(String)"
+sha256 = "19af5335a750b806bdb25836ef591fab197f5a0e31b4c70335d6ebde52662be2"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlHttpErrors distinguishes IllegalStateException on the connected concrete instance from ProtocolException on the plain subclass. A guard before delegation is natural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/UrlHttpConnection.java"
+method = "UrlHttpConnection.uri()"
+sha256 = "ee74ee43664a4881eb5554d47e797aa16a6076237d0bb4adccc02ff0816172c1"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlHttpCookies shows a path and query for a valid URL. The root fallback for invalid syntax is a specific local policy with uncertain parity for malformed paths."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/net/ContentTypes.java"
+method = "ContentTypes.setFactory(ContentHandlerFactory)"
+sha256 = "a865afa20290df5ba103886806e609afec782186cdc28995182b34fc73e8468e"
+verdict = "forced"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "UrlContent shows Error on a second installation. A null sentinel and assignment are ordinary. A first null factory is less clearly covered."
+
+[[verdict]]
+file = "jstdlib/java/net/ContentHandler.java"
+method = "ContentHandler.getContent(URLConnection,Class[])"
+sha256 = "10d93c0a69a96c07a5c3af1edf5d7f9e09571a622a7aaa190150c5c018872223"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The API explicitly calls for fetching via the single-argument overload and screening for a first match or null. UrlConnectionState traces that call."
