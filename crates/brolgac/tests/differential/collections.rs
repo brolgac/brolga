@@ -576,6 +576,13 @@ fn concurrent_hash_map_contract_matches_openjdk() {
     assert_fixture_parity_all_modes("ConcurrentHashMapContract", &[]);
 }
 
+/// What `put`, `putIfAbsent` and `putAll` of a `ConcurrentHashMap` refuse, return and ask of
+/// their keys and sources, also from inside a compute function.
+#[test]
+fn concurrent_hash_map_puts_match_openjdk() {
+    assert_fixture_parity_all_modes("ConcurrentMapPuts", &[]);
+}
+
 /// Thousands of keys with one hash code in a `ConcurrentHashMap` are added, found and removed,
 /// and a thread writes a key that another is computing.
 #[test]
@@ -623,6 +630,15 @@ fn copy_on_write_sets_match_openjdk() {
 #[test]
 fn copy_on_write_lists_stay_whole_when_a_callback_changes_them() {
     assert_fixture_parity_all_modes("CopyOnWriteCallbacks", &[]);
+}
+
+/// `addAllAbsent`, of the list and behind a set's `addAll`: which element's `equals` is asked
+/// about which, and in what order; that `toArray` is all it calls on the collection, with no
+/// monitor held; what a change made by an `equals` or by another thread leaves; and what
+/// iterators and sublists made before the call see.
+#[test]
+fn copy_on_write_add_all_absent_matches_openjdk() {
+    assert_fixture_parity_all_modes("CopyOnWriteAbsent", &[]);
 }
 
 /// Where OpenJDK 25 departs from the documentation, this library follows the documentation: a
@@ -1392,6 +1408,11 @@ fn synchronized_collections_stay_atomic_when_a_callback_yields() {
 #[test]
 fn properties_store_and_load_match_openjdk() {
     assert_fixture_parity_all_modes("PropertiesStoreLoad", &[]);
+}
+
+#[test]
+fn properties_store_calls_match_openjdk() {
+    assert_fixture_parity_all_modes("PropertiesStoreCalls", &[]);
 }
 
 /// Where `Properties` differs from the JVM on purpose (decision 0137): stream callbacks
