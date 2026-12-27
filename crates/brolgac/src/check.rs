@@ -413,7 +413,7 @@ fn check_program(
                 &mut ctx,
                 &mut lifted,
                 &layout,
-                crate::platform::host(),
+                crate::platform::target(),
                 why.is_some(),
             )?;
             lifted.finish_lifting(&mut ctx)?;

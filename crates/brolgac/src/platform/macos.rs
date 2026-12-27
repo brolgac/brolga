@@ -26,6 +26,10 @@ const MINIMUM_MAJOR: u16 = 15;
 const SETTINGS_SECTION: &str = "__brolgasettings";
 
 impl Platform for MacOs {
+    fn without_sockets(&self) -> Option<&'static str> {
+        None
+    }
+
     fn composes_file_names(&self) -> bool {
         true
     }

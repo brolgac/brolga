@@ -5,7 +5,12 @@
 //! Java decodes the bytes, as UTF-8 on macOS and in the locale's charset elsewhere, so the runtime
 //! allocates nothing.
 
-use std::{ffi::CStr, mem::MaybeUninit, os::unix::ffi::OsStrExt, ptr};
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+use std::{ffi::CStr, mem::MaybeUninit, ptr};
+
+#[cfg(windows)]
+use crate::platform::OsStrExt;
 
 use crate::{
     gc::{ARRAY_PAYLOAD_OFFSET, JrtArrayHeader, JrtObjectHeader},
@@ -76,10 +81,10 @@ pub unsafe extern "C" fn jrt_system_host_properties(buf: *mut JrtObjectHeader) -
         put("sun.jnu.encoding", b"UTF-8");
     }
     // SAFETY: `uname` fills the whole struct when it succeeds.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     let mut uts = unsafe { MaybeUninit::<libc::utsname>::zeroed().assume_init() };
     // SAFETY: `uts` is a writable `utsname`.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if unsafe { libc::uname(&mut uts) } == 0 {
         // SAFETY: On success both fields hold NUL-terminated strings.
         let (sysname, release) = unsafe {
@@ -97,8 +102,22 @@ pub unsafe extern "C" fn jrt_system_host_properties(buf: *mut JrtObjectHeader) -
         put("user.name", &name);
         put("user.home", &home);
     }
+    #[cfg(not(windows))]
     if let Ok(dir) = std::env::current_dir() {
         put("user.dir", dir.as_os_str().as_bytes());
+    }
+    // A program sees Windows's folders as paths under `/`.
+    #[cfg(windows)]
+    {
+        let seen = |folder: std::path::PathBuf| {
+            let path = libc::posix_path(&folder.to_string_lossy());
+            let trimmed = path.trim_end_matches('/');
+            (if trimmed.is_empty() { "/" } else { trimmed }).to_owned()
+        };
+        if let Ok(dir) = std::env::current_dir() {
+            put("user.dir", seen(dir).as_bytes());
+        }
+        put("java.io.tmpdir", seen(std::env::temp_dir()).as_bytes());
     }
 
     let codeset = stdio::locale_codeset();
@@ -178,11 +197,11 @@ pub unsafe extern "C" fn jrt_random_bytes(buf: *mut JrtObjectHeader) {
         // move the array.
         let n = unsafe { crate::platform::random_bytes(payload.add(done).cast(), length - done) };
         if n < 0 {
-            let error = std::io::Error::last_os_error();
-            if error.raw_os_error() == Some(libc::EINTR) {
+            let error = crate::platform::last_errno();
+            if error == libc::EINTR {
                 continue;
             }
-            panic!("getrandom failed: {error}");
+            panic!("getrandom failed with error {error}");
         }
         if n == 0 {
             let wanted = length - done;

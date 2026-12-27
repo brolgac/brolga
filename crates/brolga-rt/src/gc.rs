@@ -2255,6 +2255,7 @@ fn throw_out_of_memory_with(message: &str) {
 /// preserves them, and `brolga-rt` refuses to build without `-C force-frame-pointers=yes`. Stops
 /// early when `visit` returns false. Returns the frame pointer the walk stopped at, which is
 /// `stack_top_fp` when the chain reached the top.
+#[cfg(not(windows))]
 pub(crate) fn walk_frames(
     stack_top_fp: usize,
     entry_fp: usize,
@@ -2281,6 +2282,128 @@ pub(crate) fn walk_frames(
         fp = caller_fp;
     }
     fp
+}
+
+/// The registers a walk starts from, read where this is expanded.
+#[cfg(windows)]
+macro_rules! frame_here {
+    () => {{
+        let (pc, sp, fp): (usize, usize, usize);
+        // SAFETY: Reads three registers and touches no memory.
+        unsafe {
+            std::arch::asm!(
+                "lea {pc}, [rip]",
+                "mov {sp}, rsp",
+                "mov {fp}, rbp",
+                pc = out(reg) pc,
+                sp = out(reg) sp,
+                fp = out(reg) fp,
+                options(nomem, nostack, preserves_flags),
+            );
+        }
+        libc::frames::Frame { pc, sp, fp }
+    }};
+}
+
+/// [`walk_frames`] for Windows, where a frame of the runtime has no frame-pointer link to its
+/// caller. Generated frames keep the link, so the walk follows it through them and steps over
+/// each runtime frame by its unwind entry (`libc::frames`). Only generated frames are visited.
+///
+/// The walk of the running stack starts from this function's own frame, whatever frame
+/// `entry_fp` names: the frames in between are the runtime's and hold no roots. The one other
+/// start on the running stack is the generated frame that called C, when a callback from that C
+/// runs ([`walk_segments`]): then the walk starts at that frame's caller. For a suspended stack
+/// `entry_fp` is its context's `sp` (`tasks::suspended_frame`). The walk ends as on other
+/// systems, at the frame whose frame pointer is `stack_top_fp`.
+#[cfg(windows)]
+#[inline(never)]
+pub(crate) fn walk_frames(
+    stack_top_fp: usize,
+    entry_fp: usize,
+    visit: impl FnMut(usize, usize) -> bool,
+) -> usize {
+    if stack_top_fp == 0 || entry_fp == 0 {
+        return 0;
+    }
+    let frame = if called_c(entry_fp) {
+        caller_of_generated(entry_fp)
+    } else if libc::frames::on_running_stack(entry_fp) {
+        frame_here!()
+    } else {
+        // An entry that is not on the running stack names a suspended context.
+        crate::tasks::suspended_frame(entry_fp)
+    };
+    walk_from(stack_top_fp, frame, visit)
+}
+
+/// [`walk_frames`] from the caller of the generated frame whose frame pointer is `fp`.
+#[cfg(not(windows))]
+pub(crate) fn walk_frames_above(
+    stack_top_fp: usize,
+    fp: usize,
+    visit: impl FnMut(usize, usize) -> bool,
+) -> usize {
+    walk_frames(stack_top_fp, fp, visit)
+}
+
+/// [`walk_frames`] from the caller of the generated frame whose frame pointer is `fp`. On
+/// Windows a walk told only a frame pointer on the running stack starts from where it is, so
+/// this start has a function of its own.
+#[cfg(windows)]
+pub(crate) fn walk_frames_above(
+    stack_top_fp: usize,
+    fp: usize,
+    visit: impl FnMut(usize, usize) -> bool,
+) -> usize {
+    if stack_top_fp == 0 || fp == 0 {
+        return 0;
+    }
+    walk_from(stack_top_fp, caller_of_generated(fp), visit)
+}
+
+/// The frame that called the generated frame whose frame pointer is `fp`.
+#[cfg(windows)]
+fn caller_of_generated(fp: usize) -> libc::frames::Frame {
+    // SAFETY: A generated frame keeps its caller's frame pointer at `[rbp]` and its return
+    // address at `[rbp + 8]`.
+    unsafe {
+        libc::frames::Frame {
+            pc: *((fp + 8) as *const usize),
+            sp: fp + 16,
+            fp: *(fp as *const usize),
+        }
+    }
+}
+
+/// Walks from `frame` up to the frame whose frame pointer is `stack_top_fp`, as
+/// [`walk_frames`] does.
+#[cfg(windows)]
+fn walk_from(
+    stack_top_fp: usize,
+    mut frame: libc::frames::Frame,
+    mut visit: impl FnMut(usize, usize) -> bool,
+) -> usize {
+    let mut last_fp = frame.fp;
+    while frame.sp <= stack_top_fp && frame.pc != 0 {
+        last_fp = frame.fp;
+        if frame.fp == stack_top_fp {
+            // A runtime frame can be the top, and then nothing above it is visited.
+            if libc::frames::caller(frame).is_none() {
+                visit(frame.fp, frame.pc);
+            }
+            return stack_top_fp;
+        }
+        match libc::frames::caller(frame) {
+            Some(caller) => frame = caller,
+            None => {
+                if !visit(frame.fp, frame.pc) {
+                    break;
+                }
+                frame = caller_of_generated(frame.fp);
+            }
+        }
+    }
+    last_fp
 }
 
 /// One stretch of C on the running stack, from the call to C that began it to the callback that
@@ -2352,6 +2475,20 @@ pub(crate) unsafe fn link_c_segment(segment: &CSegment) -> *mut CSegment {
 
 pub(crate) fn unlink_c_segment(previous: *mut CSegment) {
     C_SEGMENTS.store(previous, Ordering::Release);
+}
+
+/// Whether `fp` is the frame of generated code that called the C of a callback that still runs.
+#[cfg(windows)]
+fn called_c(fp: usize) -> bool {
+    let mut next = C_SEGMENTS.load(Ordering::Acquire);
+    // SAFETY: A linked segment lives in the frame of a callback that has not returned.
+    while let Some(segment) = unsafe { next.as_ref() } {
+        if segment.java_fp == fp {
+            return true;
+        }
+        next = segment.previous.load(Ordering::Relaxed);
+    }
+    false
 }
 
 /// Whether the running code is inside a callback from C, where no task switches.
@@ -3254,13 +3391,21 @@ pub unsafe extern "C" fn jrt_gc_init_stack_maps_v2(table: *const SafepointTable)
         state.process_heap = true;
         state.stack_check.is_some()
     });
+    #[cfg(not(windows))]
     let init_fp = current_frame_pointer();
+    #[cfg(not(windows))]
     let main_fp = if init_fp != 0 {
         // SAFETY: `init_fp` is this function's active frame pointer; its first word is the caller.
         unsafe { *(init_fp as *const usize) }
     } else {
         0
     };
+    // This function's unwind entry leads to `c_main`'s frame.
+    #[cfg(windows)]
+    let main_fp = libc::frames::caller(frame_here!())
+        .expect("a runtime function has an unwind entry")
+        .fp;
+
     if table.is_null() {
         with_gc(|state| state.stack_top_fp = main_fp);
         return;
@@ -6268,8 +6413,8 @@ mod tests {
                 continue;
             }
             assert_eq!(
-                std::io::Error::last_os_error().raw_os_error(),
-                Some(libc::EEXIST),
+                crate::platform::last_errno(),
+                libc::EEXIST,
                 "only a mapping already in the hole stops this one"
             );
         };

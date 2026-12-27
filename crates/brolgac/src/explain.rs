@@ -816,6 +816,9 @@ fn human_message(kind: &FindingKind) -> String {
             "no implementation for native method {owner}.{name}{}; JNI is not supported",
             java_descriptor(descriptor)
         ),
+        FindingKind::SocketsUnsupported { system } => {
+            format!("sockets are not supported on {system} yet; java.net works on Linux and macOS")
+        }
         FindingKind::UnsupportedExceptionConstructor { owner, descriptor } => format!(
             "unsupported exception constructor {owner}.<init>{}",
             java_descriptor(descriptor)

@@ -274,6 +274,35 @@ impl ObjectTarget {
         })
     }
 
+    /// The machine and system the build is for.
+    pub(crate) fn selected(
+        target_cpu: TargetCpu,
+        verify_codegen: VerifyCodegen,
+    ) -> Result<Self, CompilerError> {
+        if platform::targets_windows() {
+            Self::windows_x64(verify_codegen)
+        } else {
+            Self::host(target_cpu, verify_codegen)
+        }
+    }
+
+    /// Windows on x86-64, at the baseline level whatever the machine the compiler runs on has.
+    fn windows_x64(verify_codegen: VerifyCodegen) -> Result<Self, CompilerError> {
+        let codegen_error = |e| CompilerError::Codegen(format!("{e}"));
+        let mut builder =
+            cranelift_codegen::isa::lookup_by_name(&platform::Target::WindowsX64.name())
+                .map_err(codegen_error)?;
+        builder
+            .enable(TargetCpu::Baseline.name())
+            .map_err(|e| CompilerError::Codegen(e.to_string()))?;
+        Ok(Self {
+            isa: builder
+                .finish(windows_flags(verify_codegen)?)
+                .map_err(|e| CompilerError::Codegen(e.to_string()))?,
+            platform: &platform::Windows,
+        })
+    }
+
     /// macOS on Apple silicon, at the architecture's baseline features whatever `_target_cpu`
     /// says. Off an arm64 machine only the tests' build has the code generator for it.
     pub(crate) fn apple_silicon(
@@ -298,6 +327,23 @@ fn build_object_isa(
         .isa_builder()?
         .finish(object_flags(verify_codegen)?)
         .map_err(|e| CompilerError::Codegen(e.to_string()))
+}
+
+/// The flags of an object for Windows, where a stack gets its memory one page at a time, as
+/// each page is touched below the last. A frame larger than a page therefore touches each of
+/// its pages in order before it uses them.
+fn windows_flags(verify_codegen: VerifyCodegen) -> Result<settings::Flags, CompilerError> {
+    let mut flag_builder = build_base_flag_builder(verify_codegen)?;
+    for (name, value) in [
+        ("is_pic", "true"),
+        ("enable_probestack", "true"),
+        ("probestack_strategy", "inline"),
+    ] {
+        flag_builder
+            .set(name, value)
+            .map_err(|e| CompilerError::Codegen(e.to_string()))?;
+    }
+    Ok(settings::Flags::new(flag_builder))
 }
 
 fn object_flags(verify_codegen: VerifyCodegen) -> Result<settings::Flags, CompilerError> {
@@ -428,10 +474,13 @@ pub(crate) fn emit_object_file(
     // One section per function and data object, so the linker drops what nothing references.
     // Mach-O has one section of code, which the linker divides at each symbol instead. Every
     // table that points at code (safepoints, vtables, itables) does so through relocations,
-    // which keep their targets.
+    // which keep their targets. A COFF symbol names its section in 16 signed bits, so an object
+    // for Windows has room for 32,767 sections, which a program's constants alone can exceed:
+    // there the data objects share sections, and the linker keeps the ones nothing references.
+    let coff = crate::platform::target().binary_format() == object::BinaryFormat::Coff;
     obj_builder
         .per_function_section(true)
-        .per_data_object_section(true);
+        .per_data_object_section(!coff);
 
     let mut module = ObjectModule::new(obj_builder);
     emit_to_module(

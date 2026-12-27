@@ -2,14 +2,20 @@
 //! `System.load`. A program's build needs none of them.
 
 use std::{
-    ffi::{CStr, OsStr},
-    os::unix::ffi::{OsStrExt, OsStringExt},
+    ffi::CStr,
     sync::{
         Mutex,
         atomic::{AtomicU32, Ordering},
     },
 };
+#[cfg(unix)]
+use std::{
+    ffi::OsStr,
+    os::unix::ffi::{OsStrExt, OsStringExt},
+};
 
+#[cfg(windows)]
+use crate::platform::OsStringExt;
 use crate::{
     fp_control,
     gc::{ARRAY_PAYLOAD_OFFSET, JrtArrayHeader, JrtObjectHeader},
@@ -25,6 +31,8 @@ static REFUSAL: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 const STANDARD: &[&CStr] = &[c"libc.so.6", c"libm.so.6", c"libdl.so.2"];
 #[cfg(target_os = "macos")]
 const STANDARD: &[&CStr] = &[c"libSystem.B.dylib"];
+#[cfg(windows)]
+const STANDARD: &[&CStr] = &[c"msvcrt.dll"];
 
 /// The payload of a `byte[]`.
 ///
@@ -180,10 +188,9 @@ pub unsafe extern "C" fn jrt_library_canonical(
 ) -> i32 {
     // SAFETY: The caller guarantees the array.
     let path = unsafe { c_string(path) };
-    let Ok(resolved) = std::fs::canonicalize(OsStr::from_bytes(path.to_bytes())) else {
+    let Some(resolved) = canonical(path) else {
         return -1;
     };
-    let resolved = resolved.into_os_string().into_vec();
     // SAFETY: The caller guarantees the array.
     if resolved.len() > unsafe { payload(buffer) }.len() {
         return -1;
@@ -192,9 +199,31 @@ pub unsafe extern "C" fn jrt_library_canonical(
     unsafe { answer(buffer, &resolved) }
 }
 
+#[cfg(unix)]
+fn canonical(path: &CStr) -> Option<Vec<u8>> {
+    let resolved = std::fs::canonicalize(OsStr::from_bytes(path.to_bytes())).ok()?;
+    Some(resolved.into_os_string().into_vec())
+}
+
+/// The path in the form a program sees, which the standard library does not give.
+#[cfg(windows)]
+fn canonical(path: &CStr) -> Option<Vec<u8>> {
+    let mut resolved = [0u8; libc::PATH_MAX as usize];
+    // SAFETY: `path` is a C string and `resolved` has `PATH_MAX` bytes.
+    let found = unsafe { libc::realpath(path.as_ptr(), resolved.as_mut_ptr().cast()) };
+    (!found.is_null()).then(|| {
+        CStr::from_bytes_until_nul(&resolved)
+            .expect("`realpath` ends what it writes")
+            .to_bytes()
+            .to_vec()
+    })
+}
+
 /// The folders a JVM on this host would search for a library by name, unless it was told others:
 /// Debian's builds add the host's multiarch folders to those of other builds.
 fn default_folders() -> &'static str {
+    #[cfg(windows)]
+    return ".";
     #[cfg(target_os = "macos")]
     return "/Library/Java/Extensions:/usr/lib/java:.";
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

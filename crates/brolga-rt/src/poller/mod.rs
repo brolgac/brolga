@@ -11,10 +11,13 @@ pub(crate) mod calls;
 mod epoll;
 #[cfg(test)]
 pub(crate) mod fake;
+#[cfg(not(windows))]
 mod helper;
 #[cfg(target_os = "macos")]
 mod kqueue;
+#[cfg(not(windows))]
 pub(crate) mod paths;
+#[cfg(not(windows))]
 pub(crate) mod ready;
 
 /// The system's backend.
@@ -25,12 +28,11 @@ pub(crate) type Poller = ready::Ready<kqueue::Kqueue>;
 
 use std::{
     net::SocketAddr,
-    os::fd::RawFd,
     ptr::{self, NonNull},
     sync::atomic::{AtomicPtr, Ordering},
 };
 
-use crate::sched::Nanos;
+use crate::{platform::RawFd, sched::Nanos};
 
 /// The number of a system error.
 pub(crate) type Errno = i32;

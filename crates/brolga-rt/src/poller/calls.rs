@@ -9,13 +9,13 @@
 //! A call whose operation is cancelled ([`Cancel::Later`]) stays parked, and keeps its place,
 //! until the operation is over.
 
-use std::{
-    collections::{BTreeMap, VecDeque},
-    os::fd::RawFd,
-};
+use std::collections::{BTreeMap, VecDeque};
 
 use super::{Backend, Cancel, Direction, Event, Handle, Job, OpId, Output, Request, Source, Step};
-use crate::sched::{Nanos, TaskRef, Wake};
+use crate::{
+    platform::RawFd,
+    sched::{Nanos, TaskRef, Wake},
+};
 
 /// Why a call ended without a result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
