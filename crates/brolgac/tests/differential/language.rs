@@ -860,6 +860,48 @@ public class ManyClasses {
     assert_class_dir_parity_all_modes(classes.path(), "ManyClasses", &[], None);
 }
 
+/// Reachability removes exact dispatch before either optimizer configuration runs.
+#[test]
+fn plain_var_handles_have_no_exact_dispatch() {
+    let (unopt, opt) = assert_fixture_parity_keeping_ir("VarHandlePlainFlow");
+    for artifacts in [&unopt, &opt] {
+        let ir = artifacts.java_ir_before_opt();
+        for mode in ["get", "set", "compareAndSet"] {
+            let body = extract_func_ir(ir, &format!("VarHandle_240__access_24{mode}_"));
+            assert!(!body.contains("hasInvokeExactBehavior"), "{body}");
+        }
+        assert!(!ir.contains("exact$get"), "{ir}");
+    }
+}
+
+#[test]
+fn exact_var_handles_survive_escapes_and_late_creation() {
+    assert_exact_var_handle_dispatch("VarHandleExactFlow");
+}
+
+#[test]
+fn exact_var_handles_from_a_method_reference_keep_dispatch() {
+    assert_exact_var_handle_dispatch("VarHandleExactReference");
+}
+
+#[test]
+fn exact_var_handles_from_a_method_handle_keep_dispatch() {
+    assert_exact_var_handle_dispatch("VarHandleExactMethodHandle");
+}
+
+#[test]
+fn exact_var_handles_from_a_computed_lookup_keep_dispatch() {
+    assert_exact_var_handle_dispatch("VarHandleExactComputed");
+}
+
+fn assert_exact_var_handle_dispatch(fixture: &str) {
+    let (unopt, opt) = assert_fixture_parity_keeping_ir(fixture);
+    for artifacts in [&unopt, &opt] {
+        let ir = artifacts.java_ir_before_opt();
+        assert!(ir.contains("exact$get"), "{ir}");
+    }
+}
+
 /// Virtual threads that share fields through handles.
 #[test]
 fn var_handle_accesses_of_virtual_threads_match_openjdk() {

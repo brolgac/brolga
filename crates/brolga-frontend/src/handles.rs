@@ -23,6 +23,11 @@ mod lookup_tests;
 pub(crate) mod updaters;
 pub(crate) mod var_handles;
 
+/// The generated query guarding access paths that require an exact handle.
+pub const EXACT_HANDLES_QUERY_CLASS: &str = "brolga/internal/ExactHandlesQuery";
+/// The method of [`EXACT_HANDLES_QUERY_CLASS`] answered by program reachability.
+pub const EXACT_HANDLES_QUERY_METHOD: &str = "possible";
+
 /// Whether `owner` answers a lookup, of a `VarHandle` or an atomic field updater, that searches
 /// for its field at run time.
 pub fn is_search_class(owner: &str) -> bool {
