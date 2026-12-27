@@ -635,6 +635,7 @@ These are decisions, not gaps. The status page shows each as "not planned" with 
 | RMI (`java.rmi`) | Remote objects need a distributed runtime and dynamic stubs outside the closed world; use a JVM ([decision 0166](docs/decisions/0166-rmi-and-observable-are-not-planned.md)) |
 | `java.util.Observable` and `Observer` | Deprecated since Java 9; define a listener interface in the program ([decision 0166](docs/decisions/0166-rmi-and-observable-are-not-planned.md)) |
 | Java serialization (`ObjectInputStream`, `ObjectOutputStream`) | Needs deep reflection, and is a known security hazard |
+| Connections to `ftp:`, `jrt:` and `jmod:` addresses | FTP is a second protocol that sends passwords as plain text, and the other two name files of an installed JDK; use a JVM ([decision 0249](docs/decisions/0249-ftp-and-jrt-addresses-are-not-planned.md)) |
 | Hijrah calendar | The imported code printed a different date from OpenJDK on 40% of days without an error; use a JVM ([decision 0163](docs/decisions/0163-the-hijrah-calendar-is-refused.md)) |
 | AWT, Swing and the rest of `java.desktop` | Very large and far from a native command-line or server program |
 | Arbitrary `invokedynamic` bootstrap methods | The ones `javac` emits are supported; any other is a finding |
