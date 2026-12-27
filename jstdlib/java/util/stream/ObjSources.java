@@ -44,15 +44,21 @@ final class ObjSources {
             return null;
         }
 
+        /** What gives the source's own spliterator, or null where it has none. */
+        Supplier<Spliterator<T>> ownSpliterator() {
+            Collection<T> own = spliterated();
+            return own == null ? null : own::spliterator;
+        }
+
         /** With no stage on it, the stream gives the collection's own spliterator, as the JVM does. */
         @Override
         public Spliterator<T> spliterator() {
-            Collection<T> own = spliterated();
+            Supplier<Spliterator<T>> own = ownSpliterator();
             if (own == null || unorderedChanged()) {
                 return super.spliterator();
             }
             linkTerminal();
-            return own.spliterator();
+            return own.get();
         }
     }
 
@@ -138,8 +144,8 @@ final class ObjSources {
      */
     static final class OfArrayList<T> extends Source<T> {
         private final ArrayList<T> list;
-        /** The list or the sublist the stream is of. */
-        private final Collection<T> view;
+        /** Gives the spliterator of the list or the sublist the stream is of. */
+        private final Supplier<Spliterator<T>> traversal;
         private final int from;
         /** A sublist's own size and count of changes, both null for the whole list. */
         private final IntSupplier viewSize;
@@ -150,10 +156,10 @@ final class ObjSources {
         private int size;
         private int expected;
 
-        OfArrayList(ArrayList<T> list, Collection<T> view, int from, IntSupplier viewSize,
+        OfArrayList(ArrayList<T> list, Supplier<Spliterator<T>> traversal, int from, IntSupplier viewSize,
                 IntSupplier viewChanges) {
             this.list = list;
-            this.view = view;
+            this.traversal = traversal;
             this.from = from;
             this.viewSize = viewSize;
             this.viewChanges = viewChanges;
@@ -165,8 +171,8 @@ final class ObjSources {
         }
 
         @Override
-        Collection<T> spliterated() {
-            return view;
+        Supplier<Spliterator<T>> ownSpliterator() {
+            return traversal;
         }
 
         @Override

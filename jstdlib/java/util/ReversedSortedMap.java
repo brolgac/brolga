@@ -294,4 +294,9 @@ final class ReversedSortedMap<K, V> extends AbstractMap<K, V> implements SortedM
             return key + "=" + getValue();
         }
     }
+
+    @Override
+    boolean __jrtRemovesByKey() {
+        return true;
+    }
 }

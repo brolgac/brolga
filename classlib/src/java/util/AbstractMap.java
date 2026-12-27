@@ -231,6 +231,11 @@ public abstract class AbstractMap<K, V> extends Object implements Map<K, V> {
         return false;
     }
 
+    /** Whether removing from keySet() looks the key up instead of walking entrySet(). */
+    boolean __jrtRemovesByKey() {
+        return false;
+    }
+
     /** Like __jrtKeySource, for values(). */
     Collection<V> __jrtValueSource() {
         return null;
@@ -369,6 +374,9 @@ public abstract class AbstractMap<K, V> extends Object implements Map<K, V> {
         /** A key mapped to null is still present, so presence decides the result, not the old value. */
         @Override
         public boolean remove(Object o) {
+            if (!__jrtRemovesByKey()) {
+                return super.remove(o);
+            }
             if (!containsKey(o)) {
                 return false;
             }
@@ -406,6 +414,16 @@ public abstract class AbstractMap<K, V> extends Object implements Map<K, V> {
         @Override
         public int size() {
             return AbstractMap.this.size();
+        }
+
+        @Override
+        public boolean contains(Object o) {
+            return AbstractMap.this.containsValue(o);
+        }
+
+        @Override
+        public void clear() {
+            AbstractMap.this.clear();
         }
 
         @Override

@@ -57,11 +57,8 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     }
 
     public Vector(Collection<? extends E> collection) {
-        this(collection.size(), 0);
-        Iterator<? extends E> it = collection.iterator();
-        while (it.hasNext()) {
-            elementData[elementCount++] = it.next();
-        }
+        Object[] elements = collection.toArray();
+        startWith(Arrays.copyOf(elements, elements.length, Object[].class), elements.length);
     }
 
     // brolgac: the stream reads the fields, as spliterator() does.
@@ -415,7 +412,7 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     public synchronized boolean removeAll(Collection<?> collection) {
         Objects.requireNonNull(collection);
         // Every element is tested before any is removed, as a JVM probe shows.
-        return removeIf(collection::contains);
+        return removeRejected(collection::contains);
     }
 
     public synchronized void removeAllElements() {
@@ -427,7 +424,7 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     }
 
     public synchronized boolean removeElement(Object object) {
-        int index = indexOf(object, 0);
+        int index = indexOf(object);
         if (index == -1) {
             return false;
         }
@@ -470,7 +467,7 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     public synchronized boolean retainAll(Collection<?> collection) {
         Objects.requireNonNull(collection);
         // Every element is tested before any is removed, as a JVM probe shows.
-        return removeIf(item -> !collection.contains(item));
+        return removeRejected(item -> !collection.contains(item));
     }
 
     @SuppressWarnings("unchecked")
@@ -709,6 +706,12 @@ public class Vector<E> extends AbstractList<E> implements List<E>, RandomAccess,
     @SuppressWarnings("unchecked")
     public synchronized boolean removeIf(Predicate<? super E> filter) {
         Objects.requireNonNull(filter);
+        return removeRejected(filter);
+    }
+
+    // removeAll and retainAll come here, past any override of removeIf (OverridesLists).
+    @SuppressWarnings("unchecked")
+    private boolean removeRejected(Predicate<? super E> filter) {
         int expected = modCount;
         int count = elementCount;
         int[] rejected = Arrays.matchingIndexes(elementData, count, filter);

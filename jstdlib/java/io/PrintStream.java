@@ -421,8 +421,10 @@ public class PrintStream extends FilterOutputStream implements Appendable, Close
         return format(l, format, args);
     }
 
+    // format(String, ...) does not call format(Locale, ...), which a subclass may override.
     public PrintStream format(String format, Object... args) {
-        return format(Locale.getDefault(Locale.Category.FORMAT), format, args);
+        Formatter.__jrtDates();
+        return __jrtFormat(format, args);
     }
 
     public PrintStream format(Locale l, String format, Object... args) {

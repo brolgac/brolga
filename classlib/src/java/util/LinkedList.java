@@ -48,22 +48,10 @@ public class LinkedList<E> extends AbstractSequentialList<E> implements List<E>,
     public LinkedList() {
     }
 
+    // Through addAll(), which a subclass may override (fixture CollectionConstructorCalls).
+    @SuppressWarnings("this-escape")
     public LinkedList(Collection<? extends E> coll) {
-        Iterator<? extends E> iter = coll.iterator();
-        Entry<E> prevEntry = null;
-        while (iter.hasNext()) {
-            Entry<E> entry = new Entry<>();
-            entry.item = iter.next();
-            entry.previous = prevEntry;
-            if (prevEntry == null) {
-                firstEntry = entry;
-            } else {
-                prevEntry.next = entry;
-            }
-            prevEntry = entry;
-            ++size;
-        }
-        lastEntry = prevEntry;
+        addAll(coll);
     }
 
     @Override
@@ -314,16 +302,12 @@ public class LinkedList<E> extends AbstractSequentialList<E> implements List<E>,
 
     @Override
     public boolean offer(E e) {
-        addLast(e);
-        return true;
+        return add(e);
     }
 
     @Override
     public E remove() {
-        if (isEmpty()) {
-            throw new NoSuchElementException();
-        }
-        return poll();
+        return removeFirst();
     }
 
     @Override
@@ -336,10 +320,7 @@ public class LinkedList<E> extends AbstractSequentialList<E> implements List<E>,
 
     @Override
     public E element() {
-        if (firstEntry == null) {
-            throw new NoSuchElementException();
-        }
-        return firstEntry.item;
+        return getFirst();
     }
 
     @Override
@@ -403,20 +384,23 @@ public class LinkedList<E> extends AbstractSequentialList<E> implements List<E>,
 
     @Override
     public E removeFirst() {
-        return remove();
+        if (firstEntry == null) {
+            throw new NoSuchElementException();
+        }
+        return removeEntry(firstEntry);
     }
 
     @Override
     public E removeLast() {
-        if (isEmpty()) {
+        if (lastEntry == null) {
             throw new NoSuchElementException();
         }
-        return pollLast();
+        return removeEntry(lastEntry);
     }
 
     @Override
     public E pollFirst() {
-        return poll();
+        return firstEntry == null ? null : removeEntry(firstEntry);
     }
 
     @Override
@@ -805,7 +789,7 @@ public class LinkedList<E> extends AbstractSequentialList<E> implements List<E>,
 
         @Override
         public Iterator<E> iterator() {
-            return list.descendingIterator();
+            return reversed.iterator();
         }
 
         @Override
@@ -992,13 +976,12 @@ public class LinkedList<E> extends AbstractSequentialList<E> implements List<E>,
 
         @Override
         public boolean remove(Object o) {
-            return list.removeLastOccurrence(o);
+            return reversed.remove(o);
         }
 
         @Override
         public boolean add(E e) {
-            list.addFirst(e);
-            return true;
+            return reversed.add(e);
         }
 
         @Override

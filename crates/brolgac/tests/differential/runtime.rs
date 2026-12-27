@@ -16,14 +16,15 @@ use super::common::{
     assert_class_dir_parity_in, assert_class_dir_parity_in_with, assert_differential_parity,
     assert_differential_parity_with_opts, assert_fixture_merged_streams_parity,
     assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
-    assert_multi_source_differential_parity_with_env, assert_same_output, build_fixture_natively,
+    assert_multi_source_differential_parity_with_env, assert_native_output_all_modes,
+    assert_native_output_all_modes_with, assert_same_output, build_fixture_natively,
     classes_with_stdlib, collect_files_with_ext, compile_java_stages,
     compile_program_to_executable_with_options, compile_program_to_executable_with_opts, copy_dir,
     dies_with_test, extract_func_ir, fixture, fixtures_dir, java_classpath, javac_class_dir,
-    javac_command, javac_sources_dir, javac_with_stdlib, jit_arguments, jit_repeats_plain_run,
-    join_rethrowing, macos_waits_staticlib, optimizer_runs, run_fixture_natively,
-    run_fixture_natively_with, run_tool, runtime_staticlib, spawn_in_test, stdlib_classes,
-    test_build, under_asan, under_gc_stress, workspace_root,
+    javac_command, javac_sources_dir, javac_with_stdlib, jit_arguments, join_rethrowing,
+    macos_waits_staticlib, optimizer_runs, run_fixture_natively, run_fixture_natively_with,
+    run_tool, runtime_staticlib, spawn_in_test, stdlib_classes, test_build, under_asan,
+    under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -9260,63 +9261,6 @@ fn the_http_server_times_requests_and_responses_as_openjdk_does() {
 #[test]
 fn the_http_server_matches_every_spelling_of_a_path_as_openjdk_does() {
     assert_fixture_parity_all_modes("HttpServerPaths", &[]);
-}
-
-/// The single-file fixture's output in all three builds, for output the JVM does not share.
-fn assert_native_output_all_modes(class_name: &str, expected: &str) {
-    assert_native_output_all_modes_with(class_name, &[], expected);
-}
-
-fn assert_native_output_all_modes_with(class_name: &str, env: &[(&str, &str)], expected: &str) {
-    let workdir = TempDir::new().expect("failed to create temp dir");
-    let folder = workdir.path();
-    compile_java_stages(
-        &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
-        folder,
-    );
-    let mut classes = Vec::new();
-    collect_files_with_ext(folder, "class", &mut classes);
-    let mut binaries = stdlib_classes().to_vec();
-    binaries.extend(
-        classes
-            .iter()
-            .map(|p| fs::read(p).expect("read a fixture class")),
-    );
-    let jit_inputs = jit_arguments(classes);
-    let check = |label: &str, command: &mut Command| {
-        let run = command
-            .envs(env.iter().copied())
-            .test_output(&format!("{class_name} {label}"));
-        assert_eq!(
-            String::from_utf8_lossy(&run.stdout),
-            expected,
-            "{label}: {}",
-            String::from_utf8_lossy(&run.stderr)
-        );
-    };
-    for (label, opt) in [
-        ("unoptimized", OptConfig::disabled()),
-        ("optimized", OptConfig::all_enabled()),
-    ] {
-        let program = folder.join(label);
-        compile_program_to_executable_with_opts(
-            &binaries,
-            class_name,
-            runtime_staticlib(),
-            &program,
-            opt,
-        )
-        .unwrap_or_else(|e| panic!("{label} compilation of {class_name} failed: {e}"));
-        check(label, &mut Command::new(program));
-    }
-    if !jit_repeats_plain_run() {
-        check(
-            "JIT",
-            Command::new(env!("CARGO_BIN_EXE_brolgac"))
-                .args(&jit_inputs)
-                .args(["--main", class_name, "--run"]),
-        );
-    }
 }
 
 /// How far apart the cuts of `HttpServerPieces` are, where each request costs far more.
