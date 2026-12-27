@@ -63,6 +63,9 @@ public class ArenasClosedOutOfOrder {
             }
             System.out.println("round " + round);
         }
+        for (Arena arena : arenas) {
+            arena.close();
+        }
         System.out.println(kept.get(ValueLayout.JAVA_BYTE, 0) + " "
                 + kept.get(ValueLayout.JAVA_BYTE, kept.byteSize() - 1));
     }

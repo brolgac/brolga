@@ -217,7 +217,7 @@ pub(crate) fn javac_command() -> Command {
 
 /// Whether this binary links programs against the AddressSanitizer runtime.
 pub(crate) fn under_asan() -> bool {
-    std::env::var_os("JRT_LINK_ASAN").is_some()
+    std::env::var("JRT_LINK_ASAN").is_ok_and(|v| v == "1")
 }
 
 /// Whether every program this binary runs collects at each allocation.

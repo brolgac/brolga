@@ -56,7 +56,8 @@ public final class Client {
                 case "table" -> Walk.table();
                 case "silent" -> Walk.silent();
                 case "deaf" -> Walk.deaf();
-                case "many" -> many();
+                case "few" -> many(20);
+                case "many" -> many(100);
                 case "early" -> early();
                 case "slow" -> slow(false);
                 case "slow-beside" -> slow(true);
@@ -142,8 +143,8 @@ public final class Client {
         }
     }
 
-    private static void many() throws IOException, InterruptedException {
-        together(100, (client, i) -> {
+    private static void many(int clients) throws IOException, InterruptedException {
+        together(clients, (client, i) -> {
             client.send(get("/items?min=" + i % 10));
             client.reply(i + " filtered", 200, "{\"count\":");
             client.send(post("body of client " + i));
