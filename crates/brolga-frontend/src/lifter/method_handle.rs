@@ -377,11 +377,12 @@ impl<'a> MethodLifter<'a> {
         };
         let (array, index) = (site.args[0], site.args[1]);
         if access.store {
-            let op = JavaViewStoreOp::new(self.ctx, kind, order, array, index, site.args[2]);
+            let bound = access.bound;
+            let op = JavaViewStoreOp::new(self.ctx, kind, order, bound, array, index, site.args[2]);
             op.get_operation().insert_at_back(bb, self.ctx);
         } else {
             let ty = site.ret_ty.expect("a load returns its value");
-            let op = JavaViewLoadOp::new(self.ctx, kind, order, array, index, ty);
+            let op = JavaViewLoadOp::new(self.ctx, kind, order, access.bound, array, index, ty);
             op.get_operation().insert_at_back(bb, self.ctx);
             stack.push(op.get_result(self.ctx));
         }

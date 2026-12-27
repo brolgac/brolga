@@ -1217,6 +1217,8 @@ fn load_program<'c>(
                 var_accesses: vars.accesses,
                 updater_finds: updaters.finds,
                 view_factory: vars.view_factory,
+                array_factory: vars.array_factory,
+                buffer_factory: vars.buffer_factory,
             },
             upcalls: handles.upcalls,
             launch,
@@ -3010,18 +3012,25 @@ impl<'a> MethodLifter<'a> {
                     stack.push(op.get_result(self.ctx));
                     return Ok(StepOutcome::Continue);
                 }
-                if site.owner == var_handles::BYTE_VIEWS {
-                    if self.class_name == var_handles::BYTE_VIEWS
-                        && let Some(access) = var_handles::placeholder(&site.name)
-                    {
-                        self.lift_view_access(*bb, stack, access, &site);
-                        return Ok(StepOutcome::Continue);
+                if self.class_name == site.owner
+                    && let Some(access) = var_handles::placeholder(&site.owner, &site.name)
+                {
+                    self.lift_view_access(*bb, stack, access, &site);
+                    return Ok(StepOutcome::Continue);
+                }
+                let factory = match (&*site.owner, &*site.name) {
+                    (var_handles::BYTE_VIEWS, var_handles::MAKE) => &self.handle_sites.view_factory,
+                    (var_handles::BYTE_VIEWS, var_handles::MAKE_OVER_BUFFER) => {
+                        &self.handle_sites.buffer_factory
                     }
-                    if site.name == var_handles::MAKE
-                        && let Some(factory) = &self.handle_sites.view_factory
-                    {
-                        site.owner = Cow::Owned(factory.clone());
+                    (var_handles::ARRAY_HANDLES, var_handles::MAKE) => {
+                        &self.handle_sites.array_factory
                     }
+                    _ => &None,
+                };
+                if let Some(factory) = factory {
+                    site.owner = Cow::Owned(factory.clone());
+                    site.name = Cow::Borrowed(var_handles::MAKE);
                 }
                 if site.owner == handles::METHOD_HANDLES && site.name == "lookup" {
                     return self.lift_lookup(bb, stack, pc);

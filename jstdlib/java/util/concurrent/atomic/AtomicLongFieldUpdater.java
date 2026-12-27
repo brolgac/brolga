@@ -14,7 +14,7 @@ public abstract class AtomicLongFieldUpdater<T> {
 
     public static <U> AtomicLongFieldUpdater<U> newUpdater(Class<U> tclass, String fieldName) {
         // The compiler generates the updaters and calls its own method in place of this one.
-        throw new UnsupportedOperationException("newUpdater is answered where it is called");
+        throw new UnsupportedOperationException("the compiler replaces every call of newUpdater");
     }
 
     public abstract boolean compareAndSet(T obj, long expect, long update);

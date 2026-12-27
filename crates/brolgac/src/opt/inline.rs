@@ -1039,10 +1039,13 @@ fn clone_java_op(
         JavaUnaryOp::new(ctx, op.kind(ctx), opds[0], declared_type()).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaViewLoadOp>(src_op, ctx) {
         let (kind, order) = (op.elem_kind(ctx), op.order(ctx));
-        JavaViewLoadOp::new(ctx, kind, order, opds[0], opds[1], declared_type()).get_operation()
+        let bound = op.bound(ctx);
+        JavaViewLoadOp::new(ctx, kind, order, bound, opds[0], opds[1], declared_type())
+            .get_operation()
     } else if let Some(op) = Operation::get_op::<JavaViewStoreOp>(src_op, ctx) {
         let (kind, order) = (op.elem_kind(ctx), op.order(ctx));
-        JavaViewStoreOp::new(ctx, kind, order, opds[0], opds[1], opds[2]).get_operation()
+        let bound = op.bound(ctx);
+        JavaViewStoreOp::new(ctx, kind, order, bound, opds[0], opds[1], opds[2]).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaNativeLoadOp>(src_op, ctx) {
         JavaNativeLoadOp::new(ctx, op.kind(ctx), opds[0], declared_type()).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaNativeStoreOp>(src_op, ctx) {
