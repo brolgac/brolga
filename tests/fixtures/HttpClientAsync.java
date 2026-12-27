@@ -32,14 +32,18 @@ public class HttpClientAsync {
         try (s) {
             InputStream in = s.getInputStream();
             OutputStream out = s.getOutputStream();
+            // Whether a client that is closing opens a connection it then leaves unused is timing.
+            boolean asked = false;
             while (true) {
                 StringBuilder head = new StringBuilder();
-                while (!head.toString().endsWith("\r\n\r\n")) { int c = in.read(); if (c < 0) { note(mine, "eof"); return; } head.append((char) c); }
+                while (!head.toString().endsWith("\r\n\r\n")) { int c = in.read(); if (c < 0) { if (asked) note(mine, "eof"); return; } head.append((char) c); }
                 String path = head.toString().split(" ")[1];
                 mine = SEEN;
+                asked = true;
                 note(mine, path + (head.toString().contains("\nHost: h.test") ? " host=h.test" : ""));
                 if (path.equals("/silent")) { while (in.read() >= 0) { } note(mine, "eof"); return; }
                 if (path.equals("/head")) { out.write("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nab".getBytes()); out.flush(); while (in.read() >= 0) { } note(mine, "eof"); return; }
+                if (path.equals("/last")) { out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".getBytes()); out.flush(); continue; }
                 if (path.startsWith("/hop")) { Thread.sleep(1000); int n = Integer.parseInt(path.substring(4)); out.write(("HTTP/1.1 302 F\r\nContent-Length: 0\r\nLocation: " + (n > 0 ? "/hop" + (n - 1) : "/a") + "\r\n\r\n").getBytes()); continue; }
                 if (path.equals("/same")) { out.write("HTTP/1.1 302 F\r\nContent-Length: 0\r\nLocation: /a\r\n\r\n".getBytes()); continue; }
                 if (path.equals("/tosilent")) { Thread.sleep(600); out.write("HTTP/1.1 302 F\r\nContent-Length: 0\r\nLocation: /silent\r\n\r\n".getBytes()); continue; }
@@ -247,8 +251,11 @@ public class HttpClientAsync {
         var exec = Executors.newSingleThreadExecutor(r -> { Thread x = new Thread(r, "mine"); x.setDaemon(true); return x; });
         System.out.println("-- blocking in a dependent");
         var one = builder().executor(exec).build();
-        System.out.println(state(one.sendAsync(get("/a"), BodyHandlers.ofString()).thenApply(r -> {
+        // The second request always needs a connection of its own.
+        System.out.println(state(one.sendAsync(get("/last"), BodyHandlers.ofString()).thenApply(r -> {
             try { return one.send(get("/a"), BodyHandlers.ofString()).body(); } catch (Exception e) { return chain(e); } })));
+        // Else its connection ends whenever a collection finds the client.
+        one.close();
         System.out.println("-- close waits");
         var w = builder().build();
         var slow = w.sendAsync(get("/hop0"), BodyHandlers.ofString());
@@ -258,7 +265,7 @@ public class HttpClientAsync {
         var never = u.sendAsync(get("/silent"), BodyHandlers.ofString());
         await(() -> has("/silent")); u.shutdownNow();
         System.out.println("shutdownNow " + state(never) + " " + u.awaitTermination(Duration.ofSeconds(1)));
-        System.out.println("same " + state(c.sendAsync(HttpRequest.newBuilder(uri("/same")).header("Host", "h.test").build(), BodyHandlers.ofString()))); seen("same", 2);
+        System.out.println("same " + state(c.sendAsync(HttpRequest.newBuilder(uri("/same")).header("Host", "h.test").build(), BodyHandlers.ofString()))); seen("same", 4);
         long began = System.nanoTime();
         System.out.println("to silent " + state(c.sendAsync(HttpRequest.newBuilder(uri("/tosilent")).timeout(Duration.ofMillis(3000)).build(), BodyHandlers.ofString())));
         // The redirect takes 0.6 s of the first request's time, and the second has all of its own.
