@@ -2,7 +2,7 @@
 
 - Status: adopted (amends 0087, 0094, 0099 and 0235)
 - Date: 2026-12-26
-- Issues: #875, #814
+- Issues: #875, #814, #947
 
 ## Decision
 
@@ -15,6 +15,8 @@
 **Before a refusal** the heap collects once, returns empty slabs and whole regions, and shrinks its tables. An error that fits a free place of the reserve is made without a collection.
 
 **Freed blocks.** The C library keeps the freed blocks of large objects and tables below its heap's last live block, and a container counts them. Under a maximum the runtime counts what it has freed. When new memory beside that would pass the maximum by more than a sixteenth, it asks the library how much it holds free (`mallinfo2`), and has it give that back when it is too much (`malloc_trim`). Both are glibc only.
+
+**Large blocks on macOS.** Its C library keeps freed blocks above 2 MiB resident. When their sizes differ, nothing bounds their sum, and no call that was tried gives them back. So on macOS the runtime maps each block above 2 MiB itself and unmaps it when it is freed, for large objects and for native segments. Nothing is kept for reuse, and such a block doesn't count as freed.
 
 **Starting a thread** under an address-space limit is refused while less than 2 MiB would be left for the heap. Otherwise a program could catch the refusal and then fail to report it.
 
@@ -35,6 +37,7 @@ The first design held mapped memory to a container's limit only, and left `--max
 - Five programs that drop large arrays or interned strings and then fill the heap with something else finish in a container of 300 MiB, with 174 to 246 MiB resident at the end. A first version of the rule for freed blocks followed only the sizes of the blocks, and three of the five were killed.
 - Twenty exceptions from 20 calls deep on a full heap of 512 MiB cost one collection. A first version of this change collected for each of them, which took 205 ms. Before this change such an exception took 2 µs.
 - In a container of 300 MiB, a program that drops 160, 170 or 180 MiB of arrays and then builds small objects ends normally with at most 206 MiB resident. Without the count of freed blocks the kernel killed it (exit 137).
+- On macOS 27.2, a program that drops 399 arrays of up to 40 MiB peaks at 89 MiB instead of 2,430, and with arenas at 44 instead of 2,391.
 
 ## What was declined
 
@@ -49,7 +52,10 @@ The first design held mapped memory to a container's limit only, and left `--max
 - Errors that a program keeps can pass the maximum.
 - glibc gives back whole pages only. A program that drops every other array of 4 to 8 KB, or as much interned text, and then fills the heap with small objects can hold about a third more than its maximum. A container of 300 MiB killed such a probe.
 - Asking glibc takes longer the more free blocks it has. With 89,000 of them a question took up to 8 ms. In ordinary programs a thousand questions take less than 1 ms together.
+- On macOS a program that makes large arrays of one size again and again pays about 70 µs more for each of 2 MiB and 140 µs for each of 4 MiB, because every page is new.
 
 ## What would reopen it
 
 A container that kills a program below its maximum, or a program that needs a much larger setting than on the JVM.
+
+On macOS, a real program that suffers from the new pages. Keeping one mapping for the next block would be the first thing to try, with that program as the benchmark.
