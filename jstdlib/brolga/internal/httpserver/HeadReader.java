@@ -4,6 +4,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -28,7 +29,7 @@ final class HeadReader {
     private final Connection connection;
     private final Limits limits;
     private final long end;
-    private byte[] line = new byte[256];
+    private byte[] line = new byte[0];
     private int length;
     private long counted;
 
@@ -38,44 +39,86 @@ final class HeadReader {
         this.end = end;
     }
 
-    /** The next line without its end, which is a carriage return and a line feed and nothing else. */
+    /**
+     * The next line without its end, which is a carriage return and a line feed and nothing else.
+     * It is taken in the pieces that have arrived, each counted before it is kept.
+     */
     private String nextLine(boolean first) throws IOException {
         length = 0;
+        boolean unfit = false;
+        byte[] received = connection.received;
         while (true) {
-            int b = connection.readByte(end);
-            if (b < 0) {
+            if (!connection.await(end)) {
                 throw new EOFException("connection closed inside a request head");
             }
-            if (b == '\n') {
+            int from = connection.from;
+            int to = connection.to;
+            int stop = controlAt(received, from, to);
+            // A control character is refused only once the line has ended properly.
+            while (stop < to && received[stop] != '\r' && received[stop] != '\n') {
+                unfit = true;
+                stop = controlAt(received, stop + 1, to);
+            }
+            int count = stop - from;
+            // How many more bytes this line may have.
+            long room = Math.max(limits.headerBytes - counted - Limits.LINE_OVERHEAD - length, 0);
+            int taken = (int) Math.min(count, room);
+            if (taken > 0) {
+                connection.hold(taken);
+            }
+            boolean ends = stop < to;
+            if (ends && received[stop] == '\n' && count <= room) {
                 throw invalid(first, "Invalid LF");
             }
-            if (counted + length + Limits.LINE_OVERHEAD >= limits.headerBytes) {
+            if (count > room || ends && count == room) {
                 throw new IOException("request head too large");
             }
-            if (b == '\r') {
-                if (connection.readByte(end) != '\n') {
-                    throw invalid(first, "Invalid CR");
+            connection.from = ends ? stop + 1 : to;
+            if (!ends || length > 0) {
+                keep(received, from, count);
+                if (!ends) {
+                    continue;
                 }
-                break;
             }
-            if (length == line.length) {
-                byte[] larger = new byte[length * 2];
-                System.arraycopy(line, 0, larger, 0, length);
-                line = larger;
+            // Before the line feed is read, which may overwrite what has arrived.
+            String text = length == 0
+                    ? new String(received, from, count, StandardCharsets.ISO_8859_1)
+                    : new String(line, 0, length, StandardCharsets.ISO_8859_1);
+            if (connection.readByte(end) != '\n') {
+                throw invalid(first, "Invalid CR");
             }
-            line[length++] = (byte) b;
-            connection.hold(1);
-        }
-        counted += length + Limits.LINE_OVERHEAD;
-        char[] chars = new char[length];
-        for (int i = 0; i < length; i++) {
-            int c = line[i] & 0xff;
-            if ((c < ' ' && c != '\t') || c == 0x7f) {
+            counted += text.length() + Limits.LINE_OVERHEAD;
+            if (unfit) {
                 throw invalid(first, "Invalid character");
             }
-            chars[i] = (char) c;
+            return text;
         }
-        return new String(chars);
+    }
+
+    /** Adds a piece to a line that did not arrive in one. */
+    private void keep(byte[] bytes, int from, int count) {
+        if (count > line.length - length) {
+            byte[] larger = new byte[Math.max(length + count, Math.max(line.length * 2, 256))];
+            System.arraycopy(line, 0, larger, 0, length);
+            line = larger;
+        }
+        System.arraycopy(bytes, from, line, length, count);
+        length += count;
+    }
+
+    /**
+     * Where the first control character but a tab stands in {@code bytes} from {@code from}, or
+     * {@code to} if there is none before it.
+     */
+    static int controlAt(byte[] bytes, int from, int to) {
+        for (int i = from; i < to; i++) {
+            int c = bytes[i];
+            // A byte of 0x80 and up is negative here, and no control character.
+            if (c >= 0 && c < ' ' && c != '\t' || c == 0x7f) {
+                return i;
+            }
+        }
+        return to;
     }
 
     private static Refusal invalid(boolean first, String kind) {

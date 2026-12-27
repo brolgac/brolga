@@ -8868,6 +8868,73 @@ fn assert_native_output_all_modes_with(class_name: &str, env: &[(&str, &str)], e
     }
 }
 
+/// How far apart the cuts of `HttpServerPieces` are, where each request costs far more.
+fn pieces_step() -> &'static str {
+    if under_gc_stress() || under_asan() {
+        "32"
+    } else {
+        "1"
+    }
+}
+
+/// A head and a chunked body, cut in two and sent byte by byte.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn the_http_server_answers_a_head_in_pieces_as_openjdk_does() {
+    assert_fixture_parity_all_modes("HttpServerPieces", &[("HTTP_CUT_STEP", pieces_step())]);
+}
+
+/// Each fault and limit, with the head cut in two and sent byte by byte.
+#[test]
+fn the_http_server_refuses_a_head_in_pieces_as_it_does_a_whole_one() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpServerPieces");
+    let mut command = Command::new(program);
+    command.arg("strict");
+    // The output is the same at every step.
+    command.env("HTTP_CUT_STEP", pieces_step());
+    let mut expected =
+        include_str!("../../../../tests/fixtures/HttpServerPieces.expected").to_string();
+    // Heads of 32 MiB take minutes under ASan.
+    if under_asan() {
+        command.env("HTTP_LARGE_HEADS", "no");
+        expected = expected
+            .split_inclusive('\n')
+            .filter(|line| !line.contains("from the allowance"))
+            .collect();
+    }
+    let run = command.test_output("the heads in pieces");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        expected,
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// Requests behind each other on one connection, cut anywhere, each end at the right byte.
+#[test]
+fn the_http_server_ends_pipelined_requests_at_the_right_byte_in_pieces() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpServerPipelined");
+    let run = Command::new(program)
+        .env("HTTP_CUT_STEP", pieces_step())
+        .test_output("pipelined requests in pieces");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        include_str!("../../../../tests/fixtures/HttpServerPipelined.expected"),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
 /// Status codes, lengths, lists, versions, trailers and folds. The expected output was read line
 /// by line against RFC 9110 and 9112.
 #[test]

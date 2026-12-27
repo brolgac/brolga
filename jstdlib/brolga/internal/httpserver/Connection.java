@@ -21,9 +21,10 @@ final class Connection implements Runnable {
     InetSocketAddress remote;
     InetSocketAddress local;
 
-    private final byte[] received = new byte[4096];
-    private int from;
-    private int to;
+    /** What has arrived and is not yet taken stands from {@code from} up to {@code to}. */
+    final byte[] received = new byte[4096];
+    int from;
+    int to;
     private final byte[] pending = new byte[4096];
     private int waitingToSend;
 
@@ -211,35 +212,35 @@ final class Connection implements Runnable {
         return count;
     }
 
-    /** A byte of a head, which must arrive before {@code end}. */
-    int readByte(long end) throws IOException {
-        if (from == to && fill(end) < 0) {
-            return -1;
-        }
-        return received[from++] & 0xff;
+    /** Waits for bytes of a head until {@code end}; false at the end of the stream. */
+    boolean await(long end) throws IOException {
+        return from < to || fill(end) >= 0;
     }
 
-    /** A byte of a body's framing. */
-    int readByte(Pace pace) throws IOException {
-        if (from == to) {
-            long start = System.nanoTime();
-            int count = fill(start + pace.left());
-            pace.count(System.nanoTime() - start, Math.max(count, 0));
-            if (count < 0) {
-                return -1;
-            }
+    /** Waits for bytes of a body at its {@code pace}; false at the end of the stream. */
+    boolean await(Pace pace) throws IOException {
+        if (from < to) {
+            return true;
         }
-        return received[from++] & 0xff;
+        long start = System.nanoTime();
+        int count = fill(start + pace.left());
+        pace.count(System.nanoTime() - start, Math.max(count, 0));
+        return count >= 0;
+    }
+
+    /** A byte of a head, or -1. */
+    int readByte(long end) throws IOException {
+        return await(end) ? received[from++] & 0xff : -1;
+    }
+
+    /** A byte of a body's framing, or -1. */
+    int readByte(Pace pace) throws IOException {
+        return await(pace) ? received[from++] & 0xff : -1;
     }
 
     int read(byte[] into, int off, int len, Pace pace) throws IOException {
-        if (from == to) {
-            long start = System.nanoTime();
-            int count = fill(start + pace.left());
-            pace.count(System.nanoTime() - start, Math.max(count, 0));
-            if (count < 0) {
-                return -1;
-            }
+        if (!await(pace)) {
+            return -1;
         }
         int count = Math.min(len, to - from);
         System.arraycopy(received, from, into, off, count);

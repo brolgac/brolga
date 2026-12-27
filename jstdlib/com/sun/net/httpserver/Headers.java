@@ -9,6 +9,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiFunction;
 
+import brolga.internal.HeaderAccess;
+
 /**
  * Header names and values. A name is stored with its first ASCII letter in upper case if it
  * starts with one, and every later ASCII letter in lower case (fixture {@code HttpHeaders}).
@@ -16,6 +18,17 @@ import java.util.function.BiFunction;
 public class Headers implements Map<String, List<String>> {
     // 32 buckets give the order the JVM writes and prints names in (fixture HttpServerWire).
     final HashMap<String, List<String>> map = new HashMap<>(32);
+
+    static {
+        HeaderAccess.headers = new Access();
+    }
+
+    private static final class Access extends HeaderAccess {
+        @Override
+        public Headers fixed(Headers checked) {
+            return new FixedHeaders(checked);
+        }
+    }
 
     public Headers() {}
 
@@ -34,10 +47,10 @@ public class Headers implements Map<String, List<String>> {
         int at = 0;
         while (at < text.length()) {
             char c = text.charAt(at);
-            if (folds && (text.startsWith("\r\n ", at) || text.startsWith("\r\n\t", at))) {
-                at += 3;
-            } else if (c <= 0xff && c != '\r' && c != '\n') {
+            if (c <= 0xff && c != '\r' && c != '\n') {
                 at++;
+            } else if (folds && (text.startsWith("\r\n ", at) || text.startsWith("\r\n\t", at))) {
+                at += 3;
             } else {
                 break;
             }
