@@ -136,6 +136,28 @@ pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int =
 #[cfg(target_os = "macos")]
 pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int = libc::O_SEARCH | libc::O_CLOEXEC;
 
+/// Whether a relative seek moves the position of `fd`. Linux keeps a device such as `/dev/null`
+/// where it is.
+#[cfg(target_os = "linux")]
+pub(crate) fn seek_moves(_fd: libc::c_int) -> bool {
+    true
+}
+
+/// Whether a relative seek is to move the position of `fd`. macOS counts a position for a device
+/// such as `/dev/null` too, which says nothing about what can be read.
+#[cfg(target_os = "macos")]
+pub(crate) fn seek_moves(fd: libc::c_int) -> bool {
+    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `st` has room for one `stat`, which a successful call fills in.
+    let mode = unsafe {
+        if libc::fstat(fd, st.as_mut_ptr()) != 0 {
+            return true;
+        }
+        st.assume_init().st_mode
+    };
+    mode & libc::S_IFMT != libc::S_IFCHR
+}
+
 /// The version of macOS, such as `27.2`. `uname` has the kernel's.
 #[cfg(target_os = "macos")]
 pub(crate) fn product_version() -> Option<Vec<u8>> {
