@@ -42,6 +42,8 @@ public class HttpClientAuthentication {
                 }
                 String body = new String(in.readNBytes(length));
                 if (length > 0) got.append(" [").append(body).append("]");
+                // The client is done with sending before the answer comes.
+                if (head.toString().toLowerCase().contains("\r\nexpect:")) Thread.sleep(1000);
                 SEEN.add(got.toString());
                 String path = first[1];
                 String reply;
@@ -53,7 +55,7 @@ public class HttpClientAuthentication {
                 else reply = "HTTP/1.1 " + status + " No\r\nSet-Cookie: c=" + SEEN.size() + "\r\n" + challenge + "Content-Length: 2\r\n\r\nno";
                 s.getOutputStream().write(reply.getBytes(StandardCharsets.ISO_8859_1));
             }
-        } catch (IOException e) { }
+        } catch (IOException | InterruptedException e) { }
     }
 
     static final java.util.concurrent.atomic.AtomicInteger accepted = new java.util.concurrent.atomic.AtomicInteger();
