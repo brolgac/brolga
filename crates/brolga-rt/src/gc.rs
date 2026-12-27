@@ -2513,6 +2513,7 @@ fn assert_no_lock(word: u32) {
 }
 
 fn collect_locked(state: &mut GcState, entry_fp: usize) {
+    let _pause = crate::pauses::measure();
     state.read_container_limit();
     if state.stress_interval.unwrap_or(0) > 0 {
         audit_string_hashes(state);
@@ -2523,6 +2524,13 @@ fn collect_locked(state: &mut GcState, entry_fp: usize) {
     if state.collections == 0 {
         crate::stack_trace::decode_frame_table();
     }
+    mark_and_sweep(state, entry_fp);
+}
+
+/// Marks and sweeps after the stress checks and the first frame-table decode have returned.
+#[cfg_attr(jrt_asan, inline)]
+#[cfg_attr(not(jrt_asan), inline(always))]
+fn mark_and_sweep(state: &mut GcState, entry_fp: usize) {
     let capacity_limit = state.mark_capacity_limit();
     let mut worklist = Worklist {
         stack: std::mem::take(&mut state.mark_stack),
@@ -3117,6 +3125,7 @@ pub unsafe extern "C" fn jrt_gc_init_stack_maps(
     offsets: *const u32,
     offsets_len: usize,
 ) {
+    crate::pauses::arm();
     let init_fp = current_frame_pointer();
     let main_fp = if init_fp != 0 {
         // SAFETY: `init_fp` is this function's active frame pointer; `[init_fp]` is `c_main`'s FP.

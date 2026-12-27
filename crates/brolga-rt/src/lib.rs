@@ -24,6 +24,7 @@ pub mod locale;
 pub mod math;
 pub mod native_libraries;
 pub mod native_memory;
+mod pauses;
 mod platform;
 pub mod privilege;
 pub mod processors;

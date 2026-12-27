@@ -81,6 +81,53 @@ fn heap_phases_peak_resident_memory_stays_below_300_mib() {
     assert!(kib < 300 * 1024, "peak RSS {kib} KiB exceeds 300 MiB");
 }
 
+/// `BROLGA_GC_PAUSE_REPORT` names a file that gets the pause summary, both when `main` returns and
+/// on `System.exit`, and the program's output is the same with it.
+#[test]
+fn pause_times_are_written_at_exit_when_asked_for() {
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("PauseReport.java")]);
+    let exe = workdir.path().join("PauseReport");
+    compile_program_to_executable_with_options(
+        &binaries,
+        "PauseReport",
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+        ProgramSettings::default(),
+    )
+    .expect("brolgac compilation failed");
+    for (name, args) in [("returned", &[][..]), ("exited", &["exit"][..])] {
+        let report = workdir.path().join(name);
+        let out = Command::new(&exe)
+            .args(args)
+            .env("BROLGA_GC_PAUSE_REPORT", &report)
+            .test_output_with_clean_environment("PauseReport");
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "done\n");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+        let written = fs::read_to_string(&report).expect("the runtime writes the report at exit");
+        let fields: Vec<(&str, u64)> = written
+            .lines()
+            .map(|line| {
+                let (key, value) = line
+                    .split_once(' ')
+                    .expect("a line holds a key and a value");
+                (key, value.parse().expect("the value is a number"))
+            })
+            .collect();
+        let [
+            ("collections", collections),
+            ("longest_ns", longest),
+            ("p999_ns", p999),
+        ] = fields[..]
+        else {
+            panic!("unexpected report: {written}");
+        };
+        assert!(collections >= 5, "{written}");
+        assert!(longest > 0 && p999 == longest, "{written}");
+    }
+}
+
 /// Identity hashes are positive, mostly distinct, fixed for an object's life and new for a new
 /// object, and their low bits are not an address's.
 #[test]

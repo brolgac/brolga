@@ -161,6 +161,14 @@ names = [
 
 [[approved]]
 sort = "environment"
+by = "#378"
+why = "A built program writes how often its collections ran and how long they paused it to the file it names."
+names = [
+    "BROLGA_GC_PAUSE_REPORT",
+]
+
+[[approved]]
+sort = "environment"
 by = "0072"
 names = [
     "BROLGAC_TEST_JIT_CACHE",
