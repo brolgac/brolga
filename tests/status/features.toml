@@ -847,15 +847,35 @@ note = "A program that asks for an `https` address builds. `send` then throws an
 run_probes = ["HttpClientHttps"]
 
 [[runtime]]
-covers = { members = ["java/net/URL.openConnection", "java/net/URL.openStream", "java/net/URL.getContent", "java/net/URLStreamHandler.openConnection", "java/net/URLStreamHandler.getHostAddress"], classes = ["java/net/URLConnection"] }
+covers = { classes = ["java/net/URLConnection", "java/net/HttpURLConnection", "java/net/JarURLConnection", "javax/net/ssl/HttpsURLConnection", "java/net/ResponseCache", "java/net/CacheRequest", "java/net/CacheResponse", "java/net/SecureCacheResponse"] }
 explain_name = "URIAndURL"
 name = "Connections through `URL`"
-status = "missing"
+status = "partial"
+gap_answer = "not decided"
 size = "M"
-library_issues = [438]
-decision = "0153"
-note = "Connections through a `URL` and the rest of `java.net` beyond `URI`, TCP sockets and what the HTTP client takes do not exist (deferred past 0.1 under decisions 0060 and 0153). So a program that calls `URL.openConnection`, `openStream` or `getContent` is refused when it is built, and `URLStreamHandler` has neither `openConnection` nor `getHostAddress`."
-probes = [{ file = "UriAndUrl", finding = { type = "UnresolvedMethod", owner = "java/net/URL", name = "openStream" } }]
+library_issues = [942]
+note = "`URL.openConnection`, with and without a proxy, `openStream`, `getContent`, `URLConnection` and `HttpURLConnection` for `file` and `http` addresses, a program's own `URLStreamHandler`, content handlers and their factory, and listed `URLStreamHandlerProvider` and `ContentHandlerFactory` services. Over HTTP/1.1: every method a request may have, buffered, fixed-length and chunked request bodies, `Expect: 100-continue`, time limits, redirects within one protocol, `CookieHandler`, Basic authentication through an `Authenticator`, HTTP proxies from the call, from a `ProxySelector` and from the proxy properties, and a pool of kept connections. An answer that two readers in a row could frame differently fails with an `IOException` (decision 0240). A request with a header name that is no token, a control character in a value or a blank in its address is refused. A `POST` is never sent twice. User information in a URL is not sent to a proxy. A 305 answer is not followed. `https` addresses have their own row. Differences: an `Authenticator` is asked for the Basic scheme only, so a Digest or NTLM challenge leaves the answer at 401 or 407; a SOCKS proxy is a `SocketException`; `disconnect` from another thread ends a waiting read at once; an idle connection is kept for 30 seconds unless a `Keep-Alive` time or `http.keepAlive.time.server` or `.proxy` says otherwise, the rest of a closed body is read away only up to 1 KiB, and which requests after a redirect or a refused login share a connection can differ; `sun.net.http.allowRestrictedHeaders` is not read; `getContent` of an image or audio type throws `UnknownServiceException`; a folder lists its names in an order without regard to case, not by a locale's collation; FlashPix content is not recognized; `content.types.user.table`, `java.content.handler.pkgs` and `java.protocol.handler.pkgs` are not read; `equals` and `hashCode` of a `URL` do not ask the handler's `getHostAddress`. Missing: `jar:` addresses, which wait for zip files and throw an `IOException` when they are opened, `URLConnection.getPermission`, `JarURLConnection`, `HttpsURLConnection`, `ResponseCache` and its classes."
+fixtures = ["UrlConnectionState", "UrlFile", "UrlContentTypes", "UrlContentStarts", "UrlOwnHandler", "UrlContent", "UrlConnectionDifferences", "UrlHttpHeaders", "UrlHttpErrors", "UrlHttpConnections", "UrlHttpBodies", "UrlHttpRedirects", "UrlHttpCookies", "UrlHttpAuth", "UrlHttpProxy", "UrlHttpStrict", "UrlHttpContinue", "UrlRequestFields", "UrlFileHosts", "UrlHttpLimits"]
+tests = ["crates/brolgac/tests/differential/io.rs::url_connections_for_jar_ftp_and_jrt_fail_when_they_are_opened", "crates/brolgac/tests/differential/io.rs::http_url_requests_and_answer_heads_match_openjdk", "crates/brolgac/tests/differential/io.rs::http_url_request_bodies_match_openjdk", "crates/brolgac/tests/differential/io.rs::http_urls_refuse_ambiguous_answers_and_unsafe_requests", "crates/brolgac/tests/differential/runtime.rs::a_url_links_http_only_where_a_program_can_open_a_connection"]
+probes = [{ file = "UriAndUrl", finding = { type = "UnresolvedClass", class = "java/net/JarURLConnection" } }]
+
+[[runtime]]
+name = "`https` through `URL`"
+status = "missing"
+decision = "0239"
+size = "L"
+library_issues = [942]
+note = "A program that opens an `https` URL builds. Connecting then throws an `IOException` that says `https` is not supported yet, also behind a proxy."
+run_probes = ["UrlConnectionHttps"]
+
+[[runtime]]
+name = "Connections to `ftp:` and `jrt:` addresses"
+status = "not planned"
+decision = "0249"
+progress = "`ftp:`"
+use_jvm = true
+note = "A program that opens an `ftp:`, `jrt:` or `jmod:` address through `URL` builds. Opening it then throws an `IOException` that says the protocol is not supported. FTP sends passwords as plain text, and the other two name files of an installed JDK. A `URLStreamHandler` of the program's own, given to `URL.of`, opens them."
+run_probes = ["UrlConnectionFtp"]
 
 [[runtime]]
 name = "`java.net.IDN`"
@@ -867,7 +887,7 @@ tests = ["crates/brolgac/tests/differential/io.rs::idn_differs_from_openjdk_wher
 [[runtime]]
 name = "`java.net.URI`, `URL`, `URLEncoder` and `URLDecoder`"
 status = "supported"
-note = "`URI`, `URISyntaxException`, `URLEncoder` and `URLDecoder`: every member, with the JVM's parsing, messages and indexes (fixtures `UriParsing`, `UriOperations`, `UrlCoding`). The charsets are those this library has. `toASCIIString` normalizes text outside US-ASCII to NFC by the tables of Unicode 16.0, as the JVM does, and a program links them only when it calls it. `URL`, `MalformedURLException`, `URLStreamHandler`, `URLStreamHandlerFactory` and `File.toURL`: every member but those that open a connection or name an `InetAddress`, for the protocols `http`, `https`, `file`, `jar`, `ftp`, `mailto`, `jrt` and `jmod`, with the JVM's parsing and messages (fixtures `UrlParsing`, `UrlOperations`). Differences: no host is ever resolved, so `equals`, `sameFile` and `hashCode` treat every host as the documentation treats one that can't be resolved, comparing names without regard to case. Where the JVM resolves a host, two names or two spellings of one address (`localhost` and `127.0.0.1`, `[::1]` and `[0:0:0:0:0:0:0:1]`) are equal there and stay two entries of a `HashSet` here, and `hashCode` of such a URL differs, `file://localhost/a` included. A handler is taken from the factory or is one of the eight: `URLStreamHandlerProvider` services and the `java.protocol.handler.pkgs` property are not consulted. A `null` text, or a relative `jar:` reference with no URL to resolve against, is refused with the JVM's exception and cause class but another message."
+note = "`URI`, `URISyntaxException`, `URLEncoder` and `URLDecoder`: every member, with the JVM's parsing, messages and indexes (fixtures `UriParsing`, `UriOperations`, `UrlCoding`). The charsets are those this library has. `toASCIIString` normalizes text outside US-ASCII to NFC by the tables of Unicode 16.0, as the JVM does, and a program links them only when it calls it. `URL`, `MalformedURLException`, `URLStreamHandler`, `URLStreamHandlerFactory` and `File.toURL`: every member, for the protocols `http`, `https`, `file`, `jar`, `ftp`, `mailto`, `jrt` and `jmod`, with the JVM's parsing and messages (fixtures `UrlParsing`, `UrlOperations`). Differences: no host is ever resolved, so `equals`, `sameFile` and `hashCode` treat every host as the documentation treats one that can't be resolved, comparing names without regard to case. Where the JVM resolves a host, two names or two spellings of one address (`localhost` and `127.0.0.1`, `[::1]` and `[0:0:0:0:0:0:0:1]`) are equal there and stay two entries of a `HashSet` here, and `hashCode` of such a URL differs, `file://localhost/a` included. Connections have their own row. A handler is taken from the factory, from a listed `URLStreamHandlerProvider` or is one of the eight: the `java.protocol.handler.pkgs` property is not consulted. A `null` text, or a relative `jar:` reference with no URL to resolve against, is refused with the JVM's exception and cause class but another message."
 fixtures = ["UriParsing", "UriOperations", "UrlCoding", "UriFiles", "UriConversions", "UrlParsing", "UrlOperations"]
 tests = ["crates/brolgac/tests/differential/io.rs::a_program_using_files_without_uris_links_no_uri_code"]
 

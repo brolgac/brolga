@@ -21,6 +21,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | Not planned | Use instead |
 | --- | --- |
 | JNI (`native` methods) | `java.lang.foreign` to call native code |
+| Connections to `ftp:` and `jrt:` addresses | A JVM |
 | `TypeVariable.getGenericDeclaration` | The class whose `getTypeParameters` lists the variable, kept beside the variable |
 | Reflection | Code generated at build time, as an annotation processor writes it, which calls the members directly and runs on a JVM too |
 | Hijrah calendar | A JVM |
@@ -60,7 +61,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | File watching | [#428](https://github.com/brolgac/brolga/issues/428) |
 | ACL and DOS file attributes | [#429](https://github.com/brolgac/brolga/issues/429) |
 | `https` in the HTTP client | [#798](https://github.com/brolgac/brolga/issues/798) |
-| Connections through `URL` | [#438](https://github.com/brolgac/brolga/issues/438) |
+| `https` through `URL` | [#942](https://github.com/brolgac/brolga/issues/942) |
 | `javax.crypto` | [#439](https://github.com/brolgac/brolga/issues/439) |
 | XML (DOM, SAX and JAXP) | [#440](https://github.com/brolgac/brolga/issues/440) |
 | JNDI (`javax.naming`) | [#441](https://github.com/brolgac/brolga/issues/441) |

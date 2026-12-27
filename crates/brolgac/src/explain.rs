@@ -1515,7 +1515,12 @@ mod tests {
                 "planned",
                 "Planned",
             ),
-            ("java/net/URL", "openStream", "planned", "Planned"),
+            (
+                "java/net/URLConnection",
+                "getPermission",
+                "undecided",
+                "See #942",
+            ),
             ("java/lang/Class", "forName", "undecided", "See #104"),
             (
                 "java/lang/invoke/MethodHandles$Lookup",
@@ -1574,7 +1579,12 @@ mod tests {
                 "HijrahCalendar",
                 "on purpose",
             ),
-            ("java/net/URL", "openStream", "URIAndURL", "#438"),
+            (
+                "java/net/URLConnection",
+                "getPermission",
+                "URIAndURL",
+                "#942",
+            ),
             (
                 "java/util/concurrent/Executors",
                 "newSingleThreadScheduledExecutor",
@@ -1651,7 +1661,7 @@ mod tests {
         );
         assert_eq!(
             super::cause(
-                &unresolved("java/net/URL", "openConnection", None),
+                &unresolved("java/net/JarURLConnection", "getJarFile", None),
                 &Parents::new()
             ),
             Some("URIAndURL")
