@@ -166,6 +166,16 @@ fn charset_names_match_openjdk() {
     assert_fixture_parity_all_modes("CharsetNames", &[]);
 }
 
+#[test]
+fn coders_of_array_buffers_match_openjdk_and_their_other_buffers() {
+    assert_fixture_parity_all_modes("CoderBlocks", &[]);
+}
+
+#[test]
+fn readers_and_writers_code_text_that_arrives_in_pieces_as_openjdk_does() {
+    assert_fixture_parity_all_modes("CoderStreams", &[]);
+}
+
 /// Looking a charset up by name links no character table.
 #[test]
 fn only_a_program_that_uses_case_or_properties_links_tables_beside_a_charset_name() {

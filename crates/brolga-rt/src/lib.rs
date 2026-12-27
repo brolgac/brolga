@@ -3236,6 +3236,122 @@ pub unsafe extern "C" fn jrt_string_encode_single(
     bulk::narrow_prefix(units, bytes, limit as u16) as i32
 }
 
+/// The `count` elements from `from` of the primitive array `src` and the `room` from `to` of
+/// `dst`, for the charset coders' steps. One check for all of them: a program that prints links
+/// these, and each place that can panic adds its source location to the binary.
+///
+/// # Safety
+/// `src` must be a valid array of `S` and `dst` of `D`, two objects, and nothing may allocate
+/// while the slices are alive.
+unsafe fn coder_ranges<'a, S, D>(
+    src: *const JrtObjectHeader,
+    from: i32,
+    count: i32,
+    dst: *mut JrtObjectHeader,
+    to: i32,
+    room: i32,
+) -> (&'a [S], &'a mut [D]) {
+    // SAFETY: The caller passes valid arrays, whose headers can be read, and the ranges are
+    // checked before the slices are made.
+    unsafe {
+        let src_length = (*(src as *const JrtArrayHeader)).length;
+        let dst_length = (*(dst as *const JrtArrayHeader)).length;
+        assert!(
+            0 <= count
+                && 0 <= from
+                && from <= src_length - count
+                && 0 <= room
+                && 0 <= to
+                && to <= dst_length - room
+        );
+        let src = (src as *const u8).add(ARRAY_PAYLOAD_OFFSET).cast::<S>();
+        let dst = (dst as *mut u8).add(ARRAY_PAYLOAD_OFFSET).cast::<D>();
+        (
+            slice::from_raw_parts(src.add(from as usize), count as usize),
+            slice::from_raw_parts_mut(dst.add(to as usize), room as usize),
+        )
+    }
+}
+
+/// Writes the leading bytes below `limit`, 0x80 or 0x100, among the `count` of the `byte[]` `src`
+/// from `from` into the `char[]` `dst` from `to`, and returns how many there are.
+///
+/// # Safety
+/// `src` must be a valid `byte[]` and `dst` a valid `char[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_bytes_widen_prefix(
+    src: *const JrtObjectHeader,
+    from: i32,
+    dst: *mut JrtObjectHeader,
+    to: i32,
+    count: i32,
+    limit: i32,
+) -> i32 {
+    // SAFETY: Arrays of two element types are two objects, and nothing here allocates.
+    let (bytes, units) = unsafe { coder_ranges(src, from, count, dst, to, count) };
+    bulk::widen_prefix(bytes, units, limit as u16) as i32
+}
+
+/// Writes the leading chars below `limit`, 0x80 or 0x100, among the `count` of the `char[]` `src`
+/// from `from`, which `dst` has room for, into the `byte[]` `dst` from `to` as one byte each, and
+/// returns how many there are.
+///
+/// # Safety
+/// `src` must be a valid `char[]` and `dst` a valid `byte[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_chars_narrow_prefix(
+    src: *const JrtObjectHeader,
+    from: i32,
+    count: i32,
+    dst: *mut JrtObjectHeader,
+    to: i32,
+    limit: i32,
+) -> i32 {
+    // SAFETY: As in `jrt_bytes_widen_prefix`.
+    let (units, bytes) = unsafe { coder_ranges(src, from, count, dst, to, count) };
+    bulk::narrow_prefix(units, bytes, limit as u16) as i32
+}
+
+/// [`bulk::decode_utf8_prefix`] of the `count` bytes of the `byte[]` `src` from `from`, into the
+/// `room` chars of the `char[]` `dst` from `to`. The bytes read are the upper half of the result
+/// and the chars written the lower.
+///
+/// # Safety
+/// `src` must be a valid `byte[]` and `dst` a valid `char[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_utf8_decode_prefix(
+    src: *const JrtObjectHeader,
+    from: i32,
+    count: i32,
+    dst: *mut JrtObjectHeader,
+    to: i32,
+    room: i32,
+) -> i64 {
+    // SAFETY: As in `jrt_bytes_widen_prefix`.
+    let (bytes, units) = unsafe { coder_ranges(src, from, count, dst, to, room) };
+    let (read, written) = bulk::decode_utf8_prefix(bytes, units);
+    (read as i64) << 32 | written as i64
+}
+
+/// [`bulk::encode_utf8_prefix`], with the arguments and result of [`jrt_utf8_decode_prefix`].
+///
+/// # Safety
+/// `src` must be a valid `char[]` and `dst` a valid `byte[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_utf8_encode_prefix(
+    src: *const JrtObjectHeader,
+    from: i32,
+    count: i32,
+    dst: *mut JrtObjectHeader,
+    to: i32,
+    room: i32,
+) -> i64 {
+    // SAFETY: As in `jrt_bytes_widen_prefix`.
+    let (units, bytes) = unsafe { coder_ranges(src, from, count, dst, to, room) };
+    let (read, written) = bulk::encode_utf8_prefix(units, bytes);
+    (read as i64) << 32 | written as i64
+}
+
 /// A new string of the `count` bytes of the `byte[]` `value` from `offset`, each the char of its
 /// value, or null without an exception when a byte is `limit` or more, and `String` decodes them
 /// itself. `limit` is 0x80 or 0x100, and `String` checks the range before calling.
@@ -5234,7 +5350,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 436 } else { 435 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 440 } else { 439 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -5899,6 +6015,26 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             ),
             rt4("jrt_array_fill", jrt_array_fill, MayThrow::No),
             rt5("jrt_array_mismatch", jrt_array_mismatch, MayThrow::No),
+            rt6(
+                "jrt_bytes_widen_prefix",
+                jrt_bytes_widen_prefix,
+                MayThrow::No,
+            ),
+            rt6(
+                "jrt_chars_narrow_prefix",
+                jrt_chars_narrow_prefix,
+                MayThrow::No,
+            ),
+            rt6(
+                "jrt_utf8_decode_prefix",
+                jrt_utf8_decode_prefix,
+                MayThrow::No,
+            ),
+            rt6(
+                "jrt_utf8_encode_prefix",
+                jrt_utf8_encode_prefix,
+                MayThrow::No,
+            ),
             rt3(
                 "jrt_string_encode_single",
                 jrt_string_encode_single,
