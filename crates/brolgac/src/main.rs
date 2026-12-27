@@ -225,6 +225,11 @@ Options of `java`:
   not know does, unless -XX:+IgnoreUnrecognizedVMOptions is in the variable, which skips each
   one and names it on stderr. For java's -ea, build with -ea.
 
+Environment of a built program:
+  BROLGA_GC_PAUSE_REPORT=<file>
+                       at its end, write there the number of garbage collections, the longest
+                       pause and the 99.9th percentile, in nanoseconds.
+
 Diagnostics:
   --why=<class|package>
                        with -o, or with --check and --main, print a chain from the entry
