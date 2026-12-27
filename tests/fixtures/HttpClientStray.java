@@ -23,6 +23,23 @@ public class HttpClientStray {
     /** The serving end of the connection that took the last request. */
     static volatile OutputStream last;
 
+    /** A connection beside the others, and its other end. */
+    static Socket marker;
+    static Socket marked;
+
+    /**
+     * Returns once what this thread wrote before has arrived, without giving up its turn. On macOS
+     * it is still under way when the write returns, but a later byte does not overtake it.
+     */
+    static void arrived() throws IOException {
+        marker.getOutputStream().write(1);
+        InputStream in = marked.getInputStream();
+        while (in.available() == 0) {
+            Thread.onSpinWait();
+        }
+        in.read();
+    }
+
     static byte[] answer(String body) {
         return ("HTTP/1.1 200 OK\r\nContent-Length: " + body.length() + "\r\n\r\n" + body)
                 .getBytes(StandardCharsets.US_ASCII);
@@ -31,6 +48,9 @@ public class HttpClientStray {
     static void serve(Socket socket) {
         try (socket) {
             socket.setTcpNoDelay(true);
+            // The client has closed when this end does. A reset frees the port at once, and macOS
+            // has 16,384 of them for all programs.
+            socket.setSoLinger(true, 0);
             InputStream in = socket.getInputStream();
             OutputStream out = socket.getOutputStream();
             byte[] head = new byte[4096];
@@ -52,6 +72,7 @@ public class HttpClientStray {
                 out.write(own);
                 if (path.startsWith("/many/")) {
                     out.write(stray);
+                    arrived();
                 }
             }
         } catch (IOException ended) {
@@ -63,6 +84,9 @@ public class HttpClientStray {
         try (ServerSocket listening = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
                 HttpClient client = HttpClient.newHttpClient()) {
             String base = "http://127.0.0.1:" + listening.getLocalPort();
+            marker = new Socket(listening.getInetAddress(), listening.getLocalPort());
+            marker.setTcpNoDelay(true);
+            marked = listening.accept();
             Thread.ofVirtual().start(() -> {
                 while (true) {
                     try {
@@ -84,6 +108,7 @@ public class HttpClientStray {
                         last.write(i % 3 == 0
                                 ? "HTTP/1.1 2".getBytes(StandardCharsets.US_ASCII)
                                 : answer("stray"));
+                        arrived();
                     } catch (IOException ended) {
                         // The client has ended the connection already.
                     }

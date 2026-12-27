@@ -3340,8 +3340,8 @@ fn hard_open_file_limit() -> u64 {
     files.rlim_max
 }
 
-/// Runs `OpenFileLimit`, which opens up to `wanted` files and prints its limits, as the shell
-/// script `limits` starts it, on the JVM and compiled, and compares them. `premise` is how the
+/// Runs `fixture`, which opens up to `wanted` files, as the shell script `limits` starts it, on the
+/// JVM and compiled, and compares them. `premise` is how the
 /// JVM's output must begin, or the limits test nothing.
 fn assert_open_files_parity(fixture: &ModalFixture, limits: &str, wanted: u64, premise: &str) {
     let start = ["sh", "-c", limits];
@@ -8624,28 +8624,18 @@ fn the_flow_interfaces_work_as_on_openjdk() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS expectation: the HTTP client has run on Linux alone"
-)]
 fn the_http_client_gets_a_string_on_a_kept_connection() {
     assert_fixture_parity_all_modes("HttpClientGet", &[]);
 }
 
 #[test]
 fn the_http_client_closes_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientDefaults", &[]);
 }
 
 /// Also that a body fails with what `onComplete` threw, where OpenJDK leaves it pending.
 #[test]
 fn the_http_client_completes_a_gathered_body_also_when_it_throws() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientGathered", &[]);
     let (_folder, program) = build_fixture_natively("HttpClientGathered");
     let run = Command::new(program)
@@ -8659,26 +8649,17 @@ fn the_http_client_completes_a_gathered_body_also_when_it_throws() {
 
 #[test]
 fn the_http_client_checks_and_writes_requests_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientRequests", &[]);
 }
 
 #[test]
 fn the_http_client_keeps_and_ends_connections_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientConnections", &[]);
 }
 
 /// Stray bytes, an early answer, a dropped handler and header values that never go out.
 #[test]
 fn the_http_client_refuses_what_could_be_read_two_ways() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "HttpClientStrict",
         include_str!("../../../../tests/fixtures/HttpClientStrict.expected"),
@@ -8687,18 +8668,12 @@ fn the_http_client_refuses_what_could_be_read_two_ways() {
 
 #[test]
 fn the_http_client_reads_answers_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientAnswers", &[]);
 }
 
 /// Framing that two readers in a row could take differently is refused (RFC 9112).
 #[test]
 fn the_http_client_refuses_ambiguous_answers() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     let (_folder, program) = build_fixture_natively("HttpClientAnswers");
     let run = Command::new(program)
         .arg("strict")
@@ -8712,9 +8687,6 @@ fn the_http_client_refuses_ambiguous_answers() {
 /// An `https` address builds and fails as the program runs.
 #[test]
 fn the_http_client_fails_an_https_request_as_it_runs() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "HttpClientHttps",
         include_str!("../../../../tests/fixtures/HttpClientHttps.expected"),
@@ -8723,18 +8695,12 @@ fn the_http_client_fails_an_https_request_as_it_runs() {
 
 #[test]
 fn the_http_client_follows_redirects_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientRedirects", &[]);
 }
 
 /// An `https` target, no `Location` and a URI with no host each fail with a reason.
 #[test]
 fn the_http_client_says_why_it_cannot_follow_a_redirect() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     let (_folder, program) = build_fixture_natively("HttpClientRedirects");
     let run = Command::new(program)
         .arg("strict")
@@ -8747,17 +8713,11 @@ fn the_http_client_says_why_it_cannot_follow_a_redirect() {
 
 #[test]
 fn the_http_client_sends_without_waiting_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientAsync", &[]);
 }
 
 #[test]
 fn the_http_client_streams_bodies_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientStreams", &[]);
 }
 
@@ -8765,18 +8725,12 @@ fn the_http_client_streams_bodies_as_openjdk_does() {
 /// connection and the file are left in order.
 #[test]
 fn the_http_client_ends_a_failed_body_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientFailures", &[]);
 }
 
 /// A `mapping` that reads its stream ends also inside another subscriber.
 #[test]
 fn the_http_client_runs_a_wrapped_mapping_beside_its_stream() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     let (_folder, program) = build_fixture_natively("HttpClientFailures");
     let run = Command::new(program)
         .arg("wrapped")
@@ -8789,26 +8743,17 @@ fn the_http_client_runs_a_wrapped_mapping_beside_its_stream() {
 
 #[test]
 fn the_http_client_writes_through_a_link_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientDownloadLinks", &[]);
 }
 
 #[test]
 fn the_http_client_goes_through_proxies_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientProxy", &[]);
 }
 
 /// A selector the program has set is asked by a plain socket, which cannot speak SOCKS.
 #[test]
 fn a_socket_refuses_a_socks_proxy_from_the_default_selector() {
-    if !on_linux("needs a macOS expectation: a SOCKS setting has run on Linux alone") {
-        return;
-    }
     let (_folder, program) = build_fixture_natively("HttpClientProxy");
     let run = Command::new(program)
         .arg("sockets")
@@ -8821,18 +8766,12 @@ fn a_socket_refuses_a_socks_proxy_from_the_default_selector() {
 
 #[test]
 fn a_set_socks_proxy_host_is_refused_where_openjdk_would_use_it() {
-    if !on_linux("needs a macOS expectation: a SOCKS setting has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("SocketSocks", &[]);
 }
 
 /// The loopback address of IPv6 goes directly under a set `socksProxyHost`.
 #[test]
 fn a_set_socks_proxy_host_leaves_ipv6_loopback_direct() {
-    if !on_linux("needs a macOS expectation: a SOCKS setting has run on Linux alone") {
-        return;
-    }
     let (_folder, program) = build_fixture_natively("SocketSocks");
     let run = Command::new(program)
         .arg("own")
@@ -8845,26 +8784,17 @@ fn a_set_socks_proxy_host_leaves_ipv6_loopback_direct() {
 
 #[test]
 fn cookies_are_parsed_kept_and_sent_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientCookies", &[]);
 }
 
 #[test]
 fn a_client_authenticates_to_servers_and_proxies_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientAuthentication", &[]);
 }
 
 /// A stored domain takes in whole labels, and an address only itself.
 #[test]
 fn a_cookie_domain_takes_in_no_part_of_a_label() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     let (_folder, program) = build_fixture_natively("HttpClientCookies");
     let run = Command::new(program)
         .arg("domains")
@@ -8878,9 +8808,6 @@ fn a_cookie_domain_takes_in_no_part_of_a_label() {
 /// A long header and many stored cookies or directories take time in proportion to their number.
 #[test]
 fn cookies_and_passwords_cost_in_proportion_to_their_length() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     let (_folder, program) = build_fixture_natively("HttpClientCookies");
     let run = Command::new(program)
         .arg("cost")
@@ -8899,27 +8826,18 @@ fn cookies_and_passwords_cost_in_proportion_to_their_length() {
 /// Before a redirect or a login's resend, only a short body is read.
 #[test]
 fn the_http_client_reads_little_of_an_answer_it_follows() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientDrain", &[]);
 }
 
 /// A subscriber whose items the library holds back hears of a failure between two calls.
 #[test]
 fn the_http_client_calls_a_subscriber_one_at_a_time() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientSubscriberCalls", &[]);
 }
 
 /// The server chooses a download's name, so only a plain `filename` of an attachment is taken.
 #[test]
 fn the_http_client_takes_a_download_name_only_from_its_own_parameter() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     let (_folder, program) = build_fixture_natively("HttpClientStreams");
     let run = Command::new(program)
         .arg("strict")
@@ -8933,9 +8851,6 @@ fn the_http_client_takes_a_download_name_only_from_its_own_parameter() {
 /// What a peer sends past an answer is never the next request's.
 #[test]
 fn the_http_client_never_hands_stray_bytes_to_the_next_request() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "HttpClientStray",
         include_str!("../../../../tests/fixtures/HttpClientStray.expected"),
@@ -8945,9 +8860,6 @@ fn the_http_client_never_hands_stray_bytes_to_the_next_request() {
 /// Every limit counts what was received, and a stream behind a publisher is closed once.
 #[test]
 fn the_http_client_limits_what_it_reads_and_closes_what_it_opens() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "HttpClientLimits",
         include_str!("../../../../tests/fixtures/HttpClientLimits.expected"),
@@ -8956,18 +8868,24 @@ fn the_http_client_limits_what_it_reads_and_closes_what_it_opens() {
 
 #[test]
 fn the_http_client_takes_and_hands_out_bodies_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientBodies", &[]);
 }
 
 #[test]
 fn the_http_client_ends_exchanges_as_openjdk_does() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpClientLifecycle", &[]);
+}
+
+/// Only a connect that was tried and failed is a `ConnectException`.
+#[test]
+fn the_http_client_without_a_file_descriptor_fails_with_no_connect_exception() {
+    hard_open_file_limit();
+    assert_open_files_parity(
+        &ModalFixture::new("HttpClientOpenFiles"),
+        "ulimit -n 256 && exec \"$0\" \"$@\"",
+        2000,
+        "before: status 204\nno descriptor left true: another IOException\nafter: status 204\n",
+    );
 }
 
 /// A client that only reads strings carries none of the stream subscriber, the request body
@@ -8976,9 +8894,6 @@ fn the_http_client_ends_exchanges_as_openjdk_does() {
 fn the_http_client_links_only_what_a_program_asks_for() {
     use object::{Object, ObjectSymbol};
 
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     let work = TempDir::new().expect("temp dir");
     let client = "public class Gets { public static void main(String[] args) throws Exception { \
          System.out.println(java.net.http.HttpClient.newHttpClient().send(\
@@ -9031,9 +8946,6 @@ fn the_http_client_links_only_what_a_program_asks_for() {
 /// Native output: the number of each answer is its own check.
 #[test]
 fn the_http_client_gives_each_of_many_exchanges_its_own_answer() {
-    if !on_linux("needs a macOS expectation: the HTTP client has run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "HttpClientStress",
         include_str!("../../../../tests/fixtures/HttpClientStress.expected"),
@@ -9267,6 +9179,9 @@ fn the_http_server_matches_every_spelling_of_a_path_as_openjdk_does() {
 fn pieces_step() -> &'static str {
     if under_gc_stress() || under_asan() {
         "32"
+    } else if platform::PORTS_RUN_OUT {
+        // Each request takes a port.
+        "8"
     } else {
         "1"
     }
@@ -9387,9 +9302,6 @@ fn the_http_server_holds_nothing_once_its_exchanges_are_over() {
 /// Connections that begin to wait, go on, and leave, against a limit of two that may wait.
 #[test]
 fn the_http_server_keeps_no_more_idle_connections_than_its_limit() {
-    if !on_linux("needs a macOS expectation: idle connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("HttpServerIdle", &[]);
 }
 

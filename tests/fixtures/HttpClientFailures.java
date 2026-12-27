@@ -6,6 +6,7 @@ import java.net.http.HttpResponse.BodySubscribers;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.*;
 import java.util.concurrent.*;
@@ -98,10 +99,43 @@ public class HttpClientFailures {
         public void onComplete() { log.add("complete"); if (when.equals("after")) act(); }
     }
 
-    static int openOn(String end) {
+    /** The device and number of a file. */
+    static String key(Path file) throws IOException {
+        return Files.readAttributes(file, BasicFileAttributes.class).fileKey().toString();
+    }
+
+    /** Whether a descriptor has the device of its file. On macOS it has another one. */
+    static final boolean DEVICES = devices();
+
+    static boolean devices() {
+        try {
+            Path file = Files.createTempFile("device", ".txt");
+            try (var out = new FileOutputStream(file.toFile())) {
+                String key = key(file);
+                for (String fd : new File("/dev/fd").list()) {
+                    try { if (key(Path.of("/dev/fd", fd)).equals(key)) return true; }
+                    catch (IOException e) { }
+                }
+                return false;
+            } finally {
+                Files.delete(file);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** What tells a file from the others, and its descriptors have too. */
+    static String number(Path file) throws IOException {
+        String key = key(file);
+        return DEVICES ? key : key.substring(key.indexOf("ino="));
+    }
+
+    /** How many descriptors are open on the file with this number. */
+    static int openOn(String number) {
         int count = 0;
-        for (String fd : new File("/proc/self/fd").list()) {
-            try { if (Files.readSymbolicLink(Path.of("/proc/self/fd", fd)).toString().endsWith(end)) count++; }
+        for (String fd : new File("/dev/fd").list()) {
+            try { if (number(Path.of("/dev/fd", fd)).equals(number)) count++; }
             catch (IOException e) { }
         }
         return count;
@@ -242,13 +276,18 @@ public class HttpClientFailures {
 
         System.out.println("-- files");
         Path held = Files.createTempFile("held", ".txt");
+        String heldNumber = number(held);
         try (var out = new FileOutputStream(held.toFile())) {
-            System.out.println("control " + openOn(held.getFileName().toString()));
+            System.out.println("control " + openOn(heldNumber));
         }
-        System.out.println("closed " + openOn(held.getFileName().toString()));
+        System.out.println("closed " + openOn(heldNumber));
         Files.delete(held);
-        run("full", BodyHandlers.ofFile(Path.of("/dev/full"), StandardOpenOption.WRITE), null);
-        System.out.println("open " + openOn("/dev/full"));
+        Path full = Path.of("/dev/full");
+        // macOS has no such device.
+        if (Files.exists(full)) {
+            run("full", BodyHandlers.ofFile(full, StandardOpenOption.WRITE), null);
+            System.out.println("open " + openOn(number(full)));
+        }
         Path dir = Files.createTempDirectory("hcu");
         Path shut = Files.createDirectory(dir.resolve("shut"));
         var made = BodyHandlers.ofFileDownload(shut, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -264,22 +303,23 @@ public class HttpClientFailures {
         run("gone file", BodyHandlers.ofFile(gone.resolve("x")), null);
         Path mid = Files.createDirectory(dir.resolve("mid"));
         var h = BodyHandlers.ofFile(mid.resolve("x"));
+        var deleted = new CopyOnWriteArrayList<String>();
         run("gone during", i -> BodySubscribers.mapping(new HttpResponse.BodySubscriber<Path>() {
             final HttpResponse.BodySubscriber<Path> to = h.apply(i);
             public CompletionStage<Path> getBody() { return to.getBody(); }
             public void onSubscribe(Flow.Subscription s) { to.onSubscribe(s); }
             public void onNext(List<ByteBuffer> l) {
-                try { Files.deleteIfExists(mid.resolve("x")); Files.deleteIfExists(mid); } catch (IOException e) { System.out.println(e); }
+                try { if (Files.exists(mid.resolve("x"))) deleted.add(number(mid.resolve("x"))); Files.deleteIfExists(mid.resolve("x")); Files.deleteIfExists(mid); } catch (IOException e) { System.out.println(e); }
                 to.onNext(l);
             }
             public void onError(Throwable e) { to.onError(e); }
             public void onComplete() { to.onComplete(); }
         }, p -> "exists " + Files.exists(p)), null);
-        System.out.println("open " + openOn("/x (deleted)"));
+        System.out.println("open " + deleted.stream().map(HttpClientFailures::openOn).toList());
 
         Path cut = Files.createDirectory(dir.resolve("cut"));
         run("/cut", "cut off", BodyHandlers.ofFile(cut.resolve("y")), null);
-        System.out.println("open " + openOn("/cut/y") + " holds " + Files.readString(cut.resolve("y")));
+        System.out.println("open " + openOn(number(cut.resolve("y"))) + " holds " + Files.readString(cut.resolve("y")));
         System.out.println("-- mapping thread");
         var exec = Executors.newSingleThreadExecutor(r -> { Thread t = new Thread(r, "mine"); t.setDaemon(true); return t; });
         for (boolean own : new boolean[] {true, false}) {

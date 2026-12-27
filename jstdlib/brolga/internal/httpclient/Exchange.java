@@ -6,6 +6,7 @@ import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ProtocolException;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -337,6 +338,7 @@ final class Exchange<T> implements Runnable {
             lock.unlock();
         }
         adopt(fresh);
+        boolean created = false;
         try {
             InetSocketAddress proxy = message.proxy;
             String name = proxy != null ? proxy.getHostString() : message.host;
@@ -349,6 +351,8 @@ final class Exchange<T> implements Runnable {
                     .orElse(0);
             InetAddress address = proxy != null && !proxy.isUnresolved()
                     ? proxy.getAddress() : InetAddress.getByName(name);
+            fresh.create();
+            created = true;
             fresh.open(address, proxy != null ? proxy.getPort() : message.port, millis);
         } catch (SocketTimeoutException late) {
             check();
@@ -357,6 +361,14 @@ final class Exchange<T> implements Runnable {
             check();
             ConnectException failed = new ConnectException();
             failed.initCause(refused);
+            throw failed;
+        } catch (SocketException other) {
+            check();
+            if (!created) {
+                throw other;
+            }
+            ConnectException failed = new ConnectException(other.getMessage());
+            failed.initCause(other);
             throw failed;
         }
         lock.lock();
