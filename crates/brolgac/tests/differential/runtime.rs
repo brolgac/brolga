@@ -81,6 +81,46 @@ fn heap_phases_peak_resident_memory_stays_below_300_mib() {
     assert!(kib < 300 * 1024, "peak RSS {kib} KiB exceeds 300 MiB");
 }
 
+/// Large arrays that a program has dropped are not resident beside a heap at its maximum, whatever
+/// their sizes. macOS's C library keeps them.
+#[test]
+fn dropped_arrays_of_many_sizes_stay_within_the_heap_maximum() {
+    stays_below_250_mib("LargeArraysOfManySizes", &[("BROLGA_MAX_HEAP", "200m")]);
+}
+
+/// The same for the memory of closed arenas, which no maximum covers.
+#[test]
+fn closed_arenas_of_many_sizes_leave_no_memory_behind() {
+    stays_below_250_mib("LargeArenasOfManySizes", &[]);
+}
+
+/// A block goes back the way it came, whatever was opened and closed around it.
+#[test]
+fn arenas_closed_out_of_order_keep_the_blocks_of_the_others() {
+    assert_fixture_parity_all_modes("ArenasClosedOutOfOrder", &[]);
+}
+
+/// Compares `class_name` with the JVM and holds the built program's peak memory to 250 MiB.
+fn stays_below_250_mib(class_name: &str, env: &[(&str, &str)]) {
+    use test_program::{RunLimits, run_with_limits};
+
+    assert_fixture_parity_all_modes(class_name, env);
+    if under_asan() {
+        // It holds freed blocks back to find a late use.
+        return;
+    }
+    let (_dir, exe) = build_fixture_natively(class_name);
+    let mut command = Command::new(&exe);
+    command.envs(env.iter().copied());
+    let limits = RunLimits {
+        memory_mib: 250,
+        ..RunLimits::for_command(&command)
+    };
+    let output = run_with_limits(&mut command, class_name, Stdio::null(), limits)
+        .unwrap_or_else(|exceeded| panic!("{exceeded}"));
+    assert!(output.status.success(), "{output:?}");
+}
+
 /// `BROLGA_GC_PAUSE_REPORT` names a file that gets the pause summary, both when `main` returns and
 /// on `System.exit`, and the program's output is the same with it.
 #[test]

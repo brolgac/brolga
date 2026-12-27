@@ -158,6 +158,97 @@ pub(crate) fn seek_moves(fd: libc::c_int) -> bool {
     mode & libc::S_IFMT != libc::S_IFCHR
 }
 
+/// The largest block that the C library is asked for. macOS's keeps freed blocks above this size
+/// resident, without a bound on their sum when their sizes differ. A sanitizer and Miri have to see
+/// every block.
+#[cfg(all(target_os = "macos", not(any(jrt_asan, miri))))]
+const LARGEST_LIBRARY_BLOCK: usize = 2 << 20;
+
+/// Whether a block of `size` bytes gets a mapping of its own from the runtime, so that freeing it
+/// returns the memory at once.
+#[cfg(all(target_os = "macos", not(any(jrt_asan, miri))))]
+pub(crate) const fn has_own_mapping(size: usize) -> bool {
+    size > LARGEST_LIBRARY_BLOCK
+}
+
+/// Whether a block of `size` bytes gets a mapping of its own from the runtime. glibc maps a large
+/// block itself, or gives the memory back when asked.
+#[cfg(not(all(target_os = "macos", not(any(jrt_asan, miri)))))]
+pub(crate) const fn has_own_mapping(_size: usize) -> bool {
+    false
+}
+
+/// Unmaps a block of `size` bytes that has a mapping of its own.
+///
+/// # Safety
+/// `block` is the start of a mapping of `size` bytes, and nothing uses it afterwards.
+pub(crate) unsafe fn unmap_block(block: *mut c_void, size: usize) {
+    // SAFETY: This call has no preconditions.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    let page = usize::try_from(page).expect("the system knows its page size");
+    // SAFETY: The caller is done with the mapping, which covers whole pages.
+    let unmapped = unsafe { libc::munmap(block, size.next_multiple_of(page)) };
+    debug_assert_eq!(unmapped, 0, "a whole mapping can be unmapped");
+}
+
+/// Blocks outside the heap that have mappings of their own, with the size of each. Whoever frees one
+/// knows its address only.
+#[cfg(target_os = "macos")]
+pub(crate) mod mapped_blocks {
+    use std::sync::{Mutex, PoisonError};
+
+    /// Each block's address and size, by address.
+    static MAPPED: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+
+    /// Maps `size` zeroed bytes, or returns null when the system refuses. A `permanent` block is
+    /// never freed, so it is not noted.
+    pub(crate) fn map(size: usize, permanent: bool) -> *mut libc::c_void {
+        let mut mapped = MAPPED.lock().unwrap_or_else(PoisonError::into_inner);
+        if !permanent && mapped.try_reserve(1).is_err() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: A private anonymous mapping at an address the kernel picks overlaps nothing.
+        let block = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        if block == libc::MAP_FAILED {
+            return std::ptr::null_mut();
+        }
+        if !permanent {
+            let at = mapped.partition_point(|&(address, _)| address < block.addr());
+            mapped.insert(at, (block.addr(), size));
+        }
+        block
+    }
+
+    /// Unmaps `block` if [`map`] noted it, and says whether it did.
+    ///
+    /// # Safety
+    /// Nothing uses `block` afterwards if [`map`] returned it.
+    pub(crate) unsafe fn unmap(block: *mut libc::c_void) -> bool {
+        // No page of macOS is smaller, so most blocks of the C library need no search.
+        if !block.addr().is_multiple_of(4096) {
+            return false;
+        }
+        let mut mapped = MAPPED.lock().unwrap_or_else(PoisonError::into_inner);
+        let Ok(at) = mapped.binary_search_by_key(&block.addr(), |&(address, _)| address) else {
+            return false;
+        };
+        // The entry goes first, because a later block can get the same address.
+        let (_, size) = mapped.remove(at);
+        // SAFETY: `map` made this mapping of `size` bytes, and the caller is done with it.
+        unsafe { super::unmap_block(block, size) };
+        true
+    }
+}
+
 /// The version of macOS, such as `27.2`. `uname` has the kernel's.
 #[cfg(target_os = "macos")]
 pub(crate) fn product_version() -> Option<Vec<u8>> {

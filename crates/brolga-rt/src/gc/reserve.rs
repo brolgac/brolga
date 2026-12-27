@@ -179,7 +179,7 @@ fn release_large(state: &mut GcState) {
             system_dealloc(large.cast(), large_layout(size));
             state.large_bytes -= size;
             state.reserve.large_bytes -= size;
-            state.freed_bytes += size;
+            state.freed_bytes += heap_limit::kept_bytes(size);
             large = next;
         }
         #[cfg(test)]
