@@ -437,6 +437,12 @@ fn inflater_stream_skip_matches_openjdk() {
     assert_fixture_parity_all_modes("InflaterSkip", &[]);
 }
 
+/// Each way to read, meeting damaged data, and every call after it.
+#[test]
+fn inflater_streams_answer_after_damage_as_openjdk_does() {
+    assert_fixture_parity_all_modes("InflaterDamage", &[]);
+}
+
 #[test]
 fn closing_an_inflater_stream_that_fails_matches_openjdk() {
     assert_fixture_parity_all_modes("InflaterClose", &[]);
