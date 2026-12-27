@@ -9440,6 +9440,15 @@ fn the_http_server_holds_nothing_once_its_exchanges_are_over() {
     assert_eq!(cases.lines().count(), 76, "{text}");
 }
 
+/// Connections that begin to wait, go on, and leave, against a limit of two that may wait.
+#[test]
+fn the_http_server_keeps_no_more_idle_connections_than_its_limit() {
+    if !on_linux("needs a macOS expectation: idle connections have run on Linux alone") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpServerIdle", &[]);
+}
+
 /// The floor rate's cap, kept connections, trailer limits and draining connections. The waits
 /// are shortened through `TestHooks`, so the fixture compiles against a stand-in for it.
 #[test]
