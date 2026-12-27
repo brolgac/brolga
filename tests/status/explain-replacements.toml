@@ -121,6 +121,10 @@ page = "HttpServer"
 code = true
 
 [[replacement]]
+page = "HttpClient"
+code = true
+
+[[replacement]]
 page = "Jar"
 code = true
 

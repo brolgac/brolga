@@ -100,6 +100,14 @@ pub(super) fn call(fd: RawFd, request: Request, timeout: u64) -> Result<Output<O
             connect(fd, address, deadline)?;
             Ok(Output::Done)
         }
+        Request::Readable => {
+            match deadline {
+                Some(deadline) => wait_until(fd, libc::POLLIN, deadline)?,
+                // With no deadline there is no `recv` to block in, so `poll` waits.
+                None => while !sys::readable_within(fd, -1).map_err(os)? {},
+            }
+            Ok(Output::Done)
+        }
         Request::Read(into) => {
             wait(libc::POLLIN)?;
             // SAFETY: The buffer is valid for its length.

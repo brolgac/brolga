@@ -333,7 +333,8 @@ pub unsafe extern "C" fn jrt_net_connect(
     }
 }
 
-/// How many bytes were read into `buf`, 0 at the end of the stream. `len` is not 0.
+/// How many bytes were read into `buf`, 0 at the end of the stream. With `len` 0 it waits until a
+/// read would not, takes nothing and returns 0.
 ///
 /// # Safety
 ///
@@ -351,10 +352,14 @@ pub unsafe extern "C" fn jrt_net_read(
         Ok((on, _)) => on,
         Err(code) => return code,
     };
-    // SAFETY: The caller's, and the call keeps the array alive.
-    let request = Request::Read(unsafe { range(buf, off, len) });
+    let request = match len {
+        0 => Request::Readable,
+        // SAFETY: The caller's, and the call keeps the array alive.
+        _ => Request::Read(unsafe { range(buf, off, len) }),
+    };
     let roots = [buf, ptr::null_mut()];
     match call(on, Direction::In, request, timeout, virtual_thread, roots) {
+        Ok(Output::Done) => 0,
         Ok(Output::Count(count)) => i32::try_from(count).expect("at most len"),
         Ok(other) => panic!("a read gave {other:?}"),
         Err(failure) => code(failure),

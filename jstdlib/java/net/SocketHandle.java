@@ -171,6 +171,11 @@ final class SocketHandle {
         return NativeSockets.read(handle(), buffer, offset, length, timeout, onVirtualThread());
     }
 
+    /** Waits until a read would not; 0, or a failure as {@link #read} gives it. */
+    int awaitReadable(int timeout) throws SocketException {
+        return NativeSockets.read(handle(), new byte[0], 0, 0, timeout, onVirtualThread());
+    }
+
     void write(byte[] buffer, int offset, int length) throws IOException {
         int result = NativeSockets.write(handle(), buffer, offset, length, onVirtualThread());
         if (result < 0) {

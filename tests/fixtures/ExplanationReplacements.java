@@ -2,6 +2,9 @@ import com.sun.net.httpserver.HttpServer;
 import java.lang.reflect.TypeVariable;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.io.InputStream;
 import java.text.DateFormat;
 import java.lang.reflect.ParameterizedType;
@@ -272,6 +275,16 @@ public class ExplanationReplacements {
     }
     // END replacement: URIAndURL
 
+    // BEGIN replacement: HttpClient
+    static void exampleHttpClient() throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:8080/")).build();
+        HttpClient client = HttpClient.newHttpClient();
+        CompletableFuture<Void> printed = client.sendAsync(request, HttpResponse.BodyHandlers.ofLines())
+                .thenAccept(response -> response.body().forEach(System.out::println));
+        printed.cancel(true);
+    }
+    // END replacement: HttpClient
+
     // BEGIN replacement: HttpServer
     static void exampleHttpServer() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -359,6 +372,7 @@ public class ExplanationReplacements {
         exampleURIAndURL();
         exampleSockets();
         exampleHttpServer();
+        exampleHttpClient();
         exampleJar();
         exampleJMX();
         exampleObservable();

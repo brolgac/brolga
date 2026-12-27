@@ -8625,6 +8625,428 @@ fn the_http_server_answers_byte_for_byte_as_openjdk_does() {
 }
 
 #[test]
+fn the_flow_interfaces_work_as_on_openjdk() {
+    assert_fixture_parity_all_modes("FlowInterfaces", &[]);
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: sockets are refused there"
+)]
+fn the_http_client_gets_a_string_on_a_kept_connection() {
+    assert_fixture_parity_all_modes("HttpClientGet", &[]);
+}
+
+#[test]
+fn the_http_client_closes_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientDefaults", &[]);
+}
+
+/// Also that a body fails with what `onComplete` threw, where OpenJDK leaves it pending.
+#[test]
+fn the_http_client_completes_a_gathered_body_also_when_it_throws() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientGathered", &[]);
+    let (_folder, program) = build_fixture_natively("HttpClientGathered");
+    let run = Command::new(program)
+        .arg("after")
+        .test_output("the bodies after a throw");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        include_str!("../../../../tests/fixtures/HttpClientGathered.expected"),
+    );
+}
+
+#[test]
+fn the_http_client_checks_and_writes_requests_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientRequests", &[]);
+}
+
+#[test]
+fn the_http_client_keeps_and_ends_connections_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientConnections", &[]);
+}
+
+/// Stray bytes, an early answer, a dropped handler and header values that never go out.
+#[test]
+fn the_http_client_refuses_what_could_be_read_two_ways() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_native_output_all_modes(
+        "HttpClientStrict",
+        include_str!("../../../../tests/fixtures/HttpClientStrict.expected"),
+    );
+}
+
+#[test]
+fn the_http_client_reads_answers_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientAnswers", &[]);
+}
+
+/// Framing that two readers in a row could take differently is refused (RFC 9112).
+#[test]
+fn the_http_client_refuses_ambiguous_answers() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpClientAnswers");
+    let run = Command::new(program)
+        .arg("strict")
+        .test_output("the refusing client");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        include_str!("../../../../tests/fixtures/HttpClientAnswers.expected"),
+    );
+}
+
+/// An `https` address builds and fails as the program runs.
+#[test]
+fn the_http_client_fails_an_https_request_as_it_runs() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_native_output_all_modes(
+        "HttpClientHttps",
+        include_str!("../../../../tests/fixtures/HttpClientHttps.expected"),
+    );
+}
+
+#[test]
+fn the_http_client_follows_redirects_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientRedirects", &[]);
+}
+
+/// An `https` target, no `Location` and a URI with no host each fail with a reason.
+#[test]
+fn the_http_client_says_why_it_cannot_follow_a_redirect() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpClientRedirects");
+    let run = Command::new(program)
+        .arg("strict")
+        .test_output("the refusing client");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        include_str!("../../../../tests/fixtures/HttpClientRedirects.expected"),
+    );
+}
+
+#[test]
+fn the_http_client_sends_without_waiting_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientAsync", &[]);
+}
+
+#[test]
+fn the_http_client_streams_bodies_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientStreams", &[]);
+}
+
+/// What a paced subscriber, a file that cannot be written and `mapping` do, and that the
+/// connection and the file are left in order.
+#[test]
+fn the_http_client_ends_a_failed_body_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientFailures", &[]);
+}
+
+/// A `mapping` that reads its stream ends also inside another subscriber.
+#[test]
+fn the_http_client_runs_a_wrapped_mapping_beside_its_stream() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpClientFailures");
+    let run = Command::new(program)
+        .arg("wrapped")
+        .test_output("the wrapped mapping");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        include_str!("../../../../tests/fixtures/HttpClientFailures.expected"),
+    );
+}
+
+#[test]
+fn the_http_client_writes_through_a_link_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientDownloadLinks", &[]);
+}
+
+#[test]
+fn the_http_client_goes_through_proxies_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientProxy", &[]);
+}
+
+/// A selector the program has set is asked by a plain socket, which cannot speak SOCKS.
+#[test]
+fn a_socket_refuses_a_socks_proxy_from_the_default_selector() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpClientProxy");
+    let run = Command::new(program)
+        .arg("sockets")
+        .test_output("sockets under a selector");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        include_str!("../../../../tests/fixtures/HttpClientProxy.expected"),
+    );
+}
+
+#[test]
+fn a_set_socks_proxy_host_is_refused_where_openjdk_would_use_it() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("SocketSocks", &[]);
+}
+
+/// The loopback address of IPv6 goes directly under a set `socksProxyHost`.
+#[test]
+fn a_set_socks_proxy_host_leaves_ipv6_loopback_direct() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("SocketSocks");
+    let run = Command::new(program)
+        .arg("own")
+        .test_output("sockets to ::1");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        include_str!("../../../../tests/fixtures/SocketSocks.expected"),
+    );
+}
+
+#[test]
+fn cookies_are_parsed_kept_and_sent_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientCookies", &[]);
+}
+
+#[test]
+fn a_client_authenticates_to_servers_and_proxies_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientAuthentication", &[]);
+}
+
+/// A stored domain takes in whole labels, and an address only itself.
+#[test]
+fn a_cookie_domain_takes_in_no_part_of_a_label() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpClientCookies");
+    let run = Command::new(program)
+        .arg("domains")
+        .test_output("cookie domains");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        include_str!("../../../../tests/fixtures/HttpClientCookies.expected"),
+    );
+}
+
+/// A long header and many stored cookies or directories take time in proportion to their number.
+#[test]
+fn cookies_and_passwords_cost_in_proportion_to_their_length() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpClientCookies");
+    let run = Command::new(program)
+        .arg("cost")
+        // Collecting at every allocation is another cost, and grows with the heap.
+        .env_remove("JRT_GC_STRESS")
+        .test_output("cookie cost");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "a header of attributes without values, a=b in proportion\n\
+         stored 100000 100000\nleft 50000\nadding and removing cookies in proportion\n\
+         head over a million true\njoining a handler's values in proportion\n\
+         200\nlooking up a password for a deep path in proportion\n"
+    );
+}
+
+/// Before a redirect or a login's resend, only a short body is read.
+#[test]
+fn the_http_client_reads_little_of_an_answer_it_follows() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientDrain", &[]);
+}
+
+/// A subscriber whose items the library holds back hears of a failure between two calls.
+#[test]
+fn the_http_client_calls_a_subscriber_one_at_a_time() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientSubscriberCalls", &[]);
+}
+
+/// The server chooses a download's name, so only a plain `filename` of an attachment is taken.
+#[test]
+fn the_http_client_takes_a_download_name_only_from_its_own_parameter() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("HttpClientStreams");
+    let run = Command::new(program)
+        .arg("strict")
+        .test_output("the refusing client");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        include_str!("../../../../tests/fixtures/HttpClientStreams.expected"),
+    );
+}
+
+/// What a peer sends past an answer is never the next request's.
+#[test]
+fn the_http_client_never_hands_stray_bytes_to_the_next_request() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_native_output_all_modes(
+        "HttpClientStray",
+        include_str!("../../../../tests/fixtures/HttpClientStray.expected"),
+    );
+}
+
+/// Every limit counts what was received, and a stream behind a publisher is closed once.
+#[test]
+fn the_http_client_limits_what_it_reads_and_closes_what_it_opens() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_native_output_all_modes(
+        "HttpClientLimits",
+        include_str!("../../../../tests/fixtures/HttpClientLimits.expected"),
+    );
+}
+
+#[test]
+fn the_http_client_takes_and_hands_out_bodies_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientBodies", &[]);
+}
+
+#[test]
+fn the_http_client_ends_exchanges_as_openjdk_does() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_fixture_parity_all_modes("HttpClientLifecycle", &[]);
+}
+
+/// A client that only reads strings carries none of the stream subscriber, the request body
+/// publishers or the regular expressions, and a server carries none of the client.
+#[test]
+fn the_http_client_links_only_what_a_program_asks_for() {
+    use object::{Object, ObjectSymbol};
+
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    let work = TempDir::new().expect("temp dir");
+    let client = "public class Gets { public static void main(String[] args) throws Exception { \
+         System.out.println(java.net.http.HttpClient.newHttpClient().send(\
+         java.net.http.HttpRequest.newBuilder(java.net.URI.create(args[0])).build(), \
+         java.net.http.HttpResponse.BodyHandlers.ofString()).body()); } }";
+    let server = "public class Serves { public static void main(String[] args) throws Exception { \
+         com.sun.net.httpserver.HttpServer.create(\
+         new java.net.InetSocketAddress(0), 0).start(); } }";
+    for (class, source, absent) in [
+        (
+            "Gets",
+            client,
+            &[
+                "Subscribers_24Streamed",
+                "httpclient_Publishers",
+                "java_util_regex",
+                "com_sun_net_httpserver",
+            ][..],
+        ),
+        (
+            "Serves",
+            server,
+            &["brolga_internal_httpclient", "java_net_http"][..],
+        ),
+    ] {
+        let path = work.path().join(format!("{class}.java"));
+        fs::write(&path, source).expect("write the source");
+        let (_classes, binaries) = javac_with_stdlib(&[path]);
+        let exe = work.path().join(class);
+        let opt = OptConfig {
+            symbols: brolgac::Symbols::Kept,
+            ..test_build(OptConfig::all_enabled())
+        };
+        compile_program_to_executable_with_opts(&binaries, class, runtime_staticlib(), &exe, opt)
+            .expect("compiles");
+        let bytes = fs::read(&exe).expect("read the executable");
+        let file = object::File::parse(&*bytes).expect("an ELF file");
+        for part in absent {
+            let linked: Vec<&str> = file
+                .symbols()
+                .filter_map(|s| s.name().ok())
+                .filter(|name| name.starts_with("jm_") && name.contains(part))
+                .take(3)
+                .collect();
+            assert!(linked.is_empty(), "{class} links {part}: {linked:?}");
+        }
+    }
+}
+
+/// Native output: the number of each answer is its own check.
+#[test]
+fn the_http_client_gives_each_of_many_exchanges_its_own_answer() {
+    if !on_linux("needs a macOS port: sockets are refused there") {
+        return;
+    }
+    assert_native_output_all_modes(
+        "HttpClientStress",
+        include_str!("../../../../tests/fixtures/HttpClientStress.expected"),
+    );
+}
+
+#[test]
 #[cfg_attr(
     not(target_os = "linux"),
     ignore = "needs a macOS port: sockets are refused there"

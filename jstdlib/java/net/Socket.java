@@ -8,6 +8,8 @@ import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 
 import brolga.internal.NativeSockets;
+import brolga.internal.ReadWait;
+import brolga.internal.SocksCheck;
 
 /**
  * A TCP connection. The system's socket is opened by the first method that needs it, so that
@@ -169,6 +171,14 @@ public class Socket implements java.io.Closeable {
                 // does not count (probe `Wild`).
                 target = InetAddress.getLocalHost();
             }
+            SocksCheck check = SocksCheck.installed;
+            if (!(this instanceof SocksCheck.Direct)) {
+                if (check != null) {
+                    check.check(to);
+                } else {
+                    refuseSocksProperty(to.getHostString());
+                }
+            }
             socket.connect(target, to.getPort(), timeout);
         } catch (IOException failed) {
             socket.close();
@@ -179,6 +189,19 @@ public class Socket implements java.io.Closeable {
         remote = target;
         remotePort = to.getPort();
         readLocalName();
+    }
+
+    /**
+     * A set {@code socksProxyHost} is refused and not passed by, except to loopback. The name the
+     * target goes by decides, not its address (probe `HcSocks`, fixture {@code SocketSocks}).
+     */
+    private static void refuseSocksProperty(String name) throws SocketException {
+        String proxy = System.getProperty("socksProxyHost");
+        if (proxy != null && !proxy.isEmpty() && !name.startsWith("127.")
+                && !name.equals("0:0:0:0:0:0:0:1") && !name.equals("0.0.0.0")
+                && !name.equalsIgnoreCase("localhost")) {
+            throw new SocketException("SOCKS proxies are not supported yet: socksProxyHost is set");
+        }
     }
 
     public InetAddress getInetAddress() {
@@ -409,7 +432,7 @@ public class Socket implements java.io.Closeable {
                 : "Socket[unconnected]";
     }
 
-    private final class Input extends InputStream {
+    private final class Input extends InputStream implements ReadWait {
         /** Set by the end of the stream, which reads go on reporting after a close. */
         private boolean ended;
 
@@ -452,6 +475,21 @@ public class Socket implements java.io.Closeable {
                 return -1;
             }
             return count;
+        }
+
+        @Override
+        public void awaitReadable() throws IOException {
+            if (ended) {
+                return;
+            }
+            socket.ensureReadable();
+            if (reset || inputShutdown) {
+                return;
+            }
+            int result = socket.awaitReadable(timeout);
+            if (result < 0) {
+                throw socket.failure(result, "Read timed out");
+            }
         }
 
         @Override
