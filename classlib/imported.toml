@@ -4328,7 +4328,7 @@ upstream_sha256 = "46787e5f45cd1732ae68c93f92fffb945c4b3c4fc28f6e444be20c2d129da
 import_sha256 = "85e91770c4a96652653344bc49c7ae76847669f3af2366fbc77bd45b09477dde"
 header_sha256 = "909033dc17b0d7a7de26de5342a1db1ee47f97e8465fa88899ca5891f5b6eafb"
 licences = ["Apache-2.0"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.util.function.IntFunction"
