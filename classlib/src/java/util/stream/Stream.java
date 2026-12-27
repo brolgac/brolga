@@ -247,13 +247,13 @@ public interface Stream<T> extends BaseStream<T, Stream<T>> {
 
     /** A stream over the list's backing array, with the JVM's modification checks. */
     static <T> Stream<T> __jrtFromArrayList(ArrayList<T> list) {
-        return new ObjSources.OfArrayList<>(list, list, 0, null, null);
+        return new ObjSources.OfArrayList<>(list, list::spliterator, 0, null, null);
     }
 
     /** A sublist's stream over the list's backing array, with the sublist's size and change count. */
-    static <T> Stream<T> __jrtFromArrayList(ArrayList<T> list, Collection<T> view, int from, IntSupplier size,
-            IntSupplier changes) {
-        return new ObjSources.OfArrayList<>(list, view, from, size, changes);
+    static <T> Stream<T> __jrtFromArrayList(ArrayList<T> list, Supplier<Spliterator<T>> traversal, int from,
+            IntSupplier size, IntSupplier changes) {
+        return new ObjSources.OfArrayList<>(list, traversal, from, size, changes);
     }
 
     /** A stream over the elements an iterator yields, taken from the supplier at the terminal operation. */

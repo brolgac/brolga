@@ -962,6 +962,21 @@ fn io_streams_match_openjdk() {
     assert_fixture_parity_all_modes("IoStreams", &[]);
 }
 
+#[test]
+fn stream_subclasses_see_the_changing_calls_openjdk_makes() {
+    assert_fixture_parity_all_modes("OverridesStreams", &[]);
+}
+
+#[test]
+fn stream_reads_and_rotations_make_the_calls_openjdk_makes() {
+    assert_fixture_parity_all_modes("ReadAndRotateCalls", &[]);
+}
+
+#[test]
+fn failing_and_short_reads_match_openjdk() {
+    assert_fixture_parity_all_modes("ByteStreamFailures", &[]);
+}
+
 /// `PushbackReader.unread` refuses an array as the JVM does.
 #[test]
 fn io_pushback_range_matches_openjdk() {

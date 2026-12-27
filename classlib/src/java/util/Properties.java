@@ -655,6 +655,28 @@ public class Properties extends Hashtable<Object, Object> {
 
     @Override
     public synchronized void clear() {
+        clearMappings();
+    }
+
+    // The views and putAll() call no method a subclass can override, as JVM probes show.
+    @Override
+    synchronized void viewClear() {
+        clearMappings();
+    }
+
+    @Override
+    synchronized Object viewRemove(Object key) {
+        return super.remove(key);
+    }
+
+    @Override
+    public synchronized void putAll(Map<?, ?> map) {
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            super.put(entry.getKey(), entry.getValue());
+        }
+    }
+
+    private void clearMappings() {
         for (Entry<Object, Object> head : elementData) {
             for (Entry<Object, Object> entry = head; entry != null; entry = entry.next) {
                 forget(entry);

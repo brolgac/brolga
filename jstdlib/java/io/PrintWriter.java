@@ -356,8 +356,10 @@ public class PrintWriter extends Writer {
         return format(l, format, args);
     }
 
+    // format(String, ...) does not call format(Locale, ...), which a subclass may override.
     public PrintWriter format(String format, Object... args) {
-        return format(Locale.getDefault(), format, args);
+        Formatter.__jrtDates();
+        return __jrtFormat(format, args);
     }
 
     public PrintWriter format(Locale l, String format, Object... args) {

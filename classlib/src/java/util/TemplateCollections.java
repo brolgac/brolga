@@ -60,21 +60,15 @@ public final class TemplateCollections {
             this.list = list;
         }
 
+        // Takes the collection's array, as the JVM does (ArrayListOverrides), and keeps a copy.
         @SuppressWarnings("unchecked")
         ImmutableArrayList(Collection<? extends T> collection) {
-            T[] list = (T[]) new Object[collection.size()];
-
-            Iterator<? extends T> iter = collection.iterator();
-            int index = 0;
-            while (iter.hasNext()) {
-                T element = iter.next();
-                if (element == null) {
-                    throw new NullPointerException();
-                }
-                list[index++] = element;
+            Object[] source = collection.toArray();
+            Object[] elements = Arrays.copyOf(source, source.length, Object[].class);
+            for (Object element : elements) {
+                Objects.requireNonNull(element);
             }
-
-            this.list = list;
+            list = (T[]) elements;
         }
 
         @Override
@@ -107,6 +101,11 @@ public final class TemplateCollections {
 
         SingleElementList(T value) {
             this.value = value;
+        }
+
+        @Override
+        boolean __jrtKeepsCause(boolean listIterator) {
+            return listIterator;
         }
 
         @Override
@@ -821,6 +820,11 @@ public final class TemplateCollections {
     }
 
     static abstract class AbstractImmutableList<T> extends AbstractList<T> implements RandomAccess {
+        @Override
+        boolean __jrtKeepsCause(boolean listIterator) {
+            return false;
+        }
+
         @Override
         public Object[] toArray() {
             Object[] array = new Object[size()];

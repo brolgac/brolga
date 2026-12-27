@@ -374,7 +374,7 @@ public class Hashtable<K, V> extends Dictionary<K, V> implements Map<K, V>,
 
             @Override
             public void clear() {
-                Hashtable.this.clear();
+                viewClear();
             }
 
             @Override
@@ -686,12 +686,12 @@ public class Hashtable<K, V> extends Dictionary<K, V> implements Map<K, V>,
 
             @Override
             public void clear() {
-                Hashtable.this.clear();
+                viewClear();
             }
 
             @Override
             public boolean remove(Object key) {
-                return Hashtable.this.remove(key) != null;
+                return viewRemove(key) != null;
             }
 
             @SuppressWarnings("unchecked")
@@ -899,6 +899,15 @@ public class Hashtable<K, V> extends Dictionary<K, V> implements Map<K, V>,
     // What an entry holds after drop().
     void forget(Entry<K, V> entry) {
         entry.value = null;
+    }
+
+    // How the views take mappings out. A Hashtable's call its methods and a Properties' do not.
+    void viewClear() {
+        clear();
+    }
+
+    V viewRemove(Object key) {
+        return remove(key);
     }
 
     @Override
@@ -1252,7 +1261,7 @@ public class Hashtable<K, V> extends Dictionary<K, V> implements Map<K, V>,
 
                 @Override
                 public void clear() {
-                    Hashtable.this.clear();
+                    viewClear();
                 }
 
                 @Override

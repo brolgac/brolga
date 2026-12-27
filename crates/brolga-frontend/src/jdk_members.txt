@@ -528,17 +528,11 @@ java/util/AbstractCollection iterator ()Ljava/util/Iterator; virtual public
 java/util/AbstractCollection size ()I virtual public
 java/util/ArrayDeque contains (Ljava/lang/Object;)Z virtual public
 java/util/ArrayDeque forEach (Ljava/util/function/Consumer;)V virtual public
-java/util/ArrayDeque remove (Ljava/lang/Object;)Z virtual public
 java/util/ArrayDeque removeAll (Ljava/util/Collection;)Z virtual public
 java/util/ArrayDeque removeIf (Ljava/util/function/Predicate;)Z virtual public
 java/util/ArrayDeque retainAll (Ljava/util/Collection;)Z virtual public
 java/util/ArrayDeque toArray ()[Ljava/lang/Object; virtual public
 java/util/ArrayDeque toArray ([Ljava/lang/Object;)[Ljava/lang/Object; virtual public
-java/util/ArrayList isEmpty ()Z virtual public
-java/util/ArrayList iterator ()Ljava/util/Iterator; virtual public
-java/util/ArrayList listIterator ()Ljava/util/ListIterator; virtual public
-java/util/ArrayList listIterator (I)Ljava/util/ListIterator; virtual public
-java/util/ArrayList subList (II)Ljava/util/List; virtual public
 java/util/Arrays parallelSetAll ([DLjava/util/function/IntToDoubleFunction;)V static public
 java/util/Arrays parallelSetAll ([ILjava/util/function/IntUnaryOperator;)V static public
 java/util/Arrays parallelSetAll ([JLjava/util/function/IntToLongFunction;)V static public
@@ -648,7 +642,6 @@ java/util/NavigableSet tailSet (Ljava/lang/Object;)Ljava/util/SortedSet; virtual
 java/util/PriorityQueue add (Ljava/lang/Object;)Z virtual public
 java/util/PriorityQueue contains (Ljava/lang/Object;)Z virtual public
 java/util/PriorityQueue remove (Ljava/lang/Object;)Z virtual public
-java/util/Properties putAll (Ljava/util/Map;)V virtual public
 java/util/Properties rehash ()V virtual protected
 java/util/Queue add (Ljava/lang/Object;)Z virtual public
 java/util/ResourceBundle getBundle (Ljava/lang/String;Ljava/lang/Module;)Ljava/util/ResourceBundle; static public
@@ -682,10 +675,8 @@ java/util/SortedSet addFirst (Ljava/lang/Object;)V virtual public
 java/util/SortedSet addLast (Ljava/lang/Object;)V virtual public
 java/util/SortedSet spliterator ()Ljava/util/Spliterator; virtual public
 java/util/TreeMap containsValue (Ljava/lang/Object;)Z virtual public
-java/util/TreeMap putAll (Ljava/util/Map;)V virtual public
 java/util/TreeMap putFirst (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object; virtual public
 java/util/TreeMap putLast (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object; virtual public
-java/util/TreeSet addAll (Ljava/util/Collection;)Z virtual public
 java/util/TreeSet addFirst (Ljava/lang/Object;)V virtual public
 java/util/TreeSet addLast (Ljava/lang/Object;)V virtual public
 java/util/UUID nameUUIDFromBytes ([B)Ljava/util/UUID; static public
@@ -695,7 +686,6 @@ java/util/concurrent/CompletableFuture delayedExecutor (JLjava/util/concurrent/T
 java/util/concurrent/ConcurrentHashMap forEach (Ljava/util/function/BiConsumer;)V virtual public
 java/util/concurrent/ConcurrentHashMap getOrDefault (Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object; virtual public
 java/util/concurrent/ConcurrentHashMap hashCode ()I virtual public
-java/util/concurrent/ConcurrentHashMap replaceAll (Ljava/util/function/BiFunction;)V virtual public
 java/util/concurrent/ConcurrentHashMap toString ()Ljava/lang/String; virtual public
 java/util/concurrent/ConcurrentHashMap$KeySetView equals (Ljava/lang/Object;)Z virtual public
 java/util/concurrent/ConcurrentHashMap$KeySetView forEach (Ljava/util/function/Consumer;)V virtual public

@@ -8,9 +8,9 @@ use tempfile::TempDir;
 
 use super::common::{
     assert_differential_parity, assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
-    build_fixture_natively, collect_files_with_ext, compile_program_to_executable_with_opts,
-    javac_command, run_fixture_natively, runtime_staticlib, stdlib_classes, stdlib_dir,
-    workspace_root,
+    assert_native_output_all_modes, build_fixture_natively, collect_files_with_ext,
+    compile_program_to_executable_with_opts, javac_command, run_fixture_natively,
+    runtime_staticlib, stdlib_classes, stdlib_dir, workspace_root,
 };
 use crate::test_program::TestProgram;
 
@@ -224,6 +224,151 @@ fn unmodifiable_lists_and_their_views_refuse_as_on_openjdk() {
 #[test]
 fn a_bulk_removal_of_an_array_list_whose_argument_changes_it_matches_openjdk_where_it_is_sound() {
     assert_fixture_parity_all_modes("ArrayListKeepMutate", &[]);
+}
+
+#[test]
+fn an_array_list_subclass_sees_the_calls_openjdk_makes() {
+    assert_fixture_parity_all_modes("ArrayListOverrides", &[]);
+}
+
+#[test]
+fn collection_algorithms_make_the_calls_openjdk_makes() {
+    assert_fixture_parity_all_modes("CollectionCalls", &[]);
+}
+
+#[test]
+fn judged_views_and_algorithms_match_openjdk() {
+    assert_fixture_parity_all_modes("JudgeQuestions", &[]);
+}
+
+#[test]
+fn abstract_list_cursors_and_stack_match_openjdk() {
+    assert_fixture_parity_all_modes("CursorAndStack", &[]);
+}
+
+#[test]
+fn list_cursors_report_a_refused_index_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ListCursorRefusals", &[]);
+}
+
+#[test]
+fn list_bulk_operations_report_a_change_through_any_view() {
+    assert_fixture_parity_all_modes("ListBulkChanges", &[]);
+}
+
+#[test]
+fn sublists_follow_changes_as_on_openjdk() {
+    assert_fixture_parity_all_modes("SublistChanges", &[]);
+}
+
+#[test]
+fn sublists_of_sublists_and_disjoint_behave_as_on_openjdk() {
+    assert_fixture_parity_all_modes("SublistLevels", &[]);
+}
+
+#[test]
+fn disjoint_of_two_sets_walks_the_smaller() {
+    assert_native_output_all_modes(
+        "DisjointSets",
+        "0,0: true | iterator 0 contains 0 | iterator 0 contains 0\n\
+         0,3: true | iterator 0 contains 0 | iterator 0 contains 0\n\
+         3,0: true | iterator 0 contains 0 | iterator 0 contains 0\n\
+         3,3 apart: true | iterator 0 contains 3 | iterator 1 contains 0\n\
+         3,3 common: false | iterator 0 contains 1 | iterator 1 contains 0\n\
+         3,1000 apart: true | iterator 1 contains 0 | iterator 0 contains 3\n\
+         1000,3 apart: true | iterator 0 contains 3 | iterator 1 contains 0\n\
+         3,1000 common: false | iterator 1 contains 0 | iterator 0 contains 1\n\
+         1000,3 common: false | iterator 0 contains 1 | iterator 1 contains 0\n\
+         same 0: true | iterator 0 contains 0\n\
+         same 3: false | iterator 1 contains 1\n\
+         set,null: NullPointerException | iterator 0 contains 0\n\
+         null,set: NullPointerException | iterator 0 contains 0\n",
+    );
+}
+
+#[test]
+fn reversed_lists_fill_an_array_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ReversedToArray", &[]);
+}
+
+#[test]
+fn tree_map_views_clear_as_openjdk_does() {
+    assert_fixture_parity_all_modes("TreeMapClearViews", &[]);
+}
+
+#[test]
+fn a_tree_map_whose_comparator_throws_is_left_as_openjdk_leaves_it() {
+    assert_fixture_parity_all_modes("TreeMapComparisons", &[]);
+}
+
+#[test]
+fn a_tree_map_asks_an_overridden_size_where_openjdk_does() {
+    assert_fixture_parity_all_modes("TreeMapOverriddenSize", &[]);
+}
+
+#[test]
+fn skip_list_collections_stay_whole_when_a_comparison_throws() {
+    assert_fixture_parity_all_modes("SkipListFailures", &[]);
+}
+
+#[test]
+fn clone_calls_what_openjdk_calls() {
+    assert_fixture_parity_all_modes("CloneCalls", &[]);
+}
+
+#[test]
+fn an_overridden_add_all_may_write_the_arrays_it_is_given() {
+    assert_fixture_parity_all_modes("HandedOverCollections", &[]);
+}
+
+#[test]
+fn empty_sorted_collections_take_a_sorted_source_as_openjdk_does() {
+    assert_fixture_parity_all_modes("TreeMapPutAllSorted", &[]);
+}
+
+#[test]
+fn linked_hash_map_places_nested_insertions_as_openjdk_does() {
+    assert_fixture_parity_all_modes("LinkedHashMapPlacement", &[]);
+}
+
+#[test]
+fn collection_constructors_make_the_calls_openjdk_makes() {
+    assert_fixture_parity_all_modes("CollectionConstructorCalls", &[]);
+}
+
+#[test]
+fn array_deque_copies_keep_their_class() {
+    assert_fixture_parity_all_modes("ArrayDequeCopies", &[]);
+}
+
+#[test]
+fn subclass_copies_and_views_match_openjdk() {
+    assert_fixture_parity_all_modes("SubclassCopies", &[]);
+}
+
+#[test]
+fn collections_changed_through_their_own_views_match_openjdk() {
+    assert_fixture_parity_all_modes("ViewsOfItself", &[]);
+}
+
+#[test]
+fn list_subclasses_see_the_changing_calls_openjdk_makes() {
+    assert_fixture_parity_all_modes("OverridesLists", &[]);
+}
+
+#[test]
+fn queue_subclasses_see_the_changing_calls_openjdk_makes() {
+    assert_fixture_parity_all_modes("OverridesQueues", &[]);
+}
+
+#[test]
+fn set_subclasses_see_the_changing_calls_openjdk_makes() {
+    assert_fixture_parity_all_modes("OverridesSets", &[]);
+}
+
+#[test]
+fn map_subclasses_see_the_changing_calls_openjdk_makes() {
+    assert_fixture_parity_all_modes("OverridesMaps", &[]);
 }
 
 #[test]
@@ -746,8 +891,9 @@ fn skip_list_maps_and_sets_stay_whole_when_a_callback_changes_them() {
 #[test]
 fn skip_list_maps_and_sets_differ_from_openjdk_where_intended() {
     let expected = [
+        "map clone called 1",
         "set equals called 10",
-        "1 of 182 calls reached a method of the subclass they are not",
+        "2 of 182 calls reached a method of the subclass they are not",
         "a range's key set: ORDERED DISTINCT SORTED NONNULL CONCURRENT",
         "a range's values: ORDERED NONNULL CONCURRENT",
         "a range's entry set: ORDERED DISTINCT SORTED NONNULL CONCURRENT",
@@ -1321,6 +1467,12 @@ fn collections_rotate_matches_openjdk() {
     assert_fixture_parity_all_modes("CollectionsRotate", &[]);
 }
 
+/// On the JVM a long `LinkedList` rotated by `Integer.MIN_VALUE` is in another order.
+#[test]
+fn a_rotation_by_any_distance_follows_the_documented_formula() {
+    assert_native_output_all_modes("RotateByExtremes", "0 wrong\n");
+}
+
 #[test]
 fn array_deque_iterator_remove_matches_openjdk() {
     assert_fixture_parity_all_modes("ArrayDequeIteratorRemove", &[]);
@@ -1859,7 +2011,9 @@ fn map_insertion_during_equals_differs_from_openjdk_where_intended() {
         "null {b=3, c=4}",
         "null {c=4, b=3}",
     ];
-    let gave_up = ["gave up {a=1, c=4}"; 7];
+    let mut gave_up = ["gave up {a=1, c=4}"; 7];
+    // What is put while putFirst runs goes to the front.
+    gave_up[5] = "gave up {c=4, a=1}";
     let mut expected = vec!["0 of 171 calls left the map broken".to_owned()];
     for (change, results) in [
         ("clear and put it", found),
@@ -1892,8 +2046,7 @@ fn linked_hash_map_moves_during_changes_match_openjdk() {
 
 /// Where the same calls part from OpenJDK 25 on purpose: an entry taken out of the map during the
 /// call is not linked back into the order, and the JVM leaves its map broken in all 192 such cases.
-/// What is added during `putFirst` goes to the end, where the JVM sends it to the front, and a
-/// `get` whose `hashCode` grows the table finds its key, where the JVM does not.
+/// A `get` whose `hashCode` grows the table finds its key, where the JVM does not.
 #[test]
 fn linked_hash_map_moves_differ_from_openjdk_where_intended() {
     let expected = [
@@ -1905,7 +2058,7 @@ fn linked_hash_map_moves_differ_from_openjdk_where_intended() {
         "putFirst, remove it: B size 2 [a=A, c=C] backward [c=C, a=A]",
         "putLast, clear and put: B size 1 [x=X] backward [x=X]",
         "set addLast, remove it: 1 [a] [a]",
-        "putFirst, put: B [b=new, a=A, c=C, x=X]",
+        "putFirst, put: B [b=new, x=X, a=A, c=C]",
         "get, hashCode grows: found",
     ];
     assert_eq!(

@@ -1901,3 +1901,64 @@ pub(crate) fn dies_with_test(cmd: &mut Command) -> &mut Command {
     crate::platform::end_with_starting_thread(cmd);
     cmd
 }
+
+/// The single-file fixture's output in all three builds, for output the JVM does not share.
+pub(crate) fn assert_native_output_all_modes(class_name: &str, expected: &str) {
+    assert_native_output_all_modes_with(class_name, &[], expected);
+}
+
+pub(crate) fn assert_native_output_all_modes_with(
+    class_name: &str,
+    env: &[(&str, &str)],
+    expected: &str,
+) {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let folder = workdir.path();
+    compile_java_stages(
+        &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
+        folder,
+    );
+    let mut classes = Vec::new();
+    collect_files_with_ext(folder, "class", &mut classes);
+    let mut binaries = stdlib_classes().to_vec();
+    binaries.extend(
+        classes
+            .iter()
+            .map(|p| fs::read(p).expect("read a fixture class")),
+    );
+    let jit_inputs = jit_arguments(classes);
+    let check = |label: &str, command: &mut Command| {
+        let run = command
+            .envs(env.iter().copied())
+            .test_output(&format!("{class_name} {label}"));
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            expected,
+            "{label}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    };
+    for (label, opt) in [
+        ("unoptimized", OptConfig::disabled()),
+        ("optimized", OptConfig::all_enabled()),
+    ] {
+        let program = folder.join(label);
+        compile_program_to_executable_with_opts(
+            &binaries,
+            class_name,
+            runtime_staticlib(),
+            &program,
+            opt,
+        )
+        .unwrap_or_else(|e| panic!("{label} compilation of {class_name} failed: {e}"));
+        check(label, &mut Command::new(program));
+    }
+    if !jit_repeats_plain_run() {
+        check(
+            "JIT",
+            Command::new(env!("CARGO_BIN_EXE_brolgac"))
+                .args(&jit_inputs)
+                .args(["--main", class_name, "--run"]),
+        );
+    }
+}

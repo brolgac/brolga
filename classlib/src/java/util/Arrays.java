@@ -2222,6 +2222,11 @@ public final class Arrays {
             this.array = array;
         }
 
+        @Override
+        boolean __jrtKeepsCause(boolean listIterator) {
+            return listIterator;
+        }
+
         @Override public T get(int index) {
             return array[index];
         }
