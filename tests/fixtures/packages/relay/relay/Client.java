@@ -54,6 +54,7 @@ public final class Client {
                 case "limit" -> limit();
                 case "once" -> one("once", get("/items?min=9"), 200, "{\"count\":");
                 case "table" -> Walk.table();
+                case "small-table" -> Walk.smallTable();
                 case "silent" -> Walk.silent();
                 case "deaf" -> Walk.deaf();
                 case "few" -> many(20);

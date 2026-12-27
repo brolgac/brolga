@@ -91,7 +91,7 @@ final class Walk {
     }
 
     /** Every control character and blank of ASCII, and some bytes above it. */
-    private static final char[] ODD = odd();
+    private static char[] odd = odd();
 
     private static char[] odd() {
         StringBuilder all = new StringBuilder();
@@ -248,18 +248,18 @@ final class Walk {
         }
     }
 
-    private static final int BATCH = 200;
+    private static int batch = 200;
 
     /** Runs the cases a batch at a time and prints what each received, in their order. */
     private static void run(List<Case> cases) throws IOException, InterruptedException {
-        for (int from = 0; from < cases.size(); from += BATCH) {
-            List<Case> batch = cases.subList(from, Math.min(from + BATCH, cases.size()));
-            ByteArrayOutputStream[] printed = new ByteArrayOutputStream[batch.size()];
-            Thread[] threads = new Thread[batch.size()];
-            Throwable[] failed = new Throwable[batch.size()];
-            for (int i = 0; i < batch.size(); i++) {
+        for (int from = 0; from < cases.size(); from += batch) {
+            List<Case> some = cases.subList(from, Math.min(from + batch, cases.size()));
+            ByteArrayOutputStream[] printed = new ByteArrayOutputStream[some.size()];
+            Thread[] threads = new Thread[some.size()];
+            Throwable[] failed = new Throwable[some.size()];
+            for (int i = 0; i < some.size(); i++) {
                 int number = i;
-                Case one = batch.get(i);
+                Case one = some.get(i);
                 Client client = new Client();
                 printed[i] = new ByteArrayOutputStream();
                 client.out = new PrintStream(printed[i], true, StandardCharsets.UTF_8);
@@ -275,7 +275,7 @@ final class Walk {
                     }
                 });
             }
-            for (int i = 0; i < batch.size(); i++) {
+            for (int i = 0; i < some.size(); i++) {
                 threads[i].join();
                 System.out.print(printed[i].toString(StandardCharsets.UTF_8));
                 if (failed[i] != null) {
@@ -298,6 +298,16 @@ final class Walk {
         replyCharacters(cases);
         System.out.println(cases.size() + " cases");
         run(cases);
+    }
+
+    /**
+     * The table with one character of each kind, for macOS: it has 16,384 ports for connections, and
+     * a queue of at most 128 that wait to be accepted.
+     */
+    static void smallTable() throws IOException, InterruptedException {
+        batch = 100;
+        odd = new char[] {0, '\t', '\n', ' ', 128};
+        table();
     }
 
     static void silent() throws IOException, InterruptedException {
@@ -403,13 +413,13 @@ final class Walk {
 
     private static void requestCharacters(List<Case> cases) {
         for (Place place : REQUEST_PLACES) {
-            for (char c : ODD) {
+            for (char c : odd) {
                 request(cases, place, c, place.takes(c) ? 200 : 400, false);
             }
         }
         for (Place place : framingPlaces(ECHO)) {
             boolean coding = place.name().endsWith("coding");
-            for (char c : ODD) {
+            for (char c : odd) {
                 // A coding that is text, but not one the relay knows, is not implemented.
                 boolean text = c == ' ' || c == '\t' || c >= 128;
                 request(cases, place, c, place.takes(c) ? 200 : coding && text ? 501 : 400, false);
@@ -419,14 +429,14 @@ final class Walk {
             header("before close", "Connection:§close", Takes.TEXT),
             header("after close", "Connection: close§", Takes.TEXT)
         }) {
-            for (char c : ODD) {
+            for (char c : odd) {
                 // With a byte that is no blank it is another option, and the connection stays.
                 request(cases, place, c, place.takes(c) ? 200 : 400, c == ' ' || c == '\t');
             }
         }
         for (Place place : CHUNK_PLACES) {
             Place whole = new Place(place.name(), ECHO + CHUNKED + place.message(), place.takes());
-            for (char c : ODD) {
+            for (char c : odd) {
                 request(cases, whole, c, place.takes(c) ? 200 : 400, false);
             }
         }
@@ -449,7 +459,7 @@ final class Walk {
         List<Place> places = replies();
         for (int i = 0; i < places.size(); i++) {
             Place place = places.get(i);
-            for (char c : ODD) {
+            for (char c : odd) {
                 String label = "reply, " + place.name() + ", " + (int) c;
                 int status = place.takes(c) ? 200 : 502;
                 cases.add(new Case(Client.get("/odd?" + i + "." + (int) c), client ->

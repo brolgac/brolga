@@ -286,13 +286,14 @@ public class HttpClientLifecycle {
         int closedPort = gone.getLocalPort();
         gone.close();
         for (String address : new String[] {"http://127.0.0.1:" + closedPort + "/",
-                "http://nowhere.invalid/"}) {
+                "http://nowhere.invalid/", "http://255.255.255.255/"}) {
             try {
                 client.send(HttpRequest.newBuilder(URI.create(address)).build(),
                         BodyHandlers.ofString());
             } catch (IOException failed) {
                 System.out.println("! " + failed.getClass().getSimpleName() + " of "
-                        + failed.getCause().getClass().getSimpleName());
+                        + failed.getCause().getClass().getSimpleName()
+                        + (address.contains("255") ? " " + causes(failed) : ""));
             }
         }
 

@@ -2,8 +2,10 @@ package relay;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.BindException;
 import java.net.InetAddress;
 import java.net.Socket;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,11 +48,24 @@ final class Crowd {
         System.out.println("all " + open.size() + " answered");
     }
 
-    private static Socket connect(int port) throws IOException {
-        Socket socket = new Socket(InetAddress.getLoopbackAddress(), port);
-        socket.setSoTimeout(60_000);
-        socket.setTcpNoDelay(true);
-        return socket;
+    private static Socket connect(int port) throws IOException, InterruptedException {
+        for (int tries = 1;; tries++) {
+            try {
+                Socket socket = new Socket(InetAddress.getLoopbackAddress(), port);
+                socket.setSoTimeout(60_000);
+                socket.setTcpNoDelay(true);
+                return socket;
+            } catch (BindException noPort) {
+                throw noPort;
+            } catch (SocketException reset) {
+                // macOS queues 128 connections at most and resets the next, where Linux lets it
+                // wait.
+                if (tries == 1000) {
+                    throw reset;
+                }
+                Thread.sleep(5);
+            }
+        }
     }
 
     /** Makes a filtered request on {@code socket} and reads its whole answer. */

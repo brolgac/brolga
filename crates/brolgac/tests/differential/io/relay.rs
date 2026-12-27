@@ -20,8 +20,7 @@ use super::super::common::{
     spawn_in_test, under_asan, under_gc_stress,
 };
 use crate::{
-    oracle,
-    platform::on_linux,
+    oracle, platform,
     test_program::{self, RunLimits, TestProgram},
 };
 
@@ -82,6 +81,7 @@ fn ready_line(file: &Path, ended: impl Fn() -> bool, what: &str) -> String {
     }
 }
 
+#[derive(Clone)]
 struct Exchange {
     client: String,
     upstream: String,
@@ -338,9 +338,6 @@ fn assert_builds_agree(
     run: Run,
     check: impl Fn(&str, &Exchange, Option<&Exchange>),
 ) {
-    if !on_linux("needs a macOS expectation: how its connections end is known from Linux alone") {
-        return;
-    }
     let programs = programs();
     let programs = &programs;
     thread::scope(|scope| {
@@ -500,8 +497,33 @@ fn a_relay_answers_many_clients_at_once_as_on_openjdk() {
 
 #[test]
 fn a_relay_serves_on_beside_clients_that_leave_early_as_on_openjdk() {
+    let expected = "after they left: HTTP/1.1 200 OK";
+    // A client can be gone before the relay accepts it, and the relay says so if it gets it at all.
+    let gets_the_gone = platform::on_linux(
+        "needs a macOS expectation: `accept` passes over a connection that was reset while it \
+         waited, which OpenJDK returns",
+    );
+    let shown = |exchange: &Exchange, sort: bool| {
+        let mut shown = if sort {
+            ordered(exchange)
+        } else {
+            exchange.clone()
+        };
+        if !gets_the_gone {
+            let output = String::from_utf8_lossy(&shown.relay.stdout).into_owned();
+            let kept = output.lines().filter(|&line| line != "client gone");
+            shown.relay.stdout = kept.collect::<Vec<_>>().join("\n").into_bytes();
+        }
+        shown
+    };
     for main in [BLOCKING, VIRTUAL] {
-        assert_relay_parity(main, "early", &[], "after they left: HTTP/1.1 200 OK");
+        assert_builds_agree(main, "early", &[], exchange, |name, ours, jvm| {
+            assert!(ours.client.contains(expected), "{name}: {}", ours.client);
+            if let Some(jvm) = jvm {
+                let sort = main == VIRTUAL;
+                assert_same_exchange(name, &shown(ours, sort), &shown(jvm, sort));
+            }
+        });
     }
 }
 
@@ -591,10 +613,16 @@ fn a_relay_treats_every_case_of_the_table_as_on_openjdk() {
     // With a collection at every allocation a relay on a small machine takes seconds to read what
     // upstream has sent.
     let wait = if under_gc_stress() { "10000" } else { "1500" };
+    // Each case takes a port, and another for its request to the upstream.
+    let table = if platform::PORTS_RUN_OUT {
+        "small-table"
+    } else {
+        "table"
+    };
     // The groups differ in their limits or their upstream, and all run at once.
     let groups: [(&str, &[&str], &str); 3] = [
         (
-            "table",
+            table,
             &["--wait", wait],
             "GET /stall, next: HTTP/1.1 200 OK",
         ),
@@ -665,9 +693,6 @@ fn a_relay_accepts_again_after_a_failed_accept_as_on_openjdk() {
 /// `relay.SendRace`: a write and its time limit that end together agree on the socket.
 #[test]
 fn a_relay_write_and_its_time_limit_agree_on_the_socket_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: how its connections end is known from Linux alone") {
-        return;
-    }
     let programs = programs();
     let expected = "every write and its socket agree\n";
     let jvm = jvm_relay(&programs, "SendRace", &[])
@@ -701,9 +726,6 @@ fn a_relay_write_and_its_time_limit_agree_on_the_socket_as_on_openjdk() {
 /// expects an answer against one.
 #[test]
 fn the_relay_clients_fail_when_answers_are_lost() {
-    if !on_linux("needs a macOS expectation: how its connections end is known from Linux alone") {
-        return;
-    }
     let programs = programs();
     let mut cases = Vec::new();
     for loss in [
@@ -773,20 +795,15 @@ fn the_relay_clients_fail_when_answers_are_lost() {
 
 /// The peak resident memory, in KiB, of the process that was given `argument`.
 fn peak_kib(argument: &str) -> u64 {
-    fs::read_dir("/proc")
-        .expect("list the processes")
-        .filter_map(|entry| {
-            let at = entry.ok()?.path();
-            // A process that has ended since it was listed is not the relay.
-            let arguments = fs::read(at.join("cmdline")).ok()?;
-            arguments
-                .split(|&byte| byte == 0)
-                .any(|one| one == argument.as_bytes())
-                .then_some(())?;
-            let status = fs::read_to_string(at.join("status")).ok()?;
-            let line = status.lines().find(|line| line.starts_with("VmHWM:"))?;
-            line.split_whitespace().nth(1)?.parse().ok()
+    platform::processes()
+        .into_iter()
+        .filter(|&(pid, _)| {
+            platform::arguments(pid)
+                .is_some_and(|all| all.iter().any(|one| one == argument.as_bytes()))
         })
+        // A process that has ended since it was listed is not the relay.
+        .filter_map(|(pid, _)| platform::memory_peaks(pid))
+        .map(|(resident, _)| resident)
         .max()
         .expect("the relay is running")
 }
@@ -882,12 +899,12 @@ const KIB_PER_IDLE_CONNECTION: u64 = 64;
 
 #[test]
 fn a_relay_holds_thousands_of_idle_connections_in_bounded_memory() {
-    if !on_linux("needs a macOS expectation: how its connections end is known from Linux alone") {
-        return;
-    }
     // A collection on every allocation looks at every waiting thread.
     let (silent, kept): (u32, u32) = if std::env::var_os("JRT_GC_STRESS").is_some() {
         (60, 20)
+    } else if platform::PORTS_RUN_OUT {
+        // Each connection takes a port, and so does its request to the upstream.
+        (500, 65)
     } else if under_asan() {
         // As many as stay within the memory limit of a test program with the sanitizer's part.
         (1000, 125)

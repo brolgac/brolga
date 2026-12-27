@@ -6,6 +6,7 @@ import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ProtocolException;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.UnknownHostException;
@@ -357,6 +358,11 @@ final class Exchange<T> implements Runnable {
             check();
             ConnectException failed = new ConnectException();
             failed.initCause(refused);
+            throw failed;
+        } catch (SocketException other) {
+            check();
+            ConnectException failed = new ConnectException(other.getMessage());
+            failed.initCause(other);
             throw failed;
         }
         lock.lock();

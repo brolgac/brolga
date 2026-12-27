@@ -40,6 +40,20 @@ public class HttpClientStrict {
     static volatile Socket last;
     static int accepted;
 
+    /**
+     * Returns once what was written to a loopback connection before has arrived. On macOS it is
+     * still under way when the write returns, but a later byte does not overtake it.
+     */
+    static void arrived() throws IOException {
+        InetAddress here = InetAddress.getByName("127.0.0.1");
+        try (ServerSocket listening = new ServerSocket(0, 1, here);
+                Socket from = new Socket(here, listening.getLocalPort());
+                Socket to = listening.accept()) {
+            from.getOutputStream().write(1);
+            to.getInputStream().read();
+        }
+    }
+
     static void write(OutputStream out, String text) throws IOException {
         out.write(text.getBytes(StandardCharsets.US_ASCII));
         out.flush();
@@ -295,8 +309,10 @@ public class HttpClientStrict {
         String stray = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nstray";
         send("first", client, request("/a"));
         write(last.getOutputStream(), stray);
+        arrived();
         send("get", client, request("/b"));
         write(last.getOutputStream(), stray);
+        arrived();
         send("post", client, request("/c").POST(HttpRequest.BodyPublishers.ofString("12345")));
         seen(2);
 
