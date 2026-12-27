@@ -23,7 +23,7 @@ pub use references::{
     jrt_reference_refers_to, jrt_reference_take_pending,
 };
 
-use crate::class_init::ClassInitRecord;
+use crate::{class_init::ClassInitRecord, platform::has_own_mapping};
 use std::{
     alloc::{Layout, alloc, alloc_zeroed, dealloc},
     cell::UnsafeCell,
@@ -799,12 +799,14 @@ thread_local! {
         const { std::cell::Cell::new((usize::MAX, 0)) };
 }
 
-/// Memory for the heap from the system allocator: a slab or a large object. Null
-/// when the allocator refuses.
+/// Memory for the heap from the system: a slab or a large object. Null when it refuses.
 ///
 /// # Safety
 /// `layout` has a non-zero size.
 unsafe fn system_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
+    if has_own_mapping(layout.size()) {
+        return system_map(layout.size());
+    }
     #[cfg(test)]
     {
         let (cap, held) = TEST_SYSTEM_GRANT.get();
@@ -830,18 +832,20 @@ unsafe fn system_alloc(layout: Layout, zeroed: bool) -> *mut u8 {
     block
 }
 
-/// Returns memory from `system_alloc` to the system allocator.
+/// Returns memory from `system_alloc` to where it came from.
 ///
 /// # Safety
 /// `block` came from `system_alloc` with `layout` and is not used again.
 unsafe fn system_dealloc(block: *mut u8, layout: Layout) {
-    // SAFETY: The caller guarantees `block` was allocated with `layout`.
-    unsafe { dealloc(block, layout) };
+    if has_own_mapping(layout.size()) {
+        // SAFETY: `system_alloc` mapped a block of this size, and the caller is done with it.
+        unsafe { crate::platform::unmap_block(block.cast(), layout.size()) };
+    } else {
+        // SAFETY: The caller guarantees `block` was allocated with `layout`.
+        unsafe { dealloc(block, layout) };
+    }
     #[cfg(test)]
-    TEST_SYSTEM_GRANT.set({
-        let (cap, held) = TEST_SYSTEM_GRANT.get();
-        (cap, held - layout.size())
-    });
+    test_grant_release(layout.size());
 }
 
 pub const GC_HEADER_SIZE: usize = std::mem::size_of::<GcHeader>();
@@ -2704,7 +2708,7 @@ fn sweep_large(state: &mut GcState, poison: bool) -> usize {
                 } else {
                     system_dealloc(cur as *mut u8, large_layout(size));
                     state.large_bytes -= size;
-                    state.freed_bytes += size;
+                    state.freed_bytes += heap_limit::kept_bytes(size);
                     #[cfg(test)]
                     state.counts.large_freed.fetch_add(1, Ordering::Relaxed);
                 }

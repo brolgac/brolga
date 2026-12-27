@@ -81,6 +81,33 @@ fn heap_phases_peak_resident_memory_stays_below_300_mib() {
     assert!(kib < 300 * 1024, "peak RSS {kib} KiB exceeds 300 MiB");
 }
 
+/// Large arrays that a program has dropped are not resident beside a heap at its maximum, whatever
+/// their sizes. macOS's C library keeps them.
+#[test]
+fn dropped_arrays_of_many_sizes_stay_within_the_heap_maximum() {
+    use test_program::{RunLimits, run_with_limits};
+
+    assert_fixture_parity_all_modes("LargeArraysOfManySizes", &[("BROLGA_MAX_HEAP", "200m")]);
+    if under_asan() {
+        return;
+    }
+    let (_dir, exe) = build_fixture_natively("LargeArraysOfManySizes");
+    let mut command = Command::new(&exe);
+    command.env("BROLGA_MAX_HEAP", "200m");
+    let limits = RunLimits {
+        memory_mib: 250,
+        ..RunLimits::for_command(&command)
+    };
+    let output = run_with_limits(
+        &mut command,
+        "LargeArraysOfManySizes",
+        Stdio::null(),
+        limits,
+    )
+    .unwrap_or_else(|exceeded| panic!("{exceeded}"));
+    assert!(output.status.success(), "{output:?}");
+}
+
 /// `BROLGA_GC_PAUSE_REPORT` names a file that gets the pause summary, both when `main` returns and
 /// on `System.exit`, and the program's output is the same with it.
 #[test]

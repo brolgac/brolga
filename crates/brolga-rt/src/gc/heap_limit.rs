@@ -148,6 +148,12 @@ pub(super) fn release_freed(state: &mut GcState, bytes: usize) {
     }
 }
 
+/// How much of a freed large block of `size` bytes the C library may keep. A block with a mapping of
+/// its own is gone.
+pub(super) fn kept_bytes(size: usize) -> usize {
+    if has_own_mapping(size) { 0 } else { size }
+}
+
 /// Bytes in free blocks of the C library's heap. A block with a mapping of its own is not among
 /// them, because freeing it unmaps it.
 fn library_free_bytes() -> usize {
@@ -508,6 +514,39 @@ mod tests {
         assert_eq!(trims(), 1);
         assert_eq!(with_gc(|s| s.freed_bytes), 0);
         LIBRARY_FREE.set(None);
+        reset_runtime();
+    }
+
+    /// A block of its own mapping leaves with its memory, so nothing of it counts as freed. It still
+    /// counts while it lives, and a refused mapping is a refused block.
+    #[test]
+    fn a_block_with_its_own_mapping_does_not_count_as_freed() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_runtime();
+        set_stress_interval(0);
+        set_heap_max(64 << 20);
+        let length = 3 << 20;
+        with_gc(|s| collect_locked(s, 0));
+        let (large, freed) = with_gc(|s| (s.large_bytes, s.freed_bytes));
+        let block = allocate(length);
+        assert!(!block.is_null());
+        // SAFETY: The payload holds `length` bytes, and no collection has run since.
+        let payload = unsafe { slice::from_raw_parts_mut(block.cast::<u8>(), length) };
+        let header = size_of::<JrtObjectHeader>();
+        assert!(payload[header..].iter().all(|&byte| byte == 0));
+        payload[length - 1] = 1;
+        let size = with_gc(|s| s.large_bytes) - large;
+        assert!(size >= length);
+        with_gc(|s| collect_locked(s, 0));
+        assert_eq!(with_gc(|s| s.large_bytes), large);
+        assert_eq!(with_gc(|s| s.freed_bytes) - freed, kept_bytes(size));
+        assert_eq!(kept_bytes(size) == 0, has_own_mapping(size));
+
+        let (cap, held) = TEST_SYSTEM_GRANT.get();
+        TEST_SYSTEM_GRANT.set((held + length / 2, held));
+        assert!(allocate(length).is_null());
+        TEST_SYSTEM_GRANT.set((cap, TEST_SYSTEM_GRANT.get().1));
+        assert!(!allocate(length).is_null());
         reset_runtime();
     }
 

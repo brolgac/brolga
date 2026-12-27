@@ -158,6 +158,39 @@ pub(crate) fn seek_moves(fd: libc::c_int) -> bool {
     mode & libc::S_IFMT != libc::S_IFCHR
 }
 
+/// The largest block that the C library is asked for. macOS's keeps freed blocks above this size
+/// resident, without a bound on their sum when their sizes differ. A sanitizer and Miri have to see
+/// every block.
+#[cfg(all(target_os = "macos", not(any(jrt_asan, miri))))]
+const LARGEST_LIBRARY_BLOCK: usize = 2 << 20;
+
+/// Whether a block of `size` bytes gets a mapping of its own from the runtime, so that freeing it
+/// returns the memory at once.
+#[cfg(all(target_os = "macos", not(any(jrt_asan, miri))))]
+pub(crate) const fn has_own_mapping(size: usize) -> bool {
+    size > LARGEST_LIBRARY_BLOCK
+}
+
+/// Whether a block of `size` bytes gets a mapping of its own from the runtime. glibc maps a large
+/// block itself, or gives the memory back when asked.
+#[cfg(not(all(target_os = "macos", not(any(jrt_asan, miri)))))]
+pub(crate) const fn has_own_mapping(_size: usize) -> bool {
+    false
+}
+
+/// Unmaps a block of `size` bytes that has a mapping of its own.
+///
+/// # Safety
+/// `block` is the start of a mapping of `size` bytes, and nothing uses it afterwards.
+pub(crate) unsafe fn unmap_block(block: *mut c_void, size: usize) {
+    // SAFETY: This call has no preconditions.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    let page = usize::try_from(page).expect("the system knows its page size");
+    // SAFETY: The caller is done with the mapping, which covers whole pages.
+    let unmapped = unsafe { libc::munmap(block, size.next_multiple_of(page)) };
+    debug_assert_eq!(unmapped, 0, "a whole mapping can be unmapped");
+}
+
 /// The version of macOS, such as `27.2`. `uname` has the kernel's.
 #[cfg(target_os = "macos")]
 pub(crate) fn product_version() -> Option<Vec<u8>> {
