@@ -22,7 +22,7 @@ use brolga_rt::proof_checks::DISPATCH_VTABLE;
 use brolga_rt::tasks::{THIN_COUNT_SHIFT, THIN_MAX};
 use cranelift_codegen::ir::{
     AbiParam, Block as ClifBlock, BlockArg, GlobalValue, Inst, InstBuilder, InstructionData,
-    MemFlagsData, Opcode, Signature, StackSlotData, StackSlotKind, Type as ClifType,
+    MemFlagsData, Opcode, Signature, StackSlot, StackSlotData, StackSlotKind, Type as ClifType,
     Value as ClifValue, ValueDef,
     condcodes::{FloatCC, IntCC},
     types,
@@ -358,6 +358,8 @@ pub(super) struct CodegenCx<'a, 'b> {
     pub chain: Option<ChainId>,
     /// The chain of its report of a null reference, when the exception has a message.
     pub null_chain: Option<ChainId>,
+    /// The pieces of every concatenation of the function, one at a time.
+    concat_slot: Option<StackSlot>,
 }
 
 impl<'a, 'b> CodegenCx<'a, 'b> {
@@ -399,7 +401,25 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
             c_calls: FxHashSet::default(),
             chain: None,
             null_chain: None,
+            concat_slot: None,
         }
+    }
+
+    /// The stack array for a concatenation's pieces, at least `size` bytes. Nothing runs between
+    /// its first write and the call that reads it, so a function has one.
+    fn concat_slot(&mut self, size: u32) -> StackSlot {
+        let align = align_of::<brolga_rt::ConcatPiece>().trailing_zeros();
+        let func = &mut *self.builder.func;
+        let slot = *self.concat_slot.get_or_insert_with(|| {
+            func.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                size,
+                u8::try_from(align).expect("small alignment"),
+            ))
+        });
+        let data = &mut func.sized_stack_slots[slot];
+        data.size = data.size.max(size);
+        slot
     }
 
     pub fn ptr_ty(&self) -> ClifType {
@@ -3765,6 +3785,84 @@ impl EmitCranelift for JrtInstanceOfFoldCheckOp {
             .ins()
             .icmp_imm_s(IntCC::NotEqual, actual, i64::from(expected));
         cx.abort_if(failed, RemovedCheck::InstanceOfFold)
+    }
+}
+
+#[op_interface_impl]
+impl EmitCranelift for crate::jrt_dialect::JrtConcatOp {
+    fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        use brolga_frontend::descriptor::JvmType;
+        use brolga_rt::{ConcatKind, ConcatPiece};
+        use std::mem::{offset_of, size_of};
+        let values = cx.operands(self);
+        let size = size_of::<ConcatPiece>();
+        let slot = cx.concat_slot(u32::try_from(size * values.len()).expect("a bounded array"));
+        let ptr_ty = cx.ptr_ty();
+        for (i, (&value, kind)) in values
+            .iter()
+            .zip(&self.signature(cx.ctx).params)
+            .enumerate()
+        {
+            let tag = match kind {
+                JvmType::Reference(_) => ConcatKind::String,
+                JvmType::Boolean => ConcatKind::Boolean,
+                JvmType::Char => ConcatKind::Char,
+                JvmType::Float => ConcatKind::Float,
+                JvmType::Double => ConcatKind::Double,
+                JvmType::Long => ConcatKind::Long,
+                _ => ConcatKind::Int,
+            };
+            let bits = match tag {
+                ConcatKind::Int | ConcatKind::Boolean | ConcatKind::Char => {
+                    cx.builder.ins().sextend(types::I64, value)
+                }
+                ConcatKind::Float => {
+                    let bits = cx
+                        .builder
+                        .ins()
+                        .bitcast(types::I32, MemFlagsData::new(), value);
+                    cx.builder.ins().uextend(types::I64, bits)
+                }
+                ConcatKind::Double => {
+                    cx.builder
+                        .ins()
+                        .bitcast(types::I64, MemFlagsData::new(), value)
+                }
+                _ => value,
+            };
+            let tag = cx.builder.ins().iconst(types::I64, tag as i64);
+            cx.builder.ins().stack_store(
+                ptr_ty,
+                tag,
+                slot,
+                i32::try_from(i * size + offset_of!(ConcatPiece, kind)).expect("bounded offset"),
+            );
+            cx.builder.ins().stack_store(
+                ptr_ty,
+                bits,
+                slot,
+                i32::try_from(i * size + offset_of!(ConcatPiece, value)).expect("bounded offset"),
+            );
+        }
+        let pieces = cx.builder.ins().stack_addr(ptr_ty, slot, 0);
+        let count = cx.builder.ins().iconst(
+            types::I32,
+            i64::try_from(values.len()).expect("bounded count"),
+        );
+        let floats = self
+            .signature(cx.ctx)
+            .params
+            .iter()
+            .any(|kind| matches!(kind, JvmType::Float | JvmType::Double));
+        let symbol = if floats {
+            "jrt_concat_fp"
+        } else {
+            "jrt_concat"
+        };
+        let result = cx.call_runtime_helper(symbol, &[pieces, count], ptr_ty)?;
+        cx.mark_may_have_thrown();
+        cx.bind(self.get_result(cx.ctx), result);
+        Ok(())
     }
 }
 

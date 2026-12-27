@@ -23,6 +23,10 @@ impl<const N: usize> StackText<N> {
         std::str::from_utf8(&self.bytes[..self.len]).expect("text written as UTF-8 stays UTF-8")
     }
 
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.len
     }

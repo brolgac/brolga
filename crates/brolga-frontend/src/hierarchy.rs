@@ -1678,6 +1678,12 @@ pub const NATIVE_NONNULL_RETURNS: &[NativeNonnullReturn] = &[
     ),
 ];
 
+/// Whether a static call is a string concatenation, which returns a new string or throws. Its
+/// descriptor lists the pieces, so `NATIVE_NONNULL_RETURNS` can't name it.
+pub fn is_concatenation(owner: &str, name: &str) -> bool {
+    owner == "__jrt/StringBuilder" && name == "concat"
+}
+
 fn seed_native_nonnull_returns(nullness: &mut NullnessMetadata) {
     for m in NATIVE_NONNULL_RETURNS {
         nullness

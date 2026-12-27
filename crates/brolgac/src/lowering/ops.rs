@@ -1067,6 +1067,23 @@ impl LowerCx<'_> {
                     self.emit(check);
                 }
             }
+            CallTarget::Runtime("jrt_concat") => {
+                let source = Operation::get_op::<JavaInvokeStaticOp>(src_op, self.ctx)
+                    .expect("concat is static");
+                let call = crate::jrt_dialect::JrtConcatOp::new(
+                    self.ctx,
+                    source.descriptor(self.ctx),
+                    args,
+                );
+                let call_ptr = call.get_operation();
+                self.emit_call_result(src_op, call, true);
+                let method = self
+                    .native_nonnull_method(src_op)
+                    .expect("a concatenation returns non-null");
+                let result = call_ptr.deref(self.ctx).get_result(0);
+                let check = JrtNonnullResultCheckOp::new(self.ctx, result, method);
+                self.emit(check);
+            }
             CallTarget::Runtime(sym) => {
                 let call = JrtCallRuntimeOp::new(self.ctx, sym, args, res_ty);
                 let call_ptr = call.get_operation();
