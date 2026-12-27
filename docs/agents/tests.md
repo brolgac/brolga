@@ -13,3 +13,4 @@ Where a test goes and what it must do. The other Rust conventions are in [`AGENT
 - Run `just build-configs` after any change to how the optimizer is switched on or off, to the proof checks, or to `test_build` in the differential tests.
 - The `check` part of `just verify` derives the `unopt` and `notrap` samples from what each differential test compiles and compares them with `scripts/verify_samples.py`. The summary names the tests the `unopt` list lacks. The part fails when it lacks more than 10, when one of its tests compiles nothing, or when a `notrap` test drops out of the first 36. Then run `just build-config-sample` and paste the lists.
 - A compile is logged under its thread's name, which libtest sets to the test. A test that compiles on a thread of its own starts it with `spawn_in_test`; an unnamed thread panics.
+- A fixture whose threads share data synchronizes every access, so that the JVM gives the same answer in every run.
