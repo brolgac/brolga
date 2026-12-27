@@ -94,10 +94,10 @@ The bars show the most requests a second each one answers.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-limit-dark.svg">
-  <img alt="Most requests a second: on one core brolga 30,278, Native Image 27,482, Native Image from Oracle 34,121, with PGO 37,392, OpenJDK 38,047, and with a 100 MB heap 38,512; on four cores 30,570, 120,294, 142,981, 159,502, 165,413 and 155,559." src="docs/performance/http-limit-light.svg">
+  <img alt="Most requests a second: on one core brolga 35,256, Native Image 27,482, Native Image from Oracle 34,121, with PGO 37,392, OpenJDK 38,047, and with a 100 MB heap 38,512; on four cores 35,525, 120,294, 142,981, 159,502, 165,413 and 155,559." src="docs/performance/http-limit-light.svg">
 </picture>
 
-On one core, brolga answers a tenth more than the Community Edition's Native Image, a tenth less than Oracle's, and a fifth less than OpenJDK and Native Image with PGO. With four cores it falls far behind, because threads in a brolga program take turns on one core. A 100 MB heap costs OpenJDK nothing on one core and about 6% on four.
+On one core, brolga answers 28% more than the Community Edition's Native Image, about as many as Oracle's, and 6 to 7% fewer than Native Image with PGO and OpenJDK. With four cores it falls far behind, because threads in a brolga program take turns on one core. A 100 MB heap costs OpenJDK nothing on one core and about 6% on four.
 
 The next chart shows end-to-end latency over five minutes on one core: the time from the moment a request is due until the client has the whole response. The load starts at 5,000 requests a second and rises every minute.
 
@@ -107,8 +107,8 @@ The next chart shows end-to-end latency over five minutes on one core: the time 
 </picture>
 
 - Up to 20,000 requests a second, p50 is 0.1 ms or lower for all five.
-- At 35,000 requests a second only OpenJDK and Native Image with PGO keep up. For the other three, requests arrive faster than they can be answered, so the wait grows by the second.
-- Up to 20,000 a second, brolga's p99 is 0.6 to 0.9 ms. The others are at 0.1 to 0.6 ms once they are warm.
+- At 35,000 requests a second OpenJDK and Native Image with PGO keep up. brolga is at its limit, with a p50 of 25 ms. For the other two, requests arrive faster than they can be answered, so the wait grows by the second.
+- Up to 20,000 a second, brolga's p99 is 0.6 to 0.8 ms. The others are at 0.1 to 0.6 ms once they are warm.
 - In its first minute, OpenJDK's p99 is 0.17 seconds, while it warms up.
 
 Memory during the same five minutes:
@@ -118,13 +118,13 @@ Memory during the same five minutes:
   <img alt="Memory of the five servers on one core during the same five minutes." src="docs/performance/http-memory-one-light.svg">
 </picture>
 
-brolga needs 21 to 23 MiB throughout. The Native Image servers peak at 69 to 76 MiB in the first minute and settle at 35 to 43, and OpenJDK takes 89 to 97. With a 100 MB heap OpenJDK's lines are nearly the same on one core, so the two charts leave them out.
+brolga needs 20 to 22 MiB throughout. The Native Image servers peak at 69 to 76 MiB in the first minute and settle at 35 to 43, and OpenJDK takes 89 to 97. With a 100 MB heap OpenJDK's lines are nearly the same on one core, so the two charts leave them out.
 
 How much memory OpenJDK needs depends on how much it is given. The last chart shows full load on four cores, with OpenJDK's heap limited to 100 MB and less.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/performance/http-full-load-four-dark.svg">
-  <img alt="Requests a second over peak memory on four cores: brolga 30,398 at 22 MiB, Native Image 116,852 at 71, with Oracle's PGO 159,778 at 84, OpenJDK 159,879 at 215 with its default heap, 152,748 at 123 with 32 MB, 104,129 at 121 with 24 MB, and 142,695 at 104 with 24 MB and the serial collector." src="docs/performance/http-full-load-four-light.svg">
+  <img alt="Requests a second over peak memory on four cores: brolga 35,525 at 23 MiB, Native Image 116,852 at 71, with Oracle's PGO 159,778 at 84, OpenJDK 159,879 at 215 with its default heap, 152,748 at 123 with 32 MB, 104,129 at 121 with 24 MB, and 142,695 at 104 with 24 MB and the serial collector." src="docs/performance/http-full-load-four-light.svg">
 </picture>
 
 - Down to a 32 MB heap, OpenJDK keeps 96% of its requests a second and uses 43% less memory. At 24 MB its default collector falls behind, and the serial collector does better.
