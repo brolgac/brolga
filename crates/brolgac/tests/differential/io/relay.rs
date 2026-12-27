@@ -17,7 +17,7 @@ use tempfile::TempDir;
 use super::super::common::{
     collect_files_with_ext, compile_program_to_executable_with_opts, fixtures_dir,
     javac_with_stdlib, jit_arguments, jit_repeats_plain_run, join_rethrowing, runtime_staticlib,
-    spawn_in_test,
+    spawn_in_test, under_asan, under_gc_stress,
 };
 use crate::{
     oracle,
@@ -487,8 +487,14 @@ fn a_relay_serves_on_after_a_client_leaves_mid_answer_as_on_openjdk() {
 
 #[test]
 fn a_relay_answers_many_clients_at_once_as_on_openjdk() {
+    // A hundred clients take minutes on a small machine when every allocation collects.
+    let (group, expected) = if under_gc_stress() {
+        ("few", "19 second of two: HTTP/1.1 200 OK")
+    } else {
+        ("many", "99 second of two: HTTP/1.1 200 OK")
+    };
     for main in [BLOCKING, VIRTUAL] {
-        assert_relay_parity(main, "many", &[], "99 second of two: HTTP/1.1 200 OK");
+        assert_relay_parity(main, group, &[], expected);
     }
 }
 
@@ -582,11 +588,14 @@ fn a_relay_with_a_shutdown_hook_ends_its_requests_on_a_stop_signal_as_on_openjdk
 /// and every control character and blank in every part of a request and of a reply.
 #[test]
 fn a_relay_treats_every_case_of_the_table_as_on_openjdk() {
+    // With a collection at every allocation a relay on a small machine takes seconds to read what
+    // upstream has sent.
+    let wait = if under_gc_stress() { "10000" } else { "1500" };
     // The groups differ in their limits or their upstream, and all run at once.
     let groups: [(&str, &[&str], &str); 3] = [
         (
             "table",
-            &["--wait", "1500"],
+            &["--wait", wait],
             "GET /stall, next: HTTP/1.1 200 OK",
         ),
         // Only these wait for the idle limit, which is short for them.
@@ -802,16 +811,15 @@ fn crowd(
                 .expect("run the relay on the JVM"),
             // Every waiting thread reserves a stack of address space, more than the default
             // limit of a test program holds.
-            Build::Native(_) | Build::Jit(_) => test_program::run_with_limits(
-                &mut our_relay(build, VIRTUAL, &around.arguments),
-                name,
-                Stdio::null(),
-                RunLimits {
+            Build::Native(_) | Build::Jit(_) => {
+                let mut relay = our_relay(build, VIRTUAL, &around.arguments);
+                let limits = RunLimits {
                     address_space_mib: CROWD_ADDRESS_SPACE_MIB,
-                    ..RunLimits::DEFAULT
-                },
-            )
-            .unwrap_or_else(|limit| panic!("{limit}")),
+                    ..RunLimits::for_command(&relay)
+                };
+                test_program::run_with_limits(&mut relay, name, Stdio::null(), limits)
+                    .unwrap_or_else(|limit| panic!("{limit}"))
+            }
         });
         let port = ready_line(&around.port_file, || relay.is_finished(), name);
         let client = scope.spawn(move || {
@@ -847,7 +855,8 @@ fn crowd(
 /// Open files a process of the crowd has besides its connections.
 const SPARE_FILES: u64 = 64;
 
-/// The address space the compiled relay is given: every waiting thread reserves a stack of it.
+/// The address space the compiled relay is given, except under AddressSanitizer, which has no such
+/// limit: every waiting thread reserves a stack of it.
 const CROWD_ADDRESS_SPACE_MIB: u64 = 16 << 10;
 
 /// The hard limits on open files and on address space, in bytes, of a process started here. The
@@ -867,7 +876,8 @@ fn hard_limits() -> (u64, u64) {
     (files.rlim_max, space.rlim_max)
 }
 
-/// The most a compiled relay may hold for each idle connection, above a fixed 32 MiB.
+/// The most a compiled relay may hold for each idle connection, above a fixed 32 MiB. It isn't
+/// checked under AddressSanitizer, whose own memory counts as the program's.
 const KIB_PER_IDLE_CONNECTION: u64 = 64;
 
 #[test]
@@ -878,6 +888,9 @@ fn a_relay_holds_thousands_of_idle_connections_in_bounded_memory() {
     // A collection on every allocation looks at every waiting thread.
     let (silent, kept): (u32, u32) = if std::env::var_os("JRT_GC_STRESS").is_some() {
         (150, 50)
+    } else if under_asan() {
+        // As many as stay within the memory limit of a test program with the sanitizer's part.
+        (1000, 125)
     } else {
         (4000, 500)
     };
@@ -924,6 +937,9 @@ fn a_relay_holds_thousands_of_idle_connections_in_bounded_memory() {
         assert_same_exchange(&name, &ordered(&ours), &ordered(&jvm));
         println!("{name}: peak {peak} KiB, on the JVM {jvm_peak} KiB");
         let bound = (32 << 10) + u64::from(silent + kept) * KIB_PER_IDLE_CONNECTION;
-        assert!(peak < bound, "{name}: peak {peak} KiB, bound {bound} KiB");
+        assert!(
+            under_asan() || peak < bound,
+            "{name}: peak {peak} KiB, bound {bound} KiB"
+        );
     }
 }
