@@ -398,6 +398,13 @@ java/net/URL openStream ()Ljava/io/InputStream; virtual public
 java/net/URLStreamHandler getHostAddress (Ljava/net/URL;)Ljava/net/InetAddress; virtual protected
 java/net/URLStreamHandler openConnection (Ljava/net/URL;)Ljava/net/URLConnection; virtual protected
 java/net/URLStreamHandler openConnection (Ljava/net/URL;Ljava/net/Proxy;)Ljava/net/URLConnection; virtual protected
+java/net/http/HttpClient newWebSocketBuilder ()Ljava/net/http/WebSocket$Builder; virtual public
+java/net/http/HttpClient sslContext ()Ljavax/net/ssl/SSLContext; virtual public
+java/net/http/HttpClient sslParameters ()Ljavax/net/ssl/SSLParameters; virtual public
+java/net/http/HttpClient$Builder localAddress (Ljava/net/InetAddress;)Ljava/net/http/HttpClient$Builder; virtual public
+java/net/http/HttpClient$Builder sslContext (Ljavax/net/ssl/SSLContext;)Ljava/net/http/HttpClient$Builder; virtual public
+java/net/http/HttpClient$Builder sslParameters (Ljavax/net/ssl/SSLParameters;)Ljava/net/http/HttpClient$Builder; virtual public
+java/net/http/HttpResponse sslSession ()Ljava/util/Optional; virtual public
 java/nio/ByteBuffer allocateDirect (I)Ljava/nio/ByteBuffer; static public
 java/nio/charset/StandardCharsets UTF_16 Ljava/nio/charset/Charset; static public
 java/nio/charset/StandardCharsets UTF_16BE Ljava/nio/charset/Charset; static public

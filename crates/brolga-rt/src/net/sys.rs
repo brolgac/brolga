@@ -272,6 +272,28 @@ pub(crate) fn connect_result(fd: RawFd) -> Option<Result<(), Errno>> {
     })
 }
 
+/// Whether a read would not wait: there are bytes, the end of the stream or an error.
+pub(crate) fn readable(fd: RawFd) -> bool {
+    matches!(readable_within(fd, 0), Ok(true))
+}
+
+/// As [`readable`], waiting at most `millis`, or for good when it is negative.
+pub(crate) fn readable_within(fd: RawFd, millis: i32) -> Result<bool, Errno> {
+    let mut poll = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `poll` is one live entry.
+    match unsafe { libc::poll(&mut poll, 1, millis) } {
+        0.. => Ok(poll.revents != 0),
+        _ => match errno() {
+            libc::EINTR => Ok(false),
+            error => Err(error),
+        },
+    }
+}
+
 /// Reads at most `len` bytes into `into`; 0 is the end of the stream.
 ///
 /// # Safety

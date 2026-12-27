@@ -46,7 +46,10 @@ public final class NativeSockets {
     public static native int connect(
             long socket, byte[] address, int port, int scope, int timeout, boolean virtual);
 
-    /** How many bytes were read, 0 at the end of the stream. {@code length} is not 0. */
+    /**
+     * How many bytes were read, 0 at the end of the stream. With {@code length} 0 it waits until
+     * a read would not, takes nothing and returns 0.
+     */
     public static native int read(
             long socket, byte[] buffer, int offset, int length, int timeout, boolean virtual);
 

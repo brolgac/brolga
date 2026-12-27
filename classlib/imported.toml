@@ -1131,6 +1131,16 @@ licences = ["Apache-2.0"]
 edited = false
 
 [[file]]
+class = "java.net.ProtocolException"
+path = "java/net/ProtocolException.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/net/TProtocolException.java"
+upstream_sha256 = "3ced1cca88e456802675b0a1998c6a9a2677fd919c2187921703ea7fb3f23153"
+import_sha256 = "3af150e3d8191ed272469c69eec0fc3da97fa899c6c852ac0f775d045b24d19b"
+header_sha256 = "985cb63b2703758439486862b9f27e00dbfe437a49df0fe3f4eadc1670c75d75"
+licences = ["Apache-2.0"]
+edited = false
+
+[[file]]
 class = "java.net.URI"
 path = "java/net/URI.java"
 upstream = "classlib/src/main/java/org/teavm/classlib/java/net/TURI.java"
@@ -4209,6 +4219,16 @@ import_sha256 = "8bac2ec50cb4b3a1ad09249698324a556ba1105c6e5dd5efa05f5bc586e5c9e
 header_sha256 = "a3614e1f1a7ab5cf98c53d32d1faae8fd2aeeeb493bbcf2133ec998acf338ec1"
 licences = ["Apache-2.0"]
 edited = false
+
+[[file]]
+class = "java.util.concurrent.Flow"
+path = "java/util/concurrent/Flow.java"
+upstream = "classlib/src/main/java/org/teavm/classlib/java/util/concurrent/TFlow.java"
+upstream_sha256 = "9c72d18970b132718e4412bac3df1db49d30fcbbf80a89eaeb2c7f16592fdb60"
+import_sha256 = "61941a51a304a4425a48d8cc4ed4f242c73056e9bc6643d1e047b90682278a61"
+header_sha256 = "bc125876066aa84cc27e7d6b5600d8cdb72cf7aab92659bba20ae771361d9f12"
+licences = ["Apache-2.0"]
+edited = true
 
 [[file]]
 class = "java.util.concurrent.ThreadLocalRandom"

@@ -717,6 +717,11 @@ by = "#885"
 names = ["FindingKind.UnprovenAccess.subtype"]
 
 [[approved]]
+sort = "explanation"
+by = "#797"
+names = ["HttpClient"]
+
+[[approved]]
 sort = "option"
 by = "#815"
 names = ["-jar"]

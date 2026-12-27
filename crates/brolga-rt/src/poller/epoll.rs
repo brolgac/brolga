@@ -34,6 +34,7 @@ enum Work {
     Accept,
     Connect,
     Read(Buffer),
+    Readable,
     Write {
         /// What is left to write, copied.
         rest: Vec<u8>,
@@ -88,6 +89,11 @@ fn pending<T>(result: Result<T, Errno>) -> Option<Result<T, Errno>> {
 fn accept(fd: RawFd) -> Option<Result<Output<OwnedFd>, Errno>> {
     let accepted: Result<(OwnedFd, SocketAddr), Errno> = sys::accept(fd, libc::SOCK_NONBLOCK);
     pending(accepted).map(|result| result.map(|(new, peer)| Output::Accepted(new, peer)))
+}
+
+fn readable(fd: RawFd) -> Option<Result<Output<OwnedFd>, Errno>> {
+    // A peek would take the socket's pending error from the read that follows.
+    sys::readable(fd).then_some(Ok(Output::Done))
 }
 
 fn read(fd: RawFd, into: Buffer) -> Option<Result<Output<OwnedFd>, Errno>> {
@@ -275,6 +281,12 @@ impl Backend for Epoll {
                 }
                 (Direction::In, Work::Read(into))
             }
+            Request::Readable => {
+                if let Some(result) = readable(on.fd) {
+                    return Step::Done(result);
+                }
+                (Direction::In, Work::Readable)
+            }
             Request::Write(from) | Request::Urgent(from) => {
                 let flags = if matches!(request, Request::Urgent(_)) {
                     libc::MSG_OOB
@@ -314,6 +326,7 @@ impl Backend for Epoll {
                     sys::connect_result(on.fd).map(|result| result.map(|()| Output::Done))
                 }
                 Work::Read(into) => read(on.fd, *into),
+                Work::Readable => readable(on.fd),
                 Work::Write {
                     rest,
                     flags,

@@ -199,6 +199,8 @@ pub(crate) enum Request {
     Connect(SocketAddr),
     /// Ends with the first bytes that arrive.
     Read(Buffer),
+    /// Ends once a read would not wait, and takes nothing.
+    Readable,
     /// Ends when every byte is written. What cannot be written at once is copied, so later
     /// stores into the array are not written.
     Write(Buffer),
