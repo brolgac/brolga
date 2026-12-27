@@ -18,7 +18,7 @@ use super::{
 use crate::{
     FrontendError,
     handles::{
-        Missing,
+        EXACT_HANDLES_QUERY_CLASS, EXACT_HANDLES_QUERY_METHOD, Missing,
         assembler::{Builder, Code, descriptor_of, load, split, words},
         encoded,
         lookup_tests::{by_lookup, when_one_of},
@@ -309,11 +309,18 @@ fn interface_method(
     };
     let mut code = Code::default();
     if plain != exact {
-        code.push(Instruction::Aload_0);
+        let mut possible = Code::default();
+        possible.push(Instruction::Aload_0);
         let method = builder.method_ref(VAR_HANDLE, "hasInvokeExactBehavior", "()Z", false)?;
-        code.push(Instruction::Invokevirtual(method));
-        let body = call(builder, exact)?;
-        code.when(body);
+        possible.push(Instruction::Invokevirtual(method));
+        possible.when(call(builder, exact)?);
+        builder.call_static(
+            &mut code,
+            EXACT_HANDLES_QUERY_CLASS,
+            EXACT_HANDLES_QUERY_METHOD,
+            "()Z",
+        )?;
+        code.when(possible);
     }
     code.0.extend(call(builder, plain)?.0);
     let locals = 1 + parameters.iter().map(|p| words(p)).sum::<u16>();
@@ -716,6 +723,18 @@ pub(super) fn generate(
     views: bool,
 ) -> Result<VarPlan, FrontendError> {
     let mut plan = VarPlan::default();
+    // A conservative body also lets whole-program checking lower the generated query.
+    let mut query = Builder::final_class(EXACT_HANDLES_QUERY_CLASS, OBJECT, &[])?;
+    let mut answer = Code::default();
+    answer.push(Instruction::Iconst_1);
+    answer.push(Instruction::Ireturn);
+    query.method(
+        MethodAccessFlags::PUBLIC | MethodAccessFlags::STATIC,
+        EXACT_HANDLES_QUERY_METHOD,
+        "()Z",
+        Some((answer, 0)),
+    )?;
+    plan.classes.push(query.class);
 
     // The searches: each distinct query once, with the classes it can search.
     let mut queries: BTreeMap<Query, Vec<Candidates>> = BTreeMap::new();

@@ -412,6 +412,14 @@ fn analyze_from(
         sites,
         ..
     } = analysis;
+    // A folded query must agree with the final method set, including late discoveries.
+    for fact in ProgramFact::ALL {
+        assert_eq!(
+            holding.holds(fact),
+            fact.triggers().iter().any(|s| result.methods.contains(s)),
+            "a program fact disagrees with its reachable sources: {fact:?}"
+        );
+    }
     result.facts = holding;
     if let Some(mut log) = edges {
         mark_fact_arms(ctx, &mut log, holding);
