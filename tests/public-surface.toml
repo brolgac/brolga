@@ -555,7 +555,6 @@ sort = "explanation"
 by = "#487"
 names = [
     "AbstractLibraryClass",
-    "AtomicFieldUpdaters",
     "BootstrapSiteMismatch",
     "CircularHierarchy",
     "ClassFileAPI",
@@ -662,7 +661,7 @@ names = ["DynamicMethodLookup", "MethodLookupReference"]
 
 [[approved]]
 sort = "explanation"
-by = "pending"
+by = "#718"
 why = "the page of the missing generic signature queries (#718), added with the reflect type interfaces (#717); the implementer proposed the name"
 names = ["GenericSignatures"]
 
@@ -674,7 +673,7 @@ names = ["PerfKind.ComputedFieldLookup"]
 
 [[approved]]
 sort = "json"
-by = "pending"
+by = "#818"
 why = "The finding for a class path file that a needed class cannot be loaded from (#818)."
 names = [
     "FindingKind.UnusableClassFile", "FindingKind.UnusableClassFile.class", "FindingKind.UnusableClassFile.file",
@@ -685,7 +684,7 @@ names = [
 
 [[approved]]
 sort = "explanation"
-by = "pending"
+by = "#818"
 why = "The explanation page of the finding for a needed class path file that cannot be used (#818)."
 names = [
     "UnusableClassFile",
@@ -693,8 +692,18 @@ names = [
 
 [[approved]]
 sort = "json"
-by = "pending"
+by = "#818"
 why = "Why a `--throws` query went unanswered when a needed class path file cannot be loaded (#818); the key is the check report's."
 names = [
     "ThrowsQueryError.unsupported_program.class_path_findings",
 ]
+
+[[approved]]
+sort = "explanation"
+by = "#796"
+names = ["HttpServer"]
+
+[[approved]]
+sort = "json"
+by = "#885"
+names = ["FindingKind.UnprovenAccess.subtype"]
