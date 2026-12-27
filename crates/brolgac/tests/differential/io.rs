@@ -30,6 +30,9 @@ use crate::{
     test_program::{self, TestProgram},
 };
 
+#[path = "io/deadline.rs"]
+mod deadline;
+
 #[path = "io/relay.rs"]
 mod relay;
 
