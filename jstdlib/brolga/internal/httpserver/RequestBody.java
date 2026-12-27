@@ -301,6 +301,9 @@ final class RequestBody extends InputStream {
             if (broken || (!chunked && !ended && left >= most)) {
                 return false;
             }
+            if (ended) {
+                return true;
+            }
             byte[] dropped = new byte[4096];
             long total = 0;
             while (!ended) {

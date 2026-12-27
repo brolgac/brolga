@@ -48,6 +48,8 @@ public final class Server extends HttpServer {
     private final Condition settled = lock.newCondition();
     private final ArrayList<Context> contexts = new ArrayList<>();
     private final LinkedHashSet<Connection> connections = new LinkedHashSet<>();
+    /** How many of the connections wait for a request; guarded by the lock. */
+    private int waiting;
     private final LinkedHashSet<Exchange> running = new LinkedHashSet<>();
     private final LinkedBlockingQueue<Runnable> queued = new LinkedBlockingQueue<>();
     /** Exchanges under way whose connection has gone or moved on. Each has a place of its own. */
@@ -209,6 +211,7 @@ public final class Server extends HttpServer {
                 return false;
             }
             connections.add(added);
+            count(added, true);
             return true;
         } finally {
             lock.unlock();
@@ -240,7 +243,7 @@ public final class Server extends HttpServer {
         if (longest == null || !longest.evict(since)) {
             return false;
         }
-        connections.remove(longest);
+        unlist(longest);
         return true;
     }
 
@@ -267,7 +270,7 @@ public final class Server extends HttpServer {
             } else {
                 exchange.waiting = null;
                 exchange.handled = true;
-                connections.remove(exchange.connection);
+                unlist(exchange.connection);
                 exchange.abort();
             }
             settled.signalAll();
@@ -314,8 +317,34 @@ public final class Server extends HttpServer {
     void remove(Connection connection) {
         lock.lock();
         try {
-            connections.remove(connection);
+            unlist(connection);
             settled.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Takes a connection out of the list and the count; the lock is held. */
+    private void unlist(Connection connection) {
+        count(connection, false);
+        connections.remove(connection);
+    }
+
+    private void count(Connection connection, boolean waits) {
+        if (connection.counted != waits) {
+            connection.counted = waits;
+            waiting += waits ? 1 : -1;
+        }
+    }
+
+    /** Called when a connection begins or ends to wait for a request. */
+    void waits(Connection connection, boolean waits) {
+        lock.lock();
+        try {
+            // One that made room for another is no longer listed.
+            if (!waits || connections.contains(connection)) {
+                count(connection, waits);
+            }
         } finally {
             lock.unlock();
         }
@@ -325,13 +354,8 @@ public final class Server extends HttpServer {
     boolean mayIdle(Connection asking) {
         lock.lock();
         try {
-            int idle = 0;
-            for (Connection connection : connections) {
-                if (connection != asking && connection.waitingSince() != 0) {
-                    idle++;
-                }
-            }
-            return idle < limits.idleConnections;
+            int others = asking.counted ? waiting - 1 : waiting;
+            return others < limits.idleConnections;
         } finally {
             lock.unlock();
         }

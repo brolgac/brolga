@@ -41,6 +41,8 @@ final class Connection implements Runnable {
     private final AtomicLong waitingSince = new AtomicLong();
     volatile Exchange exchange;
     private volatile boolean closed;
+    /** Whether the server counts it as waiting for a request; guarded by the server's lock. */
+    boolean counted;
 
     Connection(Server server, Socket socket) {
         this.server = server;
@@ -138,6 +140,7 @@ final class Connection implements Runnable {
         if (waitingSince.getAndSet(0) == EVICTED) {
             return false;
         }
+        server.waits(this, false);
         // RFC 9110, 10.1.1: a list, which means nothing before HTTP/1.1.
         if (!head.old && HeadReader.lists(head.headers.get("Expect"), "100-continue")) {
             send("HTTP/1.1 100 Continue\r\n\r\n");
@@ -168,6 +171,7 @@ final class Connection implements Runnable {
         }
         release();
         waitingSince.set(System.nanoTime());
+        server.waits(this, true);
         return true;
     }
 
