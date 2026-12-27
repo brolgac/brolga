@@ -59,7 +59,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | Key stores | [#427](https://github.com/brolgac/brolga/issues/427) |
 | File watching | [#428](https://github.com/brolgac/brolga/issues/428) |
 | ACL and DOS file attributes | [#429](https://github.com/brolgac/brolga/issues/429) |
-| `https` in the HTTP client | [#797](https://github.com/brolgac/brolga/issues/797) |
+| `https` in the HTTP client | [#798](https://github.com/brolgac/brolga/issues/798) |
 | Connections through `URL` | [#438](https://github.com/brolgac/brolga/issues/438) |
 | `javax.crypto` | [#439](https://github.com/brolgac/brolga/issues/439) |
 | XML (DOM, SAX and JAXP) | [#440](https://github.com/brolgac/brolga/issues/440) |
