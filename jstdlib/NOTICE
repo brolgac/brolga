@@ -31,9 +31,10 @@ IANA Time Zone Database (tzdata) 2026f
     come from the tz database, which is in the public domain.
 
 zlib 1.3.1 (https://github.com/madler/zlib, tag v1.3.1, commit 51b7f2a)
-    brolga/internal/Inflate.java and InflateTables.java are altered versions: inflate.c, inflate.h,
-    inftrees.c and inftrees.h translated to Java. They are not the original software. zlib's notice
-    follows, and each of the two files carries it.
+    brolga/internal/Inflate.java, InflateTables.java, Deflate.java and DeflateTrees.java are altered
+    versions: inflate.c, inflate.h, inftrees.c, inftrees.h, deflate.c, deflate.h, trees.c and trees.h
+    translated to Java. They are not the original software. zlib's notice follows, and each of the
+    four files carries it.
 
     Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler
 

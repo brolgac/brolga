@@ -43,7 +43,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | Key derivation function API | [#471](https://github.com/brolgac/brolga/issues/471) |
 | KEM and quantum-resistant algorithms | [#471](https://github.com/brolgac/brolga/issues/471) |
 | Module path | [#472](https://github.com/brolgac/brolga/issues/472) |
-| `java.util.zip` compression and archives | [#398](https://github.com/brolgac/brolga/issues/398) |
+| `java.util.zip` archives | [#398](https://github.com/brolgac/brolga/issues/398) |
 | `java.util.jar` | [#423](https://github.com/brolgac/brolga/issues/423) |
 | Soft references | [#127](https://github.com/brolgac/brolga/issues/127) |
 | `Package` | [#448](https://github.com/brolgac/brolga/issues/448) |
