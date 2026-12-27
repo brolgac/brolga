@@ -70,6 +70,13 @@ final class Connection implements AutoCloseable {
                         settings.log("idle");
                     }
                     return;
+                } catch (SocketException left) {
+                    // The answer went to a client that had left. On macOS the read after it then
+                    // finds the end or a reset, whichever is there first, also on the JVM.
+                    if (requests.started()) {
+                        throw left;
+                    }
+                    return;
                 }
                 if (got < 0) {
                     if (requests.started()) {
