@@ -2332,6 +2332,13 @@ fn a_collection_beside_waiting_socket_calls_leaves_their_arrays() {
 }
 
 #[test]
+fn pushback_bounds_and_closed_standard_input_match_openjdk() {
+    for fixture in ["PushbackBounds", "StandardInputClosed"] {
+        assert_fixture_parity_all_modes(fixture, &[]);
+    }
+}
+
+#[test]
 fn line_number_marks_match_openjdk() {
     assert_fixture_parity_all_modes("LineNumberMarks", &[]);
 }
