@@ -387,6 +387,17 @@ fn assert_builds_agree(
 /// The same transcript, record, output and status as on the JVM. `expected` is in the JVM's
 /// transcript, so that a group that stopped early cannot pass.
 fn assert_relay_parity(main: &str, group: &str, options: &[&str], expected: &str) {
+    assert_relay_parity_of(main, group, options, expected, Exchange::clone);
+}
+
+/// [`assert_relay_parity`] of what `compared` leaves of each exchange.
+fn assert_relay_parity_of(
+    main: &str,
+    group: &str,
+    options: &[&str],
+    expected: &str,
+    compared: impl Fn(&Exchange) -> Exchange,
+) {
     assert_builds_agree(main, group, options, exchange, |name, ours, jvm| {
         let Some(jvm) = jvm else {
             assert!(ours.client.contains(expected), "{}", ours.client);
@@ -398,11 +409,12 @@ fn assert_relay_parity(main: &str, group: &str, options: &[&str], expected: &str
             assert!(ours.relay.status.success(), "{:?}", ours.relay);
             return;
         };
+        let (ours, jvm) = (compared(ours), compared(jvm));
         if main == BLOCKING {
-            assert_same_exchange(name, ours, jvm);
+            assert_same_exchange(name, &ours, &jvm);
         } else {
             // Connections run at once, so only what each of them says has an order.
-            assert_same_exchange(name, &ordered(ours), &ordered(jvm));
+            assert_same_exchange(name, &ordered(&ours), &ordered(&jvm));
         }
     });
 }
@@ -497,33 +509,23 @@ fn a_relay_answers_many_clients_at_once_as_on_openjdk() {
 
 #[test]
 fn a_relay_serves_on_beside_clients_that_leave_early_as_on_openjdk() {
-    let expected = "after they left: HTTP/1.1 200 OK";
     // A client can be gone before the relay accepts it, and the relay says so if it gets it at all.
     let gets_the_gone = platform::on_linux(
         "needs a macOS expectation: `accept` passes over a connection that was reset while it \
          waited, which OpenJDK returns",
     );
-    let shown = |exchange: &Exchange, sort: bool| {
-        let mut shown = if sort {
-            ordered(exchange)
-        } else {
-            exchange.clone()
-        };
+    let compared = |exchange: &Exchange| {
+        let mut compared = exchange.clone();
         if !gets_the_gone {
-            let output = String::from_utf8_lossy(&shown.relay.stdout).into_owned();
+            let output = String::from_utf8_lossy(&compared.relay.stdout).into_owned();
             let kept = output.lines().filter(|&line| line != "client gone");
-            shown.relay.stdout = kept.collect::<Vec<_>>().join("\n").into_bytes();
+            compared.relay.stdout = kept.collect::<Vec<_>>().join("\n").into_bytes();
         }
-        shown
+        compared
     };
     for main in [BLOCKING, VIRTUAL] {
-        assert_builds_agree(main, "early", &[], exchange, |name, ours, jvm| {
-            assert!(ours.client.contains(expected), "{name}: {}", ours.client);
-            if let Some(jvm) = jvm {
-                let sort = main == VIRTUAL;
-                assert_same_exchange(name, &shown(ours, sort), &shown(jvm, sort));
-            }
-        });
+        let expected = "after they left: HTTP/1.1 200 OK";
+        assert_relay_parity_of(main, "early", &[], expected, compared);
     }
 }
 
@@ -782,7 +784,7 @@ fn the_relay_clients_fail_when_answers_are_lost() {
         let mut java = client(&programs, &port, group);
         if group == "crowd" {
             fs::write(dir.path().join("idle-go"), "").expect("let the client go on");
-            java.arg(dir.path()).args(["8", "3"]);
+            java.arg(dir.path()).args(["8", "3", "false"]);
         }
         let client = java.limit(HELPER_LIMIT).output().expect("run the client");
         assert!(
@@ -842,6 +844,7 @@ fn crowd(
         let client = scope.spawn(move || {
             let mut java = client(programs, &port, "crowd");
             java.arg(dir).arg(silent.to_string()).arg(kept.to_string());
+            java.arg(platform::QUEUE_RESETS.to_string());
             java.limit(HELPER_LIMIT).output().expect("run the client")
         });
         let open = around.dir.path().join("idle-open");

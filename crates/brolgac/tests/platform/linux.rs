@@ -257,6 +257,9 @@ pub const HOST_WAITS_ARE_MACOS: bool = false;
 /// Whether a test that opens thousands of loopback connections can leave none for the others.
 pub const PORTS_RUN_OUT: bool = false;
 
+/// Whether a connection to a server whose queue is full is reset. It waits here.
+pub const QUEUE_RESETS: bool = false;
+
 /// What a program reads as `os.name`.
 pub const OS_NAME: &str = "Linux";
 

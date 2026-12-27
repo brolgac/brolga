@@ -276,6 +276,9 @@ pub const HOST_WAITS_ARE_MACOS: bool = true;
 /// system has 16,384 ports for connections, and one that is closed keeps its port for 30 seconds.
 pub const PORTS_RUN_OUT: bool = true;
 
+/// Whether a connection to a server whose queue is full is reset. The queue holds 128 at most.
+pub const QUEUE_RESETS: bool = true;
+
 /// What a program reads as `os.name`.
 pub const OS_NAME: &str = "Mac OS X";
 

@@ -338,6 +338,7 @@ final class Exchange<T> implements Runnable {
             lock.unlock();
         }
         adopt(fresh);
+        boolean created = false;
         try {
             InetSocketAddress proxy = message.proxy;
             String name = proxy != null ? proxy.getHostString() : message.host;
@@ -350,6 +351,8 @@ final class Exchange<T> implements Runnable {
                     .orElse(0);
             InetAddress address = proxy != null && !proxy.isUnresolved()
                     ? proxy.getAddress() : InetAddress.getByName(name);
+            fresh.create();
+            created = true;
             fresh.open(address, proxy != null ? proxy.getPort() : message.port, millis);
         } catch (SocketTimeoutException late) {
             check();
@@ -361,6 +364,9 @@ final class Exchange<T> implements Runnable {
             throw failed;
         } catch (SocketException other) {
             check();
+            if (!created) {
+                throw other;
+            }
             ConnectException failed = new ConnectException(other.getMessage());
             failed.initCause(other);
             throw failed;

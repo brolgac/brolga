@@ -58,9 +58,16 @@ final class Connection implements Runnable, ByteSource {
         this.label = label;
     }
 
-    /** Connects and starts the reading thread. {@code timeout} is in milliseconds, 0 for none. */
-    void open(InetAddress address, int port, int timeout) throws IOException {
+    /** Makes the socket, which takes a file descriptor. It can fail where no connect has been tried. */
+    void create() throws IOException {
         socket.setTcpNoDelay(true);
+    }
+
+    /**
+     * Connects, after {@link #create}, and starts the reading thread. {@code timeout} is in
+     * milliseconds, 0 for none.
+     */
+    void open(InetAddress address, int port, int timeout) throws IOException {
         socket.connect(new InetSocketAddress(address, port), timeout);
         input = socket.getInputStream();
         output = socket.getOutputStream();

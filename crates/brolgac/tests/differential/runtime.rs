@@ -3340,8 +3340,8 @@ fn hard_open_file_limit() -> u64 {
     files.rlim_max
 }
 
-/// Runs `OpenFileLimit`, which opens up to `wanted` files and prints its limits, as the shell
-/// script `limits` starts it, on the JVM and compiled, and compares them. `premise` is how the
+/// Runs `fixture`, which opens up to `wanted` files, as the shell script `limits` starts it, on the
+/// JVM and compiled, and compares them. `premise` is how the
 /// JVM's output must begin, or the limits test nothing.
 fn assert_open_files_parity(fixture: &ModalFixture, limits: &str, wanted: u64, premise: &str) {
     let start = ["sh", "-c", limits];
@@ -8874,6 +8874,18 @@ fn the_http_client_takes_and_hands_out_bodies_as_openjdk_does() {
 #[test]
 fn the_http_client_ends_exchanges_as_openjdk_does() {
     assert_fixture_parity_all_modes("HttpClientLifecycle", &[]);
+}
+
+/// Only a connect that was tried and failed is a `ConnectException`.
+#[test]
+fn the_http_client_without_a_file_descriptor_fails_with_no_connect_exception() {
+    hard_open_file_limit();
+    assert_open_files_parity(
+        &ModalFixture::new("HttpClientOpenFiles"),
+        "ulimit -n 256 && exec \"$0\" \"$@\"",
+        2000,
+        "before: status 204\nno descriptor left true: another IOException\nafter: status 204\n",
+    );
 }
 
 /// A client that only reads strings carries none of the stream subscriber, the request body

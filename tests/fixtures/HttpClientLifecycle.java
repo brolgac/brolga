@@ -293,7 +293,8 @@ public class HttpClientLifecycle {
             } catch (IOException failed) {
                 System.out.println("! " + failed.getClass().getSimpleName() + " of "
                         + failed.getCause().getClass().getSimpleName()
-                        + (address.contains("255") ? " " + causes(failed) : ""));
+                        + (URI.create(address).getHost().equals("255.255.255.255")
+                                ? " " + causes(failed) : ""));
             }
         }
 

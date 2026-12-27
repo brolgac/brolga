@@ -87,6 +87,8 @@ pub const HOST_WAITS_ARE_MACOS: bool = false;
 
 pub const PORTS_RUN_OUT: bool = true;
 
+pub const QUEUE_RESETS: bool = false;
+
 pub const OS_NAME: &str = "";
 
 pub fn processes() -> Vec<(u32, u32)> {

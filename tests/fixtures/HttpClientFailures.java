@@ -99,10 +99,36 @@ public class HttpClientFailures {
         public void onComplete() { log.add("complete"); if (when.equals("after")) act(); }
     }
 
-    /** The number of a file on its device. macOS gives it for a file and for a descriptor of it. */
+    /** The device and number of a file. */
+    static String key(Path file) throws IOException {
+        return Files.readAttributes(file, BasicFileAttributes.class).fileKey().toString();
+    }
+
+    /** Whether a descriptor has the device of its file. On macOS it has another one. */
+    static final boolean DEVICES = devices();
+
+    static boolean devices() {
+        try {
+            Path file = Files.createTempFile("device", ".txt");
+            try (var out = new FileOutputStream(file.toFile())) {
+                String key = key(file);
+                for (String fd : new File("/dev/fd").list()) {
+                    try { if (key(Path.of("/dev/fd", fd)).equals(key)) return true; }
+                    catch (IOException e) { }
+                }
+                return false;
+            } finally {
+                Files.delete(file);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** What tells a file from the others, and its descriptors have too. */
     static String number(Path file) throws IOException {
-        String key = Files.readAttributes(file, BasicFileAttributes.class).fileKey().toString();
-        return key.substring(key.indexOf("ino="));
+        String key = key(file);
+        return DEVICES ? key : key.substring(key.indexOf("ino="));
     }
 
     /** How many descriptors are open on the file with this number. */
