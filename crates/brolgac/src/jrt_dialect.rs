@@ -3754,3 +3754,113 @@ mod select_tests {
         }
     }
 }
+
+const _: () = assert!(brolga_frontend::lifter::MAX_CONCAT_PIECES == brolga_rt::MAX_CONCAT_PIECES);
+
+/// Concatenates already converted pieces within the runtime's stack budget.
+#[pliron_op(
+    name = "jrt.concat",
+    format = "$jrt_concat_descriptor `(` operands(CharSpace(`,`)) `)`",
+    interfaces = [OneResultInterface],
+    attributes = (jrt_concat_descriptor: StringAttr),
+)]
+pub struct JrtConcatOp;
+
+impl JrtConcatOp {
+    pub fn new(ctx: &mut Context, descriptor: String, args: Vec<Value>) -> Self {
+        let ty = JrtPtrType::get(ctx).into();
+        let op = Operation::new(ctx, Self::get_concrete_op_info(), vec![ty], args, vec![], 0);
+        let op = Self { op };
+        op.set_attr_jrt_concat_descriptor(ctx, StringAttr::new(descriptor));
+        op
+    }
+    pub fn signature(&self, ctx: &Context) -> brolga_frontend::descriptor::MethodSignature {
+        brolga_frontend::descriptor::parse_method_descriptor(
+            self.get_attr_jrt_concat_descriptor(ctx)
+                .expect("concat descriptor")
+                .as_str(),
+        )
+        .expect("a concat descriptor parses")
+    }
+}
+
+impl Verify for JrtConcatOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        let signature = self.signature(ctx);
+        let operands: Vec<_> = self.get_operation().deref(ctx).operands().collect();
+        if operands.len() != signature.params.len()
+            || operands.is_empty()
+            || operands.len() > brolga_rt::MAX_CONCAT_PIECES
+        {
+            return verify_err!(
+                self.loc(ctx),
+                "concat pieces exceed their stack budget or disagree with descriptor"
+            );
+        }
+        for (value, kind) in operands.iter().zip(&signature.params) {
+            let ty = value.get_type(ctx);
+            let matches = match kind {
+                brolga_frontend::descriptor::JvmType::Reference(name) => {
+                    name == "java/lang/String" && ty.deref(ctx).is::<JrtPtrType>()
+                }
+                brolga_frontend::descriptor::JvmType::Float => ty.deref(ctx).is::<FP32Type>(),
+                brolga_frontend::descriptor::JvmType::Double => ty.deref(ctx).is::<FP64Type>(),
+                kind => ty
+                    .deref(ctx)
+                    .downcast_ref::<IntegerType>()
+                    .is_some_and(|int| {
+                        int.is_signed()
+                            && int.width()
+                                == if matches!(kind, brolga_frontend::descriptor::JvmType::Long) {
+                                    64
+                                } else {
+                                    32
+                                }
+                    }),
+            };
+            if !matches {
+                return verify_err!(self.loc(ctx), "concat piece type disagrees with its kind");
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod concat_tests {
+    use super::*;
+    use pliron::operation::verify_operation;
+
+    #[test]
+    fn concat_verification_rejects_wrong_piece_types_and_stack_overflow() {
+        let ctx = &mut Context::new();
+        let int = IntegerType::get(ctx, 32, Signedness::Signed).into();
+        let long = IntegerType::get(ctx, 64, Signedness::Signed).into();
+        let ptr = JrtPtrType::get(ctx).into();
+        let block = BasicBlock::new(ctx, None, vec![int, long, ptr]);
+        let values: Vec<_> = block.deref(ctx).arguments().collect();
+        for (descriptor, args, valid) in [
+            ("(I)Ljava/lang/String;".to_owned(), vec![values[0]], true),
+            ("(J)Ljava/lang/String;".to_owned(), vec![values[1]], true),
+            (
+                "(Ljava/lang/String;)Ljava/lang/String;".to_owned(),
+                vec![values[2]],
+                true,
+            ),
+            ("(I)Ljava/lang/String;".to_owned(), vec![values[1]], false),
+            ("(J)Ljava/lang/String;".to_owned(), vec![values[0]], false),
+            ("(I)Ljava/lang/String;".to_owned(), vec![values[2]], false),
+            (
+                format!(
+                    "({})Ljava/lang/String;",
+                    "I".repeat(brolga_rt::MAX_CONCAT_PIECES + 1)
+                ),
+                vec![values[0]; brolga_rt::MAX_CONCAT_PIECES + 1],
+                false,
+            ),
+        ] {
+            let op = JrtConcatOp::new(ctx, descriptor, args);
+            assert_eq!(verify_operation(op.get_operation(), ctx).is_ok(), valid);
+        }
+    }
+}

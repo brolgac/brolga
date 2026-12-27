@@ -1166,3 +1166,19 @@ fn date_conversions_blame_what_is_no_date_like_openjdk() {
 fn date_conversions_take_every_date_type_like_openjdk() {
     assert_fixture_parity_all_modes("FormatDateTypes", &[]);
 }
+
+/// The concatenations of a method share one stack array.
+#[test]
+fn a_deep_recursion_with_many_concatenations_fits_the_stack() {
+    assert_fixture_parity_all_modes("ConcatRecursion", &[]);
+}
+
+#[test]
+fn concatenation_pieces_match_openjdk() {
+    assert_fixture_parity_all_modes("ConcatPieces", &[]);
+}
+
+#[test]
+fn concatenation_total_length_overflow_matches_openjdk() {
+    assert_fixture_parity_all_modes("ConcatLengthOverflow", &[]);
+}

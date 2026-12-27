@@ -1686,6 +1686,10 @@ enum StepOutcome {
 
 pub const STRING_CLASS: &str = "java/lang/String";
 
+/// The most pieces of a concatenation that go to the runtime in one call. More go through a
+/// builder.
+pub const MAX_CONCAT_PIECES: usize = 32;
+
 /// The operands of a branch that only forward values to its successors' arguments.
 /// Where an uninitialized value came from: the pc of its `new`, as an object and as a string.
 #[derive(Clone)]
@@ -4384,10 +4388,7 @@ impl<'a> MethodLifter<'a> {
                 recipe,
                 static_args,
                 dyn_params,
-            } => {
-                self.lift_string_concat(bb, stack, pc, &recipe, &static_args, &dyn_params)?;
-                Ok(StepOutcome::MayThrow)
-            }
+            } => self.lift_string_concat(bb, stack, pc, &recipe, &static_args, &dyn_params),
             ResolvedIndy::RecordMethod {
                 method,
                 record_class,
@@ -4415,7 +4416,7 @@ impl<'a> MethodLifter<'a> {
         recipe: &[u16],
         static_args: &[ConcatConstArg],
         dyn_params: &[JvmType],
-    ) -> Result<(), FrontendError> {
+    ) -> Result<StepOutcome, FrontendError> {
         let dyn_count = dyn_params.len();
         if stack.len() < dyn_count {
             return Err(FrontendError::StackUnderflow(
@@ -4427,6 +4428,66 @@ impl<'a> MethodLifter<'a> {
         let mut operands = Vec::with_capacity(dyn_count);
         for (&val, ty) in dyn_vals.iter().zip(dyn_params) {
             operands.push(self.prepare_sb_operand(bb, pc, val, ty)?);
+        }
+
+        // Bound the temporary stack array; larger recipes keep the streaming builder.
+        if static_args.is_empty()
+            && dyn_count
+                + recipe
+                    .split(|&c| c == RECIPE_TAG_ARG)
+                    .filter(|part| !part.is_empty())
+                    .count()
+                <= MAX_CONCAT_PIECES
+        {
+            let mut args = Vec::new();
+            let mut descriptor = String::from("(");
+            let mut literal = Vec::new();
+            let mut dynamic = 0;
+            for &unit in recipe.iter().chain(std::iter::once(&RECIPE_TAG_ARG)) {
+                if unit != RECIPE_TAG_ARG {
+                    literal.push(unit);
+                    continue;
+                }
+                if !literal.is_empty() {
+                    let op = JavaConstStringOp::new(self.ctx, std::mem::take(&mut literal));
+                    op.get_operation().insert_at_back(*bb, self.ctx);
+                    args.push(op.get_result(self.ctx));
+                    descriptor.push_str("Ljava/lang/String;");
+                }
+                if dynamic < operands.len() {
+                    let (value, ty) = &operands[dynamic];
+                    args.push(*value);
+                    descriptor.push_str(match ty {
+                        JvmType::Boolean => "Z",
+                        JvmType::Char => "C",
+                        JvmType::Byte | JvmType::Short | JvmType::Int => "I",
+                        JvmType::Long => "J",
+                        JvmType::Float => "F",
+                        JvmType::Double => "D",
+                        JvmType::Reference(_) => "Ljava/lang/String;",
+                    });
+                    dynamic += 1;
+                }
+            }
+            if args.is_empty() {
+                let op = JavaConstStringOp::new(self.ctx, vec![]);
+                op.get_operation().insert_at_back(*bb, self.ctx);
+                stack.push(op.get_result(self.ctx));
+                return Ok(StepOutcome::Continue);
+            }
+            descriptor.push_str(")Ljava/lang/String;");
+            let ty = self.string_ref_ty();
+            let op = JavaInvokeStaticOp::new(
+                self.ctx,
+                "__jrt/StringBuilder",
+                "concat",
+                &descriptor,
+                args,
+                Some(ty),
+            );
+            op.get_operation().insert_at_back(*bb, self.ctx);
+            stack.push(op.get_operation().deref(self.ctx).get_result(0));
+            return Ok(StepOutcome::MayThrow);
         }
 
         // A leading float or double goes to the call that creates the builder. A value that
@@ -4484,7 +4545,7 @@ impl<'a> MethodLifter<'a> {
 
         let finished = self.emit_sb_finish(*bb, sb);
         stack.push(finished);
-        Ok(())
+        Ok(StepOutcome::MayThrow)
     }
 
     fn emit_sb_new(&mut self, bb: Ptr<BasicBlock>, desc: &str, args: Vec<Value>) -> Value {

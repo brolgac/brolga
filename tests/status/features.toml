@@ -143,7 +143,7 @@ tests = ["crates/brolgac/tests/differential/language.rs::serializable_lambdas_ma
 name = "String concatenation"
 status = "supported"
 note = "Recipes with constants, every primitive type, null and objects."
-fixtures = ["LambdasAndConcat"]
+fixtures = ["LambdasAndConcat", "ConcatPieces", "ConcatRecursion", "ConcatLengthOverflow", "ConcatSignal"]
 
 [[language]]
 name = "String literals and text blocks"

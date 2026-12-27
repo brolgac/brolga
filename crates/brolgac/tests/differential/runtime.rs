@@ -9255,3 +9255,14 @@ fn the_http_server_gives_up_slow_silent_and_greedy_clients() {
         String::from_utf8_lossy(&run.stderr)
     );
 }
+
+#[test]
+fn a_stop_signal_during_concatenation_conversion_keeps_strings_rooted() {
+    assert_signal_parity(
+        &ModalFixture::new("ConcatSignal"),
+        &[SignalCase {
+            jit: true,
+            ..when_ready("convert", libc::SIGTERM)
+        }],
+    );
+}

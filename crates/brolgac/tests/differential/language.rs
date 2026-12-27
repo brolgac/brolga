@@ -522,7 +522,10 @@ fn a_throwing_to_string_never_runs_while_a_string_builder_is_open() {
             let builder_call = |name: &str| {
                 line.contains("\"__jrt/StringBuilder\"") && line.contains(&format!("\"{name}\""))
             };
-            if builder_call("newBuilder") {
+            if builder_call("concat") {
+                assert!(!open, "concat runs inside a builder");
+                builders += 1;
+            } else if builder_call("newBuilder") {
                 open = true;
                 builders += 1;
             } else if builder_call("finish") {
