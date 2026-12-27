@@ -41,6 +41,7 @@ public class UrlHttpContinue {
                 if (script.close) {
                     return;
                 }
+                arrived();
                 var body = new StringBuilder();
                 for (int c; (c = in.read()) >= 0;) {
                     body.append((char) c);
@@ -61,6 +62,23 @@ public class UrlHttpContinue {
 
         URL url() throws IOException {
             return URI.create("http://127.0.0.1:" + listener.getLocalPort() + "/").toURL();
+        }
+    }
+
+    /**
+     * Returns once what was written before has reached a client on the loopback, and the reset of
+     * one that has left has come back. On Linux both have happened when the write returns. On macOS
+     * they are still under way, but nothing written later overtakes them.
+     */
+    static void arrived() throws IOException {
+        var here = InetAddress.getByName("127.0.0.1");
+        try (var listening = new ServerSocket(0, 1, here);
+                var from = new Socket(here, listening.getLocalPort());
+                var to = listening.accept()) {
+            from.getOutputStream().write(1);
+            to.getInputStream().read();
+            to.getOutputStream().write(1);
+            from.getInputStream().read();
         }
     }
 
@@ -114,6 +132,9 @@ public class UrlHttpContinue {
                 out[0].close();
                 return "done";
             });
+        }
+        if (script.close) {
+            arrived();
         }
         var code = say(c::getResponseCode);
         line += " | code " + code + " | again " + say(c::getResponseCode);

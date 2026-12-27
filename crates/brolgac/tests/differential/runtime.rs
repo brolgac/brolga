@@ -8958,9 +8958,6 @@ fn assert_links_no(work: &Path, class: &str, source: &str, absent: &[&str]) {
 
 #[test]
 fn a_url_links_http_only_where_a_program_can_open_a_connection() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     let work = TempDir::new().expect("temp dir");
     let parses = "public class Parses { public static void main(String[] args) throws Exception { \
          System.out.println(java.net.URI.create(args[0]).toURL().getHost()); } }";

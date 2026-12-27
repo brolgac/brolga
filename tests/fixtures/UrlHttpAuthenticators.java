@@ -48,6 +48,10 @@ public class UrlHttpAuthenticators {
                         .getBytes(StandardCharsets.ISO_8859_1));
                 out.flush();
                 if (!keep) {
+                    // With both ends closed, a reset leaves no port waiting. macOS has 16,384 for
+                    // connections, and this makes more of them.
+                    in.read();
+                    socket.setSoLinger(true, 0);
                     return;
                 }
             }
