@@ -1572,6 +1572,12 @@ fn random_sequences_match_openjdk() {
     assert_fixture_parity_all_modes("RandomSequences", &[]);
 }
 
+/// Factories, combining methods and stream operations refuse a null argument when the JVM does.
+#[test]
+fn null_arguments_are_refused_where_openjdk_refuses_them() {
+    assert_fixture_parity_all_modes("NullArguments", &[]);
+}
+
 /// A stream accepts one operation: a second one, or any after `close`, throws.
 #[test]
 fn stream_state_matches_openjdk() {
