@@ -1112,9 +1112,9 @@ tests = ["crates/brolgac/tests/differential/build.rs::project_file_sets_settings
 [[runtime]]
 name = "Standard streams"
 status = "supported"
-note = "`System.in`, `out` and `err` with the JVM's buffering; `setIn`, `setOut` and `setErr`; readers and writers over them. A write to a pipe or socket whose reader has gone, as under `program | head`, sets `checkError()` and the program goes on to its end, and a file stream throws `IOException: Broken pipe`, as on the JVM (test `a_write_with_no_reader_matches_openjdk`). A read of `System.in` that fails throws an `IOException` with the system's message, and an `InputStreamReader` keeps the bytes of a char that had only partly arrived (fixtures `SystemInFailures`, `FailedReadDecoding`). After a failed read a `BufferedReader` gives what the JVM's gives, losing what it loses (fixture `FailedReadBuffering`). After its stream's end an `InputStreamReader` reads the stream again (fixture `ReadAfterEnd`). A closed standard input fails with `Bad file descriptor`; the JVM does not leave it closed, so there the read gives bytes of one of its own files. After a file stream on `FileDescriptor.in` closes standard input, `System.in.available()` answers 0 and a read throws `Bad file descriptor`, where the JVM throws `Stream Closed` for both; `System.in.close()` leaves `FileDescriptor.in` valid, where the JVM closes it. `PushbackReader.unread` of an array with a bad range of negative length leaves the pushback position where it was, where the JVM moves it on by that length: pushed-back chars are then skipped, and after `Integer.MIN_VALUE` the next read throws `ArrayIndexOutOfBoundsException`. `PushbackInputStream.unread` of an array checks the range first and then throws `IndexOutOfBoundsException` with nothing moved, where the JVM throws `ArrayIndexOutOfBoundsException`, after moving its position for a negative length, or `IOException` for a range longer than the room (fixture `SmallSetDifferences`)."
-fixtures = ["IoStandardStreams", "IoStdin", "IoText", "IoStreams", "BrokenPipe", "FailedReadDecoding", "FailedReadBuffering", "ReadAfterEnd", "LineNumberMarks", "IoPushbackRange"]
-tests = ["crates/brolgac/tests/differential/collections.rs::small_java_util_calls_differ_from_openjdk_where_listed", "crates/brolgac/tests/differential/runtime/waits.rs::a_failed_read_of_system_in_gives_the_systems_message_as_on_openjdk", "crates/brolgac/tests/differential/runtime.rs::a_write_with_no_reader_matches_openjdk", "crates/brolgac/tests/differential/runtime.rs::a_runtime_report_that_cannot_be_written_keeps_the_status"]
+note = "`System.in`, `out` and `err` with the JVM's buffering; `setIn`, `setOut` and `setErr`; readers and writers over them. A write to a pipe or socket whose reader has gone, as under `program | head`, sets `checkError()` and the program goes on to its end, and a file stream throws `IOException: Broken pipe`, as on the JVM (test `a_write_with_no_reader_matches_openjdk`). A read of `System.in` that fails throws an `IOException` with the system's message, and an `InputStreamReader` keeps the bytes of a char that had only partly arrived (fixtures `SystemInFailures`, `FailedReadDecoding`). After a failed read a `BufferedReader` gives what the JVM's gives, losing what it loses (fixture `FailedReadBuffering`). After its stream's end an `InputStreamReader` reads the stream again (fixture `ReadAfterEnd`). A closed standard input fails with `Bad file descriptor`; the JVM does not leave it closed, so there the read gives bytes of one of its own files. After a file stream on `FileDescriptor.in` closes standard input, `System.in.available()` answers 0 and a read throws `Bad file descriptor`, where the JVM throws `Stream Closed` for both; `System.in.close()` leaves `FileDescriptor.in` valid, where the JVM closes it. `PushbackReader.unread` of an array with a bad range of negative length leaves the pushback position where it was, where the JVM moves it on by that length: pushed-back chars are then skipped, and after `Integer.MIN_VALUE` the next read throws `ArrayIndexOutOfBoundsException`. `PushbackInputStream.unread` of an array checks the range first and then throws `IndexOutOfBoundsException` with nothing moved, where the JVM throws `ArrayIndexOutOfBoundsException`, after moving its position for a negative length, or `IOException` for a range longer than the room (fixture `SmallSetDifferences`). `format` and `printf` of `PrintStream` and `PrintWriter` ask of their target what the JVM asks (fixture `FormatTargets`), with these differences: each call hands a `Formattable` a new `Formatter`, where the JVM reuses one; an `IOException` that an argument's `toString` throws undeclared ends the format, where the JVM goes on with the rest; and a `PrintStream` records an `InterruptedIOException` from its target as an error, where the JVM interrupts the thread."
+fixtures = ["IoStandardStreams", "IoStdin", "IoText", "IoStreams", "BrokenPipe", "FailedReadDecoding", "FailedReadBuffering", "ReadAfterEnd", "LineNumberMarks", "IoPushbackRange", "FormatTargets"]
+tests = ["crates/brolgac/tests/differential/collections.rs::small_java_util_calls_differ_from_openjdk_where_listed", "crates/brolgac/tests/differential/runtime/waits.rs::a_failed_read_of_system_in_gives_the_systems_message_as_on_openjdk", "crates/brolgac/tests/differential/runtime.rs::a_write_with_no_reader_matches_openjdk", "crates/brolgac/tests/differential/runtime.rs::a_runtime_report_that_cannot_be_written_keeps_the_status", "crates/brolgac/tests/differential/time.rs::format_targets_are_written_as_openjdk_writes_them"]
 
 [[runtime]]
 name = "`System.console`"
@@ -1139,6 +1139,23 @@ name = "`java.util.HexFormat`"
 status = "supported"
 note = "Every method, with the JVM's message for each rejected input."
 fixtures = ["HexFormats"]
+
+[[runtime]]
+name = "Date and time format conversions (`%t`, `%T`)"
+status = "partial"
+size = "S"
+note = "Every `%t` and `%T` conversion, for `Long`, `Calendar`, `Date` and `TemporalAccessor` arguments, through `String.format`, `formatted`, `Formatter`, `PrintStream`, `PrintWriter` and `Console`, with the flags, widths and exceptions of OpenJDK 25. Day, month and AM/PM names exist for the root locale, `en`, `en-US` and a null locale; another locale throws `UnsupportedOperationException` for a name. A numeric conversion in a locale without number data throws, as `%d` does. Zone names follow `java.time` and `TimeZone` (`%tZ` and `%tc` under the root locale throw, #97), and a `Long` or `Date` is read in the default zone. A constant format string with no date conversion links none of this. Any other format links it, and `GregorianCalendar` and the default zone too once the program has a `Long` or a `Date`, which some uses of `java.time` create by themselves. A `Calendar` subclass of the program's own can see more calls to `getTimeZone` and `getTimeInMillis` than on a JVM. `PrintStream.format(String, Object...)` calls the overridable `format(Locale, String, Object...)`, which OpenJDK's does not."
+fixtures = ["FormatDates", "FormatDateTypes", "FormatDateArguments", "FormatDateRoutes", "FormatDateConsole", "FormatDateFree", "FormatDateRuntimeNumbers", "FormatDateLocalDate"]
+tests = [
+    "crates/brolgac/tests/differential/time.rs::date_and_time_conversions_match_openjdk",
+    "crates/brolgac/tests/differential/time.rs::every_format_method_formats_dates_as_on_openjdk",
+    "crates/brolgac/tests/differential/strings.rs::date_conversions_take_every_date_type_like_openjdk",
+    "crates/brolgac/tests/differential/strings.rs::date_conversions_blame_what_is_no_date_like_openjdk",
+    "crates/brolgac/tests/differential/time.rs::constant_date_free_format_strings_link_no_date_conversions",
+    "crates/brolgac/tests/differential/time.rs::a_run_time_format_without_a_long_or_date_links_no_default_zone",
+    "crates/brolgac/tests/differential/runtime/waits.rs::console_format_methods_format_dates_as_on_openjdk",
+]
+code = [{ file = "jstdlib/java/util/CalendarConversions.java", contains = "date formatting data for locale " }]
 
 [[runtime]]
 explain_name = "Scanner"
@@ -1338,15 +1355,6 @@ status = "supported"
 note = "Properties are read from the host on first use. Machine facts such as `os.*`, `user.name`, `user.home`, `user.dir` and the encodings equal the JVM's; `user.language`, `user.script`, `user.country`, `user.variant` and their `.format` forms name the locales the environment selects (see Locales); `java.vm.*` and `java.vendor` name brolgac. `java.home` and `java.library.path` are absent, since there is no JDK installation or native library path. On macOS the environment, `user.dir` and `-D` options are UTF-8 in every locale, as on the JVM. For a codeset the JVM writes and this build does not, such as `ISO8859-2` on macOS, `stdout.encoding` says `UTF-8`, which is what is written, where the JVM names the codeset. In a folder that has been deleted the JVM does not start; here the program starts, and only what needs the folder, `System.getProperty(\"user.dir\")` or making a relative path absolute, throws an `Error` that says the working directory could not be determined. `System.getProperties().getProperty(\"user.dir\")` answers null there."
 fixtures = ["SystemProperties", "DefaultLocale", "HostFacts547", "HostText547"]
 tests = ["crates/brolgac/tests/differential/runtime.rs::a_deleted_start_folder_fails_only_what_needs_it"]
-
-[[runtime]]
-name = "Date and time conversions of `java.util.Formatter`"
-status = "partial"
-size = "M"
-note = "`%t` and `%T` in `String.format`, `printf` and `formatted` check their flags, width and argument as the JVM does, and print `null` for a null argument. For a `long`, `Long`, `Date`, `Calendar` or `TemporalAccessor` argument they format nothing and throw `UnsupportedOperationException`, whatever the conversion; the JVM formats it or, for a field the value lacks, throws `IllegalFormatConversionException`. Use `DateTimeFormatter`."
-fixtures = ["FormatDateArguments", "FormatDatesRefused"]
-tests = ["crates/brolgac/tests/differential/strings.rs::date_conversions_say_that_they_are_not_supported"]
-code = [{ file = "classlib/src/java/util/Formatter.java", contains = "date and time conversions are not supported" }]
 
 [[runtime]]
 covers = { members = ["java/util/logging/Logger.getLogger", "java/util/logging/Logger.getResourceBundle", "java/util/logging/Logger.setResourceBundle", "java/util/logging/Logger.logrb"] }

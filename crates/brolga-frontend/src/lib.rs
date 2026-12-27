@@ -8,6 +8,7 @@ pub mod descriptor;
 pub mod enum_shape;
 pub mod facts;
 pub mod finding;
+pub mod format_calls;
 pub mod frames;
 pub mod generic_signature;
 mod glue_references;

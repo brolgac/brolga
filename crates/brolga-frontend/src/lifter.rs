@@ -43,6 +43,7 @@ use crate::{
         EnumLabelDefect, Finding, FindingKind, FindingLocation, MethodId, extract_line_table,
         lookup_source_line,
     },
+    format_calls,
     frames::{Frame, OpFrames},
     handles,
     handles::{updaters, var_handles},
@@ -2748,6 +2749,28 @@ impl<'a> MethodLifter<'a> {
             .map(|text| message_format::needs(&text))
     }
 
+    /// Renames a format call whose constant format has no date conversion to its twin
+    /// (`format_calls`), unless a class overrides a method the twin would go past.
+    fn keep_dates_out(&self, site: &mut ResolvedCallSite<'_>, receiver: bool) {
+        if let Some(twin) = format_calls::twin(&site.owner, &site.name, &site.descriptor, receiver)
+            && self
+                .constant_text(site.args[twin.format])
+                .is_some_and(|format| !format_calls::may_format_dates(&format))
+            && self.metadata.get(&site.owner).is_some_and(|class| {
+                class
+                    .methods
+                    .iter()
+                    .any(|m| m.name == twin.name && m.descriptor == site.descriptor)
+            })
+            && !twin.skips.iter().any(|&(name, parameters)| {
+                let returns = &site.descriptor[site.descriptor.find(')').map_or(0, |at| at + 1)..];
+                self.overridden_below(&site.owner, name, &format!("{parameters}{returns}"))
+            })
+        {
+            site.name = Cow::Borrowed(twin.name);
+        }
+    }
+
     /// Renames a call that compiles a constant regular expression to the variant that searches
     /// for its text, or else to the one that keeps the compiled pattern. What the call does stays
     /// the same. A search takes the text in place of the expression.
@@ -3064,6 +3087,7 @@ impl<'a> MethodLifter<'a> {
                     site.owner = Cow::Borrowed(logging_format::LOG_ZONE);
                 }
                 self.choose_regex_variant(*bb, &mut site);
+                self.keep_dates_out(&mut site, false);
                 if services::needs_logger_finder(self.metadata, &site.owner, &site.name) {
                     return Err(FrontendError::Unsupported(Box::new(Finding::unsupported(
                         FindingKind::ListedLoggerFinder,
@@ -3264,6 +3288,7 @@ impl<'a> MethodLifter<'a> {
                     site.name = Cow::Borrowed(through_instant);
                 }
                 self.choose_regex_variant(*bb, &mut site);
+                self.keep_dates_out(&mut site, true);
                 let call = JavaInvokeVirtualOp::new(
                     self.ctx,
                     site.owner,

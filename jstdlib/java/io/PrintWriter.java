@@ -11,8 +11,8 @@ import java.util.Objects;
  * flushes, and so do printf and format.
  *
  * <p>Every method holds {@code lock}, the wrapped writer, for its whole output, so a line and its
- * end are one step to another thread. An object's {@code toString} runs before the lock, as the
- * JVM's lock map shows.
+ * end are one step to another thread. In print and println an object's {@code toString} runs
+ * before the lock, as the JVM's lock map shows. In format it runs under it.
  */
 public class PrintWriter extends Writer {
     protected Writer out;
@@ -357,18 +357,42 @@ public class PrintWriter extends Writer {
     }
 
     public PrintWriter format(String format, Object... args) {
-        return format(Locale.getDefault(Locale.Category.FORMAT), format, args);
+        return format(Locale.getDefault(), format, args);
     }
 
-    /** Formats into this writer through a Formatter that appends here, then flushes when auto-flushing. */
     public PrintWriter format(Locale l, String format, Object... args) {
+        Formatter.__jrtDates();
+        return __jrtFormat(l, format, args);
+    }
+
+    public PrintWriter __jrtPrintf(String format, Object... args) {
+        return __jrtFormat(format, args);
+    }
+
+    public PrintWriter __jrtPrintf(Locale l, String format, Object... args) {
+        return __jrtFormat(l, format, args);
+    }
+
+    public PrintWriter __jrtFormat(String format, Object... args) {
+        return __jrtFormat(Locale.getDefault(), format, args);
+    }
+
+    public PrintWriter __jrtFormat(Locale l, String format, Object... args) {
         synchronized (lock) {
-            new Formatter(this, l).format(l, format, args);
-            if (autoFlush) {
-                flush();
+            if (useAfterClose()) {
+                return this;
             }
-            return this;
+            new Formatter(this, l).__jrtFormat(format, args);
+            // FormatTargets: flushes out, not this, and throws NPE if an argument closed this writer.
+            if (autoFlush) {
+                try {
+                    out.flush();
+                } catch (IOException e) {
+                    writeFailed(e);
+                }
+            }
         }
+        return this;
     }
 
     @Override

@@ -536,4 +536,9 @@ public final class Long extends Number implements Comparable<Long>, Constable, C
         }
         return result;
     }
+
+    @Override
+    public java.util.Calendar __jrtCalendar() {
+        return java.util.Calendar.__jrtOfMillis(value);
+    }
 }

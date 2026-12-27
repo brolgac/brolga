@@ -1556,6 +1556,86 @@ fn the_default_zone_links_no_regex_engine() {
     }
 }
 
+/// Every `%t` and `%T` conversion and every kind of argument, with the errors, gives what the JVM
+/// gives.
+#[test]
+fn date_and_time_conversions_match_openjdk() {
+    assert_fixture_parity_all_modes("FormatDates", &[("TZ", "UTC")]);
+}
+
+/// Every method that takes a format string prints dates as on the JVM, as do user streams that
+/// override `format`, a method reference and `SimpleFormatter`.
+#[test]
+fn every_format_method_formats_dates_as_on_openjdk() {
+    assert_fixture_parity_all_modes("FormatDateRoutes", &[("TZ", "UTC")]);
+}
+
+/// Each method that formats uses the default locale that it documents, and an argument that is a
+/// calendar or a date and a `TemporalAccessor` too is read as the first.
+#[test]
+fn format_methods_use_their_documented_default_locale() {
+    assert_fixture_parity_all_modes("FormatDefaultLocale", &[("TZ", "UTC")]);
+}
+
+/// What `format` and `printf` of `PrintStream` and `PrintWriter` ask of a subclass and of the
+/// target below, their lock, closed and failing targets, and what a `Formattable` is given.
+#[test]
+fn format_targets_are_written_as_openjdk_writes_them() {
+    assert_fixture_parity_all_modes("FormatTargets", &[]);
+}
+
+/// Whether a program links the date conversions, and whether it links a default zone.
+fn format_fixture_links(class_name: &str) -> [bool; 2] {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
+        workdir.path(),
+    );
+    let (unopt, opt) = assert_class_dir_parity_in(
+        workdir.path(),
+        class_name,
+        &[Invocation {
+            env: &[("TZ", "UTC")],
+            ..Default::default()
+        }],
+        Default::default(),
+        None,
+        IrText::Keep,
+    );
+    let links = |artifacts: &CompileArtifacts| {
+        [
+            "jm_java_util_CalendarConversions_",
+            "jm_java_util_DefaultZone_",
+        ]
+        .map(|symbol| artifacts.java_ir_before_opt().contains(symbol))
+    };
+    assert_eq!(links(&unopt), links(&opt), "{class_name}");
+    links(&opt)
+}
+
+/// A program whose format strings are all constants without `%t` links no date conversion, though
+/// it boxes longs and logs.
+#[test]
+fn constant_date_free_format_strings_link_no_date_conversions() {
+    assert!(!format_fixture_links("FormatDateFree")[0]);
+}
+
+/// A format known only at run time links the conversions, and no default zone where the program
+/// boxes no `long` and makes no `Date`.
+#[test]
+fn a_run_time_format_without_a_long_or_date_links_no_default_zone() {
+    assert_eq!(
+        format_fixture_links("FormatDateRuntimeNumbers"),
+        [true, false]
+    );
+}
+
+/// A date conversion of a date, a time or an offset links no default zone.
+#[test]
+fn constant_date_conversions_of_a_local_date_or_time_link_no_default_zone() {
+    assert_eq!(format_fixture_links("FormatDateLocalDate"), [true, false]);
+}
+
 #[test]
 fn zone_name_parsing_matches_openjdk() {
     assert_fixture_parity_all_modes("ZoneNameParse", &[("TZ", "UTC")]);
