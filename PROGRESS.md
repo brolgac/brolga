@@ -85,7 +85,7 @@ This file is reference material: what has merged, the ABI and runtime invariants
 
 - **`ClassMeta` (96 bytes, 8-byte aligned)** — shared by `crates/brolga-rt/src/gc.rs` and `crates/brolgac/src/codegen.rs`:
   - `name_ptr@0`, `name_len@8`, `instance_size@16`, `flags@20`, `elem_size@24`, `ref_field_count@28`, `ref_offsets@32`, `super_meta@40`, `vtable_len@48`, `itable_len@52`, `vtable@56`, `itable@64`, `euler_in@72`, `euler_out@76`, `component_meta@80`, `elem_euler_in@88`, `elem_euler_out@92`.
-- **`ITableEntry` (16 bytes)**: `interface_id@0`, `_pad@4`, `methods@8`.
+- **`ITableEntry` (24 bytes)**: `interface_id@0`, `_pad@4`, `methods@8`, `first_method@16`. `first_method` repeats `methods[0]`, and a call of an interface's first method reads it alone. The runtime link name in `gc_alloc_symbol!` changes with this layout.
 - **`SafepointEntry` (24 bytes, 8-byte aligned)** — emitted in `jrt_safepoint_entries` alongside `u32` SP-relative byte offsets in `jrt_safepoint_offsets` and registered at the start of C-ABI `main` via `jrt_gc_init_stack_maps`:
   - `func_addr@0`, `code_offset@8`, `frame_span@12`, `offsets_start@16`, `offsets_len@20`.
 - **Frame pointers**: Cranelift compiles every function with `preserve_frame_pointers = true`, and `.cargo/config.toml` passes `-C force-frame-pointers=yes --cfg jrt_frame_pointers` to Rust on `x86_64-unknown-linux-gnu`. A `compile_error!` guard in `gc.rs` fails the build if Cargo is invoked outside the workspace root without those flags.

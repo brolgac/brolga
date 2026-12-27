@@ -1991,6 +1991,7 @@ static CLASS_ITABLE: [ITableEntry; 1] = [ITableEntry {
     interface_id: SERIALIZABLE_INTERFACE_ID,
     _pad: 0,
     methods: ptr::null(),
+    first_method: ptr::null(),
 }];
 
 /// The record of `java.lang.Class`. A program that can ask a `Class` object about an interface of
@@ -7808,6 +7809,7 @@ mod tests {
             interface_id: 42,
             _pad: 0,
             methods: iface_methods.as_ptr(),
+            first_method: iface_methods[0],
         }];
         let impl_meta = ClassMeta {
             name_ptr: b"Impl".as_ptr(),

@@ -116,6 +116,7 @@ const CLASS_META_VTABLE_OFFSET: i32 = offset_i32(offset_of!(ClassMeta, vtable));
 const CLASS_META_ITABLE_OFFSET: i32 = offset_i32(offset_of!(ClassMeta, itable));
 const CLASS_META_ITABLE_LEN_OFFSET: i32 = offset_i32(offset_of!(ClassMeta, itable_len));
 const ITABLE_ENTRY_ID_OFFSET: usize = offset_of!(ITableEntry, interface_id);
+const ITABLE_ENTRY_FIRST_METHOD_OFFSET: usize = offset_of!(ITableEntry, first_method);
 const ITABLE_ENTRY_METHODS_OFFSET: usize = offset_of!(ITableEntry, methods);
 const CLASS_META_FLAGS_OFFSET: i32 = offset_i32(offset_of!(ClassMeta, flags));
 const CLASS_META_EULER_IN_OFFSET: i32 = offset_i32(offset_of!(ClassMeta, euler_in));
@@ -1784,14 +1785,14 @@ fn emit_itable<M: Module>(
     table_funcs: &FxHashMap<&str, FuncId>,
     runtime_funcs: &mut FxHashMap<String, FuncId>,
 ) -> Result<DataId, CompilerError> {
-    let mut method_table_ids: Vec<Option<DataId>> = Vec::with_capacity(placed.len());
+    let mut method_tables = Vec::with_capacity(placed.len());
     for entry in placed {
         let Some(entry) = entry else {
-            method_table_ids.push(None);
+            method_tables.push(None);
             continue;
         };
         if entry.methods.is_empty() {
-            method_table_ids.push(None);
+            method_tables.push(None);
             continue;
         }
         let sym = format!("{}_imethods_{}", meta_symbol, entry.interface_id);
@@ -1801,6 +1802,7 @@ fn emit_itable<M: Module>(
         let mut desc = DataDescription::new();
         desc.set_align(8);
         desc.define(vec![0u8; entry.methods.len() * 8].into_boxed_slice());
+        let mut first_method = None;
         for (slot_idx, method_opt) in entry.methods.iter().enumerate() {
             let Some((impl_sym, is_runtime)) = method_opt else {
                 assert!(
@@ -1828,11 +1830,14 @@ fn emit_itable<M: Module>(
             )?;
             let fref = module.declare_func_in_data(func_id, &mut desc);
             desc.write_function_addr(offset_u32(slot_idx * 8), fref);
+            if slot_idx == 0 {
+                first_method = Some(func_id);
+            }
         }
         module
             .define_data(id, &desc)
             .map_err(|e| CompilerError::Codegen(e.to_string()))?;
-        method_table_ids.push(Some(id));
+        method_tables.push(Some((id, first_method)));
     }
 
     let sym = format!("{}_itable", meta_symbol);
@@ -1850,14 +1855,21 @@ fn emit_itable<M: Module>(
     let mut desc = DataDescription::new();
     desc.set_align(8);
     desc.define(raw.into_boxed_slice());
-    for (i, mt_opt) in method_table_ids.into_iter().enumerate() {
-        if let Some(mt_id) = mt_opt {
+    for (i, table) in method_tables.into_iter().enumerate() {
+        if let Some((mt_id, first_method)) = table {
             let gv = module.declare_data_in_data(mt_id, &mut desc);
             desc.write_data_addr(
                 offset_u32(i * ITABLE_ENTRY_SIZE + offset_of!(ITableEntry, methods)),
                 gv,
                 0,
             );
+            if let Some(func_id) = first_method {
+                let fref = module.declare_func_in_data(func_id, &mut desc);
+                desc.write_function_addr(
+                    offset_u32(i * ITABLE_ENTRY_SIZE + ITABLE_ENTRY_FIRST_METHOD_OFFSET),
+                    fref,
+                );
+            }
         }
     }
     module
