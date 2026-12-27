@@ -8,9 +8,10 @@ use tempfile::TempDir;
 
 use super::common::{
     assert_differential_parity, assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
-    assert_native_output_all_modes, build_fixture_natively, collect_files_with_ext,
-    compile_program_to_executable_with_opts, javac_command, run_fixture_natively,
-    runtime_staticlib, stdlib_classes, stdlib_dir, workspace_root,
+    assert_fixture_parity_with_args, assert_native_output_all_modes, build_fixture_natively,
+    collect_files_with_ext, compile_program_to_executable_with_opts, javac_command,
+    run_fixture_natively, runtime_staticlib, stdlib_classes, stdlib_dir, under_gc_stress,
+    workspace_root,
 };
 use crate::test_program::TestProgram;
 
@@ -263,7 +264,9 @@ fn sublists_follow_changes_as_on_openjdk() {
 
 #[test]
 fn sublists_of_sublists_and_disjoint_behave_as_on_openjdk() {
-    assert_fixture_parity_all_modes("SublistLevels", &[]);
+    // Keep every operation and level, with a shorter deep walk when each allocation collects.
+    let args: &[&str] = if under_gc_stress() { &["2000"] } else { &[] };
+    assert_fixture_parity_with_args("SublistLevels", args);
 }
 
 #[test]
