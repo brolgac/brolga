@@ -74,6 +74,13 @@ fn string_members_match_openjdk() {
     assert_fixture_parity_all_modes("StringMembers", &[]);
 }
 
+/// Literals share identity across classes, constants, dynamic interning and class names,
+/// including a weak reference kept after a literal's first execution.
+#[test]
+fn literals_keep_identity_and_lifetime_across_sources() {
+    assert_fixture_parity_all_modes("LiteralIdentity", &[]);
+}
+
 /// The first `intern()` of a string returns that string, and a later equal string returns it
 /// too, with a collection on every allocation as well.
 #[test]
