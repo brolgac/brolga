@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import java.util.function.IntFunction;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 class CheckedCollection<E> implements Collection<E> {
@@ -26,8 +27,20 @@ class CheckedCollection<E> implements Collection<E> {
     Class<E> type;
 
     public CheckedCollection(Collection<E> innerCollection, Class<E> type) {
-        this.innerCollection = innerCollection;
-        this.type = type;
+        // brolgac: null is refused, forEach and toArray(IntFunction) reach the inner collection,
+        // and messages name the argument, all as probed (fixture CheckedForwarding).
+        this.innerCollection = Objects.requireNonNull(innerCollection, "c");
+        this.type = Objects.requireNonNull(type, "type");
+    }
+
+    @Override
+    public void forEach(Consumer<? super E> action) {
+        innerCollection.forEach(action);
+    }
+
+    @Override
+    public <T> T[] toArray(IntFunction<T[]> generator) {
+        return innerCollection.toArray(generator);
     }
 
     @Override

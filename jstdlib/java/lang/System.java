@@ -383,6 +383,12 @@ public final class System {
         public int available() {
             return NativeFiles.available(fd);
         }
+
+        /** Closes the descriptor, so that another stream on it fails too. */
+        @Override
+        public void close() throws IOException {
+            StandardDescriptors.close(fd);
+        }
     }
 
     /** The logger of this name, which forwards to {@code java.util.logging}. */

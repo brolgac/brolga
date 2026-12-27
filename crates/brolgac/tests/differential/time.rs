@@ -359,6 +359,7 @@ fn java_time_members_after_java_8_match_openjdk() {
         "TimeLaterMembers",
         "TimeDayPeriods",
         "TimeLocalizedBy",
+        "TimeLocalizedByZone",
     ] {
         assert_fixture_parity_all_modes(fixture, &[("TZ", "UTC")]);
     }

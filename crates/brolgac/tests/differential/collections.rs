@@ -1097,7 +1097,7 @@ fn small_java_util_calls_differ_from_openjdk_where_listed() {
     assert_eq!(run(&[]).trim_end(), expected.join("\n"));
     assert_eq!(
         run(&["close"]).trim_end(),
-        "after System.in.close valid: true"
+        "after System.in.close valid: false"
     );
 }
 
@@ -1972,6 +1972,13 @@ fn resource_bundle_search_calls_match_openjdk() {
 #[test]
 fn bounded_random_draws_match_openjdk() {
     assert_fixture_parity_all_modes("BoundedRandomDraws", &[]);
+}
+
+#[test]
+fn checked_wrappers_forward_and_properties_refuse_null() {
+    for fixture in ["CheckedForwarding", "PropertiesNullArguments"] {
+        assert_fixture_parity_all_modes(fixture, &[]);
+    }
 }
 
 #[test]

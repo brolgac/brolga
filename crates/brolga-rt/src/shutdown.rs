@@ -675,7 +675,7 @@ pub(crate) fn close(fd: i32) -> i32 {
 
 fn close_now(fd: i32) -> i32 {
     FILES.fetch_and(!file_bit(fd), Ordering::Relaxed);
-    if fd == libc::STDOUT_FILENO || fd == libc::STDERR_FILENO {
+    if (libc::STDIN_FILENO..=libc::STDERR_FILENO).contains(&fd) {
         return discard(fd);
     }
     // SAFETY: Java closes each descriptor it opened once. A retried `close` could close a
@@ -683,8 +683,8 @@ fn close_now(fd: i32) -> i32 {
     unsafe { libc::close(fd) }
 }
 
-/// Closes standard output or error by pointing it at `/dev/null`, as the JVM keeps the number
-/// taken: a later `open`, also a foreign one, must not get what is still written there. Returns 0,
+/// Closes a standard descriptor by pointing it at a write-only `/dev/null`, as the JVM keeps the
+/// number taken: a later `open`, also a foreign one, must not get what still uses it. Returns 0,
 /// or a negative number when the close fails.
 fn discard(fd: i32) -> i32 {
     // SAFETY: The path is a C string.

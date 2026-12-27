@@ -7,8 +7,8 @@ data/tzdb.bin.gz has its header beside it, in tzdb.bin.gz.txt).
 
 Unicode Common Locale Data Repository (CLDR) 47
     brolga/internal/LocaleData.java, WeekRules.java, ZoneStrings.java, ZoneParseNames.java,
-    ZoneTextNames.java, java/util/TimeZoneNames.java and TimeZoneShortNames.java hold data derived
-    from CLDR.
+    ZoneTextNames.java, ZoneKeys.java, java/util/TimeZoneNames.java and TimeZoneShortNames.java
+    hold data derived from CLDR.
     So do the regions marked "BEGIN generated" in java/util/CalendarNames.java and
     java/text/SimpleDateFormat.java here, and in java/text/DateFormat.java,
     java/text/DateFormatSymbols.java, java/time/format/SimpleDateTimeFormatStyleProvider.java and

@@ -21,6 +21,7 @@ package java.util;
 
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 class CheckedMap<K, V> implements Map<K, V> {
@@ -192,11 +193,6 @@ class CheckedMap<K, V> implements Map<K, V> {
             return o == this || o instanceof Set<?> other && other.size() == size() && containsAll(other);
         }
 
-        @Override
-        public int hashCode() {
-            return super.hashCode();
-        }
-
         // The view walks itself and asks the argument, which may be a view of the map (BulkSelf).
         @Override
         public boolean removeAll(Collection<?> c) {
@@ -207,6 +203,22 @@ class CheckedMap<K, V> implements Map<K, V> {
         @Override
         public int size() {
             return inner.size();
+        }
+
+        // brolgac: these reach the inner set too, as probed (fixture CheckedForwarding).
+        @Override
+        public boolean isEmpty() {
+            return inner.isEmpty();
+        }
+
+        @Override
+        public int hashCode() {
+            return inner.hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return inner.toString();
         }
 
         // brolgac: additions are refused whatever is given, an empty collection included. The
@@ -256,6 +268,13 @@ class CheckedMap<K, V> implements Map<K, V> {
                 @Override
                 public void remove() {
                     it.remove();
+                }
+
+                // brolgac: the inner iterator walks, each entry checked (fixture CheckedForwarding).
+                @Override
+                public void forEachRemaining(Consumer<? super Map.Entry<K, V>> action) {
+                    Objects.requireNonNull(action);
+                    it.forEachRemaining(entry -> action.accept(new CheckedEntry(entry)));
                 }
             };
         }
