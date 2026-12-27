@@ -27,6 +27,11 @@ public class FileStreamDevices {
     public static void main(String[] args) throws IOException {
         for (String device : new String[] {
                 "/dev/urandom", "/dev/zero", "/dev/null", "/dev/full", "/proc/uptime"}) {
+            // macOS has no /proc and no /dev/full.
+            if (!Files.exists(Path.of(device))) {
+                System.out.println("no " + device);
+                continue;
+            }
             try (InputStream in = new FileInputStream(device)) {
                 skips(device, in);
             }

@@ -2321,8 +2321,8 @@ enum Needed {
     Loads,
     /// Neither loads it: the finding, and the file it names when it names one.
     Refused(&'static str, &'static str),
-    /// A JVM loads it and the build refuses it.
-    OnlyOnJvm(&'static str),
+    /// A JVM loads it and the build refuses it: the same two.
+    OnlyOnJvm(&'static str, &'static str),
 }
 
 /// A class file with a name, a superclass and nothing else.
@@ -2496,7 +2496,15 @@ impl DefectPrograms {
     }
 }
 
-fn defects(p: &DefectPrograms) -> Vec<Defect> {
+/// Whether the file system that holds `dir` finds a file by its name in another case, as macOS's
+/// usual one does.
+fn ignores_case(dir: &Path) -> bool {
+    fs::write(dir.join("case"), "").expect("write a file");
+    dir.join("CASE").exists()
+}
+
+/// The defects, for a class path on a file system that does or does not ignore case.
+fn defects(p: &DefectPrograms, ignores_case: bool) -> Vec<Defect> {
     use Needed::{Loads, OnlyOnJvm, Refused};
     let a = p.bytes("pkg/A.class");
     let good = || ("pkg/A.class", a.clone());
@@ -2515,6 +2523,16 @@ fn defects(p: &DefectPrograms) -> Vec<Defect> {
         jar: needed,
     };
     let unusable = |file| Refused("UnusableClassFile", file);
+    // A JVM asks the file system for `pkg/A.class`. The build goes by the names in the folder, so it
+    // refuses on every system what would not run on all of them.
+    let wrong_case = |name, file| Defect {
+        folder: if ignores_case {
+            OnlyOnJvm("UnusableClassFile", file)
+        } else {
+            unusable(file)
+        },
+        ..both(name, vec![(file, a.clone())], unusable(file))
+    };
     vec![
         both(
             "wrong-folder",
@@ -2530,16 +2548,8 @@ fn defects(p: &DefectPrograms) -> Vec<Defect> {
             ],
             Loads,
         ),
-        both(
-            "wrong-case-folder",
-            vec![("Pkg/A.class", a.clone())],
-            unusable("Pkg/A.class"),
-        ),
-        both(
-            "wrong-case-file",
-            vec![("pkg/a.class", a.clone())],
-            unusable("pkg/a.class"),
-        ),
+        wrong_case("wrong-case-folder", "Pkg/A.class"),
+        wrong_case("wrong-case-file", "pkg/a.class"),
         both(
             "empty",
             vec![("pkg/A.class", Vec::new())],
@@ -2637,8 +2647,8 @@ fn defects(p: &DefectPrograms) -> Vec<Defect> {
                 p.bytes("brolga/internal/Own.class"),
             )]],
             needs: "UseOwn",
-            folder: OnlyOnJvm("ReservedPackageReference"),
-            jar: OnlyOnJvm("ReservedPackageReference"),
+            folder: OnlyOnJvm("ReservedPackageReference", ""),
+            jar: OnlyOnJvm("ReservedPackageReference", ""),
         },
         both(
             "module-and-package-info",
@@ -2760,7 +2770,7 @@ fn check_defect(work: &Path, programs: &DefectPrograms, defect: &Defect, jar: bo
     let (kind, file, on_jvm) = match if jar { defect.jar } else { defect.folder } {
         Needed::Loads => return assert_same_run(defect.needs),
         Needed::Refused(kind, file) => (kind, file, false),
-        Needed::OnlyOnJvm(kind) => (kind, "", true),
+        Needed::OnlyOnJvm(kind, file) => (kind, file, true),
     };
     assert_eq!(
         jvm(defect.needs).status.success(),
@@ -2796,7 +2806,7 @@ fn class_path_defects_stop_only_the_programs_that_need_the_class() {
     let tmp = TempDir::new().expect("temp dir");
     let work = tmp.path();
     let programs = DefectPrograms::compile(work);
-    let table = defects(&programs);
+    let table = defects(&programs, ignores_case(work));
     let next = std::sync::atomic::AtomicUsize::new(0);
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     std::thread::scope(|scope| {
