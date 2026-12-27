@@ -1,6 +1,6 @@
 # 0172: The decompressor is translated from zlib
 
-- Status: adopted for decompression; the compressor is not decided; amended 2026-12-26
+- Status: adopted; the compressor is in decision 0245; amended 2026-12-26
 - Date: 2026-12-22
 - Issue: #398
 

@@ -16,11 +16,12 @@ use super::common::{
     ISO_8859_15_LOCALE, Invocation, IrText, apply_trace_rule, assert_class_dir_parity_all_modes,
     assert_class_dir_parity_in, assert_fixture_merged_streams_parity,
     assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
-    assert_fixture_parity_with_args, assert_fixture_parity_with_stdin, assert_same_output,
-    build_fixture_natively, collect_files_with_ext, compile_java_stages,
-    compile_program_to_executable_with_opts, fixtures_dir, iso_8859_15_locale_is_installed,
-    javac_with_stdlib, jit_arguments, join_rethrowing, optimizer_runs, run_fixture_natively,
-    run_tool, runtime_staticlib, stdlib_classes, under_asan, under_gc_stress, workspace_root,
+    assert_fixture_parity_with_args, assert_fixture_parity_with_stdin,
+    assert_native_output_all_modes, assert_same_output, build_fixture_natively,
+    collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_opts,
+    fixtures_dir, iso_8859_15_locale_is_installed, javac_with_stdlib, jit_arguments,
+    join_rethrowing, optimizer_runs, run_fixture_natively, run_tool, runtime_staticlib,
+    stdlib_classes, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -419,6 +420,29 @@ fn checksum_values_match_openjdk() {
 #[test]
 fn checksums_over_buffers_match_openjdk() {
     assert_fixture_parity_all_modes("ChecksumBuffers", &[]);
+}
+
+/// Each call of Deflater in usual and unusual orders, and the bytes made over levels, strategies,
+/// flushes, dictionaries and seeded call sequences.
+#[test]
+fn deflater_calls_match_openjdk() {
+    assert_fixture_parity_all_modes("DeflaterCalls", &[]);
+}
+
+/// The compressing streams and InflaterOutputStream: their calls, their output and their failures.
+#[test]
+fn deflater_streams_match_openjdk() {
+    assert_fixture_parity_all_modes("DeflaterStreams", &[]);
+}
+
+/// The compressing streams after a finish or a close that failed, and on a compressor the program
+/// drove into its last block: every call returns, and data that cannot be taken is refused.
+#[test]
+fn deflater_streams_refuse_data_past_the_last_block() {
+    assert_native_output_all_modes(
+        "DeflaterStreamsEnded",
+        include_str!("../../../../tests/fixtures/DeflaterStreamsEnded.expected"),
+    );
 }
 
 #[test]
