@@ -1110,6 +1110,17 @@ fn handler_callbacks_match_openjdk() {
 fn glob_generated_errors_match_openjdk() {
     assert_fixture_parity_all_modes("GlobRandom412", &[]);
     assert_fixture_parity_all_modes("GlobClasses412", &[]);
+    assert_fixture_parity_all_modes("GlobEscapes", UTF_8_LOCALE);
+}
+
+/// `Files.move` and `Files.copy` with two faults at once report the one the JVM looks at first.
+/// Each kind of source meets each kind of target, with each option, inside one file system and
+/// between two.
+#[test]
+fn moves_and_copies_with_two_faults_report_the_same_one_as_openjdk() {
+    if on_linux("needs a macOS port: a second file system is `/dev/shm`") {
+        assert_fixture_parity_all_modes("FileMoveChecks", &[]);
+    }
 }
 
 /// On macOS a glob and a name match in either Unicode form.
