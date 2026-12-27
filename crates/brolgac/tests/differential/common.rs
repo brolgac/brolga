@@ -994,6 +994,7 @@ pub(crate) fn assert_class_dir_parity_in(
         ir,
         ExpectedExit::Any,
         |_, what, actual, jvm| assert_same_output(what, actual, jvm),
+        None,
     )
 }
 
@@ -1016,6 +1017,7 @@ pub(crate) fn assert_class_dir_parity_in_with(
         ir,
         ExpectedExit::Any,
         compare,
+        None,
     )
 }
 
@@ -1037,6 +1039,40 @@ pub(crate) fn assert_class_dir_success_in(
         ir,
         ExpectedExit::Success,
         |_, what, actual, jvm| assert_same_output(what, actual, jvm),
+        None,
+    )
+}
+
+/// Writes `classes` and their index into `folder`, as a library for the command line.
+fn write_library(folder: &Path, classes: &[Vec<u8>]) {
+    fs::create_dir_all(folder).expect("failed to create the library folder");
+    let paths: Vec<PathBuf> = (0..classes.len())
+        .map(|i| folder.join(format!("{i}.class")))
+        .collect();
+    for (path, bytes) in paths.iter().zip(classes) {
+        fs::write(path, bytes).expect("failed to write a library class");
+    }
+    brolga_frontend::index::write_index(folder, &paths).expect("failed to index the library");
+}
+
+/// Uses the same JVM/AOT/JIT checks with test-built replacements for library classes. The
+/// program's own classes join the library, so they may be in its reserved package.
+pub(crate) fn assert_class_dir_parity_with_library(
+    class_dir: &Path,
+    entry: &str,
+    invocations: &[Invocation<'_>],
+    library: &[Vec<u8>],
+) -> (CompileArtifacts, CompileArtifacts) {
+    assert_class_dir_with_exit_in(
+        class_dir,
+        entry,
+        invocations,
+        ProgramSettings::default(),
+        None,
+        IrText::Drop,
+        ExpectedExit::Success,
+        |_, what, actual, jvm| assert_same_output(what, actual, jvm),
+        Some(library),
     )
 }
 
@@ -1047,7 +1083,7 @@ enum ExpectedExit {
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "one private body for three public shapes"
+    reason = "one private body for ordinary and fault-injected parity checks"
 )]
 fn assert_class_dir_with_exit_in(
     class_dir: &Path,
@@ -1058,6 +1094,7 @@ fn assert_class_dir_with_exit_in(
     ir: IrText,
     exit: ExpectedExit,
     compare: fn(&Invocation<'_>, &str, &std::process::Output, &std::process::Output),
+    library: Option<&[Vec<u8>]>,
 ) -> (CompileArtifacts, CompileArtifacts) {
     let enable = settings.assertions == Assertions::Enabled;
     let limits = settings.limits;
@@ -1122,13 +1159,22 @@ fn assert_class_dir_with_exit_in(
     collect_files_with_ext(class_dir, "class", &mut app_classes);
     app_classes.sort();
     assert!(!app_classes.is_empty(), "no .class files for {entry}");
-    let mut class_binaries: Vec<Vec<u8>> = stdlib_classes().to_vec();
+    let mut class_binaries: Vec<Vec<u8>> = library.unwrap_or(stdlib_classes()).to_vec();
     for p in &app_classes {
         class_binaries.push(fs::read(p).expect("failed to read .class file"));
     }
 
     let exe_dir = TempDir::new().expect("failed to create temp dir");
-    let jit_inputs = jit_arguments(app_classes);
+    let jit_inputs = match library {
+        None => jit_arguments(app_classes),
+        Some(_) => {
+            let folder = exe_dir.path().join("library");
+            write_library(&folder, &class_binaries);
+            // A class path needs a class, and the program uses none of these.
+            let unused = jspecify_annotations_cp().to_path_buf();
+            vec!["--stdlib".into(), folder, "-cp".into(), unused]
+        }
+    };
 
     // The three modes are independent processes, so they run side by side.
     let class_binaries = &class_binaries;
