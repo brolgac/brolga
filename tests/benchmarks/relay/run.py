@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Benchmark of the HTTP relay (tests/fixtures/packages/relay), compiled and on the JVM.
+"""Benchmark of the HTTP relays (tests/fixtures/packages/relay), compiled and on the JVM.
+
+`Relay` serves one connection at a time and `RelayThreads` has a virtual thread for each.
 
     python3 tests/benchmarks/relay/run.py --brolgac /build/release/brolgac --work DIR
 
@@ -82,24 +84,33 @@ def main():
     parser.add_argument("--brolgac", required=True)
     parser.add_argument("--work", required=True, type=pathlib.Path)
     parser.add_argument("--relay-cpu", default="2")
-    parser.add_argument("--upstream-cpu", default="4")
+    parser.add_argument("--upstream-cpu", default="4,6")
     parser.add_argument("--load-cpus", default="8-15")
     parser.add_argument("--seconds", type=int, default=5)
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--starts", type=int, default=20)
     parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--connections", default="1,64,1000")
+    parser.add_argument("--per-connection", default="100,1")
     args = parser.parse_args()
     work = args.work.resolve()
     classes = work / "classes"
     classes.mkdir(parents=True, exist_ok=True)
     subprocess.run(["javac", "-d", classes, *sorted(SOURCES.glob("*.java")),
                     HERE / "LoadClient.java"], check=True, stderr=subprocess.DEVNULL)
-    binary = work / "relay"
-    subprocess.run([args.brolgac, "-cp", classes, "--main", "relay.Relay", "-o", binary],
-                   check=True)
-    commands = {"compiled": [str(binary)], "jvm": ["java", "-cp", str(classes), "relay.Relay"]}
-    print(f"binary {binary.stat().st_size} bytes, relay classes "
-          f"{sum(f.stat().st_size for f in (classes / 'relay').glob('*.class'))} bytes")
+    binaries = {}
+    for main_class in ("Relay", "RelayThreads"):
+        binaries[main_class] = work / main_class
+        subprocess.run([args.brolgac, "-cp", classes, "--main", f"relay.{main_class}", "-o",
+                        binaries[main_class]], check=True)
+        print(f"{main_class}: binary {binaries[main_class].stat().st_size} bytes")
+    java = ["java", "-cp", str(classes), "relay.RelayThreads"]
+    commands = {
+        "compiled-blocking": [str(binaries["Relay"])],
+        "compiled-virtual": [str(binaries["RelayThreads"])],
+        "jvm-virtual": java,
+    }
+    print(f"relay classes {sum(f.stat().st_size for f in (classes / 'relay').glob('*.class'))} bytes")
 
     port_file = work / "upstream-port"
     port_file.unlink(missing_ok=True)
@@ -107,7 +118,7 @@ def main():
         "java", "-cp", str(classes), "relay.Upstream", str(port_file), "quiet"]))
     try:
         at = ready(port_file, upstream)[0]
-        warm = Relay(work, commands["compiled"], at, args.relay_cpu)
+        warm = Relay(work, commands["compiled-blocking"], at, args.relay_cpu)
         # The upstream is warm before anything is timed.
         for _ in range(3000):
             warm.ask()
@@ -127,13 +138,13 @@ def main():
             print(f"{kind}: start to first answer {statistics.median(times):.1f} ms "
                   f"(median of {args.starts}, {min(times):.1f} to {max(times):.1f})")
 
-        for per_connection in (100, 1):
-            for connections in (1, 16, 120):
+        for per_connection in map(int, args.per_connection.split(",")):
+            for connections in map(int, args.connections.split(",")):
                 for round_ in range(args.rounds):
                     for kind, command in commands.items():
-                        warm = Relay(work, commands["compiled"], at, args.relay_cpu)
-                        for line in load_run(work, classes, command, at, warm, connections,
-                                             per_connection, args):
+                        warm = Relay(work, commands["compiled-blocking"], at, args.relay_cpu)
+                        for line in load_run(work, classes, command, at, warm, zlib.crc32(expected),
+                                             connections, per_connection, args):
                             print(f"{kind} c={connections} k={per_connection} "
                                   f"round {round_ + 1} {line}", flush=True)
     finally:
@@ -141,16 +152,18 @@ def main():
         upstream.wait()
 
 
-def load_run(work, classes, command, at, warm, connections, per_connection, args):
+def load_run(work, classes, command, at, warm, crc, connections, per_connection, args):
     """One load on a fresh relay. `warm` stops before it starts: the upstream serves one
     connection at a time."""
     load = subprocess.Popen(pinned(args.load_cpus, [
-        "java", "-cp", str(classes), "LoadClient", str(warm.port), "-", str(connections),
+        "java", "-cp", str(classes), "LoadClient", str(warm.port), str(crc),
+        str(connections),
         str(per_connection), str(args.warmup), str(args.seconds)]),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     try:
-        if load.stdout.readline().strip() != "warm":
-            raise SystemExit("the load client did not warm up")
+        said = load.stdout.readline().strip()
+        if said != "warm":
+            raise SystemExit(f"the load client did not warm up: {said}")
         warm.stop()
         relay = Relay(work, command, at, args.relay_cpu)
         load.stdin.write(f"{relay.port}\n")

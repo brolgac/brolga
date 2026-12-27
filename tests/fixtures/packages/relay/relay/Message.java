@@ -19,10 +19,15 @@ final class Message {
     }
 
     boolean keepAlive(String version) {
-        String connection = headers.get("connection");
-        if (version.equals("HTTP/1.0")) {
-            return "keep-alive".equalsIgnoreCase(connection);
+        // An HTTP/1.0 connection is never kept, which is always allowed.
+        if (!version.equals("HTTP/1.1")) {
+            return false;
         }
-        return !"close".equalsIgnoreCase(connection);
+        for (String option : headers.getOrDefault("connection", "").split(",")) {
+            if (HttpReader.trim(option).equalsIgnoreCase("close")) {
+                return false;
+            }
+        }
+        return true;
     }
 }

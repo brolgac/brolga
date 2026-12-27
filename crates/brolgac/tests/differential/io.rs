@@ -2343,6 +2343,11 @@ fn a_collection_beside_waiting_socket_calls_leaves_their_arrays() {
 }
 
 #[test]
+fn a_byte_array_stream_takes_its_own_buffer_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ByteArrayOutputWrite", &[]);
+}
+
+#[test]
 fn pushback_bounds_and_closed_standard_input_match_openjdk() {
     for fixture in ["PushbackBounds", "StandardInputClosed"] {
         assert_fixture_parity_all_modes(fixture, &[]);

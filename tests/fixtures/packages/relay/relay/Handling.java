@@ -2,6 +2,7 @@ package relay;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,7 +26,9 @@ final class Handling {
         if (type != null) {
             head.append("Content-Type: ").append(type).append("\r\n");
         }
-        if (post) {
+        // A body goes on with its length whatever the method (RFC 9112, section 6): without one,
+        // upstream would read it as the start of its next request.
+        if (post || request.body.length > 0) {
             head.append("Content-Length: ").append(request.body.length).append("\r\n");
         }
         head.append("\r\n");
@@ -45,9 +48,19 @@ final class Handling {
     }
 
     static Reply error(int status, boolean close) {
+        return error(status, close, true);
+    }
+
+    /** An error's answer; without {@code content} for a HEAD request, which takes a head only. */
+    static Reply error(int status, boolean close, boolean content) {
         String reason = reason(status);
         byte[] body = (reason + "\n").getBytes(StandardCharsets.US_ASCII);
-        return answer(status, reason, "text/plain", body, close);
+        Reply reply = answer(status, reason, "text/plain", body, close);
+        if (content) {
+            return reply;
+        }
+        byte[] head = Arrays.copyOf(reply.bytes(), reply.bytes().length - body.length);
+        return new Reply(status, head, close);
     }
 
     private static Reply answer(int status, String reason, String type, byte[] body, boolean close) {
@@ -56,7 +69,10 @@ final class Handling {
         if (type != null) {
             head.append("Content-Type: ").append(type).append("\r\n");
         }
-        head.append("Content-Length: ").append(body.length).append("\r\n");
+        // These two have no body, and a length would describe one.
+        if (status != 204 && status != 304) {
+            head.append("Content-Length: ").append(body.length).append("\r\n");
+        }
         if (close) {
             head.append("Connection: close\r\n");
         }
