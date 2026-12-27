@@ -744,8 +744,9 @@ covers = { classes = ["java/security/SecureRandomSpi", "java/security/SecureRand
 explain_name = "SecureRandom"
 name = "`SecureRandom`"
 status = "partial"
-gap_answer = "on purpose"
+gap_answer = "not decided"
 size = "M"
+library_issues = [961]
 decision = "0195"
 note = "`java.security.SecureRandom` takes every byte from the kernel's source, `getrandom(2)` on Linux, when it is asked, through the C library, which on a recent Linux may answer from the kernel's vDSO without a system call: the library itself buffers nothing, and a failure of the source ends the program. The names `NativePRNG`, `NativePRNGBlocking`, `NativePRNGNonBlocking` and `DRBG` work, matched without regard to case as on the JVM, and all four draw the same way; `getInstanceStrong` gives `NativePRNGBlocking`, or what `securerandom.strongAlgorithms` selects once the program sets it, where `SHA1PRNG` counts as unavailable. `setSeed` and `SecureRandom(byte[])` drop the seed, which the documentation lets add to the randomness only. Unlike the JVM, `getInstance(\"SHA1PRNG\")` throws `NoSuchAlgorithmException`: seeded before its first use it repeats its stream there, which kernel bytes cannot. `getInstance(name, provider)` knows the provider `SUN` and, by name only, the other providers of the JDK on Linux; any other name, including one of another platform, throws `NoSuchProviderException`. Omitted, because `java.security.Provider`, `SecureRandomSpi` and `SecureRandomParameters` do not exist: `getProvider`, `getParameters`, the `SecureRandomSpi` constructor, the `getInstance` forms that take a `Provider` or parameters, and `nextBytes` and `reseed` with parameters. `RandomGenerator.of(\"SecureRandom\")` returns one."
 fixtures = ["SecureRandoms", "SecureRandomKernel", "ExplanationReplacements"]
