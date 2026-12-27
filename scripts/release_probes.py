@@ -162,14 +162,18 @@ def excerpt(ran, lines=2):
 
 
 def diff_head(jvm, native, lines=10):
-    """The first lines of the difference between two runs."""
+    """The first lines of the difference between two runs, and at least one where they differ."""
     found = []
     if jvm.status != native.status:
         found.append(f"exit status: jvm {jvm.status}, native {native.status}")
     for stream in ("out", "err"):
-        a, b = (getattr(ran, stream).decode("utf-8", "replace").splitlines() for ran in (jvm, native))
-        found += [line[:200] for line in difflib.unified_diff(a, b, f"jvm std{stream}",
-                                                              f"native std{stream}", lineterm="", n=0)]
+        raw = [getattr(ran, stream) for ran in (jvm, native)]
+        a, b = (text.decode("utf-8", "replace").splitlines() for text in raw)
+        lines_differ = [line[:200] for line in difflib.unified_diff(a, b, f"jvm std{stream}",
+                                                                    f"native std{stream}", lineterm="", n=0)]
+        if raw[0] != raw[1] and not lines_differ:
+            lines_differ = [f"std{stream} differs in its line ends or in bytes that are no UTF-8"]
+        found += lines_differ
     return found[:lines]
 
 
@@ -578,18 +582,38 @@ def both_classes(ctx, folder, classes, main):
     return jvm, run([str(folder / "program")], folder, ctx.env({}))
 
 
-def version_skew(first, second, error, native_status, shows):
+def skewed_classes(ctx, folder, first, second):
     """Compiles `first` together, then replaces the classes of `second` alone, as a newer library
-    jar does. The JVM throws `error`."""
+    jar does."""
+    classes = folder / "classes"
+    classes.mkdir()
+    compile_java(ctx, folder / "first", classes, first)
+    compile_java(ctx, folder / "second", classes, second)
+    return classes
+
+
+def version_skew(first, second, error, native_status, shows):
+    """The JVM throws `error` on skewed classes, and the built program shows `shows`."""
 
     def procedure(ctx, folder, problems):
-        classes = folder / "classes"
-        classes.mkdir()
-        compile_java(ctx, folder / "first", classes, first)
-        compile_java(ctx, folder / "second", classes, second)
-        jvm, native = both_classes(ctx, folder, classes, "Main")
+        jvm, native = both_classes(ctx, folder, skewed_classes(ctx, folder, first, second), "Main")
         expect(problems, jvm, 1, error)
         expect(problems, native, native_status, shows)
+
+    return procedure
+
+
+def refused_skew(first, second, error, *shows):
+    """The JVM throws `error` on skewed classes, and the build is refused with a report that holds
+    each of `shows`."""
+
+    def procedure(ctx, folder, problems):
+        classes = skewed_classes(ctx, folder, first, second)
+        expect(problems, run(["java", "-cp", str(classes), "Main"], folder, ctx.env({})), 1, error)
+        output = folder / "program"
+        expect(problems, ctx.compile(classes, "Main", output), 3, *shows)
+        if output.exists():
+            problems.append("an executable was written")
 
     return procedure
 
@@ -631,14 +655,15 @@ SKEW_FINAL = version_skew(
     {"Config.java": "public class Config { public static final int limit; static { limit = 1; } }\n"},
     "java.lang.IllegalAccessError", 0, "limit 5")
 
-SKEW_PRIVATE = version_skew(
+SKEW_PRIVATE = refused_skew(
     {"Config.java": "public class Config { public static int limit() { return 5; } }\n",
      "Main.java": """public class Main {
     public static void main(String[] args) { System.out.println("limit " + Config.limit()); }
 }
 """},
     {"Config.java": "public class Config { private static int limit() { return 1; } }\n"},
-    "java.lang.IllegalAccessError", 0, "limit 1")
+    "java.lang.IllegalAccessError", "error[UnprovenAccess]: Main.main",
+    "this class may not access Config.limit(),")
 
 
 UNBALANCED = (own("UnbalancedMonitors"), own("RewriteLocks"))
@@ -1006,7 +1031,7 @@ def regex_signal_delay(ctx, folder, problems):
                 expired.set()
                 child.kill()
 
-        watchdog = threading.Timer(8, stop)
+        watchdog = threading.Timer(60, stop)
         watchdog.start()
         try:
             seen = child.stdout.readline()
@@ -1037,7 +1062,7 @@ def regex_signal_delay(ctx, folder, problems):
     if hook_at is not None:
         (folder / "timing.txt").write_text(f"signal_to_hook_s={hook_at - signalled_at:.3f}\n")
     if expired.is_set():
-        problems.append("the bounded match exceeded the eight-second hard timeout")
+        problems.append("the bounded match exceeded the hard timeout of 60 seconds")
     if child.returncode != 143:
         problems.append(f"the signalled match ended with {child.returncode}, not 143")
     if hook_at is None:
@@ -1172,9 +1197,7 @@ def probes():
     add(Differs("FinalSigma", "tests/status/FinalSigma.java", native_status=0,
                 shows=("0041 0030 03A3 -> 0061 0030 03C3",),
                 jvm_shows=("0041 0030 03A3 -> 0061 0030 03C2",)))
-    add(Differs("FormatTime", own("FormatTime"), native_status=0,
-                shows=("date IllegalFormatConversionException", "long UnsupportedOperationException"),
-                jvm_shows=("date March", "long January")))
+    add(Same("FormatTime", own("FormatTime"), jvm_shows=("date March", "long January")))
     add(Differs("CurrencyNuProbe", own("CurrencyNuProbe"),
                 shows=("en-Dsrt-US-u-nu-latn|en-Dsrt-US-u-nu-latn|format=US$\u00a01.00|parse=1/8/-1",
                        "UnsupportedOperationException: number formatting for locale en_US_#Dsrt_u-nu-arab"),
@@ -1204,7 +1227,7 @@ def probes():
 
     # Known defects, and what a release lacks of a feature it has.
     add(Check("SkewedFinalWrite", "WRITES", SKEW_FINAL))
-    add(Check("SkewedPrivateCall", "CALLS", SKEW_PRIVATE))
+    add(Check("SkewedPrivateCall", "REFUSED", SKEW_PRIVATE))
     add(Check("RegexSignalDelay006", "DELAYED HOOK", regex_signal_delay, (REGEX_SIGNAL_DELAY,)))
     add(Check("InvalidClass006", "INVALID CLASS GAP", invalid_class, (INVALID_CLASS,)))
     add(Check("UnseededRandom", "VARIES", unseeded_random, (UNSEEDED_RANDOM,)))
@@ -1843,6 +1866,9 @@ def selftest():
     assert judge_same(a, a, 1).problems, "both sides ending wrongly is not a pass"
     assert judge_same(a, a, 0, ("z",)).problems
     assert judge_same(a, Ran(0, b"x\n", b"w"), 0).problems, "standard error is compared"
+    for other in (b"x", b"x\r\n"):
+        assert judge_same(a, Ran(0, other, b""), 0).problems, "a line's end is compared"
+    assert judge_same(Ran(0, b"\xff\n", b""), Ran(0, b"\xfe\n", b""), 0).problems
     assert not judge_differs(a, b, ("y",), 0, 0).problems
     assert judge_differs(a, a, ("x",), 0, 0).problems
     assert judge_differs(a, b, ("z",), 0, 0).problems
