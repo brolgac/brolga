@@ -85,8 +85,8 @@ pub(crate) trait Platform: Sync {
         listing: &Path,
     ) -> Result<Vec<String>, CompilerError>;
 
-    /// What to install when `cc` cannot be started.
-    fn missing_linker(&self) -> &'static str;
+    /// Why `cc` could not be started, and what to install.
+    fn linker_not_started(&self, error: &io::Error) -> CompilerError;
 
     /// The output of a failed link, led by what to install when something is missing.
     fn explain_link_failure(&self, printed: &str) -> String;

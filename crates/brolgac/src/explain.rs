@@ -6,7 +6,7 @@ use std::{
 };
 
 use brolga_frontend::descriptor::{JvmType, parse_field_descriptor, parse_method_descriptor};
-use brolga_frontend::{Finding, FindingKind};
+use brolga_frontend::{Finding, FindingKind, SupertypeEdge};
 use ristretto_classfile::ClassFile;
 use serde_json::{Value, to_string_pretty as json_to_string_pretty, to_value as json_to_value};
 
@@ -21,6 +21,9 @@ const MULTI_CAUSE_KINDS: &[&str] = &[
     "UnresolvedField",
     "MissingSupertype",
 ];
+
+/// The pages whose own text says what to use, so the feature's line is not added to them.
+const PAGES_WITH_OWN_ADVICE: &[&str] = &["Desktop", "GenericSignatures"];
 
 pub fn explain(name: Option<&str>) -> Result<String, String> {
     let Some(name) = name else {
@@ -55,7 +58,9 @@ pub fn explain(name: Option<&str>) -> Result<String, String> {
         if let Some(lists) = feature_lists(page_name) {
             return Ok(format!("{}\n\n{lists}", page.trim_end()));
         }
-        if let Some(entry) = catalog().iter().find(|entry| entry.short == page_name) {
+        if !PAGES_WITH_OWN_ADVICE.contains(&page_name)
+            && let Some(entry) = catalog().iter().find(|entry| entry.short == page_name)
+        {
             let line = render_feature_line(entry, page_name == "NativeMethod", None, None);
             if let Some((body, url)) = page.trim_end().rsplit_once('\n')
                 && url.starts_with("https://github.com/brolgac/brolga/blob/main/docs/decisions/")
@@ -613,9 +618,7 @@ fn render_feature_line(
         _ => panic!("a feature has a known gap answer"),
     };
     if native_method {
-        line.push_str(
-            " Use a Java implementation, or the planned foreign function API for native code.",
-        );
+        line.push_str(" Use a Java implementation, or java.lang.foreign for native code.");
     } else if entry.short == "Finalization" {
         line.push_str(" Use explicit close or try-with-resources, or java.lang.ref.Cleaner.");
     } else if let Some(remedy) = &entry.remedy {
@@ -669,7 +672,17 @@ pub fn format_finding(finding: &Finding, parents: &Parents) -> String {
             None => format!("{at}: "),
         }
     };
+    let name = kind_name(&finding.kind, parents);
+    // The class the program lacks, when a jar or folder left off the class path would supply it.
+    let forgotten = finding
+        .kind
+        .missing_class()
+        .filter(|_| name.ends_with(":MissingDependency"))
+        .map(|class| class.replace('/', "."));
     let message = match &finding.kind {
+        kind if forgotten.is_some() => {
+            missing_class_message(kind, forgotten.as_deref().expect("just checked"))
+        }
         FindingKind::UnresolvedClass { class } => {
             format!("{} is not available", class.replace('/', "."))
         }
@@ -695,7 +708,6 @@ pub fn format_finding(finding: &Finding, parents: &Parents) -> String {
         ),
         _ => human_message(&finding.kind),
     };
-    let name = kind_name(&finding.kind, parents);
     let mut out = format!("{level}[{name}]: {place}{message}");
     if let Some(line) = feature_line(&finding.kind, parents) {
         out.push_str("\n  ");
@@ -707,9 +719,50 @@ pub fn format_finding(finding: &Finding, parents: &Parents) -> String {
             ranked_subject(&finding.kind)
         ));
     }
+    if let Some(class) = &forgotten {
+        out.push_str(&format!(
+            "\n  Add the jar or folder containing {class} to -cp."
+        ));
+    }
     out.push_str("\n  More: brolgac --explain ");
     out.push_str(&name);
     out
+}
+
+/// What a finding says when `class`, which the program's class path lacks, is why.
+fn missing_class_message(kind: &FindingKind, class: &str) -> String {
+    let used = match kind {
+        FindingKind::UnresolvedClass { .. } => return format!("class {class} was not found"),
+        FindingKind::MissingSupertype(missing) => {
+            let relation = match missing.edge {
+                SupertypeEdge::Superclass => "superclass",
+                SupertypeEdge::Superinterface => "interface",
+            };
+            let subtype = missing.class.replace('/', ".");
+            return format!("class {class} was not found ({relation} of {subtype})");
+        }
+        FindingKind::UnresolvedMethod {
+            owner,
+            name,
+            descriptor,
+            ..
+        } => {
+            let owner = owner.rsplit('/').next().expect("an owner has a name");
+            let parameters =
+                java_parameters(descriptor).unwrap_or_else(|| "(invalid signature)".to_owned());
+            if name == "<init>" {
+                format!("called new {owner}{parameters}")
+            } else {
+                format!("called {owner}.{name}{parameters}")
+            }
+        }
+        FindingKind::UnresolvedField { owner, name, .. } => {
+            let owner = owner.rsplit('/').next().expect("an owner has a name");
+            format!("used {owner}.{name}")
+        }
+        _ => unreachable!("only these kinds name a missing class"),
+    };
+    format!("class {class} was not found ({used})")
 }
 
 pub fn ranked_subject(kind: &FindingKind) -> String {
@@ -1426,6 +1479,17 @@ mod tests {
         ))
         .expect("report JSON reads");
         assert_eq!(report["findings"][0]["cause"], "SQL");
+    }
+
+    #[test]
+    fn the_desktop_page_gives_its_advice_once() {
+        assert_eq!(
+            explain(Some("Desktop")).expect("the page exists"),
+            "# Desktop\n\nSwing and AWT are not supported.\nUse a native window toolkit through \
+             java.lang.foreign, or run the program on a JVM.\n\n\
+             https://github.com/brolgac/brolga/blob/main/docs/decisions/\
+             0003-closed-world-declines.md\n\n"
+        );
     }
 
     #[test]

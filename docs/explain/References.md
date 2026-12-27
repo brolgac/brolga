@@ -1,14 +1,14 @@
 # References
 
-This library has `WeakReference`, `PhantomReference`, `ReferenceQueue` and `WeakHashMap`. It does not have `SoftReference` or `Cleaner`.
+This library has `WeakReference`, `PhantomReference`, `ReferenceQueue`, `WeakHashMap` and `Cleaner`. It does not have `SoftReference`.
 
 | Used for | Use instead |
 | --- | --- |
 | a cache | a `LinkedHashMap` with a size limit in `removeEldestEntry` |
-| cleanup when an object is no longer used | `AutoCloseable` and try-with-resources |
+| cleanup when an object is no longer used | `java.lang.ref.Cleaner`; `AutoCloseable` and try-with-resources when your code knows when |
 | data attached to an object | a field, or a `HashMap` entry that your code removes |
 
-These replacements retain entries or clean up at explicit times; they do not notify you when an object is collected.
+Only `Cleaner` acts when an object is dropped. The other replacements keep entries or clean up at times your code chooses.
 
 ```java
 static void exampleReferences() throws Exception {

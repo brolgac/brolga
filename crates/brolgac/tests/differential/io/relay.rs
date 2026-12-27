@@ -16,8 +16,8 @@ use tempfile::TempDir;
 
 use super::super::common::{
     collect_files_with_ext, compile_program_to_executable_with_opts, fixtures_dir,
-    javac_with_stdlib, jit_repeats_plain_run, join_rethrowing, runtime_staticlib, spawn_in_test,
-    stdlib_classes,
+    javac_with_stdlib, jit_arguments, jit_repeats_plain_run, join_rethrowing, runtime_staticlib,
+    spawn_in_test,
 };
 use crate::{
     oracle,
@@ -370,14 +370,9 @@ fn assert_builds_agree(
         let opt = native("AOT optimized", OptConfig::all_enabled());
         let jit = (!jit_repeats_plain_run()).then(|| {
             scope.spawn(move || {
-                let dir = TempDir::new().expect("scratch dir");
-                let mut inputs = Vec::new();
-                for (at, bytes) in stdlib_classes().iter().enumerate() {
-                    let path = dir.path().join(format!("stdlib_{at}.class"));
-                    fs::write(&path, bytes).expect("write a library class");
-                    inputs.push(path);
-                }
-                collect_files_with_ext(programs.classes.path(), "class", &mut inputs);
+                let mut classes = Vec::new();
+                collect_files_with_ext(programs.classes.path(), "class", &mut classes);
+                let inputs = jit_arguments(classes);
                 let name = format!("{main} {group} JIT");
                 let ours = run(programs, Build::Jit(&inputs), main, &name, group, options);
                 (name, ours)

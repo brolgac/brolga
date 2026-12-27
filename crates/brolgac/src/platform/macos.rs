@@ -108,8 +108,11 @@ impl Platform for MacOs {
         dropped_in_map(&String::from_utf8_lossy(&map), functions)
     }
 
-    fn missing_linker(&self) -> &'static str {
-        "install Apple's Command Line Tools with `xcode-select --install`"
+    fn linker_not_started(&self, error: &io::Error) -> CompilerError {
+        CompilerError::Linker(format!(
+            "cannot run the C compiler `cc`: {error}. brolgac links with it; install Apple's \
+             Command Line Tools with `xcode-select --install`"
+        ))
     }
 
     /// `cc` is there without usable Command Line Tools, and then only says that it found none.

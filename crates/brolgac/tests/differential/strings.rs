@@ -506,12 +506,10 @@ fn a_regex_call_without_a_library_is_named_as_written() {
     )
     .expect("failed to write the source");
     run_tool(work.path(), "javac", &["-d", ".", "Bare.java"]);
-    let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
-        .current_dir(work.path())
-        .args(["Bare.class", "--main", "Bare", "--check"])
-        .output()
-        .expect("failed to run brolgac");
-    let text = String::from_utf8_lossy(&out.stdout);
+    let class = fs::read(work.path().join("Bare.class")).expect("failed to read the class");
+    let text = brolgac::check_program_bytes_with_stdlib(&[class], &[])
+        .expect("the check completes")
+        .format_text();
     assert!(text.contains("java.lang.String.matches(String)"), "{text}");
     assert!(!text.contains("__jrt"), "{text}");
 }

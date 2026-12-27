@@ -19,8 +19,8 @@ use super::common::{
     assert_fixture_parity_with_args, assert_fixture_parity_with_stdin, assert_same_output,
     build_fixture_natively, collect_files_with_ext, compile_java_stages,
     compile_program_to_executable_with_opts, fixtures_dir, iso_8859_15_locale_is_installed,
-    javac_with_stdlib, join_rethrowing, optimizer_runs, run_fixture_natively, run_tool,
-    runtime_staticlib, stdlib_classes, under_asan, under_gc_stress, workspace_root,
+    javac_with_stdlib, jit_arguments, join_rethrowing, optimizer_runs, run_fixture_natively,
+    run_tool, runtime_staticlib, stdlib_classes, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
@@ -751,15 +751,7 @@ fn assert_fixture_interactive_parity(
         class_binaries.push(fs::read(p).expect("failed to read .class file"));
     }
     let exe_dir = TempDir::new().expect("failed to create temp dir");
-    let stdlib_dir = exe_dir.path().join("jstdlib");
-    fs::create_dir_all(&stdlib_dir).expect("failed to create jstdlib dir");
-    let mut jit_inputs = Vec::new();
-    for (idx, bytes) in stdlib_classes().iter().enumerate() {
-        let p = stdlib_dir.join(format!("stdlib_{idx}.class"));
-        fs::write(&p, bytes).expect("failed to write jstdlib .class file");
-        jit_inputs.push(p);
-    }
-    jit_inputs.extend(app_classes);
+    let jit_inputs = jit_arguments(app_classes);
     let exes: Vec<(&str, PathBuf)> = [
         ("AOT unoptimized", OptConfig::disabled()),
         ("AOT optimized", OptConfig::all_enabled()),

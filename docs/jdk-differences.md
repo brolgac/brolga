@@ -21,7 +21,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | Not planned | Use instead |
 | --- | --- |
 | JNI (`native` methods) | `java.lang.foreign` to call native code |
-| `TypeVariable.getGenericDeclaration` | Start from the class whose `getTypeParameters` lists the variable, and keep that class beside the variable |
+| `TypeVariable.getGenericDeclaration` | The class whose `getTypeParameters` lists the variable, kept beside the variable |
 | Reflection | Code generated at build time, as an annotation processor writes it, which calls the members directly and runs on a JVM too |
 | Hijrah calendar | A JVM |
 | `SecurityManager` | Nothing. The JDK has disabled or removed it too |
@@ -35,7 +35,7 @@ A program that uses a missing class or member does not build, and the compiler n
 | Java RMI | A JVM |
 | `java.util.Observable` and `Observer` | A listener interface defined by the program |
 | Java serialization | A data format such as JSON |
-| AWT, Swing and `java.desktop` | A native toolkit, called through `java.lang.foreign` |
+| AWT, Swing and `java.desktop` | A native window toolkit through `java.lang.foreign`, or run the program on a JVM |
 
 | Planned | Issue |
 | --- | --- |

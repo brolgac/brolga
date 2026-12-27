@@ -614,9 +614,7 @@ pub(crate) fn assert_jit_cli_parity(sources: &[PathBuf], entry_class: &str, extr
 
     let workdir = TempDir::new().expect("failed to create temp dir");
     let app_dir = workdir.path().join("app");
-    let stdlib_dir = workdir.path().join("jstdlib");
     fs::create_dir_all(&app_dir).expect("failed to create app dir");
-    fs::create_dir_all(&stdlib_dir).expect("failed to create jstdlib dir");
 
     let ann_cp = jspecify_annotations_cp();
     let javac = javac_command()
@@ -642,12 +640,6 @@ pub(crate) fn assert_jit_cli_parity(sources: &[PathBuf], entry_class: &str, extr
         .output()
         .expect("failed to invoke java");
 
-    let mut class_paths = Vec::new();
-    for (idx, bytes) in stdlib_classes().iter().enumerate() {
-        let p = stdlib_dir.join(format!("stdlib_{idx}.class"));
-        fs::write(&p, bytes).expect("failed to write jstdlib .class file");
-        class_paths.push(p);
-    }
     let mut app_classes = Vec::new();
     collect_files_with_ext(&app_dir, "class", &mut app_classes);
     app_classes.sort();
@@ -655,10 +647,9 @@ pub(crate) fn assert_jit_cli_parity(sources: &[PathBuf], entry_class: &str, extr
         !app_classes.is_empty(),
         "javac produced no .class files for {entry_class}"
     );
-    class_paths.extend(app_classes);
 
     let jit_out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
-        .args(&class_paths)
+        .args(jit_arguments(app_classes))
         .arg("--main")
         .arg(entry_class)
         .arg("--run")
@@ -682,6 +673,14 @@ pub(crate) fn assert_jit_cli_parity(sources: &[PathBuf], entry_class: &str, extr
         String::from_utf8_lossy(&jvm_out.stderr),
         "JIT stderr mismatch for {entry_class}"
     );
+}
+
+/// The arguments that give `brolgac` the tests' library and then `classes`, named without an
+/// option, which is what the test build's JIT cache takes.
+pub(crate) fn jit_arguments(classes: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut arguments = vec![PathBuf::from("--stdlib"), stdlib_dir().to_path_buf()];
+    arguments.extend(classes);
+    arguments
 }
 
 pub(crate) fn fixtures_dir() -> PathBuf {
@@ -1129,15 +1128,7 @@ fn assert_class_dir_with_exit_in(
     }
 
     let exe_dir = TempDir::new().expect("failed to create temp dir");
-    let stdlib_dir = exe_dir.path().join("jstdlib");
-    fs::create_dir_all(&stdlib_dir).expect("failed to create jstdlib dir");
-    let mut jit_inputs = Vec::new();
-    for (idx, bytes) in stdlib_classes().iter().enumerate() {
-        let p = stdlib_dir.join(format!("stdlib_{idx}.class"));
-        fs::write(&p, bytes).expect("failed to write jstdlib .class file");
-        jit_inputs.push(p);
-    }
-    jit_inputs.extend(app_classes);
+    let jit_inputs = jit_arguments(app_classes);
 
     // The three modes are independent processes, so they run side by side.
     let class_binaries = &class_binaries;

@@ -715,3 +715,8 @@ names = ["HttpServer"]
 sort = "json"
 by = "#885"
 names = ["FindingKind.UnprovenAccess.subtype"]
+
+[[approved]]
+sort = "option"
+by = "#815"
+names = ["-jar"]

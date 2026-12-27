@@ -717,6 +717,15 @@ fn compiling_against_a_stale_library_index_is_refused() {
             "changed after its library index",
         ],
     );
+    // Named beside the program, the changed folder is class files: it does not replace the
+    // library the build has.
+    compiles(
+        brolgac(
+            &[lib.as_os_str(), "-cp".as_ref(), hello.path().as_os_str()],
+            "positional",
+        ),
+        "the changed folder as class files",
+    );
     let run = Command::new(env!("CARGO_BIN_EXE_brolgac"))
         .current_dir(work.path())
         .arg("--no-project")
@@ -762,13 +771,6 @@ fn compiling_against_a_stale_library_index_is_refused() {
     assert!(
         error.contains("changed after its library index") && stderr.contains(error),
         "{report}"
-    );
-    compiles(
-        brolgac(
-            &[lib.as_os_str(), "-cp".as_ref(), hello.path().as_os_str()],
-            "positional",
-        ),
-        "the changed folder as class files",
     );
     fs::write(&string, &original).unwrap();
 
