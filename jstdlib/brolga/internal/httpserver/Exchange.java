@@ -15,6 +15,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
+import brolga.internal.HeaderAccess;
 import com.sun.net.httpserver.Authenticator;
 import com.sun.net.httpserver.Filter;
 import com.sun.net.httpserver.Headers;
@@ -72,7 +73,7 @@ final class Exchange extends HttpExchange {
             long requestBy) {
         this.connection = connection;
         this.context = context;
-        requestHeaders = Headers.of(head.headers);
+        requestHeaders = HeaderAccess.headers.fixed(head.headers);
         method = head.method;
         uri = head.uri;
         protocol = head.protocol;

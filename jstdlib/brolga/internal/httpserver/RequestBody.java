@@ -2,6 +2,7 @@ package brolga.internal.httpserver;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -120,31 +121,38 @@ final class RequestBody extends InputStream {
     /** A line of the chunked coding, which ends in a carriage return and a line feed. */
     private String chunkLine(int longest, boolean counted) throws IOException {
         StringBuilder text = new StringBuilder();
+        byte[] received = connection.received;
         while (true) {
-            int b = connection.readByte(pace);
+            if (!connection.await(pace)) {
+                throw new IOException("connection closed inside the request body");
+            }
+            int from = connection.from;
+            int to = connection.to;
+            int stop = HeadReader.controlAt(received, from, to);
+            int taken = Math.min(stop - from, longest - text.length());
+            if (taken > 0) {
+                if (counted) {
+                    connection.hold(taken);
+                }
+                text.append(new String(received, from, taken, StandardCharsets.ISO_8859_1));
+            }
+            if (taken < stop - from) {
+                throw malformed();
+            }
+            if (stop == to) {
+                connection.from = to;
+                continue;
+            }
+            int b = received[stop];
+            connection.from = stop + 1;
             if (b == '\r') {
                 if (connection.readByte(pace) == '\n') {
                     return text.toString();
                 }
                 throw refusal();
             }
-            if (b == '\n') {
-                throw refusal();
-            }
-            if (b < 0) {
-                throw new IOException("connection closed inside the request body");
-            }
-            if ((b < ' ' && b != '\t') || b == 0x7f) {
-                // In a trailer, which is counted, it is a bad header field and answered 400.
-                throw counted ? refusal() : malformed();
-            }
-            if (text.length() >= longest) {
-                throw malformed();
-            }
-            if (counted) {
-                connection.hold(1);
-            }
-            text.append((char) b);
+            // In a trailer, which is counted, it is a bad header field and answered 400.
+            throw b == '\n' || counted ? refusal() : malformed();
         }
     }
 
