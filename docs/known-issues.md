@@ -25,7 +25,6 @@ What to watch for in brolgac 0.2.0, and what to do instead. [Differences from th
 - `Collections.unmodifiableMap` around a map class of your own can pass a writable entry to the `equals` of the object you ask `entrySet().contains` about. Don't call `setValue` in an `equals` method (#790).
 - `OffsetDateTime.parse` throws when the formatter's zone is an offset: with `withZone(ZoneOffset.UTC)`, or with the letters `VV`, `z` or `v` and a text such as `+05:30`. Use `XXX` for the offset, or parse a `ZonedDateTime` and call `toOffsetDateTime()` (#825).
 - A date pattern with a single `e`, `c` or `W` accepts two digits, and the pattern `O:` can't read what it printed. Check the text's form first if it comes from outside (#824).
-- The date conversions of `String.format`, such as `%tF`, throw. For a `LocalDate` the message blames the argument. Use `DateTimeFormatter` (#813).
 - `values()` and `entrySet()` of a `TreeMap` are also `SequencedCollection`s here. Test for `SortedMap` before you hand the views to code that asks with `instanceof` (#820).
 - On macOS, `File.list`, `listFiles`, `getCanonicalPath` and `getCanonicalFile` keep an accent that is stored as a separate character, where OpenJDK gives `é`. Ask `Files.exists` for a name instead of searching the list for it (#833). A `glob:` pattern with an `é` doesn't match such a stored name either (#836).
 - On macOS, a move that fails because an ExFAT volume is full can leave a partial copy at the target. The source stays whole. Remove the copy yourself (#840).

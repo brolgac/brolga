@@ -346,15 +346,23 @@ fn written_feature(owner: &str, name: &str, descriptor: &str) -> Option<PerfKind
         ("java/lang/Float", "(F)Ljava/lang/Float;"),
         ("java/lang/Double", "(D)Ljava/lang/Double;"),
     ];
+    // A format method's twin does what the method does.
+    let format_method = brolga_frontend::shown_name(owner, name);
+    if matches!(
+        (owner, format_method),
+        ("java/lang/String", "format" | "formatted")
+            | (
+                "java/io/PrintStream" | "java/io/PrintWriter",
+                "printf" | "format"
+            )
+    ) {
+        return Some(PerfKind::FormatParsedPerCall);
+    }
     match (owner, name) {
         (_, "valueOf") if BOXES.contains(&(owner, descriptor)) => Some(PerfKind::Boxing),
         // The lifter renames the calls with a constant expression, which keep their pattern.
         ("java/lang/String", "matches" | "replaceAll" | "replaceFirst" | "splitWithDelimiters")
         | ("java/util/regex/Pattern", "matches") => Some(PerfKind::RegexCompiledPerCall),
-        ("java/lang/String", "format" | "formatted")
-        | ("java/io/PrintStream" | "java/io/PrintWriter", "printf" | "format") => {
-            Some(PerfKind::FormatParsedPerCall)
-        }
         _ => None,
     }
 }
@@ -453,7 +461,7 @@ pub(crate) fn written_features(ctx: &Context, lifted: &LiftedProgram) -> Vec<Raw
                 if kind == PerfKind::Boxing && boxes_a_cached_constant(ctx, op, &owner) {
                     continue;
                 }
-                let call = format!("{}.{name}", java_name(&owner));
+                let call = format!("{}.{}", java_name(&owner), shown_name(&owner, &name));
                 let reason = match kind {
                     PerfKind::Boxing => format!("boxing through {call}"),
                     PerfKind::RegexCompiledPerCall => {

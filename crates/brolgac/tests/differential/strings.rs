@@ -1163,7 +1163,6 @@ fn date_conversions_blame_what_is_no_date_like_openjdk() {
 
 /// 31 conversions, three forms each and 20 types.
 #[test]
-fn date_conversions_say_that_they_are_not_supported() {
-    let out = run_fixture_natively("FormatDatesRefused", &[], &[]);
-    assert_eq!(out, "refused 1860\n");
+fn date_conversions_take_every_date_type_like_openjdk() {
+    assert_fixture_parity_all_modes("FormatDateTypes", &[]);
 }
