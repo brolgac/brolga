@@ -202,8 +202,8 @@ const LINGER: i32 = libc::SO_LINGER;
 #[cfg(target_os = "macos")]
 const LINGER: i32 = libc::SO_LINGER_SEC;
 
-/// The most seconds a socket can linger. The library asks for no more than 65,535. macOS 27.2 refuses more, which is 32,767 hundredths of a
-/// second (`tests/probes/SocketLimitsProbe.java`).
+/// The most seconds a socket can linger. The library asks for no more than 65,535, and macOS takes
+/// no more than 32,767 hundredths of a second (`tests/probes/SocketLimitsProbe.java`).
 #[cfg(target_os = "linux")]
 const LONGEST_LINGER: i32 = 65_535;
 #[cfg(target_os = "macos")]
