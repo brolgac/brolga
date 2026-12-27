@@ -1,6 +1,7 @@
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
@@ -60,7 +61,7 @@ public class FieldUpdaterThreads {
 
     static void run(Thread.Builder builder) throws InterruptedException {
         Shared shared = new Shared();
-        long[] popped = {0};
+        AtomicLong popped = new AtomicLong();
         List<Thread> threads = new ArrayList<>();
         for (int t = 0; t < 8; t++) {
             int first = t * 1000;
@@ -89,9 +90,7 @@ public class FieldUpdaterThreads {
                         });
                     }
                     if (i % 2 == 1) {
-                        // The pop gives way, so the sum is read after it.
-                        int value = pop(shared).value;
-                        popped[0] += value;
+                        popped.addAndGet(pop(shared).value);
                     }
                 }
             }));
@@ -105,7 +104,7 @@ public class FieldUpdaterThreads {
             left += node.value;
             count++;
         }
-        System.out.println(count + " " + (left + popped[0]) + " " + shared.count + " " + shared.swaps + " "
+        System.out.println(count + " " + (left + popped.get()) + " " + shared.count + " " + shared.swaps + " "
                 + shared.sum + " " + shared.log.length());
     }
 
