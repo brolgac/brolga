@@ -13,19 +13,19 @@ use windows_sys::Win32::{
         GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
     },
     Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, CREATE_ALWAYS, CREATE_NEW, CreateFileW, FILE_APPEND_DATA,
+        BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateFileW, FILE_APPEND_DATA,
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY,
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TYPE_CHAR,
         FILE_TYPE_DISK, FILE_TYPE_PIPE, FlushFileBuffers, GetFileAttributesW,
         GetFileInformationByHandle, GetFileType, INVALID_FILE_ATTRIBUTES, OPEN_ALWAYS,
-        OPEN_EXISTING, TRUNCATE_EXISTING,
+        OPEN_EXISTING, ReOpenFile, SetEndOfFile,
     },
     System::{Pipes::PeekNamedPipe, Threading::WaitForSingleObject},
 };
 
 use crate::{
-    errno::{fail, fail_win32, set_errno},
+    errno::{errno_of, fail, fail_win32, set_errno},
     mode_t, off_t,
     paths::{AT_FDCWD, errno_at, wide_path_at},
     signals::{MaskedWait, sigset_t},
@@ -175,6 +175,10 @@ pub(crate) fn handle_of(fd: c_int) -> Option<HANDLE> {
 
 /// Opens `path`, which is already in UTF-16, as [`open`] does. A file it makes with a `mode` that
 /// lets nobody write is read-only to later opens, which is all of a mode that Windows keeps.
+///
+/// `O_TRUNC` empties the file through its handle once the open is known to be allowed. Windows's
+/// own emptying acts while it opens, so it would empty a link that `O_NOFOLLOW` then refuses, and
+/// it refuses a hidden file.
 pub(crate) fn open_wide(path: &[u16], flags: c_int, mode: mode_t) -> c_int {
     let path_only = flags & O_PATH != 0;
     let access = if path_only {
@@ -188,16 +192,10 @@ pub(crate) fn open_wide(path: &[u16], flags: c_int, mode: mode_t) -> c_int {
         }
     };
     let creates = flags & libc::O_CREAT != 0;
-    let disposition = match (
-        creates,
-        flags & libc::O_EXCL != 0,
-        flags & libc::O_TRUNC != 0,
-    ) {
-        (true, true, _) => CREATE_NEW,
-        (true, false, true) => CREATE_ALWAYS,
-        (true, false, false) => OPEN_ALWAYS,
-        (false, _, true) => TRUNCATE_EXISTING,
-        (false, _, false) => OPEN_EXISTING,
+    let disposition = match (creates, flags & libc::O_EXCL != 0) {
+        (true, true) => CREATE_NEW,
+        (true, false) => OPEN_ALWAYS,
+        (false, _) => OPEN_EXISTING,
     };
     let mut attributes = FILE_FLAG_BACKUP_SEMANTICS
         | if creates && mode & 0o200 == 0 {
@@ -243,6 +241,10 @@ pub(crate) fn open_wide(path: &[u16], flags: c_int, mode: mode_t) -> c_int {
             (false, _) => errno_at(path, code),
         });
     }
+    // `OPEN_ALWAYS` says so when the file was there before. A file made just now is empty.
+    // SAFETY: Reads the thread's last error.
+    let made = disposition == CREATE_NEW
+        || disposition == OPEN_ALWAYS && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS;
     // SAFETY: A zeroed record is valid, and the call fills it for the handle just opened.
     let is_folder = unsafe {
         let mut info: BY_HANDLE_FILE_INFORMATION = mem::zeroed();
@@ -265,6 +267,13 @@ pub(crate) fn open_wide(path: &[u16], flags: c_int, mode: mode_t) -> c_int {
         unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
         return fail(error);
     }
+    if flags & libc::O_TRUNC != 0 && !path_only && !is_folder && !made && !emptied(handle, access) {
+        // SAFETY: Reads the thread's last error, then closes the handle, which is this call's own.
+        let code = unsafe { GetLastError() };
+        // SAFETY: As above.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(handle) };
+        return fail(errno_of(code));
+    }
     let mut mode = libc::O_BINARY | (flags & libc::O_APPEND);
     if flags & O_ACCMODE == libc::O_RDONLY {
         mode |= libc::O_RDONLY;
@@ -277,6 +286,41 @@ pub(crate) fn open_wide(path: &[u16], flags: c_int, mode: mode_t) -> c_int {
         return fail(crate::EMFILE);
     }
     fd
+}
+
+/// Sets the length of the file `handle` holds open with the rights `access`, at its start, to
+/// zero. A device or a pipe has no length and is left alone. False with the reason as the
+/// thread's last error.
+fn emptied(handle: HANDLE, access: u32) -> bool {
+    // SAFETY: The handle is open.
+    if unsafe { GetFileType(handle) } != FILE_TYPE_DISK {
+        return true;
+    }
+    if access & GENERIC_WRITE != 0 {
+        // SAFETY: The handle is open, and nothing has moved its position from the start.
+        return unsafe { SetEndOfFile(handle) } != 0;
+    }
+    // A handle that may only read or append cannot set a length, so a second one does.
+    // SAFETY: The handle is open.
+    let writer = unsafe {
+        ReOpenFile(
+            handle,
+            GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            0,
+        )
+    };
+    if writer == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    // SAFETY: The handle is this call's own, at the file's start.
+    unsafe {
+        let done = SetEndOfFile(writer) != 0;
+        let code = GetLastError();
+        windows_sys::Win32::Foundation::CloseHandle(writer);
+        windows_sys::Win32::Foundation::SetLastError(code);
+        done
+    }
 }
 
 mod entries {
