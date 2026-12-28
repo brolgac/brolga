@@ -120,6 +120,13 @@ public class ForeignUpcallChecks {
         say("null option, bad layout", () -> LINKER.upcallStub(one, UNALIGNED, arena, (Linker.Option) null));
         say("null option, quiet", () -> LINKER.upcallStub(none, VOID, arena, (Linker.Option) null));
         say("null option, wrong type", () -> LINKER.upcallStub(none, INT, arena, (Linker.Option) null));
+        say("variadic upcall", () -> LINKER.upcallStub(none, VOID, arena, Linker.Option.firstVariadicArg(0)));
+        say("capturing upcall", () -> LINKER.upcallStub(none, VOID, arena, Linker.Option.captureCallState("errno")));
+        say("critical upcall", () -> LINKER.upcallStub(none, VOID, arena, Linker.Option.critical(false)));
+        say("heap critical upcall", () -> LINKER.upcallStub(none, VOID, arena, Linker.Option.critical(true)));
+        say("option with declared throw", () -> LINKER.upcallStub(one, VOID, arena, Linker.Option.critical(false)));
+        say("option with wrong type", () -> LINKER.upcallStub(none, INT, arena, Linker.Option.critical(false)));
+        say("option with closed arena", () -> LINKER.upcallStub(none, VOID, closed, Linker.Option.critical(false)));
         say("wrong type", () -> LINKER.upcallStub(one, INT, arena));
         say("wrong type, quiet", () -> LINKER.upcallStub(none, INT, arena));
         say("closed arena", () -> LINKER.upcallStub(one, VOID, closed));

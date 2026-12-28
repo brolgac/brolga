@@ -22,11 +22,11 @@ use crate::{
         var_handles::{self, Access, Find, ViewAccess},
     },
     java_dialect::{
-        ByteOrder, CSignature, CType, ElemKind, JavaBrOp, JavaCCallOp, JavaCondBrOp,
+        ByteOrder, CSignature, CType, ElemKind, JavaBrOp, JavaCCallOp, JavaCmpPred, JavaCondBrOp,
         JavaConstClassOp, JavaConstDoubleOp, JavaConstFloatOp, JavaConstIntOp, JavaConstLongOp,
-        JavaConstNullOp, JavaConstStringOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
-        JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaNullCheckOp, JavaUpcastOp, JavaViewLoadOp,
-        JavaViewStoreOp, ReceiverRule, jvm_type_to_pliron,
+        JavaConstNullOp, JavaConstStringOp, JavaICmpOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
+        JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaNullCheckOp, JavaRefCmpOp, JavaUpcastOp,
+        JavaViewLoadOp, JavaViewStoreOp, ReceiverRule, jvm_type_to_pliron,
     },
 };
 
@@ -35,7 +35,9 @@ pub(super) const INVOKE_EXACT: &str = "invokeExact";
 
 const DOWNCALL_HANDLE: &str = "java/lang/invoke/DowncallHandle";
 const REGION: &str = "brolga/internal/foreign/Region";
+const CALL_FRAME: &str = "brolga/internal/foreign/CallFrame";
 const MEMORY_SEGMENT: &str = "java/lang/foreign/MemorySegment";
+const SEGMENT_ALLOCATOR: &str = "java/lang/foreign/SegmentAllocator";
 
 /// What one `invokeExact` passes to C and gets back.
 struct CShape {
@@ -71,6 +73,39 @@ fn carried(ty: &JvmType) -> Option<(CType, bool)> {
     })
 }
 
+/// The part of a frame's method names for a value of `ty`, and its descriptor there. `None` for a
+/// type that no handle has.
+fn frame_type(ty: &JvmType) -> Option<(&'static str, String)> {
+    let (name, descriptor) = match ty {
+        JvmType::Boolean => ("Boolean", "Z"),
+        JvmType::Byte => ("Byte", "B"),
+        JvmType::Char => ("Char", "C"),
+        JvmType::Short => ("Short", "S"),
+        JvmType::Int => ("Int", "I"),
+        JvmType::Long => ("Long", "J"),
+        JvmType::Float => ("Float", "F"),
+        JvmType::Double => ("Double", "D"),
+        JvmType::Reference(name) if name == MEMORY_SEGMENT => ("Segment", MEMORY_SEGMENT),
+        JvmType::Reference(name) if name == SEGMENT_ALLOCATOR => ("Allocator", SEGMENT_ALLOCATOR),
+        JvmType::Reference(_) => return None,
+    };
+    let descriptor = if descriptor.len() == 1 {
+        descriptor.to_owned()
+    } else {
+        format!("L{descriptor};")
+    };
+    Some((name, descriptor))
+}
+
+/// A boolean parameter keeps its int carrier, since a JVM does not narrow call arguments.
+fn frame_parameter(ty: &JvmType) -> Option<(&'static str, String)> {
+    if matches!(ty, JvmType::Boolean) {
+        Some(("Int", "I".to_owned()))
+    } else {
+        frame_type(ty)
+    }
+}
+
 fn c_shape(params: &[JvmType], returned: Option<&JvmType>) -> Option<CShape> {
     let params: Vec<_> = params.iter().map(carried).collect::<Option<_>>()?;
     let result = match returned {
@@ -87,6 +122,21 @@ fn c_shape(params: &[JvmType], returned: Option<&JvmType>) -> Option<CShape> {
     })
 }
 
+/// Whether a site's handle can also be a Java handle of a different type.
+#[derive(Clone, Copy)]
+enum DowncallEntry {
+    OnlyDowncalls,
+    WithJavaHandles,
+}
+
+/// One site, as the path through a frame needs it.
+struct RoutedSite<'s> {
+    frame: Value,
+    args: &'s [Value],
+    params: &'s [JvmType],
+    returned: Option<&'s JvmType>,
+}
+
 impl<'a> MethodLifter<'a> {
     /// Lifts `handle.invokeExact(...)`, with the handle as the first of the site's arguments.
     pub(super) fn lift_invoke_exact(
@@ -101,8 +151,15 @@ impl<'a> MethodLifter<'a> {
         // The interface exists only in a program that looks methods up.
         let invoker = handles::invoker_name(&site.descriptor);
         if self.metadata.get(&invoker).is_none() {
-            let value =
-                self.lift_downcall(bb, pc, handle, args, &site.descriptor, &descriptor, "enter")?;
+            let value = self.lift_downcall(
+                bb,
+                pc,
+                handle,
+                args,
+                &site.descriptor,
+                &descriptor,
+                DowncallEntry::OnlyDowncalls,
+            )?;
             stack.extend(value);
             return Ok(StepOutcome::Continue);
         }
@@ -150,7 +207,7 @@ impl<'a> MethodLifter<'a> {
             args,
             &site.descriptor,
             &descriptor,
-            "enterAmong",
+            DowncallEntry::WithJavaHandles,
         )?;
         let out = JavaBrOp::new(self.ctx, join_bb, value.into_iter().collect());
         out.get_operation().insert_at_back(cur, self.ctx);
@@ -175,52 +232,246 @@ impl<'a> MethodLifter<'a> {
         args: &[Value],
         written: &str,
         descriptor: &MethodSignature,
-        enter: &str,
+        enter: DowncallEntry,
     ) -> Result<Option<Value>, FrontendError> {
         let shape = c_shape(&descriptor.params, descriptor.return_type.as_ref());
 
         let key = self.emit_text(*bb, written);
         let found = self.written_type(&descriptor.params, descriptor.return_type.as_ref());
         let found = self.emit_text(*bb, &found);
-        let call_ty = format!("L{DOWNCALL_HANDLE};");
-        let entry = format!("(L{METHOD_HANDLE};Ljava/lang/String;Ljava/lang/String;){call_ty}");
-        let call = self
+        let direct_entry = match enter {
+            DowncallEntry::OnlyDowncalls => "enter",
+            DowncallEntry::WithJavaHandles => "enterAmong",
+        };
+        // Only routed handles have a type that cannot describe a direct C call.
+        let Some(shape) = shape else {
+            let call = self.enter_routed(bb, pc, handle, found, enter)?;
+            let frame = self.emit_call_frame(bb, pc, call, key, found)?;
+            return self.emit_routed_call(
+                bb,
+                pc,
+                &RoutedSite {
+                    frame,
+                    args,
+                    params: &descriptor.params,
+                    returned: descriptor.return_type.as_ref(),
+                },
+            );
+        };
+
+        let result = descriptor.return_type.as_ref().map(|ty| match ty {
+            JvmType::Reference(_) => jvm_type_to_pliron(self.ctx, ty),
+            _ => self.c_value_type(shape.signature.result.expect("a value has a C type")),
+        });
+        let choose_bb = BasicBlock::new(self.ctx, None, vec![]);
+        let direct_bb = BasicBlock::new(self.ctx, None, vec![]);
+        let routed_bb = BasicBlock::new(self.ctx, None, vec![]);
+        let join_bb = BasicBlock::new(self.ctx, None, result.into_iter().collect());
+        for block in [choose_bb, direct_bb, routed_bb, join_bb] {
+            block.insert_at_back(self.func_region, self.ctx);
+        }
+        let possible = self
             .emit_static(
                 bb,
                 pc,
+                "brolga/internal/foreign/Router",
+                "possible",
+                "()Z",
+                vec![],
+            )?
+            .expect("the query returns a boolean");
+        let zero = JavaConstIntOp::new(self.ctx, 0);
+        zero.get_operation().insert_at_back(*bb, self.ctx);
+        let possible = JavaICmpOp::new(
+            self.ctx,
+            JavaCmpPred::Ne,
+            possible,
+            zero.get_result(self.ctx),
+        );
+        possible.get_operation().insert_at_back(*bb, self.ctx);
+        JavaCondBrOp::new(
+            self.ctx,
+            possible.get_result(self.ctx),
+            choose_bb,
+            vec![],
+            direct_bb,
+            vec![],
+        )
+        .get_operation()
+        .insert_at_back(*bb, self.ctx);
+
+        let mut cur = choose_bb;
+        let call = self.enter_routed(&mut cur, pc, handle, found, enter)?;
+        let frame = self.emit_call_frame(&mut cur, pc, call, key, found)?;
+        let null = JavaConstNullOp::new(self.ctx);
+        null.get_operation().insert_at_back(cur, self.ctx);
+        let direct = JavaRefCmpOp::new(self.ctx, JavaCmpPred::Eq, frame, null.get_result(self.ctx));
+        direct.get_operation().insert_at_back(cur, self.ctx);
+        JavaCondBrOp::new(
+            self.ctx,
+            direct.get_result(self.ctx),
+            direct_bb,
+            vec![],
+            routed_bb,
+            vec![],
+        )
+        .get_operation()
+        .insert_at_back(cur, self.ctx);
+        let site = RoutedSite {
+            frame,
+            args,
+            params: &descriptor.params,
+            returned: descriptor.return_type.as_ref(),
+        };
+
+        let mut cur = direct_bb;
+        let checked = self
+            .emit_static(
+                &mut cur,
+                pc,
                 DOWNCALL_HANDLE,
-                enter,
-                &entry,
+                direct_entry,
+                &format!(
+                    "(L{METHOD_HANDLE};Ljava/lang/String;Ljava/lang/String;)L{DOWNCALL_HANDLE};"
+                ),
                 vec![handle, key, found],
             )?
-            .expect("enter returns the handle");
+            .expect("enter checks and returns the direct handle");
+        let value = self.emit_direct_call(&mut cur, pc, checked, args, &shape)?;
+        let out = JavaBrOp::new(self.ctx, join_bb, value.into_iter().collect());
+        out.get_operation().insert_at_back(cur, self.ctx);
 
-        let Some(shape) = shape else {
-            // No downcall handle has this type, so `enter` has thrown. The code that follows
-            // still needs a value of the right type to type-check.
-            return Ok(descriptor
-                .return_type
-                .as_ref()
-                .map(|ty| self.emit_zero(*bb, ty)));
+        let mut cur = routed_bb;
+        let value = self.emit_routed_call(&mut cur, pc, &site)?;
+        let out = JavaBrOp::new(self.ctx, join_bb, value.into_iter().collect());
+        out.get_operation().insert_at_back(cur, self.ctx);
+
+        *bb = join_bb;
+        Ok(result.map(|_| join_bb.deref(self.ctx).get_argument(0)))
+    }
+
+    /// Casts a handle for a routed invocation, retaining the Java-handle type error.
+    fn enter_routed(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        pc: usize,
+        handle: Value,
+        found: Value,
+        enter: DowncallEntry,
+    ) -> Result<Value, FrontendError> {
+        let (name, descriptor, args) = match enter {
+            DowncallEntry::OnlyDowncalls => (
+                "enter",
+                format!("(L{METHOD_HANDLE};)L{DOWNCALL_HANDLE};"),
+                vec![handle],
+            ),
+            DowncallEntry::WithJavaHandles => (
+                "castAmong",
+                format!("(L{METHOD_HANDLE};Ljava/lang/String;)L{DOWNCALL_HANDLE};"),
+                vec![handle, found],
+            ),
         };
+        Ok(self
+            .emit_static(bb, pc, DOWNCALL_HANDLE, name, &descriptor, args)?
+            .expect("entry returns a downcall handle"))
+    }
 
+    /// Checks the invocation type and makes a frame, or gives null for a direct call.
+    fn emit_call_frame(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        pc: usize,
+        call: Value,
+        key: Value,
+        found: Value,
+    ) -> Result<Value, FrontendError> {
+        Ok(self
+            .emit_virtual(
+                bb,
+                pc,
+                DOWNCALL_HANDLE,
+                "frame",
+                &format!("(Ljava/lang/String;Ljava/lang/String;)L{CALL_FRAME};"),
+                vec![call, key, found],
+            )?
+            .expect("frame checks the type and gives a frame or null"))
+    }
+
+    /// The call to C of a handle that the site calls itself, and the value of the call.
+    fn emit_direct_call(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        pc: usize,
+        call: Value,
+        args: &[Value],
+        shape: &CShape,
+    ) -> Result<Option<Value>, FrontendError> {
         // A first segment argument is the function itself for a handle that holds no address.
         let raw = if shape.segments.first() == Some(&true) {
-            self.emit_either_call(bb, pc, call, args, &shape)?
+            self.emit_either_call(bb, pc, call, args, shape)?
         } else {
-            self.emit_held_call(bb, pc, call, args, &shape)?
+            self.emit_held_call(bb, pc, call, args, shape)?
         };
-
-        Ok(match raw {
+        match raw {
             Some(raw) if shape.returns_segment => self.emit_virtual(
                 bb,
                 pc,
+                DOWNCALL_HANDLE,
                 "returned",
                 &format!("(J)L{MEMORY_SEGMENT};"),
                 vec![call, raw],
-            )?,
-            raw => raw,
-        })
+            ),
+            raw => Ok(raw),
+        }
+    }
+
+    /// The call through the handle's frame, and the value of the call.
+    fn emit_routed_call(
+        &mut self,
+        bb: &mut Ptr<BasicBlock>,
+        pc: usize,
+        site: &RoutedSite,
+    ) -> Result<Option<Value>, FrontendError> {
+        let frame = site.frame;
+        let params: Option<Vec<_>> = site.params.iter().map(frame_parameter).collect();
+        let returned = match site.returned {
+            Some(ty) => frame_type(ty)
+                .filter(|&(name, _)| name != "Allocator")
+                .map(Some),
+            None => Some(None),
+        };
+        let (Some(params), Some(returned)) = (params, returned) else {
+            // No handle has this type, so `frame` has thrown. The code that follows still needs
+            // a value of the right type to type-check.
+            return Ok(site.returned.map(|ty| self.emit_zero(*bb, ty)));
+        };
+
+        for (&arg, (name, ty)) in site.args.iter().zip(params) {
+            let put = format!("put{name}");
+            let descriptor = format!("({ty})V");
+            self.emit_virtual(bb, pc, CALL_FRAME, &put, &descriptor, vec![frame, arg])?;
+        }
+        let block = self
+            .emit_virtual(bb, pc, CALL_FRAME, "prepare", "()J", vec![frame])?
+            .expect("prepare gives the block");
+        let entry = self
+            .emit_virtual(bb, pc, CALL_FRAME, "entry", "()J", vec![frame])?
+            .expect("entry gives an address");
+        let signature = CSignature {
+            params: vec![CType::I64],
+            result: None,
+        };
+        let op = JavaCCallOp::new(self.ctx, &signature, entry, vec![block], None);
+        op.get_operation().insert_at_back(*bb, self.ctx);
+
+        let (name, descriptor) = match returned {
+            None => ("end".to_owned(), "()V".to_owned()),
+            Some((name, ty)) => (
+                format!("{}Result", name.to_ascii_lowercase()),
+                format!("(){ty}"),
+            ),
+        };
+        self.emit_virtual(bb, pc, CALL_FRAME, &name, &descriptor, vec![frame])
     }
 
     /// `MethodHandles.lookup()`, which answers for the class that calls it.
@@ -526,7 +777,7 @@ impl<'a> MethodLifter<'a> {
         // A handle that takes its function answers 0.
         let held = self.emit_function(bb, pc, call)?;
         let takes = self
-            .emit_virtual(bb, pc, "takesFunction", "()Z", vec![call])?
+            .emit_virtual(bb, pc, DOWNCALL_HANDLE, "takesFunction", "()Z", vec![call])?
             .expect("takesFunction answers");
 
         let symbol_bb = BasicBlock::new(self.ctx, None, vec![]);
@@ -601,7 +852,7 @@ impl<'a> MethodLifter<'a> {
         call: Value,
     ) -> Result<Value, FrontendError> {
         Ok(self
-            .emit_virtual(bb, pc, "function", "()J", vec![call])?
+            .emit_virtual(bb, pc, DOWNCALL_HANDLE, "function", "()J", vec![call])?
             .expect("function gives an address"))
     }
 
@@ -699,7 +950,7 @@ impl<'a> MethodLifter<'a> {
                 } else {
                     "releaseFunction"
                 };
-                self.emit_virtual(bb, pc, name, "()V", vec![call])?;
+                self.emit_virtual(bb, pc, DOWNCALL_HANDLE, name, "()V", vec![call])?;
             }
         }
         Ok(())
@@ -733,18 +984,18 @@ impl<'a> MethodLifter<'a> {
         Ok(value)
     }
 
-    /// A call of a method of the downcall handle that is the first of `args`.
+    /// A call of a method of `owner`, whose receiver is the first of `args`.
     fn emit_virtual(
         &mut self,
         bb: &mut Ptr<BasicBlock>,
         pc: usize,
+        owner: &str,
         name: &str,
         descriptor: &str,
         args: Vec<Value>,
     ) -> Result<Option<Value>, FrontendError> {
         let result = self.returned_type(descriptor)?;
-        let op =
-            JavaInvokeVirtualOp::new(self.ctx, DOWNCALL_HANDLE, name, descriptor, args, result);
+        let op = JavaInvokeVirtualOp::new(self.ctx, owner, name, descriptor, args, result);
         op.get_operation().insert_at_back(*bb, self.ctx);
         let value = result.map(|_| op.get_operation().deref(self.ctx).get_result(0));
         self.emit_exception_check_if_guarded(bb, pc)?;

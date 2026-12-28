@@ -2,6 +2,7 @@ package java.lang.invoke;
 
 import java.lang.constant.Constable;
 import brolga.internal.foreign.Region;
+import brolga.internal.foreign.Router;
 import java.lang.foreign.AddressLayout;
 import java.lang.foreign.MemorySegment;
 
@@ -31,6 +32,10 @@ public abstract class MethodHandle implements Constable {
     /** For the generated lookups: the same for a method that declares {@code exceptions}. */
     public static MethodHandle __jrtThrowing(MethodType type, String exceptions) {
         return new ThrowingHandle(type, exceptions);
+    }
+
+    public static MethodHandle __jrtRouted(MethodType type, Object route) {
+        return new RoutedDowncallHandle(type, (Router) route);
     }
 
     public MethodType type() {

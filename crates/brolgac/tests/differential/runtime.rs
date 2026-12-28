@@ -18,7 +18,7 @@ use super::common::{
     assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
     assert_multi_source_differential_parity_with_env, assert_native_output_all_modes,
     assert_native_output_all_modes_with, assert_same_output, build_fixture_natively,
-    classes_with_stdlib, collect_files_with_ext, compile_java_stages,
+    check_natively_in_all_modes, classes_with_stdlib, collect_files_with_ext, compile_java_stages,
     compile_program_to_executable_with_options, compile_program_to_executable_with_opts, copy_dir,
     dies_with_test, extract_func_ir, fixture, fixtures_dir, java_classpath, javac_class_dir,
     javac_command, javac_sources_dir, javac_with_stdlib, jit_arguments, join_rethrowing,
@@ -32,6 +32,8 @@ use crate::{
     test_program::{self, TestProgram},
 };
 
+#[path = "runtime/c_shapes.rs"]
+mod c_shapes;
 #[path = "runtime/library_no_switch.rs"]
 mod library_no_switch;
 #[path = "runtime/may_switch.rs"]
@@ -7538,6 +7540,8 @@ fn a_callback_that_breaks_a_rule_ends_with_a_report() {
             "start\nfinally\nend",
             "outside a call from Java to C",
         ),
+        ("critical", 134, "start", "during a critical call"),
+        ("critical-heap", 134, "start", "during a critical call"),
         ("thread", 1, "start", "on a thread of its own"),
         (
             "closed",
@@ -8044,6 +8048,12 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
             stuck_in_main("// stuck in main"),
         ),
         ("deep", twice(), "in C\n", stuck_in_main("// deep in main")),
+        (
+            "capturing",
+            twice(),
+            "in C\n",
+            stuck_in_main("// stuck with errno"),
+        ),
         (
             "frameless",
             twice(),
@@ -8647,17 +8657,95 @@ fn calls_to_c_with_many_arguments_match_openjdk() {
     );
 }
 
+/// Variable arguments and `errno` with numbers and pointers alone, which every processor passes.
+#[test]
+fn variable_numbers_and_errno_match_openjdk() {
+    assert_fixture_parity_all_modes("ForeignVariableNumbers", &[]);
+}
+
 #[test]
 fn a_struct_by_value_is_refused_when_the_handle_is_made() {
+    if platform::STRUCTS_BY_VALUE {
+        return;
+    }
     let printed = run_fixture_natively("ForeignCallRefused", &[], &[]);
     let lines: Vec<&str> = printed.lines().collect();
     assert_eq!(lines.len(), 3, "{printed}");
     for line in lines {
         assert!(
-            line.starts_with("brolgac does not pass structs or unions by value yet (#379): "),
+            line.starts_with(
+                "brolgac does not pass structs or unions by value on this processor yet (#1058): "
+            ),
             "{printed}"
         );
     }
+}
+
+/// Structs and unions by value, variable arguments, `errno` and `critical`: the values, what the
+/// linker refuses and the order of the checks before a call.
+#[test]
+fn structs_variable_arguments_and_errno_match_openjdk() {
+    if !platform::STRUCTS_BY_VALUE {
+        return;
+    }
+    let library = compile_c_library(
+        &fixtures_dir().join("native/foreign_structs.c"),
+        "foreignstructs",
+    );
+    assert_fixture_parity_all_modes("ForeignStructs", &[("FOREIGN_LIB", &library)]);
+    assert_fixture_parity_all_modes("ForeignComputedStructs", &[("FOREIGN_LIB", &library)]);
+}
+
+/// Builds the program of [`c_shapes::program`] and compares it with the JVM.
+fn assert_shapes_parity(seed: u64, named_cases: bool, random_signatures: usize) -> usize {
+    let (c, java, count) = c_shapes::program(seed, named_cases, random_signatures);
+    let folder = TempDir::new().expect("a temporary folder");
+    let c_file = folder.path().join("shapes.c");
+    fs::write(&c_file, c).expect("write the C file");
+    let java_file = folder.path().join("ForeignShapes.java");
+    fs::write(&java_file, java).expect("write the Java file");
+    // Runs at the same time share the folder of libraries, so each program's has its own name.
+    let library = compile_c_library(&c_file, &format!("foreignshapes-{seed}-{count}"));
+    let classes = folder.path().join("classes");
+    fs::create_dir(&classes).expect("create the class folder");
+    compile_java_stages(&[vec![java_file]], &classes);
+    let env = [("FOREIGN_LIB", library.as_str())];
+    if cfg!(target_arch = "aarch64") {
+        // The C compiler is the reference there: the program knows what its code has to receive.
+        check_natively_in_all_modes(&classes, "ForeignShapes", &env, |label, run| {
+            assert!(run.status.success(), "{label}: {run:?}");
+            let printed = String::from_utf8_lossy(&run.stdout);
+            let right = printed.lines().filter(|line| line.ends_with(" right"));
+            assert_eq!(right.count(), count, "{label}: {printed}");
+        });
+    } else {
+        assert_class_dir_parity_all_modes(&classes, "ForeignShapes", &env, None);
+    }
+    count
+}
+
+/// Structs and unions by value, as arguments and results, among variable arguments and on the
+/// stack, arrive as the C compiler's code expects them, and on x86-64 as they do from a JVM. `BROLGAC_TEST_SHAPES=<from>:<to>` runs a program of
+/// random signatures for each seed in that range instead of the small sample.
+#[test]
+fn calls_to_c_with_random_structs_match_openjdk() {
+    if !platform::STRUCTS_BY_VALUE {
+        return;
+    }
+    let Ok(range) = std::env::var("BROLGAC_TEST_SHAPES") else {
+        assert_shapes_parity(0x0614, true, 40);
+        return;
+    };
+    let (from, to) = range
+        .split_once(':')
+        .expect("a range of seeds, <from>:<to>");
+    let seed = |text: &str| text.parse::<u64>().expect("a seed is a number");
+    let mut count = 0;
+    for seed in seed(from)..seed(to) {
+        eprintln!("seed {seed}");
+        count += assert_shapes_parity(seed, false, 150);
+    }
+    eprintln!("{count} random signatures match");
 }
 
 #[test]
@@ -9762,6 +9850,93 @@ fn a_stop_signal_during_concatenation_conversion_keeps_strings_rooted() {
             ..when_ready("convert", libc::SIGTERM)
         }],
     );
+}
+
+#[test]
+fn struct_calls_hold_scopes_across_callbacks_and_bind_the_function() {
+    if !CALLBACKS {
+        return;
+    }
+    let library = compile_c_library(
+        &fixtures_dir().join("native/foreign_structs.c"),
+        "structcallbacks",
+    );
+    assert_fixture_parity_all_modes("ForeignStructCallbackCall", &[("FOREIGN_LIB", &library)]);
+}
+
+#[test]
+fn struct_callbacks_are_refused_before_a_stub_is_made() {
+    if !CALLBACKS {
+        return;
+    }
+    let (_folder, program) = build_fixture_natively("ForeignStructCallbacks");
+    let out = Command::new(program).test_output("struct callbacks");
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        text.matches("does not pass structs or unions to a callback")
+            .count(),
+        2,
+        "{text}"
+    );
+}
+
+/// A boolean call argument can hold any int; C sees its low carrier byte.
+#[test]
+fn a_routed_native_call_keeps_the_bits_of_a_boolean_argument() {
+    use super::common::replace_first_instruction;
+    use ristretto_classfile::attributes::Instruction::{Iconst_0, Sipush};
+
+    let source = TempDir::new().unwrap();
+    let c = source.path().join("carrier.c");
+    fs::write(
+        &c,
+        "#include <stdint.h>\nint carrier(uint8_t value) { return value; }\n",
+    )
+    .unwrap();
+    let library = compile_c_library(&c, "booleancarrier");
+    let classes = javac_sources_dir(&[(
+        "BooleanCarrier.java",
+        r#"
+import java.lang.foreign.*;
+import java.lang.invoke.*;
+
+public class BooleanCarrier {
+    static MethodHandle handle;
+    static int use(boolean value) throws Throwable { return (int) handle.invokeExact(value); }
+    static int argument() throws Throwable { return use(false); }
+    public static void main(String[] args) throws Throwable {
+        Linker linker = Linker.nativeLinker();
+        MemorySegment function = SymbolLookup.libraryLookup(System.getenv("FOREIGN_LIB"), Arena.global()).findOrThrow("carrier");
+        FunctionDescriptor descriptor = FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_BOOLEAN);
+        Linker.Option[][] options = { {}, { Linker.Option.critical(false) } };
+        for (Linker.Option[] chosen : options) {
+            handle = linker.downcallHandle(function, descriptor, chosen);
+            System.out.println(argument());
+        }
+    }
+}
+"#,
+    )]);
+    let file = classes.path().join("BooleanCarrier.class");
+    let original = fs::read(&file).unwrap();
+    for value in [2, 511, -1] {
+        fs::write(&file, &original).unwrap();
+        replace_first_instruction(
+            classes.path(),
+            "BooleanCarrier",
+            "argument",
+            "()I",
+            Iconst_0,
+            &[Sipush(value)],
+        );
+        assert_class_dir_parity_all_modes(
+            classes.path(),
+            "BooleanCarrier",
+            &[("FOREIGN_LIB", &library)],
+            None,
+        );
+    }
 }
 
 /// `RecursiveTask` and `RecursiveAction` with `invokeAll`, `fork`, `join` and `invoke` at several

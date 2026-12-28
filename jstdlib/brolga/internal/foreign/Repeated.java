@@ -45,6 +45,30 @@ public final class Repeated extends Shape implements SequenceLayout {
     }
 
     @Override
+    void checkLinkable() {
+        super.checkLinkable();
+        element.checkLinkable();
+    }
+
+    @Override
+    void addMembers(long at, Members members) {
+        if (count == 0) {
+            // C compilers for AArch64 pass a struct with such an array in general registers.
+            members.emptyArray = true;
+        }
+        // Elements without bytes are alike, and there may be more than a loop can count.
+        long different = element.size == 0 ? Math.min(count, 1) : count;
+        for (long i = 0; i < different; i++) {
+            element.addMembers(at + i * element.size, members);
+        }
+    }
+
+    @Override
+    Shape unnamed() {
+        return new Repeated(count, element.unnamed(), alignment, null);
+    }
+
+    @Override
     String body() {
         // A JVM writes a star for the largest count that elements of this size allow. Elements
         // without bytes allow any count a long holds.

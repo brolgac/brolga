@@ -12,7 +12,6 @@ import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodType;
-import java.nio.ByteOrder;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -23,6 +22,8 @@ public final class NativeLinker implements Linker {
 
     /** The most argument slots a handle may pass to C, a long or double taking two. */
     private static final int MOST_SLOTS = 252;
+    /** The most slots a method type may have. */
+    private static final int MOST_TYPE_SLOTS = 255;
 
     private NativeLinker() {
     }
@@ -51,11 +52,11 @@ public final class NativeLinker implements Linker {
         boolean passable = true;
         MemoryLayout result = signature.result();
         if (result != null) {
-            passable = !check(result);
+            passable = check(result) == null;
         }
         for (int i = 0; i < signature.arity(); i++) {
             MemoryLayout argument = signature.argument(i);
-            passable &= !check(argument);
+            passable &= check(argument) == null;
         }
         if (target instanceof DeclaresExceptions declaring) {
             throw new IllegalArgumentException(
@@ -64,6 +65,7 @@ public final class NativeLinker implements Linker {
         Objects.requireNonNull(options);
         for (Linker.Option option : options) {
             Objects.requireNonNull(option);
+            throw new IllegalArgumentException("Not supported for upcall: " + option);
         }
         MethodType type = signature.toMethodType();
         if (!type.equals(target.type())) {
@@ -97,23 +99,33 @@ public final class NativeLinker implements Linker {
 
     /**
      * A handle that calls {@code function}, or the function each call passes when that is null.
-     * A JVM reports a null array of options first, a bad layout next and a null option last.
+     * The faults are reported in the order a JVM finds them: a null array of options, a layout
+     * with no C type, each option in turn, a variable argument that C would promote, and too many
+     * arguments.
      */
     private static MethodHandle handle(Region function, Signature signature, Linker.Option[] options) {
         Objects.requireNonNull(options);
         MemoryLayout result = signature.result();
-        boolean group = result != null && check(result);
+        Group group = result == null ? null : check(result);
         for (int i = 0; i < signature.arity(); i++) {
-            group |= check(signature.argument(i));
+            Group argument = check(signature.argument(i));
+            if (argument != null) {
+                group = argument;
+            }
         }
+        LinkOption[] chosen = new LinkOption[LinkOption.KINDS];
         for (Linker.Option option : options) {
-            // No program can make an option, so this is null.
-            Objects.requireNonNull(option);
+            LinkOption given = (LinkOption) Objects.requireNonNull(option);
+            int kind = given.kind();
+            if (chosen[kind] != null) {
+                throw new IllegalArgumentException("Duplicate option: " + given);
+            }
+            given.check(signature);
+            chosen[kind] = given;
         }
-        if (group) {
-            throw new UnsupportedOperationException(
-                    "brolgac does not pass structs or unions by value yet (#379): " + signature);
-        }
+        // Virtual, so that only a program that asks for variable arguments links their check.
+        LinkOption variadic = chosen[LinkOption.VARIADIC];
+        int first = variadic == null ? -1 : variadic.firstVariable(signature);
         MethodType type = signature.toMethodType();
         int slots = type.parameterCount();
         for (int i = 0; i < type.parameterCount(); i++) {
@@ -121,9 +133,32 @@ public final class NativeLinker implements Linker {
                 slots++;
             }
         }
+        if (slots > MOST_TYPE_SLOTS) {
+            throw new IllegalArgumentException("bad parameter count " + slots);
+        }
+        LinkOption.Capture capture = (LinkOption.Capture) chosen[LinkOption.CAPTURE];
+        boolean captures = capture != null;
+        boolean errno = captures && capture.errno;
+        if (chosen[LinkOption.CRITICAL] != null) {
+            return chosen[LinkOption.CRITICAL].link(function, signature, first, captures, errno);
+        }
+        if (group != null) {
+            return group.link(function, signature, first, captures, errno);
+        }
+        LinkOption router = variadic != null ? variadic : capture;
+        if (router != null) {
+            return router.link(function, signature, first, captures, errno);
+        }
+        if (slots == MOST_TYPE_SLOTS) {
+            throw new IllegalArgumentException("bad parameter count " + (MOST_TYPE_SLOTS + 1));
+        }
+        for (int i = 0; i < signature.arity(); i++) {
+            if (signature.argument(i) instanceof AddressLayout) {
+                slots++;
+            }
+        }
         if (slots > MOST_SLOTS) {
-            // Fewer than a type may have, and a JVM names one more than that here.
-            throw new IllegalArgumentException("bad parameter count 256");
+            throw new IllegalArgumentException("bad parameter count " + Math.max(slots + 2, MOST_TYPE_SLOTS + 1));
         }
         if (function == null) {
             Class<?>[] parameters = new Class<?>[type.parameterCount() + 1];
@@ -138,17 +173,17 @@ public final class NativeLinker implements Linker {
     }
 
     /**
-     * Throws unless C can take or return a value of {@code layout} as it is: a value in the
-     * machine's byte order with its natural alignment. Returns whether it is a struct or union,
-     * which the caller refuses once every layout has been looked at.
+     * Throws unless C can take or return a value of {@code layout}. Returns it if it is a struct
+     * or union.
      */
-    private static boolean check(MemoryLayout layout) {
-        if (layout instanceof GroupLayout) {
-            return true;
+    private static Group check(MemoryLayout layout) {
+        if (layout instanceof Group group) {
+            group.checkLinkable();
+            return group;
         }
-        if (layout instanceof ValueLayout value && value.byteAlignment() == value.byteSize()
-                && value.order() == ByteOrder.nativeOrder()) {
-            return false;
+        if (layout instanceof Scalar value) {
+            value.checkLinkable();
+            return null;
         }
         throw new IllegalArgumentException("Unsupported layout: " + layout);
     }

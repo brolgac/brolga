@@ -3412,12 +3412,8 @@ fn c_argument(
     widen: bool,
 ) -> ClifValue {
     let narrow = match ty {
-        // A `boolean` is its lowest bit, as in an array or a field.
-        CType::Bool => {
-            let bit = builder.ins().band_imm_u(value, 1);
-            builder.ins().ireduce(types::I8, bit)
-        }
-        CType::I8 => builder.ins().ireduce(types::I8, value),
+        // An argument keeps its whole low byte, also a `boolean`'s.
+        CType::Bool | CType::I8 => builder.ins().ireduce(types::I8, value),
         CType::U16 | CType::I16 => builder.ins().ireduce(types::I16, value),
         CType::I32 | CType::I64 | CType::F32 | CType::F64 => return value,
     };
@@ -4208,7 +4204,7 @@ mod tests {
         let code = c_call_code(triple, &[Bool, I8, U16, I16], I8);
         assert_has(
             &code,
-            &["uxtb w0, w12", "sxtb w1, w2", "uxth w2, w3", "sxth w3, w4"],
+            &["uxtb w0, w1", "sxtb w1, w2", "uxth w2, w3", "sxth w3, w4"],
         );
 
         // After eight `long`s, the narrow arguments go on the stack.
@@ -4217,19 +4213,19 @@ mod tests {
         assert_has(
             &code,
             &[
-                "uxtb w9, w9",
-                "sxtb w10, w13",
-                "uxth w11, w15",
-                "sxth w8, w8",
+                "uxtb w8, w12",
+                "sxtb w9, w13",
+                "uxth w10, w15",
+                "sxth w11, w11",
             ],
         );
         assert_has(
             &code,
             &[
-                "str w9, [sp]",
-                "str w10, [sp, #8]",
-                "str w11, [sp, #16]",
-                "str w8, [sp, #24]",
+                "str w8, [sp]",
+                "str w9, [sp, #8]",
+                "str w10, [sp, #16]",
+                "str w11, [sp, #24]",
             ],
         );
     }

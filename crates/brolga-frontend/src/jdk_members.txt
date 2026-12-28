@@ -157,10 +157,6 @@ java/lang/ThreadGroup setMaxPriority (I)V virtual public
 java/lang/constant/Constable describeConstable ()Ljava/util/Optional; virtual public
 java/lang/constant/ConstantDesc resolveConstantDesc (Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/Object; virtual public
 java/lang/foreign/Arena ofAuto ()Ljava/lang/foreign/Arena; static public
-java/lang/foreign/Linker$Option captureCallState ([Ljava/lang/String;)Ljava/lang/foreign/Linker$Option; static public
-java/lang/foreign/Linker$Option captureStateLayout ()Ljava/lang/foreign/StructLayout; static public
-java/lang/foreign/Linker$Option critical (Z)Ljava/lang/foreign/Linker$Option; static public
-java/lang/foreign/Linker$Option firstVariadicArg (I)Ljava/lang/foreign/Linker$Option; static public
 java/lang/foreign/MemoryLayout arrayElementVarHandle ([Ljava/lang/foreign/MemoryLayout$PathElement;)Ljava/lang/invoke/VarHandle; virtual public
 java/lang/foreign/MemoryLayout byteOffsetHandle ([Ljava/lang/foreign/MemoryLayout$PathElement;)Ljava/lang/invoke/MethodHandle; virtual public
 java/lang/foreign/MemoryLayout scale (JJ)J virtual public

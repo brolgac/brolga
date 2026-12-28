@@ -1,5 +1,7 @@
 package brolga.internal.foreign;
 
+import brolga.internal.NativeCalls;
+
 import brolga.internal.Classes;
 import brolga.internal.Inline;
 import brolga.internal.NativeMemory;
@@ -364,6 +366,66 @@ public final class Region implements MemorySegment {
     long argument() {
         lifetime.checkOpen();
         return base;
+    }
+
+    // A JVM copies a struct or union in pieces of eight bytes, then what is left in four, two and
+    // one, and checks each on its own: whether it may be written, its bounds, its lifetime.
+
+    /** The size of the piece at {@code offset} of a struct of {@code size} bytes. */
+    private static long piece(long offset, long size) {
+        long left = size - offset;
+        return left >= 8 ? 8 : Long.highestOneBit(left);
+    }
+
+    /** How many of the {@code size} bytes are in the pieces before the first that does not fit. */
+    private long fitting(long size) {
+        if (size <= length) {
+            return size;
+        }
+        long offset = 0;
+        while (offset + piece(offset, size) <= length) {
+            offset += piece(offset, size);
+        }
+        return offset;
+    }
+
+    /** The address of a struct or union that a call copies into C's argument. */
+    long structArgument(long size) {
+        long fit = fitting(size);
+        if (fit < size) {
+            throw outOfBounds(fit, piece(fit, size));
+        }
+        return argument();
+    }
+
+    /** Writes a struct or union that came back in the registers of a call. */
+    void storeResult(long plan, long block, long size) {
+        if (size == 0) {
+            return;
+        }
+        if (readOnly) {
+            throw unwritable();
+        }
+        long fit = fitting(size);
+        if (fit > 0) {
+            lifetime.checkOpen();
+            NativeCalls.store(plan, block, base, fit);
+        }
+        if (fit < size) {
+            throw outOfBounds(fit, piece(fit, size));
+        }
+    }
+
+    /** Whether C's state fits here, four bytes for {@code errno}, apart from thread and lifetime. */
+    void checkState() {
+        checkRoom(4);
+        if ((base & 3) != 0) {
+            throw new IllegalArgumentException("Target offset incompatible with alignment constraints");
+        }
+    }
+
+    void checkRoom(long size) {
+        checkRange(0, size);
     }
 
     /** The address of a segment that a call passes to C. */

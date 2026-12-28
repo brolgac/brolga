@@ -1,7 +1,7 @@
 import java.lang.foreign.*;
 import static java.lang.foreign.ValueLayout.*;
 
-/** A struct passed by value, which a JVM links and this compiler does not yet. */
+/** A struct passed by value, which a JVM links and this compiler refuses on some processors. */
 public class ForeignCallRefused {
     public static void main(String[] args) {
         MemoryLayout pair = MemoryLayout.structLayout(JAVA_INT, JAVA_INT);

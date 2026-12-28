@@ -31,6 +31,22 @@ public abstract class Shape implements MemoryLayout {
     /** Whether {@code other}, of this class, holds the same things. */
     abstract boolean sameContents(Shape other);
 
+    /** Throws unless C has a type for this layout, on its own or in a struct or union. */
+    void checkLinkable() {
+        if (alignment != naturalAlignment()) {
+            throw new IllegalArgumentException("Layout alignment must be natural alignment: " + this);
+        }
+    }
+
+    /** Adds each value in this layout, which starts {@code at} bytes into another, to {@code members}. */
+    void addMembers(long at, Members members) {
+    }
+
+    /** This layout without its name and those of what it holds. */
+    Shape unnamed() {
+        return with(null, alignment);
+    }
+
     @Override
     public final long byteSize() {
         return size;
