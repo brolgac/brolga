@@ -1,8 +1,8 @@
 # ResourceURLs
 
-This library lacks `Class.getResource` and the URL-returning `ClassLoader` resource methods.
+`Class.getResource` and the `ClassLoader` resource lookups give a `resource:` address for a file the compiler embedded. A folder's name and a class file outside `META-INF` find nothing, and the address is no file: `Path.of` and `new File` refuse it, as they refuse the address of an entry of a jar.
 
-If you need only bytes, pass a literal name directly to `getResourceAsStream`, check for null, and close the stream after reading it. The compiler embeds resources it can identify from such calls; a name built at run time may return null if the file was not embedded. `--resources=all` embeds ordinary resource files for dynamic names. A stream cannot supply a URL, enumerate matches, or reopen a resource later by URL.
+Name each file you need with a string constant passed straight to the lookup, check for null, and read it with `openStream`. A name built at run time may return null if the file was not embedded; `--resources=all` embeds ordinary resource files for dynamic names. In place of listing a folder, put the names in a resource file of their own and look that up.
 
 ```java
 static void exampleResourceURLs() throws Exception {

@@ -209,6 +209,20 @@ public final class URL implements Serializable {
         return new URL(path, UrlHandlers.FILE);
     }
 
+    /** An embedded resource's address, as parsing its text gives it. */
+    public static URL __jrtResource(String entry, String path) {
+        return new URL(ResourceHandler.INSTANCE, entry, path);
+    }
+
+    private URL(URLStreamHandler handler, String entry, String path) {
+        this.protocol = "resource";
+        this.handler = handler;
+        this.file = path;
+        this.path = path;
+        host = entry == null ? "" : entry;
+        authority = entry;
+    }
+
     /** As the constructor does with the protocol {@code file} and an empty host. */
     private URL(String file, URLStreamHandler handler) {
         int hash = file.indexOf('#');

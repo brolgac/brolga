@@ -1,0 +1,70 @@
+resource:/logo.png
+  external = resource:/logo.png
+  protocol = resource
+  host = []
+  authority = null
+  path = /logo.png
+  file = /logo.png
+  uri path = /logo.png
+  opaque = false
+resource:/a%20b.png
+  external = resource:/a%20b.png
+  protocol = resource
+  host = []
+  authority = null
+  path = /a%20b.png
+  file = /a%20b.png
+  uri path = /a b.png
+  opaque = false
+resource:/w%25%23%3f%5b%5d%7b%7d%5e%60%7c%22%3c%3e%c3%a9%3b:@&%3d+$,!*'()~-_.txt
+resource:/%f0%9f%98%80.txt
+resource:/META-INF/x
+  external = resource:/META-INF/x
+  protocol = resource
+  host = []
+  authority = null
+  path = /META-INF/x
+  file = /META-INF/x
+  uri path = /META-INF/x
+  opaque = false
+resource://3/META-INF/x
+  external = resource://3/META-INF/x
+  protocol = resource
+  host = [3]
+  authority = 3
+  path = /META-INF/x
+  file = /META-INF/x
+  uri path = /META-INF/x
+  opaque = false
+[resource:/META-INF/only2]
+resource://3/META-INF/only2
+resource://3/logo.png
+resource:/other.png
+path of ! FileSystemNotFoundException Provider "resource" not installed
+file ! IllegalArgumentException URI scheme is not "file"
+last modified = 0
+content length field = null
+folder = null
+folder slash = null
+root = null
+empty name = null
+class file = null
+JDK class file = null
+missing ! FileNotFoundException Resource not found: resource:/nope
+no entry name ! FileNotFoundException Resource not found: resource:/
+no slash ! FileNotFoundException Resource not found: resource:logo.png
+no such entry ! FileNotFoundException Resource not found: resource://9/logo.png
+beside a plain address = only2
+colon = resource:/c:z
+type = image/png
+content ! UnknownServiceException content of type image/png is not supported
+property = c
+properties = {a=[b, c]}
+late use caches ! IllegalStateException Already connected
+late interaction ! IllegalStateException Already connected
+late modified since ! IllegalStateException Already connected
+late set property ! IllegalStateException Already connected
+late add property ! IllegalStateException Already connected
+late property ! IllegalStateException Already connected
+late properties ! IllegalStateException Already connected
+proxy ! UnsupportedOperationException Method not implemented.

@@ -275,10 +275,23 @@ pub struct Resource {
     /// Whether the name, or the real path of the file inside its directory, has a component
     /// starting with `.`.
     pub hidden: bool,
+    /// The number of the class path entry that holds it, counted from 1 in search order.
+    entry: u32,
     origin: Origin,
 }
 
 impl Resource {
+    fn listing(&self, later: bool) -> crate::resources::ResourceListing {
+        crate::resources::ResourceListing {
+            name: self.name.clone(),
+            size: self.size,
+            origin: self.origin(),
+            hidden: self.hidden,
+            entry: self.entry,
+            later,
+        }
+    }
+
     /// Where the bytes come from, as `dir/file` or `jar!entry`.
     pub fn origin(&self) -> String {
         match &self.origin {
@@ -350,6 +363,10 @@ pub struct Classpath {
     unreadable: Unreadable,
     /// Each resource name, with its index in `resources`.
     resource_index: FxHashMap<String, usize>,
+    /// The files of a name that an earlier entry holds, in class path order.
+    later_copies: FxHashMap<String, Vec<Resource>>,
+    /// The number of the folder or jar whose resources are being added.
+    entry_number: u32,
     /// Folders that `java` would find as a resource, having no file of the name before them:
     /// the name, and where it is.
     folder_names: FxHashMap<String, String>,
@@ -779,8 +796,12 @@ impl Classpath {
                 let detail = e.to_string();
                 self.problem(path, None, ProblemKind::Unreadable { detail });
             }
-            Ok(meta) if meta.is_dir() => self.add_directory(path),
+            Ok(meta) if meta.is_dir() => {
+                self.entry_number += 1;
+                self.add_directory(path);
+            }
             Ok(meta) if meta.is_file() => {
+                self.entry_number += 1;
                 // A member reached through another's manifest still counts as itself.
                 let outer = self.wildcard.as_mut().and_then(|wildcard| {
                     let real = fs::canonicalize(path).ok()?;
@@ -869,6 +890,7 @@ impl Classpath {
                 name: name.clone(),
                 size,
                 hidden,
+                entry: self.entry_number,
                 origin: origin.clone(),
             });
         }
@@ -889,6 +911,7 @@ impl Classpath {
                                     name: name.clone(),
                                     size,
                                     hidden,
+                                    entry: self.entry_number,
                                     origin: origin.clone(),
                                 },
                                 folder: wildcard.entry.clone(),
@@ -900,16 +923,23 @@ impl Classpath {
                 }
             }
         }
-        if !self.resource_index.contains_key(&name) {
-            self.resource_index
-                .insert(name.clone(), self.resources.len());
-            let hidden = hidden || has_hidden_component(&name);
-            self.resources.push(Resource {
-                name,
-                size,
-                hidden,
-                origin,
-            });
+        let hidden = hidden || has_hidden_component(&name);
+        let resource = Resource {
+            name: name.clone(),
+            size,
+            hidden,
+            entry: self.entry_number,
+            origin,
+        };
+        match self.resource_index.get(&name) {
+            None => {
+                self.resource_index.insert(name, self.resources.len());
+                self.resources.push(resource);
+            }
+            Some(&at) if self.resources[at].entry != resource.entry => {
+                self.later_copies.entry(name).or_default().push(resource);
+            }
+            Some(_) => {}
         }
     }
 
@@ -1096,6 +1126,14 @@ impl Classpath {
         }
         self.total_bytes += contents.total_bytes;
         for (name, size, entry) in contents.resources {
+            // `java` finds a multi-release jar's versioned entry under its own name too.
+            if entry != name && versioned_name(&entry).1 == name {
+                let origin = Origin::JarEntry {
+                    jar: jar.to_path_buf(),
+                    entry: entry.clone(),
+                };
+                self.add_resource(entry.clone(), size, false, origin);
+            }
             self.add_resource(
                 name,
                 size,
@@ -1910,15 +1948,28 @@ fn safe_entry_name(name: &str) -> bool {
 
 impl crate::resources::ResourceProvider for Classpath {
     fn listing(&self) -> Vec<crate::resources::ResourceListing> {
-        self.resources
+        self.resources.iter().map(|r| r.listing(false)).collect()
+    }
+
+    fn later_copies(&self, name: &str) -> Vec<crate::resources::ResourceListing> {
+        let copies = self.later_copies.get(name).map_or(&[][..], Vec::as_slice);
+        copies.iter().map(|r| r.listing(true)).collect()
+    }
+
+    fn read_later_copies(
+        &self,
+        copies: &[&crate::resources::ResourceListing],
+    ) -> Result<Vec<Vec<u8>>, ResourceError> {
+        let resources: Vec<&Resource> = copies
             .iter()
-            .map(|r| crate::resources::ResourceListing {
-                name: r.name.clone(),
-                size: r.size,
-                origin: r.origin(),
-                hidden: r.hidden,
+            .map(|copy| {
+                self.later_copies[copy.name.as_str()]
+                    .iter()
+                    .find(|r| r.entry == copy.entry)
+                    .expect("a listed copy is held")
             })
-            .collect()
+            .collect();
+        self.read(&resources)
     }
 
     fn read_resources(&self, names: &[String]) -> Result<Vec<Vec<u8>>, ResourceError> {
