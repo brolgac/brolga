@@ -130,6 +130,10 @@ pub enum RemovedCheck {
     /// A load the optimizer removed or moved read a different value than the one used in its
     /// place. The name is the function and what was read.
     Load = 10,
+    /// An exception handler that the walk of `@NoAllocation` took for unreachable ran.
+    UnreachedHandler = 11,
+    /// A class that the walk of `@NoAllocation` took to have started had not.
+    UnstartedClass = 12,
 }
 
 impl RemovedCheck {
@@ -146,6 +150,8 @@ impl RemovedCheck {
             8 => Self::InstanceOfFold,
             9 => Self::ClassInit,
             10 => Self::Load,
+            11 => Self::UnreachedHandler,
+            12 => Self::UnstartedClass,
             _ => panic!("unknown removed check kind {raw}"),
         }
     }
@@ -165,6 +171,17 @@ impl RemovedCheck {
             Self::Load => {
                 return format!(
                     "a load the optimizer removed would have given another value, in {name}"
+                );
+            }
+            Self::UnreachedHandler => {
+                return format!(
+                    "a handler that the check of @NoAllocation took for unreachable ran, in {name}"
+                );
+            }
+            Self::UnstartedClass => {
+                return format!(
+                    "the check of @NoAllocation took a class to have started that had not, \
+                     in {name}"
                 );
             }
             Self::ClassInit => {
@@ -682,6 +699,7 @@ impl fmt::Display for JoinedText<'_> {
 
 /// Throws a fresh instance of `meta` with the message `msg` makes, which is `shown` as text when
 /// `meta` is null and the program ends.
+#[inline(never)]
 fn throw_builtin(
     meta: *const ClassMeta,
     fallback_name: &str,
@@ -724,12 +742,13 @@ fn throw_builtin(
 /// its cause is fixed at null and suppression is disabled. Java code builds these two classes only
 /// through public constructors, which leave suppression enabled, so the disabled flag marks a
 /// real limit.
+#[inline(never)]
 pub(crate) fn throw_vm_error(
     meta: *const ClassMeta,
     fallback_name: &str,
     msg: Option<fmt::Arguments<'_>>,
 ) {
-    throw_builtin_with_msg(meta, fallback_name, msg);
+    gc::uncounted_allocations(|| throw_builtin_with_msg(meta, fallback_name, msg));
     let exc = get_pending_exception();
     // SAFETY: `exc` is the `Throwable` just thrown, which holds both flags at their offsets.
     unsafe {
@@ -847,6 +866,22 @@ pub unsafe extern "C" fn jrt_uncaught_handler_failed(
         let _ = err.write_all(c.encode_utf8(&mut utf8).as_bytes());
     }
     let _ = err.write_all(b"\"\n");
+}
+
+/// Whether the runtime raised this exact heap/stack limit error, rather than user code
+/// constructing one. Only `throw_vm_error` disables suppression on these built-in classes.
+///
+/// # Safety
+/// `exc` must be a live `Throwable`.
+pub(crate) unsafe fn is_implicit_vm_error(exc: *const JrtObjectHeader) -> bool {
+    // SAFETY: The caller supplies a live Throwable with the flag at its runtime offset.
+    let (meta, disabled) = unsafe {
+        (
+            (*exc).class_meta,
+            *((exc as *const u8).add(THROWABLE_SUPPRESSION_DISABLED_OFFSET) as *const i32) != 0,
+        )
+    };
+    disabled && (meta == runtime_class_meta(|m| m.oom) || meta == runtime_class_meta(|m| m.soe))
 }
 
 /// Ends the process when initializing the runtime's own root classes hit the heap or stack
@@ -3514,7 +3549,7 @@ pub unsafe extern "C" fn jrt_string_literal(ptr: *const u16, len: usize) -> *mut
     // SAFETY: Caller guarantees `ptr` points to `len` readable code units in static rodata.
     let units = unsafe { slice::from_raw_parts(ptr, len) };
     // One string per literal: the total is bounded by the program, so it comes from the reserve.
-    let literal = gc::in_reserve(|| intern_string_utf16(units));
+    let literal = gc::in_reserve(|| made_once_string(units));
     if literal.is_null() {
         // A null literal must never reach a slot or a static field, so start-up ends here, as
         // the JVM's does when it cannot set itself up. No Java code has run yet.
@@ -4736,7 +4771,14 @@ fn intern_ascii(text: &str) -> *mut JrtObjectHeader {
     for (unit, byte) in units.iter_mut().zip(text.bytes()) {
         *unit = u16::from(byte);
     }
-    intern_string_utf16(&units[..text.len()])
+    made_once_string(&units[..text.len()])
+}
+
+/// The one string a program has for `units`, such as a literal or `"null"`. However often it is
+/// asked for, it is made once, so an entry that allocates nothing else is [`HeapUse::Never`].
+#[inline(never)]
+fn made_once_string(units: &[u16]) -> *mut JrtObjectHeader {
+    gc::uncounted_allocations(|| intern_string_utf16(units))
 }
 
 /// A Java string holding `text`, made without the Rust heap. Null with `OutOfMemoryError`
@@ -5183,11 +5225,36 @@ pub struct RuntimeFnSpec {
     /// Direct exceptions raised by this function, excluding implicit `OutOfMemoryError` and
     /// `StackOverflowError` and Java callbacks in [`VIRTUAL_CALLBACKS`] / [`ENUM_VALUES_CALLERS`].
     pub throws: RuntimeThrows,
+    /// Whether the function itself can put something on the Java heap. The check of
+    /// `@NoAllocation` reads it.
+    pub heap: HeapUse,
+}
+
+/// Whether a runtime function can put something on the Java heap, in ascending order. A string
+/// or other object that the program makes once, however often the function is called, does not
+/// count, and neither does what Java code it calls back into allocates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HeapUse {
+    Never,
+    /// Only the exception it throws.
+    OnlyToThrow,
+    /// What a new entry is until somebody says otherwise.
+    May,
 }
 
 impl RuntimeFnSpec {
     const fn with_throws(mut self, throws: RuntimeThrows) -> Self {
         self.throws = throws;
+        self
+    }
+
+    const fn never_allocates(mut self) -> Self {
+        self.heap = HeapUse::Never;
+        self
+    }
+
+    const fn allocates_only_to_throw(mut self) -> Self {
+        self.heap = HeapUse::OnlyToThrow;
         self
     }
 
@@ -5331,6 +5398,7 @@ macro_rules! define_rt_spec_builders {
                     may_throw,
                     may_switch: MaySwitch::No,
                     throws: RuntimeThrows::NONE,
+                    heap: HeapUse::May,
                 }
             }
         )*
@@ -5362,42 +5430,50 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 may_throw: MayThrow::No,
                 may_switch: MaySwitch::No,
                 throws: RuntimeThrows::NONE,
+                heap: HeapUse::Never,
             },
             rt0(
                 "jrt_install_signal_handlers",
                 shutdown::jrt_install_signal_handlers,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_install_panic_hook",
                 shutdown::jrt_install_panic_hook,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_set_shutdown_runner",
                 shutdown::jrt_set_shutdown_runner,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_fs_register_delete",
                 fs::jrt_fs_register_delete,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_set_shutdown_hook_count",
                 shutdown::jrt_set_shutdown_hook_count,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_shutdown_begun",
                 shutdown::jrt_shutdown_begun,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_shutdown_main_returned",
                 shutdown::jrt_shutdown_main_returned,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             RuntimeFnSpec {
                 name: "jrt_halt",
                 params: &[RuntimeAbiType::I32],
@@ -5406,409 +5482,515 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 may_throw: MayThrow::No,
                 may_switch: MaySwitch::No,
                 throws: RuntimeThrows::NONE,
+                heap: HeapUse::Never,
             },
-            rt0("jrt_signal_poll", shutdown::jrt_signal_poll, MayThrow::No).switching(),
+            rt0("jrt_signal_poll", shutdown::jrt_signal_poll, MayThrow::No)
+                .switching()
+                .allocates_only_to_throw(),
             rt1(
                 "jrt_main_returned",
                 shutdown::jrt_main_returned,
                 MayThrow::No,
             )
-            .switching(),
+            .switching()
+            .never_allocates(),
             rt0(
                 "jrt_current_time_millis",
                 jrt_current_time_millis,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt3(
                 "jrt_init_system_streams",
                 stdio::jrt_init_system_streams,
                 MayThrow::No,
-            ),
-            rt1("jrt_system_set_in", stdio::jrt_system_set_in, MayThrow::No),
+            )
+            .never_allocates(),
+            rt1("jrt_system_set_in", stdio::jrt_system_set_in, MayThrow::No).never_allocates(),
             rt1(
                 "jrt_system_set_out",
                 stdio::jrt_system_set_out,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_system_set_err",
                 stdio::jrt_system_set_err,
                 MayThrow::No,
-            ),
-            rt4("jrt_fd_write", stdio::jrt_fd_write, MayThrow::Yes),
-            rt4("jrt_fd_read", stdio::jrt_fd_read, MayThrow::No),
-            rt1("jrt_fd_available", stdio::jrt_fd_available, MayThrow::No),
+            )
+            .never_allocates(),
+            rt4("jrt_fd_write", stdio::jrt_fd_write, MayThrow::Yes).allocates_only_to_throw(),
+            rt4("jrt_fd_read", stdio::jrt_fd_read, MayThrow::No).never_allocates(),
+            rt1("jrt_fd_available", stdio::jrt_fd_available, MayThrow::No).never_allocates(),
             rt0(
                 "jrt_locale_encoding",
                 stdio::jrt_locale_encoding,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             #[cfg(target_os = "macos")]
-            rt0("jrt_name_encoding", stdio::jrt_name_encoding, MayThrow::No),
-            rt0("jrt_nano_time", stdio::jrt_nano_time, MayThrow::No),
+            rt0("jrt_name_encoding", stdio::jrt_name_encoding, MayThrow::No).never_allocates(),
+            rt0("jrt_nano_time", stdio::jrt_nano_time, MayThrow::No).never_allocates(),
             // File calls report failure as a negated errno, which Java turns into the exception. A
             // write that has to wait copies its bytes, and throws when there is no memory for them.
-            rt2("jrt_fs_open", fs::jrt_fs_open, MayThrow::No),
-            rt4("jrt_fs_read", fs::jrt_fs_read, MayThrow::No),
-            rt4("jrt_fs_write", fs::jrt_fs_write, MayThrow::Yes),
-            rt1("jrt_fs_close", fs::jrt_fs_close, MayThrow::No),
-            rt3("jrt_fs_seek", fs::jrt_fs_seek, MayThrow::No),
-            rt3("jrt_fs_stat", fs::jrt_fs_stat, MayThrow::No),
-            rt2("jrt_fs_fstat", fs::jrt_fs_fstat, MayThrow::No),
-            rt1("jrt_fs_usable_space", fs::jrt_fs_usable_space, MayThrow::No),
-            rt2("jrt_fs_store", fs::jrt_fs_store, MayThrow::No),
-            rt2("jrt_fs_stored_names", fs::jrt_fs_stored_names, MayThrow::No),
-            rt2("jrt_fs_access", fs::jrt_fs_access, MayThrow::No),
-            rt1("jrt_fs_mkdir", fs::jrt_fs_mkdir, MayThrow::No),
-            rt2("jrt_fs_remove", fs::jrt_fs_remove, MayThrow::No),
-            rt2("jrt_fs_list", fs::jrt_fs_list, MayThrow::No),
-            rt2("jrt_fs_count_held", fs::jrt_fs_count_held, MayThrow::No),
+            rt2("jrt_fs_open", fs::jrt_fs_open, MayThrow::No).never_allocates(),
+            rt4("jrt_fs_read", fs::jrt_fs_read, MayThrow::No).never_allocates(),
+            rt4("jrt_fs_write", fs::jrt_fs_write, MayThrow::Yes).allocates_only_to_throw(),
+            rt1("jrt_fs_close", fs::jrt_fs_close, MayThrow::No).never_allocates(),
+            rt3("jrt_fs_seek", fs::jrt_fs_seek, MayThrow::No).never_allocates(),
+            rt3("jrt_fs_stat", fs::jrt_fs_stat, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_fstat", fs::jrt_fs_fstat, MayThrow::No).never_allocates(),
+            rt1("jrt_fs_usable_space", fs::jrt_fs_usable_space, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_store", fs::jrt_fs_store, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_stored_names", fs::jrt_fs_stored_names, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_access", fs::jrt_fs_access, MayThrow::No).never_allocates(),
+            rt1("jrt_fs_mkdir", fs::jrt_fs_mkdir, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_remove", fs::jrt_fs_remove, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_list", fs::jrt_fs_list, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_count_held", fs::jrt_fs_count_held, MayThrow::No).never_allocates(),
             rt1(
                 "jrt_fs_open_directory",
                 fs::jrt_fs_open_directory,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_fs_next_directory",
                 fs::jrt_fs_next_directory,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_fs_close_directory",
                 fs::jrt_fs_close_directory,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt3(
                 "jrt_fs_open_directory_at",
                 fs::jrt_fs_open_directory_at,
                 MayThrow::No,
-            ),
-            rt3("jrt_fs_remove_at", fs::jrt_fs_remove_at, MayThrow::No),
-            rt4("jrt_fs_move_at", fs::jrt_fs_move_at, MayThrow::No),
+            )
+            .never_allocates(),
+            rt3("jrt_fs_remove_at", fs::jrt_fs_remove_at, MayThrow::No).never_allocates(),
+            rt4("jrt_fs_move_at", fs::jrt_fs_move_at, MayThrow::No).never_allocates(),
             rt4(
                 "jrt_fs_attributes_at",
                 fs::jrt_fs_attributes_at,
                 MayThrow::No,
-            ),
-            rt4("jrt_fs_chmod_at", fs::jrt_fs_chmod_at, MayThrow::No),
-            rt5("jrt_fs_chown_at", fs::jrt_fs_chown_at, MayThrow::No),
-            rt4("jrt_fs_set_times_at", fs::jrt_fs_set_times_at, MayThrow::No),
-            rt2("jrt_fs_readlink", fs::jrt_fs_readlink, MayThrow::No),
-            rt2("jrt_fs_realpath", fs::jrt_fs_realpath, MayThrow::No),
-            rt2("jrt_fs_truncate", fs::jrt_fs_truncate, MayThrow::No),
-            rt2("jrt_fs_strerror", fs::jrt_fs_strerror, MayThrow::No),
-            rt3("jrt_fs_attributes", fs::jrt_fs_attributes, MayThrow::No),
-            rt3("jrt_fs_rename", fs::jrt_fs_rename, MayThrow::No),
-            rt2("jrt_fs_create", fs::jrt_fs_create, MayThrow::No),
-            rt2("jrt_fs_mkdir_mode", fs::jrt_fs_mkdir_mode, MayThrow::No),
-            rt2("jrt_fs_symlink", fs::jrt_fs_symlink, MayThrow::No),
-            rt3("jrt_fs_chmod", fs::jrt_fs_chmod, MayThrow::No),
-            rt4("jrt_fs_chown", fs::jrt_fs_chown, MayThrow::No),
-            rt3("jrt_fs_set_times", fs::jrt_fs_set_times, MayThrow::No),
-            rt2("jrt_fs_link", fs::jrt_fs_link, MayThrow::No),
+            )
+            .never_allocates(),
+            rt4("jrt_fs_chmod_at", fs::jrt_fs_chmod_at, MayThrow::No).never_allocates(),
+            rt5("jrt_fs_chown_at", fs::jrt_fs_chown_at, MayThrow::No).never_allocates(),
+            rt4("jrt_fs_set_times_at", fs::jrt_fs_set_times_at, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_readlink", fs::jrt_fs_readlink, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_realpath", fs::jrt_fs_realpath, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_truncate", fs::jrt_fs_truncate, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_strerror", fs::jrt_fs_strerror, MayThrow::No).never_allocates(),
+            rt3("jrt_fs_attributes", fs::jrt_fs_attributes, MayThrow::No).never_allocates(),
+            rt3("jrt_fs_rename", fs::jrt_fs_rename, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_create", fs::jrt_fs_create, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_mkdir_mode", fs::jrt_fs_mkdir_mode, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_symlink", fs::jrt_fs_symlink, MayThrow::No).never_allocates(),
+            rt3("jrt_fs_chmod", fs::jrt_fs_chmod, MayThrow::No).never_allocates(),
+            rt4("jrt_fs_chown", fs::jrt_fs_chown, MayThrow::No).never_allocates(),
+            rt3("jrt_fs_set_times", fs::jrt_fs_set_times, MayThrow::No).never_allocates(),
+            rt2("jrt_fs_link", fs::jrt_fs_link, MayThrow::No).never_allocates(),
             rt3(
                 "jrt_fs_principal_name",
                 fs::jrt_fs_principal_name,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt5(
                 "jrt_fs_create_private",
                 fs::jrt_fs_create_private,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt5(
                 "jrt_fs_copy_metadata",
                 fs::jrt_fs_copy_metadata,
                 MayThrow::No,
-            ),
-            rt2("jrt_fs_lock_file", fs::jrt_fs_lock_file, MayThrow::No),
+            )
+            .never_allocates(),
+            rt2("jrt_fs_lock_file", fs::jrt_fs_lock_file, MayThrow::No).never_allocates(),
             rt2(
                 "jrt_fs_copy_quarantine",
                 fs::jrt_fs_copy_quarantine,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_fs_clone_names_both",
                 fs::jrt_fs_clone_names_both,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt3(
                 "jrt_fs_copy_link_owner",
                 fs::jrt_fs_copy_link_owner,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_console_is_terminal",
                 console::jrt_console_is_terminal,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_console_echo_off",
                 console::jrt_console_echo_off,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_console_echo_restore",
                 console::jrt_console_echo_restore,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_register_resources",
                 resources::jrt_register_resources,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_resource_find",
                 resources::jrt_resource_find,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_resource_size",
                 resources::jrt_resource_size,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_resource_copy",
                 resources::jrt_resource_copy,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_zone_table_size",
                 zone_table::jrt_zone_table_size,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_zone_table_copy",
                 zone_table::jrt_zone_table_copy,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_system_environment",
                 host::jrt_system_environment,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_system_host_properties",
                 host::jrt_system_host_properties,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_default_locales",
                 locale::jrt_default_locales,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_local_utc_offset",
                 host::jrt_local_utc_offset,
                 MayThrow::No,
-            ),
-            rt0("jrt_on_macos", host::jrt_on_macos, MayThrow::No),
-            rt1("jrt_random_bytes", host::jrt_random_bytes, MayThrow::No),
-            rt2("jrt_sleep", shutdown::jrt_sleep, MayThrow::No),
+            )
+            .never_allocates(),
+            rt0("jrt_on_macos", host::jrt_on_macos, MayThrow::No).never_allocates(),
+            rt1("jrt_random_bytes", host::jrt_random_bytes, MayThrow::No).never_allocates(),
+            rt2("jrt_sleep", shutdown::jrt_sleep, MayThrow::No).never_allocates(),
             rt5(
                 "jrt_set_task_runner",
                 tasks::jrt_set_task_runner,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt3("jrt_thread_start", tasks::jrt_thread_start, MayThrow::Yes)
-                .with_throws(RuntimeThrows::exact(&["java/lang/OutOfMemoryError"])),
-            rt3("jrt_hook_start", tasks::jrt_hook_start, MayThrow::No),
-            rt0("jrt_task_current", tasks::jrt_task_current, MayThrow::No),
+                .with_throws(RuntimeThrows::exact(&["java/lang/OutOfMemoryError"]))
+                .allocates_only_to_throw(),
+            rt3("jrt_hook_start", tasks::jrt_hook_start, MayThrow::No).allocates_only_to_throw(),
+            rt0("jrt_task_current", tasks::jrt_task_current, MayThrow::No).never_allocates(),
             rt0(
                 "jrt_live_thread_slots",
                 tasks::jrt_live_thread_slots,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_live_thread_slot",
                 tasks::jrt_live_thread_slot,
                 MayThrow::No,
-            ),
-            rt1("jrt_set_io_paths", net::jrt_set_io_paths, MayThrow::No),
+            )
+            .never_allocates(),
+            rt1("jrt_set_io_paths", net::jrt_set_io_paths, MayThrow::No).never_allocates(),
             // Socket calls report failure as a code, which Java turns into the exception.
-            rt1("jrt_net_open", net::jrt_net_open, MayThrow::No),
-            rt4("jrt_net_bind", net::jrt_net_bind, MayThrow::No),
-            rt2("jrt_net_listen", net::jrt_net_listen, MayThrow::No),
-            rt5("jrt_net_accept", net::jrt_net_accept, MayThrow::No).switching(),
-            rt6("jrt_net_connect", net::jrt_net_connect, MayThrow::No).switching(),
-            rt6("jrt_net_read", net::jrt_net_read, MayThrow::No).switching(),
-            rt5("jrt_net_write", net::jrt_net_write, MayThrow::No).switching(),
-            rt3("jrt_net_urgent", net::jrt_net_urgent, MayThrow::No).switching(),
-            rt2("jrt_net_shutdown", net::jrt_net_shutdown, MayThrow::No),
-            rt1("jrt_net_available", net::jrt_net_available, MayThrow::No),
-            rt1("jrt_net_readable", net::jrt_net_readable, MayThrow::No),
-            rt1("jrt_net_close", net::jrt_net_close, MayThrow::No).switching(),
-            rt4("jrt_net_name", net::jrt_net_name, MayThrow::No),
-            rt3("jrt_net_set_option", net::jrt_net_set_option, MayThrow::No),
-            rt2("jrt_net_get_option", net::jrt_net_get_option, MayThrow::No),
+            rt1("jrt_net_open", net::jrt_net_open, MayThrow::No).never_allocates(),
+            rt4("jrt_net_bind", net::jrt_net_bind, MayThrow::No).never_allocates(),
+            rt2("jrt_net_listen", net::jrt_net_listen, MayThrow::No).never_allocates(),
+            rt5("jrt_net_accept", net::jrt_net_accept, MayThrow::No)
+                .switching()
+                .never_allocates(),
+            rt6("jrt_net_connect", net::jrt_net_connect, MayThrow::No)
+                .switching()
+                .never_allocates(),
+            rt6("jrt_net_read", net::jrt_net_read, MayThrow::No)
+                .switching()
+                .never_allocates(),
+            rt5("jrt_net_write", net::jrt_net_write, MayThrow::No)
+                .switching()
+                .never_allocates(),
+            rt3("jrt_net_urgent", net::jrt_net_urgent, MayThrow::No)
+                .switching()
+                .never_allocates(),
+            rt2("jrt_net_shutdown", net::jrt_net_shutdown, MayThrow::No).never_allocates(),
+            rt1("jrt_net_available", net::jrt_net_available, MayThrow::No).never_allocates(),
+            rt1("jrt_net_readable", net::jrt_net_readable, MayThrow::No).never_allocates(),
+            rt1("jrt_net_close", net::jrt_net_close, MayThrow::No)
+                .switching()
+                .never_allocates(),
+            rt4("jrt_net_name", net::jrt_net_name, MayThrow::No).never_allocates(),
+            rt3("jrt_net_set_option", net::jrt_net_set_option, MayThrow::No).never_allocates(),
+            rt2("jrt_net_get_option", net::jrt_net_get_option, MayThrow::No).never_allocates(),
             rt2(
                 "jrt_interface_scope",
                 net::jrt_interface_scope,
                 MayThrow::No,
-            ),
-            rt2("jrt_names_lookup", net::jrt_names_lookup, MayThrow::No).switching(),
-            rt2("jrt_names_reverse", net::jrt_names_reverse, MayThrow::No).switching(),
-            rt1("jrt_names_answer", net::jrt_names_answer, MayThrow::No),
-            rt1("jrt_names_host", net::jrt_names_host, MayThrow::No),
-            rt2("jrt_names_error", net::jrt_names_error, MayThrow::No),
-            rt1("jrt_task_sleep", tasks::jrt_task_sleep, MayThrow::No).switching(),
+            )
+            .never_allocates(),
+            rt2("jrt_names_lookup", net::jrt_names_lookup, MayThrow::No)
+                .switching()
+                .never_allocates(),
+            rt2("jrt_names_reverse", net::jrt_names_reverse, MayThrow::No)
+                .switching()
+                .never_allocates(),
+            rt1("jrt_names_answer", net::jrt_names_answer, MayThrow::No).never_allocates(),
+            rt1("jrt_names_host", net::jrt_names_host, MayThrow::No).never_allocates(),
+            rt2("jrt_names_error", net::jrt_names_error, MayThrow::No).never_allocates(),
+            rt1("jrt_task_sleep", tasks::jrt_task_sleep, MayThrow::No)
+                .switching()
+                .allocates_only_to_throw(),
             rt2(
                 "jrt_reference_queue_wait",
                 tasks::jrt_reference_queue_wait,
                 MayThrow::No,
             )
-            .switching(),
+            .switching()
+            .allocates_only_to_throw(),
             rt1(
                 "jrt_reference_queue_filled",
                 tasks::jrt_reference_queue_filled,
                 MayThrow::No,
-            ),
-            rt2("jrt_task_join", tasks::jrt_task_join, MayThrow::No).switching(),
-            rt1("jrt_task_park", tasks::jrt_task_park, MayThrow::No).switching(),
-            rt1("jrt_task_unpark", tasks::jrt_task_unpark, MayThrow::No),
+            )
+            .never_allocates(),
+            rt2("jrt_task_join", tasks::jrt_task_join, MayThrow::No)
+                .switching()
+                .allocates_only_to_throw(),
+            rt1("jrt_task_park", tasks::jrt_task_park, MayThrow::No)
+                .switching()
+                .allocates_only_to_throw(),
+            rt1("jrt_task_unpark", tasks::jrt_task_unpark, MayThrow::No).never_allocates(),
             rt1(
                 "jrt_task_interrupt",
                 tasks::jrt_task_interrupt,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_task_is_interrupted",
                 tasks::jrt_task_is_interrupted,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_task_take_interrupt",
                 tasks::jrt_task_take_interrupt,
                 MayThrow::No,
-            ),
-            rt1("jrt_task_state", tasks::jrt_task_state, MayThrow::No),
-            rt0("jrt_task_yield", tasks::jrt_task_yield, MayThrow::No).switching(),
+            )
+            .never_allocates(),
+            rt1("jrt_task_state", tasks::jrt_task_state, MayThrow::No).never_allocates(),
+            rt0("jrt_task_yield", tasks::jrt_task_yield, MayThrow::No)
+                .switching()
+                .allocates_only_to_throw(),
             rt2(
                 "jrt_task_yield_then_fill",
                 tasks::jrt_task_yield_then_fill,
                 MayThrow::No,
             )
-            .switching(),
-            rt1("jrt_monitor_enter", tasks::jrt_monitor_enter, MayThrow::No).switching(),
-            rt1("jrt_monitor_exit", tasks::jrt_monitor_exit, MayThrow::No),
-            rt2("jrt_object_wait", tasks::jrt_object_wait, MayThrow::No).switching(),
+            .switching()
+            .allocates_only_to_throw(),
+            rt1("jrt_monitor_enter", tasks::jrt_monitor_enter, MayThrow::No)
+                .switching()
+                .allocates_only_to_throw(),
+            rt1("jrt_monitor_exit", tasks::jrt_monitor_exit, MayThrow::No).never_allocates(),
+            rt2("jrt_object_wait", tasks::jrt_object_wait, MayThrow::No)
+                .switching()
+                .allocates_only_to_throw(),
             rt2(
                 "jrt_thread_join_wait",
                 tasks::jrt_thread_join_wait,
                 MayThrow::No,
             )
-            .switching(),
-            rt1("jrt_object_notify", tasks::jrt_object_notify, MayThrow::No),
+            .switching()
+            .allocates_only_to_throw(),
+            rt1("jrt_object_notify", tasks::jrt_object_notify, MayThrow::No).never_allocates(),
             rt1(
                 "jrt_object_notify_all",
                 tasks::jrt_object_notify_all,
                 MayThrow::No,
-            ),
-            rt1("jrt_holds_lock", tasks::jrt_holds_lock, MayThrow::No),
+            )
+            .never_allocates(),
+            rt1("jrt_holds_lock", tasks::jrt_holds_lock, MayThrow::No).never_allocates(),
             rt1(
                 "jrt_set_current_thread",
                 tasks::jrt_set_current_thread,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_init_runtime_class_metas",
                 jrt_init_runtime_class_metas,
                 MayThrow::No,
-            ),
-            rt2("jrt_set_class_itable", jrt_set_class_itable, MayThrow::No),
-            rt1("jrt_throw", jrt_throw, MayThrow::Yes).with_throws(RuntimeThrows::ARG_NPE),
+            )
+            .never_allocates(),
+            rt2("jrt_set_class_itable", jrt_set_class_itable, MayThrow::No).never_allocates(),
+            rt1("jrt_throw", jrt_throw, MayThrow::Yes)
+                .with_throws(RuntimeThrows::ARG_NPE)
+                .allocates_only_to_throw(),
             rt0(
                 "jrt_has_pending_exception",
                 jrt_has_pending_exception,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_get_pending_exception",
                 jrt_get_pending_exception,
                 MayThrow::No,
-            ),
-            rt0("jrt_clear_exception", jrt_clear_exception, MayThrow::No),
+            )
+            .never_allocates(),
+            rt0("jrt_clear_exception", jrt_clear_exception, MayThrow::No).never_allocates(),
             rt0(
                 "jrt_check_uncaught_exception",
                 jrt_check_uncaught_exception,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_check_startup_exception",
                 jrt_check_startup_exception,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_check_system_initialized",
                 jrt_check_system_initialized,
                 MayThrow::No,
-            ),
-            rt2("jrt_arm_limits", limits::jrt_arm_limits, MayThrow::No),
+            )
+            .never_allocates(),
+            rt2("jrt_arm_limits", limits::jrt_arm_limits, MayThrow::No).never_allocates(),
             rt2(
                 "jrt_uncaught_handler_failed",
                 jrt_uncaught_handler_failed,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_throw_stack_overflow",
                 limits::jrt_throw_stack_overflow,
                 MayThrow::Yes,
-            ),
-            rt0("jrt_throw_npe", jrt_throw_npe, MayThrow::Yes).with_throws(RuntimeThrows::ARG_NPE),
+            )
+            .allocates_only_to_throw(),
+            rt0("jrt_throw_npe", jrt_throw_npe, MayThrow::Yes)
+                .with_throws(RuntimeThrows::ARG_NPE)
+                .allocates_only_to_throw(),
             rt0(
                 "jrt_throw_div_by_zero",
                 jrt_throw_div_by_zero,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::exact(&["java/lang/ArithmeticException"])),
-            rt2("jrt_throw_aioobe", jrt_throw_aioobe, MayThrow::Yes).with_throws(
-                RuntimeThrows::exact(&["java/lang/ArrayIndexOutOfBoundsException"]),
-            ),
+            .with_throws(RuntimeThrows::exact(&["java/lang/ArithmeticException"]))
+            .allocates_only_to_throw(),
+            rt2("jrt_throw_aioobe", jrt_throw_aioobe, MayThrow::Yes)
+                .with_throws(RuntimeThrows::exact(&[
+                    "java/lang/ArrayIndexOutOfBoundsException",
+                ]))
+                .allocates_only_to_throw(),
             rt1("jrt_check_null", jrt_check_null, MayThrow::Yes)
-                .with_throws(RuntimeThrows::ARG_NPE),
-            rt2("jrt_check_bounds", jrt_check_bounds, MayThrow::Yes).with_throws(
-                RuntimeThrows::exact(&["java/lang/ArrayIndexOutOfBoundsException"]).with_arg_npe(),
-            ),
-            rt3("jrt_instanceof_class", jrt_instanceof_class, MayThrow::No),
+                .with_throws(RuntimeThrows::ARG_NPE)
+                .allocates_only_to_throw(),
+            rt2("jrt_check_bounds", jrt_check_bounds, MayThrow::Yes)
+                .with_throws(
+                    RuntimeThrows::exact(&["java/lang/ArrayIndexOutOfBoundsException"])
+                        .with_arg_npe(),
+                )
+                .allocates_only_to_throw(),
+            rt3("jrt_instanceof_class", jrt_instanceof_class, MayThrow::No).never_allocates(),
             rt4("jrt_checkcast_class", jrt_checkcast_class, MayThrow::Yes)
-                .with_throws(RuntimeThrows::exact(&["java/lang/ClassCastException"])),
-            rt2("jrt_instanceof_array", jrt_instanceof_array, MayThrow::No),
+                .with_throws(RuntimeThrows::exact(&["java/lang/ClassCastException"]))
+                .allocates_only_to_throw(),
+            rt2("jrt_instanceof_array", jrt_instanceof_array, MayThrow::No).never_allocates(),
             rt2("jrt_checkcast_array", jrt_checkcast_array, MayThrow::Yes)
-                .with_throws(RuntimeThrows::exact(&["java/lang/ClassCastException"])),
+                .with_throws(RuntimeThrows::exact(&["java/lang/ClassCastException"]))
+                .allocates_only_to_throw(),
             rt2(
                 "jrt_array_store_check",
                 jrt_array_store_check,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::exact(&["java/lang/ArrayStoreException"])),
+            .with_throws(RuntimeThrows::exact(&["java/lang/ArrayStoreException"]))
+            .allocates_only_to_throw(),
             rt2(
                 "jrt_array_store_allowed",
                 jrt_array_store_allowed,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_instanceof_interface",
                 jrt_instanceof_interface,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt3(
                 "jrt_checkcast_interface",
                 jrt_checkcast_interface,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::exact(&["java/lang/ClassCastException"])),
-            rt2("jrt_check_receiver", jrt_check_receiver, MayThrow::Yes).with_throws(
-                RuntimeThrows::exact(&["java/lang/IncompatibleClassChangeError"]),
-            ),
+            .with_throws(RuntimeThrows::exact(&["java/lang/ClassCastException"]))
+            .allocates_only_to_throw(),
+            rt2("jrt_check_receiver", jrt_check_receiver, MayThrow::Yes)
+                .with_throws(RuntimeThrows::exact(&[
+                    "java/lang/IncompatibleClassChangeError",
+                ]))
+                .allocates_only_to_throw(),
             rt2(
                 "jrt_check_special_receiver",
                 jrt_check_special_receiver,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::exact(&["java/lang/IllegalAccessError"])),
-            rt3("jrt_itable_lookup", jrt_itable_lookup, MayThrow::Yes).with_throws(
-                RuntimeThrows::exact(&["java/lang/IncompatibleClassChangeError"]).with_arg_npe(),
-            ),
+            .with_throws(RuntimeThrows::exact(&["java/lang/IllegalAccessError"]))
+            .allocates_only_to_throw(),
+            rt3("jrt_itable_lookup", jrt_itable_lookup, MayThrow::Yes)
+                .with_throws(
+                    RuntimeThrows::exact(&["java/lang/IncompatibleClassChangeError"])
+                        .with_arg_npe(),
+                )
+                .allocates_only_to_throw(),
             rt1("jrt_throwable_init", jrt_throwable_init, MayThrow::Yes),
             rt2(
                 "jrt_throwable_init_msg",
@@ -5839,7 +6021,8 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 "jrt_throwable_get_localized_message",
                 jrt_throwable_get_localized_message,
                 MayThrow::Yes,
-            ),
+            )
+            .allocates_only_to_throw(),
             rt2(
                 "jrt_throwable_add_suppressed",
                 jrt_throwable_add_suppressed,
@@ -5860,13 +6043,15 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 jrt_throwable_get_message,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_NPE),
+            .with_throws(RuntimeThrows::RECV_NPE)
+            .allocates_only_to_throw(),
             rt1(
                 "jrt_throwable_get_cause",
                 jrt_throwable_get_cause,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_NPE),
+            .with_throws(RuntimeThrows::RECV_NPE)
+            .allocates_only_to_throw(),
             rt2(
                 "jrt_throwable_init_cause_method",
                 jrt_throwable_init_cause_method,
@@ -5878,38 +6063,44 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                     "java/lang/IllegalStateException",
                 ])
                 .with_recv_npe(),
-            ),
+            )
+            .allocates_only_to_throw(),
             rt1("jrt_class_for_meta", jrt_class_for_meta, MayThrow::No),
             rt1("jrt_primitive_class", jrt_primitive_class, MayThrow::No),
             rt1(
                 "jrt_class_is_primitive",
                 jrt_class_is_primitive,
                 MayThrow::No,
-            ),
-            rt1("jrt_class_is_array", jrt_class_is_array, MayThrow::No),
+            )
+            .never_allocates(),
+            rt1("jrt_class_is_array", jrt_class_is_array, MayThrow::No).never_allocates(),
             rt1(
                 "jrt_class_is_interface",
                 jrt_class_is_interface,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_NPE),
+            .with_throws(RuntimeThrows::RECV_NPE)
+            .allocates_only_to_throw(),
             rt2(
                 "jrt_class_is_assignable_from",
                 jrt_class_is_assignable_from,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_AND_ARG_NPE),
+            .with_throws(RuntimeThrows::RECV_AND_ARG_NPE)
+            .allocates_only_to_throw(),
             rt1(
                 "jrt_class_get_modifiers",
                 jrt_class_get_modifiers,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_NPE),
+            .with_throws(RuntimeThrows::RECV_NPE)
+            .allocates_only_to_throw(),
             rt3(
                 "jrt_register_enum_values",
                 jrt_register_enum_values,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1("jrt_object_get_class", jrt_object_get_class, MayThrow::Yes)
                 .with_throws(RuntimeThrows::RECV_NPE),
             rt2(
@@ -5917,7 +6108,8 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 jrt_class_is_instance,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_NPE),
+            .with_throws(RuntimeThrows::RECV_NPE)
+            .allocates_only_to_throw(),
             rt1(
                 "jrt_object_simple_name",
                 jrt_object_simple_name,
@@ -5934,17 +6126,20 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 "jrt_register_signatures",
                 signatures::jrt_register_signatures,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_signature_record",
                 signatures::jrt_signature_record,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_signature_byte",
                 signatures::jrt_signature_byte,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_signature_class",
                 signatures::jrt_signature_class,
@@ -5959,13 +6154,15 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             )
             .with_throws(RuntimeThrows::RECV_NPE),
             rt1("jrt_class_nesting", jrt_class_nesting, MayThrow::Yes)
-                .with_throws(RuntimeThrows::RECV_NPE),
+                .with_throws(RuntimeThrows::RECV_NPE)
+                .allocates_only_to_throw(),
             rt2(
                 "jrt_class_outer_fault",
                 jrt_class_outer_fault,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_NPE),
+            .with_throws(RuntimeThrows::RECV_NPE)
+            .allocates_only_to_throw(),
             rt2(
                 "jrt_class_outer_fault_text",
                 jrt_class_outer_fault_text,
@@ -5978,7 +6175,8 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 jrt_class_interface_count,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_NPE),
+            .with_throws(RuntimeThrows::RECV_NPE)
+            .allocates_only_to_throw(),
             rt2("jrt_class_interface", jrt_class_interface, MayThrow::Yes)
                 .with_throws(RuntimeThrows::RECV_NPE),
             rt3(
@@ -6008,38 +6206,44 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 jrt_class_desired_assertion_status,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_NPE),
-            rt0("jrt_enable_assertions", jrt_enable_assertions, MayThrow::No),
+            .with_throws(RuntimeThrows::RECV_NPE)
+            .allocates_only_to_throw(),
+            rt0("jrt_enable_assertions", jrt_enable_assertions, MayThrow::No).never_allocates(),
             rt2("jrt_arrays_new_array", jrt_arrays_new_array, MayThrow::Yes).with_throws(
                 RuntimeThrows::exact(&["java/lang/NegativeArraySizeException"]).with_arg_npe(),
             ),
-            rt4("jrt_array_fill", jrt_array_fill, MayThrow::No),
-            rt5("jrt_array_mismatch", jrt_array_mismatch, MayThrow::No),
+            rt4("jrt_array_fill", jrt_array_fill, MayThrow::No).never_allocates(),
+            rt5("jrt_array_mismatch", jrt_array_mismatch, MayThrow::No).never_allocates(),
             rt6(
                 "jrt_bytes_widen_prefix",
                 jrt_bytes_widen_prefix,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt6(
                 "jrt_chars_narrow_prefix",
                 jrt_chars_narrow_prefix,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt6(
                 "jrt_utf8_decode_prefix",
                 jrt_utf8_decode_prefix,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt6(
                 "jrt_utf8_encode_prefix",
                 jrt_utf8_encode_prefix,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt3(
                 "jrt_string_encode_single",
                 jrt_string_encode_single,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt4(
                 "jrt_string_decode_single",
                 jrt_string_decode_single,
@@ -6049,130 +6253,157 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 "jrt_string_search_code_point",
                 jrt_string_search_code_point,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt4(
                 "jrt_string_search_string",
                 jrt_string_search_string,
                 MayThrow::No,
-            ),
-            rt5("jrt_system_arraycopy", jrt_system_arraycopy, MayThrow::Yes).with_throws(
-                RuntimeThrows::exact(&[
-                    "java/lang/ArrayStoreException",
-                    "java/lang/ArrayIndexOutOfBoundsException",
-                ])
-                .with_arg_npe(),
-            ),
-            rt2("jrt_class_cast", jrt_class_cast, MayThrow::Yes).with_throws(
-                RuntimeThrows::exact(&["java/lang/ClassCastException"]).with_recv_npe(),
-            ),
-            rt1("jrt_char_type", unicode::jrt_char_type, MayThrow::No),
-            rt1("jrt_char_script", unicode::jrt_char_script, MayThrow::No),
-            rt1("jrt_char_block", unicode::jrt_char_block, MayThrow::No),
+            )
+            .never_allocates(),
+            rt5("jrt_system_arraycopy", jrt_system_arraycopy, MayThrow::Yes)
+                .with_throws(
+                    RuntimeThrows::exact(&[
+                        "java/lang/ArrayStoreException",
+                        "java/lang/ArrayIndexOutOfBoundsException",
+                    ])
+                    .with_arg_npe(),
+                )
+                .allocates_only_to_throw(),
+            rt2("jrt_class_cast", jrt_class_cast, MayThrow::Yes)
+                .with_throws(
+                    RuntimeThrows::exact(&["java/lang/ClassCastException"]).with_recv_npe(),
+                )
+                .allocates_only_to_throw(),
+            rt1("jrt_char_type", unicode::jrt_char_type, MayThrow::No).never_allocates(),
+            rt1("jrt_char_script", unicode::jrt_char_script, MayThrow::No).never_allocates(),
+            rt1("jrt_char_block", unicode::jrt_char_block, MayThrow::No).never_allocates(),
             rt1(
                 "jrt_char_decomposes",
                 unicode::jrt_char_decomposes,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_unicode_script_named",
                 unicode::jrt_unicode_script_named,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_unicode_block_named",
                 unicode::jrt_unicode_block_named,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_directionality",
                 unicode::jrt_char_directionality,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_numeric_value",
                 unicode::jrt_char_numeric_value,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_to_lower_case",
                 unicode::jrt_char_to_lower_case,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_to_upper_case",
                 unicode::jrt_char_to_upper_case,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_to_title_case",
                 unicode::jrt_char_to_title_case,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_mirrored",
                 unicode::jrt_char_is_mirrored,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_upper_case",
                 unicode::jrt_char_is_upper_case,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_lower_case",
                 unicode::jrt_char_is_lower_case,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_alphabetic",
                 unicode::jrt_char_is_alphabetic,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_ideographic",
                 unicode::jrt_char_is_ideographic,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_other_id_start",
                 unicode::jrt_char_is_other_id_start,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_other_id_continue",
                 unicode::jrt_char_is_other_id_continue,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_emoji",
                 unicode::jrt_char_is_emoji,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_emoji_presentation",
                 unicode::jrt_char_is_emoji_presentation,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_emoji_modifier",
                 unicode::jrt_char_is_emoji_modifier,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_emoji_modifier_base",
                 unicode::jrt_char_is_emoji_modifier_base,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_emoji_component",
                 unicode::jrt_char_is_emoji_component,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_char_is_extended_pictographic",
                 unicode::jrt_char_is_extended_pictographic,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_string_code_point_at",
                 jrt_string_code_point_at,
@@ -6181,66 +6412,81 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             .with_throws(
                 RuntimeThrows::exact(&["java/lang/StringIndexOutOfBoundsException"])
                     .with_recv_npe(),
-            ),
+            )
+            .allocates_only_to_throw(),
             rt2(
                 "jrt_string_compare_to",
                 jrt_string_compare_to,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_AND_ARG_NPE),
+            .with_throws(RuntimeThrows::RECV_AND_ARG_NPE)
+            .allocates_only_to_throw(),
             rt3(
                 "jrt_string_from_chars",
                 jrt_string_from_chars,
                 MayThrow::Yes,
             ),
-            rt5("jrt_string_get_chars", jrt_string_get_chars, MayThrow::No),
+            rt5("jrt_string_get_chars", jrt_string_get_chars, MayThrow::No).never_allocates(),
             rt1("jrt_string_intern", jrt_string_intern, MayThrow::Yes)
-                .with_throws(RuntimeThrows::RECV_NPE),
-            rt2("jrt_throw_sioobe", jrt_throw_sioobe, MayThrow::Yes).with_throws(
-                RuntimeThrows::exact(&["java/lang/StringIndexOutOfBoundsException"]),
-            ),
+                .with_throws(RuntimeThrows::RECV_NPE)
+                .allocates_only_to_throw(),
+            rt2("jrt_throw_sioobe", jrt_throw_sioobe, MayThrow::Yes)
+                .with_throws(RuntimeThrows::exact(&[
+                    "java/lang/StringIndexOutOfBoundsException",
+                ]))
+                .allocates_only_to_throw(),
             rt1(
                 "jrt_parse_double",
                 float_parse::jrt_parse_double,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::exact(&["java/lang/NumberFormatException"]).with_arg_npe()),
+            .with_throws(RuntimeThrows::exact(&["java/lang/NumberFormatException"]).with_arg_npe())
+            .allocates_only_to_throw(),
             rt1(
                 "jrt_parse_float",
                 float_parse::jrt_parse_float,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::exact(&["java/lang/NumberFormatException"]).with_arg_npe()),
-            rt2("jrt_string_literal", jrt_string_literal, MayThrow::No),
+            .with_throws(RuntimeThrows::exact(&["java/lang/NumberFormatException"]).with_arg_npe())
+            .allocates_only_to_throw(),
+            rt2("jrt_string_literal", jrt_string_literal, MayThrow::No).never_allocates(),
             rt1(
                 "jrt_reserve_interned_strings",
                 jrt_reserve_interned_strings,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_reserve_class_objects",
                 jrt_reserve_class_objects,
                 MayThrow::No,
-            ),
-            rt2("jrt_object_equals", jrt_object_equals, MayThrow::No),
+            )
+            .never_allocates(),
+            rt2("jrt_object_equals", jrt_object_equals, MayThrow::No).never_allocates(),
             rt1("jrt_object_clone", jrt_object_clone, MayThrow::Yes).with_throws(
                 RuntimeThrows::exact(&["java/lang/CloneNotSupportedException"]).with_recv_npe(),
             ),
-            rt1("jrt_object_hash_code", jrt_object_hash_code, MayThrow::No),
+            rt1("jrt_object_hash_code", jrt_object_hash_code, MayThrow::No).never_allocates(),
             rt1("jrt_object_to_string", jrt_object_to_string, MayThrow::Yes)
                 .with_throws(RuntimeThrows::RECV_NPE),
             rt1("jrt_string_length", jrt_string_length, MayThrow::Yes)
-                .with_throws(RuntimeThrows::RECV_NPE),
+                .with_throws(RuntimeThrows::RECV_NPE)
+                .allocates_only_to_throw(),
             rt1("jrt_string_is_empty", jrt_string_is_empty, MayThrow::Yes)
-                .with_throws(RuntimeThrows::RECV_NPE),
-            rt2("jrt_string_char_at", jrt_string_char_at, MayThrow::Yes).with_throws(
-                RuntimeThrows::exact(&["java/lang/StringIndexOutOfBoundsException"])
-                    .with_recv_npe(),
-            ),
+                .with_throws(RuntimeThrows::RECV_NPE)
+                .allocates_only_to_throw(),
+            rt2("jrt_string_char_at", jrt_string_char_at, MayThrow::Yes)
+                .with_throws(
+                    RuntimeThrows::exact(&["java/lang/StringIndexOutOfBoundsException"])
+                        .with_recv_npe(),
+                )
+                .allocates_only_to_throw(),
             rt2("jrt_string_equals", jrt_string_equals, MayThrow::Yes)
-                .with_throws(RuntimeThrows::RECV_NPE),
+                .with_throws(RuntimeThrows::RECV_NPE)
+                .allocates_only_to_throw(),
             rt1("jrt_string_hash_code", jrt_string_hash_code, MayThrow::Yes)
-                .with_throws(RuntimeThrows::RECV_NPE),
+                .with_throws(RuntimeThrows::RECV_NPE)
+                .allocates_only_to_throw(),
             rt2("jrt_string_concat", jrt_string_concat, MayThrow::Yes)
                 .with_throws(RuntimeThrows::RECV_AND_ARG_NPE),
             rt2(
@@ -6266,35 +6512,42 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 jrt_string_starts_with,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_AND_ARG_NPE),
+            .with_throws(RuntimeThrows::RECV_AND_ARG_NPE)
+            .allocates_only_to_throw(),
             rt2("jrt_string_ends_with", jrt_string_ends_with, MayThrow::Yes)
-                .with_throws(RuntimeThrows::RECV_AND_ARG_NPE),
+                .with_throws(RuntimeThrows::RECV_AND_ARG_NPE)
+                .allocates_only_to_throw(),
             rt2(
                 "jrt_string_index_of_char",
                 jrt_string_index_of_char,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_NPE),
+            .with_throws(RuntimeThrows::RECV_NPE)
+            .allocates_only_to_throw(),
             rt2(
                 "jrt_string_index_of_str",
                 jrt_string_index_of_str,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_AND_ARG_NPE),
+            .with_throws(RuntimeThrows::RECV_AND_ARG_NPE)
+            .allocates_only_to_throw(),
             rt1("jrt_string_is_blank", jrt_string_is_blank, MayThrow::Yes)
-                .with_throws(RuntimeThrows::RECV_NPE),
+                .with_throws(RuntimeThrows::RECV_NPE)
+                .allocates_only_to_throw(),
             rt2(
                 "jrt_string_last_index_of_char",
                 jrt_string_last_index_of_char,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_NPE),
+            .with_throws(RuntimeThrows::RECV_NPE)
+            .allocates_only_to_throw(),
             rt2(
                 "jrt_string_equals_ignore_case",
                 jrt_string_equals_ignore_case,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_NPE),
+            .with_throws(RuntimeThrows::RECV_NPE)
+            .allocates_only_to_throw(),
             rt1("jrt_string_trim", jrt_string_trim, MayThrow::Yes)
                 .with_throws(RuntimeThrows::RECV_NPE),
             rt1(
@@ -6328,18 +6581,21 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 "jrt_set_default_case_language",
                 case_locale::jrt_set_default_case_language,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_string_compare_to_ignore_case",
                 jrt_string_compare_to_ignore_case,
                 MayThrow::Yes,
             )
-            .with_throws(RuntimeThrows::RECV_AND_ARG_NPE),
+            .with_throws(RuntimeThrows::RECV_AND_ARG_NPE)
+            .allocates_only_to_throw(),
             rt5(
                 "jrt_string_region_matches_ignore_case",
                 jrt_string_region_matches_ignore_case,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt3(
                 "jrt_string_replace_char",
                 jrt_string_replace_char,
@@ -6363,34 +6619,54 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 "jrt_removed_method_index",
                 jrt_removed_method_index,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt3(
                 "jrt_removed_check_failed",
                 jrt_removed_check_failed,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_uninstantiated_dispatch",
                 jrt_uninstantiated_dispatch,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt6(
                 "jrt_dispatch_check",
                 proof_checks::jrt_dispatch_check,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_uncounted_allocation",
                 proof_checks::jrt_uncounted_allocation,
                 MayThrow::No,
-            ),
-            rt1("jrt_init_class", class_init::jrt_init_class, MayThrow::Yes).switching(),
+            )
+            .never_allocates(),
+            rt0(
+                "jrt_no_allocation_begin",
+                proof_checks::jrt_no_allocation_begin,
+                MayThrow::No,
+            )
+            .never_allocates(),
+            rt2(
+                "jrt_no_allocation_check",
+                proof_checks::jrt_no_allocation_check,
+                MayThrow::No,
+            )
+            .never_allocates(),
+            rt1("jrt_init_class", class_init::jrt_init_class, MayThrow::Yes)
+                .switching()
+                .allocates_only_to_throw(),
             rt2("jrt_enum_label", jrt_enum_label, MayThrow::Yes),
             rt3(
                 "jrt_set_class_init_helpers",
                 class_init::jrt_set_class_init_helpers,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_aioobe_init_index",
                 jrt_aioobe_init_index,
@@ -6430,7 +6706,8 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 "jrt_string_value_of_bool",
                 jrt_string_value_of_bool,
                 MayThrow::Yes,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_string_value_of_char",
                 jrt_string_value_of_char,
@@ -6440,318 +6717,371 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 "jrt_string_value_of_obj",
                 jrt_string_value_of_obj,
                 MayThrow::Yes,
-            ),
-            rt1("jrt_float_to_int_bits", jrt_float_to_int_bits, MayThrow::No),
+            )
+            .allocates_only_to_throw(),
+            rt1("jrt_float_to_int_bits", jrt_float_to_int_bits, MayThrow::No).never_allocates(),
             rt1(
                 "jrt_double_to_long_bits",
                 jrt_double_to_long_bits,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_double_to_raw_long_bits",
                 math::jrt_double_to_raw_long_bits,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_long_bits_to_double",
                 math::jrt_long_bits_to_double,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_float_to_raw_int_bits",
                 math::jrt_float_to_raw_int_bits,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_int_bits_to_float",
                 math::jrt_int_bits_to_float,
                 MayThrow::No,
-            ),
-            rt1("jrt_math_sin", math::jrt_math_sin, MayThrow::No),
-            rt1("jrt_math_cos", math::jrt_math_cos, MayThrow::No),
-            rt1("jrt_math_tan", math::jrt_math_tan, MayThrow::No),
+            )
+            .never_allocates(),
+            rt1("jrt_math_sin", math::jrt_math_sin, MayThrow::No).never_allocates(),
+            rt1("jrt_math_cos", math::jrt_math_cos, MayThrow::No).never_allocates(),
+            rt1("jrt_math_tan", math::jrt_math_tan, MayThrow::No).never_allocates(),
             rt1(
                 "jrt_math_sin_c_calls",
                 math::jrt_math_sin_c_calls,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_math_cos_c_calls",
                 math::jrt_math_cos_c_calls,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_math_tan_c_calls",
                 math::jrt_math_tan_c_calls,
                 MayThrow::No,
-            ),
-            rt1("jrt_math_asin", math::jrt_math_asin, MayThrow::No),
-            rt1("jrt_math_acos", math::jrt_math_acos, MayThrow::No),
-            rt1("jrt_math_atan", math::jrt_math_atan, MayThrow::No),
-            rt1("jrt_math_exp", math::jrt_math_exp, MayThrow::No),
-            rt1("jrt_math_log", math::jrt_math_log, MayThrow::No),
-            rt1("jrt_math_log10", math::jrt_math_log10, MayThrow::No),
-            rt1("jrt_math_sqrt", math::jrt_math_sqrt, MayThrow::No),
-            rt1("jrt_math_cbrt", math::jrt_math_cbrt, MayThrow::No),
-            rt1("jrt_math_ceil", math::jrt_math_ceil, MayThrow::No),
-            rt1("jrt_math_floor", math::jrt_math_floor, MayThrow::No),
-            rt1("jrt_math_rint", math::jrt_math_rint, MayThrow::No),
-            rt1("jrt_math_sinh", math::jrt_math_sinh, MayThrow::No),
-            rt1("jrt_math_cosh", math::jrt_math_cosh, MayThrow::No),
-            rt1("jrt_math_tanh", math::jrt_math_tanh, MayThrow::No),
-            rt1("jrt_math_expm1", math::jrt_math_expm1, MayThrow::No),
-            rt1("jrt_math_log1p", math::jrt_math_log1p, MayThrow::No),
+            )
+            .never_allocates(),
+            rt1("jrt_math_asin", math::jrt_math_asin, MayThrow::No).never_allocates(),
+            rt1("jrt_math_acos", math::jrt_math_acos, MayThrow::No).never_allocates(),
+            rt1("jrt_math_atan", math::jrt_math_atan, MayThrow::No).never_allocates(),
+            rt1("jrt_math_exp", math::jrt_math_exp, MayThrow::No).never_allocates(),
+            rt1("jrt_math_log", math::jrt_math_log, MayThrow::No).never_allocates(),
+            rt1("jrt_math_log10", math::jrt_math_log10, MayThrow::No).never_allocates(),
+            rt1("jrt_math_sqrt", math::jrt_math_sqrt, MayThrow::No).never_allocates(),
+            rt1("jrt_math_cbrt", math::jrt_math_cbrt, MayThrow::No).never_allocates(),
+            rt1("jrt_math_ceil", math::jrt_math_ceil, MayThrow::No).never_allocates(),
+            rt1("jrt_math_floor", math::jrt_math_floor, MayThrow::No).never_allocates(),
+            rt1("jrt_math_rint", math::jrt_math_rint, MayThrow::No).never_allocates(),
+            rt1("jrt_math_sinh", math::jrt_math_sinh, MayThrow::No).never_allocates(),
+            rt1("jrt_math_cosh", math::jrt_math_cosh, MayThrow::No).never_allocates(),
+            rt1("jrt_math_tanh", math::jrt_math_tanh, MayThrow::No).never_allocates(),
+            rt1("jrt_math_expm1", math::jrt_math_expm1, MayThrow::No).never_allocates(),
+            rt1("jrt_math_log1p", math::jrt_math_log1p, MayThrow::No).never_allocates(),
             rt2(
                 "jrt_math_ieee_remainder",
                 math::jrt_math_ieee_remainder,
                 MayThrow::No,
-            ),
-            rt2("jrt_math_pow", math::jrt_math_pow, MayThrow::No),
-            rt2("jrt_math_atan2", math::jrt_math_atan2, MayThrow::No),
-            rt2("jrt_math_hypot", math::jrt_math_hypot, MayThrow::No),
-            rt1("jrt_strictmath_sin", math::jrt_strictmath_sin, MayThrow::No),
-            rt1("jrt_strictmath_cos", math::jrt_strictmath_cos, MayThrow::No),
-            rt1("jrt_strictmath_tan", math::jrt_strictmath_tan, MayThrow::No),
-            rt1("jrt_strictmath_log", math::jrt_strictmath_log, MayThrow::No),
+            )
+            .never_allocates(),
+            rt2("jrt_math_pow", math::jrt_math_pow, MayThrow::No).never_allocates(),
+            rt2("jrt_math_atan2", math::jrt_math_atan2, MayThrow::No).never_allocates(),
+            rt2("jrt_math_hypot", math::jrt_math_hypot, MayThrow::No).never_allocates(),
+            rt1("jrt_strictmath_sin", math::jrt_strictmath_sin, MayThrow::No).never_allocates(),
+            rt1("jrt_strictmath_cos", math::jrt_strictmath_cos, MayThrow::No).never_allocates(),
+            rt1("jrt_strictmath_tan", math::jrt_strictmath_tan, MayThrow::No).never_allocates(),
+            rt1("jrt_strictmath_log", math::jrt_strictmath_log, MayThrow::No).never_allocates(),
             rt1(
                 "jrt_strictmath_log10",
                 math::jrt_strictmath_log10,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_strictmath_log1p",
                 math::jrt_strictmath_log1p,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_strictmath_sinh",
                 math::jrt_strictmath_sinh,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_strictmath_cosh",
                 math::jrt_strictmath_cosh,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_strictmath_tanh",
                 math::jrt_strictmath_tanh,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_strictmath_cbrt",
                 math::jrt_strictmath_cbrt,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_strictmath_atan2",
                 math::jrt_strictmath_atan2,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_strictmath_hypot",
                 math::jrt_strictmath_hypot,
                 MayThrow::No,
-            ),
-            rt0("jrt_sb_new", jrt_sb_new, MayThrow::No),
-            rt2("jrt_sb_new_f32", jrt_sb_new_f32, MayThrow::No),
-            rt2("jrt_sb_new_f64", jrt_sb_new_f64, MayThrow::No),
-            rt2("jrt_sb_append_str", jrt_sb_append_str, MayThrow::No),
-            rt2("jrt_sb_append_i32", jrt_sb_append_i32, MayThrow::No),
-            rt2("jrt_sb_append_i64", jrt_sb_append_i64, MayThrow::No),
-            rt2("jrt_sb_append_f32", jrt_sb_append_f32, MayThrow::No),
-            rt2("jrt_sb_append_f64", jrt_sb_append_f64, MayThrow::No),
-            rt2("jrt_sb_append_bool", jrt_sb_append_bool, MayThrow::No),
-            rt2("jrt_sb_append_char", jrt_sb_append_char, MayThrow::No),
+            )
+            .never_allocates(),
+            rt0("jrt_sb_new", jrt_sb_new, MayThrow::No).never_allocates(),
+            rt2("jrt_sb_new_f32", jrt_sb_new_f32, MayThrow::No).never_allocates(),
+            rt2("jrt_sb_new_f64", jrt_sb_new_f64, MayThrow::No).never_allocates(),
+            rt2("jrt_sb_append_str", jrt_sb_append_str, MayThrow::No).never_allocates(),
+            rt2("jrt_sb_append_i32", jrt_sb_append_i32, MayThrow::No).never_allocates(),
+            rt2("jrt_sb_append_i64", jrt_sb_append_i64, MayThrow::No).never_allocates(),
+            rt2("jrt_sb_append_f32", jrt_sb_append_f32, MayThrow::No).never_allocates(),
+            rt2("jrt_sb_append_f64", jrt_sb_append_f64, MayThrow::No).never_allocates(),
+            rt2("jrt_sb_append_bool", jrt_sb_append_bool, MayThrow::No).never_allocates(),
+            rt2("jrt_sb_append_char", jrt_sb_append_char, MayThrow::No).never_allocates(),
             rt1("jrt_sb_finish", jrt_sb_finish, MayThrow::Yes),
             rt2("jrt_concat", jrt_concat, MayThrow::Yes),
             rt2("jrt_concat_fp", jrt_concat_fp, MayThrow::Yes),
-            rt2("jrt_frem", jrt_frem, MayThrow::No),
-            rt2("jrt_drem", jrt_drem, MayThrow::No),
-            rt1("jrt_gc_push_frame", gc::jrt_gc_push_frame, MayThrow::No),
-            rt1("jrt_gc_pop_frame", gc::jrt_gc_pop_frame, MayThrow::No),
+            rt2("jrt_frem", jrt_frem, MayThrow::No).never_allocates(),
+            rt2("jrt_drem", jrt_drem, MayThrow::No).never_allocates(),
+            rt1("jrt_gc_push_frame", gc::jrt_gc_push_frame, MayThrow::No).never_allocates(),
+            rt1("jrt_gc_pop_frame", gc::jrt_gc_pop_frame, MayThrow::No).never_allocates(),
             rt1(
                 "jrt_gc_register_global_root",
                 gc::jrt_gc_register_global_root,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_gc_init_stack_maps_v2",
                 gc::jrt_gc_init_stack_maps_v2,
                 MayThrow::No,
-            ),
-            rt0("jrt_gc_collect", gc::jrt_gc_collect, MayThrow::No),
+            )
+            .never_allocates(),
+            rt0("jrt_gc_collect", gc::jrt_gc_collect, MayThrow::No).never_allocates(),
             rt2(
                 "jrt_native_allocate",
                 native_memory::jrt_native_allocate,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_native_free",
                 native_memory::jrt_native_free,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt4(
                 "jrt_native_copy",
                 native_memory::jrt_native_copy,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt5(
                 "jrt_native_copy_from_array",
                 native_memory::jrt_native_copy_from_array,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt5(
                 "jrt_native_copy_to_array",
                 native_memory::jrt_native_copy_to_array,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_native_primitive_element",
                 native_memory::jrt_native_primitive_element,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_native_array_length",
                 native_memory::jrt_native_array_length,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt3(
                 "jrt_native_fill",
                 native_memory::jrt_native_fill,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt3(
                 "jrt_native_mismatch",
                 native_memory::jrt_native_mismatch,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_arm_native_stack",
                 limits::jrt_arm_native_stack,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_native_task_guard",
                 tasks::jrt_native_task_guard,
                 MayThrow::No,
-            ),
-            rt1("jrt_upcalls_init", upcalls::jrt_upcalls_init, MayThrow::No),
-            rt2("jrt_upcall_open", upcalls::jrt_upcall_open, MayThrow::No),
-            rt1("jrt_upcall_close", upcalls::jrt_upcall_close, MayThrow::No),
+            )
+            .never_allocates(),
+            rt1("jrt_upcalls_init", upcalls::jrt_upcalls_init, MayThrow::No).never_allocates(),
+            rt2("jrt_upcall_open", upcalls::jrt_upcall_open, MayThrow::No).never_allocates(),
+            rt1("jrt_upcall_close", upcalls::jrt_upcall_close, MayThrow::No).never_allocates(),
             rt0(
                 "jrt_c_call_unbalanced",
                 upcalls::jrt_c_call_unbalanced,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_watch_c_calls",
                 c_calls::jrt_watch_c_calls,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_signal_poll_c_calls",
                 c_calls::jrt_signal_poll_c_calls,
                 MayThrow::No,
             )
-            .switching(),
+            .switching()
+            .allocates_only_to_throw(),
             rt1(
                 "jrt_library_open",
                 native_libraries::jrt_library_open,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_library_close",
                 native_libraries::jrt_library_close,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_library_find",
                 native_libraries::jrt_library_find,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_library_find_standard",
                 native_libraries::jrt_library_find_standard,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_library_last_error",
                 native_libraries::jrt_library_last_error,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_library_canonical",
                 native_libraries::jrt_library_canonical,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_library_search_path",
                 native_libraries::jrt_library_search_path,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_library_dylib",
                 native_libraries::jrt_library_dylib,
                 MayThrow::No,
-            ),
-            rt3("jrt_reference_init", gc::jrt_reference_init, MayThrow::Yes),
-            rt1("jrt_reference_get", gc::jrt_reference_get, MayThrow::No),
-            rt1("jrt_arm_stack_check", gc::jrt_arm_stack_check, MayThrow::No),
+            )
+            .never_allocates(),
+            rt3("jrt_reference_init", gc::jrt_reference_init, MayThrow::Yes)
+                .allocates_only_to_throw(),
+            rt1("jrt_reference_get", gc::jrt_reference_get, MayThrow::No).never_allocates(),
+            rt1("jrt_arm_stack_check", gc::jrt_arm_stack_check, MayThrow::No).never_allocates(),
             rt2(
                 "jrt_reference_refers_to",
                 gc::jrt_reference_refers_to,
                 MayThrow::No,
-            ),
-            rt1("jrt_reference_clear", gc::jrt_reference_clear, MayThrow::No),
+            )
+            .never_allocates(),
+            rt1("jrt_reference_clear", gc::jrt_reference_clear, MayThrow::No).never_allocates(),
             rt0(
                 "jrt_reference_take_pending",
                 gc::jrt_reference_take_pending,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_reachability_fence",
                 gc::jrt_reachability_fence,
                 MayThrow::No,
-            ),
-            rt0("jrt_max_memory", gc::jrt_max_memory, MayThrow::No),
-            rt0("jrt_total_memory", gc::jrt_total_memory, MayThrow::No),
-            rt0("jrt_free_memory", gc::jrt_free_memory, MayThrow::No),
+            )
+            .never_allocates(),
+            rt0("jrt_max_memory", gc::jrt_max_memory, MayThrow::No).never_allocates(),
+            rt0("jrt_total_memory", gc::jrt_total_memory, MayThrow::No).never_allocates(),
+            rt0("jrt_free_memory", gc::jrt_free_memory, MayThrow::No).never_allocates(),
             rt0(
                 "jrt_available_processors",
                 processors::jrt_available_processors,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_init_frame_table",
                 stack_trace::jrt_init_frame_table,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_init_frame_classes",
                 stack_trace::jrt_init_frame_classes,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_init_frame_descriptors",
                 stack_trace::jrt_init_frame_descriptors,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_stack_walk_open",
                 stack_trace::jrt_stack_walk_open,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_stack_walk_next",
                 stack_trace::jrt_stack_walk_next,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_stack_walk_caller",
                 stack_trace::jrt_stack_walk_caller,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_stack_walk_class",
                 stack_trace::jrt_stack_walk_class,
@@ -6791,32 +7121,38 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 "jrt_stack_trace_frame_line",
                 stack_trace::jrt_stack_trace_frame_line,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_stack_trace_frame_is_library",
                 stack_trace::jrt_stack_trace_frame_is_library,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt0(
                 "jrt_log_source_frame",
                 stack_trace::jrt_log_source_frame,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_stack_trace_assigned",
                 stack_trace::jrt_stack_trace_assigned,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_stack_trace_assign",
                 stack_trace::jrt_stack_trace_assign,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_stack_trace_writable",
                 stack_trace::jrt_stack_trace_writable,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1(
                 "jrt_stack_trace_frame_text",
                 stack_trace::jrt_stack_trace_frame_text,
@@ -6826,55 +7162,63 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 "jrt_stack_trace_same_frame",
                 stack_trace::jrt_stack_trace_same_frame,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_stack_trace_share",
                 stack_trace::jrt_stack_trace_share,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt1("jrt_alloc_object", gc::jrt_alloc_object, MayThrow::Yes),
             rt2("jrt_alloc_array", gc::jrt_alloc_array, MayThrow::Yes).with_throws(
                 RuntimeThrows::exact(&["java/lang/NegativeArraySizeException"]),
             ),
-            rt0("jrt_signals_hold", shutdown::jrt_signals_hold, MayThrow::No),
+            rt0("jrt_signals_hold", shutdown::jrt_signals_hold, MayThrow::No).never_allocates(),
             rt0(
                 "jrt_signals_release",
                 shutdown::jrt_signals_release,
                 MayThrow::No,
-            ),
+            )
+            .never_allocates(),
             rt2(
                 "jrt_fs_descriptor_attributes",
                 fs::jrt_fs_descriptor_attributes,
                 MayThrow::No,
-            ),
-            rt2("jrt_fs_open_path", fs::jrt_fs_open_path, MayThrow::No),
-            rt5("jrt_fs_rename_in", fs::jrt_fs_rename_in, MayThrow::No),
+            )
+            .never_allocates(),
+            rt2("jrt_fs_open_path", fs::jrt_fs_open_path, MayThrow::No).never_allocates(),
+            rt5("jrt_fs_rename_in", fs::jrt_fs_rename_in, MayThrow::No).never_allocates(),
             rt3(
                 "jrt_fs_attributes_in",
                 fs::jrt_fs_attributes_in,
                 MayThrow::No,
-            ),
-            rt3("jrt_fs_remove_in", fs::jrt_fs_remove_in, MayThrow::No),
+            )
+            .never_allocates(),
+            rt3("jrt_fs_remove_in", fs::jrt_fs_remove_in, MayThrow::No).never_allocates(),
             rt2(
                 "jrt_fs_descriptor_readlink",
                 fs::jrt_fs_descriptor_readlink,
                 MayThrow::No,
-            ),
-            rt1("jrt_fs_open_folder", fs::jrt_fs_open_folder, MayThrow::No),
+            )
+            .never_allocates(),
+            rt1("jrt_fs_open_folder", fs::jrt_fs_open_folder, MayThrow::No).never_allocates(),
             rt3(
                 "jrt_fs_create_file_in",
                 fs::jrt_fs_create_file_in,
                 MayThrow::No,
-            ),
-            rt3("jrt_fs_mkdir_in", fs::jrt_fs_mkdir_in, MayThrow::No),
-            rt3("jrt_fs_symlink_in", fs::jrt_fs_symlink_in, MayThrow::No),
+            )
+            .never_allocates(),
+            rt3("jrt_fs_mkdir_in", fs::jrt_fs_mkdir_in, MayThrow::No).never_allocates(),
+            rt3("jrt_fs_symlink_in", fs::jrt_fs_symlink_in, MayThrow::No).never_allocates(),
             rt2(
                 "jrt_fs_open_folder_in",
                 fs::jrt_fs_open_folder_in,
                 MayThrow::No,
-            ),
-            rt2("jrt_fs_count_in", fs::jrt_fs_count_in, MayThrow::No),
-            rt3("jrt_fs_readlink_in", fs::jrt_fs_readlink_in, MayThrow::No),
+            )
+            .never_allocates(),
+            rt2("jrt_fs_count_in", fs::jrt_fs_count_in, MayThrow::No).never_allocates(),
+            rt3("jrt_fs_readlink_in", fs::jrt_fs_readlink_in, MayThrow::No).never_allocates(),
         ])
     })
 }
@@ -7002,11 +7346,13 @@ pub fn hook_entries() -> &'static [HookEntry] {
                     "jrt_set_shutdown_runner_ticking",
                     shutdown::jrt_set_shutdown_runner_ticking,
                     MayThrow::No,
-                ),
+                )
+                .never_allocates(),
             },
             HookEntry {
                 base: "jrt_fs_open",
-                spec: rt2("jrt_fs_open_hooked", fs::jrt_fs_open_hooked, MayThrow::No),
+                spec: rt2("jrt_fs_open_hooked", fs::jrt_fs_open_hooked, MayThrow::No)
+                    .never_allocates(),
             },
             HookEntry {
                 base: "jrt_signals_release",
@@ -7014,7 +7360,8 @@ pub fn hook_entries() -> &'static [HookEntry] {
                     "jrt_signals_release_hooked",
                     shutdown::jrt_signals_release_hooked,
                     MayThrow::No,
-                ),
+                )
+                .never_allocates(),
             },
             HookEntry {
                 base: "jrt_fd_write",
@@ -7022,7 +7369,8 @@ pub fn hook_entries() -> &'static [HookEntry] {
                     "jrt_fd_write_hooked",
                     stdio::jrt_fd_write_hooked,
                     MayThrow::Yes,
-                ),
+                )
+                .allocates_only_to_throw(),
             },
             HookEntry {
                 base: "jrt_fs_write",
@@ -7030,7 +7378,8 @@ pub fn hook_entries() -> &'static [HookEntry] {
                     "jrt_fs_write_hooked",
                     fs::jrt_fs_write_hooked,
                     MayThrow::Yes,
-                ),
+                )
+                .allocates_only_to_throw(),
             },
         ]
     })
@@ -7702,6 +8051,7 @@ mod tests {
                 "{}",
                 alternate.name
             );
+            assert_eq!(alternate.heap, base.heap, "{}", alternate.name);
             // The writes throw when there is no memory for their copy.
             let throwing = matches!(entry.base, "jrt_fd_write" | "jrt_fs_write");
             let may_throw = if throwing {
@@ -8423,6 +8773,39 @@ mod tests {
         };
         jrt_clear_exception();
         (meta, (!msg.is_null()).then(|| str_to_rust(msg)))
+    }
+
+    #[test]
+    fn implicit_vm_errors_leave_only_handler_allocations_counted() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        init_test_runtime();
+        static SOE_META: ClassMeta = make_exc_meta(b"java/lang/StackOverflowError", 19);
+        set_runtime_class_metas(RuntimeClassMetas {
+            oom: &OOM_META,
+            soe: &SOE_META,
+            string: &crate::gc::TEST_STRING_META,
+            ..RuntimeClassMetas::new_const()
+        });
+        for stack in [false, true] {
+            let before = gc::watch_allocations();
+            if stack {
+                limits::jrt_throw_stack_overflow();
+            } else {
+                // SAFETY: A negative-free but oversized length is refused before reading the
+                // record or requesting any backing, and raises an implicit OOM.
+                unsafe {
+                    jrt_alloc_array(&LONG_ARRAY_META, i32::MAX);
+                }
+            }
+            assert!(!get_pending_exception().is_null());
+            assert_eq!(gc::watch_allocations(), before);
+            jrt_clear_exception();
+            // SAFETY: A registered, static exception record, allocated as user handler work.
+            let user = unsafe { jrt_alloc_object(&OOM_META) };
+            assert!(!user.is_null());
+            assert!(gc::watch_allocations() > before);
+        }
+        reset_runtime();
     }
 
     /// Every built-in throw sets its exception without the Rust heap. Each throw runs once to warm

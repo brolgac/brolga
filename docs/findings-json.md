@@ -34,13 +34,13 @@ A status of 0 says that no finding stops the build. A build can still fail for a
 
 ## Schema version
 
-Each report has `schema_version`, now `7`. The number changes with any change to the shape of a report or a finding. Version 3 added `message` to every finding, and the build report. Version 4 added `why` and `size_drivers`, which [why-in-binary.md](why-in-binary.md) describes. Version 5 added `cause` for unresolved classes, methods and fields, and missing supertypes. Version 6 added `feature_line` when a status feature covers the finding. Version 7 adds `gap`.
+Each report has `schema_version`, now `8`. The number changes with any change to the shape of a report or a finding. Version 3 added `message` to every finding, and the build report. Version 4 added `why` and `size_drivers`, which [why-in-binary.md](why-in-binary.md) describes. Version 5 added `cause` for unresolved classes, methods and fields, and missing supertypes. Version 6 added `feature_line` when a status feature covers the finding. Version 7 adds `gap`. Version 8 adds the `Contract` category, its findings, and the check report's `contracts`.
 
 ## Build report
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `schema_version` | integer | `7` |
+| `schema_version` | integer | `8` |
 | `outcome` | string | `built`: the binary was written. `refused`: the findings listed stopped the build or the check. `failed`: the build or the check stopped for a reason that is not a finding, given in `error`. |
 | `findings` | array of findings | every finding the text form prints on standard error, in the order the build meets them: class files named by themselves, then the class path (reserved packages, then class files newer than Java 25, whose `kind.source` names the jar or folder that holds them), then service files, then the finding that stopped the compile |
 | `error` | string, only when `outcome` is `failed` | why it stopped, for a person: the message the text form ends with, such as `compilation failed: …`; for a class path archive the compiler refuses, a summary, with each problem on standard error as in the text form |
@@ -59,7 +59,7 @@ The same in a build report and in every place a check report holds a finding (`p
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `category` | string | who acts on it: `Unsupported` (the compiler cannot compile this), `Ignored` (it has no effect on the program), `InherentlySlow`, `Unoptimized`, `MissedHere` |
+| `category` | string | who acts on it: `Unsupported` (the compiler cannot compile this), `Ignored` (it has no effect on the program), `InherentlySlow`, `Unoptimized`, `MissedHere`, `Contract` (a marked method does not keep what its mark says; it stops a build) |
 | `kind` | object | what the finding is. `kind.type` names it, a stable identifier such as `NativeMethod` or `UnresolvedClass`; the other fields of `kind` are that type's own, such as `owner`, `name` and `descriptor` |
 | `cause` | string, only for `UnresolvedClass`, `UnresolvedMethod`, `UnresolvedField` and `MissingSupertype` | the status feature or the fallback cause `MissingFromLibrary`, `MissingDependency` or `VersionMismatch`; the text form prints it after the kind name |
 | `feature_line` | string, only when a status feature covers the finding | the status and action line printed in text; absent for fallback causes and other findings |
@@ -75,6 +75,10 @@ A location gives the names a report prints. Counts go by the method itself, so a
 
 The kinds and their fields are those of `FindingKind` in `crates/brolga-frontend/src/finding.rs`. A test there serializes one finding of every kind and fails when a kind is added without one.
 
+A broken `@NoAllocation` mark is an `Allocation` finding at the marked method. `kind.what.what` names what allocates (`object`, `array`, `boxing`, `joined_string`, `lambda`, `varargs`, `runtime_call`, `class_object` or `caught_exception`), and `kind.chain` is the way there: one entry for each method from the marked one to the one that allocates, with `class`, `method`, `descriptor`, `line`, `initializer`, and, where the call before it can run several methods, `implementations` and `called_as`. A mark on a method without a body is a `MarkWithoutBody` finding.
+
+A check report of a program with marks has `contracts`. Its `status` is `checked`, with one entry in `methods` for each mark (`method`, and `verdict`: `holds`, with the counts `methods`, `failure_paths` and `calls_with_several`; `refused`; or `not_reached`), or `not_run` or `no_entry_class`, each with the number `marked`. A broken mark is not counted in `ranked_gaps`.
+
 A check's `ranked_gaps` entries also have `category`, `kind` and the same optional `cause`, `feature_line` and `gap` fields. Their counts are unchanged.
 
 The `performance` and `exceptions` sections of a check report have their own finding shapes, which this page does not cover. The names in the `performance` section follow the optimizer, so they may change in any 0.x release. `schema_version` changes when they do.
@@ -85,7 +89,7 @@ The `performance` and `exceptions` sections of a check report have their own fin
 
 ```json
 {
-  "schema_version": 7,
+  "schema_version": 8,
   "outcome": "refused",
   "findings": [
     {

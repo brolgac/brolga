@@ -452,6 +452,8 @@ impl Encoder {
             // The library's classes are in nests of their own, which no program class is in.
             nest_host: _,
             nest_members: _,
+            varargs,
+            marked,
         } = facts;
         self.class_info(info);
         self.len(static_values.len());
@@ -488,6 +490,8 @@ impl Encoder {
             self.str(signature);
         }
         self.strs(clinit_refs);
+        self.strs(varargs);
+        self.strs(marked);
         self.len(lambda_sites.len());
         for site in lambda_sites {
             self.lambda_site(site);
@@ -892,6 +896,8 @@ impl Decoder<'_> {
             })?,
             generic_methods: self.list(|d| Ok((d.method_name()?, d.str()?)))?,
             clinit_refs: self.strs()?,
+            varargs: self.strs()?,
+            marked: self.strs()?,
             lambda_sites: self.list(Self::lambda_site)?,
             // No program class is in a nest with a library class.
             nest_host: None,
@@ -1126,6 +1132,8 @@ mod tests {
             generic_methods: Vec::new(),
             clinit_refs: Vec::new(),
             lambda_sites: Vec::new(),
+            varargs: Vec::new(),
+            marked: Vec::new(),
         }
     }
 

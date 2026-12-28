@@ -26,7 +26,7 @@ use brolga_frontend::java_dialect::{
     JavaFieldValueFactCheckOp, JavaGetFieldOp, JavaGetStaticOp, JavaICmpOp, JavaInitClassCheckOp,
     JavaLoadCheckOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaNonnullFoldCheckOp, JavaPutFieldOp,
     JavaPutStaticOp, JavaRefCmpOp, JavaRefType, JavaSwitchOp, JavaUnaryOp, JavaUnaryOpKind,
-    JavaUpcastOp, JavaViewLoadOp, JavaViewStoreOp,
+    JavaUpcastOp, JavaViewLoadOp, JavaViewStoreOp, JavaWalkClaimOp,
 };
 use pliron::{
     basic_block::BasicBlock,
@@ -428,6 +428,7 @@ fn cost(ctx: &Context, op: Ptr<Operation>) -> Option<u32> {
         JavaCheckExceptionOp,
         JavaNonnullFoldCheckOp,
         JavaInitClassCheckOp,
+        JavaWalkClaimOp,
         JavaFieldFactCheckOp,
         JavaFieldValueFactCheckOp,
         JavaLoadCheckOp

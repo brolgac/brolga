@@ -75,8 +75,8 @@ use crate::{
         JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp,
         JrtPtrCmpOp, JrtRegisterGlobalRootOp, JrtReturnOp, JrtSelectOp, JrtStoreFieldOp,
         JrtStoreGlobalOp, JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp,
-        JrtUnwindReturnOp, JrtVTableCallOp, JrtViewLoadOp, JrtViewStoreOp, TypeTestTarget,
-        is_primitive_array_meta,
+        JrtUnwindReturnOp, JrtVTableCallOp, JrtViewLoadOp, JrtViewStoreOp, JrtWalkClaimOp,
+        TypeTestTarget, is_primitive_array_meta,
     },
     layout::{ProgramLayout, offset_i32},
     lowering::JrtFrames,
@@ -1578,6 +1578,44 @@ impl EmitCranelift for JrtInitClassCheckOp {
         let failed = cx.builder.ins().bxor_imm_u(ready, 1);
         let name = format!("{} (class {class})", cx.func_name);
         cx.abort_naming(failed, RemovedCheck::ClassInit, &name)
+    }
+}
+
+#[op_interface_impl]
+impl EmitCranelift for JrtWalkClaimOp {
+    fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        use brolga_rt::class_init::{CLASS_INIT_UNINITIALIZED, ClassInitRecord};
+        if cx.state.proof_checks == ProofChecks::Trust {
+            return Ok(());
+        }
+        let state_at = i32::try_from(std::mem::offset_of!(ClassInitRecord, state))
+            .expect("record offset fits in i32");
+        let classes = self.one_started(cx.ctx);
+        let mut failed = cx.builder.ins().iconst(types::I8, 1);
+        for class in &classes {
+            let record = cx.init_record_addr(class);
+            let state =
+                cx.builder
+                    .ins()
+                    .uload8(types::I32, MemFlagsData::trusted(), record, state_at);
+            let unstarted = cx.builder.ins().icmp_imm_s(
+                IntCC::Equal,
+                state,
+                i64::from(CLASS_INIT_UNINITIALIZED),
+            );
+            failed = cx.builder.ins().band(failed, unstarted);
+        }
+        match classes.last() {
+            None => cx.abort_naming(
+                failed,
+                RemovedCheck::UnreachedHandler,
+                &cx.func_name.clone(),
+            ),
+            Some(class) => {
+                let name = format!("{} (class {class})", cx.func_name);
+                cx.abort_naming(failed, RemovedCheck::UnstartedClass, &name)
+            }
+        }
     }
 }
 
@@ -3997,6 +4035,7 @@ mod tests {
         assert!(op_impls_static::<JrtCastProofCheckOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtInstanceOfFoldCheckOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtInitClassCheckOp, dyn EmitCranelift>());
+        assert!(op_impls_static::<JrtWalkClaimOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtCallOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtCallRuntimeOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtMultiNewArrayOp, dyn EmitCranelift>());

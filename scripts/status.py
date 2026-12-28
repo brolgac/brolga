@@ -654,6 +654,11 @@ def explain_page_problems(features):
             break
     kinds = set(re.findall(r"^    ([A-Z]\w+)(?: \{|\(|,)", source[start:end], re.M))
     kinds -= {"UnresolvedClass", "UnresolvedMethod", "UnresolvedField", "MissingSupertype"}
+    # An allocation has a page for each cause, named as `Allocation:Cause` and filed without the colon.
+    explain = (REPO / "crates/brolgac/src/explain.rs").read_text()
+    listed = re.search(r"const ALLOCATION_CAUSES: &\[&str\] = &\[(.*?)\];", explain, re.S)
+    causes = {f"Allocation{cause}": f"Allocation:{cause}" for cause in re.findall(r'"(\w+)"', listed[1])}
+    kinds = (kinds - {"Allocation"}) | causes.keys()
     rows = [row for section in features.values() for row in section if row.get("explain_name")]
     expected = kinds | {row["explain_name"] for row in rows} | \
         {"MissingFromLibrary", "MissingDependency", "VersionMismatch"} | \
@@ -674,7 +679,7 @@ def explain_page_problems(features):
                                        (REPO / "crates/brolgac/src/cli.rs").read_text()))
     for name, path in pages.items():
         text = path.read_text()
-        if not text.startswith(f"# {name}\n"):
+        if not text.startswith(f"# {causes.get(name, name)}\n"):
             problems.append(f"{path}: first line names a different explanation")
         if not text.strip():
             problems.append(f"{path}: empty page")

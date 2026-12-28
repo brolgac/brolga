@@ -1136,6 +1136,11 @@ pub(crate) struct GcState {
     live_after: usize,
     stress_interval: Option<usize>,
     stress_allocs: usize,
+    /// Every allocation goes through [`alloc_slow`], which counts it for a build with proof
+    /// checks of `@NoAllocation`.
+    watching_allocations: bool,
+    /// The running stack's count, which a task switch saves and restores.
+    allocations: u64,
     /// What a stress collection checks first, in a program built with proof checks.
     stack_check: Option<&'static StackCheck>,
     /// Maximum ordinary backing, included reserve and sampled tables; `usize::MAX` for none.
@@ -1196,6 +1201,8 @@ impl GcState {
             live_after: 0,
             stress_interval: None,
             stress_allocs: 0,
+            watching_allocations: false,
+            allocations: 0,
             stack_check: None,
             heap_max: usize::MAX,
             reserve_depth: 0,
@@ -1213,7 +1220,7 @@ impl GcState {
     /// Publishes `gc_threshold` for the inline allocation fast path when stress mode is known to
     /// be off, and keeps it `0` otherwise so every allocation enters `alloc_raw`.
     fn sync_fast_threshold(&self) {
-        let fast = if matches!(self.stress_interval, Some(0)) {
+        let fast = if matches!(self.stress_interval, Some(0)) && !self.watching_allocations {
             self.gc_threshold
         } else {
             0
@@ -1745,6 +1752,7 @@ fn alloc_slow(
 ) -> *mut JrtObjectHeader {
     let aligned_payload = align_gc_payload(payload_size);
     let total_size = GC_HEADER_SIZE + aligned_payload;
+    state.allocations = state.allocations.wrapping_add(1);
 
     let stress_interval = *state.stress_interval.get_or_insert_with(read_gc_stress_env);
     let stress_triggered = if stress_interval > 0 {
@@ -2002,6 +2010,25 @@ pub fn in_reserve<R>(f: impl FnOnce() -> R) -> R {
     result
 }
 
+/// The running stack's count of allocations. From the first call on, every allocation is
+/// counted, those that compiled code would make inline included.
+pub(crate) fn watch_allocations() -> u64 {
+    with_gc(|state| {
+        state.watching_allocations = true;
+        state.sync_fast_threshold();
+        state.allocations
+    })
+}
+
+/// Runs `f` without charging its allocations to a marked method: made-once strings and the
+/// runtime's construction of an implicit `VirtualMachineError`.
+pub(crate) fn uncounted_allocations<R>(f: impl FnOnce() -> R) -> R {
+    let before = with_gc(|state| state.allocations);
+    let result = f();
+    with_gc(|state| state.allocations = before);
+    result
+}
+
 /// The collector's state that belongs to one stack. A task switch saves the outgoing stack's and
 /// installs the incoming one's.
 #[derive(Clone, Copy, Debug)]
@@ -2011,6 +2038,8 @@ pub(crate) struct StackState {
     pub(crate) trace_top_fp: usize,
     pub(crate) stack_limit: usize,
     pub(crate) stack_floor: usize,
+    /// The allocations made while this stack ran, counted once [`watch_allocations`] has run.
+    pub(crate) allocations: u64,
 }
 
 impl StackState {
@@ -2021,6 +2050,7 @@ impl StackState {
         trace_top_fp: 0,
         stack_limit: 0,
         stack_floor: 0,
+        allocations: 0,
     };
 }
 
@@ -2056,7 +2086,9 @@ pub(crate) fn swap_stack_state(next: StackState) -> StackState {
             trace_top_fp: state.trace_top_fp,
             stack_limit: state.stack_limit,
             stack_floor: state.stack_floor,
+            allocations: state.allocations,
         };
+        state.allocations = next.allocations;
         state.top_frame = next.top_frame;
         state.stack_top_fp = next.stack_top_fp;
         state.trace_top_fp = next.trace_top_fp;

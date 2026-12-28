@@ -3259,13 +3259,14 @@ fn without_load_checks(ir: &str) -> String {
 }
 
 /// Trap builds add argument checks at inlined calls, field checks at constructor exits and a
-/// check where a class initialization guard was erased, which lower to plain check ops, and a
-/// load with its check where a load was removed or moved. Every other line of `trap` must match
+/// check where a class initialization guard was erased, which lower to plain check ops, what the
+/// check of `@NoAllocation` took for granted, and a load with its check where a load was removed
+/// or moved. Every other line of `trap` must match
 /// `trust` in order, with values
 /// renamed by first appearance, since the checks change the order in which scalar replacement
 /// creates values.
 fn assert_only_fact_checks_added(trust: &str, trap: &str, fixture: &str) {
-    const FACT_CHECKS: [&str; 8] = [
+    const FACT_CHECKS: [&str; 10] = [
         "java.init_class_check",
         "jrt.init_class_check",
         "java.param_fact_check",
@@ -3274,6 +3275,8 @@ fn assert_only_fact_checks_added(trust: &str, trap: &str, fixture: &str) {
         "jrt.field_fact_check",
         "jrt.nonnull_param_check",
         "jrt.nonnull_field_check",
+        "java.walk_claim",
+        "jrt.walk_claim",
     ];
     let trust = renamed_values(trust);
     let trap = renamed_values(&without_load_checks(trap));

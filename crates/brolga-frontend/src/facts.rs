@@ -2,8 +2,8 @@
 //! lambda naming, initializer ordering and module loading need, and nothing that needs a body.
 
 use ristretto_classfile::{
-    ClassAccessFlags, ClassFile, Constant, ConstantPool, FieldAccessFlags, MethodAccessFlags,
-    attributes::Attribute,
+    ClassAccessFlags, ClassFile, Constant, ConstantPool, FieldAccessFlags, Method,
+    MethodAccessFlags, attributes::Attribute,
 };
 
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
         Visibility, clinit_refs,
     },
     indy::{LambdaSite, lambda_sites},
-    mangle_method_symbol,
+    is_library_class, mangle_method_symbol,
     unique_attributes::check_unique_attributes,
 };
 
@@ -49,6 +49,29 @@ pub struct ClassFacts {
     pub nest_host: Option<String>,
     /// The classes that the `NestMembers` attribute lists.
     pub nest_members: Vec<String>,
+    /// The symbols of the methods declared with `...` (`ACC_VARARGS`).
+    pub varargs: Vec<String>,
+    /// The symbols of the program's methods and constructors marked `@NoAllocation`, without
+    /// bridges, to which javac copies annotations.
+    pub marked: Vec<String>,
+}
+
+/// The annotation by which a program's method says that it puts nothing on the Java heap.
+pub(crate) const NO_ALLOCATION_CLASS: &str = "brolga/contract/NoAllocation";
+
+pub const NO_ALLOCATION_ANNOTATION: &str = "Lbrolga/contract/NoAllocation;";
+
+fn is_marked(cp: &ConstantPool, method: &Method) -> Result<bool, FrontendError> {
+    for attribute in &method.attributes {
+        if let Attribute::RuntimeInvisibleAnnotations { annotations, .. } = attribute {
+            for annotation in annotations {
+                if cp.try_get_utf8(annotation.type_index)? == NO_ALLOCATION_ANNOTATION {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// The nest host and members that `cf` names. Each has to be a class constant, which a JVM asks of
@@ -193,6 +216,9 @@ impl ClassFacts {
 
         let mut methods = Vec::with_capacity(cf.methods.len());
         let mut clinit_symbol = None;
+        let mut varargs = Vec::new();
+        let mut marked = Vec::new();
+        let in_program = !is_library_class(&name);
         for method in &cf.methods {
             let mname = &*cp.try_get_utf8(method.name_index)?.to_str_lossy();
             let mdesc = &*cp.try_get_utf8(method.descriptor_index)?.to_str_lossy();
@@ -211,6 +237,12 @@ impl ClassFacts {
             } else {
                 Visibility::Package
             };
+            if flags.contains(MethodAccessFlags::VARARGS) {
+                varargs.push(symbol.clone());
+            }
+            if in_program && !flags.contains(MethodAccessFlags::BRIDGE) && is_marked(cp, method)? {
+                marked.push(symbol.clone());
+            }
             let mut declared_exceptions = Vec::new();
             for attr in &method.attributes {
                 if let Attribute::Exceptions {
@@ -343,6 +375,8 @@ impl ClassFacts {
             lambda_sites,
             nest_host,
             nest_members,
+            varargs,
+            marked,
         })
     }
 }

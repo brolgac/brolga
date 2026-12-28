@@ -1284,6 +1284,7 @@ mod tests {
         "JavaGetFieldOp",
         "JavaICmpOp",
         "JavaInitClassCheckOp",
+        "JavaWalkClaimOp",
         "JavaInstanceOfFoldCheckOp",
         "JavaInstanceOfOp",
         "JavaLoadCheckOp",

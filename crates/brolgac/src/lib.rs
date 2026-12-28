@@ -16,6 +16,8 @@ pub mod jit_cache;
 pub mod jrt_dialect;
 pub mod layout;
 pub mod lowering;
+mod no_allocation;
+pub use no_allocation::{Contract, Verdict};
 mod no_switch;
 pub mod opt;
 mod output;
@@ -76,10 +78,10 @@ use thiserror::Error;
 pub use crate::{
     check::{
         BuildOutcome, BuildReport, CHECK_JSON_SCHEMA_VERSION, CheckOutputFormat, CheckReport,
-        CheckScope, CheckSections, CheckSummary, ClassGroup, ClassReport, MethodReport,
-        MissingClassMember, MissingClassReport, MissingMemberKind, RankedGap, check_program_bytes,
-        check_program_bytes_with_stdlib, check_reachable_program_bytes_with_stdlib,
-        check_reachable_program_exceptions_with_stdlib,
+        CheckScope, CheckSections, CheckSummary, ClassGroup, ClassReport, ContractSection,
+        MethodReport, MissingClassMember, MissingClassReport, MissingMemberKind, RankedGap,
+        check_program_bytes, check_program_bytes_with_stdlib,
+        check_reachable_program_bytes_with_stdlib, check_reachable_program_exceptions_with_stdlib,
         check_reachable_program_performance_with_stdlib,
         check_reachable_program_with_options_with_stdlib, check_reachable_program_with_sections,
     },
@@ -120,8 +122,8 @@ use crate::{
 pub enum CompilerError {
     #[error("frontend error: {0}")]
     Frontend(#[from] FrontendError),
-    /// What the program uses that cannot be compiled, in the order the reachable check lists
-    /// it. Never empty.
+    /// What the program uses that cannot be compiled or, where it uses nothing of the kind, the
+    /// marks it breaks, in the order the reachable check lists them. Never empty.
     #[error("unsupported construct: {}", .0[0])]
     Unsupported(Vec<brolga_frontend::Finding>),
     #[error("IR verification error: {0}")]
@@ -682,6 +684,31 @@ fn prune_to_reachable(
             lifted.library_classes(),
         )));
     }
+    if wrong_analysis.every_method_marked.is_some() {
+        lifted.metadata.marked_methods = no_allocation::every_method(ctx, lifted);
+    }
+    let mut marks = no_allocation::check(
+        ctx,
+        lifted,
+        &layout,
+        &reach,
+        no_allocation::NO_ALLOCATION,
+        proof_checks == ProofChecks::Trap,
+        no_allocation::Mistakes {
+            handlers_unreached_in: wrong_analysis.handlers_unreached_in,
+            taken_as_started: wrong_analysis.taken_as_started,
+        },
+    );
+    let claims = marks.take_claims();
+    if let Some(held) = wrong_analysis.every_method_marked {
+        no_allocation::keep_held(lifted, &marks);
+        held.set(lifted.metadata.marked_methods.len());
+    } else if !marks.findings.is_empty() && !wrong_analysis.marks_ignored {
+        return Err(CompilerError::Unsupported(check::in_listing_order(
+            marks.findings,
+            lifted.library_classes(),
+        )));
+    }
     let wrapped = sync_methods::wrap(
         ctx,
         lifted.module,
@@ -703,6 +730,12 @@ fn prune_to_reachable(
         reach.class_init.assume_ready(class);
     }
     class_init::elide_guards(ctx, lifted, &mut reach.class_init, proof_checks);
+    // After the wrapping, so that entering a synchronized method is watched too, and after the
+    // plan, so that the check makes no class lazy that is not in a build without it.
+    if proof_checks == ProofChecks::Trap {
+        no_allocation::watch(ctx, lifted, &reach);
+        no_allocation::watch_claims(ctx, lifted, &reach, &claims);
+    }
     let mut array_types = layout::array_types_in(ctx, lifted.module);
     let signature_table = signatures::asked(|symbol| reach.methods.contains(symbol)).then(|| {
         signatures::plan(
@@ -1455,6 +1488,16 @@ fn compile_lifted_to_object<'c>(
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WrongAnalysis<'a> {
+    /// Refused `@NoAllocation` marks do not stop the build, as a wrong walk would let them pass,
+    /// to show that the check at run time reports the allocation.
+    pub marks_ignored: bool,
+    /// Every method with a body is judged as if it were marked `@NoAllocation`. The marks that
+    /// hold are kept, so that a build with proof checks watches each, and counted here.
+    pub every_method_marked: Option<&'a std::cell::Cell<usize>>,
+    /// Functions whose exception handlers the walk of `@NoAllocation` takes for unreachable.
+    pub handlers_unreached_in: &'a [&'a str],
+    /// Classes that the walk of `@NoAllocation` takes to have started everywhere.
+    pub taken_as_started: &'a [&'a str],
     pub removed_methods: &'a [&'a str],
     pub uninstantiated_classes: &'a [&'a str],
     pub checks_proven_in: &'a [&'a str],

@@ -54,6 +54,8 @@ pub enum FindingCategory {
     MissedHere,
     /// The build succeeds, and something in the input has no effect on the program.
     Ignored,
+    /// The program does not keep a promise that one of its annotations makes.
+    Contract,
 }
 
 impl FindingCategory {
@@ -64,6 +66,7 @@ impl FindingCategory {
             Self::Unoptimized => "Unoptimized",
             Self::MissedHere => "MissedHere",
             Self::Ignored => "Ignored",
+            Self::Contract => "Contract",
         }
     }
 }
@@ -240,6 +243,19 @@ impl fmt::Display for MethodHandleKind {
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(tag = "type")]
 pub enum FindingKind {
+    /// A method marked `@NoAllocation` that can put something on the Java heap. `chain` is the
+    /// shortest way to it from the marked method, which is its first step; `what` is what the
+    /// last step does.
+    Allocation {
+        what: Allocates,
+        chain: Vec<AllocationStep>,
+    },
+    /// `@NoAllocation` on an abstract, interface or native method, which has no body to check.
+    MarkWithoutBody {
+        class: String,
+        name: String,
+        descriptor: String,
+    },
     /// A reachable class declares a finalizer that this compiler never invokes.
     FinalizerNeverRuns { class: String },
     /// A JVM bytecode instruction the lifter does not implement.
@@ -475,6 +491,70 @@ pub enum FindingKind {
     /// A method descriptor or array class name that is not well formed (JVMS 4.3, 4.4.1). The
     /// JVM refuses the class with `ClassFormatError`.
     MalformedDescriptor { descriptor: String },
+}
+
+/// What puts something on the Java heap.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[serde(tag = "what", rename_all = "snake_case")]
+pub enum Allocates {
+    /// A `new` of `class`.
+    Object { class: String },
+    /// A new array.
+    Array,
+    /// A primitive value that becomes an object of `class`.
+    Boxing { class: String },
+    /// Strings joined into a new one.
+    JoinedString,
+    /// A lambda or method reference that holds values.
+    Lambda,
+    /// The array of the arguments of a `...` method.
+    Varargs { method: String },
+    /// A call that the runtime answers, which makes an object.
+    RuntimeCall { member: String },
+    /// A `Class` object, made the first time it is used.
+    ClassObject { class: String },
+    /// An exception that the runtime throws and the method catches.
+    CaughtException { exception: String },
+}
+
+/// One method on the way from a marked method to an allocation.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+pub struct AllocationStep {
+    /// The class's binary name, with `/`.
+    pub class: String,
+    pub method: String,
+    pub descriptor: String,
+    /// The line of the call to the next step, or of the allocation in the last one.
+    pub line: Option<u32>,
+    /// How many methods the call to this step can run, when more than one.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub implementations: Option<u32>,
+    /// The method as the call that reaches this step names it, when the call dispatches.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub called_as: Option<String>,
+    /// This step is a class initializer.
+    pub initializer: bool,
+}
+
+impl Allocates {
+    /// The name of the kind of finding that `chain` leading to this makes.
+    pub fn kind_name(&self, chain: &[AllocationStep]) -> &'static str {
+        if chain.iter().any(|step| step.initializer) {
+            return "ClassInitialization";
+        }
+        match self {
+            Self::Object { .. } => "NewObject",
+            Self::Array => "Array",
+            Self::Boxing { .. } => "Boxing",
+            Self::JoinedString => "String",
+            Self::Lambda => "Lambda",
+            Self::Varargs { .. } => "Varargs",
+            Self::RuntimeCall { .. } | Self::ClassObject { .. } => "Runtime",
+            Self::CaughtException { .. } => "CaughtException",
+        }
+    }
 }
 
 /// What the user can do about a provider that only a module descriptor names.
@@ -761,6 +841,21 @@ impl FindingKind {
 impl fmt::Display for FindingKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Allocation { what, chain } => {
+                let marked = chain.first().expect("a chain starts at the marked method");
+                write!(
+                    f,
+                    "{}.{} is marked as not allocating and can allocate ({})",
+                    marked.class.replace('/', "."),
+                    marked.method,
+                    what.kind_name(chain)
+                )
+            }
+            Self::MarkWithoutBody { class, name, .. } => write!(
+                f,
+                "@NoAllocation on {}.{name}, which has no body",
+                class.replace('/', ".")
+            ),
             Self::FinalizerNeverRuns { class } => {
                 write!(
                     f,
@@ -1280,6 +1375,14 @@ impl Finding {
         }
     }
 
+    pub fn contract(kind: FindingKind, location: FindingLocation) -> Self {
+        Self {
+            category: FindingCategory::Contract,
+            kind,
+            location,
+        }
+    }
+
     pub fn unsupported(kind: FindingKind, location: FindingLocation) -> Self {
         Self {
             category: FindingCategory::Unsupported,
@@ -1710,6 +1813,25 @@ mod tests {
             FindingKind::MalformedDescriptor {
                 descriptor: s("(I"),
             },
+            FindingKind::Allocation {
+                what: Allocates::Boxing {
+                    class: s("java/lang/Integer"),
+                },
+                chain: vec![AllocationStep {
+                    class: s("app/C"),
+                    method: s("frame"),
+                    descriptor: s("()V"),
+                    line: Some(3),
+                    implementations: Some(2),
+                    called_as: Some(s("Shape.area()")),
+                    initializer: false,
+                }],
+            },
+            FindingKind::MarkWithoutBody {
+                class: s("app/I"),
+                name: s("frame"),
+                descriptor: s("()V"),
+            },
         ]
     }
 
@@ -1738,7 +1860,7 @@ mod tests {
         );
 
         let categories = variant_names::<FindingCategory>(r#""?""#);
-        assert_eq!(categories.len(), 5, "{categories:?}");
+        assert_eq!(categories.len(), 6, "{categories:?}");
         for (index, kind) in kinds.into_iter().enumerate() {
             let category: FindingCategory =
                 serde_json::from_value(serde_json::json!(categories[index % categories.len()]))

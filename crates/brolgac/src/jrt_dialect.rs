@@ -3474,6 +3474,45 @@ impl JrtInitClassCheckOp {
     }
 }
 
+/// The lowered `java.walk_claim`: when proof checks trap, codegen aborts unless the
+/// `jrt.class_init_record` of one of the classes named has left its first state.
+#[pliron_op(
+    name = "jrt.walk_claim",
+    format = "$jrt_walk_claim",
+    interfaces = [NOpdsInterface<0>, NResultsInterface<0>],
+    attributes = (jrt_walk_claim: VecAttr),
+    verifier = "succ",
+)]
+pub struct JrtWalkClaimOp;
+
+impl JrtWalkClaimOp {
+    pub fn new(ctx: &mut Context, one_started: &[String]) -> Self {
+        let op = Operation::new(ctx, Self::get_concrete_op_info(), vec![], vec![], vec![], 0);
+        let op = Self { op };
+        let classes = one_started
+            .iter()
+            .map(|class| StringAttr::new(class.clone()).into())
+            .collect();
+        op.set_attr_jrt_walk_claim(ctx, VecAttr::new(classes));
+        op
+    }
+
+    pub fn one_started(&self, ctx: &Context) -> Vec<String> {
+        self.get_attr_jrt_walk_claim(ctx)
+            .expect("jrt.walk_claim must carry jrt_walk_claim")
+            .0
+            .iter()
+            .map(|class| {
+                class
+                    .downcast_ref::<StringAttr>()
+                    .expect("a claim names classes")
+                    .as_str()
+                    .to_owned()
+            })
+            .collect()
+    }
+}
+
 /// Reads the enum constant `jrt_enum_label_name`, in global `jrt_enum_label_symbol`, for a
 /// pattern switch label on the enum `jrt_enum_label_class`. When the enum's
 /// `jrt.class_init_record` is done, it loads the field; otherwise it calls `jrt_enum_label`,

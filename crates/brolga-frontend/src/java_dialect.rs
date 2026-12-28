@@ -5,7 +5,7 @@ use std::{ops::Range, sync::Arc};
 use pliron::{
     basic_block::BasicBlock,
     builtin::{
-        attributes::{BoolAttr, IntegerAttr, StringAttr, TypeAttr},
+        attributes::{BoolAttr, IntegerAttr, StringAttr, TypeAttr, VecAttr},
         op_interfaces::{
             BranchOpInterface, IsTerminatorInterface, NOpdsInterface, NResultsInterface,
             NSuccsInterface, OneResultInterface, OneSuccInterface,
@@ -2077,6 +2077,46 @@ impl JavaInitClassCheckOp {
             .expect("java.init_class_check must carry java_init_class_check")
             .as_str()
             .to_owned()
+    }
+}
+
+/// A claim of the `@NoAllocation` walk, checked at run time. When proof checks trap, codegen
+/// aborts unless one of the classes named has started to initialize; with none named it aborts
+/// whenever it runs, which says that nothing reaches it.
+#[pliron_op(
+    name = "java.walk_claim",
+    format = "$java_walk_claim",
+    interfaces = [NOpdsInterface<0>, NResultsInterface<0>],
+    attributes = (java_walk_claim: VecAttr),
+    verifier = "succ",
+)]
+pub struct JavaWalkClaimOp;
+
+impl JavaWalkClaimOp {
+    pub fn new(ctx: &mut Context, one_started: &[String]) -> Self {
+        let op = Operation::new(ctx, Self::get_concrete_op_info(), vec![], vec![], vec![], 0);
+        let op = Self { op };
+        let classes = one_started
+            .iter()
+            .map(|class| StringAttr::new(class.clone()).into())
+            .collect();
+        op.set_attr_java_walk_claim(ctx, VecAttr::new(classes));
+        op
+    }
+
+    pub fn one_started(&self, ctx: &Context) -> Vec<String> {
+        self.get_attr_java_walk_claim(ctx)
+            .expect("java.walk_claim must carry java_walk_claim")
+            .0
+            .iter()
+            .map(|class| {
+                class
+                    .downcast_ref::<StringAttr>()
+                    .expect("a claim names classes")
+                    .as_str()
+                    .to_owned()
+            })
+            .collect()
     }
 }
 
@@ -4268,6 +4308,7 @@ mod tests {
         "JavaCastProofCheckOp",
         "JavaInstanceOfFoldCheckOp",
         "JavaInitClassCheckOp",
+        "JavaWalkClaimOp",
     ];
 
     /// Ops that may throw for some operands only, which `may_throw` decides.

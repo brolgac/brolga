@@ -20,6 +20,8 @@ mod classpath;
 mod collections;
 #[path = "differential/common.rs"]
 mod common;
+#[path = "differential/contracts.rs"]
+mod contracts;
 #[path = "differential/io.rs"]
 mod io;
 #[path = "differential/language.rs"]

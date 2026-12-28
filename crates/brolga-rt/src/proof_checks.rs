@@ -8,7 +8,7 @@ use std::{
     sync::atomic::{AtomicPtr, Ordering},
 };
 
-use crate::gc::{CLASS_FLAG_UNCOUNTED, ClassMeta, JrtObjectHeader};
+use crate::gc::{CLASS_FLAG_UNCOUNTED, ClassMeta, JrtObjectHeader, JrtStringHeader};
 
 /// The innermost running method that the compiler proved cannot switch tasks, as a
 /// NUL-terminated name, or null. Compiled code stores it as such a method is entered and restores
@@ -146,6 +146,36 @@ pub(crate) unsafe fn check_counted(meta: *const ClassMeta) {
         // SAFETY: As above.
         unsafe { jrt_uncounted_allocation(meta) };
     }
+}
+
+/// Entered by a method marked `@NoAllocation` in a build with proof checks: gives the count of
+/// allocations so far, for [`jrt_no_allocation_check`].
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_no_allocation_begin() -> i64 {
+    crate::gc::watch_allocations() as i64
+}
+
+/// Checks, where a marked method returns or goes round a loop, that nothing was allocated since
+/// it was entered, and aborts naming it otherwise. No path that only throws gets to either, so an
+/// exception that leaves the method and what builds its message are not looked at.
+///
+/// # Safety
+/// `method` must be a valid `String`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_no_allocation_check(before: i64, method: *const JrtObjectHeader) {
+    if crate::gc::watch_allocations() as i64 == before {
+        return;
+    }
+    // SAFETY: A string holds `length` code units after its header.
+    let units = unsafe {
+        let header = method.cast::<JrtStringHeader>();
+        slice::from_raw_parts(header.add(1).cast::<u16>(), (*header).length as usize)
+    };
+    crate::report(format_args!(
+        "brolgac: {}, which is marked as not allocating, allocated on the heap",
+        String::from_utf16_lossy(units)
+    ));
+    std::process::abort();
 }
 
 #[cfg(test)]

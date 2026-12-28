@@ -25,7 +25,7 @@ use brolga_frontend::{
         JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaProgramEntryOp,
         JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaSwitchOp,
         JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp, JavaViewLoadOp,
-        JavaViewStoreOp, inline_requested,
+        JavaViewStoreOp, JavaWalkClaimOp, inline_requested,
     },
 };
 use pliron::{
@@ -723,6 +723,7 @@ pub(super) fn counts_as_work(ctx: &Context, op: Ptr<Operation>, traps: bool) -> 
         && !Operation::is_op::<JavaCastProofCheckOp>(op, ctx)
         && !Operation::is_op::<JavaInstanceOfFoldCheckOp>(op, ctx)
         && !Operation::is_op::<JavaInitClassCheckOp>(op, ctx)
+        && !Operation::is_op::<JavaWalkClaimOp>(op, ctx)
         && !Operation::is_op::<JavaLoadCheckOp>(op, ctx)
         && !(traps
             && (Operation::is_op::<JavaParamFactCheckOp>(op, ctx)
@@ -1250,6 +1251,8 @@ fn clone_java_op(
             .get_operation()
     } else if let Some(op) = Operation::get_op::<JavaInitClassCheckOp>(src_op, ctx) {
         JavaInitClassCheckOp::new(ctx, op.class_name(ctx)).get_operation()
+    } else if let Some(op) = Operation::get_op::<JavaWalkClaimOp>(src_op, ctx) {
+        JavaWalkClaimOp::new(ctx, &op.one_started(ctx)).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaNullCheckOp>(src_op, ctx) {
         let nonnull = op.is_nonnull(ctx);
         let cloned = JavaNullCheckOp::new(ctx, opds[0]);

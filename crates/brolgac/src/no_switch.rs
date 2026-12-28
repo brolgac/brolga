@@ -45,7 +45,7 @@ use brolga_frontend::{
         JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaPollSignalOp,
         JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaReturnOp,
         JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp, JavaViewLoadOp,
-        JavaViewStoreOp,
+        JavaViewStoreOp, JavaWalkClaimOp,
     },
     mangle_method_symbol,
 };
@@ -582,6 +582,7 @@ never_switch_ops!(
     JavaCastProofCheckOp,
     JavaInstanceOfFoldCheckOp,
     JavaInitClassCheckOp,
+    JavaWalkClaimOp,
     JavaParamFactCheckOp,
     JavaFieldFactCheckOp,
     JavaFieldValueFactCheckOp,
