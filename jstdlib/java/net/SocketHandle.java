@@ -17,6 +17,14 @@ final class SocketHandle {
 
     private long handle = NONE;
     private boolean closed;
+    /** Whether a connect on the system's socket has failed. */
+    private boolean spent;
+    /** Whether a connect on it has succeeded, also where the exchange with a proxy then failed. */
+    private boolean reached;
+    /** What the program set and where it bound, for a socket that has to be replaced. */
+    private int[] values;
+    private int given;
+    private InetSocketAddress bound;
 
     /** Takes over a handle that is already open. */
     void adopt(long handle) {
@@ -44,6 +52,8 @@ final class SocketHandle {
     /** The handle, opening the system's socket the first time. */
     private long handle() throws SocketException {
         if (handle == NONE) {
+            // Nothing would close a system socket that is opened after the close.
+            ensureReadable();
             long opened = NativeSockets.open(InetAddress.IPV4_ONLY);
             if (opened < 0) {
                 throw new SocketException(NativeFiles.message((int) -opened));
@@ -139,10 +149,26 @@ final class SocketHandle {
         check(NativeSockets.name(handle(), false, address, out));
     }
 
+    /**
+     * Before a connect: a system socket that has a peer is not connected again. Linux can report
+     * success for that while the socket keeps its first peer, which would then get what is meant
+     * for the next.
+     */
+    void ensureUnconnected() throws SocketException {
+        // A selector or a lookup may have run since the last look, and a close with it.
+        ensureReadable();
+        if (reached) {
+            throw new SocketException("Already connected");
+        }
+    }
+
     void connect(InetAddress to, int port, int timeout) throws IOException {
+        ensureUnconnected();
         checkFamily(to);
         int result = NativeSockets.connect(
                 handle(), to.address, port, scope(to), timeout, onVirtualThread());
+        spent = result < 0;
+        reached = !spent;
         boolean waited = timeout > 0 || onVirtualThread();
         if (result == -NativeSockets.ECONNREFUSED && waited) {
             // The message says more with a time limit or on a virtual thread (probe `Refused`).
@@ -164,6 +190,37 @@ final class SocketHandle {
         }
         if (result < 0) {
             throw failure(result, "Connect timed out");
+        }
+    }
+
+    /** Keeps where the socket's owner bound it, the port being the one the system chose. */
+    void boundAt(InetAddress address, int port) {
+        bound = new InetSocketAddress(address, port);
+    }
+
+    /**
+     * Before another connect: after one has failed, opens a new system socket with the old one's
+     * options and local address, as POSIX leaves the state of the old one unspecified. Only a
+     * route with a second way to the target asks, so a plain socket links none of this.
+     */
+    void renew() throws SocketException {
+        ensureReadable();
+        if (!spent) {
+            return;
+        }
+        long old = handle;
+        // A close from another thread meanwhile finds no handle, and is seen below.
+        handle = NONE;
+        check(NativeSockets.close(old));
+        ensureReadable();
+        spent = false;
+        for (int option = 1; option <= NativeSockets.LAST_OPTION; option++) {
+            if ((given & 1 << option) != 0) {
+                check(NativeSockets.setOption(handle(), option, values[option]));
+            }
+        }
+        if (bound != null) {
+            bind(bound);
         }
     }
 
@@ -223,6 +280,11 @@ final class SocketHandle {
     void setOption(int option, int value) throws SocketException {
         ensureOpen();
         check(NativeSockets.setOption(handle(), option, value));
+        if (values == null) {
+            values = new int[NativeSockets.LAST_OPTION + 1];
+        }
+        values[option] = value;
+        given |= 1 << option;
     }
 
     int option(int option) throws SocketException {

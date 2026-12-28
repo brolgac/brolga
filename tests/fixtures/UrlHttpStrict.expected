@@ -72,8 +72,6 @@ B: 2
 == user information through a proxy
   code: 200
   > c18 GET http://nohost.invalid/x?y HTTP/1.1 | User-Agent: Java/V | Host: nohost.invalid | Accept: */* | Proxy-Connection: keep-alive
-== a SOCKS proxy
-  code: ! java.net.SocketException: SOCKS proxies are not supported yet
 == a Digest challenge
   code: 401
   > c17 GET /dg HTTP/1.1 | User-Agent: Java/V | Host: H | Accept: */* | Connection: keep-alive

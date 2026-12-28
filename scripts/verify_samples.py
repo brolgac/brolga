@@ -116,8 +116,6 @@ UNOPT_SAMPLE = [
     "runtime::a_relative_user_dir_gives_a_canonical_path_as_on_openjdk",
     "runtime::a_resource_address_links_no_other_protocol",
     "runtime::a_runtime_report_that_cannot_be_written_keeps_the_status",
-    "runtime::a_set_socks_proxy_host_leaves_ipv6_loopback_direct",
-    "runtime::a_socket_refuses_a_socks_proxy_from_the_default_selector",
     "runtime::a_struct_by_value_is_refused_when_the_handle_is_made",
     "runtime::a_system_property_selects_a_charset_by_any_case_of_its_name",
     "runtime::a_url_links_http_only_where_a_program_can_open_a_connection",

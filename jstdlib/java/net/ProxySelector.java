@@ -3,7 +3,6 @@ package java.net;
 import java.io.IOException;
 import java.util.List;
 
-import brolga.internal.SocksCheck;
 import brolga.internal.net.SystemProxies;
 
 /** Which proxy a connection to a URI goes through. */
@@ -16,35 +15,16 @@ public abstract class ProxySelector {
         return current;
     }
 
-    /** A plain socket asks a selector the program has set, though it cannot speak SOCKS. */
+    /** Once a program has set a selector, a plain socket asks it for its SOCKS proxies. */
     public static void setDefault(ProxySelector ps) {
         current = ps;
-        SocksCheck.installed = new SocksCheck() {
+        SocketRoute.chooser = new SocketRoute.Chooser() {
             @Override
-            public void check(InetSocketAddress to) throws IOException {
+            SocketRoute choose(InetSocketAddress to) throws IOException {
                 ProxySelector selector = current;
-                if (selector != null) {
-                    refuseSocks(selector, to);
-                }
+                return selector == null ? null : SelectedRoute.ask(selector, to);
             }
         };
-    }
-
-    /** The first entry decides (probe `HcProxySockets`). */
-    private static void refuseSocks(ProxySelector selector, InetSocketAddress to)
-            throws IOException {
-        String host = to.getHostString();
-        String authority = (host.indexOf(':') < 0 ? host : "[" + host + "]") + ":" + to.getPort();
-        URI uri;
-        try {
-            uri = new URI("socket", "//" + authority, null);
-        } catch (URISyntaxException bad) {
-            throw new SocketException(bad.getMessage());
-        }
-        List<Proxy> proxies = selector.select(uri);
-        if (!proxies.isEmpty() && proxies.get(0).type() == Proxy.Type.SOCKS) {
-            throw new SocketException("SOCKS proxies are not supported yet");
-        }
     }
 
     public abstract List<Proxy> select(URI uri);
