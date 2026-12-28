@@ -20,7 +20,7 @@ use super::common::{
     javac_with_stdlib, join_rethrowing, runtime_staticlib, spawn_in_test, stdlib_classes,
     test_build, under_asan, without_optimizer, workspace_root,
 };
-use crate::test_program::TestProgram;
+use crate::{runtime::CALLBACKS, test_program::TestProgram};
 
 const CASES: &str = include_str!("contracts/Main.java");
 const RULES: &str = include_str!("contracts/Rules.java");
@@ -472,6 +472,9 @@ fn an_initializer_that_locks_a_monitor_counts_where_there_are_threads() {
 /// and an override carries none. What C calls back counts for the call to C.
 #[test]
 fn marks_are_judged_where_they_stand_and_through_calls_from_c() {
+    if !CALLBACKS {
+        return;
+    }
     let dir = compile(RULES);
     let (verdicts, findings) = check(dir.path());
     let verdict = |method: &str| &verdicts[method];
@@ -1431,13 +1434,18 @@ fn every_method_of_a_fixture_holds_up(name: &str) {
 
 #[test]
 fn every_method_of_a_sample_of_fixtures_holds_up_as_if_marked() {
+    // A build for a processor without callbacks refuses the fixtures that ask for one.
+    let sample: Vec<_> = SAMPLE
+        .iter()
+        .filter(|name| CALLBACKS || !name.starts_with("ForeignUpcall"))
+        .collect();
     let next = std::sync::atomic::AtomicUsize::new(0);
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|_| {
                 spawn_in_test(scope, || {
-                    while let Some(name) = SAMPLE.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    while let Some(name) = sample.get(next.fetch_add(1, Ordering::Relaxed)) {
                         every_method_of_a_fixture_holds_up(name);
                     }
                 })

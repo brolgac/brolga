@@ -7120,7 +7120,7 @@ fn foreign_env() -> [(&'static str, &'static str); 1] {
 
 /// Whether C can call back into Java here. A build for another processor refuses `upcallStub`, which
 /// `check_mode` tests.
-const CALLBACKS: bool = cfg!(target_arch = "x86_64");
+pub(crate) const CALLBACKS: bool = cfg!(target_arch = "x86_64");
 
 /// The C library of the `ForeignUpcall*` fixtures, built without frame pointers.
 fn upcall_env() -> [(&'static str, &'static str); 1] {
