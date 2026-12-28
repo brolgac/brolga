@@ -41,3 +41,14 @@ The untrapped case under "Given up" is closed for parameters and instance fields
 - Given up: the test that trap builds leave optimizer decisions unchanged no longer compares the two IRs as equal text. It accepts inserted fact-check lines and renames values by first appearance. Its decision-log and statistics comparisons stay exact.
 - Not built: a check at `<clinit>` exit for static fields with facts.
 
+## Amendment, 2026-12-28: what a constructor may do before a static store
+
+A constructor, or the part of an initializer before the store, may also do the following (issue 1025):
+
+- Concatenate primitives and strings, and construct a built-in exception with no argument or a message (premise `QuietCalls`).
+- Read a static field other than the one being proven, where no class guard is needed (`NoClassStart`, `UnreadByConstructors`).
+- Create objects whose constructors are inert, to 64 levels (`InertConstruction`).
+
+Before this, `ArrayList()`, `HashMap()`, `LinkedHashMap()`, `HashSet()` and `LinkedHashSet()` left the static fields made from them unproven, and every static field stored after them. In the program of issue 1025, one call went from 40 allocated bytes to none, and 2,000,000 calls from 10.17 to 6.64 billion instructions.
+
+Calls to static helpers in constructors are not covered, so the constructors of maps and sets that take a size, and `ArrayDeque`, stay unproven.
