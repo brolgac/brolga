@@ -1937,11 +1937,7 @@ mod tests {
                 "setURLStreamHandlerFactory",
                 "MissingFromLibrary",
             ),
-            (
-                "java/util/concurrent/CountedCompleter",
-                "<init>",
-                "ForkJoin",
-            ),
+            ("java/util/concurrent/ForkJoinPool", "schedule", "ForkJoin"),
         ] {
             let kind = unresolved(owner, member, None);
             assert_eq!(

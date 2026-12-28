@@ -663,6 +663,7 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/util/concurrent/ForkJoinTask.end",
             "java/util/concurrent/ForkJoinTask.end",
             "java/util/concurrent/ForkJoinTask.exec",
+            "java/util/concurrent/CountedCompleter.relay",
         ]),
         ("end", &["java/util/concurrent/Completions.fireAll"]),
         ("runIfQueued", &[
@@ -671,11 +672,15 @@ const SECTIONS: &[(&str, &[Row])] = &[
         ]),
         ("quietlyJoin", &[
             "java/util/concurrent/Completions.await",
-            "java/util/concurrent/Completions.awaitUninterruptibly",
+            "java/util/concurrent/ForkJoinTask.awaitDone",
             "java/util/concurrent/ForkJoinTask.runIfQueued",
         ]),
-        ("quietlyInvoke", &[
+        ("awaitDone", &[
             "java/util/concurrent/Completions.awaitUninterruptibly",
+            "java/util/concurrent/CountedCompleter.helpComplete",
+        ]),
+        ("quietlyInvoke", &[
+            "java/util/concurrent/ForkJoinTask.awaitDone",
             "java/util/concurrent/ForkJoinTask.perform",
         ]),
         ("cancel", &["java/util/concurrent/ForkJoinTask.end"]),
@@ -692,6 +697,25 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/util/concurrent/ForkJoinTask$WrappingTask.call",
             "java/util/concurrent/ForkJoinTask$WrappingTask.cancel",
         ]),
+    ]),
+    // A count is read and written with no call between, and read again after each call of the
+    // program. A completer is final, and a task is ended only if it still runs.
+    ("java/util/concurrent/CountedCompleter", &[
+        ("countDown", &[
+            "java/util/concurrent/CountedCompleter.onCompletion",
+            "java/util/concurrent/CountedCompleter.quietlyComplete",
+        ]),
+        ("complete", &[
+            "java/util/concurrent/CountedCompleter.onCompletion",
+            "java/util/concurrent/CountedCompleter.quietlyComplete",
+            "java/util/concurrent/CountedCompleter.tryComplete",
+        ]),
+        ("relay", &["java/util/concurrent/CountedCompleter.failAlone"]),
+        ("helpComplete", &["java/util/concurrent/Work.run"]),
+        ("stillQueued", &[]),
+        ("queuedBelow", &[]),
+        ("addBelow", &[]),
+        ("isBelow", &[]),
     ]),
     // The first time-out is read again after each park.
     ("java/util/concurrent/Delayer", &[

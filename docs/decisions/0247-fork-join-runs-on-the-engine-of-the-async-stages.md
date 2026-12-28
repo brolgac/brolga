@@ -15,8 +15,10 @@
 - A blocked worker is replaced by an idle one. A spare is made only while fewer than `minimumRunnable` workers are unblocked; the common pool's value is 1.
 - A task that is handed over again has an entry in the queue for each time, and an entry runs it only if it isn't done.
 - The common pool's properties are read once, at the first use of the pool's class.
+- A wait with no time limit for a `CountedCompleter` first runs, on the waiting thread, the queued tasks that have it up their chain of completers. `helpComplete` runs the same ones. A subtask that is helped and waits for something its waiter does only afterwards hangs, as on the JVM. A JVM was seen to give up in `helpComplete` when an unrelated task is newest; ours looks further.
+- `ForkJoinTask` finds a completer by a type test, so a program without one links no more code.
 
-`CountedCompleter` and the scheduled methods aren't part of this step.
+The scheduled methods aren't part of this step.
 
 ## Context
 

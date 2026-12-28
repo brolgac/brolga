@@ -55,7 +55,7 @@ public class ForkJoinPool extends PoolEngine {
     /** How long a worker waits for work before it ends; 0 is for good. */
     private final long keepAliveNanos;
 
-    private final ArrayList<ForkJoinWorkerThread> workers = new ArrayList<>();
+    final ArrayList<ForkJoinWorkerThread> workers = new ArrayList<>();
     private int named;
     private long steals;
     private int state;
