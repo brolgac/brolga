@@ -55,6 +55,14 @@ mod arch {
     const FLAGS: u32 = 0x3f;
     /// MXCSR as IEEE 754 starts: every trap masked, round to nearest, nothing flushed.
     const IEEE: u32 = 0x1f80;
+    /// Where a trampoline keeps its words above its stack pointer: on Windows, above the room a
+    /// callee may use for its arguments.
+    #[cfg(not(windows))]
+    const KEPT: usize = 0;
+    #[cfg(windows)]
+    const KEPT: usize = 32;
+    /// The bytes of a trampoline's frame: those words, 16 bytes, and what lies below them.
+    const FRAME: usize = KEPT + 16;
 
     pub(super) fn is_ieee() -> bool {
         let mut mxcsr = 0u32;
@@ -74,17 +82,25 @@ mod arch {
         core::arch::naked_asm!(
             "push rbp",
             "mov rbp, rsp",
-            "sub rsp, 16",
-            "stmxcsr [rsp]",
-            "mov dword ptr [rsp + 4], {ieee}",
-            "ldmxcsr [rsp + 4]",
+            "sub rsp, {frame}",
+            "stmxcsr [rsp + {kept}]",
+            "mov dword ptr [rsp + {kept} + 4], {ieee}",
+            "ldmxcsr [rsp + {kept} + 4]",
+            #[cfg(not(windows))]
             "mov rax, rdi",
+            #[cfg(not(windows))]
             "mov rdi, rsi",
+            #[cfg(windows)]
+            "mov rax, rcx",
+            #[cfg(windows)]
+            "mov rcx, rdx",
             "call rax",
-            "ldmxcsr [rsp]",
+            "ldmxcsr [rsp + {kept}]",
             "leave",
             "ret",
             ieee = const IEEE,
+            frame = const FRAME,
+            kept = const KEPT,
         )
     }
 
@@ -98,21 +114,29 @@ mod arch {
         core::arch::naked_asm!(
             "push rbp",
             "mov rbp, rsp",
-            "sub rsp, 16",
-            "stmxcsr [rsp]",
-            "fnstcw [rsp + 4]",
+            "sub rsp, {frame}",
+            "stmxcsr [rsp + {kept}]",
+            "fnstcw [rsp + {kept} + 4]",
+            #[cfg(not(windows))]
             "mov rax, rdi",
+            #[cfg(not(windows))]
             "mov rdi, rsi",
+            #[cfg(windows)]
+            "mov rax, rcx",
+            #[cfg(windows)]
+            "mov rcx, rdx",
             "call rax",
-            "stmxcsr [rsp + 8]",
-            "test dword ptr [rsp + 8], 0x6040",
+            "stmxcsr [rsp + {kept} + 8]",
+            "test dword ptr [rsp + {kept} + 8], 0x6040",
             "jz 2f",
-            "ldmxcsr [rsp]",
+            "ldmxcsr [rsp + {kept}]",
             "fnclex",
-            "fldcw [rsp + 4]",
+            "fldcw [rsp + {kept} + 4]",
             "2:",
             "leave",
             "ret",
+            frame = const FRAME,
+            kept = const KEPT,
         )
     }
 }

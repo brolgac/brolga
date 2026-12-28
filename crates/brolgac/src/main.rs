@@ -26,6 +26,7 @@ use brolgac::{
     ExceptionCheckScope, OptConfig, Phase, Retained, Symbols, TargetCpu, ThrowsQuery,
     check_program_bytes_with_stdlib, check_reachable_program_with_sections,
     check_throws_with_stdlib, compile_program_to_executable_retaining,
+    platform::Target,
     project::{self, ProgramTable, Project},
     run_program_jit_with_resources,
 };
@@ -212,6 +213,11 @@ Code generation:
   --stack-size=<size>  the program's stack size, as -Xss (default the JVM's: 1m on x86-64,
                        2040k on aarch64). BROLGA_STACK_SIZE overrides it when the program runs.
   --opt-java=on|off    the Java-level optimizer (default on).
+  --target=<target>    the machine and system the program is built for (default the ones
+                       brolgac runs on). x86_64-pc-windows-gnu builds a Windows program on
+                       Linux on x86-64, linked with MinGW-w64, and needs --runtime to name a
+                       runtime built for Windows. Such a build is at the baseline CPU level,
+                       and takes no --target-cpu=native. --settings shows the target.
   --target-cpu=baseline|native
                        the CPU features the binary may use. baseline (the default) is
                        x86-64-v2 on x86-64, so the binary runs on any x86-64 CPU since about
@@ -666,6 +672,7 @@ fn main() {
     let mut print_stats = false;
     let mut trap_proof_checks = false;
     let mut symbols = Symbols::Stripped;
+    let mut target = Target::Host;
     let mut target_cpu = TargetCpu::Baseline;
     let mut dump_ir = false;
     let mut verify_each_pass = false;
@@ -747,6 +754,16 @@ fn main() {
                     usage_error(&format!("{spelling} needs a number above 0, not `{value}`"))
                 }));
             }
+            CliOption::Target => {
+                let name = parsed.text();
+                target = Target::named(&name).unwrap_or_else(|| {
+                    let known: Vec<String> = Target::all().iter().map(|t| t.name()).collect();
+                    usage_error(&format!(
+                        "{spelling} is `{name}`, and this brolgac builds for {}",
+                        known.join(" and ")
+                    ))
+                });
+            }
             CliOption::Why => why_target = Some(parsed.text().replace('.', "/")),
             CliOption::SizeDrivers => {
                 size_drivers = Some(parsed.count().unwrap_or(brolgac::why::DEFAULT_RANKED));
@@ -794,6 +811,7 @@ fn main() {
     }
 
     opt_config.keep_ir_text = dump_ir;
+    brolgac::platform::select(target);
     opt_config.target_cpu = target_cpu;
     opt_config.jobs = jobs;
     opt_config.symbols = symbols;
@@ -824,6 +842,17 @@ fn main() {
         opt_config.proof_checks = brolgac::ProofChecks::Trap;
     }
 
+    if target != Target::Host && target_cpu == TargetCpu::Native {
+        usage_error(
+            "--target-cpu=native uses the features of this machine's CPU, so it cannot be \
+             combined with --target for another machine",
+        );
+    }
+    if run_jit && target != Target::Host {
+        usage_error(
+            "--run runs the program on this machine, so it cannot be combined with --target",
+        );
+    }
     if check_only && run_jit {
         note!("--check and --run cannot be combined");
         process::exit(2);
@@ -1361,7 +1390,7 @@ fn main() {
         brolgac::watch_codegen_verification();
     }
     let entry = main_class.expect("a build has a main class");
-    let record = project.record(Some(&entry), target_cpu);
+    let record = project.record(Some(&entry), target, target_cpu);
     let result = compile_program_to_executable_retaining(
         indexed,
         &binaries,
@@ -1586,6 +1615,7 @@ mod tests {
             CliOption::StackSize => OptionKind::Project(ProjectSetting::StackSize),
             CliOption::Output
             | CliOption::OptJava
+            | CliOption::Target
             | CliOption::TargetCpu
             | CliOption::TrapProofs
             | CliOption::NoStrip

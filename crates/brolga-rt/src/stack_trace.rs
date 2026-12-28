@@ -933,7 +933,7 @@ pub unsafe extern "C" fn jrt_stack_trace_writable(exc: *mut JrtObjectHeader) -> 
 // `StackWalker`'s natives: a cursor into the live stack, read a few frames at a time, and the
 // tables that only a program asking for them registers. They stand after the code every program
 // links, so that its line numbers, and with them its bytes, stay what they were.
-use crate::gc::{current_frame_pointer, trace_end, walk_frames, with_gc};
+use crate::gc::{current_frame_pointer, trace_end, walk_frames, walk_frames_above, with_gc};
 use std::cell::Cell;
 
 /// Visits the return address of each call on the running stack with the frame pointer of the
@@ -942,12 +942,12 @@ use std::cell::Cell;
 #[inline(never)]
 fn for_each_frame(from: Option<usize>, visit: impl FnMut(usize, usize) -> bool) {
     // Read in this function: without optimization a closure or shim would return its own frame's.
-    let entry_fp = match from {
-        Some(fp) => fp,
-        None => current_frame_pointer(),
-    };
+    let entry_fp = current_frame_pointer();
     let top = with_gc(|state| trace_end(state.stack_top_fp, state.trace_top_fp));
-    walk_frames(top, entry_fp, visit);
+    match from {
+        Some(fp) => walk_frames_above(top, fp, visit),
+        None => walk_frames(top, entry_fp, visit),
+    };
 }
 
 /// The elements of a walk's cursor, ahead of the frame handles in the same `long[]`: the frame

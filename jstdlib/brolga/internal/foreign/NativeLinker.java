@@ -163,12 +163,15 @@ public final class NativeLinker implements Linker {
         };
     }
 
-    /** The C types of the platforms here, all of which are LP64. */
+    /** The C types of the platform the program is built for. */
     @Override
     public Map<String, MemoryLayout> canonicalLayouts() {
         // tests/probes/CanonicalLayoutsProbe.java: every call on a JVM returns the same map.
         return CanonicalLayouts.BY_NAME;
     }
+
+    /** 1 in a program built for Windows, whose C types have other widths, else 0. */
+    private static native int onWindows();
 
     /** Apart from the linker, so that only a program that asks for the map links and builds it. */
     private static final class CanonicalLayouts {
@@ -187,12 +190,14 @@ public final class NativeLinker implements Linker {
                 Map.entry("double", ValueLayout.JAVA_DOUBLE),
                 Map.entry("float", ValueLayout.JAVA_FLOAT),
                 Map.entry("int", ValueLayout.JAVA_INT),
-                Map.entry("long", ValueLayout.JAVA_LONG), // LP64; 32 bits on Windows
+                // 64 bits on Linux and macOS (LP64), and 32 on Windows (LLP64).
+                Map.entry("long", onWindows() == 0 ? ValueLayout.JAVA_LONG : ValueLayout.JAVA_INT),
                 Map.entry("long long", ValueLayout.JAVA_LONG),
                 Map.entry("short", ValueLayout.JAVA_SHORT),
                 Map.entry("size_t", ValueLayout.JAVA_LONG), // as wide as a pointer
                 Map.entry("void*", ValueLayout.ADDRESS),
-                Map.entry("wchar_t", ValueLayout.JAVA_INT), // unsigned on Linux aarch64
+                // 32 bits, unsigned on Linux aarch64; a UTF-16 unit on Windows.
+                Map.entry("wchar_t", onWindows() == 0 ? ValueLayout.JAVA_INT : ValueLayout.JAVA_CHAR),
                 // <stdint.h>: the name says the width.
                 Map.entry("int16_t", ValueLayout.JAVA_SHORT),
                 Map.entry("int32_t", ValueLayout.JAVA_INT),

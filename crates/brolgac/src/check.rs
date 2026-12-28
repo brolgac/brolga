@@ -526,7 +526,7 @@ fn check_program(
                 &mut ctx,
                 &mut lifted,
                 &layout,
-                crate::platform::host(),
+                crate::platform::target(),
                 why.is_some(),
             )?;
             lifted.finish_lifting(&mut ctx)?;
@@ -543,6 +543,7 @@ fn check_program(
                     &lifted,
                     layout.view(&lifted.metadata),
                     &reach.methods,
+                    crate::platform::target(),
                 )
                 .is_empty()
             {

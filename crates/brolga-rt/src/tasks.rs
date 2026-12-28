@@ -46,6 +46,7 @@ use crate::{
     throw_guard::{self, TaskEntries},
 };
 
+#[cfg(not(windows))]
 use crate::{poller::Direction, sched::IoWait};
 
 // The thin word's limit and count position, which compiled code's inline monitor paths use.
@@ -1909,6 +1910,7 @@ pub(crate) fn reset() {
 
 /// The frame pointer a suspended context saved, which `switch_stacks` pushed above `sp`; it must
 /// lie between `sp` and the stack's top.
+#[cfg(not(windows))]
 fn suspended_frame_pointer(sp: usize, top: usize) -> usize {
     let fp = saved_frame_pointer(sp);
     // The messages name no address, so a privileged program's caller cannot learn where its
@@ -1921,7 +1923,217 @@ fn suspended_frame_pointer(sp: usize, top: usize) -> usize {
     fp
 }
 
-#[cfg(all(target_arch = "x86_64", not(miri)))]
+/// What names a suspended context to a walk of its frames on Windows: its `sp` itself. The frame
+/// that called `switch_stacks` is the runtime's, and its frame pointer leads nowhere, so the
+/// walk needs the return address and the stack pointer that the context holds as well
+/// ([`suspended_frame`]).
+#[cfg(windows)]
+fn suspended_frame_pointer(sp: usize, top: usize) -> usize {
+    let fp = saved_frame_pointer(sp);
+    assert!(sp < fp, "a suspended frame pointer lies above its sp");
+    assert!(
+        fp < top,
+        "a suspended frame pointer lies below its stack's top"
+    );
+    sp
+}
+
+/// The frame that suspended the context at `sp`, at the point `switch_stacks` returns to.
+#[cfg(windows)]
+pub(crate) fn suspended_frame(sp: usize) -> libc::frames::Frame {
+    arch::suspended_frame(sp)
+}
+
+/// Windows on x86-64. The calling convention preserves `rdi`, `rsi` and `xmm6` to `xmm15` as
+/// well, and passes arguments in `rcx` and `rdx`. The thread's record of its stack (the base,
+/// the limit and the lowest address reserved, in the thread information block) moves with the
+/// stack, since Windows and the unwinder read it.
+#[cfg(all(target_arch = "x86_64", windows, not(miri)))]
+mod arch {
+    use super::{Stack, task_main};
+
+    /// The bytes `switch_stacks` holds below the general registers: ten 16-byte registers.
+    const VECTORS: usize = 160;
+    /// Taken in this order by `switch_stacks` after the vector registers: the floating-point
+    /// settings and a word that keeps the stack aligned, the stack's lowest reserved address, its
+    /// limit and its base, then r15, r14, r13, r12, rsi, rdi, rbx, rbp, then the return.
+    const WORDS: usize = 14;
+    /// Where the floating-point settings lie above a context's `sp`.
+    const FP_CONTROL: usize = VECTORS;
+    const FRAME: usize = VECTORS + WORDS * 8;
+    const SAVED_RBP: usize = FRAME - 16;
+    const RETURN: usize = FRAME - 8;
+
+    /// The running context's floating-point settings as the word `switch_stacks` saves: MXCSR in
+    /// the low half and the x87 control word above it.
+    pub(super) fn fp_control() -> usize {
+        let mut word = 0usize;
+        // SAFETY: The two stores write six bytes of the eight of the local.
+        unsafe {
+            std::arch::asm!(
+                "stmxcsr [{word}]",
+                "fnstcw [{word} + 4]",
+                word = in(reg) &raw mut word,
+                options(nostack, preserves_flags),
+            );
+        }
+        word
+    }
+
+    /// Lays out a new task's stack so that the first switch to it returns into `task_entry`
+    /// with the task's id in `r12`, a zero frame pointer, the settings `fp_control` and the
+    /// stack's own bounds. Returns its `sp`.
+    pub(super) fn preset(stack: &Stack, id: u32, fp_control: usize) -> usize {
+        let top = stack.top() & !15;
+        let entry = task_entry as extern "C" fn() as usize;
+        // The stack has memory for its top alone, and Windows gives it more as it is used
+        // (`libc::STACK_COMMITTED`), moving the limit down from here.
+        let reserved = stack.base.addr();
+        let limit = (stack.top() - libc::STACK_COMMITTED).max(stack.low());
+        let words: [usize; WORDS] = [
+            fp_control,
+            0,
+            reserved,
+            limit,
+            top,
+            0,
+            0,
+            0,
+            id as usize,
+            0,
+            0,
+            0,
+            0,
+            entry,
+        ];
+        let sp = top - FRAME;
+        // SAFETY: The frame lies at the top of a mapping no task runs on.
+        unsafe {
+            std::ptr::with_exposed_provenance_mut::<[u8; VECTORS]>(sp).write([0; VECTORS]);
+            std::ptr::with_exposed_provenance_mut::<[usize; WORDS]>(sp + VECTORS).write(words);
+        }
+        sp
+    }
+
+    /// The `rbp` a suspended context pushed.
+    pub(super) fn saved_frame_pointer(sp: usize) -> usize {
+        // SAFETY: A suspended stack holds the frame `switch_stacks` pushed above `sp`.
+        unsafe { std::ptr::with_exposed_provenance::<usize>(sp + SAVED_RBP).read() }
+    }
+
+    pub(super) fn suspended_frame(sp: usize) -> libc::frames::Frame {
+        libc::frames::Frame {
+            // SAFETY: As for `saved_frame_pointer`.
+            pc: unsafe { std::ptr::with_exposed_provenance::<usize>(sp + RETURN).read() },
+            sp: sp + FRAME,
+            fp: saved_frame_pointer(sp),
+        }
+    }
+
+    /// Saves the callee-saved registers and the thread's stack bounds on the running stack,
+    /// stores its stack pointer through `save_sp`, and resumes the stack suspended at `load_sp`.
+    ///
+    /// The control bits of MXCSR and the x87 control word, which a call to C can change, are
+    /// saved and restored with them, and loaded only when the two contexts differ. The status
+    /// flags stay as they are: the C ABI lets any call change them. An x87 flag that is already
+    /// set would trap at once under a word that unmasks it, so such a load clears the flags
+    /// first.
+    ///
+    /// # Safety
+    /// `load_sp` must be a suspended context's `sp` or a preset one, and `save_sp` writable.
+    #[unsafe(naked)]
+    pub(super) unsafe extern "C" fn switch_stacks(save_sp: *mut usize, load_sp: usize) {
+        core::arch::naked_asm!(
+            "push rbp",
+            "push rbx",
+            "push rdi",
+            "push rsi",
+            "push r12",
+            "push r13",
+            "push r14",
+            "push r15",
+            "push qword ptr gs:[0x08]",
+            "push qword ptr gs:[0x10]",
+            "push qword ptr gs:[0x1478]",
+            "sub rsp, 176",
+            "movaps [rsp], xmm6",
+            "movaps [rsp + 16], xmm7",
+            "movaps [rsp + 32], xmm8",
+            "movaps [rsp + 48], xmm9",
+            "movaps [rsp + 64], xmm10",
+            "movaps [rsp + 80], xmm11",
+            "movaps [rsp + 96], xmm12",
+            "movaps [rsp + 112], xmm13",
+            "movaps [rsp + 128], xmm14",
+            "movaps [rsp + 144], xmm15",
+            "stmxcsr [rsp + {fp}]",
+            "fnstcw [rsp + {fp} + 4]",
+            "mov eax, [rsp + {fp}]",
+            "movzx r8d, word ptr [rsp + {fp} + 4]",
+            "mov [rcx], rsp",
+            "mov rsp, rdx",
+            // MXCSR takes the incoming control bits and keeps its flags, bits 0 to 5.
+            "mov r9d, [rsp + {fp}]",
+            "xor r9d, eax",
+            "and r9d, -64",
+            "jz 2f",
+            "xor eax, r9d",
+            "mov [rsp + {fp}], eax",
+            "ldmxcsr [rsp + {fp}]",
+            "2:",
+            "cmp r8w, [rsp + {fp} + 4]",
+            "je 4f",
+            "mov r8b, [rsp + {fp} + 4]",
+            "not r8b",
+            "test r8b, 0x3f",
+            "jz 3f",
+            "fnclex",
+            "3:",
+            "fldcw [rsp + {fp} + 4]",
+            "4:",
+            "movaps xmm6, [rsp]",
+            "movaps xmm7, [rsp + 16]",
+            "movaps xmm8, [rsp + 32]",
+            "movaps xmm9, [rsp + 48]",
+            "movaps xmm10, [rsp + 64]",
+            "movaps xmm11, [rsp + 80]",
+            "movaps xmm12, [rsp + 96]",
+            "movaps xmm13, [rsp + 112]",
+            "movaps xmm14, [rsp + 128]",
+            "movaps xmm15, [rsp + 144]",
+            "add rsp, 176",
+            "pop qword ptr gs:[0x1478]",
+            "pop qword ptr gs:[0x10]",
+            "pop qword ptr gs:[0x08]",
+            "pop r15",
+            "pop r14",
+            "pop r13",
+            "pop r12",
+            "pop rsi",
+            "pop rdi",
+            "pop rbx",
+            "pop rbp",
+            "ret",
+            fp = const FP_CONTROL,
+        )
+    }
+
+    /// Where a new task's first switch returns: calls `task_main` with the id `preset` left in
+    /// `r12`, on an aligned stack with the room a callee may use for its arguments.
+    #[unsafe(naked)]
+    extern "C" fn task_entry() {
+        core::arch::naked_asm!(
+            "mov rcx, r12",
+            "and rsp, -16",
+            "sub rsp, 32",
+            "call {main}",
+            "ud2",
+            main = sym task_main,
+        )
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", not(windows), not(miri)))]
 mod arch {
     use super::{Stack, task_main};
 
@@ -2453,12 +2665,14 @@ pub(crate) fn rooted<R>(root: *mut gc::JrtObjectHeader, switch: impl FnOnce() ->
 }
 
 /// The running task, in a program that can start one.
+#[cfg(not(windows))]
 pub(crate) fn current_task() -> TaskRef {
     with_tasks(|t| t.sched.running())
 }
 
 /// Parks the running task until its I/O may have progressed, its time comes, or, for a virtual
 /// thread, it is interrupted. Returns which.
+#[cfg(not(windows))]
 pub(crate) fn park_io(wait: IoWait, timeout: Timeout) -> Wake {
     with_tasks(|t| match t.sched.io_block(wait, timeout) {
         Outcome::Done(wake) => Ok(wake),
@@ -2470,6 +2684,7 @@ pub(crate) fn park_io(wait: IoWait, timeout: Timeout) -> Wake {
 /// [`park_io`] in a callback from C, which keeps the thread: the whole program waits until `fd`
 /// may have progressed in `direction`, or its time comes. A call that is `queued` waits for the
 /// call of another task, which cannot run, so only its time ends that. A signal waits for C.
+#[cfg(not(windows))]
 pub(crate) fn hold_for_io(
     fd: i32,
     direction: Direction,
@@ -2521,12 +2736,14 @@ pub(crate) fn hold_for_io(
 }
 
 /// Readies a task parked by [`park_io`].
+#[cfg(not(windows))]
 pub(crate) fn io_ready(task: TaskRef) {
     with_tasks(|t| t.sched.io_ready(task));
 }
 
 /// Lets the others run when the running slice has ended, so that a task whose calls never wait
 /// does not keep the only thread.
+#[cfg(not(windows))]
 pub(crate) fn give_way_if_due() {
     let now = Monotonic.now();
     if now >= SLICE_END.load(Ordering::Relaxed) {

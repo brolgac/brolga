@@ -30,6 +30,12 @@ names = [
 
 [[approved]]
 sort = "option"
+by = "#486"
+why = "The machine and system a program is built for."
+names = ["--target"]
+
+[[approved]]
+sort = "option"
 by = "0007"
 names = [
     "--trap-proofs",
@@ -113,6 +119,14 @@ sort = "environment"
 by = "0017"
 names = [
     "BROLGA_MAX_HEAP", "BROLGA_STACK_SIZE",
+]
+
+[[approved]]
+sort = "environment"
+by = "#992"
+why = "On Windows a program reads it for `user.name`, as a JVM there does."
+names = [
+    "USERNAME",
 ]
 
 [[approved]]
@@ -542,10 +556,16 @@ why = "the two lists --agents.md points to"
 names = ["Differences", "LeftOut"]
 
 [[approved]]
+sort = "json"
+by = "#163"
+why = "A finding for sockets on a system that has none yet, and the system it names."
+names = ["FindingKind.SocketsUnsupported", "FindingKind.SocketsUnsupported.system"]
+
+[[approved]]
 sort = "explanation"
 by = "#163"
-why = "Sockets."
-names = ["Sockets"]
+why = "Sockets, and the finding for a system that has none yet."
+names = ["Sockets", "SocketsUnsupported"]
 
 [[approved]]
 sort = "explanation"

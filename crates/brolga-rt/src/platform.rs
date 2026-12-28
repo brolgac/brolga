@@ -2,7 +2,7 @@
 
 use std::ffi::{CStr, c_char, c_void};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) unsafe fn errno_location() -> *mut libc::c_int {
     // SAFETY: libc supplies this thread's errno slot.
     unsafe { libc::__errno_location() }
@@ -14,7 +14,7 @@ pub(crate) unsafe fn errno_location() -> *mut libc::c_int {
     unsafe { libc::__error() }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) unsafe fn random_bytes(buf: *mut c_void, len: usize) -> isize {
     // SAFETY: The caller supplies `len` writable bytes.
     unsafe { libc::getrandom(buf, len, 0) }
@@ -30,6 +30,12 @@ pub(crate) unsafe fn random_bytes(buf: *mut c_void, len: usize) -> isize {
     } else {
         -1
     }
+}
+
+/// Windows gives every thread its stack bounds in one way, so each is treated as the main one.
+#[cfg(windows)]
+pub(crate) fn is_main_thread() -> bool {
+    true
 }
 
 #[cfg(target_os = "linux")]
@@ -56,7 +62,7 @@ pub(crate) fn thread_stack_low(_main_thread: bool) -> usize {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn is_privileged() -> bool {
     // SAFETY: getauxval reads the kernel-provided auxiliary vector.
     unsafe { libc::getauxval(libc::AT_SECURE) != 0 }
@@ -89,7 +95,7 @@ fn privileged_credentials(
     flag || real_user != effective_user || real_group != effective_group
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) fn available_processors() -> u64 {
     // SAFETY: A zeroed cpu_set_t is valid; sched_getaffinity fills it on success.
     let mut set: libc::cpu_set_t = unsafe { std::mem::zeroed() };
@@ -113,24 +119,24 @@ pub(crate) fn available_processors() -> u64 {
     u64::try_from(count).expect("macOS reports a positive online processor count")
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) const TASK_MAP_FLAGS: libc::c_int = libc::MAP_NORESERVE | libc::MAP_STACK;
 #[cfg(target_os = "macos")]
 pub(crate) const TASK_MAP_FLAGS: libc::c_int = libc::MAP_NORESERVE;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) const EMPTY_PATH: libc::c_int = libc::AT_EMPTY_PATH;
 /// macOS has no such flag. [`crate::fs`] reads this one itself, and no call gets it.
 #[cfg(target_os = "macos")]
 pub(crate) const EMPTY_PATH: libc::c_int = 1 << 30;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) const OPEN_PATH_FLAGS: libc::c_int = libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC;
 #[cfg(target_os = "macos")]
 pub(crate) const OPEN_PATH_FLAGS: libc::c_int =
     libc::O_SYMLINK | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOCTTY;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub(crate) const OPEN_FOLDER_FLAGS: libc::c_int =
     libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC;
 #[cfg(target_os = "macos")]
@@ -144,8 +150,9 @@ pub(crate) fn seek_moves(_fd: libc::c_int) -> bool {
 }
 
 /// Whether a relative seek is to move the position of `fd`. macOS counts a position for a device
-/// such as `/dev/null` too, which says nothing about what can be read.
-#[cfg(target_os = "macos")]
+/// such as `/dev/null` too, which says nothing about what can be read, and so does Windows for
+/// `NUL`.
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn seek_moves(fd: libc::c_int) -> bool {
     let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
     // SAFETY: `st` has room for one `stat`, which a successful call fills in.
@@ -309,7 +316,7 @@ pub(crate) fn temporary_folder() -> Option<Vec<u8>> {
 
 /// The free blocks a user may fill on the file system of `path`, and a block's size. None when the
 /// call fails, with `errno` set.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[inline(always)]
 pub(crate) fn available_blocks(path: &CStr) -> Option<(u64, u64)> {
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
@@ -339,7 +346,7 @@ pub(crate) fn available_blocks(path: &CStr) -> Option<(u64, u64)> {
 ///
 /// # Safety
 /// `buf` must have room for `len` bytes.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[inline(always)]
 pub(crate) unsafe fn read_open_link(fd: libc::c_int, buf: *mut c_char, len: usize) -> isize {
     // SAFETY: The empty path names the descriptor's own link. The caller supplies `len` bytes.
@@ -390,7 +397,7 @@ const _: () = assert!(
         && libc::EISDIR == java::EISDIR
         && libc::EINVAL == java::EINVAL
 );
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 const _: () = assert!(
     libc::ENOTEMPTY == java::ENOTEMPTY
         && libc::ELOOP == java::ELOOP
@@ -422,7 +429,7 @@ const _: () = assert!(
 );
 
 /// Turns the system's error number into the one Java code knows, and back again.
-#[cfg(all(target_os = "linux", not(test)))]
+#[cfg(all(any(target_os = "linux", windows), not(test)))]
 #[inline]
 pub(crate) fn translate_errno(errno: i32) -> i32 {
     errno
@@ -466,7 +473,7 @@ fn swap_errno(errno: i32, pairs: &[(i32, i32)]) -> i32 {
 ///
 /// # Safety
 /// `path` must be a C string.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[inline]
 pub(crate) unsafe fn unlink(path: *const c_char) -> libc::c_int {
     // SAFETY: The caller supplies a C string.
@@ -477,7 +484,7 @@ pub(crate) unsafe fn unlink(path: *const c_char) -> libc::c_int {
 ///
 /// # Safety
 /// `name` must be a C string.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[inline]
 pub(crate) unsafe fn unlinkat(
     dirfd: libc::c_int,
@@ -546,7 +553,7 @@ unsafe fn unlink_unless_folder(dirfd: libc::c_int, name: *const c_char) -> libc:
 
 /// A directory stream on the folder that `fd` holds open, whatever its path names now. Returns
 /// null with `errno` set. `proc_path` is `/proc/self/fd/<fd>`, by which Linux reaches it.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[inline]
 pub(crate) fn open_held_directory(proc_path: &CStr, _fd: libc::c_int) -> *mut libc::DIR {
     // SAFETY: `proc_path` is a C string.
@@ -591,7 +598,7 @@ pub(crate) fn duplicate_directory_stream(fd: libc::c_int) -> *mut libc::DIR {
 
 /// Reads the text of the link that `fd` holds into `target`. Returns its length, or -1 with
 /// `errno` set.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[inline]
 pub(crate) fn read_held_link(fd: libc::c_int, target: &mut Vec<u8>) -> isize {
     // SAFETY: `target` holds `target.len()` writable bytes.
@@ -670,7 +677,7 @@ pub(crate) fn rename_or_replace(
 
 /// The soft limit for open files that a JVM would set when it starts with the limits `soft` and
 /// `hard`, or `None` when it would leave `soft`.
-#[cfg(all(target_os = "linux", not(miri)))]
+#[cfg(all(any(target_os = "linux", windows), not(miri)))]
 pub(crate) fn new_open_file_limit(soft: libc::rlim_t, hard: libc::rlim_t) -> Option<libc::rlim_t> {
     (hard > soft).then_some(hard)
 }
@@ -682,6 +689,54 @@ pub(crate) fn new_open_file_limit(soft: libc::rlim_t, hard: libc::rlim_t) -> Opt
     const MOST: libc::rlim_t = 1 << 20;
     let limit = hard.min(MOST);
     (limit != soft).then_some(limit)
+}
+
+/// A descriptor's number.
+#[cfg(unix)]
+pub(crate) use std::os::fd::RawFd;
+#[cfg(windows)]
+pub(crate) type RawFd = libc::c_int;
+
+/// The bytes of a string from the system, as `std::os::unix` gives them. On Windows they are
+/// UTF-8, with an unpaired surrogate written as its three bytes.
+#[cfg(windows)]
+pub(crate) trait OsStrExt {
+    fn as_bytes(&self) -> &[u8];
+}
+
+#[cfg(windows)]
+impl OsStrExt for std::ffi::OsStr {
+    fn as_bytes(&self) -> &[u8] {
+        self.as_encoded_bytes()
+    }
+}
+
+#[cfg(windows)]
+pub(crate) trait OsStringExt {
+    fn into_vec(self) -> Vec<u8>;
+}
+
+#[cfg(windows)]
+impl OsStringExt for std::ffi::OsString {
+    fn into_vec(self) -> Vec<u8> {
+        self.into_encoded_bytes()
+    }
+}
+
+/// The error number the last failed C library call left for this thread.
+#[cfg(not(windows))]
+pub(crate) fn last_errno() -> i32 {
+    std::io::Error::last_os_error()
+        .raw_os_error()
+        .expect("a failed system call sets errno")
+}
+
+/// The error number the last failed call left for this thread. The standard library's last
+/// error is the Win32 one, which is not an `errno`.
+#[cfg(windows)]
+pub(crate) fn last_errno() -> i32 {
+    // SAFETY: The location is the calling thread's own.
+    unsafe { *libc::__errno_location() }
 }
 
 #[cfg(test)]

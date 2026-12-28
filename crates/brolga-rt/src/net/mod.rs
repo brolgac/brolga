@@ -11,14 +11,36 @@
 //! [`INTERRUPTED`], when it fails. An address crosses as the 4 or 16 bytes of the Java array, a
 //! port and a scope id.
 
+#[cfg(not(windows))]
 mod blocking;
+#[cfg_attr(windows, path = "refused.rs")]
 mod entries;
+#[cfg(not(windows))]
 mod interfaces;
+#[cfg(not(windows))]
 mod names;
+#[cfg(not(windows))]
 pub(crate) mod sys;
 
 pub use entries::*;
+#[cfg(not(windows))]
 pub use interfaces::jrt_interface_scope;
+
+/// [`interfaces::jrt_interface_scope`] where the runtime has no sockets: no interface has the
+/// name.
+///
+/// # Safety
+///
+/// None: `name` is not read.
+#[cfg(windows)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_interface_scope(
+    _name: *mut crate::gc::JrtObjectHeader,
+    _kind: i32,
+) -> i32 {
+    -1
+}
+#[cfg(not(windows))]
 pub use names::*;
 
 /// The handle was closed, before the call or while it waited.

@@ -148,6 +148,10 @@ pub(crate) enum Wake {
 /// How a task waits for I/O, as `Thread` shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(Hash))]
+#[cfg_attr(
+    windows,
+    allow(dead_code, reason = "no backend waits for I/O on this system")
+)]
 pub(crate) enum IoWait {
     /// A platform thread is `RUNNABLE` and keeps waiting when it is interrupted.
     Platform,
