@@ -1,8 +1,11 @@
 name: Windows programs
 
 # Builds the top-level fixtures for Windows on Linux, then runs them on Windows and compares
-# what they print with the JVM's output (experiments/windows-sweep).
+# what they print with the JVM's output (experiments/windows-sweep). It runs once a day, because no
+# check of a pull request runs a program on Windows.
 on:
+  schedule:
+    - cron: '23 7 * * *'
   push:
     branches: [windows-mingw, windows-ci]
   workflow_dispatch:
