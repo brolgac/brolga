@@ -379,7 +379,7 @@ fn chmod_entry(dirfd: libc::c_int, name: &CStr, mode: i32) -> i32 {
 }
 
 /// Changes the permissions of the entry `name` in `dirfd` through a descriptor. A link is refused.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[inline(always)]
 fn chmod_entry(dirfd: libc::c_int, name: &CStr, mode: i32) -> i32 {
     let flags =
@@ -494,9 +494,7 @@ pub unsafe extern "C" fn jrt_fs_set_times_at(
 }
 
 fn host_errno() -> i32 {
-    std::io::Error::last_os_error()
-        .raw_os_error()
-        .expect("a failed system call sets errno")
+    crate::platform::last_errno()
 }
 
 /// Available bytes on the file store holding `path`, or negated errno.
@@ -922,7 +920,7 @@ pub unsafe extern "C" fn jrt_fs_attributes(
     let out = unsafe { attribute_slots(out) };
     read_attributes(libc::AT_FDCWD, path, flags, out)
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 /// Fills `out` with what `statx` reports about `path`, relative to `dirfd` as `flags` say. A kernel
 /// or a sandbox without `statx` answers the older call, which has no creation time.
 fn read_attributes(
@@ -1031,7 +1029,7 @@ pub unsafe extern "C" fn jrt_fs_rename(
         0
     }
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 /// Renames `from` to `to` inside the folder `dirfd`, failing with `EEXIST` when `to` exists. A
 /// file system that cannot refuse to replace gets a plain rename.
 fn rename_noreplace(dirfd: libc::c_int, from: &CStr, to: &CStr) -> i32 {
@@ -1098,7 +1096,7 @@ pub unsafe extern "C" fn jrt_fs_symlink(
         0
     }
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 /// Copies the extended attributes of `from`, POSIX ACLs among them, as far as the target file
 /// system and the caller's privileges allow.
 fn copy_extended_attributes(from: i32, to: i32) {
@@ -1257,7 +1255,7 @@ pub unsafe extern "C" fn jrt_fs_copy_metadata(
 ) -> i32 {
     // SAFETY: The caller guarantees the array.
     let attributes = unsafe { attribute_slots(attributes) };
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     let _ = moving;
     let user = attributes[ATTR_USER] as libc::uid_t;
     let group = attributes[ATTR_GROUP] as libc::gid_t;
@@ -1300,7 +1298,7 @@ pub unsafe extern "C" fn jrt_fs_copy_metadata(
     if unsafe { libc::fchmod(to, mode) } < 0 {
         return -errno();
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     copy_extended_attributes(from, to);
     #[cfg(target_os = "macos")]
     if !clone {
@@ -1354,7 +1352,7 @@ const LOCKING_FLAGS: libc::c_uint = libc::UF_IMMUTABLE | libc::UF_APPEND;
 /// the caller may. It returns none on Linux.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_fs_lock_file(fd: i32, flags: i32) {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     let _ = (fd, flags);
     #[cfg(target_os = "macos")]
     {
@@ -1373,7 +1371,7 @@ pub extern "C" fn jrt_fs_lock_file(fd: i32, flags: i32) {
 /// has no such mark.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_fs_copy_quarantine(from: i32, to: i32) {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     let _ = (from, to);
     // Asked for nothing, `fcopyfile` still carries the mark, also to a file whose mode forbids
     // setting an attribute.
@@ -1397,7 +1395,7 @@ pub unsafe extern "C" fn jrt_fs_clone_names_both(
     target: *const JrtObjectHeader,
     device: i64,
 ) -> i32 {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     {
         let _ = (target, device);
         0
@@ -1521,7 +1519,7 @@ pub unsafe extern "C" fn jrt_fs_stored_names(
     path: *const JrtObjectHeader,
     buf: *mut JrtObjectHeader,
 ) -> i32 {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     {
         let _ = (path, buf);
         0
@@ -1629,7 +1627,7 @@ pub unsafe extern "C" fn jrt_fs_store(
     path: *const JrtObjectHeader,
     buf: *mut JrtObjectHeader,
 ) -> i32 {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     {
         let _ = (path, buf);
         0
@@ -1872,7 +1870,7 @@ pub unsafe extern "C" fn jrt_fs_set_times(
     // SAFETY: The caller guarantees four `long` elements.
     let given = unsafe { &*((times as *const u8).add(ARRAY_PAYLOAD_OFFSET) as *const [i64; 4]) };
     // Linux keeps no creation time that a program can set.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     if flags & (TIMES_MODIFIED | TIMES_ACCESSED) == 0 {
         return 0;
     }
@@ -2042,7 +2040,7 @@ pub unsafe extern "C" fn jrt_fs_principal_name(
 }
 
 fn errno_or_zero() -> i32 {
-    crate::platform::translate_errno(std::io::Error::last_os_error().raw_os_error().unwrap_or(0))
+    crate::platform::translate_errno(crate::platform::last_errno())
 }
 
 /// The C library's message for `errno`, as the JVM prints it. Returns the message's length.
@@ -2308,9 +2306,9 @@ pub unsafe extern "C" fn jrt_fs_write_hooked(
     0
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use read_attributes as read_created;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use read_attributes as read_identity;
 
 #[cfg(target_os = "macos")]
@@ -2851,7 +2849,7 @@ pub unsafe extern "C" fn jrt_fs_readlink_in(
 /// [`rename_noreplace`] from one folder to another. It is a copy, because a change to that function
 /// changes the bytes of programs that rename and copy no file. So does taking away the second of
 /// its callers, which is why [`jrt_fs_rename_in`] still calls it within one folder.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn rename_noreplace_between(
     from_dir: libc::c_int,
     from: &CStr,
@@ -3375,7 +3373,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[cfg_attr(miri, ignore = "Miri has no O_NOFOLLOW")]
     fn a_hook_programs_failed_open_reports_javas_error_number() {
         let _guard = crate::gc::TEST_LOCK

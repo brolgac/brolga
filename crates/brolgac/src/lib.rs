@@ -22,7 +22,7 @@ mod no_switch;
 pub mod opt;
 mod output;
 pub mod perf;
-mod platform;
+pub mod platform;
 pub mod program_facts;
 pub mod project;
 pub mod reach;
@@ -677,6 +677,7 @@ fn prune_to_reachable(
         lifted,
         layout.view(&lifted.metadata),
         &reach.methods,
+        platform,
     ));
     if !findings.is_empty() {
         return Err(CompilerError::Unsupported(check::in_listing_order(
@@ -1311,8 +1312,8 @@ fn compile_lifted_to_executable<'c>(
         lifted,
         ObjectOutput {
             path: object.path(),
-            target: ObjectTarget::host,
-            platform: platform::host(),
+            target: ObjectTarget::selected,
+            platform: platform::target(),
         },
         opt_config,
         settings,
@@ -1358,7 +1359,7 @@ fn text_bytes(path: &Path) -> Result<u64, CompilerError> {
     let bytes = std::fs::read(path)?;
     let binary = object::File::parse(bytes.as_slice())
         .map_err(|e| CompilerError::Codegen(format!("reading {}: {e}", path.display())))?;
-    let section = platform::host().code_section();
+    let section = platform::target().code_section();
     Ok(binary
         .section_by_name(section)
         .unwrap_or_else(|| panic!("{} has no {section} section", path.display()))
@@ -2213,7 +2214,7 @@ fn link(
     symbols: Symbols,
     functions: Option<&BTreeMap<String, u64>>,
 ) -> Result<Vec<String>, CompilerError> {
-    let platform = platform::host();
+    let platform = platform::target();
     let staging = Staging::new()?;
     let linked = staging.executable();
     let object_path = match functions {
@@ -2221,7 +2222,7 @@ fn link(
         None => object_path.to_owned(),
     };
     let listing = staging.listing();
-    let output = Command::new("cc")
+    let output = Command::new(platform.linker())
         .args(platform.link_arguments(&platform::Link {
             object: &object_path,
             runtime: runtime_lib,

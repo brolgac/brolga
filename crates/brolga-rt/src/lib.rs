@@ -4,6 +4,10 @@
 // code prints through `report`.
 #![cfg_attr(not(test), warn(clippy::print_stderr, clippy::print_stdout))]
 
+// On Windows `libc` names the crate that gives the runtime the POSIX calls it makes.
+#[cfg(windows)]
+extern crate brolga_winposix as libc;
+
 mod bulk;
 pub mod c_calls;
 pub mod case_locale;
@@ -5711,6 +5715,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         )
         .never_allocates(),
         rt0("jrt_on_macos", host::jrt_on_macos, MayThrow::No).never_allocates(),
+        rt0("jrt_on_windows", host::jrt_on_windows, MayThrow::No).never_allocates(),
         rt1("jrt_random_bytes", host::jrt_random_bytes, MayThrow::No).never_allocates(),
         rt2("jrt_sleep", shutdown::jrt_sleep, MayThrow::No).never_allocates(),
         rt5(
@@ -7273,6 +7278,7 @@ pub fn for_each_runtime_symbol(mut f: impl FnMut(&'static str, *const u8)) {
             "JRT_HOOK_TASK_PATHS",
             std::ptr::addr_of!(tasks::JRT_HOOK_TASK_PATHS).cast(),
         ),
+        #[cfg(not(windows))]
         (
             "JRT_IO_PATHS",
             std::ptr::addr_of!(poller::paths::JRT_IO_PATHS).cast(),
@@ -7378,6 +7384,10 @@ pub fn hook_entries() -> &'static [HookEntry] {
 /// can assert that a path makes none or copes when the allocator refuses. Under refusal an
 /// infallible allocation calls `handle_alloc_error`, which aborts the test binary.
 pub mod net;
+#[cfg_attr(
+    windows,
+    allow(dead_code, reason = "no backend waits for I/O on this system")
+)]
 mod poller;
 
 /// The most pieces one concatenation passes on the stack, shared with code generation.

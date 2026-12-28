@@ -48,8 +48,14 @@ const FEW_ARGUMENTS: usize = 16;
 /// The stack a callback must find below it: less, and it could not even report an exception
 /// that leaves it.
 const HEADROOM: usize = 32 * 1024;
+#[cfg(not(windows))]
 const INTEGER_REGISTERS: usize = 6;
+#[cfg(not(windows))]
 const FLOAT_REGISTERS: usize = 8;
+/// On Windows an argument's place follows from its position alone: each of the first four comes
+/// in the integer or the float register of its position, and every later one on the stack.
+#[cfg(windows)]
+const REGISTERS: usize = 4;
 
 /// How many slots must have been closed before one is used again, so that a stub that C kept
 /// past its arena is reported rather than running another callback.
@@ -387,7 +393,20 @@ impl Call {
             stack,
         } = self;
         let mut words = [0u64; N];
+        #[cfg(windows)]
+        for (i, word) in words.iter_mut().enumerate().take(arguments) {
+            let float = floats[i / 64] & (1 << (i % 64)) != 0;
+            *word = if i < REGISTERS {
+                // SAFETY: The entry routine saved the integer registers, then the float ones.
+                unsafe { *registers.add(if float { REGISTERS + i } else { i }) }
+            } else {
+                // SAFETY: C passed this argument on the stack.
+                unsafe { *stack.add(i - REGISTERS) }
+            };
+        }
+        #[cfg(not(windows))]
         let (mut integers, mut doubles, mut spilled) = (0, 0, 0);
+        #[cfg(not(windows))]
         for (i, word) in words.iter_mut().enumerate().take(arguments) {
             let float = floats[i / 64] & (1 << (i % 64)) != 0;
             let (used, most, first) = if float {
@@ -609,6 +628,7 @@ mod arch {
     /// Saves the argument registers and calls [`upcall`] with the slot that the trampoline left
     /// in `r11`. The callback runs with the floating-point settings a thread starts with, and C
     /// gets its own back.
+    #[cfg(not(windows))]
     #[unsafe(naked)]
     unsafe extern "C" fn enter() {
         core::arch::naked_asm!(
@@ -653,6 +673,51 @@ mod arch {
             "test ecx, 0xffc0",
             "jz 3f",
             "ldmxcsr [rsp + 112]",
+            "3:",
+            "leave",
+            "ret",
+            upcall = sym upcall,
+        )
+    }
+
+    /// [`enter`] for Windows: the four argument registers of each kind, and the room a callee
+    /// may use for its own arguments below them. The arguments C passed on the stack lie above
+    /// that room of this routine's caller.
+    #[cfg(windows)]
+    #[unsafe(naked)]
+    unsafe extern "C" fn enter() {
+        core::arch::naked_asm!(
+            "push rbp",
+            "mov rbp, rsp",
+            "sub rsp, 112",
+            "mov [rsp + 32], rcx",
+            "mov [rsp + 40], rdx",
+            "mov [rsp + 48], r8",
+            "mov [rsp + 56], r9",
+            "movq [rsp + 64], xmm0",
+            "movq [rsp + 72], xmm1",
+            "movq [rsp + 80], xmm2",
+            "movq [rsp + 88], xmm3",
+            "stmxcsr [rsp + 96]",
+            "mov eax, [rsp + 96]",
+            "and eax, 0xffc0",
+            "cmp eax, 0x1f80",
+            "je 2f",
+            "mov dword ptr [rsp + 104], 0x1f80",
+            "ldmxcsr [rsp + 104]",
+            "2:",
+            "mov rcx, r11",
+            "lea rdx, [rsp + 32]",
+            "lea r8, [rbp + 48]",
+            "mov r9, rbp",
+            "call {upcall}",
+            "movq xmm0, rax",
+            "stmxcsr [rsp + 104]",
+            "mov ecx, [rsp + 104]",
+            "xor ecx, [rsp + 96]",
+            "test ecx, 0xffc0",
+            "jz 3f",
+            "ldmxcsr [rsp + 96]",
             "3:",
             "leave",
             "ret",

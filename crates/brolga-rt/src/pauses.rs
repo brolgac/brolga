@@ -11,7 +11,6 @@ use libc::open64 as open;
 
 use std::ffi::CString;
 use std::fmt::Write;
-use std::os::unix::ffi::OsStringExt;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -111,7 +110,7 @@ pub(crate) fn arm() {
         return;
     }
     // SAFETY: An environment value cannot contain NUL; this appends the terminator.
-    let path = unsafe { CString::from_vec_unchecked(path.into_vec()) };
+    let path = unsafe { CString::from_vec_unchecked(path.into_encoded_bytes()) };
     // SAFETY: `getpid` has no preconditions.
     let owner = unsafe { libc::getpid() };
     #[cfg(target_os = "macos")]
@@ -211,6 +210,8 @@ impl Drop for Pause {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::ffi::OsStringExt;
+
     use super::*;
 
     /// Exit handlers must keep the exit status under refusal, including when writing fails.
