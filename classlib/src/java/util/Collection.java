@@ -61,7 +61,7 @@ public interface Collection<E> extends Iterable<E> {
         if (this instanceof List && this instanceof RandomAccess) {
             return IndexSpliterator.of((List<E>) this);
         }
-        return Spliterators.__jrtOver(this, __jrtCharacteristics(), __jrtComparator());
+        return Spliterators.__jrtAsking(this, __jrtCharacteristics());
     }
 
     /**
@@ -96,7 +96,7 @@ public interface Collection<E> extends Iterable<E> {
     }
 
     default Stream<E> __jrtStream() {
-        return Stream.__jrtFromCollection(this);
+        return __jrtStream(this);
     }
 
     static <T> Stream<T> __jrtStream(Collection<T> collection) {

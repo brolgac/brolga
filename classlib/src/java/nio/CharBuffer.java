@@ -430,6 +430,10 @@ public abstract class CharBuffer extends Buffer implements Comparable<CharBuffer
 
     @Override
     public java.util.stream.IntStream chars() {
-        return toString().chars();
+        // Position and limit are read when the stream runs, and the chars as it reaches them.
+        return java.util.stream.StreamSupport.intStream(
+                () -> java.util.stream.IntStream.range(position(), limit()).map(this::get).spliterator(),
+                java.util.Spliterator.ORDERED | java.util.Spliterator.SIZED | java.util.Spliterator.SUBSIZED,
+                false);
     }
 }

@@ -3,7 +3,9 @@ package java.util;
 import java.io.Serializable;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 import brolga.internal.LocaleSupport;
 import brolga.internal.LogZone;
 import brolga.internal.ZoneTable;
@@ -239,9 +241,9 @@ public abstract class TimeZone implements Serializable, Cloneable {
     }
 
     /**
-     * The IDs whose zones have this raw offset. Each zone's offset comes straight from the zone
-     * table, the standard offset now that {@link RegionTimeZone} takes as its raw offset, so the
-     * query keeps no zone's rules.
+     * The IDs whose zones have this raw offset, in order. Each zone's offset comes straight from the
+     * zone table, the standard offset now that {@link RegionTimeZone} takes as its raw offset, so
+     * the query keeps no zone's rules.
      */
     public static String[] getAvailableIDs(int rawOffset) {
         long now = Math.floorDiv(System.currentTimeMillis(), 1000);
@@ -252,6 +254,7 @@ public abstract class TimeZone implements Serializable, Cloneable {
                 ids.add(id);
             }
         }
+        Collections.sort(ids);
         return ids.toArray(new String[0]);
     }
 
@@ -260,11 +263,51 @@ public abstract class TimeZone implements Serializable, Cloneable {
     }
 
     public static Stream<String> availableIDs(int rawOffset) {
-        return Arrays.stream(getAvailableIDs(rawOffset));
+        return StreamSupport.stream(new AtOffset(getAvailableIDs(rawOffset)), false);
     }
 
     public static Stream<String> availableIDs() {
-        return Arrays.stream(getAvailableIDs());
+        return StreamSupport.stream(Spliterators.spliterator(getAvailableIDs(), 0), false);
+    }
+
+    /** The IDs at one offset, in order. It does not say how many there are, and does not split. */
+    private static final class AtOffset implements Spliterator<String> {
+        private final String[] ids;
+        private int next;
+
+        AtOffset(String[] ids) {
+            this.ids = ids;
+        }
+
+        @Override
+        public boolean tryAdvance(Consumer<? super String> action) {
+            Objects.requireNonNull(action);
+            if (next == ids.length) {
+                return false;
+            }
+            action.accept(ids[next++]);
+            return true;
+        }
+
+        @Override
+        public Spliterator<String> trySplit() {
+            return null;
+        }
+
+        @Override
+        public long estimateSize() {
+            return TimeZoneNames.IDS.length;
+        }
+
+        @Override
+        public int characteristics() {
+            return ORDERED | SORTED;
+        }
+
+        @Override
+        public Comparator<? super String> getComparator() {
+            return null;
+        }
     }
 
     public static TimeZone getDefault() {

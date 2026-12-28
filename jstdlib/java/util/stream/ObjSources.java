@@ -782,6 +782,8 @@ final class ObjSources {
         private final Supplier<? extends Spliterator<T>> supplier;
         private final int declared;
         private Spliterator<T> spliterator;
+        /** The order of a sorted spliterator, asked once as the stream is made. */
+        private final Comparator<? super T> order;
 
         /** Either spliterator or supplier is null; characteristics decide whether SIZED counts. */
         OfSpliterator(Spliterator<T> spliterator, Supplier<? extends Spliterator<T>> supplier,
@@ -789,6 +791,9 @@ final class ObjSources {
             this.spliterator = spliterator;
             this.supplier = supplier;
             this.declared = characteristics;
+            this.order = spliterator != null && (characteristics & Spliterator.SORTED) != 0
+                    ? spliterator.getComparator()
+                    : null;
             state.parallel = parallel;
         }
 
@@ -802,7 +807,10 @@ final class ObjSources {
         /** The supplier form goes by the declared bit alone (fixture StreamStageOrder). */
         @Override
         boolean inNaturalOrder() {
-            return supplier != null ? (declared & Spliterator.SORTED) != 0 : super.inNaturalOrder();
+            if (supplier != null) {
+                return (declared & Spliterator.SORTED) != 0;
+            }
+            return (declared & Spliterator.SORTED) != 0 ? order == null : super.inNaturalOrder();
         }
 
         @Override
@@ -813,7 +821,7 @@ final class ObjSources {
 
         @Override
         Comparator<? super T> comparator() {
-            return bind().getComparator();
+            return supplier == null && (declared & Spliterator.SORTED) != 0 ? order : bind().getComparator();
         }
 
         @Override

@@ -70,9 +70,19 @@ final class IndexSpliterator<E> implements Spliterator<E> {
                 return list instanceof AbstractList<E> abstractList ? abstractList.modCount : 0;
             }
 
+            // The list's get is what refuses a position that is gone, with no size() before it.
             @Override
             public E get(int index) {
-                return list.get(index);
+                try {
+                    return list.get(index);
+                } catch (IndexOutOfBoundsException e) {
+                    throw new ConcurrentModificationException();
+                }
+            }
+
+            @Override
+            public int readable() {
+                return Integer.MAX_VALUE;
             }
         }, list.__jrtCharacteristics());
     }

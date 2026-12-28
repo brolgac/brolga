@@ -31,6 +31,7 @@ import java.nio.file.attribute.UserPrincipal;
 import java.nio.file.spi.FileTypeDetector;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -38,8 +39,10 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.Spliterator;
+import java.util.Spliterators;
 import java.util.function.BiPredicate;
 import java.util.stream.Stream;
+import java.util.stream.StreamSupport;
 import brolga.internal.NativeFiles;
 import brolga.internal.Pieces;
 import brolga.internal.StartDirectory;
@@ -468,7 +471,7 @@ public final class Files {
             throw new IllegalArgumentException("'maxDepth' is negative");
         }
         FileTreeIterator walk = new FileTreeIterator(start, maxDepth, follow);
-        return Stream.<Path>__jrtFromIterator(() -> walk, Spliterator.DISTINCT).onClose(walk::close);
+        return Stream.<Path>__jrtFromIterator(() -> walk, 0).onClose(walk::close);
     }
 
     public static Stream<Path> walk(Path start, FileVisitOption... options) throws IOException {
@@ -911,9 +914,12 @@ public final class Files {
         }
     }
 
-    /** The directory's entries, in the order the directory returns them. */
+    /** The directory's entries, in the order the directory returns them, as a stream of unknown size. */
     public static Stream<Path> list(Path dir) throws IOException {
-        return entries(dir).stream();
+        // A directory that changes while it is read may return a name twice.
+        var names = new LinkedHashSet<>(entries(dir));
+        var entries = Spliterators.spliteratorUnknownSize(names.iterator(), Spliterator.DISTINCT);
+        return StreamSupport.stream(entries, false);
     }
 
     public static DirectoryStream<Path> newDirectoryStream(Path dir) throws IOException {

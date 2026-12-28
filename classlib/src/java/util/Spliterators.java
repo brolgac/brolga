@@ -124,6 +124,13 @@ public final class Spliterators {
         return new IteratorSpliterator<>(c, null, 0, characteristics, comparator);
     }
 
+    /** Like __jrtOver, asking c for its comparator only when the spliterator is asked. */
+    static <T> Spliterator<T> __jrtAsking(Collection<T> c, int characteristics) {
+        IteratorSpliterator<T> s = new IteratorSpliterator<>(c, null, 0, characteristics, null);
+        s.asks = true;
+        return s;
+    }
+
     /** Like __jrtOver, with an estimate that falls as tryAdvance hands out elements. */
     static <T> Spliterator<T> __jrtCountingDown(Collection<T> c, int characteristics) {
         IteratorSpliterator<T> s = new IteratorSpliterator<>(c, null, 0, characteristics, null);
@@ -700,6 +707,7 @@ public final class Spliterators {
         private int batch;
         boolean splits = true;
         boolean countsDown;
+        boolean asks;
         Supplier<? extends Iterator<? extends T>> open;
 
         IteratorSpliterator(Collection<? extends T> collection, Iterator<? extends T> iterator, long size,
@@ -787,9 +795,13 @@ public final class Spliterators {
         }
 
         @Override
+        @SuppressWarnings("unchecked")
         public Comparator<? super T> getComparator() {
             naturalComparator(characteristics);
-            return comparator;
+            if (!asks) {
+                return comparator;
+            }
+            return (Comparator<? super T>) (Comparator<?>) collection.__jrtComparator();
         }
     }
 
