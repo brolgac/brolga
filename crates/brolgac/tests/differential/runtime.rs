@@ -7120,7 +7120,7 @@ fn foreign_env() -> [(&'static str, &'static str); 1] {
 
 /// Whether C can call back into Java here. A build for another processor refuses `upcallStub`, which
 /// `check_mode` tests.
-const CALLBACKS: bool = cfg!(target_arch = "x86_64");
+pub(crate) const CALLBACKS: bool = cfg!(target_arch = "x86_64");
 
 /// The C library of the `ForeignUpcall*` fixtures, built without frame pointers.
 fn upcall_env() -> [(&'static str, &'static str); 1] {
@@ -8908,34 +8908,35 @@ fn the_http_client_goes_through_proxies_as_openjdk_does() {
     assert_fixture_parity_all_modes("HttpClientProxy", &[]);
 }
 
-/// A selector the program has set is asked by a plain socket, which cannot speak SOCKS.
 #[test]
-fn a_socket_refuses_a_socks_proxy_from_the_default_selector() {
-    let (_folder, program) = build_fixture_natively("HttpClientProxy");
-    let run = Command::new(program)
-        .arg("sockets")
-        .test_output("sockets under a selector");
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        include_str!("../../../../tests/fixtures/HttpClientProxy.expected"),
+fn a_set_socks_proxy_host_takes_the_connections_openjdk_gives_it() {
+    assert_fixture_parity_all_modes("SocketSocks", &[]);
+}
+
+#[test]
+fn sockets_go_through_socks_and_http_proxies_as_on_openjdk() {
+    assert_fixture_parity_all_modes("SocksProxies", &[]);
+}
+
+#[test]
+fn a_login_and_a_kept_connection_stay_with_their_own_proxy() {
+    assert_fixture_parity_all_modes("SocksRoutes", &[]);
+}
+
+/// What opens the socket, and what closes it, follows from the RFCs.
+#[test]
+fn only_a_whole_success_of_a_proxy_opens_a_socket() {
+    assert_native_output_all_modes(
+        "SocksAnswers",
+        include_str!("../../../../tests/fixtures/SocksAnswers.expected"),
     );
 }
 
 #[test]
-fn a_set_socks_proxy_host_is_refused_where_openjdk_would_use_it() {
-    assert_fixture_parity_all_modes("SocketSocks", &[]);
-}
-
-/// The loopback address of IPv6 goes directly under a set `socksProxyHost`.
-#[test]
-fn a_set_socks_proxy_host_leaves_ipv6_loopback_direct() {
-    let (_folder, program) = build_fixture_natively("SocketSocks");
-    let run = Command::new(program)
-        .arg("own")
-        .test_output("sockets to ::1");
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        include_str!("../../../../tests/fixtures/SocketSocks.expected"),
+fn a_socket_takes_its_options_and_local_address_to_the_next_proxy() {
+    assert_native_output_all_modes(
+        "SocksFallback",
+        include_str!("../../../../tests/fixtures/SocksFallback.expected"),
     );
 }
 

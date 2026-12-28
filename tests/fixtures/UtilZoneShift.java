@@ -59,7 +59,7 @@ public class UtilZoneShift {
             }
             dates(zone, changes);
         }
-        pairs();
+        pairs(part, parts);
     }
 
     /** The unmoved zone's changes: every listed one, and the yearly ones of a few years. */
@@ -151,13 +151,13 @@ public class UtilZoneShift {
     }
 
     /** Which zones are equal once they share an ID: every available one, some moved, and custom ones. */
-    private static void pairs() {
+    private static void pairs(int part, int parts) {
         String[] ids = TimeZone.getAvailableIDs();
         Arrays.sort(ids);
         List<TimeZone> zones = new ArrayList<>();
         List<String> names = new ArrayList<>();
-        for (String id : ids) {
-            add(zones, names, id, 0);
+        for (int i = part; i < ids.length; i += parts) {
+            add(zones, names, ids[i], 0);
         }
         for (String id : new String[] {"GMT", "Etc/GMT+1", "Etc/GMT-10", "Europe/London", "America/New_York",
                 "Asia/Tokyo"}) {

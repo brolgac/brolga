@@ -944,10 +944,12 @@ fn for_each_frame(from: Option<usize>, visit: impl FnMut(usize, usize) -> bool) 
     // Read in this function: without optimization a closure or shim would return its own frame's.
     let entry_fp = current_frame_pointer();
     let top = with_gc(|state| trace_end(state.stack_top_fp, state.trace_top_fp));
-    match from {
+    let end = match from {
         Some(fp) => walk_frames_above(top, fp, visit),
         None => walk_frames(top, entry_fp, visit),
     };
+    // The walk reads this function's frame, which a tail call would give up before it starts.
+    std::hint::black_box(end);
 }
 
 /// The elements of a walk's cursor, ahead of the frame handles in the same `long[]`: the frame

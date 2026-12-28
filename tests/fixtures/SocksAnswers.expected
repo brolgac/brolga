@@ -1,0 +1,73 @@
+-- choice of version 4
+  SocketException: Reply from SOCKS server has bad version | connected=false closed=true
+-- choice of version 0
+  SocketException: Reply from SOCKS server has bad version | connected=false closed=true
+-- a login of status 255
+  SocketException: SOCKS : authentication failed | connected=false closed=true
+-- half a login status
+  SocketTimeoutException: Connect timed out | connected=false closed=true
+-- every answer at once
+  open, then hi | connected=true closed=false
+-- reply of version 4
+  SocketException: Reply from SOCKS server has bad version | connected=false closed=true
+-- reply of version 0
+  SocketException: Reply from SOCKS server has bad version | connected=false closed=true
+-- reply code 9
+  SocketException: SOCKS: request failed with reply code 9 | connected=false closed=true
+-- reply code 255
+  SocketException: SOCKS: request failed with reply code 255 | connected=false closed=true
+-- address type 0
+  SocketException: Reply from SOCKS server contains wrong code | connected=false closed=true
+-- address type 131
+  SocketException: Reply from SOCKS server contains wrong code | connected=false closed=true
+-- a name of 255 bytes
+  open, then hi | connected=true closed=false
+-- a name of 128 bytes
+  open, then hi | connected=true closed=false
+-- a name of 0 bytes
+  open, then hi | connected=true closed=false
+-- a name that stops
+  SocketTimeoutException: Connect timed out | connected=false closed=true
+-- an IPv6 address
+  open, then hi | connected=true closed=false
+-- a slow choice
+  SocketTimeoutException: Connect timed out | connected=false closed=true
+-- a slow login
+  SocketTimeoutException: Connect timed out | connected=false closed=true
+-- a slow name
+  SocketTimeoutException: Connect timed out | connected=false closed=true
+-- tunnel: HTTP/1.1 200 OK\r\n\r\nhi
+  open, then hi | connected=true closed=false
+-- tunnel: HTTP/1.1 200\r\n\r\nhi
+  open, then hi | connected=true closed=false
+-- tunnel: HTTP/1.1 200 OK\nX: y\n\nhi
+  open, then hi | connected=true closed=false
+-- tunnel: HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\nhi
+  open, then hi | connected=true closed=false
+-- tunnel: HTTP/1.1 2000 OK\r\n\r\nhi
+  IOException: Unable to tunnel through proxy. Proxy returns "HTTP/1.1 2000 OK" | connected=false closed=true
+-- tunnel: HTTP/1.1 201 OK\r\n\r\nhi
+  IOException: Unable to tunnel through proxy. Proxy returns "HTTP/1.1 201 OK" | connected=false closed=true
+-- tunnel: HTTP/1.1 100 Go\r\n\r\nHTTP/1.1 200 OK\r\n\r\nhi
+  IOException: Unable to tunnel through proxy. Proxy returns "HTTP/1.1 100 Go" | connected=false closed=true
+-- tunnel: HTTP/2 200 OK\r\n\r\nhi
+  IOException: Unable to tunnel through proxy. Proxy returns "HTTP/2 200 OK" | connected=false closed=true
+-- tunnel: SSH-2.0-x\r\n\r\nhi
+  IOException: Unable to tunnel through proxy. Proxy returns "SSH-2.0-x" | connected=false closed=true
+-- tunnel: \r\nHTTP/1.1 200 OK\r\n\r\nhi
+  IOException: Unable to tunnel through proxy. Proxy returns "" | connected=false closed=true
+-- tunnel: a slow head
+  SocketTimeoutException: Connect timed out | connected=false closed=true
+-- tunnel: half a head
+  SocketTimeoutException: Connect timed out | connected=false closed=true
+-- tunnel: a head without end
+  ProtocolException: The proxy's answer is too long | connected=false closed=true
+a control character in http.agent: Illegal character in http.agent
+a control character in http.agent: Illegal character in http.agent
+a control character in http.agent: Illegal character in http.agent
+a control character in host: Unable to tunnel through proxy: not a host name
+a control character in host: Unable to tunnel through proxy: not a host name
+a control character in host: Unable to tunnel through proxy: not a host name
+a control character in host: Unable to tunnel through proxy: not a host name
+a control character in host: Unable to tunnel through proxy: not a host name
+only an HTTP proxy left: Can't connect to SOCKS proxy:Connection refused (connect failed)
