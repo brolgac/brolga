@@ -239,6 +239,7 @@ One file per decision that shapes the project, whether the answer was yes or no.
 | [0213](0213-a-method-that-calls-nothing-has-a-larger-inline-limit-where-calls-run-often.md) | A method that calls nothing may be inlined up to 50 operations and 20 blocks where calls run often (issue 682) | Adopted |
 | [0215](0215-a-run-of-class-tests-is-compared-in-order-not-through-a-table.md) | Class tests in a row on one value load the class id once and compare it in the order written; a jump table was slower (issue 748) | Adopted |
 | [0214](0214-github-runs-the-whole-memory-tests-after-a-merge.md) | `just verify` runs gc-stress and asan in full only for changes to the runtime, the collector or code generation; GitHub runs both once a day | Adopted |
+| [0226](0226-a-rounding-mode-set-by-c-is-not-followed-exactly.md) | Arithmetic can be reused across a C call that changes the rounding mode, and `fma` is exact only to nearest; C restores the mode before it returns (issues 642, 643) | Declined |
 | [0196](0196-weakhashmap-iterates-in-its-own-order.md) | `WeakHashMap` iterates in its own order; the documentation leaves it open | Declined |
 | [0204](0204-reference-queue-remove-waits-in-the-scheduler.md) | A thread in `ReferenceQueue.remove` waits in the scheduler, which collects when no thread can run, and once before it reports a deadlock (issue 127) | Adopted |
 | [0206](0206-short-array-copies-stay-loops.md) | Library code copies with `System.arraycopy` except where the range is usually a few elements (issue 678) | Adopted |

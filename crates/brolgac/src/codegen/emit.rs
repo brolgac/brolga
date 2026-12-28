@@ -27,6 +27,7 @@ use cranelift_codegen::ir::{
     condcodes::{FloatCC, IntCC},
     types,
 };
+use cranelift_codegen::isa::{CallConv, TargetIsa};
 use cranelift_frontend::{FunctionBuilder, Switch, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use pliron::{
@@ -39,6 +40,7 @@ use pliron::{
     r#type::Typed,
     value::Value,
 };
+use target_lexicon::Architecture;
 
 use super::{
     ARRAY_CLASS_META_OFFSET, ARRAY_DATA_OFFSET, ARRAY_LENGTH_OFFSET,
@@ -86,6 +88,7 @@ use crate::{
 /// Object-safe subset of `cranelift_module::Module` required during function-body emission.
 pub(super) trait ModuleEmitter {
     fn pointer_type(&self) -> ClifType;
+    fn target_isa(&self) -> &dyn TargetIsa;
     fn make_signature(&self) -> Signature;
     fn declare_function(
         &mut self,
@@ -136,6 +139,10 @@ const SOCKET_WAITS: [&str; 8] = [
 impl<M: Module> ModuleEmitter for M {
     fn pointer_type(&self) -> ClifType {
         self.target_config().pointer_type()
+    }
+
+    fn target_isa(&self) -> &dyn TargetIsa {
+        self.isa()
     }
 
     fn make_signature(&self) -> Signature {
@@ -3298,6 +3305,60 @@ fn c_param(ty: CType) -> AbiParam {
     }
 }
 
+/// Whether a narrow argument is passed as an `int` that the call has extended. A JVM fills those
+/// 32 bits, and Cranelift ignores [`c_param`]'s extension on AArch64 outside Apple's convention.
+fn widens_c_arguments(isa: &dyn TargetIsa) -> bool {
+    matches!(isa.triple().architecture, Architecture::Aarch64(_))
+        && isa.default_call_conv() != CallConv::AppleAarch64
+}
+
+/// The type of an argument of type `ty` in the signature of a call to C.
+fn c_argument_param(ty: CType, widen: bool) -> AbiParam {
+    match ty {
+        CType::Bool | CType::I8 | CType::U16 | CType::I16 if widen => AbiParam::new(types::I32),
+        _ => c_param(ty),
+    }
+}
+
+/// The argument that C gets for `value`, the Java value of a C type `ty`.
+fn c_argument(
+    builder: &mut FunctionBuilder,
+    ty: CType,
+    value: ClifValue,
+    widen: bool,
+) -> ClifValue {
+    let narrow = match ty {
+        // A `boolean` is its lowest bit, as in an array or a field.
+        CType::Bool => {
+            let bit = builder.ins().band_imm_u(value, 1);
+            builder.ins().ireduce(types::I8, bit)
+        }
+        CType::I8 => builder.ins().ireduce(types::I8, value),
+        CType::U16 | CType::I16 => builder.ins().ireduce(types::I16, value),
+        CType::I32 | CType::I64 | CType::F32 | CType::F64 => return value,
+    };
+    match ty {
+        CType::I8 | CType::I16 if widen => builder.ins().sextend(types::I32, narrow),
+        _ if widen => builder.ins().uextend(types::I32, narrow),
+        _ => narrow,
+    }
+}
+
+/// The Java value of `raw`, which C returned as a `ty`. C leaves the bits above a narrow result
+/// undefined, so none of them is read.
+fn c_result(builder: &mut FunctionBuilder, ty: CType, raw: ClifValue) -> ClifValue {
+    match ty {
+        // True when the low byte is not zero, as a JVM reads one.
+        CType::Bool => {
+            let set = builder.ins().icmp_imm_u(IntCC::NotEqual, raw, 0);
+            builder.ins().uextend(types::I32, set)
+        }
+        CType::I8 | CType::I16 => builder.ins().sextend(types::I32, raw),
+        CType::U16 => builder.ins().uextend(types::I32, raw),
+        CType::I32 | CType::I64 | CType::F32 | CType::F64 => raw,
+    }
+}
+
 #[op_interface_impl]
 impl EmitCranelift for JrtCCallOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
@@ -3308,9 +3369,14 @@ impl EmitCranelift for JrtCCallOp {
             .expect("jrt.c_call verifies that it has an address");
 
         // The signature takes the module's default convention, which is the platform's C one.
+        let widen = widens_c_arguments(cx.module.target_isa());
         let mut sig = cx.module.make_signature();
-        sig.params = signature.params.iter().map(|&ty| c_param(ty)).collect();
-        // C leaves the upper bits of a narrow result undefined, so none is promised here.
+        sig.params = signature
+            .params
+            .iter()
+            .map(|&ty| c_argument_param(ty, widen))
+            .collect();
+        // A narrow result has no extension to name: `c_result` reads its own bits alone.
         sig.returns = signature
             .result
             .map(|ty| AbiParam::new(c_param(ty).value_type))
@@ -3318,19 +3384,12 @@ impl EmitCranelift for JrtCCallOp {
             .collect();
         let sig_ref = cx.builder.import_signature(sig);
 
-        let mut args = Vec::with_capacity(values.len());
-        for (&ty, &value) in signature.params.iter().zip(values) {
-            args.push(match ty {
-                // A `boolean` is its lowest bit, as in an array or a field.
-                CType::Bool => {
-                    let bit = cx.builder.ins().band_imm_u(value, 1);
-                    cx.builder.ins().ireduce(types::I8, bit)
-                }
-                CType::I8 => cx.builder.ins().ireduce(types::I8, value),
-                CType::U16 | CType::I16 => cx.builder.ins().ireduce(types::I16, value),
-                CType::I32 | CType::I64 | CType::F32 | CType::F64 => value,
-            });
-        }
+        let args: Vec<ClifValue> = signature
+            .params
+            .iter()
+            .zip(values)
+            .map(|(&ty, &value)| c_argument(&mut cx.builder, ty, value, widen))
+            .collect();
         let chain = *cx
             .state
             .frames
@@ -3350,16 +3409,7 @@ impl EmitCranelift for JrtCCallOp {
         }
         if let Some(ty) = signature.result {
             let raw = cx.builder.inst_results(inst)[0];
-            let result = match ty {
-                // True when the low byte is not zero, as a JVM reads one.
-                CType::Bool => {
-                    let set = cx.builder.ins().icmp_imm_u(IntCC::NotEqual, raw, 0);
-                    cx.builder.ins().uextend(types::I32, set)
-                }
-                CType::I8 | CType::I16 => cx.builder.ins().sextend(types::I32, raw),
-                CType::U16 => cx.builder.ins().uextend(types::I32, raw),
-                CType::I32 | CType::I64 | CType::F32 | CType::F64 => raw,
-            };
+            let result = c_result(&mut cx.builder, ty, raw);
             cx.bind(self.get_operation().deref(cx.ctx).get_result(0), result);
         }
         Ok(())
@@ -3991,6 +4041,173 @@ mod tests {
 
         for (len, held) in [(0, 0), (2, 0), (3, 0), (4, 1), (u32::MAX, 1)] {
             assert_eq!(guard(len), held, "a table of {len} entries, slot 3");
+        }
+    }
+
+    /// The machine code for `triple` of a function that hands its `int` arguments to a C function
+    /// that takes `params` and returns a `result`, made as `jrt.c_call` makes the call.
+    fn c_call_code(triple: &str, params: &[CType], result: CType) -> String {
+        use cranelift_codegen::{isa, settings};
+
+        let isa = isa::lookup_by_name(triple)
+            .unwrap()
+            .finish(settings::Flags::new(settings::builder()))
+            .unwrap();
+        let mut context = cranelift_codegen::Context::new();
+        context.set_disasm(true);
+        let convention = isa.default_call_conv();
+        let outer = &mut context.func.signature;
+        outer.call_conv = convention;
+        outer.params.push(AbiParam::new(types::I64));
+        for &ty in params {
+            let java = if ty == CType::I64 {
+                types::I64
+            } else {
+                types::I32
+            };
+            outer.params.push(AbiParam::new(java));
+        }
+        outer.returns.push(AbiParam::new(types::I32));
+        let mut fn_builder_ctx = FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut fn_builder_ctx);
+        let block = builder.create_block();
+        builder.append_block_params_for_function_params(block);
+        builder.switch_to_block(block);
+        builder.seal_block(block);
+        let values = builder.block_params(block).to_vec();
+
+        let widen = widens_c_arguments(&*isa);
+        let mut signature = Signature::new(convention);
+        signature.params = params
+            .iter()
+            .map(|&ty| c_argument_param(ty, widen))
+            .collect();
+        signature.returns = vec![AbiParam::new(c_param(result).value_type)];
+        let signature = builder.import_signature(signature);
+        let args: Vec<ClifValue> = params
+            .iter()
+            .zip(&values[1..])
+            .map(|(&ty, &value)| c_argument(&mut builder, ty, value, widen))
+            .collect();
+        let call = builder.ins().call_indirect(signature, values[0], &args);
+        let raw = builder.inst_results(call)[0];
+        let result = c_result(&mut builder, result, raw);
+        builder.ins().return_(&[result]);
+        builder.finalize(isa.frontend_config());
+        let code = context.compile(&*isa, &mut Default::default()).unwrap();
+        code.vcode.clone().unwrap()
+    }
+
+    /// The targets whose C calls the tests compile. The test build has the x86-64 code generator
+    /// only on an x86-64 machine.
+    const C_CALL_TARGETS: &[&str] = &[
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        #[cfg(target_arch = "x86_64")]
+        "x86_64-unknown-linux-gnu",
+    ];
+
+    /// Whether `code` has each of `lines` as a whole instruction.
+    fn assert_has(code: &str, lines: &[&str]) {
+        for line in lines {
+            assert!(
+                code.lines().any(|found| found.trim() == *line),
+                "no `{line}` in:\n{code}"
+            );
+        }
+    }
+
+    #[test]
+    fn linux_aarch64_extends_each_narrow_argument_of_a_c_call_to_32_bits() {
+        use CType::{Bool, I8, I16, I64, U16};
+        let triple = "aarch64-unknown-linux-gnu";
+        let code = c_call_code(triple, &[Bool, I8, U16, I16], I8);
+        assert_has(
+            &code,
+            &["uxtb w0, w12", "sxtb w1, w2", "uxth w2, w3", "sxth w3, w4"],
+        );
+
+        // After eight `long`s, the narrow arguments go on the stack.
+        let stacked = [I64, I64, I64, I64, I64, I64, I64, I64, Bool, I8, U16, I16];
+        let code = c_call_code(triple, &stacked, Bool);
+        assert_has(
+            &code,
+            &[
+                "uxtb w9, w9",
+                "sxtb w10, w13",
+                "uxth w11, w15",
+                "sxth w8, w8",
+            ],
+        );
+        assert_has(
+            &code,
+            &[
+                "str w9, [sp]",
+                "str w10, [sp, #8]",
+                "str w11, [sp, #16]",
+                "str w8, [sp, #24]",
+            ],
+        );
+    }
+
+    #[test]
+    fn only_aarch64_outside_apple_widens_the_arguments_of_a_c_call() {
+        for &triple in C_CALL_TARGETS {
+            let isa = cranelift_codegen::isa::lookup_by_name(triple)
+                .unwrap()
+                .finish(cranelift_codegen::settings::Flags::new(
+                    cranelift_codegen::settings::builder(),
+                ))
+                .unwrap();
+            assert_eq!(
+                widens_c_arguments(&*isa),
+                triple == "aarch64-unknown-linux-gnu",
+                "{triple}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_narrow_result_of_a_c_call_is_read_at_its_own_width_on_every_target() {
+        use CType::{Bool, I8, I16, U16};
+        for &triple in C_CALL_TARGETS {
+            let x86 = triple.starts_with("x86_64");
+            for (result, expected) in [
+                (
+                    Bool,
+                    if x86 {
+                        "testb %al, %al"
+                    } else {
+                        "ands wzr, w0, #255"
+                    },
+                ),
+                (
+                    I8,
+                    if x86 {
+                        "movsbl %al, %eax"
+                    } else {
+                        "sxtb w0, w0"
+                    },
+                ),
+                (
+                    U16,
+                    if x86 {
+                        "movzwl %ax, %eax"
+                    } else {
+                        "uxth w0, w0"
+                    },
+                ),
+                (
+                    I16,
+                    if x86 {
+                        "movswl %ax, %eax"
+                    } else {
+                        "sxth w0, w0"
+                    },
+                ),
+            ] {
+                assert_has(&c_call_code(triple, &[I8], result), &[expected]);
+            }
         }
     }
 

@@ -61,11 +61,11 @@ public class ForeignCalls {
 
     // C reads the whole register, or stack slot, that a narrow argument came in. A JVM fills its
     // low 32 bits, by the sign for a byte and a short and with zeros for a char and a boolean,
-    // and leaves anything above. Apple's convention for arm64 gives a narrow argument on the stack
-    // only the bytes of its own size. The other bytes of the slot are unspecified there and differ
-    // from run to run, so they are not compared.
+    // and leaves anything above. On AArch64 a narrow argument on the stack has only the bytes of its
+    // own size. The other bytes of the slot are unspecified there and differ from run to run, so
+    // they are not compared.
     static void extensions() {
-        boolean packed = System.getProperty("os.name").startsWith("Mac");
+        boolean packed = System.getProperty("os.arch").equals("aarch64");
         int[] values = {-1, -128, 127, 1, -32768, 32767, 0x1234fedc, 0x12345681, 0};
         for (ValueLayout layout : new ValueLayout[] {JAVA_BYTE, JAVA_SHORT, JAVA_CHAR, JAVA_BOOLEAN}) {
             MethodHandle first = handle("whole", FunctionDescriptor.of(JAVA_LONG, layout));
