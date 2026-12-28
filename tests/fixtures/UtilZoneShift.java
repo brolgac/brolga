@@ -12,7 +12,8 @@ import java.util.TimeZone;
 
 /**
  * Zones after setRawOffset, on both sides of every change they make, up to 2099, and which renamed
- * zones are equal. Each zone and shift gives one line with a hash for each way of asking.
+ * zones are equal. Each zone and shift gives one line with a hash for each way of asking. With two
+ * arguments, a part and a number of parts, it takes every so many zones; without, it takes all.
  */
 public class UtilZoneShift {
     private static final long HOUR = 3_600_000;
@@ -33,7 +34,10 @@ public class UtilZoneShift {
     private static long local;
 
     public static void main(String[] args) {
-        for (String id : ZONES) {
+        int part = args.length > 0 ? Integer.parseInt(args[0]) : 0;
+        int parts = args.length > 1 ? Integer.parseInt(args[1]) : 1;
+        for (int i = part; i < ZONES.length; i += parts) {
+            String id = ZONES[i];
             TimeZone zone = TimeZone.getTimeZone(id);
             List<Long> changes = changes(id);
             for (int shift : SHIFTS) {
