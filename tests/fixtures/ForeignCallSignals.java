@@ -70,12 +70,30 @@ public class ForeignCallSignals {
                 Arrays.sort(values);
                 sorted = values;
             }
+            case "computing" -> {
+                Thread computing = new Thread(ForeignCallSignals::compute);
+                computing.start();
+                computing.join();
+            }
             default -> WAIT.invokeExact();
         }
         System.gc();
         callReturned = true;
         while (true) {
             Thread.sleep(10);
+        }
+    }
+
+    // Long enough for two signals to come before the runtime is reached again.
+    static void compute() {
+        int[] values = new int[6_000_000];
+        for (int i = 0; i < values.length; i++) {
+            values[i] = i * 31 % 1000;
+        }
+        say("computing");
+        Arrays.sort(values);
+        while (true) {
+            Thread.onSpinWait();
         }
     }
 

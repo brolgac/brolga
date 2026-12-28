@@ -335,6 +335,7 @@ mod macos {
     };
 
     use super::{CCallSite, site_at};
+    use crate::gc;
 
     /// The thread that runs Java, as `pthread_self` gives it, and its process.
     static JAVA_THREAD: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
@@ -377,6 +378,8 @@ mod macos {
         pub(super) lr: usize,
         pub(super) fp: usize,
         pub(super) sp: usize,
+        /// The frame pointer of the stack's top frame.
+        pub(super) top: usize,
     }
 
     /// The innermost call to C on the stack that a signal interrupted.
@@ -388,7 +391,7 @@ mod macos {
         context: *const c_void,
     ) -> Option<&'static CCallSite> {
         // SAFETY: The kernel's context is a live `ucontext_t` with the thread's registers. The
-        // calling convention keeps the frame pointer at a valid record in all code.
+        // stack is mapped from its pointer to its top frame.
         unsafe {
             let state = &(*(*context.cast::<libc::ucontext_t>()).uc_mcontext).__ss;
             let at = |register: u64| register as usize;
@@ -399,14 +402,14 @@ mod macos {
                     lr: at(state.__lr),
                     fp: at(state.__fp),
                     sp: at(state.__sp),
+                    top: gc::stack_top(),
                 },
             )
         }
     }
 
     /// # Safety
-    /// `at.fp` must be 0, below `at.sp`, or at a frame record: the caller's frame pointer, for
-    /// which the same holds, and a return address.
+    /// The words from `at.sp` to the frame record at `at.top` must be readable, if there are any.
     pub(super) unsafe fn innermost_call<'a>(
         sites: &'a [CCallSite],
         at: &Interrupted,
@@ -420,8 +423,10 @@ mod macos {
             return Some(site);
         }
         let (mut fp, mut lowest) = (at.fp, at.sp);
-        while fp >= lowest && fp != 0 && fp.is_multiple_of(align_of::<usize>()) {
-            // SAFETY: The caller's: `fp` is at a record.
+        // The calling convention keeps the frame pointer at a record: the caller's frame pointer
+        // and a return address. C that breaks it can lead the search astray, but not off the stack.
+        while fp >= lowest && fp <= at.top && fp.is_multiple_of(align_of::<usize>()) {
+            // SAFETY: The caller's: the record lies between the stack's pointer and its top.
             let [caller_fp, return_address] =
                 unsafe { ptr::with_exposed_provenance::<[usize; 2]>(fp).read() };
             if let Some(site) = site_at(sites, return_address & ADDRESS) {
@@ -452,42 +457,63 @@ mod macos {
             })
         }
 
-        fn found(pc: usize, lr: usize, fp: usize, sp: usize) -> Option<u32> {
+        fn found_below(top: usize, [pc, lr, fp, sp]: [usize; 4]) -> Option<u32> {
             let sites = sites();
-            // SAFETY: Every caller gives a chain of live records, or none.
-            unsafe { innermost_call(&sites, &Interrupted { pc, lr, fp, sp }) }
-                .map(|site| site.return_offset)
+            let at = Interrupted {
+                pc,
+                lr,
+                fp,
+                sp,
+                top,
+            };
+            // SAFETY: Every caller gives a live stack, or a top below its pointer.
+            unsafe { innermost_call(&sites, &at) }.map(|site| site.return_offset)
+        }
+
+        /// What is found without a stack to search.
+        fn found(pc: usize, lr: usize) -> Option<u32> {
+            found_below(0, [pc, lr, 8, 8])
         }
 
         #[test]
         fn c_without_a_frame_is_found_until_it_has_returned() {
-            assert_eq!(found(C, JAVA + 0x40, 0, 0), Some(0x40));
-            assert_eq!(found(C, JAVA + 0x80, 0, 0), Some(0x80));
+            assert_eq!(found(C, JAVA + 0x40), Some(0x40));
+            assert_eq!(found(C, JAVA + 0x80), Some(0x80));
             // A return address that the system's code has signed.
-            assert_eq!(found(C, (0x2a << 56) | (JAVA + 0x40), 0, 0), Some(0x40));
-            assert_eq!(found(C, JAVA + 0x44, 0, 0), None);
+            assert_eq!(found(C, (0x2a << 56) | (JAVA + 0x40)), Some(0x40));
+            assert_eq!(found(C, JAVA + 0x44), None);
             // The link register keeps the address in Java, from the return to the last instruction.
-            assert_eq!(found(JAVA + 0x40, JAVA + 0x40, 0, 0), None);
-            assert_eq!(found(JAVA + 0xfc, JAVA + 0x40, 0, 0), None);
+            assert_eq!(found(JAVA + 0x40, JAVA + 0x40), None);
+            assert_eq!(found(JAVA + 0xfc, JAVA + 0x40), None);
             // The code next to the function is not it.
-            assert_eq!(found(JAVA + 0x100, JAVA + 0x40, 0, 0), Some(0x40));
-            assert_eq!(found(JAVA - 4, JAVA + 0x40, 0, 0), Some(0x40));
+            assert_eq!(found(JAVA + 0x100, JAVA + 0x40), Some(0x40));
+            assert_eq!(found(JAVA - 4, JAVA + 0x40), Some(0x40));
         }
 
         #[test]
         fn c_with_frames_is_found_through_them() {
             let mut stack = [[0_usize; 2]; 4];
             let base = stack.as_mut_ptr().expose_provenance();
+            let top = base + 48;
             stack[0] = [base + 16, C + 8];
             stack[1] = [base + 32, JAVA + 0x80];
-            stack[2] = [base + 48, JAVA + 0x40];
-            assert_eq!(found(C, C + 4, base, base), Some(0x80), "the innermost");
-            assert_eq!(found(C, C + 4, base + 32, base), Some(0x40));
-            assert_eq!(found(C, C + 4, base + 48, base), None, "the last record");
-            assert_eq!(found(C, C + 4, base, base + 8), None, "below the stack");
+            stack[2] = [top, JAVA + 0x40];
+            let from = |fp, sp| found_below(top, [C, C + 4, fp, sp]);
+            assert_eq!(from(base, base), Some(0x80), "the innermost");
+            assert_eq!(from(base + 32, base), Some(0x40));
+            assert_eq!(from(top, base), None, "the last record");
+            assert_eq!(from(base, base + 8), None, "below the stack");
+            // C that uses the frame pointer for something else.
+            assert_eq!(from(base + 3, base), None);
+            assert_eq!(from(top + 8, base), None, "above the stack");
+            assert_eq!(from(usize::MAX & !7, base), None);
+            // The search ends at the top, whatever the record there says.
+            stack[3] = [top + (1 << 40), C + 8];
+            assert_eq!(from(top, base), None);
+            assert_eq!(found_below(base + 16, [C, C + 4, base + 32, base]), None);
             // A chain that turns back.
             stack[1] = [base, C + 8];
-            assert_eq!(found(C, C + 4, base, base), None);
+            assert_eq!(from(base, base), None);
             assert_eq!(stack[0][0], base + 16);
         }
     }

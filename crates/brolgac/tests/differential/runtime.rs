@@ -8113,6 +8113,19 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
                 marker: "// stuck at exit",
             },
         ),
+        // Two signals while a started thread runs Java, on a stack of its own.
+        (
+            "computing",
+            vec![
+                Await("computing"),
+                Signal(SIGINT),
+                Await("handled INT"),
+                Signal(SIGTERM),
+                Await("handled TERM"),
+            ],
+            "computing\nhook\nhook done\n",
+            Status(SIGINT),
+        ),
         // Two signals while a hook waits for input, outside C.
         (
             "javaHook",

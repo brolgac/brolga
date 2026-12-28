@@ -2095,6 +2095,7 @@ pub(crate) fn swap_stack_state(next: StackState) -> StackState {
         state.stack_limit = next.stack_limit;
         state.stack_floor = next.stack_floor;
         JRT_STACK_LIMIT.store(next.stack_limit, Ordering::Relaxed);
+        publish_stack_top(next.stack_top_fp);
         prev
     })
 }
@@ -2108,6 +2109,7 @@ pub(crate) fn start_stack(top_fp: usize, limit: usize, floor: usize) {
         );
         state.stack_top_fp = top_fp;
     });
+    publish_stack_top(top_fp);
     set_stack_limit(limit, floor);
 }
 
@@ -2534,6 +2536,22 @@ pub(crate) fn in_callback() -> bool {
 pub(crate) fn callback_return_address() -> Option<usize> {
     // SAFETY: The head is null or a linked segment, which stays in its frame while linked.
     unsafe { C_SEGMENTS.load(Ordering::Acquire).as_ref() }.map(|segment| segment.return_address)
+}
+
+/// The frame pointer of the running stack's top frame, for a signal handler. It is the next
+/// stack's from a little before a switch, but C never runs then.
+#[cfg(target_os = "macos")]
+static STACK_TOP: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(target_os = "macos")]
+pub(crate) fn stack_top() -> usize {
+    STACK_TOP.load(Ordering::Relaxed)
+}
+
+/// Lets a signal handler know the top of the stack that runs from here on.
+fn publish_stack_top(_top_fp: usize) {
+    #[cfg(target_os = "macos")]
+    STACK_TOP.store(_top_fp, Ordering::Relaxed);
 }
 
 /// The limit of the running stack.
@@ -3438,6 +3456,7 @@ pub unsafe extern "C" fn jrt_gc_init_stack_maps_v2(table: *const SafepointTable)
         .expect("a runtime function has an unwind entry")
         .fp;
 
+    publish_stack_top(main_fp);
     if table.is_null() {
         with_gc(|state| state.stack_top_fp = main_fp);
         return;
