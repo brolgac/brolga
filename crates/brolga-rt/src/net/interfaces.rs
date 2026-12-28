@@ -5,6 +5,10 @@
 //! number, its MTU and its hardware address with that one's length, for an IPv4 address its 4
 //! bytes, prefix length and broadcast address, and for an IPv6 address its 16 bytes and prefix
 //! length. Numbers are big-endian.
+//!
+//! On Linux the IPv6 addresses come in the order of `/proc/net/if_inet6`, which is another one than
+//! that of `getifaddrs`. An interface can have several, and which one comes first decides the
+//! address that a program or `isReachable` takes.
 
 use std::{
     cell::Cell,
@@ -249,18 +253,72 @@ fn record(into: &mut Vec<u8>, name: &CStr, entry: &libc::ifaddrs, family: i32) {
     }
 }
 
+/// The IPv6 addresses with their interfaces' names, in the kernel's own order.
+#[cfg(target_os = "linux")]
+fn ipv6_order() -> Vec<([u8; 16], Vec<u8>)> {
+    let mut order = Vec::new();
+    // SAFETY: Both strings end in a zero.
+    let file = unsafe { libc::fopen(c"/proc/net/if_inet6".as_ptr(), c"re".as_ptr()) };
+    if file.is_null() {
+        // A kernel without IPv6 has no such file, and a sandbox can hide it.
+        return order;
+    }
+    let mut line = [0; 128];
+    // SAFETY: The file is open until `fclose`, and the buffer has the length given.
+    unsafe {
+        while !libc::fgets(line.as_mut_ptr(), 128, file).is_null() {
+            order.extend(ipv6_line(CStr::from_ptr(line.as_ptr()).to_bytes()));
+        }
+        libc::fclose(file);
+    }
+    order
+}
+
+/// `getifaddrs` has the only order there is.
+#[cfg(not(target_os = "linux"))]
+fn ipv6_order() -> Vec<([u8; 16], Vec<u8>)> {
+    Vec::new()
+}
+
+/// A line of `/proc/net/if_inet6`: the address in 32 digits, four numbers and the interface.
+#[cfg(target_os = "linux")]
+fn ipv6_line(line: &[u8]) -> Option<([u8; 16], Vec<u8>)> {
+    let mut fields = line
+        .split(u8::is_ascii_whitespace)
+        .filter(|field| !field.is_empty());
+    let digits = std::str::from_utf8(fields.next()?).ok()?;
+    let address = u128::from_str_radix(digits, 16).ok()?;
+    Some((address.to_be_bytes(), fields.nth(4)?.to_vec()))
+}
+
 /// Reads the interfaces and keeps their records for [`jrt_interfaces_copy`]. Returns their
 /// length, or a negated error number.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_interfaces_list() -> i32 {
     let mut records = Vec::new();
-    let listed = each(|name, entry, family| {
-        if let Some(family) = family {
-            record(&mut records, name, entry, family);
+    let mut six = Vec::new();
+    let order = ipv6_order();
+    let listed = each(|name, entry, family| match family {
+        Some(libc::AF_INET6) => {
+            // SAFETY: An address of this family is a `sockaddr_in6`.
+            let address = unsafe { (*entry.ifa_addr.cast::<libc::sockaddr_in6>()).sin6_addr };
+            let place = order
+                .iter()
+                .position(|(at, on)| *at == address.s6_addr && on == name.to_bytes());
+            let mut own = Vec::new();
+            record(&mut own, name, entry, libc::AF_INET6);
+            // An address that came after the order was read goes last.
+            six.push((place.unwrap_or(usize::MAX), own));
         }
+        Some(family) => record(&mut records, name, entry, family),
+        None => {}
     });
     match listed {
         Ok(()) => {
+            six.sort_by_key(|&(place, _)| place);
+            for (_, own) in &six {
+                records.extend_from_slice(own);
+            }
             let length = i32::try_from(records.len()).expect("a short list");
             LIST.set(records);
             length

@@ -1,8 +1,9 @@
 // A machine with several network interfaces, put in front of the system with `LD_PRELOAD`.
 //
 // It answers what OpenJDK asks on Linux (`SIOCGIFCONF`, `/proc/net/if_inet6` and the calls of
-// netdevice(7)) and what the runtime asks (getifaddrs(3)) from the same tables, both in the
-// tables' order of addresses.
+// netdevice(7)) and what the runtime asks (getifaddrs(3)) from the same tables. The IPv6
+// addresses are in the table's order in the file and in the reverse order from getifaddrs(3), since
+// Linux has two orders for them too.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <dlfcn.h>
@@ -90,7 +91,7 @@ int getifaddrs(struct ifaddrs **out) {
   struct ifaddrs **tail=out; *out=NULL;
   for (int i=0;i<N(L);i++) { if(gone(i))continue; struct ifaddrs *n=node(&tail,L[i].name,L[i].flags); struct sockaddr_ll *s=calloc(1,sizeof*s); s->sll_family=AF_PACKET; s->sll_ifindex=L[i].index; s->sll_hatype=L[i].type; s->sll_halen=L[i].type==65534?0:L[i].type==778?4:6; memcpy(s->sll_addr,L[i].mac,s->sll_halen); n->ifa_addr=(void*)s; }
   for (int i=0;i<N(A);i++) { int k=A[i].link; if(gone(k))continue; struct ifaddrs *n=node(&tail,A[i].label,L[k].flags); n->ifa_addr=new4(A[i].addr); n->ifa_netmask=new4(A[i].mask); if(A[i].brd) n->ifa_broadaddr=new4(A[i].brd); else if(L[k].flags&(IFF_POINTOPOINT|IFF_LOOPBACK)) n->ifa_dstaddr=new4(A[i].addr); }
-  for (int i=0;i<N(B);i++) { int k=B[i].link; if(gone(k))continue; struct ifaddrs *n=node(&tail,L[k].name,L[k].flags); unsigned char a[16],m[16]={0}; inet_pton(AF_INET6,B[i].addr,a); for(int b=0;b<B[i].prefix;b++)m[b/8]|=0x80>>(b%8); n->ifa_addr=new6(a,B[i].scope==0x20?L[k].index:0); n->ifa_netmask=new6(m,0); }
+  for (int i=N(B)-1;i>=0;i--) { int k=B[i].link; if(gone(k))continue; struct ifaddrs *n=node(&tail,L[k].name,L[k].flags); unsigned char a[16],m[16]={0}; inet_pton(AF_INET6,B[i].addr,a); for(int b=0;b<B[i].prefix;b++)m[b/8]|=0x80>>(b%8); n->ifa_addr=new6(a,B[i].scope==0x20?L[k].index:0); n->ifa_netmask=new6(m,0); }
   return 0;
 }
 void freeifaddrs(struct ifaddrs *p) { while(p){struct ifaddrs*n=p->ifa_next; free(p->ifa_name); free(p->ifa_addr); free(p->ifa_netmask); free(p->ifa_broadaddr); free(p); p=n;} }
