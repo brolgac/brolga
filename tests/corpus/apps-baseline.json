@@ -644,31 +644,9 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()J",
-            "missing_class": "java/net/URLConnection",
-            "name": "getLastModified",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()J",
             "missing_class": "java/util/zip/ZipEntry",
             "name": "getTime",
             "owner": "java/util/zip/ZipEntry",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": null,
-            "name": "openStream",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -735,17 +713,6 @@
             "missing_class": "java/util/zip/ZipEntry",
             "name": "getName",
             "owner": "java/util/zip/ZipEntry",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URLConnection;",
-            "missing_class": null,
-            "name": "openConnection",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -998,17 +965,6 @@
             "descriptor": "(Ljava/lang/String;)Ljava/lang/reflect/Field;",
             "missing_class": null,
             "name": "getField",
-            "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
             "owner": "java/lang/Class",
             "type": "UnresolvedMethod"
           }
@@ -1420,17 +1376,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/lang/Class;",
             "missing_class": "java/lang/reflect/Field",
             "name": "getType",
@@ -1446,17 +1391,6 @@
             "missing_class": "java/io/ObjectInputStream",
             "name": "readObject",
             "owner": "java/io/ObjectInputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URLConnection;",
-            "missing_class": null,
-            "name": "openConnection",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -1545,17 +1479,6 @@
             "missing_class": null,
             "name": "getField",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/ClassLoader",
             "type": "UnresolvedMethod"
           }
         },
@@ -2205,17 +2128,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getSystemResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)V",
             "missing_class": "javax/swing/UIManager",
             "name": "setLookAndFeel",
@@ -2351,17 +2263,6 @@
             "descriptor": "(Ljava/lang/String;)Ljava/lang/Class;",
             "missing_class": null,
             "name": "loadClass",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
             "owner": "java/lang/ClassLoader",
             "type": "UnresolvedMethod"
           }
@@ -2524,17 +2425,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;",
-            "missing_class": null,
-            "name": "forName",
-            "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "call_kind": "virtual",
             "descriptor": "()[Ljava/lang/Object;",
             "missing_class": "javax/swing/event/EventListenerList",
@@ -2602,17 +2492,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/Class;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;",
-            "missing_class": null,
-            "name": "findConstructor",
-            "owner": "java/lang/invoke/MethodHandles$Lookup",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/Class;Ljava/util/EventListener;)V",
             "missing_class": "javax/swing/event/EventListenerList",
             "name": "add",
@@ -2657,39 +2536,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;",
-            "missing_class": "java/lang/reflect/Method",
-            "name": "invoke",
-            "owner": "java/lang/reflect/Method",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
-            "missing_class": null,
-            "name": "getMethod",
-            "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/MethodHandle;",
-            "missing_class": null,
-            "name": "asType",
-            "owner": "java/lang/invoke/MethodHandle",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Z)V",
             "missing_class": "java/lang/reflect/Field",
             "name": "setAccessible",
@@ -2708,20 +2554,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/beans/VetoableChangeSupport",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/lang/ThreadDeath",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/lang/reflect/InvocationTargetException",
             "type": "UnresolvedClass"
           }
         },
@@ -3147,17 +2979,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getSystemResource",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljava/sql/Date;",
             "missing_class": "java/sql/Date",
             "name": "valueOf",
@@ -3173,17 +2994,6 @@
             "missing_class": "java/sql/Time",
             "name": "valueOf",
             "owner": "java/sql/Time",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getSystemResources",
-            "owner": "java/lang/ClassLoader",
             "type": "UnresolvedMethod"
           }
         },
@@ -3921,17 +3731,6 @@
             "missing_class": null,
             "name": "getField",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
             "type": "UnresolvedMethod"
           }
         },
@@ -6173,17 +5972,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getSystemResource",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljava/security/KeyStore;",
             "missing_class": "java/security/KeyStore",
             "name": "getInstance",
@@ -6295,17 +6083,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()J",
-            "missing_class": "java/net/URLConnection",
-            "name": "getLastModified",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()J",
             "missing_class": "java/util/zip/ZipEntry",
             "name": "getCompressedSize",
             "owner": "java/util/zip/ZipEntry",
@@ -6320,28 +6097,6 @@
             "missing_class": "java/util/zip/ZipEntry",
             "name": "getSize",
             "owner": "java/util/zip/ZipEntry",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": null,
-            "name": "openStream",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -6591,17 +6346,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URLConnection;",
-            "missing_class": null,
-            "name": "openConnection",
-            "owner": "java/net/URL",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/security/Principal;",
             "missing_class": "java/security/cert/X509Certificate",
             "name": "getSubjectDN",
@@ -6749,17 +6493,6 @@
             "missing_class": "java/security/cert/X509Certificate",
             "name": "getIssuerX500Principal",
             "owner": "java/security/cert/X509Certificate",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "disconnect",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -6965,39 +6698,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setConnectTimeout",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setReadTimeout",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(J)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setIfModifiedSince",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/io/InputStream;[C)V",
             "missing_class": "java/security/KeyStore",
             "name": "load",
@@ -7108,76 +6808,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;)Ljavax/script/ScriptEngine;",
             "missing_class": "javax/script/ScriptEngineManager",
             "name": "getEngineByName",
             "owner": "javax/script/ScriptEngineManager",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setRequestMethod",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setRequestProperty",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "setRequestProperty",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -7296,53 +6930,9 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setAllowUserInteraction",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setDoInput",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setDoOutput",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
             "missing_class": "java/net/JarURLConnection",
             "name": "setUseCaches",
             "owner": "java/net/JarURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "setUseCaches",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -7483,13 +7073,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/reflect/Member",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/net/HttpURLConnection",
             "type": "UnresolvedClass"
           }
         },
@@ -7717,15 +7300,6 @@
           "kind": {
             "class": "org/osgi/framework/wiring/BundleWiring",
             "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "proguard/io/ZipOutput$ZipEntry$CompressedZipEntryOutputStream",
-            "edge": "Superclass",
-            "supertype": "java/util/zip/DeflaterOutputStream",
-            "type": "MissingSupertype"
           }
         }
       ]
@@ -8484,17 +8058,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getSystemResource",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljavax/lang/model/SourceVersion;",
             "missing_class": "javax/lang/model/SourceVersion",
             "name": "valueOf",
@@ -8583,17 +8146,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/lang/Class;",
             "missing_class": "java/beans/PropertyDescriptor",
             "name": "getPropertyType",
@@ -8631,17 +8183,6 @@
             "missing_class": "java/lang/ref/SoftReference",
             "name": "get",
             "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getContent",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -8796,17 +8337,6 @@
             "missing_class": "java/beans/PropertyDescriptor",
             "name": "getWriteMethod",
             "owner": "java/beans/PropertyDescriptor",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URLConnection;",
-            "missing_class": null,
-            "name": "openConnection",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -9067,28 +8597,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;)Ljava/util/zip/ZipEntry;",
             "missing_class": "java/util/zip/ZipFile",
             "name": "getEntry",
@@ -9137,17 +8645,6 @@
             "missing_class": "java/lang/reflect/Field",
             "name": "setAccessible",
             "owner": "java/lang/reflect/Field",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "setUseCaches",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -9789,17 +9286,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": null,
-            "name": "openStream",
-            "owner": "java/net/URL",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/lang/Class;",
             "missing_class": "java/lang/reflect/Constructor",
             "name": "getDeclaringClass",
@@ -10112,17 +9598,6 @@
             "missing_class": "java/lang/reflect/Method",
             "name": "invoke",
             "owner": "java/lang/reflect/Method",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
             "type": "UnresolvedMethod"
           }
         },
@@ -10769,17 +10244,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getSystemResource",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;",
             "missing_class": null,
             "name": "forName",
@@ -10880,31 +10344,9 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
             "missing_class": "org/xml/sax/InputSource",
             "name": "getByteStream",
             "owner": "org/xml/sax/InputSource",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": null,
-            "name": "openStream",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -11158,17 +10600,6 @@
             "missing_class": "java/lang/reflect/Method",
             "name": "getGenericReturnType",
             "owner": "java/lang/reflect/Method",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URLConnection;",
-            "missing_class": null,
-            "name": "openConnection",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -11583,28 +11014,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;)V",
             "missing_class": "org/xml/sax/helpers/LocatorImpl",
             "name": "setSystemId",
@@ -11686,17 +11095,6 @@
             "missing_class": "java/lang/reflect/Field",
             "name": "setAccessible",
             "owner": "java/lang/reflect/Field",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "setUseCaches",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -12159,54 +11557,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()I",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getResponseCode",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()J",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getContentLengthLong",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()J",
             "missing_class": "java/nio/channels/FileChannel",
             "name": "size",
             "owner": "java/nio/channels/FileChannel",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": null,
-            "name": "openStream",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -12229,17 +11583,6 @@
             "missing_class": "java/lang/reflect/Field",
             "name": "getName",
             "owner": "java/lang/reflect/Field",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/String;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getContentType",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -12280,43 +11623,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URL;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getURL",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URLConnection;",
-            "missing_class": null,
-            "name": "openConnection",
-            "owner": "java/net/URL",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/nio/channels/FileChannel;",
             "missing_class": null,
             "name": "getChannel",
             "owner": "java/io/RandomAccessFile",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "disconnect",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -12372,17 +11682,6 @@
             "missing_class": null,
             "name": "getDeclaredFields",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setConnectTimeout",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -12460,28 +11759,6 @@
             "missing_class": null,
             "name": "getField",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setRequestMethod",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -12623,13 +11900,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/reflect/InvocationTargetException",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/net/HttpURLConnection",
             "type": "UnresolvedClass"
           }
         },
@@ -14756,17 +14026,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(IZ)V",
-            "missing_class": "java/util/zip/Deflater",
-            "name": "<init>",
-            "owner": "java/util/zip/Deflater",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(I[B)V",
             "missing_class": "javax/crypto/spec/RC2ParameterSpec",
             "name": "<init>",
@@ -15482,17 +14741,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": null,
-            "name": "openStream",
-            "owner": "java/net/URL",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/lang/ClassLoader;",
             "missing_class": null,
             "name": "getParent",
@@ -15780,17 +15028,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()V",
-            "missing_class": "java/util/zip/Deflater",
-            "name": "end",
-            "owner": "java/util/zip/Deflater",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
             "missing_class": "java/util/zip/ZipOutputStream",
             "name": "close",
             "owner": "java/util/zip/ZipOutputStream",
@@ -15959,28 +15196,6 @@
             "missing_class": null,
             "name": "getField",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
             "type": "UnresolvedMethod"
           }
         },
@@ -16400,13 +15615,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/security/Provider",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/Deflater",
             "type": "UnresolvedClass"
           }
         },
@@ -17224,17 +16432,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getSystemResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;",
             "missing_class": null,
             "name": "forName",
@@ -17305,28 +16502,6 @@
             "missing_class": "java/sql/SQLException",
             "name": "getErrorCode",
             "owner": "java/sql/SQLException",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": null,
-            "name": "openStream",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -17514,17 +16689,6 @@
             "missing_class": "java/lang/reflect/InvocationTargetException",
             "name": "getCause",
             "owner": "java/lang/reflect/InvocationTargetException",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URLConnection;",
-            "missing_class": null,
-            "name": "openConnection",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -17741,17 +16905,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;",
             "missing_class": null,
             "name": "getMethod",
@@ -17789,17 +16942,6 @@
             "missing_class": "javax/xml/parsers/DocumentBuilder",
             "name": "parse",
             "owner": "javax/xml/parsers/DocumentBuilder",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "setUseCaches",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -18333,17 +17475,6 @@
             "missing_class": "java/sql/Timestamp",
             "name": "<init>",
             "owner": "java/sql/Timestamp",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/io/OutputStream;)V",
-            "missing_class": "java/util/zip/GZIPOutputStream",
-            "name": "<init>",
-            "owner": "java/util/zip/GZIPOutputStream",
             "type": "UnresolvedMethod"
           }
         },
@@ -19372,13 +18503,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/sql/Timestamp",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/GZIPOutputStream",
             "type": "UnresolvedClass"
           }
         },
@@ -20702,17 +19826,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getSystemResource",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljava/security/KeyStore;",
             "missing_class": "java/security/KeyStore",
             "name": "getInstance",
@@ -20794,39 +19907,6 @@
             "missing_class": "java/lang/reflect/Method",
             "name": "getModifiers",
             "owner": "java/lang/reflect/Method",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()J",
-            "missing_class": "java/net/URLConnection",
-            "name": "getLastModified",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": null,
-            "name": "openStream",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -20970,17 +20050,6 @@
             "missing_class": "java/net/JarURLConnection",
             "name": "getJarFileURL",
             "owner": "java/net/JarURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URLConnection;",
-            "missing_class": null,
-            "name": "openConnection",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -21208,39 +20277,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setConnectTimeout",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setReadTimeout",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(J)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setIfModifiedSince",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/io/InputStream;[C)V",
             "missing_class": "java/security/KeyStore",
             "name": "load",
@@ -21340,54 +20376,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;)Ljavax/script/ScriptEngine;",
             "missing_class": "javax/script/ScriptEngineManager",
             "name": "getEngineByName",
             "owner": "javax/script/ScriptEngineManager",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setRequestMethod",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -21410,28 +20402,6 @@
             "missing_class": "org/xml/sax/InputSource",
             "name": "setSystemId",
             "owner": "org/xml/sax/InputSource",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setRequestProperty",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "setRequestProperty",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -21517,53 +20487,9 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setAllowUserInteraction",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setDoInput",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setDoOutput",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
             "missing_class": "java/net/JarURLConnection",
             "name": "setUseCaches",
             "owner": "java/net/JarURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "setUseCaches",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -21708,13 +20634,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/reflect/Member",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/net/HttpURLConnection",
             "type": "UnresolvedClass"
           }
         },
@@ -22819,17 +21738,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/Deflater",
-            "name": "<init>",
-            "owner": "java/util/zip/Deflater",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(I)V",
             "missing_class": "java/net/MulticastSocket",
             "name": "<init>",
@@ -22845,28 +21753,6 @@
             "missing_class": "java/util/zip/ZipFile",
             "name": "<init>",
             "owner": "java/util/zip/ZipFile",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/io/OutputStream;)V",
-            "missing_class": "java/util/zip/DeflaterOutputStream",
-            "name": "<init>",
-            "owner": "java/util/zip/DeflaterOutputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/io/OutputStream;Ljava/util/zip/Deflater;)V",
-            "missing_class": "java/util/zip/DeflaterOutputStream",
-            "name": "<init>",
-            "owner": "java/util/zip/DeflaterOutputStream",
             "type": "UnresolvedMethod"
           }
         },
@@ -23006,17 +21892,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setFollowRedirects",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "([Ljava/lang/reflect/AccessibleObject;Z)V",
             "missing_class": "java/lang/reflect/AccessibleObject",
             "name": "setAccessible",
@@ -23076,28 +21951,6 @@
             "missing_class": "java/lang/reflect/Method",
             "name": "getModifiers",
             "owner": "java/lang/reflect/Method",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()I",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getContentLength",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()I",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getResponseCode",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -23193,43 +22046,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getErrorStream",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/io/OutputStream;",
             "missing_class": "java/lang/Process",
             "name": "getOutputStream",
             "owner": "java/lang/Process",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/OutputStream;",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getOutputStream",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -23512,17 +22332,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URLConnection;",
-            "missing_class": null,
-            "name": "openConnection",
-            "owner": "java/net/URL",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/nio/channels/DatagramChannel;",
             "missing_class": "java/nio/channels/spi/SelectorProvider",
             "name": "openDatagramChannel",
@@ -23645,28 +22454,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "connect",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "disconnect",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
             "missing_class": "java/net/MulticastSocket",
             "name": "close",
             "owner": "java/net/MulticastSocket",
@@ -23736,39 +22523,6 @@
             "missing_class": "java/nio/channels/SocketChannel",
             "name": "close",
             "owner": "java/nio/channels/SocketChannel",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/Deflater",
-            "name": "end",
-            "owner": "java/util/zip/Deflater",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/Deflater",
-            "name": "reset",
-            "owner": "java/util/zip/Deflater",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/DeflaterOutputStream",
-            "name": "finish",
-            "owner": "java/util/zip/DeflaterOutputStream",
             "type": "UnresolvedMethod"
           }
         },
@@ -24000,28 +22754,6 @@
             "missing_class": "java/nio/channels/SelectionKey",
             "name": "interestOps",
             "owner": "java/nio/channels/SelectionKey",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setConnectTimeout",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setReadTimeout",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -24282,43 +23014,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setRequestMethod",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;Ljava/lang/String;)I",
             "missing_class": "java/text/Collator",
             "name": "compare",
             "owner": "java/text/Collator",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "addRequestProperty",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -24590,39 +23289,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setDoInput",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setDoOutput",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "([BII)V",
-            "missing_class": "java/util/zip/DeflaterOutputStream",
-            "name": "write",
-            "owner": "java/util/zip/DeflaterOutputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "([Ljava/lang/Class;)Ljava/lang/reflect/Constructor;",
             "missing_class": null,
             "name": "getConstructor",
@@ -24661,15 +23327,6 @@
             "name": "exec",
             "owner": "java/lang/Runtime",
             "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "arc/util/io/FastDeflaterOutputStream",
-            "edge": "Superclass",
-            "supertype": "java/util/zip/DeflaterOutputStream",
-            "type": "MissingSupertype"
           }
         },
         {
@@ -24738,13 +23395,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "java/net/HttpURLConnection",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "java/net/MulticastSocket",
             "type": "UnresolvedClass"
           }
@@ -24788,20 +23438,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/util/concurrent/locks/StampedLock",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/Deflater",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/DeflaterOutputStream",
             "type": "UnresolvedClass"
           }
         },
@@ -25580,17 +24216,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getSystemResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Lorg/apache/commons/logging/Log;",
             "missing_class": "org/apache/commons/logging/LogFactory",
             "name": "getLog",
@@ -25650,17 +24275,6 @@
             "missing_class": "java/lang/reflect/Method",
             "name": "getModifiers",
             "owner": "java/lang/reflect/Method",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": null,
-            "name": "openStream",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -26254,39 +24868,6 @@
             "descriptor": "(Ljava/lang/String;)Ljava/lang/Class;",
             "missing_class": null,
             "name": "loadClass",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
             "owner": "java/lang/ClassLoader",
             "type": "UnresolvedMethod"
           }
@@ -28361,17 +26942,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()I",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getResponseCode",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/io/InputStream;",
             "missing_class": "java/lang/Process",
             "name": "getInputStream",
@@ -28383,54 +26953,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getErrorStream",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/io/OutputStream;",
             "missing_class": "java/lang/Process",
             "name": "getOutputStream",
             "owner": "java/lang/Process",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/OutputStream;",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getOutputStream",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -28758,17 +27284,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "disconnect",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
             "missing_class": "java/nio/channels/FileChannel",
             "name": "close",
             "owner": "java/nio/channels/FileChannel",
@@ -28838,50 +27353,6 @@
             "missing_class": "java/util/zip/ZipInputStream",
             "name": "readAllBytes",
             "owner": "java/util/zip/ZipInputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setConnectTimeout",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setReadTimeout",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "setConnectTimeout",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "setReadTimeout",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -28967,17 +27438,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;)Ljava/lang/String;",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getHeaderField",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/lang/String;",
             "missing_class": "java/util/jar/Attributes",
             "name": "getValue",
             "owner": "java/util/jar/Attributes",
@@ -29003,28 +27463,6 @@
             "missing_class": "java/util/jar/JarFile",
             "name": "getJarEntry",
             "owner": "java/util/jar/JarFile",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setRequestMethod",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setRequestProperty",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -29121,39 +27559,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setDoOutput",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setInstanceFollowRedirects",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setUseCaches",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
             "missing_class": "javax/xml/parsers/DocumentBuilderFactory",
             "name": "setNamespaceAware",
             "owner": "javax/xml/parsers/DocumentBuilderFactory",
@@ -29215,13 +27620,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/module/ModuleReference",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/net/HttpURLConnection",
             "type": "UnresolvedClass"
           }
         },
@@ -29613,50 +28011,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/OutputStream;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getOutputStream",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URLConnection;",
-            "missing_class": null,
-            "name": "openConnection",
-            "owner": "java/net/URL",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "disconnect",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()V",
             "missing_class": "java/nio/channels/FileChannel",
             "name": "close",
@@ -29683,17 +28037,6 @@
             "missing_class": "jdk/incubator/vector/VectorMask",
             "name": "anyTrue",
             "owner": "jdk/incubator/vector/VectorMask",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "setConnectTimeout",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -29878,13 +28221,6 @@
             "edge": "Superclass",
             "supertype": "java/util/concurrent/RecursiveAction",
             "type": "MissingSupertype"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/net/HttpURLConnection",
-            "type": "UnresolvedClass"
           }
         },
         {
@@ -32508,17 +30844,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getSystemResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljavax/net/ssl/SSLContext;",
             "missing_class": "javax/net/ssl/SSLContext",
             "name": "getInstance",
@@ -32699,17 +31024,6 @@
             "missing_class": "java/lang/Process",
             "name": "getInputStream",
             "owner": "java/lang/Process",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": null,
-            "name": "openStream",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -33568,28 +31882,6 @@
             "missing_class": null,
             "name": "getField",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
             "type": "UnresolvedMethod"
           }
         },
@@ -34665,17 +32957,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getSystemResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/net/InetAddress;)Ljava/net/NetworkInterface;",
             "missing_class": "java/net/NetworkInterface",
             "name": "getByInetAddress",
@@ -35329,17 +33610,6 @@
             "missing_class": null,
             "name": "getField",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
             "type": "UnresolvedMethod"
           }
         },
@@ -39174,17 +37444,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getSystemResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljavax/crypto/Cipher;",
             "missing_class": "javax/crypto/Cipher",
             "name": "getInstance",
@@ -39296,31 +37555,9 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/URLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/URLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
             "missing_class": "javax/net/ssl/SSLSocket",
             "name": "getInputStream",
             "owner": "javax/net/ssl/SSLSocket",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": null,
-            "name": "openStream",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -39552,17 +37789,6 @@
             "missing_class": "java/security/CodeSource",
             "name": "getLocation",
             "owner": "java/security/CodeSource",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URLConnection;",
-            "missing_class": null,
-            "name": "openConnection",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -40146,39 +38372,6 @@
             "missing_class": null,
             "name": "loadClass",
             "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/URL;",
-            "missing_class": null,
-            "name": "getResource",
-            "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "setRequestProperty",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -40872,17 +39065,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getSystemResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/net/InetAddress;)Ljava/net/NetworkInterface;",
             "missing_class": "java/net/NetworkInterface",
             "name": "getByInetAddress",
@@ -41338,17 +39520,6 @@
             "missing_class": null,
             "name": "getField",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
             "type": "UnresolvedMethod"
           }
         },
@@ -42510,17 +40681,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(I)V",
-            "missing_class": "java/util/zip/Deflater",
-            "name": "<init>",
-            "owner": "java/util/zip/Deflater",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(III)V",
             "missing_class": "java/awt/Color",
             "name": "<init>",
@@ -42602,39 +40762,6 @@
             "missing_class": "org/apache/fop/fonts/truetype/FontFileReader",
             "name": "<init>",
             "owner": "org/apache/fop/fonts/truetype/FontFileReader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/io/OutputStream;)V",
-            "missing_class": "java/util/zip/GZIPOutputStream",
-            "name": "<init>",
-            "owner": "java/util/zip/GZIPOutputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/io/OutputStream;Ljava/util/zip/Deflater;)V",
-            "missing_class": "java/util/zip/DeflaterOutputStream",
-            "name": "<init>",
-            "owner": "java/util/zip/DeflaterOutputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/io/OutputStream;Ljava/util/zip/Deflater;I)V",
-            "missing_class": "java/util/zip/DeflaterOutputStream",
-            "name": "<init>",
-            "owner": "java/util/zip/DeflaterOutputStream",
             "type": "UnresolvedMethod"
           }
         },
@@ -43060,17 +41187,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/Class;)Ljava/lang/invoke/VarHandle;",
-            "missing_class": null,
-            "name": "arrayElementVarHandle",
-            "owner": "java/lang/invoke/MethodHandles",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/Class;)Lorg/osgi/framework/Bundle;",
             "missing_class": "org/osgi/framework/FrameworkUtil",
             "name": "getBundle",
@@ -43163,17 +41279,6 @@
             "missing_class": "java/security/cert/CertificateFactory",
             "name": "getInstance",
             "owner": "java/security/cert/CertificateFactory",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getSystemResources",
-            "owner": "java/lang/ClassLoader",
             "type": "UnresolvedMethod"
           }
         },
@@ -43600,17 +41705,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()I",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getResponseCode",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()I",
             "missing_class": "java/nio/MappedByteBuffer",
             "name": "limit",
             "owner": "java/nio/MappedByteBuffer",
@@ -43746,39 +41840,6 @@
             "missing_class": "java/lang/Process",
             "name": "getInputStream",
             "owner": "java/lang/Process",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getErrorStream",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getInputStream",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": null,
-            "name": "openStream",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -43966,17 +42027,6 @@
             "missing_class": "java/lang/reflect/Method",
             "name": "getName",
             "owner": "java/lang/reflect/Method",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/String;",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getResponseMessage",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -44186,17 +42236,6 @@
             "missing_class": "java/nio/channels/SocketChannel",
             "name": "socket",
             "owner": "java/nio/channels/SocketChannel",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/net/URL;",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "getURL",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -44623,17 +42662,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "connect",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
             "missing_class": "java/nio/channels/FileChannel",
             "name": "close",
             "owner": "java/nio/channels/FileChannel",
@@ -44681,50 +42709,6 @@
             "missing_class": "java/nio/channels/spi/AbstractSelector",
             "name": "close",
             "owner": "java/nio/channels/spi/AbstractSelector",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/Deflater",
-            "name": "end",
-            "owner": "java/util/zip/Deflater",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/DeflaterOutputStream",
-            "name": "close",
-            "owner": "java/util/zip/DeflaterOutputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/DeflaterOutputStream",
-            "name": "finish",
-            "owner": "java/util/zip/DeflaterOutputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/util/zip/GZIPOutputStream",
-            "name": "close",
-            "owner": "java/util/zip/GZIPOutputStream",
             "type": "UnresolvedMethod"
           }
         },
@@ -45140,28 +43124,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "(I)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setConnectTimeout",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setReadTimeout",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(I)V",
             "missing_class": "javax/crypto/KeyGenerator",
             "name": "init",
             "owner": "javax/crypto/KeyGenerator",
@@ -45491,17 +43453,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)Ljava/util/Enumeration;",
-            "missing_class": null,
-            "name": "getResources",
-            "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;)Ljavax/crypto/SecretKey;",
             "missing_class": "javax/crypto/KeyAgreement",
             "name": "generateSecret",
@@ -45528,17 +43479,6 @@
             "missing_class": "org/jboss/logmanager/LogContext",
             "name": "getLogger",
             "owner": "org/jboss/logmanager/LogContext",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setRequestMethod",
-            "owner": "java/net/HttpURLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -45627,17 +43567,6 @@
             "missing_class": "javax/xml/stream/XMLInputFactory",
             "name": "setProperty",
             "owner": "javax/xml/stream/XMLInputFactory",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;Ljava/lang/String;)V",
-            "missing_class": "java/net/URLConnection",
-            "name": "addRequestProperty",
-            "owner": "java/net/URLConnection",
             "type": "UnresolvedMethod"
           }
         },
@@ -45748,17 +43677,6 @@
             "missing_class": "org/apache/logging/log4j/message/MessageFormatMessageFactory",
             "name": "newMessage",
             "owner": "org/apache/logging/log4j/message/MessageFormatMessageFactory",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/net/Proxy;)Ljava/net/URLConnection;",
-            "missing_class": null,
-            "name": "openConnection",
-            "owner": "java/net/URL",
             "type": "UnresolvedMethod"
           }
         },
@@ -46163,28 +44081,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setDoOutput",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
-            "missing_class": "java/net/HttpURLConnection",
-            "name": "setInstanceFollowRedirects",
-            "owner": "java/net/HttpURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
             "missing_class": "java/util/concurrent/ScheduledThreadPoolExecutor",
             "name": "setRemoveOnCancelPolicy",
             "owner": "java/util/concurrent/ScheduledThreadPoolExecutor",
@@ -46298,28 +44194,6 @@
             "missing_class": "java/security/Signature",
             "name": "update",
             "owner": "java/security/Signature",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "([B)V",
-            "missing_class": "java/util/zip/DeflaterOutputStream",
-            "name": "write",
-            "owner": "java/util/zip/DeflaterOutputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "([B)V",
-            "missing_class": "java/util/zip/GZIPOutputStream",
-            "name": "write",
-            "owner": "java/util/zip/GZIPOutputStream",
             "type": "UnresolvedMethod"
           }
         },
@@ -46637,13 +44511,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "java/net/HttpURLConnection",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "java/nio/channels/CancelledKeyException",
             "type": "UnresolvedClass"
           }
@@ -46827,27 +44694,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/util/jar/JarInputStream",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/Deflater",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/DeflaterOutputStream",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/zip/GZIPOutputStream",
             "type": "UnresolvedClass"
           }
         },
