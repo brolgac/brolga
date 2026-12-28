@@ -422,7 +422,8 @@ def text_provider_region():
             ("ERAS_SHORT", eras("en", "eraAbbr")),
             ("ERAS_NARROW", eras("en", "eraNarrow")),
             ("QUARTERS", names("en", "quarter", "wide", range(1, 5))),
-            ("QUARTERS_SHORT", names("en", "quarter", "abbreviated", range(1, 5)))):
+            ("QUARTERS_SHORT", names("en", "quarter", "abbreviated", range(1, 5))),
+            ("QUARTERS_NARROW", names("en", "quarter", "narrow", range(1, 5)))):
         out += field(name, values)
     out.append("")
     out += comment("    ", "Era names of the non-ISO chronologies. Every style has text, the standalone ones included.",
