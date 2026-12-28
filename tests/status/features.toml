@@ -1936,6 +1936,15 @@ decision = "0254"
 tests = ["crates/brolgac/tests/differential/io.rs::addresses_are_reachable_as_on_openjdk"]
 
 [[difference]]
+row = "TCP sockets"
+category = "allowed"
+text = "On macOS, `InetAddress.isReachable` returns false for an address that the machine has no route to, such as an IPv6 one without IPv6. OpenJDK throws `ConnectException` there, and returns false on Linux."
+decision = "0254"
+quote = "Test whether that address is reachable."
+page = "java.base/java/net/InetAddress.html"
+tests = ["crates/brolgac/tests/differential/io.rs::addresses_are_reachable_as_on_openjdk"]
+
+[[difference]]
 row = "HTTP server (`com.sun.net.httpserver`)"
 category = "unsupported"
 text = "The server reads a request strictly by RFC 9110 and RFC 9112. It answers `400` and closes the connection for a request that breaks their grammar or that two readers could take differently, and `505` for a version other than 1.x. A target with a fragment, one that neither starts with `/` nor has a scheme, and an opaque one such as `urn:x` are answered `400`; `OPTIONS *` and a `CONNECT` to `host:port` are answered `404`, as no context can have them. For a target in absolute form that has an authority, the request's `Host` header is that authority (RFC 9112, 3.2.2), and an empty path means `/`, in the request's URI too. A tab inside a header value stays a tab. A chunked body may end in trailer fields, which are read and dropped, and well formed chunk extensions are ignored."

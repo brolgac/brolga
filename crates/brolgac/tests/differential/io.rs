@@ -2418,7 +2418,15 @@ fn several_interfaces_are_listed_in_order_and_one_that_goes_as_on_openjdk() {
 
 #[test]
 fn addresses_are_reachable_as_on_openjdk() {
-    assert_fixture_parity_all_modes("InterfaceReach", &[]);
+    let at_once = on_linux(
+        "needs a macOS expectation: OpenJDK's answer within 0 ms changes from call to call",
+    );
+    let env: &[_] = if at_once {
+        &[]
+    } else {
+        &[("REACH_WITH_TIME", "1")]
+    };
+    assert_fixture_parity_all_modes("InterfaceReach", env);
     if on_linux("needs a macOS port: the interfaces are stood in for with `LD_PRELOAD`") {
         assert_preload_parity(
             "InterfaceReach",

@@ -218,16 +218,28 @@ public class HttpClientProxy {
         return c.sendAsync(HttpRequest.newBuilder(URI.create(url)).build(), BodyHandlers.ofString()).get().body();
     }
 
+    /** The two ends of a connection. */
+    static ServerSocket holding;
+    static Socket held;
+
+    /**
+     * A port that refuses for as long as {@code held} is open, and that no other program can take.
+     * One that is bound and never listens does so on Linux, but macOS doesn't answer there.
+     */
+    static int refusingPort() throws IOException {
+        holding = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        held = new Socket(Proxy.NO_PROXY);
+        held.connect(holding.getLocalSocketAddress());
+        return held.getLocalPort();
+    }
+
     public static void main(String[] args) throws Exception {
         caller = Thread.currentThread();
         ServerSocket origin = peer("origin"), one = peer("one"), two = peer("two");
         String url = "http://127.0.0.1:" + origin.getLocalPort() + "/x";
         InetSocketAddress a1 = new InetSocketAddress("127.0.0.1", one.getLocalPort());
         InetSocketAddress a2 = new InetSocketAddress("127.0.0.1", two.getLocalPort());
-        // Bound and never listening, so it refuses for as long as the program runs.
-        Socket held = new Socket();
-        held.bind(new InetSocketAddress("127.0.0.1", 0));
-        InetSocketAddress dead = new InetSocketAddress("127.0.0.1", held.getLocalPort());
+        InetSocketAddress dead = new InetSocketAddress("127.0.0.1", refusingPort());
         proxies(a1, a2);
         of(a1);
         properties();

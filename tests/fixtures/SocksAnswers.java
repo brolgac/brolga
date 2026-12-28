@@ -246,10 +246,8 @@ public class SocksAnswers {
 
     /** A list's HTTP proxy is no SOCKS proxy, and no reason to go directly. */
     static void mixedList() throws IOException {
-        Socket held = new Socket();
-        held.bind(new InetSocketAddress("127.0.0.1", 0));
         Proxy down = new Proxy(Proxy.Type.SOCKS,
-                new InetSocketAddress("127.0.0.1", held.getLocalPort()));
+                new InetSocketAddress("127.0.0.1", refusingPort()));
         ServerSocket target = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
         ProxySelector.setDefault(new ProxySelector() {
             @Override
@@ -266,6 +264,21 @@ public class SocksAnswers {
         } catch (IOException failed) {
             System.out.println("only an HTTP proxy left: " + failed.getMessage());
         }
+    }
+
+    /** The two ends of a connection. */
+    static ServerSocket holding;
+    static Socket held;
+
+    /**
+     * A port that refuses for as long as {@code held} is open, and that no other program can take.
+     * One that is bound and never listens does so on Linux, but macOS doesn't answer there.
+     */
+    static int refusingPort() throws IOException {
+        holding = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        held = new Socket(Proxy.NO_PROXY);
+        held.connect(holding.getLocalSocketAddress());
+        return held.getLocalPort();
     }
 
     public static void main(String[] args) throws Exception {
