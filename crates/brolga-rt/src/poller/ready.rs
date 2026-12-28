@@ -827,21 +827,20 @@ mod tests {
         }
     }
 
-    /// Tells the test below that it runs alone in its process.
-    const LINGER_CHILD: &str = "BROLGA_TEST_LINGER_CHILD";
+    /// The arguments that run the test below alone in its process.
+    const LINGER_ALONE: [&str; 2] = [
+        "--exact",
+        "poller::ready::tests::a_lingering_close_waits_for_a_peer_that_reads_nothing",
+    ];
 
     /// In a process of its own. A child that another test starts holds every open socket until its
     /// `exec`, and a close waits only when it is the last one.
     #[test]
     fn a_lingering_close_waits_for_a_peer_that_reads_nothing() {
-        if std::env::var_os(LINGER_CHILD).is_none() {
+        if !std::env::args().skip(1).eq(LINGER_ALONE) {
             let exe = std::env::current_exe().expect("this test binary");
             let out = std::process::Command::new(exe)
-                .args([
-                    "--exact",
-                    "poller::ready::tests::a_lingering_close_waits_for_a_peer_that_reads_nothing",
-                ])
-                .env(LINGER_CHILD, "1")
+                .args(LINGER_ALONE)
                 .output()
                 .expect("the child runs");
             let text = String::from_utf8_lossy(&out.stdout);
