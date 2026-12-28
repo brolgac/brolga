@@ -2,14 +2,13 @@ package java.nio.file.attribute;
 
 import java.math.BigInteger;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.concurrent.TimeUnit;
+import brolga.internal.CivilDate;
 
 /** Arithmetic for file times constructed with a TimeUnit, including dates outside Instant's range. */
 final class WideFileTime implements FileTime.WideTime {
     private static final BigInteger NANOS_PER_SECOND = BigInteger.valueOf(1_000_000_000L);
     private static final long SECONDS_PER_DAY = 86_400;
-    private static final long DAYS_PER_CYCLE = 146_097;
     private static final BigInteger LONG_MIN = BigInteger.valueOf(Long.MIN_VALUE);
     private static final BigInteger LONG_MAX = BigInteger.valueOf(Long.MAX_VALUE);
 
@@ -83,10 +82,9 @@ final class WideFileTime implements FileTime.WideTime {
         int fraction = parts[1].intValue();
         long days = Math.floorDiv(seconds, SECONDS_PER_DAY);
         int second = (int) Math.floorMod(seconds, SECONDS_PER_DAY);
-        // The calendar repeats every 400 years, so a date in one cycle has the month and day.
-        LocalDate date = LocalDate.ofEpochDay(Math.floorMod(days, DAYS_PER_CYCLE));
+        long[] date = CivilDate.ofEpochDay(days);
         // The JVM prints the low 32 bits of a year, and has no year zero.
-        int year = (int) (Math.floorDiv(days, DAYS_PER_CYCLE) * 400 + date.getYear());
+        int year = (int) date[0];
         if (year <= 0) {
             year--;
         }
@@ -98,8 +96,8 @@ final class WideFileTime implements FileTime.WideTime {
         // At least four digits, as two pairs.
         appendTwo(out, Math.abs(year) / 100);
         appendTwo(out, Math.abs(year) % 100);
-        appendTwo(out.append('-'), date.getMonthValue());
-        appendTwo(out.append('-'), date.getDayOfMonth());
+        appendTwo(out.append('-'), (int) date[1]);
+        appendTwo(out.append('-'), (int) date[2]);
         appendTwo(out.append('T'), second / 3600);
         appendTwo(out.append(':'), second / 60 % 60);
         appendTwo(out.append(':'), second % 60);
