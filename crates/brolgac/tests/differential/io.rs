@@ -1365,7 +1365,10 @@ fn handler_callbacks_match_openjdk() {
 fn glob_generated_errors_match_openjdk() {
     assert_fixture_parity_all_modes("GlobRandom412", &[]);
     assert_fixture_parity_all_modes("GlobClasses412", &[]);
-    assert_fixture_parity_all_modes("GlobEscapes", UTF_8_LOCALE);
+    assert_fixture_parity_all_modes("GlobEscapes", &[]);
+    if on_linux("Linux only: the JVM's exception names both forms of the letter on macOS") {
+        assert_fixture_parity_all_modes("GlobAccentError", UTF_8_LOCALE);
+    }
 }
 
 /// `Files.move` and `Files.copy` with two faults at once report the one the JVM looks at first.
