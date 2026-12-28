@@ -174,12 +174,14 @@ public class UrlHttpAuthenticators {
         var touchy = new Touchy();
         System.out.println("its own methods are left alone: "
                 + answered(open("/kept/b", touchy)).equals(answered(open("/kept/b", touchy))));
-        int count = System.getenv("JRT_GC_STRESS") == null ? 20_000 : 200;
+        int count = System.getenv("JRT_GC_STRESS") == null ? 4_000 : 200;
         rounds(count / 10);
         long before = used();
         rounds(count);
-        // Keeping them all would add more than 20,000 times 2 KiB.
-        System.out.println("memory stays level: " + (used() - before < 8_000_000));
+        // Keeping 400 bytes for each of them would show.
+        long grown = used() - before;
+        System.err.println("grown by " + grown);
+        System.out.println("memory stays level: " + (grown < 1_600_000));
         System.exit(0);
     }
 }

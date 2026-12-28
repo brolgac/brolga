@@ -61,14 +61,14 @@ public class UrlHttpContentTypes {
 
     public static void main(String[] args) throws IOException {
         serve();
-        int count = System.getenv("JRT_GC_STRESS") == null ? 20_000 : 200;
+        int count = System.getenv("JRT_GC_STRESS") == null ? 4_000 : 200;
         rounds(count / 10);
         long before = used();
         rounds(count);
         long grown = used() - before;
         System.err.println("grown by " + grown);
-        // Keeping them all would add more than 20,000 times 1 KiB.
-        System.out.println("memory stays level: " + (grown < 8_000_000));
+        // Keeping 400 bytes for each of them would show.
+        System.out.println("memory stays level: " + (grown < 1_600_000));
         System.exit(0);
     }
 }

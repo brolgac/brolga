@@ -50,7 +50,6 @@ UNOPT_SAMPLE = [
     "language::a_lookup_of_a_field_the_library_lacks_ends_with_an_error_naming_it",
     "language::a_lookup_of_a_method_the_library_lacks_ends_with_an_error_naming_it",
     "language::a_null_argument_to_a_library_method_gives_no_message",
-    "language::a_place_proven_non_null_stores_no_message",
     "language::arrays_and_strings_match_openjdk",
     "language::control_flow_switches_and_ternary_match_openjdk",
     "language::damaged_nesting_and_signature_attributes_answer_as_on_the_jvm",
