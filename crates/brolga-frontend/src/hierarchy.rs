@@ -421,6 +421,10 @@ pub struct ProgramMetadata {
     /// Whether `java.io.File` gives the names it finds in Unicode Normalization Form C on the
     /// system the program is built for. Set it before a body is lifted.
     pub composes_file_names: bool,
+    /// The symbols of the methods declared with `...`.
+    pub varargs_methods: FxHashSet<String>,
+    /// The symbols of the program's methods marked `@NoAllocation`, in order.
+    pub marked_methods: BTreeSet<String>,
     /// Built on the first subtype query, after which no class may be added.
     subtype_index: OnceLock<SubtypeIndex>,
 }
@@ -1244,7 +1248,11 @@ pub(crate) fn build_metadata_without(
     seed_native_nonnull_returns(&mut nullness);
 
     let mut clinit_refs: FxHashMap<String, Vec<String>> = FxHashMap::default();
+    let mut varargs_methods = FxHashSet::default();
+    let mut marked_methods = BTreeSet::new();
     for class in classes {
+        varargs_methods.extend(class.varargs);
+        marked_methods.extend(class.marked);
         let info = class.info;
         if is_package_info(&info.name) {
             continue;
@@ -1517,6 +1525,8 @@ pub(crate) fn build_metadata_without(
             .map(|l| l.class_name.clone())
             .collect(),
         composes_file_names: true,
+        varargs_methods,
+        marked_methods,
         subtype_index: OnceLock::new(),
     })
 }

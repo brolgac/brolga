@@ -1438,6 +1438,8 @@ const CLS_JRT_SB: &str = brolga_frontend::shown_names::CONCATENATION;
 const NATIVE_SOCKETS: &str = "brolga/internal/NativeSockets";
 const NATIVE_NAMES: &str = "brolga/internal/NativeNames";
 
+/// Owner of the two calls with which a build with proof checks watches a marked method.
+pub(crate) const NO_ALLOCATION_WATCH: &str = "brolga/internal/NoAllocationWatch";
 /// Owner of the file system natives in `fs.rs`.
 const NATIVE_FILES: &str = "brolga/internal/NativeFiles";
 /// The runtime function that names the encoding of file names, the environment and the host's
@@ -2915,6 +2917,18 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "codePointAt",
         "(I)I",
         "jrt_string_code_point_at",
+    ),
+    static_rt(
+        NO_ALLOCATION_WATCH,
+        "begin",
+        "()J",
+        "jrt_no_allocation_begin",
+    ),
+    static_rt(
+        NO_ALLOCATION_WATCH,
+        "check",
+        "(JLjava/lang/String;)V",
+        "jrt_no_allocation_check",
     ),
     static_rt(NATIVE_FILES, "holdSignals", "()V", "jrt_signals_hold"),
     static_rt(NATIVE_FILES, "releaseSignals", "()V", "jrt_signals_release"),

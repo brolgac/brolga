@@ -26,13 +26,23 @@ pub const RUNTIME_GLUE_PACKAGE: &str = "brolga/internal/";
 /// A library class in a new package
 /// needs the package here, and `library_classes_are_in_library_packages` fails until it is
 /// added.
-pub const LIBRARY_PACKAGES: &[&str] = &["java/", "com/sun/net/httpserver/", RUNTIME_GLUE_PACKAGE];
+pub const LIBRARY_PACKAGES: &[&str] = &[
+    "java/",
+    "com/sun/net/httpserver/",
+    RUNTIME_GLUE_PACKAGE,
+    // A class by itself: a program's other classes of this package stay its own.
+    "brolga/contract/NoAllocation",
+];
 
 /// True if `class` (internal form) is a class of our standard library (see [`LIBRARY_PACKAGES`]).
 pub fn is_library_class(class: &str) -> bool {
-    LIBRARY_PACKAGES
-        .iter()
-        .any(|prefix| class.starts_with(prefix))
+    LIBRARY_PACKAGES.iter().any(|entry| {
+        if entry.ends_with('/') {
+            class.starts_with(entry)
+        } else {
+            class == *entry
+        }
+    })
 }
 
 /// An interned frame chain.
@@ -171,6 +181,23 @@ pub struct OpFrames {
 #[cfg(test)]
 mod package_tests {
     use super::is_library_class;
+
+    #[test]
+    fn contract_class_names_are_exact() {
+        assert!(is_library_class("brolga/contract/NoAllocation"));
+        for class in [
+            "brolga/contract/NoAllocationGame",
+            "brolga/contract/NoAllocation$Nested",
+            "brolga/contract/NoAllocation/Child",
+        ] {
+            assert!(!is_library_class(class), "{class}");
+        }
+        assert!(
+            super::LIBRARY_PACKAGES
+                .iter()
+                .all(|entry| entry.ends_with('/') || *entry == "brolga/contract/NoAllocation")
+        );
+    }
 
     #[test]
     fn only_the_internal_brolga_package_is_reserved() {

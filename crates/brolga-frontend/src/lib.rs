@@ -41,11 +41,11 @@ use class_version::parse_program_class;
 pub use class_version::{MAX_CLASS_FILE_MAJOR, java_release, newer_class_finding};
 pub use facts::{ClassFacts, Enclosing, MethodName, StaticValue};
 pub use finding::{
-    BootstrapMismatch, BytecodeSite, CallKind, CheckedClassInfo, CheckedMethodInfo, ConcatPart,
-    ConstantKind, EnumLabelDefect, Finding, FindingCategory, FindingKind, FindingLocation,
-    ImplementationMismatch, LambdaPart, LoadFailure, MethodHandleKind, MethodId, MissingSupertype,
-    ProvidesRemedy, SupertypeEdge, UnloadableSuperclass, UnusableReason, WrongSupertype,
-    is_jdk_class,
+    Allocates, AllocationStep, BootstrapMismatch, BytecodeSite, CallKind, CheckedClassInfo,
+    CheckedMethodInfo, ConcatPart, ConstantKind, EnumLabelDefect, Finding, FindingCategory,
+    FindingKind, FindingLocation, ImplementationMismatch, LambdaPart, LoadFailure,
+    MethodHandleKind, MethodId, MissingSupertype, ProvidesRemedy, SupertypeEdge,
+    UnloadableSuperclass, UnusableReason, WrongSupertype, is_jdk_class,
 };
 pub use frames::{
     ChainId, Frame, FrameChains, LIBRARY_PACKAGES, MessageId, MethodIdx, OpFrames,

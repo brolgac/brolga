@@ -22,7 +22,7 @@ use brolga_frontend::{
         JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaPollSignalOp,
         JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType,
         JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp,
-        JavaViewLoadOp, JavaViewStoreOp,
+        JavaViewLoadOp, JavaViewStoreOp, JavaWalkClaimOp,
     },
     mangle_method_symbol,
 };
@@ -70,7 +70,7 @@ use crate::{
         JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp,
         JrtPollSignalOp, JrtPtrCmpOp, JrtPtrType, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
         JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp,
-        JrtVTableCallOp, JrtViewLoadOp, JrtViewStoreOp, TypeTestTarget,
+        JrtVTableCallOp, JrtViewLoadOp, JrtViewStoreOp, JrtWalkClaimOp, TypeTestTarget,
     },
     layout::{ArrayMetaLayout, Layouts},
     opt::{
@@ -1322,6 +1322,15 @@ impl LowerToJrt for JavaInitClassCheckOp {
 }
 
 #[op_interface_impl]
+impl LowerToJrt for JavaWalkClaimOp {
+    fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
+        let claim = JrtWalkClaimOp::new(cx.ctx, &self.one_started(cx.ctx));
+        cx.emit(claim);
+        Ok(())
+    }
+}
+
+#[op_interface_impl]
 impl LowerToJrt for JavaInstanceOfFoldCheckOp {
     fn lower(&self, cx: &mut LowerCx<'_>) -> Result<(), CompilerError> {
         let obj = cx.operand(self, 0);
@@ -1784,6 +1793,7 @@ mod tests {
         assert!(op_impls_static::<JavaCastProofCheckOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaInstanceOfFoldCheckOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaInitClassCheckOp, dyn LowerToJrt>());
+        assert!(op_impls_static::<JavaWalkClaimOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaArrayGetOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaArraySetOp, dyn LowerToJrt>());
         assert!(op_impls_static::<JavaGetStaticOp, dyn LowerToJrt>());

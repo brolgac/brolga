@@ -280,30 +280,42 @@ unsafe fn run_clinit(record: *mut ClassInitRecord) -> bool {
 ///
 /// # Safety
 /// `record` must be a valid record, and an exception must be pending.
+#[inline(never)]
 unsafe fn fail(record: *mut ClassInitRecord) {
     let failure = get_pending_exception();
     set_pending_exception(ptr::null_mut());
     let helpers = helpers();
     // The helpers build the recorded and thrown errors from the reserve, so a failure caused
     // by the heap maximum or the stack limit does not fail again here.
-    crate::gc::in_reserve(|| {
-        with_gc_roots([failure], |_| {
-            // SAFETY: The helpers are compiled Java methods with these signatures, `failure` is
-            // rooted across both calls, and the record's `error` slot is a registered root.
-            unsafe {
-                (*record).state = CLASS_INIT_ERRONEOUS;
-                let _pause = crate::throw_guard::pause_runtime_entry();
-                (*record).error = (helpers.recorded)(failure);
-                if !get_pending_exception().is_null() {
-                    return;
+    let record_failure = || {
+        crate::gc::in_reserve(|| {
+            with_gc_roots([failure], |_| {
+                // SAFETY: The helpers are compiled Java methods with these signatures, `failure` is
+                // rooted across both calls, and the record's `error` slot is a registered root.
+                unsafe {
+                    (*record).state = CLASS_INIT_ERRONEOUS;
+                    let _pause = crate::throw_guard::pause_runtime_entry();
+                    (*record).error = (helpers.recorded)(failure);
+                    if !get_pending_exception().is_null() {
+                        return;
+                    }
+                    let thrown = (helpers.thrown)(failure);
+                    if get_pending_exception().is_null() {
+                        set_pending_exception(thrown);
+                    }
                 }
-                let thrown = (helpers.thrown)(failure);
-                if get_pending_exception().is_null() {
-                    set_pending_exception(thrown);
-                }
-            }
+            })
         })
-    });
+    };
+    // The helpers call no program code. Recording an implicit VM error is part of raising it;
+    // a later use still allocates a counted NoClassDefFoundError.
+    // SAFETY: `failure` is the live exception just taken from the pending slot.
+    if unsafe { crate::is_implicit_vm_error(failure) } {
+        crate::gc::uncounted_allocations(record_failure);
+    } else {
+        record_failure();
+    }
+
     ended(record);
 }
 
@@ -311,6 +323,7 @@ unsafe fn fail(record: *mut ClassInitRecord) {
 ///
 /// # Safety
 /// `record` must be a valid record in the erroneous state.
+#[inline(never)]
 unsafe fn throw_no_class_def(record: *mut ClassInitRecord) {
     crate::gc::in_reserve(|| {
         // SAFETY: Caller guarantees `record` is valid; its `meta` is a static `ClassMeta`.

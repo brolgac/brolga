@@ -22,6 +22,8 @@ Steps for changes that have several parts, and pitfalls by area. The other Rust 
 
 - A `java` op that appears in a method body implements `LowerToJrt`. A `jrt` op in a method body implements `EmitCranelift`. Ops that live at module scope are handled by the module walk instead.
 - Every `java` op is classified once as throwing, not throwing, or depending on its operands (`may_throw_ops!` in `java_dialect.rs`), and once for the load eliminator (`effect_free_ops!` in `opt/load_elim.rs`). A test in each file fails for an op that is missing or listed twice.
+- Every `java` op is also classified once for the check of `@NoAllocation` (`no_allocation.rs`): judged by `Walk::actions`, silent, or never read by it. An entry that codegen calls for an op by itself, and that can allocate, is listed there with the op that is judged in its place. Tests fail for a missing one.
+- What that check takes for granted is tested at run time by `java.walk_claim`, in every build with proof checks. A new assumption gets a claim there. An op that the lifter gives an exception check, and that the check says raises nothing, goes into the list in `account_for_checks` with its reason. Run `tests/manual/no_allocation_mark_all.py` after a change to the check.
 
 ## Importing from TeaVM
 

@@ -719,3 +719,41 @@ names = ["HttpClient"]
 sort = "option"
 by = "#815"
 names = ["-jar"]
+
+[[approved]]
+sort = "json"
+by = "pending"
+why = "The findings, verdicts and report section of @NoAllocation (#380). The finding and kind names are provisional."
+names = [
+    "FindingKind.Allocation", "FindingKind.Allocation.what", "FindingKind.Allocation.chain",
+    "FindingKind.MarkWithoutBody", "FindingKind.MarkWithoutBody.class", "FindingKind.MarkWithoutBody.name",
+    "FindingKind.MarkWithoutBody.descriptor", "Allocates.what", "Allocates.object", "Allocates.object.class",
+    "Allocates.array", "Allocates.boxing", "Allocates.boxing.class", "Allocates.joined_string",
+    "Allocates.lambda", "Allocates.varargs", "Allocates.varargs.method", "Allocates.runtime_call",
+    "Allocates.runtime_call.member", "Allocates.class_object", "Allocates.class_object.class",
+    "Allocates.caught_exception", "Allocates.caught_exception.exception", "AllocationStep.class",
+    "AllocationStep.method", "AllocationStep.descriptor", "AllocationStep.line",
+    "AllocationStep.implementations", "AllocationStep.called_as", "AllocationStep.initializer",
+    "FindingCategory.Contract", "CheckReport.contracts", "ContractSection.status", "ContractSection.checked",
+    "ContractSection.checked.methods", "ContractSection.not_run", "ContractSection.not_run.marked",
+    "ContractSection.no_entry_class", "ContractSection.no_entry_class.marked", "Contract.method",
+    "Verdict.verdict", "Verdict.holds", "Verdict.holds.methods", "Verdict.holds.failure_paths",
+    "Verdict.holds.calls_with_several", "Verdict.refused", "Verdict.not_reached",
+]
+
+[[approved]]
+sort = "explanation"
+by = "pending"
+why = "The pages for the findings of @NoAllocation (#380); the names are provisional."
+names = [
+    "AllocationArray", "AllocationBoxing", "AllocationCaughtException", "AllocationClassInitialization",
+    "AllocationLambda", "AllocationNewObject", "AllocationRuntime", "AllocationString", "AllocationVarargs",
+    "MarkWithoutBody",
+]
+
+[[approved]]
+sort = "library"
+by = "#380"
+names = [
+    "brolga.contract.NoAllocation",
+]

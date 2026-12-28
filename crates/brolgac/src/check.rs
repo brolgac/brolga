@@ -19,7 +19,8 @@ use serde::Serialize;
 use crate::{
     CompilerError, ProofChecks, class_init,
     layout::ProgramLayout,
-    lowering::{lower_java_to_jrt_for_check, reached_failures},
+    lowering::{self, lower_java_to_jrt_for_check, reached_failures},
+    no_allocation::{self, Contract, Verdict},
     perf::{self, PerformanceSection},
     reach::{self, Reachability},
     unthrown::{ExceptionCheckScope, ExceptionFindingsSection},
@@ -27,7 +28,7 @@ use crate::{
 
 /// Schema version of the JSON a `--check` report and a build print (`docs/findings-json.md`).
 /// Both carry findings in one shape.
-pub const CHECK_JSON_SCHEMA_VERSION: u32 = 7;
+pub const CHECK_JSON_SCHEMA_VERSION: u32 = 8;
 
 /// How a build that prints its findings as JSON ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -199,6 +200,113 @@ pub struct ClassReport {
     pub methods: Vec<MethodReport>,
 }
 
+/// The methods the program marks as not allocating, and what became of each.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ContractSection {
+    Checked {
+        methods: Vec<Contract>,
+    },
+    /// Other findings stop the build, so no mark was judged.
+    NotRun {
+        marked: usize,
+    },
+    /// Only a check of what one entry class can run judges marks.
+    NoEntryClass {
+        marked: usize,
+    },
+}
+
+impl ContractSection {
+    fn format_text(&self, out: &mut String, entry: Option<&str>) {
+        let marked = |count: usize| {
+            format!(
+                "{count} {} marked as not allocating",
+                plural(count, "method", "methods")
+            )
+        };
+        let methods = match self {
+            Self::NotRun { marked: count } => {
+                let _ = writeln!(
+                    out,
+                    "\nContracts: {}, not checked because of the findings above",
+                    marked(*count)
+                );
+                return;
+            }
+            Self::NoEntryClass { marked: count } => {
+                let _ = writeln!(
+                    out,
+                    "\nContracts: {}, not checked without an entry class",
+                    marked(*count)
+                );
+                return;
+            }
+            Self::Checked { methods } => methods,
+        };
+        let refused = methods
+            .iter()
+            .filter(|c| c.verdict == Verdict::Refused)
+            .count();
+        let not_reached = methods
+            .iter()
+            .filter(|c| c.verdict == Verdict::NotReached)
+            .count();
+        let verdict = match (refused, not_reached) {
+            (0, 0) => "all hold".to_owned(),
+            (0, unchecked) => format!("{unchecked} not checked"),
+            (refused, 0) => format!("{refused} refused"),
+            (refused, unchecked) => format!("{refused} refused, {unchecked} not checked"),
+        };
+        let _ = writeln!(out, "\nContracts: {}, {verdict}", marked(methods.len()));
+        let width = methods
+            .iter()
+            .map(|c| c.method.chars().count())
+            .max()
+            .unwrap_or(0);
+        for contract in methods {
+            let _ = write!(out, "  {:width$}  ", contract.method);
+            match &contract.verdict {
+                Verdict::Holds {
+                    methods,
+                    failure_paths,
+                    calls_with_several,
+                } => {
+                    let _ = write!(
+                        out,
+                        "{methods} {} checked",
+                        plural(*methods, "method", "methods")
+                    );
+                    if *failure_paths > 0 {
+                        let _ = write!(
+                            out,
+                            ", {failure_paths} failure {} not counted",
+                            plural(*failure_paths, "path", "paths")
+                        );
+                    }
+                    if *calls_with_several > 0 {
+                        let _ = write!(
+                            out,
+                            ", {calls_with_several} {} with several implementations",
+                            plural(*calls_with_several, "call", "calls")
+                        );
+                    }
+                }
+                Verdict::Refused => out.push_str("refused"),
+                Verdict::NotReached => {
+                    let entry = entry.expect("only a reachable check judges marks");
+                    let _ = write!(
+                        out,
+                        "not reached from {}.main, not checked",
+                        entry.replace('/', ".")
+                    );
+                }
+            }
+            out.push('\n');
+        }
+    }
+}
+
 /// Which methods a check covers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -225,6 +333,9 @@ pub struct CheckReport {
     pub ranked_gaps: Vec<RankedGap>,
     pub missing_jdk_classes: Vec<MissingClassReport>,
     pub missing_dependencies: Vec<MissingClassReport>,
+    /// Present when the program marks a method.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contracts: Option<ContractSection>,
     pub program_classes: Vec<ClassReport>,
     /// `jstdlib` classes that produced at least one finding (compiler or `jstdlib` bugs).
     pub stdlib_issues: Vec<ClassReport>,
@@ -407,6 +518,8 @@ fn check_program(
     let mut layout = ProgramLayout::build_classes(&lifted.metadata);
     // With an entry class, the analysis lifts each body it reaches, as a compile does.
     let mut resource_plan = None;
+    let marked = lifted.metadata.marked_methods.len();
+    let mut marks = None;
     let reach = match entry_class {
         Some(_) => {
             let mut reach = reach::analyze(
@@ -418,6 +531,31 @@ fn check_program(
             )?;
             lifted.finish_lifting(&mut ctx)?;
             reach::prune(&mut ctx, &lifted, &reach);
+            // A build judges the marks where it has no other finding, and before anything
+            // rewrites the program.
+            if marked > 0
+                && reached_failures(&lifted, Some(&reach.methods))
+                    .next()
+                    .is_none()
+                && reach.findings.is_empty()
+                && lowering::gaps::find(
+                    &ctx,
+                    &lifted,
+                    layout.view(&lifted.metadata),
+                    &reach.methods,
+                )
+                .is_empty()
+            {
+                marks = Some(no_allocation::check(
+                    &ctx,
+                    &lifted,
+                    &layout,
+                    &reach,
+                    no_allocation::NO_ALLOCATION,
+                    false,
+                    no_allocation::Mistakes::default(),
+                ));
+            }
             resource_plan = resources.map(|resources| {
                 crate::resources::plan(resources, &crate::resources::lookups(&ctx, &lifted))
             });
@@ -457,6 +595,16 @@ fn check_program(
     }
     all_findings.extend(lowering_findings);
     all_findings.extend(native_dispatch);
+    let contracts = (marked > 0).then(|| match marks {
+        Some(checked) if all_findings.is_empty() => {
+            all_findings.extend(checked.findings);
+            ContractSection::Checked {
+                methods: checked.contracts,
+            }
+        }
+        _ if entry_class.is_none() => ContractSection::NoEntryClass { marked },
+        _ => ContractSection::NotRun { marked },
+    });
     let hierarchy = crate::explain::hierarchy_from_metadata(&lifted.metadata);
 
     let (scope, mut checked_classes) = match (entry_class, &reach) {
@@ -468,7 +616,7 @@ fn check_program(
         ),
         _ => (CheckScope::WholeInput, lifted.checked_classes.clone()),
     };
-    list_native_methods(&mut checked_classes, &all_findings);
+    list_bodiless_methods(&mut checked_classes, &all_findings);
     let performance = match entry_class.filter(|_| performance) {
         None => None,
         Some(_) if !all_findings.is_empty() => Some(PerformanceSection::NotRun {
@@ -505,6 +653,7 @@ fn check_program(
         }
     });
     report.class_path_findings = finalizer_warnings;
+    report.contracts = contracts;
     report.resources = resource_plan;
     report.performance = performance;
     report.hierarchy = hierarchy;
@@ -524,15 +673,20 @@ fn check_program(
     Ok(report)
 }
 
-/// Adds each native method that a finding sits on to its class. The lifter lists only methods
-/// with bytecode.
-fn list_native_methods(classes: &mut Vec<CheckedClassInfo>, findings: &[Finding]) {
+/// Adds each method without bytecode that a finding sits on to its class. The lifter lists only
+/// methods with bytecode.
+fn list_bodiless_methods(classes: &mut Vec<CheckedClassInfo>, findings: &[Finding]) {
     for finding in findings {
-        let FindingKind::NativeMethod {
+        let (FindingKind::NativeMethod {
             owner,
             name,
             descriptor,
-        } = &finding.kind
+        }
+        | FindingKind::MarkWithoutBody {
+            class: owner,
+            name,
+            descriptor,
+        }) = &finding.kind
         else {
             continue;
         };
@@ -785,7 +939,11 @@ pub fn build_check_report(
             } else {
                 cls_finding_count += m_findings.len();
                 if group == ClassGroup::Program {
-                    for f in &m_findings {
+                    // A broken contract is the program's, and no gap in what compiles.
+                    for f in m_findings
+                        .iter()
+                        .filter(|f| f.category != FindingCategory::Contract)
+                    {
                         let entry = gap_stats.entry((f.category, f.kind.clone())).or_default();
                         entry.classes.insert(cls.name.clone());
                         entry.methods.insert(method_id.clone());
@@ -907,6 +1065,7 @@ pub fn build_check_report(
         ranked_gaps,
         missing_jdk_classes,
         missing_dependencies,
+        contracts: None,
         program_classes,
         stdlib_issues,
         performance: None,
@@ -1032,6 +1191,14 @@ impl CheckReport {
         if !self.stdlib_issues.is_empty() {
             out.push_str("\nstandard library issues (compiler or library bugs):\n");
             format_class_reports(&mut out, &self.stdlib_issues, &self.hierarchy);
+        }
+
+        if let Some(contracts) = &self.contracts {
+            let entry = match &self.scope {
+                CheckScope::Reachable { entry_class } => Some(entry_class.as_str()),
+                CheckScope::WholeInput => None,
+            };
+            contracts.format_text(&mut out, entry);
         }
 
         out.push_str("\nPer-class findings (program):\n");

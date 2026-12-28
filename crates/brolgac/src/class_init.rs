@@ -32,7 +32,9 @@
 //! of a pure class or one that runs no code, with a pure constructor; `new_array` with a constant
 //! non-negative length; stores at constant in-range indexes into such an array, of a value whose
 //! static type is the element type or a subtype; and return. A pure constructor passes its
-//! parameters and constants to a pure superclass constructor and stores them into `this`. The
+//! parameters and constants to a pure superclass constructor and stores them into `this`. A
+//! program with threads enters a monitor for a `synchronized` method, so such a call is not pure
+//! there. The
 //! initializer's work, its operations with each callee counted once per call site plus the
 //! elements of the arrays it allocates, stays within [`MAX_PURE_WORK`].
 //!
@@ -318,12 +320,14 @@ fn pure_classes(
     metadata: &ProgramMetadata,
     candidates: &[&String],
     singletons: &SingletonFields,
+    monitors: bool,
 ) -> FxHashSet<String> {
     let checker = Purity {
         ctx,
         metadata,
         funcs,
         singletons,
+        monitors,
     };
     let mut deps: FxHashMap<&str, FxHashSet<String>> = FxHashMap::default();
     let mut pure: FxHashSet<String> = FxHashSet::default();
@@ -382,7 +386,10 @@ pub fn plan(
     candidates.sort();
     let funcs = functions_by_symbol(ctx, module);
     let singletons = SingletonFields::of(ctx, &funcs, metadata);
-    let pure = pure_classes(ctx, &funcs, metadata, &candidates, &singletons);
+    // Asked of the method and not of its body, so that the plan is the same before and after
+    // `sync_methods::wrap`.
+    let monitors = reach.java_threads == JavaThreads::Cooperative;
+    let pure = pure_classes(ctx, &funcs, metadata, &candidates, &singletons, monitors);
 
     let pure_clinits = metadata
         .clinit_symbols
@@ -438,6 +445,8 @@ struct Purity<'a> {
     metadata: &'a ProgramMetadata,
     funcs: &'a FxHashMap<String, FuncOp>,
     singletons: &'a SingletonFields,
+    /// Whether entering a `synchronized` method locks a monitor.
+    monitors: bool,
 }
 
 impl Purity<'_> {
@@ -530,7 +539,11 @@ impl Purity<'_> {
                         &call.descriptor(ctx),
                     );
                     match target {
-                        Some(t) if t.declarer.name == class && !t.method.is_runtime => {
+                        Some(t)
+                            if t.declarer.name == class
+                                && !t.method.is_runtime
+                                && !(self.monitors && t.method.is_synchronized) =>
+                        {
                             let callee = t.method.symbol.clone();
                             if calls.contains(&callee) {
                                 None
@@ -1101,6 +1114,31 @@ pub fn elide_guards(
     };
     erase_known_guards(ctx, plan, proof_checks, erase, &mut dropped_in, record);
     erase_dead_handlers(ctx, dropped_in);
+}
+
+/// The guards that [`elide_guards`] erases, which initialize nothing, found without changing
+/// anything.
+pub(crate) fn ready_guards(
+    ctx: &Context,
+    lifted: &LiftedProgram,
+    plan: &ClassInitPlan,
+) -> FxHashSet<Ptr<Operation>> {
+    struct Ready(FxHashSet<Ptr<Operation>>);
+    impl GuardVisitor for Ready {
+        fn guard(&mut self, op: Ptr<Operation>, _class: &str, known: bool) {
+            if known {
+                self.0.insert(op);
+            }
+        }
+        fn trigger(&mut self, _op: Ptr<Operation>, _class: &str, _known: bool) {}
+    }
+    let classes = function_classes(&lifted.metadata);
+    let mut ready = Ready(FxHashSet::default());
+    for (symbol, func) in functions_by_symbol(ctx, lifted.module) {
+        let own = function_class(&classes, &symbol);
+        walk_guards(ctx, func, &lifted.metadata, plan, own, &mut ready);
+    }
+    ready.0
 }
 
 /// Erases each guard in `erase`, whose class is ready where it stands. When `proof_checks`

@@ -2,11 +2,15 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
     sync::OnceLock,
 };
 
 use brolga_frontend::descriptor::{JvmType, parse_field_descriptor, parse_method_descriptor};
-use brolga_frontend::{Finding, FindingKind, SupertypeEdge, shown_names::member};
+use brolga_frontend::{
+    Allocates, AllocationStep, Finding, FindingKind, RUNTIME_GLUE_PACKAGE, SupertypeEdge,
+    is_library_class, shown, shown_names::member,
+};
 use ristretto_classfile::ClassFile;
 use serde_json::{Value, to_string_pretty as json_to_string_pretty, to_value as json_to_value};
 
@@ -15,6 +19,20 @@ const JDK_PACKAGES: &str = include_str!("../../../tests/status/jdk-packages.txt"
 const FEATURE_STATUSES: [&str; 4] = ["supported", "partial", "missing", "not planned"];
 const NEW_ISSUE_URL: &str = "https://github.com/brolgac/brolga/issues/new/choose";
 const PAGES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/explain_pages.rs"));
+/// The kind of a method that does not keep `@NoAllocation`. Each of its causes has a page of
+/// its own, in a file named by both without the colon.
+const ALLOCATION: &str = "Allocation";
+const ALLOCATION_CAUSES: &[&str] = &[
+    "Array",
+    "Boxing",
+    "CaughtException",
+    "ClassInitialization",
+    "Lambda",
+    "NewObject",
+    "Runtime",
+    "String",
+    "Varargs",
+];
 const MULTI_CAUSE_KINDS: &[&str] = &[
     "UnresolvedClass",
     "UnresolvedMethod",
@@ -27,11 +45,34 @@ const PAGES_WITH_OWN_ADVICE: &[&str] = &["Desktop", "GenericSignatures"];
 
 pub fn explain(name: Option<&str>) -> Result<String, String> {
     let Some(name) = name else {
-        let mut names: Vec<&str> = PAGES.iter().map(|(name, _)| *name).collect();
+        let mut names: Vec<&str> = PAGES
+            .iter()
+            .map(|(name, _)| *name)
+            .filter(|name| allocation_cause(name).is_none())
+            .collect();
         names.extend(MULTI_CAUSE_KINDS);
+        names.push(ALLOCATION);
         names.sort_unstable();
         return Ok(format!("Available explanations:\n{}\n", names.join("\n")));
     };
+    if name == ALLOCATION {
+        return Ok(format!(
+            "{name} has these causes:\n{}\n",
+            ALLOCATION_CAUSES.join("\n")
+        ));
+    }
+    if let Some(cause) = name
+        .strip_prefix(ALLOCATION)
+        .and_then(|rest| rest.strip_prefix(':'))
+        && ALLOCATION_CAUSES.contains(&cause)
+    {
+        let file = format!("{ALLOCATION}{cause}");
+        let (_, page) = PAGES
+            .iter()
+            .find(|(candidate, _)| *candidate == file)
+            .expect("every cause of an allocation has a page");
+        return Ok(format!("{page}\n"));
+    }
     if MULTI_CAUSE_KINDS.contains(&name) {
         let mut causes: Vec<&str> = catalog()
             .iter()
@@ -90,6 +131,12 @@ pub fn explain(name: Option<&str>) -> Result<String, String> {
     Err(format!(
         "Unknown explanation `{name}`. Closest names: {closest}"
     ))
+}
+
+/// The cause whose page is in the file `page`.
+fn allocation_cause(page: &str) -> Option<&str> {
+    page.strip_prefix(ALLOCATION)
+        .filter(|cause| ALLOCATION_CAUSES.contains(cause))
 }
 
 /// The lists of the pages that show the feature table, which follow the page's own text.
@@ -556,6 +603,9 @@ pub fn cause(kind: &FindingKind, parents: &Parents) -> Option<&'static str> {
 }
 
 pub fn kind_name(kind: &FindingKind, parents: &Parents) -> String {
+    if let FindingKind::Allocation { what, chain } = kind {
+        return format!("{ALLOCATION}:{}", what.kind_name(chain));
+    }
     let value = json_to_value(kind).expect("a finding kind serializes");
     let base = value["type"].as_str().expect("a finding kind has a type");
     match cause(kind, parents) {
@@ -652,6 +702,9 @@ fn gap_json_name(answer: &str) -> &str {
 }
 
 pub fn format_finding(finding: &Finding, parents: &Parents) -> String {
+    if let FindingKind::Allocation { what, chain } = &finding.kind {
+        return format_allocation(what, chain);
+    }
     let level = if finding.category == brolga_frontend::FindingCategory::Ignored {
         "warning"
     } else {
@@ -719,6 +772,144 @@ pub fn format_finding(finding: &Finding, parents: &Parents) -> String {
     out.push_str("\n  More: brolgac --explain ");
     out.push_str(&name);
     out
+}
+
+/// An allocation in a method marked `@NoAllocation`: the marked method and its line, the way to
+/// the allocation, and what to do instead.
+fn format_allocation(what: &Allocates, chain: &[AllocationStep]) -> String {
+    let cause = what.kind_name(chain);
+    let marked = chain.first().expect("a chain starts at the marked method");
+    let marked_name = step_name(marked);
+    let line = marked
+        .line
+        .map_or_else(String::new, |line| format!(", line {line}"));
+    let called = chain.len() > 1;
+    let headline = match what {
+        _ if cause == "ClassInitialization" => {
+            "a class initializer can run here and allocate memory on the heap".to_owned()
+        }
+        Allocates::Boxing { class } => {
+            format!(
+                "a primitive becomes {}, a new object on the heap",
+                with_article(short(class))
+            )
+        }
+        Allocates::Varargs { method } => format!("the call to {method} makes an array on the heap"),
+        Allocates::JoinedString => "joining strings makes a new String on the heap".to_owned(),
+        _ if called => "this call can allocate memory on the heap".to_owned(),
+        Allocates::Object { .. } => "this makes a new object on the heap".to_owned(),
+        Allocates::Array => "this makes a new array on the heap".to_owned(),
+        Allocates::Lambda => "a lambda that holds values is a new object on the heap".to_owned(),
+        Allocates::RuntimeCall { .. } => "this call can allocate memory on the heap".to_owned(),
+        Allocates::ClassObject { .. } => "this can make a Class object on the heap".to_owned(),
+        Allocates::CaughtException { .. } => {
+            "an exception that is caught here is a new object on the heap".to_owned()
+        }
+    };
+    let mut out = format!(
+        "error[{ALLOCATION}:{cause}]: {marked_name}{line}: {headline}, but the code is \
+         annotated as non-allocating\n  {marked_name} is marked @NoAllocation."
+    );
+    let last = match what {
+        Allocates::Object { class } => format!("a new object ({})", class.replace('/', ".")),
+        Allocates::Array => "a new array".to_owned(),
+        Allocates::Boxing { class } => format!("a new {}", short(class)),
+        Allocates::JoinedString => "joins strings".to_owned(),
+        Allocates::Lambda => "a lambda that holds values".to_owned(),
+        Allocates::Varargs { method } => format!("an array for the call to {method}"),
+        Allocates::RuntimeCall { member } => format!("{member} makes a new object"),
+        Allocates::ClassObject { class } => format!(
+            "the Class object of {}, made at its first use",
+            class.replace('/', ".")
+        ),
+        Allocates::CaughtException { exception } => {
+            format!("{} that is caught", with_article(short(exception)))
+        }
+    };
+    for (at, step) in chain.iter().enumerate().skip(1) {
+        // The library's glue between a call from C and its target says nothing to act on.
+        if step.class.starts_with(RUNTIME_GLUE_PACKAGE) && at + 1 < chain.len() {
+            continue;
+        }
+        let here = if is_library_class(&step.class) {
+            String::new()
+        } else {
+            step.line
+                .map_or_else(String::new, |line| format!(", line {line}"))
+        };
+        if let (Some(count), Some(called_as)) = (step.implementations, &step.called_as) {
+            let _ = write!(
+                out,
+                "\n  → {called_as} can run {count} implementations; this one allocates"
+            );
+        }
+        if step.initializer {
+            let _ = write!(
+                out,
+                "\n  → the initializer of {}, on first use of the class{here}",
+                step.class.replace('/', ".")
+            );
+        } else {
+            let _ = write!(out, "\n  → {}{here}", step_name(step));
+        }
+        if at + 1 == chain.len() {
+            let _ = write!(out, ": {last}");
+        }
+    }
+    if !called {
+        let _ = write!(out, "\n  Here: {last}.");
+    }
+    let has_step = |names: &[&str]| chain.iter().any(|s| names.contains(&s.method.as_str()));
+    let advice = match what {
+        _ if cause == "ClassInitialization" => {
+            Some("This counts even when something else has always initialized the class before.")
+        }
+        Allocates::Boxing { .. } => Some("Keep the value as a primitive."),
+        Allocates::Varargs { .. } => Some(
+            "The arguments of a method with \"...\" are put in a new array at each call.\n  \
+             Declare an overload that takes them one by one.",
+        ),
+        Allocates::JoinedString => {
+            Some("A string built to report an exception that leaves the method is not counted.")
+        }
+        _ if has_step(&["iterator", "listIterator"]) => {
+            Some("An index loop with get(i) makes no iterator.")
+        }
+        _ if chain
+            .iter()
+            .any(|s| s.class.ends_with("/AbstractStringBuilder")) =>
+        {
+            Some(
+                "A builder's first capacity does not change this: the compiler does not prove that \
+                 it never grows.",
+            )
+        }
+        _ => None,
+    };
+    if let Some(advice) = advice {
+        let _ = write!(out, "\n  {advice}");
+    }
+    let _ = write!(out, "\n  More: brolgac --explain {ALLOCATION}:{cause}");
+    out
+}
+
+fn with_article(noun: &str) -> String {
+    let article = if noun.starts_with(['A', 'E', 'I', 'O']) {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} {noun}")
+}
+
+fn short(class: &str) -> &str {
+    class.rsplit('/').next().expect("a class has a name")
+}
+
+/// A step's method as a report names it.
+fn step_name(step: &AllocationStep) -> String {
+    let shown = shown(&step.class, &step.method, &step.descriptor);
+    shown.member(&shown.owner.replace('/', "."), "")
 }
 
 /// What a finding says when `class`, which the program's class path lacks, is why.
@@ -1975,9 +2166,15 @@ mod tests {
         let pages: BTreeSet<_> = PAGES.iter().map(|(name, _)| *name).collect();
         for kind in public_kinds() {
             assert!(
-                pages.contains(kind.as_str()) || MULTI_CAUSE_KINDS.contains(&kind.as_str()),
+                pages.contains(kind.as_str())
+                    || MULTI_CAUSE_KINDS.contains(&kind.as_str())
+                    || kind == ALLOCATION,
                 "no page for {kind}"
             );
+        }
+        for cause in ALLOCATION_CAUSES {
+            let page = format!("{ALLOCATION}{cause}");
+            assert!(pages.contains(page.as_str()), "no page for {page}");
         }
         for entry in catalog() {
             assert!(

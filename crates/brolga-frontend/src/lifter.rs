@@ -26,7 +26,7 @@ use pliron::{
     value::{DefiningEntity, Value},
 };
 use ristretto_classfile::{
-    ClassFile, Constant, ConstantPool, Method, MethodAccessFlags, ReferenceKind,
+    ClassAccessFlags, ClassFile, Constant, ConstantPool, Method, MethodAccessFlags, ReferenceKind,
     attributes::{ArrayType, Attribute, Instruction},
 };
 
@@ -37,7 +37,7 @@ use crate::{
     descriptor::{
         JvmType, MethodSignature, element_class, parse_field_descriptor, parse_method_descriptor,
     },
-    facts::{ClassFacts, StaticValue, is_package_info},
+    facts::{ClassFacts, NO_ALLOCATION_CLASS, StaticValue, is_package_info},
     finding::{
         BytecodeSite, CallKind, CheckedClassInfo, CheckedMethodInfo, CodeOffsets, ConstantKind,
         EnumLabelDefect, Finding, FindingKind, FindingLocation, MethodId, extract_line_table,
@@ -863,6 +863,28 @@ fn facts_of(cf: &ClassFile, known: Option<ClassFacts>) -> Result<ClassFacts, Fro
     }
 }
 
+/// Drops the program's copies of the contract annotations. A program that was compiled against
+/// one carries its class file, which says nothing the library's does not.
+fn without_contract_copies<'c>(
+    library: &[ClassFacts],
+    class_files: Vec<ProgramClass<'c>>,
+) -> Result<Vec<ProgramClass<'c>>, FrontendError> {
+    let mut defined = library
+        .iter()
+        .any(|class| class.info.name == NO_ALLOCATION_CLASS);
+    let mut rest = Vec::with_capacity(class_files.len());
+    for class in class_files {
+        if class.0.class_name()?.to_rust_string() == NO_ALLOCATION_CLASS
+            && class.0.access_flags.contains(ClassAccessFlags::ANNOTATION)
+            && std::mem::replace(&mut defined, true)
+        {
+            continue;
+        }
+        rest.push(class);
+    }
+    Ok(rest)
+}
+
 /// Splits the generated classes that replace an indexed library class from `class_files`: each
 /// such class with the library slot it takes. Only the [`REPLACEABLE`] classes are replaced.
 #[allow(
@@ -992,6 +1014,7 @@ fn load_program<'c>(
     let mut known = known;
     let set_aside = std::mem::take(&mut known.set_aside);
     let class_files = known.pair_with(class_files)?;
+    let class_files = without_contract_copies(&facts, class_files)?;
     let (replacements, class_files) = take_library_replacements(&facts, class_files)?;
     let mut replaced = Vec::with_capacity(replacements.len());
     for (slot, (cf, known)) in replacements {
