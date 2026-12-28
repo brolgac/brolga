@@ -11,6 +11,7 @@ import java.net.ConnectException;
 import java.net.CookieHandler;
 import java.net.HttpRetryException;
 import java.net.HttpURLConnection;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.MalformedURLException;
@@ -69,6 +70,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
     private static final boolean KEEP_ALIVE =
             !"false".equalsIgnoreCase(System.getProperty("http.keepAlive"));
     private static final String AGENT = agent();
+    private static final boolean NO_BASIC_TO_PROXY = Settings.noBasicToProxy();
 
     private static String agent() {
         String java = "Java/" + System.getProperty("java.version");
@@ -79,8 +81,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
     /** Set by the program without effect, as on the JVM (probe {@code UcRestricted}). */
     private static final Set<String> DROPPED = Set.of("access-control-request-headers",
             "access-control-request-method", "content-length", "content-transfer-encoding",
-            "host", "keep-alive", "origin", "trailer", "transfer-encoding", "upgrade", "via",
-            "proxy-authorization");
+            "host", "keep-alive", "origin", "trailer", "transfer-encoding", "upgrade", "via");
 
     /** Held while the request goes out and its answer is awaited. */
     private final ReentrantLock exchange = new ReentrantLock();
@@ -108,6 +109,20 @@ public final class UrlHttpConnection extends HttpURLConnection {
      * fields and authenticator stay as they are, also if that failed.
      */
     private boolean tried;
+
+    /**
+     * The proxy of the first head, which alone gets the program's {@code Proxy-Authorization}; null
+     * once a head was for another route, or if the first one was direct.
+     */
+    private InetSocketAddress trusted;
+    /** Whether a head was made, which settled {@link #trusted}. */
+    private boolean routed;
+
+    /**
+     * The cookie fields of the request now going out, the handler's with the program's own behind
+     * them, or null if the handler was not asked.
+     */
+    private List<String> handlers;
 
     /** The body that is kept until the answer is asked for. */
     private ByteArrayOutputStream kept;
@@ -440,8 +455,9 @@ public final class UrlHttpConnection extends HttpURLConnection {
     // The exchange.
 
     /**
-     * The head, with the framing of a body of {@code length} bytes, or -1 for chunks. The cookie
-     * handler is asked here.
+     * The head for the route of the connection now held, with the framing of a body of
+     * {@code length} bytes, or -1 for chunks. The cookie handler is asked if {@link #handlers} is
+     * null.
      */
     private byte[] requestHead(boolean body, long length) throws IOException {
         String file = url.getFile();
@@ -462,6 +478,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
             target = "http://" + host + file;
         }
         List<String> fields = new ArrayList<>(programs());
+        restrictProxyLogin(fields);
         Set<String> named = new HashSet<>();
         for (int i = 0; i < fields.size(); i += 2) {
             named.add(fields.get(i).toLowerCase(Locale.ROOT));
@@ -483,10 +500,19 @@ public final class UrlHttpConnection extends HttpURLConnection {
         }
         String request = method + " " + target + " HTTP/1.1";
         CookieHandler cookies = CookieHandler.getDefault();
-        List<String> added = cookies == null ? null : cookies(cookies, request, fields);
+        if (handlers != null) {
+            // They hold the program's own, except one without a value, which stays in its place.
+            for (String name : new String[] {"Cookie", "Cookie2"}) {
+                if (programs(name) != null) {
+                    remove(fields, name);
+                }
+            }
+        } else if (cookies != null) {
+            handlers = cookies(cookies, request, fields);
+        }
         authenticate(fields);
-        if (added != null) {
-            fields.addAll(added);
+        if (handlers != null) {
+            fields.addAll(handlers);
         }
         if (body) {
             if (!method.equals("PUT")) {
@@ -507,6 +533,32 @@ public final class UrlHttpConnection extends HttpURLConnection {
             text.append("\r\n");
         }
         return text.append("\r\n").toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** Takes the program's proxy login out of a head that may not carry it. */
+    private void restrictProxyLogin(List<String> fields) {
+        if (!routed || !isSameProxy(trusted, via)) {
+            trusted = routed ? null : via;
+            routed = true;
+        }
+        for (int i = fields.size() - 2; i >= 0; i -= 2) {
+            String value = fields.get(i + 1);
+            if (fields.get(i).equalsIgnoreCase("Proxy-Authorization") && (trusted == null
+                    || NO_BASIC_TO_PROXY && value != null
+                            && Authentication.isBasic(value.strip()))) {
+                fields.remove(i + 1);
+                fields.remove(i);
+            }
+        }
+    }
+
+    /** Also compares the IPv6 scopes, which {@code equals} leaves out: each is another host's. */
+    private static boolean isSameProxy(InetSocketAddress one, InetSocketAddress other) {
+        return Objects.equals(one, other) && (one == null || scope(one) == scope(other));
+    }
+
+    private static int scope(InetSocketAddress of) {
+        return of.getAddress() instanceof Inet6Address six ? six.getScopeId() : 0;
     }
 
     private static void add(List<String> fields, String name, String value) {
@@ -614,9 +666,15 @@ public final class UrlHttpConnection extends HttpURLConnection {
                 replace(fields, "Authorization", server.field);
             }
         }
-        if (via != null) {
+        if (via == null) {
+            // What was on trial with a proxy is not proven by a direct answer.
+            proxied.field = null;
+            proxied.fresh = null;
+        } else {
             known.sendAhead(proxied, UrlCredentials.proxy(via.toString()));
             if (proxied.field != null) {
+                // The authenticator's login stands in for the program's own.
+                remove(fields, "Proxy-authorization");
                 add(fields, "Proxy-authorization", proxied.field);
             }
         }
@@ -705,12 +763,14 @@ public final class UrlHttpConnection extends HttpURLConnection {
             used = open(false);
         }
         try {
+            handlers = null;
             byte[] request = requestHead(true, length);
             // A connection that ended while it waited has had nothing of this request.
             if (!used.ask()) {
                 drop(used);
                 used = open(true);
                 used.ask();
+                request = requestHead(true, length);
             }
             used.write(request, 0, request.length);
         } catch (IOException | RuntimeException failed) {
@@ -896,7 +956,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
     /** Whether there are credentials for a Basic challenge of this answer. */
     private boolean authenticates() {
         boolean proxy = responseCode == HTTP_PROXY_AUTH && via != null;
-        if (!proxy && responseCode != HTTP_UNAUTHORIZED) {
+        if (proxy ? NO_BASIC_TO_PROXY : responseCode != HTTP_UNAUTHORIZED) {
             return false;
         }
         String name = proxy ? "Proxy-Authenticate" : "WWW-Authenticate";
@@ -951,7 +1011,6 @@ public final class UrlHttpConnection extends HttpURLConnection {
             left.add("authorization");
             left.add("cookie");
             left.add("cookie2");
-            left.add("proxy-authorization");
         }
         url = next;
         redirected = true;
@@ -986,25 +1045,32 @@ public final class UrlHttpConnection extends HttpURLConnection {
             return;
         }
         byte[] body = kept == null ? null : kept.toByteArray();
-        byte[] request = null;
+        handlers = null;
         int limit = getReadTimeout();
         Connection used;
         AnswerReader reader;
         boolean keep = !asksToClose();
+        // Whether a kept connection had already ended.
+        boolean stale = false;
         // A GET or HEAD that gets no byte of an answer is sent once more.
         for (boolean again = false;;) {
             used = held();
             if (used == null) {
-                used = open(again);
+                used = open(again || stale);
             }
-            // Once, so that the cookie handler is asked once.
-            if (request == null) {
-                request = requestHead(body != null, body == null ? 0 : body.length);
-            }
+            // For each attempt, which may take another route.
+            byte[] request = requestHead(body != null, body == null ? 0 : body.length);
             reader = new AnswerReader(used);
             boolean begun = false;
             // False when bytes or the end came before anything was asked.
-            if (used.ask()) {
+            boolean asked = used.ask();
+            // Nothing was sent then, so any method may go on a new connection.
+            if (!asked && !stale && disconnects == seen) {
+                stale = true;
+                drop(used);
+                continue;
+            }
+            if (asked) {
                 try {
                     used.write(request, 0, request.length);
                     // A kept body does not wait for 100 Continue (fixture UrlHttpContinue).

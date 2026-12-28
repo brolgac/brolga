@@ -83,6 +83,12 @@ final class Message {
                 if (proxy == null && name.regionMatches(true, 0, "Proxy-", 0, 6)) {
                     continue;
                 }
+                // A disabled scheme is not sent to a proxy, also in a field of the program's.
+                if (proxy != null && Client.NO_BASIC_TO_PROXY
+                        && name.equalsIgnoreCase("Proxy-Authorization")
+                        && Authentication.isBasic(value.strip())) {
+                    continue;
+                }
                 if (Settings.isRestricted(name)) {
                     throw new IllegalArgumentException("restricted header name: \"" + name + "\"");
                 }

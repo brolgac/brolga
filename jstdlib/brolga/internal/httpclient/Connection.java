@@ -193,7 +193,7 @@ final class Connection implements Runnable, ByteSource {
             if (!asked) {
                 try {
                     // Under the lock, by the class's invariant.
-                    early = input.available() > 0;
+                    early = ((ReadWait) input).readable();
                 } catch (IOException failed) {
                     early = true;
                 }

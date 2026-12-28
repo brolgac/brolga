@@ -1786,6 +1786,7 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     static_rt(NATIVE_SOCKETS, "read", "(J[BIIIZ)I", "jrt_net_read"),
     static_rt(NATIVE_SOCKETS, "write", "(J[BIIZ)I", "jrt_net_write"),
     static_rt(NATIVE_SOCKETS, "available", "(J)I", "jrt_net_available"),
+    static_rt(NATIVE_SOCKETS, "readable", "(J)I", "jrt_net_readable"),
     static_rt(NATIVE_SOCKETS, "close", "(J)I", "jrt_net_close"),
     static_rt(NATIVE_SOCKETS, "name", "(JZ[B[I)I", "jrt_net_name"),
     static_rt(NATIVE_SOCKETS, "setOption", "(JII)I", "jrt_net_set_option"),

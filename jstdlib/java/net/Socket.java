@@ -504,6 +504,12 @@ public class Socket implements java.io.Closeable {
         }
 
         @Override
+        public boolean readable() throws IOException {
+            socket.ensureReadable();
+            return ended || reset || inputShutdown || socket.readable();
+        }
+
+        @Override
         public int available() throws IOException {
             socket.ensureReadable();
             return ended || reset || inputShutdown ? 0 : socket.available();

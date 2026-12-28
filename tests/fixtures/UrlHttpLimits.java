@@ -79,18 +79,19 @@ public class UrlHttpLimits {
     }
 
     public static void main(String[] args) throws Exception {
-        System.setProperty("http.keepAlive.time.server", "1");
-        System.setProperty("http.keepAlive.time.proxy", "4");
+        // Each pause is 1.5 seconds or more from its limit, as a busy machine is late.
+        System.setProperty("http.keepAlive.time.server", "2");
+        System.setProperty("http.keepAlive.time.proxy", "7");
         twice("the server's property, soon", "", 200, false);
-        twice("the server's property, later", "", 2000, false);
-        twice("the proxy's property, soon", "", 2000, true);
-        twice("the proxy's property, later", "", 5500, true);
+        twice("the server's property, later", "", 3500, false);
+        twice("the proxy's property, soon", "", 3500, true);
+        twice("the proxy's property, later", "", 8500, true);
         var named = "\r\nConnection: keep-alive\r\nKeep-Alive: ";
-        twice("a longer time stated", named + "max=9, TIMEOUT=30", 2000, false);
+        twice("a longer time stated", named + "max=9, TIMEOUT=30", 3500, false);
         twice("no time at all stated", named + "timeout=0", 200, false);
         twice("no number stated", named + "timeout=x", 200, false);
         // Without Connection naming it, the field is not for this connection.
-        twice("a time that Connection does not name", "\r\nKeep-Alive: timeout=30", 2000, false);
+        twice("a time that Connection does not name", "\r\nKeep-Alive: timeout=30", 3500, false);
         Authenticator.setDefault(new Authenticator() {
             @Override
             protected PasswordAuthentication getPasswordAuthentication() {

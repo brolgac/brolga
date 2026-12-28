@@ -9,4 +9,10 @@ public interface ReadWait {
      * read.
      */
     void awaitReadable() throws IOException;
+
+    /**
+     * Whether a read would not wait, without waiting to see: there are bytes, the end of the
+     * stream or an error.
+     */
+    boolean readable() throws IOException;
 }

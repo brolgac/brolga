@@ -38,6 +38,9 @@ final class Client extends HttpClient {
     final Cookies cookies;
     /** Null without an authenticator. */
     final Authentication authentication;
+    /** Read once, as the first client is built. */
+    static final boolean NO_BASIC_TO_PROXY = Settings.noBasicToProxy();
+
     /** The builder's selector, or null. */
     private final ProxySelector named;
     /** The one that is asked: the default is taken as the client is built (probe `HcProxy`). */
