@@ -9121,3 +9121,48 @@ verdict = "forced"
 ground = "documentation"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
 reason = "The API explicitly calls for fetching via the single-argument overload and screening for a first match or null. UrlConnectionState traces that call."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/ZoneTable.java"
+method = "ZoneTable.Reader.offsets(int)"
+sha256 = "d60f34b3345101e8808b2354a19280d4f487021b0c21399b8613b80e607506a8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The writer emits a base offset followed by one per change. Filling a counted array from a cursor is routine and matches the adjacent epochSeconds reader."
+
+[[verdict]]
+file = "jstdlib/java/lang/ClassLoader.java"
+method = "ClassLoader.resources(String)"
+sha256 = "c81384e1fed2f4949ae04fd5db3e8e8a0552bd730ab009c3aba6c4aa2d9e556d"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Java 25 requires a deferred getResources and the wrapped IOException. The fixture ResourceUrls shows a sequential source of unknown size with exactly NONNULL and IMMUTABLE. The adapters are idiomatic."
+
+[[verdict]]
+file = "jstdlib/java/time/zone/TzdbZoneRulesProvider.java"
+method = "TzdbZoneRulesProvider.offsets(int[])"
+sha256 = "1cf46fe8c1a96823b6c1ab359a3b9f232fc9e24962b274a046c29f4a642d4337"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "A one-to-one conversion from seconds to ZoneOffset preserves the indices needed by both transition lists. The loop is a conventional array map."
+
+[[verdict]]
+file = "jstdlib/java/time/zone/TzdbZoneRulesProvider.java"
+method = "TzdbZoneRulesProvider.transitions(long[],ZoneOffset[])"
+sha256 = "8d91aab1934e4d5195261b7a0c98f8acdf870f3056bf3f6944efa129761c4487"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "ZoneOffsetTransition.of requires local time at the before offset and zero nanos. The writer places the base first, so adjacent offsets supply the before and after values."
+
+[[verdict]]
+file = "jstdlib/java/util/RegionTimeZone.java"
+method = "RegionTimeZone.unshifted(long)"
+sha256 = "0f60eecf716d5be319d902ab55dae29fc256279f3a131dce49993054395cb53c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The sign test is the standard check for overflow in a signed subtraction. It covers shifted times near either end of a long."
