@@ -5350,7 +5350,7 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 440 } else { 439 }]> =
+    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 441 } else { 440 }]> =
         OnceLock::new();
     SPECS.get_or_init(|| {
         [
@@ -5637,6 +5637,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             rt3("jrt_net_urgent", net::jrt_net_urgent, MayThrow::No).switching(),
             rt2("jrt_net_shutdown", net::jrt_net_shutdown, MayThrow::No),
             rt1("jrt_net_available", net::jrt_net_available, MayThrow::No),
+            rt1("jrt_net_readable", net::jrt_net_readable, MayThrow::No),
             rt1("jrt_net_close", net::jrt_net_close, MayThrow::No).switching(),
             rt4("jrt_net_name", net::jrt_net_name, MayThrow::No),
             rt3("jrt_net_set_option", net::jrt_net_set_option, MayThrow::No),

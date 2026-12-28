@@ -66,6 +66,9 @@ public final class NativeSockets {
 
     public static native int available(long socket);
 
+    /** 1 if a read would not wait, also at the end of the stream and after an error, else 0. */
+    public static native int readable(long socket);
+
     /** Returns -ENOMEM when no thread could be had for a close that lingers. */
     public static native int close(long socket);
 

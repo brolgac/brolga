@@ -1,0 +1,279 @@
+== the proxy dies, then direct, GET
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  connectFailed /two
+  /two: 200 from origin
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 from origin
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got GET http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  origin got GET /two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Connection: keep-alive | Cookie: handled=1;own=1
+  origin got GET /three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Connection: keep-alive | Cookie: handled=1;own=1
+== the proxy dies, then direct, HEAD
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  connectFailed /two
+  /two: 200 
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got HEAD http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  origin got HEAD /two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Connection: keep-alive | Cookie: handled=1;own=1
+  origin got HEAD /three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Connection: keep-alive | Cookie: handled=1;own=1
+== the proxy dies, then direct, kept
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  /two: ! SocketException
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 from origin
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got POST http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 4 BODY kept
+  origin got POST /three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Connection: keep-alive | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 4 BODY kept
+== the proxy dies, then direct, fixed
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  /two: ! SocketException
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 from origin
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got POST http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 5 BODY fixed
+  origin got POST /three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Connection: keep-alive | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 5 BODY fixed
+== the proxy dies, then direct, chunked
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  /two: ! SocketException
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 from origin
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got POST http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Transfer-Encoding: chunked BODY chunked
+  origin got POST /three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Connection: keep-alive | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Transfer-Encoding: chunked BODY chunked
+== the proxy dies, then open, GET
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  connectFailed /two
+  /two: 200 from second
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 from second
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got GET http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  second got GET http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  second got GET http://origin/three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+== the proxy dies, then open, HEAD
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  connectFailed /two
+  /two: 200 
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got HEAD http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  second got HEAD http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  second got HEAD http://origin/three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+== the proxy dies, then open, kept
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  /two: ! SocketException
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 from second
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got POST http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 4 BODY kept
+  second got POST http://origin/three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 4 BODY kept
+== the proxy dies, then open, fixed
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  /two: ! SocketException
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 from second
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got POST http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 5 BODY fixed
+  second got POST http://origin/three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 5 BODY fixed
+== the proxy dies, then open, chunked
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  /two: ! SocketException
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 from second
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got POST http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Transfer-Encoding: chunked BODY chunked
+  second got POST http://origin/three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Transfer-Encoding: chunked BODY chunked
+== the proxy dies, then login, GET
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  connectFailed /two
+  asked for second
+  connectFailed /two
+  cookies asked for /two
+  /two: 200 from second
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 from second
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got GET http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  second got GET http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  second got GET http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic c2Vjb25kOnNlY3JldC1zZWNvbmQ= | Cookie: handled=1;own=1
+  second got GET http://origin/three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic c2Vjb25kOnNlY3JldC1zZWNvbmQ= | Cookie: handled=1;own=1
+== the proxy dies, then login, HEAD
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  connectFailed /two
+  asked for second
+  connectFailed /two
+  cookies asked for /two
+  /two: 200 
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got HEAD http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  second got HEAD http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  second got HEAD http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic c2Vjb25kOnNlY3JldC1zZWNvbmQ= | Cookie: handled=1;own=1
+  second got HEAD http://origin/three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic c2Vjb25kOnNlY3JldC1zZWNvbmQ= | Cookie: handled=1;own=1
+== the proxy dies, then login, kept
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  /two: ! SocketException
+  connectFailed /three
+  cookies asked for /three
+  asked for second
+  connectFailed /three
+  cookies asked for /three
+  /three: 200 from second
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got POST http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 4 BODY kept
+  second got POST http://origin/three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 4 BODY kept
+  second got POST http://origin/three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic c2Vjb25kOnNlY3JldC1zZWNvbmQ= | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 4 BODY kept
+== the proxy dies, then login, fixed
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  /two: ! SocketException
+  connectFailed /three
+  cookies asked for /three
+  /three: 407 null
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got POST http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 5 BODY fixed
+  second got POST http://origin/three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Content-Length: 5 BODY fixed
+== the proxy dies, then login, chunked
+  asked for first
+  /one: 200 from first
+  cookies asked for /two
+  /two: ! SocketException
+  connectFailed /three
+  cookies asked for /three
+  /three: 407 null
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  first got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1
+  first got POST http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic Zmlyc3Q6c2VjcmV0LWZpcnN0 | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Transfer-Encoding: chunked BODY chunked
+  second got POST http://origin/three HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1 | Content-type: application/x-www-form-urlencoded | Transfer-Encoding: chunked BODY chunked
+== a login on trial, then a direct connection, then the proxy again
+  cookies asked for /trial
+  asked for trial
+  cookies asked for /trial
+  /trial: 200 from origin
+  cookies asked for /after
+  asked for trial
+  cookies asked for /after
+  /after: 200 from trial
+  trial got GET http://origin/trial HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  trial got GET http://origin/trial HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic dHJpYWw6c2VjcmV0LXRyaWFs | Cookie: handled=1;own=1
+  origin got GET /trial HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Connection: keep-alive | Cookie: handled=1;own=1
+  trial got GET http://origin/after HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  trial got GET http://origin/after HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic dHJpYWw6c2VjcmV0LXRyaWFs | Cookie: handled=1;own=1
+== a login on trial, then another proxy, then the first again
+  cookies asked for /trial
+  asked for tried
+  cookies asked for /trial
+  /trial: 200 from other
+  cookies asked for /after
+  asked for tried
+  cookies asked for /after
+  /after: 200 from tried
+  tried got GET http://origin/trial HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  tried got GET http://origin/trial HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic dHJpZWQ6c2VjcmV0LXRyaWVk | Cookie: handled=1;own=1
+  other got GET http://origin/trial HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  tried got GET http://origin/after HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  tried got GET http://origin/after HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic dHJpZWQ6c2VjcmV0LXRyaWVk | Cookie: handled=1;own=1
+== a login on trial, then another proxy with a login, then the first again
+  cookies asked for /trial
+  asked for tried
+  cookies asked for /trial
+  asked for other
+  cookies asked for /trial
+  /trial: 200 from other
+  cookies asked for /after
+  asked for tried
+  cookies asked for /after
+  /after: 200 from tried
+  tried got GET http://origin/trial HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  tried got GET http://origin/trial HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic dHJpZWQ6c2VjcmV0LXRyaWVk | Cookie: handled=1;own=1
+  other got GET http://origin/trial HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  other got GET http://origin/trial HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic b3RoZXI6c2VjcmV0LW90aGVy | Cookie: handled=1;own=1
+  tried got GET http://origin/after HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  tried got GET http://origin/after HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Proxy-authorization: Basic dHJpZWQ6c2VjcmV0LXRyaWVk | Cookie: handled=1;own=1
+== the program's own login, the proxy dies, then direct
+  /one: 200 from given
+  cookies asked for /two
+  connectFailed /two
+  /two: 200 from origin
+  given got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | Proxy-Authorization: Basic bWluZQ== | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  given got GET http://origin/two HTTP/1.1 | Proxy-Extra: mine | Proxy-Authorization: Basic bWluZQ== | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  origin got GET /two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Connection: keep-alive | Cookie: handled=1;own=1
+== the program's own login, the proxy dies, then open
+  /one: 200 from given
+  cookies asked for /two
+  connectFailed /two
+  /two: 200 from another
+  given got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | Proxy-Authorization: Basic bWluZQ== | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  given got GET http://origin/two HTTP/1.1 | Proxy-Extra: mine | Proxy-Authorization: Basic bWluZQ== | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  another got GET http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+== the program's own login, one IPv6 address in two scopes
+  /one: 200 from scoped
+  cookies asked for /two
+  /two: 200 from scoped
+  scoped got GET http://origin/one HTTP/1.1 | Proxy-Extra: mine | Proxy-Authorization: Basic bWluZQ== | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  scoped got GET http://origin/two HTTP/1.1 | Proxy-Extra: mine | Proxy-Authorization: Basic bWluZQ== | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+  scoped got GET http://origin/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: origin | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1
+== a direct connection ends, then a proxy
+  /one: 200 from dropping
+  cookies asked for /two
+  /two: 200 from later
+  dropping got GET /one HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: dropping | Accept: */* | Connection: keep-alive | Cookie: handled=1;own=1
+  dropping got GET /two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: dropping | Accept: */* | Connection: keep-alive | Cookie: handled=1;own=1
+  later got GET http://dropping/two HTTP/1.1 | Proxy-Extra: mine | User-Agent: Java/V | Host: dropping | Accept: */* | Proxy-Connection: keep-alive | Cookie: handled=1;own=1

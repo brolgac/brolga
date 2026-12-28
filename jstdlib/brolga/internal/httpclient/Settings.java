@@ -29,6 +29,19 @@ final class Settings {
         return value <= 0 ? Long.MAX_VALUE : value;
     }
 
+    /** Whether {@code jdk.http.auth.proxying.disabledSchemes} names Basic, as it is now. */
+    static boolean noBasicToProxy() {
+        String text = System.getProperty("jdk.http.auth.proxying.disabledSchemes");
+        if (text != null) {
+            for (String name : Grammar.split(text, ',')) {
+                if (name.strip().equalsIgnoreCase("basic")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static final Set<String> RESTRICTED =
             Set.of("connection", "content-length", "expect", "host", "upgrade");
 
