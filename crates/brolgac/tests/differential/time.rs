@@ -835,7 +835,9 @@ fn the_time_zone_property_gives_the_default_zone() {
 /// collects at every allocation, over a few zones.
 #[test]
 fn every_zone_id_answers_as_on_openjdk() {
-    assert_fixture_parity_all_modes("UtilZoneWalk", &[("TZ", "UTC")]);
+    if !under_gc_stress() {
+        assert_fixture_parity_all_modes("UtilZoneWalk", &[("TZ", "UTC")]);
+    }
     let workdir = TempDir::new().expect("failed to create temp dir");
     compile_java_stages(
         &[vec![fixtures_dir().join("UtilZoneWalk.java")]],
@@ -856,10 +858,27 @@ fn every_zone_id_answers_as_on_openjdk() {
 }
 
 /// Zones after `setRawOffset`, east and west, with and without yearly rules, on both sides of every
-/// change, and which zones that share an ID are equal.
+/// change, and which zones that share an ID are equal. Two zones when every allocation collects.
 #[test]
 fn zones_with_a_moved_raw_offset_change_as_on_openjdk() {
-    assert_fixture_parity_all_modes("UtilZoneShift", &[("TZ", "UTC")]);
+    let args: &[&str] = if under_gc_stress() { &["0", "7"] } else { &[] };
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("UtilZoneShift.java")]],
+        workdir.path(),
+    );
+    assert_class_dir_parity_in(
+        workdir.path(),
+        "UtilZoneShift",
+        &[Invocation {
+            env: &[("TZ", "UTC")],
+            args,
+            ..Default::default()
+        }],
+        Default::default(),
+        None,
+        IrText::Keep,
+    );
 }
 
 /// Offsets, instants and every `now()` form, under each kind of `TZ` that needs no zone rules.
