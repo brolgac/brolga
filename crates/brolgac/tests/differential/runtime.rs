@@ -8921,6 +8921,22 @@ fn the_http_client_links_only_what_a_program_asks_for() {
     }
 }
 
+/// The default zone and the text of a date need no `java.time`.
+#[test]
+fn the_default_time_zone_links_no_java_time() {
+    let work = TempDir::new().expect("temp dir");
+    for (class, body) in [
+        ("ZoneName", "java.util.TimeZone.getDefault().getID()"),
+        ("DateText", "new java.util.Date().toString()"),
+    ] {
+        let source = format!(
+            "public class {class} {{ public static void main(String[] args) {{ \
+             System.out.println({body}); }} }}"
+        );
+        assert_links_no(work.path(), class, &source, &["jm_java_time_"]);
+    }
+}
+
 /// Fails where the program's executable holds a compiled method whose name has one of `absent`.
 fn assert_links_no(work: &Path, class: &str, source: &str, absent: &[&str]) {
     use object::{Object, ObjectSymbol};

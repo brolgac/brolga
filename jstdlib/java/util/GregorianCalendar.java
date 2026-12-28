@@ -759,8 +759,8 @@ public class GregorianCalendar extends Calendar {
         long day = Math.floorDiv(time, DAY) + Math.floorDiv(localPart, DAY);
         long local = day * DAY + hour * 3_600_000L + Math.floorMod(localPart, 3_600_000L);
         long utc = zone.localToUtc(local);
-        if (amount < 0 && Math.floorMod(utc + zone.getOffset(utc), DAY) / 3_600_000L != hour) {
-            utc = local - zone.getOffset(utc);
+        if (amount < 0 && Math.floorMod(utc + zone.localOffset(utc), DAY) / 3_600_000L != hour) {
+            utc = local - zone.localOffset(utc);
         }
         int[] kept = fields.clone();
         // Set offsets are dropped, and the fields computed, even where the time does not move.

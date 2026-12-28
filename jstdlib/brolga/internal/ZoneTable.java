@@ -1,17 +1,7 @@
 package brolga.internal;
 
-import java.time.DayOfWeek;
-import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.Month;
-import java.time.ZoneOffset;
-import java.time.zone.ZoneOffsetTransition;
-import java.time.zone.ZoneOffsetTransitionRule;
-import java.time.zone.ZoneRules;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -19,7 +9,8 @@ import java.util.Set;
  * The IANA time zone database, from the table the runtime carries. scripts/zone_table.py
  * builds that table from the database's source files and documents its layout. Each rule set is in
  * the form the JDK's Serialized Form page gives for {@code ZoneRules.writeReplace}, after the type
- * byte. Rules are read on first use and kept.
+ * byte. This is the one reader of those sets: it gives {@link ZoneData}, in numbers, so that
+ * reading a zone links no {@code java.time} class. A set is read on first use and kept.
  *
  * <p>The built-in {@code ZoneRulesProvider} reads its zones from here. So do {@code TimeZone} and
  * the default zone, which on the JDK know only these zones: reading them here leaves
@@ -32,7 +23,8 @@ public final class ZoneTable {
 
     /** Where each zone's rule set starts in the table. */
     private static final Map<String, Integer> STARTS = new HashMap<>();
-    private static final Map<String, ZoneRules> RULES = new HashMap<>();
+    /** The sets read so far, by where they start: IDs with one set share it. */
+    private static final Map<Integer, ZoneData> SETS = new HashMap<>();
 
     static {
         TABLE = new byte[size()];
@@ -68,18 +60,23 @@ public final class ZoneTable {
         return Collections.unmodifiableSet(STARTS.keySet());
     }
 
-    /** The rules of a zone, or null when the table has no such zone. */
-    public static ZoneRules rules(String zoneId) {
+    /** The rule set of a zone, or null when the table has no such zone. */
+    public static ZoneData data(String zoneId) {
         Integer start = STARTS.get(zoneId);
         if (start == null) {
             return null;
         }
-        return RULES.computeIfAbsent(zoneId, id -> new Reader(TABLE, start).zoneRules());
+        ZoneData data = SETS.get(start);
+        if (data == null) {
+            data = new Reader(TABLE, start).zoneData();
+            SETS.put(start, data);
+        }
+        return data;
     }
 
     /**
      * The standard offset in seconds of a zone the table has, at an instant, as its rules'
-     * {@code getStandardOffset} gives it. It reads the table without building the rules, so a
+     * {@code getStandardOffset} gives it. It reads the table without keeping the set, so a
      * query over every zone stays cheap.
      */
     public static int standardOffsetSeconds(String zoneId, long epochSecond) {
@@ -128,17 +125,16 @@ public final class ZoneTable {
         // Each count is written once, before the transitions. The offsets after them number one
         // more, a base offset and the offset after each transition, because every set in the
         // table reads to its end that way (tests/probes/ZoneTableLayout.py).
-        ZoneRules zoneRules() {
+        ZoneData zoneData() {
             long[] standardTransitions = epochSeconds(i32());
-            ZoneOffset[] standardOffsets = offsets(standardTransitions.length + 1);
-            long[] savingsTransitions = epochSeconds(i32());
-            ZoneOffset[] wallOffsets = offsets(savingsTransitions.length + 1);
-            List<ZoneOffsetTransitionRule> lastRules = new ArrayList<>();
-            for (int i = u8(); i > 0; i--) {
-                lastRules.add(rule());
+            int[] standardOffsets = offsets(standardTransitions.length + 1);
+            long[] transitions = epochSeconds(i32());
+            int[] offsets = offsets(transitions.length + 1);
+            int[] rules = new int[u8() * ZoneData.RULE];
+            for (int at = 0; at < rules.length; at += ZoneData.RULE) {
+                rule(rules, at);
             }
-            return ZoneRules.of(standardOffsets[0], wallOffsets[0], transitions(standardTransitions, standardOffsets),
-                    transitions(savingsTransitions, wallOffsets), lastRules);
+            return new ZoneData(standardTransitions, standardOffsets, transitions, offsets, rules);
         }
 
         // The offset after the last standard transition at or before the instant, or the base
@@ -158,15 +154,6 @@ public final class ZoneTable {
             return seconds;
         }
 
-        static List<ZoneOffsetTransition> transitions(long[] epochSeconds, ZoneOffset[] offsets) {
-            List<ZoneOffsetTransition> list = new ArrayList<>(epochSeconds.length);
-            for (int i = 0; i < epochSeconds.length; i++) {
-                list.add(ZoneOffsetTransition.of(LocalDateTime.ofEpochSecond(epochSeconds[i], 0, offsets[i]),
-                        offsets[i], offsets[i + 1]));
-            }
-            return list;
-        }
-
         // writeEpochSec: three bytes holding (epochSec + 4575744000) / 900, or 255 and the long.
         long[] epochSeconds(int count) {
             long[] seconds = new long[count];
@@ -182,16 +169,12 @@ public final class ZoneTable {
         }
 
         // writeOffset: a signed byte of quarter hours, or 127 and the int of seconds.
-        ZoneOffset[] offsets(int count) {
-            ZoneOffset[] offsets = new ZoneOffset[count];
+        int[] offsets(int count) {
+            int[] offsets = new int[count];
             for (int i = 0; i < count; i++) {
-                offsets[i] = offset();
+                offsets[i] = offsetSeconds();
             }
             return offsets;
-        }
-
-        ZoneOffset offset() {
-            return ZoneOffset.ofTotalSeconds(offsetSeconds());
         }
 
         int offsetSeconds() {
@@ -202,30 +185,25 @@ public final class ZoneTable {
         // A rule as the Serialized Form page gives ZoneOffsetTransitionRule.writeReplace, without
         // the type byte (tests/probes/ZoneTableLayout.py): an int of packed fields, then an int
         // for each field that holds its "written in full" value.
-        ZoneOffsetTransitionRule rule() {
+        void rule(int[] to, int at) {
             int packed = i32();
-            Month month = Month.of(packed >>> 28);
+            to[at + ZoneData.MONTH] = packed >>> 28;
             // The day of the month is stored plus 32, and may count back from the month's end.
-            int dayOfMonth = (packed >>> 22 & 0x3F) - 32;
-            int weekday = packed >>> 19 & 7;
-            DayOfWeek dayOfWeek = weekday == 0 ? null : DayOfWeek.of(weekday);
+            to[at + ZoneData.DAY] = (packed >>> 22 & 0x3F) - 32;
+            to[at + ZoneData.WEEKDAY] = packed >>> 19 & 7;
             // An hour of the day, 24 for the midnight that ends the day, 31 for seconds in full.
             int hour = packed >>> 14 & 0x1F;
-            boolean endOfDay = hour == 24;
-            ZoneOffsetTransitionRule.TimeDefinition definition =
-                    ZoneOffsetTransitionRule.TimeDefinition.values()[packed >>> 12 & 3];
+            to[at + ZoneData.END_OF_DAY] = hour == 24 ? 1 : 0;
+            to[at + ZoneData.DEFINITION] = packed >>> 12 & 3;
             // Quarter hours plus 128, or 255 for seconds in full.
             int standardCode = packed >>> 4 & 0xFF;
 
             // The ints follow in this order.
-            LocalTime time = hour == 31 ? LocalTime.ofSecondOfDay(i32()) : LocalTime.of(endOfDay ? 0 : hour, 0);
+            to[at + ZoneData.TIME] = hour == 31 ? i32() : hour == 24 ? 0 : hour * 3600;
             int standard = standardCode == 255 ? i32() : (standardCode - 128) * 900;
-            int before = wallOffset(packed >>> 2 & 3, standard);
-            int after = wallOffset(packed & 3, standard);
-
-            return ZoneOffsetTransitionRule.of(month, dayOfMonth, dayOfWeek, time, endOfDay, definition,
-                    ZoneOffset.ofTotalSeconds(standard), ZoneOffset.ofTotalSeconds(before),
-                    ZoneOffset.ofTotalSeconds(after));
+            to[at + ZoneData.STANDARD] = standard;
+            to[at + ZoneData.BEFORE] = wallOffset(packed >>> 2 & 3, standard);
+            to[at + ZoneData.AFTER] = wallOffset(packed & 3, standard);
         }
 
         // The offset before or after a rule's transition: half hours ahead of standard time, or 3
