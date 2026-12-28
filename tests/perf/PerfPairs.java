@@ -341,7 +341,7 @@ public class PerfPairs {
     static int typeCheckMissed(Object[] xs) {
         int t = 0;
         for (Object o : xs) {
-            if (o instanceof Shape) { // perf: InterfaceTypeCheck
+            if (o instanceof Shape) {
                 t++;
             }
         }

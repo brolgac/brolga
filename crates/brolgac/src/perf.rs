@@ -16,7 +16,7 @@ use brolga_frontend::{
     FindingCategory, FindingLocation, LiftedProgram, MethodId,
     java_dialect::{
         ElemKind, JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaCheckCastOp,
-        JavaConstIntOp, JavaConstLongOp, JavaGetFieldOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
+        JavaConstIntOp, JavaConstLongOp, JavaGetFieldOp, JavaInvokeInterfaceOp,
         JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaNewOp, JavaPutFieldOp,
         copy_of,
     },
@@ -96,13 +96,6 @@ pub const FEATURE_TABLE: &[FeatureEntry] = &[
                  the call cannot be inlined",
     },
     FeatureEntry {
-        kind: PerfKind::InterfaceTypeCheck,
-        category: FindingCategory::Unoptimized,
-        reason: "instanceof and casts against an interface scan the object's itable in a runtime \
-                 call (jrt_instanceof_interface, jrt_checkcast_interface); checks against a class \
-                 are an inline interval test",
-    },
-    FeatureEntry {
         kind: PerfKind::Boxing,
         category: FindingCategory::Unoptimized,
         reason: "boxing calls valueOf, which allocates for values outside the box cache (always, \
@@ -152,6 +145,7 @@ pub const FEATURE_TABLE: &[FeatureEntry] = &[
 impl PerfKind {
     pub fn category(self) -> FindingCategory {
         match self {
+            Self::InterfaceTypeCheck => FindingCategory::Unoptimized,
             Self::AllocationEscapes
             | Self::CallNotDevirtualized
             | Self::CallNotInlined
@@ -525,15 +519,6 @@ fn defined_outside(ctx: &Context, val: Value, body: &FxHashSet<Ptr<BasicBlock>>)
     }
 }
 
-/// The type-check target of an `instanceof` or `checkcast`.
-fn type_check_target(ctx: &Context, op: Ptr<Operation>) -> Option<String> {
-    if let Some(o) = Operation::get_op::<JavaCheckCastOp>(op, ctx) {
-        Some(o.target(ctx))
-    } else {
-        Operation::get_op::<JavaInstanceOfOp>(op, ctx).map(|o| o.target(ctx))
-    }
-}
-
 /// The findings the final IR holds: each op the optimizer left on a slow path, with the reason
 /// the deciding pass recorded, and each feature the table lists.
 pub(crate) fn final_findings(
@@ -541,7 +526,6 @@ pub(crate) fn final_findings(
     lifted: &LiftedProgram,
     log: &DecisionLog,
 ) -> Vec<RawSite> {
-    let metadata = &lifted.metadata;
     let mut sites = Vec::new();
     for func in functions(ctx, lifted) {
         let func_sym = func.get_symbol_name(ctx).to_string();
@@ -626,16 +610,6 @@ pub(crate) fn final_findings(
                             Some(Blocker::Inline(blocker.clone())),
                         );
                     }
-                }
-
-                if let Some(target) = type_check_target(ctx, op)
-                    && metadata.is_interface(&target)
-                {
-                    push(
-                        PerfKind::InterfaceTypeCheck,
-                        format!("type check against interface {}", java_name(&target)),
-                        None,
-                    );
                 }
 
                 if !in_loop {
