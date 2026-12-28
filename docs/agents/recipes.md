@@ -29,6 +29,7 @@ Before writing a library class or package, check the pinned TeaVM checkout (`scr
 
 ## Pitfalls
 
+- **A returned stream has the JVM's characteristics, and each one is true.** For a library method that returns a stream or a spliterator, work out from our code and the documentation which characteristics hold, then compare with the JVM. Where the JVM reports something else, do the same if it is true of our stream too. If it isn't, make it true or leave it out, and list the difference. A wrong one changes what runs: `count()` skips a `peek` when the size is known. Each such method has a row in a fixture that compares them, such as `StreamSpliterators` or `CollectionSpliterators`.
 - **GC timing in tests.** `just gc-stress` collects on every allocation. A runtime test outside `gc.rs` that depends on when a collection happens sets the interval through `crate::gc::set_stress_interval`.
 - **Inline fast paths must leave the heap exactly as the runtime would.** Slot header fields, full zeroing of the aligned payload, and live-byte accounting. Stress mode must still route every allocation through the runtime.
 - **A `TempDir` in a `static` is never removed.** Rust does not drop statics at exit, so such a folder outlives every process that makes it. Keep shared test folders in the build folder instead.
