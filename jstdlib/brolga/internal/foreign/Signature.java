@@ -61,6 +61,15 @@ public final class Signature implements FunctionDescriptor {
         return arguments[index];
     }
 
+    /** This descriptor without the names of its layouts, as the linker's later messages write it. */
+    Signature unnamed() {
+        MemoryLayout[] plain = new MemoryLayout[arguments.length];
+        for (int i = 0; i < plain.length; i++) {
+            plain[i] = ((Shape) arguments[i]).unnamed();
+        }
+        return new Signature(result == null ? null : ((Shape) result).unnamed(), plain);
+    }
+
     @Override
     public Optional<MemoryLayout> returnLayout() {
         return Optional.ofNullable(result);

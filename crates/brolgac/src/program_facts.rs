@@ -60,19 +60,22 @@ pub(crate) enum ProgramFact {
     SystemProperties,
     /// Some reachable code can create a handle with exact invocation behavior.
     ExactHandles,
+    /// Reachable code can create a routed downcall handle.
+    RoutedCalls,
     /// The program can set a content handler factory: `URLConnection.setContentHandlerFactory`
     /// is reached.
     ContentHandlerFactorySettable,
 }
 
 impl ProgramFact {
-    pub(crate) const ALL: [ProgramFact; 7] = [
+    pub(crate) const ALL: [ProgramFact; 8] = [
         ProgramFact::Cooperative,
         ProgramFact::UncaughtNeedsThread,
         ProgramFact::TaskPool,
         ProgramFact::ForkJoin,
         ProgramFact::SystemProperties,
         ProgramFact::ExactHandles,
+        ProgramFact::RoutedCalls,
         ProgramFact::ContentHandlerFactorySettable,
     ];
 
@@ -85,6 +88,7 @@ impl ProgramFact {
             ProgramFact::ForkJoin => "forkJoin",
             ProgramFact::SystemProperties => "systemProperties",
             ProgramFact::ExactHandles => brolga_frontend::handles::EXACT_HANDLES_QUERY_METHOD,
+            ProgramFact::RoutedCalls => "possible",
             ProgramFact::ContentHandlerFactorySettable => "factorySettable",
         }
     }
@@ -92,6 +96,7 @@ impl ProgramFact {
     fn owner(self) -> &'static str {
         match self {
             ProgramFact::ExactHandles => brolga_frontend::handles::EXACT_HANDLES_QUERY_CLASS,
+            ProgramFact::RoutedCalls => "brolga/internal/foreign/Router",
             ProgramFact::ContentHandlerFactorySettable => CONTENT_TYPES_CLASS,
             _ => THREADS_CLASS,
         }
@@ -146,7 +151,15 @@ impl ProgramFact {
                 "(Ljava/net/ContentHandlerFactory;)V",
             )]
         });
+        static ROUTED_CALLS: LazyLock<[String; 1]> = LazyLock::new(|| {
+            [mangle_method_symbol(
+                "java/lang/invoke/MethodHandle",
+                "__jrtRouted",
+                "(Ljava/lang/invoke/MethodType;Ljava/lang/Object;)Ljava/lang/invoke/MethodHandle;",
+            )]
+        });
         match self {
+            ProgramFact::RoutedCalls => &*ROUTED_CALLS,
             ProgramFact::ContentHandlerFactorySettable => &*SET_CONTENT_FACTORY,
             ProgramFact::ExactHandles => &*EXACT_HANDLES,
             ProgramFact::Cooperative => std::slice::from_ref(&*crate::tasks::RUNNER_SYMBOL),

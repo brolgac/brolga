@@ -9,7 +9,9 @@
 extern crate brolga_winposix as libc;
 
 mod bulk;
+pub mod c_abi;
 pub mod c_calls;
+pub mod c_marshal;
 pub mod case_locale;
 mod cgroup;
 pub mod class_init;
@@ -6974,6 +6976,23 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         )
         .switching()
         .allocates_only_to_throw(),
+        rt1("jrt_c_plan", c_marshal::jrt_c_plan, MayThrow::No),
+        rt1(
+            "jrt_c_plan_slots",
+            c_marshal::jrt_c_plan_slots,
+            MayThrow::No,
+        ),
+        rt1(
+            "jrt_c_result_in_memory",
+            c_marshal::jrt_c_result_in_memory,
+            MayThrow::No,
+        ),
+        rt5("jrt_c_prepare", c_marshal::jrt_c_prepare, MayThrow::No),
+        rt1("jrt_c_critical", upcalls::jrt_c_critical, MayThrow::No),
+        rt0("jrt_c_entry", c_marshal::jrt_c_entry, MayThrow::No),
+        rt2("jrt_c_result", c_marshal::jrt_c_result, MayThrow::No),
+        rt4("jrt_c_store", c_marshal::jrt_c_store, MayThrow::No),
+        rt1("jrt_c_release", c_marshal::jrt_c_release, MayThrow::No),
         rt1(
             "jrt_library_open",
             native_libraries::jrt_library_open,

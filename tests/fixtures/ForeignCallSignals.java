@@ -22,8 +22,11 @@ public class ForeignCallSignals {
     static final MethodHandle SPIN = handle("spin", FunctionDescriptor.ofVoid());
     static final MethodHandle MERGED = handle("merged_signals", FunctionDescriptor.ofVoid());
 
-    static MethodHandle handle(String name, FunctionDescriptor descriptor) {
-        return LINKER.downcallHandle(LIBRARY.findOrThrow(name), descriptor);
+    static final MethodHandle CAPTURING = handle(
+            "forever", FunctionDescriptor.ofVoid(), Linker.Option.captureCallState("errno"));
+
+    static MethodHandle handle(String name, FunctionDescriptor descriptor, Linker.Option... options) {
+        return LINKER.downcallHandle(LIBRARY.findOrThrow(name), descriptor, options);
     }
 
     static void say(String line) {
@@ -49,6 +52,7 @@ public class ForeignCallSignals {
             }
             case "merged" -> MERGED.invokeExact(); // merged in main
             case "equal" -> FOREVER.invokeExact(); // equal in main
+            case "capturing" -> CAPTURING.invokeExact(Arena.global().allocate(4)); // stuck with errno
             case "stuck" -> FOREVER.invokeExact(); // stuck in main
             case "deep" -> DEEP.invokeExact(900_000L); // deep in main
             case "frameless" -> {

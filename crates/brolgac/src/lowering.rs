@@ -1493,6 +1493,9 @@ pub(crate) const ARM_C_STACK: &str = "jrt_arm_native_stack";
 /// Owner of the shared library natives in `native_libraries.rs`.
 const NATIVE_LIBRARIES: &str = "brolga/internal/NativeLibraries";
 
+/// Owner of the natives in `c_marshal.rs`.
+const NATIVE_CALLS: &str = "brolga/internal/NativeCalls";
+
 /// Owner of the zone table natives in `zone_table.rs`.
 const ZONE_TABLE: &str = "brolga/internal/ZoneTable";
 
@@ -1586,6 +1589,20 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     ),
     static_rt(NATIVE_MEMORY, "fill", "(JJB)V", "jrt_native_fill"),
     static_rt(NATIVE_MEMORY, "mismatch", "(JJJ)J", "jrt_native_mismatch"),
+    static_rt(NATIVE_CALLS, "plan", "([I)J", "jrt_c_plan"),
+    static_rt(NATIVE_CALLS, "planSlots", "(J)J", "jrt_c_plan_slots"),
+    static_rt(
+        NATIVE_CALLS,
+        "resultInMemory",
+        "(J)I",
+        "jrt_c_result_in_memory",
+    ),
+    static_rt(NATIVE_CALLS, "prepare", "(J[JJJJ)J", "jrt_c_prepare"),
+    static_rt(NATIVE_CALLS, "critical", "(I)V", "jrt_c_critical"),
+    static_rt(NATIVE_CALLS, "entry", "()J", "jrt_c_entry"),
+    static_rt(NATIVE_CALLS, "result", "(JI)J", "jrt_c_result"),
+    static_rt(NATIVE_CALLS, "store", "(JJJJ)V", "jrt_c_store"),
+    static_rt(NATIVE_CALLS, "release", "(J)V", "jrt_c_release"),
     static_rt(NATIVE_LIBRARIES, "open", "([B)J", "jrt_library_open"),
     static_rt(NATIVE_LIBRARIES, "close", "(J)V", "jrt_library_close"),
     static_rt(NATIVE_LIBRARIES, "find", "(J[B)J", "jrt_library_find"),

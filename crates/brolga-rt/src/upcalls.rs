@@ -64,6 +64,14 @@ const KEPT_CLOSED: usize = 1024;
 /// The Java method that runs every callback: the handle and the address of the argument words.
 type Run = extern "C" fn(*mut JrtObjectHeader, i64) -> i64;
 
+/// Nonzero while a critical downcall runs on the Java thread.
+static CRITICAL: AtomicUsize = AtomicUsize::new(0);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_c_critical(active: i32) {
+    CRITICAL.store(active as usize, Ordering::Relaxed);
+}
+
 static RUN: AtomicUsize = AtomicUsize::new(0);
 static JAVA_THREAD: AtomicUsize = AtomicUsize::new(0);
 
@@ -280,6 +288,9 @@ extern "C" fn upcall(
             FAILED,
             "C called a Java callback on a thread of its own, which is not supported",
         );
+    }
+    if CRITICAL.load(Ordering::Relaxed) != 0 {
+        end(ABORTED, "C called a Java callback during a critical call");
     }
     let [site, java_fp] = [0, 1].map(|i| JRT_C_BOUNDARY[i].load(Ordering::Relaxed));
     if java_fp == 0 {

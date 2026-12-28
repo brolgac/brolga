@@ -1,6 +1,7 @@
 package java.lang.invoke;
 
 import brolga.internal.Inline;
+import brolga.internal.foreign.CallFrame;
 import brolga.internal.foreign.NativeLinker;
 import brolga.internal.foreign.Region;
 import java.lang.foreign.AddressLayout;
@@ -8,13 +9,13 @@ import java.lang.foreign.MemorySegment;
 
 /**
  * A handle that calls a C function. The compiler turns each
- * {@code invokeExact} of one into calls of the methods here and one call to C, whose C signature it takes
- * from the call site's types. {@link #enter} first proves those types are this handle's.
+ * {@code invokeExact} into a direct call when {@link #frame} returns null, and otherwise a call
+ * through that frame.
  */
 class DowncallHandle extends MethodHandle {
-    /** The descriptor of the type, interned, so that a call site compares references. */
+    /** The interned descriptor for direct calls, or null for routed calls. */
     private final String key;
-    /** The function, or {@link MemorySegment#NULL} when each call passes it as the first argument. */
+    /** The function of a direct handle, or {@link MemorySegment#NULL} when it holds none. */
     private final Region function;
     private final boolean passed;
     /** The layout of a returned address, or null when the result is not one. */
@@ -30,11 +31,19 @@ class DowncallHandle extends MethodHandle {
         this.returned = returned;
     }
 
-    /**
-     * Returns {@code handle} as the downcall handle it is, having checked that its type is the one
-     * the call site has: {@code key} as a descriptor, {@code found} as a message writes it. Both
-     * are literals of the call site.
-     */
+    DowncallHandle(MethodType type) {
+        super(type);
+        this.key = null;
+        this.function = (Region) MemorySegment.NULL;
+        this.passed = false;
+        this.returned = null;
+    }
+
+    @Inline
+    public static DowncallHandle enter(MethodHandle handle) {
+        return (DowncallHandle) handle;
+    }
+
     @Inline
     public static DowncallHandle enter(MethodHandle handle, String key, String found) {
         DowncallHandle call = (DowncallHandle) handle;
@@ -44,10 +53,6 @@ class DowncallHandle extends MethodHandle {
         return call;
     }
 
-    /**
-     * {@link #enter} for a program that also has handles of Java methods, one of which may reach
-     * a call site of a type it does not have.
-     */
     @Inline
     public static DowncallHandle enterAmong(MethodHandle handle, String key, String found) {
         if (handle != null && !(handle instanceof DowncallHandle)) {
@@ -56,12 +61,29 @@ class DowncallHandle extends MethodHandle {
         return enter(handle, key, found);
     }
 
+    @Inline
+    public static DowncallHandle castAmong(MethodHandle handle, String found) {
+        if (handle != null && !(handle instanceof DowncallHandle)) {
+            throw wrongType(handle, found);
+        }
+        return enter(handle);
+    }
+
+    /** Checks the site's type; null means this handle calls C directly. */
+    @Inline
+    public CallFrame frame(String key, String found) {
+        if (this.key != key) {
+            throw wrongType(this, found);
+        }
+        return null;
+    }
+
     private static WrongMethodTypeException wrongType(MethodHandle handle, String found) {
         throw new WrongMethodTypeException("handle's method type " + handle.type() + " but found " + found);
     }
 
     // Out of line, as in {@link Region}.
-    private static WrongMethodTypeException wrongType(DowncallHandle call, String found) {
+    static WrongMethodTypeException wrongType(DowncallHandle call, String found) {
         throw new WrongMethodTypeException("handle's method type " + call.type() + " but found " + found);
     }
 

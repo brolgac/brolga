@@ -33,6 +33,23 @@ public abstract class Scalar extends Shape implements ValueLayout {
         return carrier == int.class || carrier == float.class ? 4 : 8;
     }
 
+    /** C has a type for a value in the machine's byte order with its natural alignment. */
+    @Override
+    final void checkLinkable() {
+        if (alignment != size || swapped) {
+            throw new IllegalArgumentException("Unsupported layout: " + this);
+        }
+    }
+
+    final boolean floating() {
+        return carrier == float.class || carrier == double.class;
+    }
+
+    @Override
+    final void addMembers(long at, Members members) {
+        members.add((int) at, floating(), (int) size);
+    }
+
     abstract Scalar copy(String name, long alignment, boolean swapped);
 
     abstract char letter();
@@ -399,6 +416,11 @@ public abstract class Scalar extends Shape implements ValueLayout {
         @Override
         char letter() {
             return 'a';
+        }
+
+        @Override
+        Shape unnamed() {
+            return new AddressValue(null, alignment, swapped, target == null ? null : target.unnamed());
         }
 
         @Override

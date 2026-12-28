@@ -14,8 +14,8 @@ public class ForeignUpcallReports {
     static final FunctionDescriptor UNARY = FunctionDescriptor.of(JAVA_LONG, JAVA_LONG);
     static final FunctionDescriptor ACTION = FunctionDescriptor.ofVoid();
 
-    static MethodHandle down(String name, FunctionDescriptor descriptor) {
-        return LINKER.downcallHandle(LIB.find(name).orElseThrow(), descriptor);
+    static MethodHandle down(String name, FunctionDescriptor descriptor, Linker.Option... options) {
+        return LINKER.downcallHandle(LIB.find(name).orElseThrow(), descriptor, options);
     }
 
     static MemorySegment stub(String name, FunctionDescriptor descriptor, Arena arena) throws Exception {
@@ -248,6 +248,10 @@ public class ForeignUpcallReports {
                     down("run", take).invokeExact(stub("leave", ACTION, arena));
                 }
                 case "at-exit" -> down("call_at_exit", take).invokeExact(stub("say", ACTION, arena));
+                case "critical" -> down("run", take, Linker.Option.critical(false))
+                        .invokeExact(stub("say", ACTION, arena));
+                case "critical-heap" -> down("run", take, Linker.Option.critical(true))
+                        .invokeExact(stub("say", ACTION, arena));
                 case "thread" -> down("call_on_thread", take).invokeExact(stub("say", ACTION, arena));
                 case "closed" -> {
                     down("keep", take).invokeExact(stub("say", ACTION, arena));

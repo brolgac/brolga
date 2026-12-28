@@ -1,8 +1,10 @@
 package brolga.internal.foreign;
 
 import java.lang.foreign.MemoryLayout;
+import java.lang.foreign.PaddingLayout;
 import java.lang.foreign.StructLayout;
 import java.lang.foreign.UnionLayout;
+import java.lang.invoke.MethodHandle;
 import java.util.List;
 
 /** Member layouts, one after the other in a struct and on top of each other in a union. */
@@ -54,6 +56,32 @@ public abstract class Group extends Shape {
         return widest;
     }
 
+    /** The handle of a call with a struct or union. */
+    final MethodHandle link(Region function, Signature signature, int variadic, boolean captures, boolean errno) {
+        return Route.link(function, signature, variadic, captures, errno);
+    }
+
+    /** The offset rounded up to a multiple of {@code alignment}, a power of two. */
+    static long aligned(long offset, long alignment) {
+        return (offset + alignment - 1) & -alignment;
+    }
+
+    /** The members without their names. */
+    final List<MemoryLayout> unnamedMembers() {
+        MemoryLayout[] unnamed = new MemoryLayout[members.size()];
+        for (int i = 0; i < unnamed.length; i++) {
+            unnamed[i] = ((Shape) members.get(i)).unnamed();
+        }
+        return List.of(unnamed);
+    }
+
+    final void checkSize(long natural) {
+        if (size != natural) {
+            throw new IllegalArgumentException(
+                    "Layout '" + this + "' has unexpected size: " + size + " != " + natural);
+        }
+    }
+
     @Override
     boolean sameContents(Shape other) {
         return ((Group) other).members.equals(members);
@@ -92,6 +120,52 @@ public abstract class Group extends Shape {
             return joined("");
         }
 
+        /**
+         * As a JVM accepts a struct: each member at the first offset its alignment allows after
+         * the last one that is not padding, and no more room at the end than the alignment asks.
+         */
+        @Override
+        void checkLinkable() {
+            super.checkLinkable();
+            long offset = 0;
+            long end = 0;
+            boolean onlyPadding = true;
+            for (MemoryLayout member : members) {
+                Shape shape = (Shape) member;
+                long expected = aligned(end, shape.alignment);
+                if (offset != expected) {
+                    throw new IllegalArgumentException("Member layout '" + member + "', of '" + this
+                            + "' found at unexpected offset: " + offset + " != " + expected);
+                }
+                shape.checkLinkable();
+                offset += shape.size;
+                if (!(member instanceof PaddingLayout)) {
+                    end = offset;
+                    onlyPadding = false;
+                }
+            }
+            if (onlyPadding && !members.isEmpty()) {
+                throw new IllegalArgumentException(
+                        "Layout '" + this + "' is non-empty and only has padding layouts");
+            }
+            checkSize(aligned(end, alignment));
+        }
+
+        @Override
+        void addMembers(long at, Members found) {
+            long offset = at;
+            for (MemoryLayout member : members) {
+                Shape shape = (Shape) member;
+                shape.addMembers(offset, found);
+                offset += shape.size;
+            }
+        }
+
+        @Override
+        Shape unnamed() {
+            return new Struct(size, alignment, null, unnamedMembers(), widest);
+        }
+
         @Override
         public Struct withName(String name) {
             return (Struct) super.withName(name);
@@ -121,6 +195,46 @@ public abstract class Group extends Shape {
         @Override
         String body() {
             return joined("|");
+        }
+
+        /**
+         * As a JVM accepts a union: at most one padding, which makes it as large as its alignment
+         * asks and is there only when no other member does.
+         */
+        @Override
+        void checkLinkable() {
+            super.checkLinkable();
+            long largest = 0;
+            MemoryLayout padding = null;
+            int paddings = 0;
+            for (MemoryLayout member : members) {
+                ((Shape) member).checkLinkable();
+                if (member instanceof PaddingLayout) {
+                    padding = member;
+                    paddings++;
+                } else {
+                    largest = Math.max(largest, member.byteSize());
+                }
+            }
+            if (paddings > 1) {
+                throw new IllegalArgumentException("More than one padding in " + this);
+            }
+            if (paddings == 1 && padding.byteSize() <= largest) {
+                throw new IllegalArgumentException("Superfluous padding " + padding + " in " + this);
+            }
+            checkSize(aligned(largest, alignment));
+        }
+
+        @Override
+        void addMembers(long at, Members found) {
+            for (MemoryLayout member : members) {
+                ((Shape) member).addMembers(at, found);
+            }
+        }
+
+        @Override
+        Shape unnamed() {
+            return new Union(size, alignment, null, unnamedMembers(), widest);
         }
 
         @Override

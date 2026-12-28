@@ -279,6 +279,9 @@ pub const PORTS_RUN_OUT: bool = true;
 /// Whether a connection to a server whose queue is full is reset. The queue holds 128 at most.
 pub const QUEUE_RESETS: bool = true;
 
+/// Whether C takes and returns structs by value here. Apple's convention is not proven yet (#1058).
+pub const STRUCTS_BY_VALUE: bool = false;
+
 /// What a program reads as `os.name`.
 pub const OS_NAME: &str = "Mac OS X";
 

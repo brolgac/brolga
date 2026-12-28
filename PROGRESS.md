@@ -83,6 +83,8 @@ This file is reference material: what has merged, the ABI and runtime invariants
 
 ## ABI & Runtime Invariants
 
+- **Calls to C with structs, variable arguments or captured state** use a runtime-classified register and stack image (decision 0191). Descriptors may be computed at run time. Programs without a reachable routed-handle factory remove the routed arm before optimization. Routed calls hold their segment lifetimes across callbacks. Critical native calls end with a report if C calls Java; heap-backed segments and struct callbacks remain unsupported.
+
 - **`ClassMeta` (96 bytes, 8-byte aligned)** — shared by `crates/brolga-rt/src/gc.rs` and `crates/brolgac/src/codegen.rs`:
   - `name_ptr@0`, `name_len@8`, `instance_size@16`, `flags@20`, `elem_size@24`, `ref_field_count@28`, `ref_offsets@32`, `super_meta@40`, `vtable_len@48`, `itable_len@52`, `vtable@56`, `itable@64`, `euler_in@72`, `euler_out@76`, `component_meta@80`, `elem_euler_in@88`, `elem_euler_out@92`.
 - **`ITableEntry` (24 bytes)**: `interface_id@0`, `_pad@4`, `methods@8`, `first_method@16`. `first_method` repeats `methods[0]`, and a call of an interface's first method reads it alone. The runtime link name in `gc_alloc_symbol!` changes with this layout.

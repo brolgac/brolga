@@ -1918,6 +1918,23 @@ pub(crate) fn assert_native_output_all_modes_with(
         &[vec![fixtures_dir().join(format!("{class_name}.java"))]],
         folder,
     );
+    check_natively_in_all_modes(folder, class_name, env, |label, run| {
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            expected,
+            "{label}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    });
+}
+
+/// Gives `accept` what the program in `folder` did unoptimized, optimized and run from memory.
+pub(crate) fn check_natively_in_all_modes(
+    folder: &Path,
+    class_name: &str,
+    env: &[(&str, &str)],
+    accept: impl Fn(&str, &std::process::Output),
+) {
     let mut classes = Vec::new();
     collect_files_with_ext(folder, "class", &mut classes);
     let mut binaries = stdlib_classes().to_vec();
@@ -1931,12 +1948,7 @@ pub(crate) fn assert_native_output_all_modes_with(
         let run = command
             .envs(env.iter().copied())
             .test_output(&format!("{class_name} {label}"));
-        assert_eq!(
-            String::from_utf8_lossy(&run.stdout),
-            expected,
-            "{label}: {}",
-            String::from_utf8_lossy(&run.stderr)
-        );
+        accept(label, &run);
     };
     for (label, opt) in [
         ("unoptimized", OptConfig::disabled()),
