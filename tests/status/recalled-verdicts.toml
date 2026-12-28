@@ -9166,3 +9166,129 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
 reason = "The sign test is the standard check for overflow in a signed subtraction. It covers shifted times near either end of a long."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/AbstractExecutorService.java"
+method = "AbstractExecutorService.all(Collection<?extendsCallable<T>>,boolean,long)"
+sha256 = "a96764ea03a935eb35146a644652f64ab9a1bebc1d1b1417d8a8a866fe222a92"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "One path handles both submission policies. Separate progress and cleanup counts let an exception cancel the entire list."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/CompletableFuture.java"
+method = "CompletableFuture.<static1>()"
+sha256 = "b01664975c68fd801527d09c69ff756a7beb9d54c5f9cc9a0fc1a0621d64be20"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The fork/join reachability guard and settings reader implement a local linking choice. Stable properties alone do not dictate this initializer."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/CompletableFuture.java"
+method = "CompletableFuture.defaultExecutor()"
+sha256 = "b82dc39e22f227879e5b3c36fa4dcda98e49c51e65849daed2cb03ec32e55a24"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Returning the shared selector is ordinary delegation. Where.out confirms common-pool identity in that run, without dictating how the executor is obtained."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/CompletableFuture.java"
+method = "CompletableFuture.runAsync(Runnable)"
+sha256 = "10ea7624971589e9a5da650856a042e730130f184df75ea9a6ad4e021a832321"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Passing the default executor to the explicit overload is routine. The queue handoff in AsyncPoolAlone demonstrates execution but cannot identify the call path."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/CompletableFuture.java"
+method = "CompletableFuture.stageRunner()"
+sha256 = "685c6eb80f6f98e60a61a328f27cd53511c62752967e075fc7ae09f8eaf75ee6"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The branch serves a documented project size goal. It lets programs without fork/join references link only the engine while preserving pool identity when compared."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/CompletableFuture.java"
+method = "CompletableFuture.supplyAsync(Supplier<U>)"
+sha256 = "57af7227ed6040cfce39ed115efa2d6d2fdfacbbd6860b796ba8b8e323f46c70"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The explicit overload already creates and submits a future. Reusing it with a default executor is ordinary, and the probes constrain pool choice only for that step."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/Executors.java"
+method = "Executors.newWorkStealingPool(int)"
+sha256 = "80cbae0c4e893f07634f527884d76acf79d18d38ac0868279afd599277002865"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "One constructor call. The documentation fixes every argument, and the first-in-first-out mode is observable."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.ForkJoinPool(int)"
+sha256 = "5f53997d0707ce68401a3ddc9b41f7f72834f4d07c6c1982f446fcce6b49326d"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Delegates to the full constructor with the factory, handler and mode that the documentation gives as defaults."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.commonPool()"
+sha256 = "8de92a2368833cb8cd6459dd9b507cdc63d89b5124af1d1e4d96aeef6b273c8e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Standard lazy creation of a shared instance."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.handOver(Collection<?extendsCallable<T>>,boolean)"
+sha256 = "4f5290c438bd68297ac15973bb66fb07d9e52e5533b3481fa5952051147366bc"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The helper shares submission across three waits using the pool's Work interface. Partial failure and distinct adapter behaviour explain the design. The success flag is routine cleanup."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.indexTaken(int)"
+sha256 = "d2139d46b0df77ecbbc0be356e263382864b9b8f18bb0fc54d9cd27a0e7e5d95"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "A linear membership test on one field."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.invokeAll(Collection<?extendsCallable<T>>)"
+sha256 = "3aa746f3114b75c8a08bf0c47f2f017c3682ad8fde30e779781ce7826fb51630"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The fixture shows results in input order and tasks helped from the last to the first in both queue modes, which needs a wait from the back. The documentation and the checked exceptions fix the get, the catch and the cancelling."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinTask.java"
+method = "ForkJoinTask.invokeAll(Collection<T>)"
+sha256 = "2d9adc180d6935b0aedde6f8206470897bead5f56441da4bf21c2c623579d847"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "A routine adapter from a collection to the varargs overload that returns its argument, as documented."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinTask.java"
+method = "ForkJoinTask.quietlyJoinUninterruptibly(long,TimeUnit)"
+sha256 = "22a79b65516d21cc54a266d9742f4aa6ac7691bf547247a814603702df13eec6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The usual retry loop with a fixed deadline that restores the interrupt in finally."
