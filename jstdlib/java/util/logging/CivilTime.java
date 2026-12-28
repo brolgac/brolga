@@ -2,6 +2,7 @@ package java.util.logging;
 
 import java.util.Locale;
 import java.util.UnknownFormatConversionException;
+import brolga.internal.CivilDate;
 import brolga.internal.LogZone;
 
 /**
@@ -51,17 +52,10 @@ final class CivilTime {
         // 1970-01-01 was a Thursday; Monday is 0.
         dayOfWeek = Math.floorMod(days + 3, 7);
 
-        // Days since 1970-01-01 to a proleptic Gregorian date, counting years from March so
-        // that the leap day ends each 400-year era.
-        long shifted = days + 719468;
-        long era = Math.floorDiv(shifted, 146097);
-        int dayOfEra = (int) (shifted - era * 146097);
-        int yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365;
-        int dayOfMarchYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
-        int monthFromMarch = (5 * dayOfMarchYear + 2) / 153;
-        day = dayOfMarchYear - (153 * monthFromMarch + 2) / 5 + 1;
-        month = monthFromMarch < 10 ? monthFromMarch + 3 : monthFromMarch - 9;
-        year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0);
+        long[] date = CivilDate.ofEpochDay(days);
+        year = date[0];
+        month = (int) date[1];
+        day = (int) date[2];
         boolean leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
         int[] before = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
         dayOfYear = before[month - 1] + day + (leap && month > 2 ? 1 : 0);

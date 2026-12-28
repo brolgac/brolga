@@ -1226,20 +1226,16 @@ public final class Duration
      * @throws ArithmeticException if numeric overflow occurs
      */
     public long toMillis() {
-        // The Javadoc defines the result as the total nanoseconds divided by one million, which
-        // truncates toward zero. seconds * 1e9 is a multiple of 1e6, so seconds * 1000 + nanos / 1e6
-        // is that quotient rounded down, and a negative total with a remainder rounds up by one.
-        // Near the ends of the long range the quotient is computed exactly instead.
-        if (seconds > Long.MIN_VALUE / 1000 && seconds < Long.MAX_VALUE / 1000) {
-            long floor = seconds * 1000 + nanos / NANOS_PER_MILLI;
-            return seconds < 0 && nanos % NANOS_PER_MILLI != 0 ? floor + 1 : floor;
+        // The total nanoseconds divided by one million, truncated toward zero. A negative duration
+        // borrows one second into the nano part, so both parts have one sign and truncate alike,
+        // and an overflow of a step is an overflow of the result.
+        long wholeSeconds = seconds;
+        int nanoPart = nanos;
+        if (wholeSeconds < 0) {
+            wholeSeconds++;
+            nanoPart -= NANOS_PER_SECOND;
         }
-        BigInteger millis = BigInteger.valueOf(seconds).multiply(BigInteger.valueOf(NANOS_PER_SECOND))
-                .add(BigInteger.valueOf(nanos)).divide(BigInteger.valueOf(NANOS_PER_MILLI));
-        if (millis.bitLength() > 63) {
-            throw new ArithmeticException("long overflow");
-        }
-        return millis.longValue();
+        return Math.addExact(Math.multiplyExact(wholeSeconds, 1000), nanoPart / NANOS_PER_MILLI);
     }
 
     /**
