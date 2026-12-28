@@ -34,8 +34,8 @@ public class HttpClientStray {
     static void arrived() throws IOException {
         marker.getOutputStream().write(1);
         InputStream in = marked.getInputStream();
+        // Not with onSpinWait, which lets the next thread run here.
         while (in.available() == 0) {
-            Thread.onSpinWait();
         }
         in.read();
     }
