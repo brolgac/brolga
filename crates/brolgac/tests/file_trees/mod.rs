@@ -3726,6 +3726,60 @@ fn a_new_target_written_to_during_a_failing_move_stays() {
     }
 }
 
+/// A copy whose time changed before the failing move removes it still goes while it holds only what
+/// the source holds, as nothing is lost with it (issue #840). One with other bytes of the same
+/// length stays, and the exception names it.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds Linux's `renameat2`"
+)]
+fn a_new_target_whose_time_changed_goes_unless_it_was_written_to() {
+    let moved = FolderMove::new();
+    let (source, target) = (moved.source(), moved.target());
+    let args = across(&source, &target, false);
+    for (label, exe) in &moved.program.executables {
+        for (now, stays) in [
+            ("SOURCE", false),
+            ("SOUR", false),
+            ("", false),
+            ("OTHERS", true),
+        ] {
+            let what = format!("{label}, now {now:?}");
+            fs::write(&source, "SOURCE").expect("source file");
+            // The copy cannot be given this time, which fails the move.
+            fs::File::open(&source)
+                .expect("open the source")
+                .set_modified(std::time::UNIX_EPOCH - Duration::from_millis(1500))
+                .expect("set the source's time");
+            let hold = Hold::SetAside("target");
+            let (status, said) = run_held(exe, &moved.library, &args, hold, &[], |_| {
+                fs::write(&target, now).expect("write to the new target");
+                fs::File::open(&target)
+                    .expect("open the new target")
+                    .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(946_684_800))
+                    .expect("set its time");
+            });
+            assert!(status.success(), "{what}");
+            assert!(said[0].starts_with("threw "), "{what}: {said:?}");
+            assert_eq!(fs::read(&source).expect("the source"), b"SOURCE", "{what}");
+            if stays {
+                let named = format!("suppressed-file {}", target.display());
+                assert!(said.contains(&named), "{what}: {said:?}");
+                assert_eq!(
+                    fs::read_to_string(&target).expect("the target"),
+                    now,
+                    "{what}"
+                );
+            } else {
+                assert_eq!(said.len(), 1, "{what}: {said:?}");
+                assert!(names(moved.dir.0.path()).is_empty(), "{what}");
+            }
+            moved.clear();
+        }
+    }
+}
+
 /// A copy that replaces an old folder takes its name before the folder turns out to hold a file.
 /// What another program saves over the copy by then stays at the target, and the exception names
 /// where the old folder is. Without such a save the folder is back and the copy is gone. A second

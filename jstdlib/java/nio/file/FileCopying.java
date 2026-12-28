@@ -164,6 +164,8 @@ final class FileCopying {
         private boolean doubted;
         /** The flags of the original that lock a file, which the copy gets at the very end. */
         private int locks;
+        /** The original of a file, open for reading while the copy is held open too, or CLOSED. */
+        private int original = CLOSED;
 
         Incoming(Path name, Path target, int[] folder, boolean directory, boolean copy) {
             boolean temporary = copy && name != target;
@@ -359,6 +361,52 @@ final class FileCopying {
         }
 
         /**
+         * {@link #remove} for a file whose copying failed, with {@code out} still open on the copy
+         * and {@code in} on the original.
+         */
+        void removeUnfinished(int in, int out, Throwable failure) {
+            // A new target may have to be told from what is saved over it or written to it. The
+            // open descriptor keeps any other file from having its inode number.
+            if (name == target) {
+                identify(out);
+                original = in;
+            }
+            remove(failure);
+            original = CLOSED;
+        }
+
+        /**
+         * Whether what is at {@code there} is a file's copy with nothing in it that the original
+         * does not hold too. Removing it then loses nothing, whatever its times say: on macOS 15
+         * a copy on ExFAT can show otherwise than it was recorded (issue #840). Only while the
+         * copy is held open, so that no other file has its numbers.
+         */
+        private boolean holdsOnlyWhatWasCopied(SetAside there) {
+            long[] values = new long[NativeFiles.ATTR_SLOTS];
+            if (original == CLOSED || !numbered
+                    || NativeFiles.attributesIn(there.folder, there.asideName, values) != 0
+                    || !hasItsNumbers(values)) {
+                return false;
+            }
+            int reader = NativeFiles.open(bytes(there.aside), NativeFiles.READ | NativeFiles.NOFOLLOW);
+            if (reader < 0) {
+                return false;
+            }
+            try {
+                // The path can have come to mean another folder than the one that is held.
+                return NativeFiles.descriptorAttributes(reader, values) == 0 && hasItsNumbers(values)
+                        && startsWith(original, reader);
+            } finally {
+                NativeFiles.close(reader);
+            }
+        }
+
+        /** Whether the file that {@code values} describe has the device and inode of the copy. */
+        private boolean hasItsNumbers(long[] values) {
+            return values[NativeFiles.ATTR_DEVICE] == device && values[NativeFiles.ATTR_INODE] == inode;
+        }
+
+        /**
          * Whether the file has the length of the copy, if one is recorded. On a volume such as
          * FAT32 a file saved over the copy can get its inode number and, as coarsely as the volume
          * keeps them, its times. One of the same length is still taken for the copy.
@@ -430,6 +478,10 @@ final class FileCopying {
                     return;
                 }
                 Look found = lookAt(there.folder, there.asideName);
+                if ((found == Look.UNKNOWN || found == Look.DOUBTFUL)
+                        && holdsOnlyWhatWasCopied(there)) {
+                    found = Look.SAME;
+                }
                 int rc = 0;
                 if (found == Look.SAME) {
                     rc = there.delete();
@@ -1238,12 +1290,11 @@ final class FileCopying {
                 open = false;
                 check(NativeFiles.close(out), target);
             } catch (Throwable failure) {
-                // A new target may have to be told from what is saved over it or written to it. The
-                // open descriptor keeps any other file from having its inode number.
-                if (open && incoming.name == target) {
-                    incoming.identify(out);
+                if (open) {
+                    incoming.removeUnfinished(in, out, failure);
+                } else {
+                    incoming.remove(failure);
                 }
-                incoming.remove(failure);
                 throw failure;
             } finally {
                 if (open) {
@@ -1252,6 +1303,32 @@ final class FileCopying {
             }
         } finally {
             NativeFiles.close(in);
+        }
+    }
+
+    /** Whether the file {@code whole}, read from its start, begins with all that {@code start} holds. */
+    private static boolean startsWith(int whole, int start) {
+        // 0 is SEEK_SET.
+        if (NativeFiles.seek(whole, 0, 0) != 0) {
+            return false;
+        }
+        byte[] found = new byte[65536];
+        byte[] expected = new byte[found.length];
+        while (true) {
+            int count = NativeFiles.read(start, found, 0, found.length);
+            if (count <= 0) {
+                return count == 0;
+            }
+            for (int have = 0; have < count;) {
+                int n = NativeFiles.read(whole, expected, have, count - have);
+                if (n <= 0) {
+                    return false;
+                }
+                have += n;
+            }
+            if (!Arrays.equals(found, 0, count, expected, 0, count)) {
+                return false;
+            }
         }
     }
 
