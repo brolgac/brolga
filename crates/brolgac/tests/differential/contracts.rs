@@ -18,7 +18,7 @@ use tempfile::TempDir;
 use super::common::{
     assert_class_dir_parity_all_modes, collect_files_with_ext, fixture, javac_class_dir,
     javac_with_stdlib, join_rethrowing, runtime_staticlib, spawn_in_test, stdlib_classes,
-    test_build, without_optimizer, workspace_root,
+    test_build, under_asan, without_optimizer, workspace_root,
 };
 use crate::test_program::TestProgram;
 
@@ -785,6 +785,12 @@ fn reaching(
     ignore = "needs a macOS port: it reads an ELF runtime's relocations with objdump"
 )]
 fn no_runtime_entry_allocates_more_than_its_table_entry_says() {
+    // With the sanitizer each object file names its vtables from `vtable.0` on, so the walk, which
+    // goes by names, would join unrelated ones. The other builds have the same calls.
+    if under_asan() {
+        return;
+    }
+
     let mut references = runtime_references();
     references.retain(|name, _| {
         !["jmeta_", "VTABLE", "ITABLE"]

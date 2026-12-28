@@ -80,9 +80,10 @@ public class UrlHttpSetAuthenticator {
     }
 
     static void moments() throws IOException {
-        var closed = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
-        String refused = "http://127.0.0.1:" + closed.getLocalPort() + "/";
-        closed.close();
+        // Bound and never listening, so it refuses, and no other program can take the port.
+        var held = new Socket();
+        held.bind(new InetSocketAddress("127.0.0.1", 0));
+        String refused = "http://127.0.0.1:" + held.getLocalPort() + "/";
         after("nothing", base, c -> {});
         after("disconnect", base, c -> c.disconnect());
         after("error stream", base, c -> c.getErrorStream());
@@ -101,6 +102,7 @@ public class UrlHttpSetAuthenticator {
         after("refused connect", refused, c -> c.connect());
         after("refused answer", refused, c -> c.getResponseCode());
         after("refused header", refused, c -> c.getHeaderField("a"));
+        held.close();
         after("bad port", "http://127.0.0.1:70000/", c -> c.connect());
         after("no input", base, c -> {
             c.setDoInput(false);
