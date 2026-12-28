@@ -3,11 +3,11 @@ use std::{
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     os::unix::fs::PermissionsExt,
-    panic::{AssertUnwindSafe, catch_unwind},
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     path::{Path, PathBuf},
     process::Command,
     sync::{
-        OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -26,6 +26,7 @@ use brolgac::{
     },
     perf::Blocker,
 };
+use ristretto_classfile::{ClassFile, Constant};
 use tempfile::TempDir;
 
 mod javac_cache;
@@ -748,13 +749,6 @@ fn release_refusals_still_name_missing_apis() {
 fn assert_sources_check_clean(sources: &[PathBuf]) {
     let (_workdir, class_paths) = compile_java_sources(sources, &[]);
     assert_classes_check_clean(&class_paths, &format!("{sources:?}"));
-}
-
-/// Checks the fixture in `tests/fixtures/staged/<name>/`, compiled as `compile_staged` does.
-fn assert_staged_fixture_check_clean(name: &str) {
-    let (_workdir, class_paths) =
-        compile_staged(&workspace_root().join("tests/fixtures/staged").join(name));
-    assert_classes_check_clean(&class_paths, name);
 }
 
 /// Compiles `root/stage1`, then `stage2` and `stage3` if present each over the classes before
@@ -1500,12 +1494,17 @@ fn check_json_and_text_list_the_same_findings() {
     }
 }
 
+/// A fixed small program, so this whole check sees the library as good as alone. It stays beside
+/// the batched checks of `check_mode_clean_on_all_differential_fixtures`, whose library findings
+/// are read with other programs' classes in the input.
 #[test]
 fn check_mode_clean_on_inline_array_alloc() {
     let fixture = workspace_root().join("tests/fixtures/InlineArrayAlloc.java");
     assert_sources_check_clean(&[fixture]);
 }
 
+/// Each fixture's reachable check runs on its own. The whole-program checks, which each lift and
+/// lower the whole library, run over batches of fixtures (see `assert_batches_check_clean`).
 #[test]
 fn check_mode_clean_on_all_differential_fixtures() {
     let fixtures_dir = workspace_root().join("tests/fixtures");
@@ -1542,6 +1541,8 @@ fn check_mode_clean_on_all_differential_fixtures() {
         tasks_dir.join("lib/Tasks.java"),
         tasks_dir.join("jvm/brolga/internal/TestHooks.java"),
     ];
+    let programs = Mutex::new(Vec::new());
+    let add = |program: CleanProgram| programs.lock().expect("programs").push(program);
     let check_fixture = |fixture: &Path| {
         let task = fixture.starts_with(&tasks_dir) || fixture.starts_with(&httpserver_dir);
         let mut sources = vec![fixture.to_path_buf()];
@@ -1552,32 +1553,24 @@ fn check_mode_clean_on_all_differential_fixtures() {
         if task {
             class_paths.retain(|p| !p.starts_with(workdir.path().join("brolga/internal")));
         }
-        let binaries: Vec<Vec<u8>> = class_paths
-            .iter()
-            .map(|p| fs::read(p).expect("failed to read .class"))
-            .collect();
         let what = fixture.display().to_string();
         let entry = fixture.file_stem().and_then(|s| s.to_str()).expect("stem");
         let calls_back = !cfg!(target_arch = "x86_64")
             && fs::read_to_string(fixture)
                 .expect("a fixture's source")
                 .contains("upcallStub");
+        let program = CleanProgram::read(what.clone(), calls_back, workdir.path(), &class_paths);
+        let binaries = program.binaries();
         // Fixtures under `gaps/` have gaps only in code that cannot execute.
         if !fixture.starts_with(&gaps_dir) {
-            let whole = check_program_bytes_with_stdlib(&binaries, stdlib_classes())
-                .expect("check mode must not fail with hard error");
-            if calls_back {
-                assert_only_refused(&whole, &what, is_callback_refusal);
-            } else {
-                assert_report_clean(&whole, &what);
-            }
+            add(program);
         }
         // With `--why`, reachability records its edges and asserts that every item it reached
         // has a recorded path from the root, so an edge added without recording fails here.
-        let reachable =
-            check_reachable_program_why_with_stdlib(&binaries, stdlib_classes(), entry, entry)
-                .expect("reachable check must not fail with hard error");
         let what_reached = format!("{what} (reachable)");
+        let reachable = named(&what_reached, || {
+            check_reachable_program_why_with_stdlib(&binaries, stdlib_classes(), entry, entry)
+        });
         if calls_back {
             assert_only_refused(&reachable, &what_reached, is_callback_refusal);
         } else {
@@ -1612,20 +1605,404 @@ fn check_mode_clean_on_all_differential_fixtures() {
         "FieldLookupOrder",
         "SlotSelection",
     ] {
-        jobs.push(Box::new(move || assert_staged_fixture_check_clean(name)));
+        let add = &add;
+        let root = workspace_root().join("tests/fixtures/staged").join(name);
+        jobs.push(Box::new(move || {
+            let (workdir, class_paths) = compile_staged(&root);
+            let what = name.to_owned();
+            add(CleanProgram::read(
+                what,
+                false,
+                workdir.path(),
+                &class_paths,
+            ));
+        }));
     }
+    let add_sources = |sources: Vec<PathBuf>| {
+        let (workdir, class_paths) = compile_java_sources(&sources, &[]);
+        let what = format!("{sources:?}");
+        add(CleanProgram::read(
+            what,
+            false,
+            workdir.path(),
+            &class_paths,
+        ));
+    };
     // Each folder under `packages/` is one program whose classes span several packages.
     for entry in fs::read_dir(&packages_dir).expect("tests/fixtures/packages") {
         let mut sources = Vec::new();
         collect_files_with_ext(&entry.expect("fixture folder").path(), "java", &mut sources);
         sources.sort();
-        jobs.push(Box::new(move || assert_sources_check_clean(&sources)));
+        let add_sources = &add_sources;
+        jobs.push(Box::new(move || add_sources(sources.clone())));
     }
     let mut resource_sources = Vec::new();
     collect_files_with_ext(&resources_dir, "java", &mut resource_sources);
-    jobs.push(Box::new(move || {
-        assert_sources_check_clean(&resource_sources)
-    }));
+    resource_sources.sort();
+    let add_sources = &add_sources;
+    jobs.push(Box::new(move || add_sources(resource_sources.clone())));
+    // A program whose reachable check fails is still checked whole, so one run shows both.
+    let reachable = catch_unwind(AssertUnwindSafe(|| run_in_parallel(&jobs)));
+    drop(jobs);
+    assert_batches_check_clean(programs.into_inner().expect("programs"));
+    if let Err(failure) = reachable {
+        resume_unwind(failure);
+    }
+}
+
+/// A program whose whole-program check must be clean.
+struct CleanProgram {
+    what: String,
+    /// Whether the program is refused on this system for calling back from C, and only for that.
+    calls_back: bool,
+    /// Each class file under the name `javac` gave it.
+    classes: Vec<(PathBuf, Vec<u8>)>,
+}
+
+impl CleanProgram {
+    fn read(what: String, calls_back: bool, root: &Path, class_paths: &[PathBuf]) -> Self {
+        let classes = class_paths
+            .iter()
+            .map(|path| {
+                let name = path.strip_prefix(root).expect("a class under its folder");
+                let bytes = fs::read(path).expect("failed to read .class");
+                (name.to_path_buf(), bytes)
+            })
+            .collect();
+        Self {
+            what,
+            calls_back,
+            classes,
+        }
+    }
+
+    fn binaries(&self) -> Vec<Vec<u8>> {
+        self.classes
+            .iter()
+            .map(|(_, bytes)| bytes.clone())
+            .collect()
+    }
+
+    fn assert_checks_clean(&self) {
+        let report = named(&self.what, || {
+            check_program_bytes_with_stdlib(&self.binaries(), stdlib_classes())
+        });
+        if self.calls_back {
+            assert_only_refused(&report, &self.what, is_callback_refusal);
+        } else {
+            assert_report_clean(&report, &self.what);
+        }
+    }
+}
+
+/// The report of `check`, whose hard error or panic names `what`.
+fn named(what: &str, check: impl FnOnce() -> Result<CheckReport, CompilerError>) -> CheckReport {
+    match catch_unwind(AssertUnwindSafe(check)) {
+        Ok(Ok(report)) => report,
+        Ok(Err(error)) => panic!("check mode must not fail with hard error on {what}: {error:?}"),
+        Err(panic) => {
+            eprintln!("the compiler panicked on {what}");
+            resume_unwind(panic)
+        }
+    }
+}
+
+/// What a program's class files say about checking it beside other programs.
+struct Links {
+    /// The classes it defines.
+    own: BTreeSet<String>,
+    /// Every class it names.
+    named: BTreeSet<String>,
+    /// Whether it asks `MethodHandles.Lookup` for anything. What a lookup is planned for depends
+    /// on every handle call in the checked classes.
+    looks_up: bool,
+}
+
+impl Links {
+    /// Reads the constant pools. A class file that does not parse links nothing: its check says
+    /// what is wrong with it.
+    fn read(classes: &[(PathBuf, Vec<u8>)]) -> Option<Self> {
+        let mut links = Links {
+            own: BTreeSet::new(),
+            named: BTreeSet::new(),
+            looks_up: false,
+        };
+        for (_, bytes) in classes {
+            let class = ClassFile::from_bytes(bytes).ok()?;
+            let pool = &class.constant_pool;
+            let class_name = |index| pool.try_get_class(index).ok().map(|n| n.to_string());
+            links.own.insert(class_name(class.this_class)?);
+            for constant in pool.iter() {
+                match constant {
+                    Constant::Class(name) => {
+                        let name = pool.try_get_utf8(*name).ok()?.to_string();
+                        if name.starts_with('[') {
+                            links.name_descriptor(&name);
+                        } else {
+                            links.named.insert(name);
+                        }
+                    }
+                    // Descriptors and signatures, wherever they are used from.
+                    Constant::Utf8(text) => {
+                        let text = text.to_string();
+                        if text.starts_with(['(', '[', 'L', '<']) {
+                            links.name_descriptor(&text);
+                        }
+                    }
+                    Constant::MethodRef { class_index, .. } => {
+                        links.looks_up |= class_name(*class_index).as_deref()
+                            == Some("java/lang/invoke/MethodHandles$Lookup");
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some(links)
+    }
+
+    /// Adds each class that a descriptor or a generic signature names.
+    fn name_descriptor(&mut self, descriptor: &str) {
+        let mut rest = descriptor;
+        while let Some(start) = rest.find('L') {
+            rest = &rest[start + 1..];
+            let Some(end) = rest.find([';', '<']) else {
+                return;
+            };
+            self.named.insert(rest[..end].to_owned());
+            rest = &rest[end..];
+        }
+    }
+
+    /// Whether a program may share a check: it names no class but its own and the library's,
+    /// and looks nothing up. The library's are those in `library` and those of `java/`, some of
+    /// which the compiler supplies itself, so a program that defines one there may not share.
+    fn may_share(&self, library: &BTreeSet<String>) -> bool {
+        let jdk = |name: &String| name.starts_with("java/");
+        !self.looks_up
+            && !self.own.iter().any(jdk)
+            && self
+                .named
+                .iter()
+                .all(|name| self.own.contains(name) || jdk(name) || library.contains(name))
+    }
+}
+
+/// The names of the standard library's classes.
+fn library_class_names() -> &'static BTreeSet<String> {
+    static NAMES: OnceLock<BTreeSet<String>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        stdlib_classes()
+            .iter()
+            .map(|bytes| {
+                let class = ClassFile::from_bytes(bytes).expect("a library class parses");
+                class
+                    .constant_pool
+                    .try_get_class(class.this_class)
+                    .expect("a class names itself")
+                    .to_string()
+            })
+            .collect()
+    })
+}
+
+/// Three pairs of programs in which the second changes what the first reports when they are
+/// checked together. The rule must keep each pair apart, and whatever it does put together must
+/// report what its programs report alone.
+#[test]
+fn programs_that_change_each_others_findings_do_not_share_a_check() {
+    let dir = TempDir::new().expect("failed to create temp dir");
+    let source = dir.path().join("Pairs.java");
+    fs::write(
+        &source,
+        r#"
+        import java.lang.invoke.*;
+        interface I { int run(); }
+        abstract class Base implements I { public native int run(); }
+        class A { public static void main(String[] args) {} static int unused(I i) { return i.run(); } }
+        class B extends Base { public int run() { return 1; } }
+        class C { public static void main(String[] args) {} static int unused() { return D.get() + D.n; } }
+        class D { static int n; static int get() { return 1; } }
+        class H {
+            public static void main(String[] args) {}
+            static void target() {}
+            static MethodHandle find(Class<?> c) throws Exception {
+                return MethodHandles.lookup().findStatic(c, "target", MethodType.methodType(void.class));
+            }
+        }
+        class J {
+            public static void main(String[] args) {}
+            static void caller() throws Exception { H.find(H.class); }
+        }
+        "#,
+    )
+    .expect("a source file");
+    let (workdir, class_paths) = compile_java_sources(&[source], &[]);
+    let program = |name: &str, classes: &[&str]| {
+        let own: Vec<PathBuf> = class_paths
+            .iter()
+            .filter(|path| {
+                classes
+                    .iter()
+                    .any(|class| path.file_stem().is_some_and(|stem| stem == *class))
+            })
+            .cloned()
+            .collect();
+        assert_eq!(own.len(), classes.len(), "{name}");
+        CleanProgram::read(name.to_owned(), false, workdir.path(), &own)
+    };
+    let programs = vec![
+        program("A", &["A", "I", "Base"]),
+        program("B", &["B"]),
+        program("C", &["C"]),
+        program("D", &["D"]),
+        program("H", &["H"]),
+        program("J", &["J"]),
+    ];
+
+    let findings = |batch: &[CleanProgram]| -> BTreeSet<String> {
+        let binaries: Vec<Vec<u8>> = batch.iter().flat_map(CleanProgram::binaries).collect();
+        let report = check_program_bytes_with_stdlib(&binaries, stdlib_classes())
+            .expect("check mode succeeds");
+        all_findings(&report)
+    };
+    for program in programs
+        .iter()
+        .filter(|p| ["A", "C", "H"].contains(&&*p.what))
+    {
+        assert!(
+            !findings(std::slice::from_ref(program)).is_empty(),
+            "{} has a finding to lose",
+            program.what
+        );
+    }
+    let groups = batches(programs);
+    for pair in [["A", "B"], ["C", "D"], ["H", "J"]] {
+        assert!(
+            !groups.iter().any(|group| pair
+                .iter()
+                .all(|name| group.iter().any(|p| p.what == *name))),
+            "{pair:?} share a check"
+        );
+    }
+    assert!(
+        groups.iter().any(|group| group.len() > 1),
+        "programs that leave each other alone share a check"
+    );
+    for group in groups.iter().filter(|group| group.len() > 1) {
+        let alone: BTreeSet<String> = group
+            .iter()
+            .flat_map(|p| findings(std::slice::from_ref(p)))
+            .collect();
+        assert_eq!(findings(group), alone);
+    }
+}
+
+/// Every finding of `report`, with its place.
+fn all_findings(report: &CheckReport) -> BTreeSet<String> {
+    report
+        .program_classes
+        .iter()
+        .chain(&report.stdlib_issues)
+        .flat_map(|class| {
+            class.methods.iter().flat_map(move |method| {
+                method
+                    .findings
+                    .iter()
+                    .map(move |finding| format!("{} {finding:?}", class.class))
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn a_hard_error_of_a_whole_check_names_its_program() {
+    let program = CleanProgram {
+        what: "BrokenProgram".to_owned(),
+        calls_back: false,
+        classes: vec![(PathBuf::from("Broken.class"), vec![0xca, 0xfe])],
+    };
+    let panic = catch_unwind(AssertUnwindSafe(|| program.assert_checks_clean()))
+        .expect_err("a truncated class file fails the check");
+    let message = panic.downcast_ref::<String>().expect("a message");
+    assert!(message.contains("BrokenProgram"), "{message}");
+}
+
+/// The most programs in one whole-program check.
+const BATCH: usize = 32;
+
+/// Packs `programs`, in the order of their names, into batches that define no class twice. A
+/// program that is to be refused, or that may not share a check (see [`Links::may_share`]), is
+/// alone.
+fn batches(mut programs: Vec<CleanProgram>) -> Vec<Vec<CleanProgram>> {
+    programs.sort_by(|a, b| a.what.cmp(&b.what));
+    let mut batches: Vec<(BTreeSet<PathBuf>, Vec<CleanProgram>)> = Vec::new();
+    let mut alone = Vec::new();
+    for program in programs {
+        let shares = !program.calls_back
+            && Links::read(&program.classes)
+                .is_some_and(|links| links.may_share(library_class_names()));
+        if !shares {
+            alone.push(vec![program]);
+            continue;
+        }
+        let names: BTreeSet<PathBuf> = program.classes.iter().map(|(n, _)| n.clone()).collect();
+        match batches
+            .iter_mut()
+            .find(|(taken, batch)| batch.len() < BATCH && taken.is_disjoint(&names))
+        {
+            Some((taken, batch)) => {
+                taken.extend(names);
+                batch.push(program);
+            }
+            None => batches.push((names, vec![program])),
+        }
+    }
+    batches
+        .into_iter()
+        .map(|(_, batch)| batch)
+        .chain(alone)
+        .collect()
+}
+
+/// Asserts that every method of every program and of the library checks clean, with one check
+/// for each batch. A batch that does not is checked again one program at a time, which names
+/// the program.
+fn assert_batches_check_clean(programs: Vec<CleanProgram>) {
+    let batches = batches(programs);
+    let jobs: Vec<Box<dyn Fn() + Sync + '_>> = batches
+        .iter()
+        .map(|batch| {
+            Box::new(move || {
+                if let [program] = &batch[..] {
+                    program.assert_checks_clean();
+                    return;
+                }
+                let what: Vec<&str> = batch.iter().map(|p| p.what.as_str()).collect();
+                if catch_unwind(AssertUnwindSafe(|| {
+                    let binaries: Vec<Vec<u8>> =
+                        batch.iter().flat_map(CleanProgram::binaries).collect();
+                    let report = named("a batch", || {
+                        check_program_bytes_with_stdlib(&binaries, stdlib_classes())
+                    });
+                    assert_report_clean(&report, "a batch");
+                }))
+                .is_ok()
+                {
+                    return;
+                }
+                eprintln!("that batch is checked again one program at a time: {what:?}");
+                let alone: Vec<Box<dyn Fn() + Sync + '_>> = batch
+                    .iter()
+                    .map(|p| Box::new(|| p.assert_checks_clean()) as Box<dyn Fn() + Sync>)
+                    .collect();
+                run_in_parallel(&alone);
+                panic!(
+                    "a batch failed and each of its programs checks clean alone, so one changes \
+                     another's findings: {what:?}"
+                );
+            }) as Box<dyn Fn() + Sync>
+        })
+        .collect();
     run_in_parallel(&jobs);
 }
 
