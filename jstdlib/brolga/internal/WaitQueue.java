@@ -85,10 +85,10 @@ public final class WaitQueue {
         return count;
     }
 
-    /** How a common-pool worker parks outside {@code CompletableFuture}; null until the pool exists. */
+    /** How a pool worker parks outside {@code CompletableFuture}; null until a pool exists. */
     public static Consumer<Object> poolPark;
 
-    /** Parks untimed, releasing a common-pool worker's slot when the pool exists. */
+    /** Parks untimed, letting a pool ready another worker when the thread is one. */
     public static void parkForPool(Object blocker) {
         if (poolPark != null) {
             poolPark.accept(blocker);

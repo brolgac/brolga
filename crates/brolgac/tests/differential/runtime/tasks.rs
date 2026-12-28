@@ -2580,6 +2580,9 @@ fn common_pool_waits_match_openjdk_and_keep_the_worker_count() {
             "      at CommonPoolWait.runDeadlock(CommonPoolWait.java:",
             "  \"ForkJoinPool.commonPool-worker-1\" #2 parked",
             "      at CommonPoolWait.lambda$runDeadlock$0(CommonPoolWait.java:",
+            // The spare made as the only worker blocked, idle.
+            "  \"ForkJoinPool.commonPool-worker-2\" #3 parked",
+            "      at java.base/java.util.concurrent.PoolEngine.idleForkJoinWorker(PoolEngine.java:",
         ],
     );
 }
@@ -2609,4 +2612,78 @@ fn a_refused_common_pool_worker_keeps_the_worker_count() {
         stdout, "refused: true\nparkingOom: true\nall=true extraWhileBusy=false exact=true\n",
         "{stderr}"
     );
+}
+
+/// A cyclic join, a join of a task nobody forked and a latch nothing counts down end with the
+/// deadlock report, where a JVM waits for good.
+#[test]
+fn a_fork_join_wait_nothing_can_end_is_reported_as_a_deadlock() {
+    let program = TaskProgram::build("ForkJoinDeadlock");
+    for mode in ["cycle", "unforked", "latch"] {
+        let lines = deadlock_lines(&program.native(&[mode], &[]));
+        assert!(
+            lines.iter().any(|line| line.contains("\"main\" #1 parked")),
+            "{mode}: {lines:?}"
+        );
+    }
+}
+
+/// A million nested forks overflow a worker's stack, as they do on a JVM, and the pool goes on.
+#[test]
+fn a_very_deep_fork_join_chain_overflows_and_leaves_the_pool_usable() {
+    let out = TaskProgram::build("ForkJoinDeep").native(&[], &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{}\n{stderr}", out.status);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "StackOverflowError\nthen 1000\nStackOverflowError\nthen 1000\n",
+        "{stderr}"
+    );
+}
+
+/// The `threadFactory` and `exceptionHandler` properties of the common pool name a class, which
+/// a compiled program cannot load, so the pool is refused, however the property was set.
+#[test]
+fn a_common_pool_property_that_names_a_class_is_refused() {
+    let program = TaskProgram::build("ForkJoinRefused");
+    let refused = |name: &str| {
+        format!(
+            "the system property java.util.concurrent.ForkJoinPool.common.{name} names a class, \
+             which is not supported\nsupplyAsync refused\n"
+        )
+    };
+    let option = "-Djava.util.concurrent.ForkJoinPool.common.exceptionHandler=ForkJoinRefused";
+    let launched = program.native(&[], &[("JAVA_TOOL_OPTIONS", option)]);
+    assert_eq!(
+        String::from_utf8_lossy(&launched.stdout),
+        refused("exceptionHandler")
+    );
+    let set = program.native(&["set"], &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&set.stdout),
+        refused("threadFactory")
+    );
+}
+
+/// Only a program that names a fork/join class links the fork/join classes, and only one that
+/// uses `supplyAsync` or them links the engine; a program with no thread links no task runner.
+#[test]
+fn only_a_program_that_names_fork_join_links_it() {
+    let kept = OptConfig {
+        symbols: Symbols::Kept,
+        ..test_build(OptConfig::all_enabled())
+    };
+    let named = |symbol: &str| symbol.contains("concurrent_ForkJoin");
+    for (name, engine) in [("FuturesWithoutTasks", false), ("CommonPoolWait", true)] {
+        let symbols = TaskProgram::build_with(name, kept.clone()).defined_symbols();
+        let linked: Vec<&String> = symbols.iter().filter(|s| named(s)).collect();
+        assert!(linked.is_empty(), "{name} links {linked:?}");
+        assert_eq!(
+            symbols.iter().any(|s| s.contains("concurrent_PoolEngine")),
+            engine,
+            "{name}"
+        );
+    }
+    let symbols = TaskProgram::build_with("ForkJoinDeep", kept).defined_symbols();
+    assert!(symbols.iter().any(|s| named(s)), "ForkJoinDeep links none");
 }
