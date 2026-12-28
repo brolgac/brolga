@@ -9,6 +9,17 @@
 //! - A parameter of a static method, private method or constructor is never null if every call
 //!   of the method passes a value known non-null there and the program holds every call.
 //!
+//! A static field's rule looks past a quiet call, which runs no code of any class and reads no
+//! static field: a concatenation of primitives and strings, and the constructor of a built-in
+//! exception, with no argument or a message, on an object the function creates. A constructor
+//! that refuses an argument with such an exception stays inert. The refusal ends in a throw, and
+//! the rules hold for whatever catches it: a handler's ops are ops of the same function, and a
+//! failed initializer leaves a class whose guards throw.
+//!
+//! A constructor that runs before the store may read static fields other than the one being
+//! proven, and may create objects whose constructors are inert in turn. Neither starts a class:
+//! that takes a `java.init_class`, which makes a constructor run code.
+//!
 //! The first run of the null-check pass gathers the premises while it walks each function. It
 //! uses no facts, so no fact rests on itself. The facts derived at the end of that run freeze,
 //! before inlining moves code between methods, and later runs only use them.
@@ -23,12 +34,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use brolga_frontend::{
     ClassInfo, ClassOrigin, FieldInfo, ProgramMetadata, Visibility,
+    hierarchy::is_concatenation,
     java_dialect::{
         JavaBrOp, JavaCCallOp, JavaCheckCastOp, JavaCheckExceptionOp, JavaCondBrOp,
         JavaEnumLabelOp, JavaFieldFactCheckOp, JavaGetFieldOp, JavaGetStaticOp, JavaInitClassOp,
         JavaInstanceOfOp, JavaInvokeInterfaceOp, JavaInvokeSpecialOp, JavaInvokeStaticOp,
-        JavaInvokeVirtualOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaPutFieldOp, JavaPutStaticOp,
-        JavaRefCmpOp, JavaReturnOp, JavaSwitchOp, JavaUpcastOp,
+        JavaInvokeVirtualOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaNewOp, JavaPutFieldOp,
+        JavaPutStaticOp, JavaRefCmpOp, JavaReturnOp, JavaSwitchOp, JavaUpcastOp,
     },
     mangle_method_symbol,
 };
@@ -55,7 +67,9 @@ use pliron::{
 
 use crate::{
     execution::JavaThreads,
-    opt::{OpProvenance, decisions::DecisionLog, domtree::DomTree, null_check::CallKind},
+    opt::{
+        OpProvenance, decisions::DecisionLog, domtree::DomTree, null_check::CallKind, unwrap_upcast,
+    },
 };
 
 /// The longest chain of constructor calls followed before giving up. Chains follow the class
@@ -83,6 +97,16 @@ pub enum FieldPremise {
     SafeConstructorCalls,
     /// Nothing before the static store can run code outside the initializer or read the field.
     InertPrefix,
+    /// A call counts as quiet only when it can run no code of the program: an object is not
+    /// converted to a string, and a constructed exception is a built-in one, with no argument or
+    /// a message.
+    QuietCalls,
+    /// A constructor that may start a class runs that class's code.
+    NoClassStart,
+    /// No constructor that runs before the static store reads the field.
+    UnreadByConstructors,
+    /// An object a constructor creates, other than a `Throwable`, has an inert constructor.
+    InertConstruction,
     /// Every call passes a value known non-null.
     NonnullArguments,
     /// Every call of the method is a call op that resolves to it alone.
@@ -189,9 +213,13 @@ struct ConstructorSummary<'m> {
     contained: bool,
     /// The fields read through `this`.
     reads: FxHashSet<FieldKey<'m>>,
-    /// Whether the body calls anything but constructors on `this`, touches a static field or
+    /// Whether the body may run code other than constructors, writes a static field or
     /// initializes a class.
     effects: bool,
+    /// The static fields the body reads.
+    static_reads: FxHashSet<FieldKey<'m>>,
+    /// The constructors of the objects the body creates.
+    builds: Vec<&'m str>,
 }
 
 /// One use of `this` by an op.
@@ -559,6 +587,8 @@ impl<'m> FieldFacts<'m> {
             contained: true,
             reads: FxHashSet::default(),
             effects: false,
+            static_reads: FxHashSet::default(),
+            builds: Vec::new(),
         };
         // Each block's uses of `this`, in op order, with the op that makes each.
         let mut uses: FxHashMap<Ptr<BasicBlock>, Vec<(Ptr<Operation>, ThisUse<'m>)>> =
@@ -567,7 +597,14 @@ impl<'m> FieldFacts<'m> {
             let block_uses = uses.entry(bb).or_default();
             for op in bb.deref(ctx).iter(ctx) {
                 let u = self.use_of_this(ctx, op, &aliases);
-                summary.effects |= has_effect(ctx, op, &u);
+                match self.constructor_op(ctx, op, &u) {
+                    ConstructorOp::Inert => {}
+                    ConstructorOp::Reads(key) => {
+                        summary.static_reads.insert(key);
+                    }
+                    ConstructorOp::Builds(target) => summary.builds.push(target),
+                    ConstructorOp::Runs => summary.effects = true,
+                }
                 match &u {
                     None => continue,
                     Some(ThisUse::Escape) => summary.contained = false,
@@ -653,6 +690,88 @@ impl<'m> FieldFacts<'m> {
             }
         }
         summary
+    }
+
+    /// What `op`, whose use of `this` is `this_use`, does in a constructor besides that use.
+    fn constructor_op(
+        &self,
+        ctx: &Context,
+        op: Ptr<Operation>,
+        this_use: &Option<ThisUse<'m>>,
+    ) -> ConstructorOp<'m> {
+        // A constructor called on `this` is followed through the summary's `calls`.
+        if matches!(this_use, Some(ThisUse::Construct(_))) || self.quiet_call(ctx, op) {
+            return ConstructorOp::Inert;
+        }
+        if let Some((class, target)) = self.construction(ctx, op) {
+            if self.checks(FieldPremise::InertConstruction) {
+                return ConstructorOp::Builds(target);
+            }
+            // A `Throwable`'s constructor stays with `QuietCalls`.
+            if !self.metadata.is_subtype(&class, "java/lang/Throwable") {
+                return ConstructorOp::Inert;
+            }
+        }
+        match effect_of(ctx, op) {
+            None => ConstructorOp::Inert,
+            // A read starts no class by itself: the guard that would is an op of its own.
+            Some(Effect::ReadStatic) => self
+                .static_read(ctx, op)
+                .map_or(ConstructorOp::Runs, ConstructorOp::Reads),
+            Some(Effect::Init) if !self.checks(FieldPremise::NoClassStart) => ConstructorOp::Inert,
+            Some(
+                Effect::Invoke
+                | Effect::CCall
+                | Effect::WriteStatic
+                | Effect::Init
+                | Effect::EnumLabel,
+            ) => ConstructorOp::Runs,
+        }
+    }
+
+    /// The field a `java.get_static` reads.
+    fn static_read(&self, ctx: &Context, op: Ptr<Operation>) -> Option<FieldKey<'m>> {
+        let g = Operation::get_op::<JavaGetStaticOp>(op, ctx)
+            .expect("only java.get_static reads a static field");
+        self.resolve(&g.owner(ctx), &g.name(ctx), &g.descriptor(ctx), true)
+    }
+
+    /// For a constructor call on an object of exactly its class that the function creates, the
+    /// class and the constructor.
+    fn construction(&self, ctx: &Context, op: Ptr<Operation>) -> Option<(String, &'m str)> {
+        let c = Operation::get_op::<JavaInvokeSpecialOp>(op, ctx)?;
+        let owner = created_by_init(ctx, op)?;
+        let target = self
+            .metadata
+            .special_call_target(&owner, "<init>", &c.descriptor(ctx))?;
+        Some((owner, target.method.symbol.as_str()))
+    }
+
+    /// Whether `op` is a call that runs no code of any class and reads no static field, though
+    /// it may allocate or throw. A concatenation formats primitives and reads strings in the
+    /// runtime. A built-in exception has no subclass's `fillInStackTrace` when the object is
+    /// exactly of its class, and only a cause makes its constructor call `toString`.
+    fn quiet_call(&self, ctx: &Context, op: Ptr<Operation>) -> bool {
+        let exact = self.checks(FieldPremise::QuietCalls);
+        if let Some(c) = Operation::get_op::<JavaInvokeStaticOp>(op, ctx) {
+            let owner = c.owner(ctx);
+            let name = c.name(ctx);
+            // The lifter converts any other reference to a string before the call.
+            return is_concatenation(&owner, &name)
+                || (!exact && owner == "java/lang/String" && name == "valueOf");
+        }
+        let Some(c) = Operation::get_op::<JavaInvokeSpecialOp>(op, ctx) else {
+            return false;
+        };
+        let Some(owner) = created_by_init(ctx, op) else {
+            return false;
+        };
+        if exact {
+            self.metadata.is_builtin_exception(&owner)
+                && matches!(c.descriptor(ctx).as_str(), "()V" | "(Ljava/lang/String;)V")
+        } else {
+            self.metadata.is_subtype(&owner, "java/lang/Throwable")
+        }
     }
 
     /// How `op` uses `this`, when one of its operands is an alias of it.
@@ -781,6 +900,9 @@ impl<'m> FieldFacts<'m> {
 
     /// What `op` can do when it runs in `class`'s initializer before a static store.
     fn prefix_op(&self, ctx: &Context, op: Ptr<Operation>, class: &ClassInfo) -> Prefix<'m> {
+        if self.quiet_call(ctx, op) {
+            return Prefix::Inert;
+        }
         if let Some(c) = Operation::get_op::<JavaInvokeSpecialOp>(op, ctx)
             && c.name(ctx) == "<init>"
         {
@@ -797,12 +919,9 @@ impl<'m> FieldFacts<'m> {
             // C can call back, and the callback runs any code. A label can run its enum's
             // initializer and `values()`.
             Some(Effect::Invoke | Effect::CCall | Effect::EnumLabel) => Prefix::Runs,
-            Some(Effect::ReadStatic) => {
-                let g = Operation::get_op::<JavaGetStaticOp>(op, ctx)
-                    .expect("only java.get_static reads a static field");
-                self.resolve(&g.owner(ctx), &g.name(ctx), &g.descriptor(ctx), true)
-                    .map_or(Prefix::Runs, Prefix::Reads)
-            }
+            Some(Effect::ReadStatic) => self
+                .static_read(ctx, op)
+                .map_or(Prefix::Runs, Prefix::Reads),
             Some(Effect::Init) => {
                 let i = Operation::get_op::<JavaInitClassOp>(op, ctx)
                     .expect("only java.init_class initializes a class");
@@ -906,27 +1025,66 @@ impl<'m> FieldFacts<'m> {
         known
     }
 
-    /// Whether the constructor `symbol`, and every constructor it calls on `this`, keeps `this`
-    /// to itself and runs no code outside them. A cycle or an unknown constructor answers false.
-    fn inert(&self, symbol: &'m str, memo: &mut Memo<'m>, depth: usize) -> bool {
-        if is_object_init(symbol) {
-            return true;
+    /// The inert constructors, each with the static fields it and the constructors below it
+    /// read. A constructor is inert if it keeps `this` to itself, runs no code, and every
+    /// constructor it calls, on `this` or on an object it creates, is inert. The levels are
+    /// built from the constructors that call none, so a cycle is never inert, and there are at
+    /// most [`MAX_CONSTRUCTOR_CHAIN`] of them. The result is the same in any order.
+    fn inert_constructors(&self) -> FxHashMap<&'m str, FxHashSet<FieldKey<'m>>> {
+        let constructors = &self.gathered.constructors;
+        let below = |s: &ConstructorSummary<'m>| -> Vec<&'m str> {
+            s.calls
+                .iter()
+                .chain(&s.builds)
+                .copied()
+                .filter(|c| !is_object_init(c))
+                .collect()
+        };
+        let mut waiting: FxHashMap<&'m str, usize> = FxHashMap::default();
+        let mut callers: FxHashMap<&'m str, Vec<&'m str>> = FxHashMap::default();
+        let mut level: Vec<&'m str> = Vec::new();
+        for (&symbol, summary) in constructors {
+            if !summary.contained || summary.effects {
+                continue;
+            }
+            let called = below(summary);
+            if called.is_empty() {
+                level.push(symbol);
+                continue;
+            }
+            waiting.insert(symbol, called.len());
+            for c in called {
+                callers.entry(c).or_default().push(symbol);
+            }
         }
-        if let Some(&known) = memo.inert.get(symbol) {
-            return known;
+        let mut inert: FxHashMap<&'m str, FxHashSet<FieldKey<'m>>> = FxHashMap::default();
+        for _ in 0..MAX_CONSTRUCTOR_CHAIN {
+            let mut next = Vec::new();
+            for symbol in level {
+                let summary = &constructors[symbol];
+                let mut reads = summary.static_reads.clone();
+                for c in below(summary) {
+                    reads.extend(&inert[c]);
+                }
+                inert.insert(symbol, reads);
+                for &caller in callers.get(symbol).into_iter().flatten() {
+                    let left = waiting
+                        .get_mut(caller)
+                        .expect("a caller waits for its calls");
+                    *left -= 1;
+                    if *left == 0 {
+                        next.push(caller);
+                    }
+                }
+            }
+            level = next;
         }
-        memo.inert.insert(symbol, false);
-        let known = depth < MAX_CONSTRUCTOR_CHAIN
-            && self.gathered.constructors.get(symbol).is_some_and(|s| {
-                s.contained && !s.effects && s.calls.iter().all(|c| self.inert(c, memo, depth + 1))
-            });
-        memo.inert.insert(symbol, known);
-        known
+        inert
     }
 
     fn derive_statics(&self) -> FxHashSet<FieldKey<'m>> {
         let g = &self.gathered;
-        let mut memo = Memo::default();
+        let inert = self.inert_constructors();
         let mut out = FxHashSet::default();
         for (key, &all_nonnull) in &g.static_writes {
             if !all_nonnull && self.checks(FieldPremise::NonnullWrites) {
@@ -940,7 +1098,13 @@ impl<'m> FieldFacts<'m> {
             };
             let anchored = stores.iter().any(|required| {
                 !self.checks(FieldPremise::InertPrefix)
-                    || required.iter().all(|c| self.inert(c, &mut memo, 0))
+                    || required.iter().all(|&c| {
+                        is_object_init(c)
+                            || inert.get(c).is_some_and(|reads| {
+                                !reads.contains(key)
+                                    || !self.checks(FieldPremise::UnreadByConstructors)
+                            })
+                    })
             });
             if anchored {
                 out.insert(*key);
@@ -973,7 +1137,15 @@ impl<'m> FieldFacts<'m> {
 #[derive(Default)]
 struct Memo<'m> {
     keeps_this: FxHashMap<(&'m str, FieldKey<'m>), bool>,
-    inert: FxHashMap<&'m str, bool>,
+}
+
+/// What an op does in a constructor, apart from how it uses `this`.
+enum ConstructorOp<'m> {
+    Inert,
+    Reads(FieldKey<'m>),
+    /// Calls this constructor on an object the function creates.
+    Builds(&'m str),
+    Runs,
 }
 
 /// What an op in a class initializer can do before a static store.
@@ -999,11 +1171,17 @@ fn is_object_init(symbol: &str) -> bool {
     symbol == mangle_method_symbol("java/lang/Object", "<init>", "()V")
 }
 
-/// Whether `op`, whose use of `this` is `this_use`, calls anything but a constructor on `this`,
-/// touches a static field or initializes a class.
-fn has_effect(ctx: &Context, op: Ptr<Operation>, this_use: &Option<ThisUse<'_>>) -> bool {
-    let constructs_this = matches!(this_use, Some(ThisUse::Construct(_)));
-    effect_of(ctx, op).is_some() && !constructs_this
+/// The class of the object `op` initializes, when `op` calls `<init>` on a `java.new` of the
+/// class it names.
+fn created_by_init(ctx: &Context, op: Ptr<Operation>) -> Option<String> {
+    let c = Operation::get_op::<JavaInvokeSpecialOp>(op, ctx)?;
+    if c.name(ctx) != "<init>" {
+        return None;
+    }
+    let receiver = unwrap_upcast(ctx, op.deref(ctx).get_operand(0));
+    let new = Operation::get_op::<JavaNewOp>(receiver.defining_op()?, ctx)?;
+    let owner = c.owner(ctx);
+    (new.class_name(ctx) == owner).then_some(owner)
 }
 
 /// How an op runs code, or touches a class or a static field.
@@ -1017,7 +1195,7 @@ enum Effect {
     EnumLabel,
 }
 
-/// Makes [`effect_of`], which `prefix_op` and `has_effect` decide by, and the names of the ops
+/// Makes [`effect_of`], which `prefix_op` and `constructor_op` decide by, and the names of the ops
 /// it knows, which the test of the dialect's ops reads.
 macro_rules! effects {
     ($($op:ident => $effect:ident,)*) => {

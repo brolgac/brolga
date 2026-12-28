@@ -4488,6 +4488,273 @@ fn each_unchecked_field_premise_trips_its_proof_check() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+#[test]
+fn quiet_refusals_match_openjdk() {
+    assert_fixture_parity_all_modes("QuietRefusal", &[]);
+}
+
+/// A constructor that refuses with a built-in exception stays inert, so the field it makes and
+/// the fields after it are proven. A refusal that can run the program's code keeps the field
+/// unproven, as does an initializer that catches it and goes on.
+#[test]
+fn a_quiet_refusal_leaves_static_fields_proven() {
+    let (_workdir, binaries) = javac_with_stdlib(&[fixture("QuietRefusal.java")]);
+    let outcome =
+        brolgac::testing::field_fact_outcome(&binaries, "QuietRefusal", &OptConfig::all_enabled())
+            .unwrap();
+    let field = |class: &str, name: &str| format!("QuietRefusal${class}.{name}");
+    let mut failures = Vec::new();
+    for f in [
+        field("Proven", "CHECKED"),
+        field("Proven", "QUIET"),
+        field("Proven", "LIST"),
+        field("Proven", "SIZED"),
+        field("Proven", "AFTER"),
+        field("Proven", "OWN_REFUSAL"),
+        // The leaked instance reads it through a guard, which throws.
+        field("Leaked", "ARRAY"),
+    ] {
+        if !outcome.statics.contains(&f) {
+            failures.push(format!("{f} is not proven"));
+        }
+    }
+    for class in ["Told", "Caused", "Heard", "Started", "Caught", "Handled"] {
+        let f = field(class, "LIST");
+        if outcome.statics.contains(&f) {
+            failures.push(format!("{f} must not be proven"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}\n{outcome:#?}");
+}
+
+#[test]
+fn inert_maps_match_openjdk() {
+    assert_fixture_parity_all_modes("InertMaps", &[]);
+}
+
+/// Constructors that read a static field or create an object with an inert constructor leave
+/// the fields they make proven. One that can start a class, or creates an object that runs code,
+/// does not, and nor do constructors that create each other.
+#[test]
+fn constructors_of_maps_and_sets_leave_static_fields_proven() {
+    let (_workdir, binaries) = javac_with_stdlib(&[fixture("InertMaps.java")]);
+    let outcome =
+        brolgac::testing::field_fact_outcome(&binaries, "InertMaps", &OptConfig::all_enabled())
+            .unwrap();
+    let field = |class: &str, name: &str| format!("InertMaps${class}.{name}");
+    let mut failures = Vec::new();
+    for name in ["MAP", "LINKED", "SET", "ORDERED", "NESTED", "AFTER"] {
+        let f = field("Proven", name);
+        if !outcome.statics.contains(&f) {
+            failures.push(format!("{f} is not proven"));
+        }
+    }
+    for class in [
+        "Mutual",
+        "StartsByRead",
+        "StartsByNew",
+        "OwnRead",
+        "Shown",
+        "Subclass",
+        "Cycle",
+    ] {
+        let f = field(class, "LIST");
+        if outcome.statics.contains(&f) {
+            failures.push(format!("{f} must not be proven"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}\n{outcome:#?}");
+}
+
+/// A field made through a chain of constructors is proven up to the bound on the chain's length.
+#[test]
+fn a_chain_of_constructors_is_followed_to_its_bound() {
+    use std::fmt::Write as _;
+
+    for (length, proven) in [(64, true), (65, false)] {
+        let mut source = String::from("public class Chain {\n");
+        for i in 0..length - 1 {
+            writeln!(
+                source,
+                "static class C{i} {{ C{i}() {{ new C{}(); }} }}",
+                i + 1
+            )
+            .unwrap();
+        }
+        writeln!(source, "static class C{} {{ }}", length - 1).unwrap();
+        source.push_str("static final C0 VALUE = new C0();\n");
+        source.push_str(
+            "public static void main(String[] a) { System.out.println(VALUE != null); }\n}\n",
+        );
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("Chain.java");
+        fs::write(&file, source).unwrap();
+        let (_workdir, binaries) = javac_with_stdlib(&[file]);
+        let outcome =
+            brolgac::testing::field_fact_outcome(&binaries, "Chain", &OptConfig::all_enabled())
+                .unwrap();
+        assert_eq!(
+            outcome.statics.contains("Chain.VALUE"),
+            proven,
+            "{length} constructors"
+        );
+    }
+}
+
+/// With the premises a scenario rests on unchecked, its field is proven and then read as null,
+/// which the proof check reports. Every build that leaves one of those premises checked runs
+/// the scenario to its end, so no premise passes for another.
+#[test]
+fn each_constructor_trap_trips_on_its_own_premises_only() {
+    use std::os::unix::process::ExitStatusExt;
+
+    use brolgac::FieldPremise::{
+        self, InertConstruction, InertPrefix, NoClassStart, QuietCalls, StoreOnEveryPath,
+        UnreadByConstructors,
+    };
+
+    /// A scenario, the premises it needs unchecked, and the class and descriptor of its `LIST`.
+    type Trap = (
+        &'static str,
+        &'static [FieldPremise],
+        &'static str,
+        &'static str,
+    );
+    let fixtures: [(&str, &[Trap]); 2] = [
+        (
+            "QuietRefusal",
+            &[
+                ("message", &[QuietCalls], "Told", "LQuietRefusal$Refusing;"),
+                ("cause", &[QuietCalls], "Caused", "LQuietRefusal$Refusing;"),
+                ("trace", &[QuietCalls], "Heard", "LQuietRefusal$Shouting;"),
+                (
+                    "initialized",
+                    &[QuietCalls, NoClassStart],
+                    "Started",
+                    "LQuietRefusal$Starting;",
+                ),
+                (
+                    "caught",
+                    &[StoreOnEveryPath],
+                    "Caught",
+                    "LQuietRefusal$Refusing;",
+                ),
+                (
+                    "handler",
+                    &[InertPrefix],
+                    "Handled",
+                    "Ljava/util/ArrayDeque;",
+                ),
+            ],
+        ),
+        (
+            "InertMaps",
+            &[
+                (
+                    "startsByRead",
+                    &[NoClassStart],
+                    "StartsByRead",
+                    "LInertMaps$Reading;",
+                ),
+                (
+                    "startsByNew",
+                    &[NoClassStart],
+                    "StartsByNew",
+                    "LInertMaps$Starting;",
+                ),
+                (
+                    "ownRead",
+                    &[NoClassStart, UnreadByConstructors],
+                    "OwnRead",
+                    "[I",
+                ),
+                (
+                    "shown",
+                    &[InertConstruction],
+                    "Shown",
+                    "LInertMaps$Showing;",
+                ),
+                (
+                    "subclass",
+                    &[InertConstruction],
+                    "Subclass",
+                    "LInertMaps$Making;",
+                ),
+                ("cycle", &[InertConstruction], "Cycle", "LInertMaps$Ping;"),
+            ],
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (entry, traps) in fixtures {
+        let (workdir, binaries) = javac_with_stdlib(&[fixture(&format!("{entry}.java"))]);
+        // Each premise alone, and each set a scenario needs.
+        let mut builds: Vec<&[FieldPremise]> = vec![
+            &[QuietCalls],
+            &[NoClassStart],
+            &[UnreadByConstructors],
+            &[InertConstruction],
+        ];
+        for &(_, needs, _, _) in traps {
+            if !builds.contains(&needs) {
+                builds.push(needs);
+            }
+        }
+        for unchecked in builds {
+            // `InertPrefix` stands for the whole look at the initializer, so without it every
+            // scenario's field is proven. It runs only its own.
+            let run: Vec<&Trap> = traps
+                .iter()
+                .filter(|(_, needs, _, _)| {
+                    !unchecked.contains(&InertPrefix) || needs.contains(&InertPrefix)
+                })
+                .collect();
+            // The first scenario compiles the binary, and the others run it.
+            let mut first = Some(run_binaries_wrong(
+                &workdir,
+                &binaries,
+                entry,
+                brolgac::testing::WrongAnalysis {
+                    ignored_field_premises: unchecked,
+                    ..Default::default()
+                },
+                OptConfig {
+                    proof_checks: brolgac::ProofChecks::Trap,
+                    ..OptConfig::all_enabled()
+                },
+                &[run[0].0],
+            ));
+            for &&(scenario, needs, class, descriptor) in &run {
+                let out = first.take().unwrap_or_else(|| {
+                    Command::new(workdir.path().join(entry))
+                        .arg(scenario)
+                        .output()
+                        .expect("the compiled fixture runs")
+                });
+                let symbol = brolga_frontend::mangle_field_symbol(
+                    &format!("{entry}${class}"),
+                    "LIST",
+                    descriptor,
+                );
+                let message =
+                    format!("{symbol} held null, which the optimizer proved it never does");
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let ok = if needs.iter().all(|p| unchecked.contains(p)) {
+                    out.status.signal() == Some(libc::SIGABRT) && stderr.contains(&message)
+                } else {
+                    out.status.success()
+                };
+                if !ok {
+                    failures.push(format!(
+                        "{scenario} without {unchecked:?}: {:?}\n{stderr}",
+                        out.status
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// Replaces the program class `name` among `binaries` with what `patch` makes of it. Program
 /// classes follow the library's, so the search runs from the end.
 fn patch_class(
