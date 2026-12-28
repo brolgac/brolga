@@ -1119,6 +1119,7 @@ fn emit_to_module<M: Module>(
                 )?;
                 emitted.frame_sites.push(frame_table::FunctionSites {
                     func_id,
+                    code_len: offset_u32(code.compiled.buffer.data().len()),
                     sites,
                     to_c,
                 });

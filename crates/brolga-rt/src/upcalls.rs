@@ -360,7 +360,7 @@ extern "C" fn upcall(
 /// Where the call to C that has not returned will return to, in a program that makes stubs: the
 /// record's call while C runs, and else the call that the innermost callback runs under. A signal
 /// handler may ask.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn running_call() -> Option<usize> {
     if JRT_C_BOUNDARY[1].load(Ordering::Relaxed) == 0 {
         return gc::callback_return_address();

@@ -72,7 +72,7 @@ unsafe fn answer(buffer: *mut JrtObjectHeader, bytes: &[u8]) -> i32 {
 static LOADING: AtomicU32 = AtomicU32::new(0);
 
 /// Whether a library's constructors or destructors may be running.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn loading() -> bool {
     LOADING.load(Ordering::Relaxed) != 0
 }

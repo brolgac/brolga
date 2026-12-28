@@ -68,6 +68,7 @@ pub(super) struct CallSites {
 /// The calls of one compiled function, as return-address offsets and frame chains.
 pub(super) struct FunctionSites {
     pub func_id: FuncId,
+    pub code_len: u32,
     pub sites: Vec<(u32, ChainId)>,
     /// Those of `sites` that call C.
     pub to_c: Vec<(u32, ChainId)>,
@@ -264,7 +265,7 @@ pub(super) fn emit_c_call_sites<M: Module>(
 ) -> Result<DataId, CompilerError> {
     let mut lines = format!("{WAITING}: loading a library\n");
     let loading_len = lines.len();
-    let mut sites: Vec<(FuncId, u32, usize, usize)> = Vec::new();
+    let mut sites: Vec<(FuncId, [u32; 2], usize, usize)> = Vec::new();
     for function in functions {
         for &(return_offset, chain) in &function.to_c {
             // The innermost frame that a trace shows.
@@ -291,16 +292,22 @@ pub(super) fn emit_c_call_sites<M: Module>(
             // A step that no visible frame called gives its class alone.
             let name = shown_names::member(&class.replace('/', "."), &printed, "");
             writeln!(lines, "{WAITING}: {name}({place})").expect("writing to a string succeeds");
-            sites.push((function.func_id, return_offset, start, lines.len() - start));
+            let place = [return_offset, function.code_len];
+            sites.push((function.func_id, place, start, lines.len() - start));
         }
     }
     let lines_id = define_readonly_bytes(module, "jrt_c_call_lines", lines.as_bytes(), 1)?;
 
     let size = size_of::<CCallSite>();
     let mut raw = vec![0u8; sites.len().max(1) * size];
-    for (i, &(_, return_offset, _, len)) in sites.iter().enumerate() {
-        let at = i * size + offset_of!(CCallSite, return_offset);
-        raw[at..at + 4].copy_from_slice(&return_offset.to_le_bytes());
+    for (i, &(_, [return_offset, function_len], _, len)) in sites.iter().enumerate() {
+        for (value, at) in [
+            (return_offset, offset_of!(CCallSite, return_offset)),
+            (function_len, offset_of!(CCallSite, function_len)),
+        ] {
+            let at = i * size + at;
+            raw[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
         let at = i * size + offset_of!(CCallSite, line_len);
         raw[at..at + 8].copy_from_slice(&(len as u64).to_le_bytes());
     }
