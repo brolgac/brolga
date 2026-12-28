@@ -5350,10 +5350,9 @@ define_rt_spec_builders!(
 /// Returns the complete table of exported `brolga-rt` functions with signatures derived directly
 /// from their Rust `extern "C" fn` definitions.
 pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
-    static SPECS: OnceLock<[RuntimeFnSpec; if cfg!(target_os = "macos") { 441 } else { 440 }]> =
-        OnceLock::new();
+    static SPECS: OnceLock<Box<[RuntimeFnSpec]>> = OnceLock::new();
     SPECS.get_or_init(|| {
-        [
+        Box::new([
             // `jrt_exit` diverges (`-> !`), so its return type is declared explicitly as void.
             RuntimeFnSpec {
                 name: "jrt_exit",
@@ -6871,7 +6870,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             ),
             rt2("jrt_fs_count_in", fs::jrt_fs_count_in, MayThrow::No),
             rt3("jrt_fs_readlink_in", fs::jrt_fs_readlink_in, MayThrow::No),
-        ]
+        ])
     })
 }
 
