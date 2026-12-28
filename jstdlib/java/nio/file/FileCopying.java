@@ -381,11 +381,14 @@ final class FileCopying {
          * does not change while it is read. On macOS 15 a copy on ExFAT can show another time than
          * the one recorded (issue #840). Only while the copy is held open, so that no other file
          * has its number, and never while signals are held, because a read can switch threads.
+         *
+         * <p>An empty file stays, because a program that has just emptied it to write its own output
+         * leaves nothing else to see.
          */
         private boolean isRecordedAgain() {
             long[] values = new long[NativeFiles.ATTR_SLOTS];
             // Asked before the open, which would wait at a FIFO.
-            if (original == CLOSED || NativeFiles.attributesIn(startFolder, startName, values) != 0
+            if (original == CLOSED || size == 0 || NativeFiles.attributesIn(startFolder, startName, values) != 0
                     || !isAsLongAsWritten(values)) {
                 return false;
             }

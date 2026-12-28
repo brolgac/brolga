@@ -2497,6 +2497,11 @@ fn run_held(
             ("WAIT_MKDIRAT_REACHED", reached_name),
             ("WAIT_MKDIRAT_READY", ready_name),
         ],
+        Hold::SecondRead(held) => vec![
+            ("WAIT_READ_OF", held),
+            ("WAIT_READ_REACHED", reached_name),
+            ("WAIT_READ_READY", ready_name),
+        ],
         Hold::Removal => vec![
             ("WAIT_UNLINK_ASIDE_REACHED", reached_name),
             ("WAIT_UNLINK_ASIDE_READY", ready_name),
@@ -2524,6 +2529,8 @@ fn run_held(
 enum Hold<'a> {
     /// Before it renames this name to a temporary one.
     SetAside(&'a str),
+    /// Before it reads the file of this name for the second time.
+    SecondRead(&'a str),
     /// Before it removes a temporary name.
     Removal,
     /// Before it makes a folder.
@@ -3746,8 +3753,8 @@ fn write_in_place(target: &Path, content: &[u8]) {
 
 /// A new target that is as long as the copy that was made and holds the same goes when the move or
 /// copy fails, though its time has changed (issue #840). One of another length stays, whatever it
-/// holds, because another program can still be writing it, and so does one with other bytes. The
-/// exception names it.
+/// holds, because another program can still be writing it. So does an empty one, which another
+/// program can just have emptied, and one with other bytes. The exception names it.
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
@@ -3762,7 +3769,7 @@ fn a_new_target_whose_time_changed_goes_unless_its_content_did() {
     differs_late[140_000] ^= 1;
     let cases: [(&[u8], &[u8], bool); 8] = [
         (b"SOURCE", b"SOURCE", false),
-        (b"", b"", false),
+        (b"", b"", true),
         (b"SOURCE", b"OTHERS", true),
         (b"SOURCE", b"SOUR", true),
         (b"SOURCE", b"", true),
@@ -3801,7 +3808,7 @@ fn a_new_target_whose_time_changed_goes_unless_its_content_did() {
             }
         }
 
-        // A copy without the attributes, of a source whose first read fails.
+        // A copy without the attributes fails before its first byte, and another program empties it.
         let what = format!("{label}, a copy without attributes");
         let args = [
             "copy".as_ref(),
@@ -3813,8 +3820,52 @@ fn a_new_target_whose_time_changed_goes_unless_its_content_did() {
             write_in_place(&target, b"");
         });
         assert!(status.success(), "{what}");
-        assert_eq!(said, ["threw Input/output error"], "{what}");
-        assert!(names(moved.dir.0.path()).is_empty(), "{what}");
+        let named = format!("suppressed-file {}", target.display());
+        assert_eq!(said[0], "threw Input/output error", "{what}");
+        assert!(said.contains(&named), "{what}: {said:?}");
+        assert_eq!(fs::read(&target).expect("the target"), b"", "{what}");
+        moved.clear();
+    }
+}
+
+/// A write of the same length into a part that has already been compared keeps the new target.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds Linux's `renameat2`"
+)]
+fn a_new_target_written_to_while_it_is_compared_stays() {
+    let moved = FolderMove::new();
+    let (source, target) = (moved.source(), moved.target());
+    let args = across(&source, &target, false);
+    let envs = [("TIME_CHANGES_ONCE_ASIDE", "target")];
+    // More than two of the pieces in which files are compared.
+    let content = vec![7_u8; 150_000];
+    let mut written = content.clone();
+    written[0] = 8;
+    for (label, exe) in &moved.program.executables {
+        for writes in [false, true] {
+            let what = format!("{label}, writes {writes}");
+            source_that_fails_its_copy(&source, &content);
+            let hold = Hold::SecondRead("target");
+            let (status, said) = run_held(exe, &moved.library, &args, hold, &envs, |_| {
+                if writes {
+                    write_in_place(&target, &written);
+                }
+            });
+            assert!(status.success(), "{what}");
+            assert!(said[0].starts_with("threw "), "{what}: {said:?}");
+            assert!(fs::read(&source).expect("the source") == content, "{what}");
+            if writes {
+                let named = format!("suppressed-file {}", target.display());
+                assert!(said.contains(&named), "{what}: {said:?}");
+                assert!(fs::read(&target).expect("the target") == written, "{what}");
+            } else {
+                assert_eq!(said.len(), 1, "{what}: {said:?}");
+                assert!(names(moved.dir.0.path()).is_empty(), "{what}");
+            }
+            moved.clear();
+        }
     }
 }
 
