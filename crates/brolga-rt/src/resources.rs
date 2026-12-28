@@ -2,7 +2,7 @@
 //!
 //! The table is one read-only blob: a `u64` entry count, then for each entry four `u64`s (name
 //! offset, name length, data offset, data length), offsets counted from the blob's start, then
-//! the names and data. Entries are sorted by name. The program's `main` registers the blob
+//! the names and data. A name here is any bytes, sorted as such. `main` registers the blob
 //! before any Java code runs, and only when the program has resources.
 
 use std::sync::atomic::{AtomicPtr, Ordering};

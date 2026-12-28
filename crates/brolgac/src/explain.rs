@@ -1252,7 +1252,6 @@ mod tests {
                 "delayedExecutor",
                 "CompletableFuture",
             ),
-            ("java/lang/Class", "getResource", "ResourceURLs"),
             ("java/util/logging/Logger", "getResourceBundle", "Logging"),
             ("java/lang/Package", "getName", "ClassMetadata"),
             ("javax/crypto/KEM", "getInstance", "KEM"),

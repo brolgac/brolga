@@ -118,6 +118,7 @@ pub const NAMES: &[(&str, Option<&str>, Stands)] = &[
     ("__jrtRefusesRemoveIf", None, Step),
     ("__jrtRemovesByKey", None, Step),
     ("__jrtRequestFields", None, Step),
+    ("__jrtResource", None, Step),
     ("__jrtRun", None, Step),
     ("__jrtShortName", None, Step),
     ("__jrtSize", None, Step),

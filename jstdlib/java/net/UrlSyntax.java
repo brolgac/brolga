@@ -1,5 +1,8 @@
 package java.net;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.charset.CharacterCodingException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -354,4 +357,34 @@ final class UrlSyntax {
         }
         return value >= 0 && numbers == 4;
     }
+
+    /** The path with its escapes taken as UTF-8. */
+    static String decode(String text) {
+        if (text.indexOf('%') < 0) {
+            return text;
+        }
+        byte[] plain = text.getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = new byte[plain.length];
+        int length = 0;
+        for (int i = 0; i < plain.length; i++) {
+            if (plain[i] != '%') {
+                bytes[length++] = plain[i];
+                continue;
+            }
+            int high = i + 2 < plain.length ? Character.digit(plain[i + 1], 16) : -1;
+            int low = high < 0 ? -1 : Character.digit(plain[i + 2], 16);
+            if (low < 0) {
+                throw new IllegalArgumentException("Malformed escape pair: " + text);
+            }
+            bytes[length++] = (byte) (high * 16 + low);
+            i += 2;
+        }
+        try {
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, length))
+                    .toString();
+        } catch (CharacterCodingException e) {
+            throw new IllegalArgumentException("Error decoding percent encoded characters");
+        }
+    }
+
 }

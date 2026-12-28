@@ -983,6 +983,12 @@ pub(crate) fn builtin_classes() -> FxHashMap<String, ClassInfo> {
                     "(Ljava/lang/Class;Ljava/lang/String;)Ljava/io/InputStream;",
                 ),
                 MethodInfo::java_helper(
+                    "getResource",
+                    "(Ljava/lang/String;)Ljava/net/URL;",
+                    RESOURCES_HELPER,
+                    "(Ljava/lang/Class;Ljava/lang/String;)Ljava/net/URL;",
+                ),
+                MethodInfo::java_helper(
                     "getClassLoader",
                     "()Ljava/lang/ClassLoader;",
                     RESOURCES_HELPER,

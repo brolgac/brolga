@@ -8975,6 +8975,28 @@ fn a_url_links_http_only_where_a_program_can_open_a_connection() {
     }
 }
 
+/// Opening a resource's address links the code of no other protocol.
+#[test]
+fn a_resource_address_links_no_other_protocol() {
+    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
+        return;
+    }
+    let work = TempDir::new().expect("temp dir");
+    let source = "public class Opens { public static void main(String[] args) throws Exception { \
+         System.out.println(Opens.class.getResource(\"/a\").openStream().read()); } }";
+    assert_links_no(
+        work.path(),
+        "Opens",
+        source,
+        &[
+            "brolga_internal_httpclient",
+            "java_net_Socket",
+            "java_net_FileUrlConnection",
+            "java_net_UrlHandlers",
+        ],
+    );
+}
+
 /// Native output: the number of each answer is its own check.
 #[test]
 fn the_http_client_gives_each_of_many_exchanges_its_own_answer() {

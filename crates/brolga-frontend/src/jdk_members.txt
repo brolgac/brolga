@@ -62,7 +62,6 @@ java/lang/Class getPackage ()Ljava/lang/Package; virtual public
 java/lang/Class getPermittedSubclasses ()[Ljava/lang/Class; virtual public
 java/lang/Class getProtectionDomain ()Ljava/security/ProtectionDomain; virtual public
 java/lang/Class getRecordComponents ()[Ljava/lang/reflect/RecordComponent; virtual public
-java/lang/Class getResource (Ljava/lang/String;)Ljava/net/URL; virtual public
 java/lang/Class getSigners ()[Ljava/lang/Object; virtual public
 java/lang/Class isAnnotationPresent (Ljava/lang/Class;)Z virtual public
 java/lang/Class isAssignableFrom (Ljava/lang/Class;)Z virtual public
@@ -82,9 +81,7 @@ java/lang/ClassLoader findClass (Ljava/lang/String;)Ljava/lang/Class; virtual pr
 java/lang/ClassLoader findClass (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Class; virtual protected
 java/lang/ClassLoader findLibrary (Ljava/lang/String;)Ljava/lang/String; virtual protected
 java/lang/ClassLoader findLoadedClass (Ljava/lang/String;)Ljava/lang/Class; virtual protected
-java/lang/ClassLoader findResource (Ljava/lang/String;)Ljava/net/URL; virtual protected
 java/lang/ClassLoader findResource (Ljava/lang/String;Ljava/lang/String;)Ljava/net/URL; virtual protected
-java/lang/ClassLoader findResources (Ljava/lang/String;)Ljava/util/Enumeration; virtual protected
 java/lang/ClassLoader findSystemClass (Ljava/lang/String;)Ljava/lang/Class; virtual protected
 java/lang/ClassLoader getClassLoadingLock (Ljava/lang/String;)Ljava/lang/Object; virtual protected
 java/lang/ClassLoader getDefinedPackage (Ljava/lang/String;)Ljava/lang/Package; virtual public
@@ -94,17 +91,12 @@ java/lang/ClassLoader getPackage (Ljava/lang/String;)Ljava/lang/Package; virtual
 java/lang/ClassLoader getPackages ()[Ljava/lang/Package; virtual protected
 java/lang/ClassLoader getParent ()Ljava/lang/ClassLoader; virtual public
 java/lang/ClassLoader getPlatformClassLoader ()Ljava/lang/ClassLoader; static public
-java/lang/ClassLoader getResource (Ljava/lang/String;)Ljava/net/URL; virtual public
-java/lang/ClassLoader getResources (Ljava/lang/String;)Ljava/util/Enumeration; virtual public
-java/lang/ClassLoader getSystemResource (Ljava/lang/String;)Ljava/net/URL; static public
-java/lang/ClassLoader getSystemResources (Ljava/lang/String;)Ljava/util/Enumeration; static public
 java/lang/ClassLoader getUnnamedModule ()Ljava/lang/Module; virtual public
 java/lang/ClassLoader isRegisteredAsParallelCapable ()Z virtual public
 java/lang/ClassLoader loadClass (Ljava/lang/String;)Ljava/lang/Class; virtual public
 java/lang/ClassLoader loadClass (Ljava/lang/String;Z)Ljava/lang/Class; virtual protected
 java/lang/ClassLoader registerAsParallelCapable ()Z static protected
 java/lang/ClassLoader resolveClass (Ljava/lang/Class;)V virtual protected
-java/lang/ClassLoader resources (Ljava/lang/String;)Ljava/util/stream/Stream; virtual public
 java/lang/ClassLoader setClassAssertionStatus (Ljava/lang/String;Z)V virtual public
 java/lang/ClassLoader setDefaultAssertionStatus (Z)V virtual public
 java/lang/ClassLoader setPackageAssertionStatus (Ljava/lang/String;Z)V virtual public

@@ -1,22 +1,28 @@
-//! Class path resources that a compiled program can read with `getResourceAsStream`.
+//! Class path resources that a compiled program can read with `getResourceAsStream`, or find by
+//! address with `getResource`.
 //!
 //! The JVM reads a resource on the user's machine when the program asks for it. A compiled
 //! program cannot, so the compiler copies resources from the build machine into the binary, and
 //! it copies only what the program asks for by name. The rule, under the default
 //! [`ResourceSelection::Referenced`]: a resource is embedded when a string constant in reachable
 //! code is the name argument of a call that resolves to the standard library's
-//! `Class.getResourceAsStream`, `ClassLoader.getResourceAsStream` or
-//! `ClassLoader.getSystemResourceAsStream`. The constant must flow straight into the call, as
+//! `Class.getResourceAsStream` or `getResource`, or `ClassLoader.getResourceAsStream`,
+//! `getSystemResourceAsStream`, `getResource`, `getSystemResource`, `getResources`,
+//! `getSystemResources` or `resources`. The constant must flow straight into the call, as
 //! `ldc` followed by `invoke` does; a name held in a local, a field or a computation does not
 //! count. A method of the program that only shares the name and descriptor is not a lookup.
 //!
-//! `Class.getResourceAsStream` resolves a relative name against the package of its receiver,
+//! `Class.getResourceAsStream` and `getResource` resolve a relative name against the package of their receiver,
 //! which must then be a class literal in the same method (an array literal counts as its element
 //! class); with any other receiver only an absolute name, starting with `/`, is embedded. A
 //! receiver from the bootstrap classes (`java.*`, primitives) finds nothing, as on the JVM.
 //! A name with a `.`, `..` or empty segment finds nothing, at compile time or at run time. The
 //! JVM resolves such a name against a directory on the class path but matches it exactly in a
 //! jar, so the compiler warns instead of guessing which one the program meant.
+//!
+//! The first file of a name in class path order stands for it. A program that reaches a lookup of
+//! every file of a name (`getResources`, `getSystemResources`, `resources`) gets the later files
+//! of each embedded name too, under the numbers of their class path entries.
 //!
 //! A `ResourceBundle.getBundle` call whose base name is a constant embeds every class path
 //! resource named after that base name, with `.` replaced by `/`, and an optional `_` suffix,
@@ -72,6 +78,12 @@ pub struct ResourceListing {
     /// Whether the name, or the real path of the file it reads, has a component starting with
     /// `.`.
     pub hidden: bool,
+    /// The number of the class path entry that holds the file, counted from 1 in search order.
+    #[serde(skip)]
+    pub entry: u32,
+    /// Whether an earlier entry holds a file of the name.
+    #[serde(skip)]
+    pub later: bool,
 }
 
 /// A class path file whose bytes could not be read when the compile asked for them.
@@ -89,6 +101,20 @@ pub trait ResourceProvider {
 
     /// The bytes of resources [`ResourceProvider::listing`] named, in the order given.
     fn read_resources(&self, names: &[String]) -> Result<Vec<Vec<u8>>, ResourceError>;
+
+    /// The files that [`ResourceProvider::listing`] leaves out because an earlier class path
+    /// entry holds the name, in class path order.
+    fn later_copies(&self, _name: &str) -> Vec<ResourceListing> {
+        Vec::new()
+    }
+
+    /// The bytes of files [`ResourceProvider::later_copies`] named, in the order given.
+    fn read_later_copies(
+        &self,
+        _copies: &[&ResourceListing],
+    ) -> Result<Vec<Vec<u8>>, ResourceError> {
+        unreachable!("a provider that lists later copies reads them")
+    }
 
     /// For each service, a binary name such as `svc.Greeter`, every file named
     /// `META-INF/services/<service>` in class path order, shadowed copies included.
@@ -142,11 +168,27 @@ pub struct Resources<'a> {
     pub selection: ResourceSelection,
 }
 
-/// A resource the binary carries.
+/// An entry of the binary's resource table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EmbeddedResource {
     pub name: String,
+    /// What the table key holds after the name and a 0xFF byte, which no UTF-8 name has: the
+    /// number of a class path entry, or nothing for the list of a name's later entries.
+    pub entry: Option<String>,
+    /// The key of the entry whose bytes this one shares.
+    pub alias_of: Option<Vec<u8>>,
     pub bytes: Vec<u8>,
+}
+
+impl EmbeddedResource {
+    fn key(&self) -> Vec<u8> {
+        let mut key = self.name.as_bytes().to_vec();
+        if let Some(entry) = &self.entry {
+            key.push(0xFF);
+            key.extend_from_slice(entry.as_bytes());
+        }
+        key
+    }
 }
 
 /// What a compile embeds, and the lookups it could not resolve to an embedded resource.
@@ -183,6 +225,8 @@ pub(crate) struct Lookups {
     bundles: BTreeMap<String, Bundle>,
     /// Warnings for lookups no constant name resolves.
     warnings: BTreeSet<Warning>,
+    /// Whether a lookup of every file of a name is reachable.
+    every_file: bool,
 }
 
 /// The `getBundle` calls with one constant base name.
@@ -217,7 +261,7 @@ enum Warning {
 const HIDDEN_NOTE: &str = "a resource with a path component starting with `.` is embedded only \
                            when a lookup names it with a constant";
 
-/// The receiver of a `Class.getResourceAsStream` call.
+/// The receiver of a lookup on `Class`.
 enum Receiver {
     /// A class literal in the same method, naming this class.
     Literal(String),
@@ -228,24 +272,44 @@ enum Receiver {
 
 /// How a resolved lookup reads its name.
 enum Lookup {
-    /// `Class.getResourceAsStream` on this receiver.
+    /// A lookup of `Class` on this receiver.
     Class(Receiver),
-    /// `ClassLoader.getResourceAsStream` or `getSystemResourceAsStream`: the name as written.
+    /// A lookup of `ClassLoader`: the name as written.
     Exact,
     /// A call through this interface, whose implementation the compiler cannot know.
     Interface(String),
 }
 
-/// The lookup `op` calls, if it resolves to one of the standard library's.
-fn as_lookup(ctx: &Context, lifted: &LiftedProgram, op: Ptr<Operation>) -> Option<Lookup> {
-    const DESCRIPTOR: &str = "(Ljava/lang/String;)Ljava/io/InputStream;";
-    let resource_call = |name: &str, descriptor: &str| {
-        descriptor == DESCRIPTOR
-            && matches!(name, "getResourceAsStream" | "getSystemResourceAsStream")
-    };
+/// The standard library's lookups by method name and what each returns, and whether it finds
+/// every file of the name.
+const LOOKUPS: [(&str, &str, bool); 7] = [
+    ("getResourceAsStream", "java/io/InputStream", false),
+    ("getSystemResourceAsStream", "java/io/InputStream", false),
+    ("getResource", "java/net/URL", false),
+    ("getSystemResource", "java/net/URL", false),
+    ("getResources", "java/util/Enumeration", true),
+    ("getSystemResources", "java/util/Enumeration", true),
+    ("resources", "java/util/stream/Stream", true),
+];
+
+/// Whether a method of this name and descriptor is one of [`LOOKUPS`], and if so whether it
+/// finds every file of a name.
+fn lookup_named(name: &str, descriptor: &str) -> Option<bool> {
+    let returned = descriptor
+        .strip_prefix("(Ljava/lang/String;)L")?
+        .strip_suffix(';')?;
+    LOOKUPS
+        .iter()
+        .find(|(n, r, _)| *n == name && *r == returned)
+        .map(|&(_, _, every_file)| every_file)
+}
+
+/// The lookup `op` calls, if it resolves to one of the standard library's, and whether it finds
+/// every file of the name.
+fn as_lookup(ctx: &Context, lifted: &LiftedProgram, op: Ptr<Operation>) -> Option<(Lookup, bool)> {
     if let Some(c) = Operation::get_op::<JavaInvokeInterfaceOp>(op, ctx) {
-        return resource_call(&c.name(ctx), &c.descriptor(ctx))
-            .then(|| Lookup::Interface(c.owner(ctx)));
+        return lookup_named(&c.name(ctx), &c.descriptor(ctx))
+            .map(|every_file| (Lookup::Interface(c.owner(ctx)), every_file));
     }
     let (owner, name, descriptor) =
         if let Some(c) = Operation::get_op::<JavaInvokeVirtualOp>(op, ctx) {
@@ -256,9 +320,7 @@ fn as_lookup(ctx: &Context, lifted: &LiftedProgram, op: Ptr<Operation>) -> Optio
             let c = Operation::get_op::<JavaInvokeStaticOp>(op, ctx)?;
             (c.owner(ctx), c.name(ctx), c.descriptor(ctx))
         };
-    if !resource_call(&name, &descriptor) {
-        return None;
-    }
+    let every_file = lookup_named(&name, &descriptor)?;
     let resolved = lifted.metadata.resolve_method(&owner, &name, &descriptor)?;
     match resolved.declarer.name.as_str() {
         "java/lang/Class" => {
@@ -274,11 +336,22 @@ fn as_lookup(ctx: &Context, lifted: &LiftedProgram, op: Ptr<Operation>) -> Optio
                 }
                 _ => Receiver::Unknown,
             };
-            Some(Lookup::Class(receiver))
+            Some((Lookup::Class(receiver), every_file))
         }
-        "java/lang/ClassLoader" => Some(Lookup::Exact),
+        "java/lang/ClassLoader" => Some((Lookup::Exact, every_file)),
         _ => None,
     }
+}
+
+/// Whether a class loader of the program implements `interface`, so that a call through it may be
+/// a lookup.
+fn loader_implements(lifted: &LiftedProgram, interface: &str) -> bool {
+    let hierarchy = &lifted.metadata;
+    hierarchy.classes.iter().any(|class| {
+        !class.is_interface
+            && hierarchy.is_subtype(&class.name, "java/lang/ClassLoader")
+            && hierarchy.is_subtype(&class.name, interface)
+    })
 }
 
 /// Whether `op` looks up a resource bundle by the name in its first operand, and if so whether
@@ -384,6 +457,7 @@ pub(crate) fn lookups(ctx: &Context, lifted: &LiftedProgram) -> Lookups {
         names: BTreeMap::new(),
         bundles: BTreeMap::new(),
         warnings: BTreeSet::new(),
+        every_file: false,
     };
     // The methods that call `getBundle` with a base name built at run time.
     let mut built_names = Vec::new();
@@ -406,10 +480,12 @@ pub(crate) fn lookups(ctx: &Context, lifted: &LiftedProgram) -> Lookups {
             .expect("every lifted function has a method");
         let written = shown(&method.class, &method.name, &method.descriptor);
         let caller = written.member(written.owner, "");
-        let from_program = lifted
-            .metadata
-            .get(&method.class)
-            .is_some_and(|c| c.origin == ClassOrigin::User);
+        // The library's classes have the program's origin, and `ClassLoader` passes names on.
+        let from_program = !method.class.starts_with("java/")
+            && lifted
+                .metadata
+                .get(&method.class)
+                .is_some_and(|c| c.origin == ClassOrigin::User);
         let passes_name_on = method.name == NEW_BUNDLE && !stores_base_name(ctx, func);
         for bb in func.get_region(ctx).deref(ctx).iter(ctx) {
             for inner in bb.deref(ctx).iter(ctx) {
@@ -462,9 +538,15 @@ pub(crate) fn lookups(ctx: &Context, lifted: &LiftedProgram) -> Lookups {
                     }
                     continue;
                 }
-                let Some(lookup) = as_lookup(ctx, lifted, inner) else {
+                let Some((lookup, every_file)) = as_lookup(ctx, lifted, inner) else {
                     continue;
                 };
+                if let Lookup::Interface(interface) = &lookup
+                    && !loader_implements(lifted, interface)
+                {
+                    continue;
+                }
+                lookups.every_file |= every_file;
                 if let Lookup::Interface(interface) = &lookup {
                     if from_program {
                         lookups.warnings.insert(Warning::Dynamic(format!(
@@ -599,50 +681,140 @@ pub(crate) fn plan(resources: Resources<'_>, lookups: &Lookups) -> ResourcePlan 
             }
         }
     }
-    listing.sort_by(|a, b| a.name.cmp(&b.name));
+    if lookups.every_file {
+        let all = resources.selection == ResourceSelection::All;
+        let copies: Vec<ResourceListing> = listing
+            .iter()
+            .flat_map(|first| resources.provider.later_copies(&first.name))
+            // With every resource embedded, a hidden copy still needs a lookup to name it.
+            .filter(|copy| {
+                !all || !copy.hidden
+                    || lookups.names.contains_key(&copy.name)
+                    || lookups.bundle_file(&copy.name)
+            })
+            .collect();
+        listing.extend(copies);
+    }
+    listing.sort_by(|a, b| (&a.name, a.entry).cmp(&(&b.name, b.entry)));
     ResourcePlan {
         embedded: listing,
         warnings,
     }
 }
 
-/// Reads the resources `plan` embeds.
+/// Reads the resources `plan` embeds, as the entries of the binary's table. A file listed under
+/// two names, as a multi-release jar's versioned entry is, is stored once.
 pub(crate) fn read(
     resources: Resources<'_>,
     plan: &ResourcePlan,
 ) -> Result<Vec<EmbeddedResource>, CompilerError> {
-    let names: Vec<String> = plan.embedded.iter().map(|r| r.name.clone()).collect();
-    let bytes = resources.provider.read_resources(&names)?;
-    Ok(names
-        .into_iter()
-        .zip(bytes)
-        .map(|(name, bytes)| EmbeddedResource { name, bytes })
-        .collect())
+    // An address that names an entry is relative to every file of that entry, the first files
+    // of their names included.
+    let numbered: BTreeSet<u32> = plan
+        .embedded
+        .iter()
+        .filter(|r| r.later)
+        .map(|r| r.entry)
+        .collect();
+    let mut table = Vec::new();
+    // Where the table takes the bytes of each listing that is read, and the key they are under.
+    let (mut firsts, mut copies) = (Vec::new(), Vec::new());
+    let mut stored: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+    for listing in &plan.embedded {
+        let resource = EmbeddedResource {
+            name: listing.name.clone(),
+            entry: listing.later.then(|| listing.entry.to_string()),
+            alias_of: stored.get(listing.origin.as_str()).cloned(),
+            bytes: Vec::new(),
+        };
+        let key = resource.alias_of.clone().unwrap_or_else(|| resource.key());
+        if resource.alias_of.is_none() {
+            stored.insert(&listing.origin, key.clone());
+            let read = if listing.later {
+                &mut copies
+            } else {
+                &mut firsts
+            };
+            read.push((table.len(), listing));
+        }
+        table.push(resource);
+        if !listing.later && numbered.contains(&listing.entry) {
+            table.push(EmbeddedResource {
+                name: listing.name.clone(),
+                entry: Some(listing.entry.to_string()),
+                alias_of: Some(key),
+                bytes: Vec::new(),
+            });
+        }
+    }
+    let names: Vec<String> = firsts.iter().map(|(_, r)| r.name.clone()).collect();
+    for ((at, _), bytes) in firsts
+        .iter()
+        .zip(resources.provider.read_resources(&names)?)
+    {
+        table[*at].bytes = bytes;
+    }
+    if !copies.is_empty() {
+        let listings: Vec<&ResourceListing> = copies.iter().map(|&(_, r)| r).collect();
+        let bytes = resources.provider.read_later_copies(&listings)?;
+        for ((at, _), bytes) in copies.iter().zip(bytes) {
+            table[*at].bytes = bytes;
+        }
+    }
+    let mut later: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+    for listing in plan.embedded.iter().filter(|r| r.later) {
+        later
+            .entry(&listing.name)
+            .or_default()
+            .extend_from_slice(&listing.entry.to_le_bytes());
+    }
+    table.extend(later.into_iter().map(|(name, entries)| EmbeddedResource {
+        name: name.to_owned(),
+        entry: Some(String::new()),
+        alias_of: None,
+        bytes: entries,
+    }));
+    Ok(table)
 }
-
 /// The table blob the runtime reads; see `brolga_rt::resources`.
 pub(crate) fn table_blob(resources: &[EmbeddedResource]) -> Vec<u8> {
+    let mut sorted: Vec<(Vec<u8>, &EmbeddedResource)> =
+        resources.iter().map(|r| (r.key(), r)).collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
     let header = 8 + 32 * resources.len();
     let mut blob = Vec::new();
     blob.extend_from_slice(&(resources.len() as u64).to_le_bytes());
-    let mut offset = header;
     let mut body = Vec::new();
-    for resource in resources {
-        let name_offset = offset + body.len();
-        body.extend_from_slice(resource.name.as_bytes());
-        let data_offset = offset + body.len();
+    // Where each stored file's key and bytes are.
+    let mut placed: BTreeMap<&[u8], [usize; 4]> = BTreeMap::new();
+    for (key, resource) in sorted.iter().filter(|(_, r)| r.alias_of.is_none()) {
+        let name_offset = header + body.len();
+        body.extend_from_slice(key);
+        let data_offset = header + body.len();
         body.extend_from_slice(&resource.bytes);
-        for word in [
-            name_offset,
-            resource.name.len(),
-            data_offset,
-            resource.bytes.len(),
-        ] {
+        placed.insert(
+            key,
+            [name_offset, key.len(), data_offset, resource.bytes.len()],
+        );
+    }
+    for (key, resource) in &sorted {
+        let words = match &resource.alias_of {
+            None => placed[key.as_slice()],
+            Some(target) => {
+                let [_, _, data_offset, data_len] = *placed
+                    .get(target.as_slice())
+                    .expect("a shared file is stored in the table");
+                let name_offset = header + body.len();
+                body.extend_from_slice(key);
+                [name_offset, key.len(), data_offset, data_len]
+            }
+        };
+        for word in words {
             blob.extend_from_slice(&(word as u64).to_le_bytes());
         }
     }
-    offset += body.len();
+    let size = header + body.len();
     blob.extend_from_slice(&body);
-    assert_eq!(blob.len(), offset);
+    assert_eq!(blob.len(), size);
     blob
 }
