@@ -9784,6 +9784,24 @@ fn the_corners_of_a_fork_join_pool_behave_as_openjdk_does() {
     assert_fixture_parity_all_modes("ForkJoinCorners", &[]);
 }
 
+/// Each sample usage in the documentation of `CountedCompleter`, at several pool sizes.
+#[test]
+fn the_documented_uses_of_a_counted_completer_behave_as_openjdk_does() {
+    assert_fixture_parity_all_modes("CountedCompleterExamples", &[]);
+}
+
+/// Pending counts, completion, failure, and what a waiting thread runs itself.
+#[test]
+fn a_counted_completer_completes_fails_and_helps_as_openjdk_does() {
+    assert_fixture_parity_all_modes("CountedCompleterRules", &[]);
+}
+
+/// 320 random trees in pools of one to four threads, and 500 random sequences of calls on a chain.
+#[test]
+fn random_trees_of_counted_completers_are_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("CountedCompleterTrees", &[]);
+}
+
 /// What the program sets after the common pool's first use changes nothing.
 #[test]
 fn common_pool_properties_set_late_change_nothing() {

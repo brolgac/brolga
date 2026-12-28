@@ -8,6 +8,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CountedCompleter;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
@@ -434,6 +435,51 @@ public class LibraryNoSwitch {
         }
     }
 
+    /** Splits down to single numbers, yielding in each leaf and each completion. */
+    static final class Count extends CountedCompleter<Void> {
+        private final AtomicInteger sum;
+        private final int from;
+        private final int to;
+
+        Count(Count parent, AtomicInteger sum, int from, int to) {
+            super(parent);
+            this.sum = sum;
+            this.from = from;
+            this.to = to;
+        }
+
+        @Override
+        public void compute() {
+            Thread.yield();
+            if (to - from > 1) {
+                int middle = (from + to) / 2;
+                addToPendingCount(1);
+                new Count(this, sum, middle, to).fork();
+                new Count(this, sum, from, middle).compute();
+                return;
+            }
+            sum.addAndGet(from);
+            tryComplete();
+        }
+
+        @Override
+        public void onCompletion(CountedCompleter<?> caller) {
+            Thread.yield();
+        }
+    }
+
+    static void counted() {
+        try (ForkJoinPool pool = new ForkJoinPool(2)) {
+            AtomicInteger sum = new AtomicInteger();
+            pool.invoke(new Count(null, sum, 0, 64));
+            Count forced = new Count(null, sum, 0, 1);
+            forced.complete(null);
+            forced.reinitialize();
+            forced.completeExceptionally(new Error("e"));
+            System.out.println(sum.get() + " " + forced.isCompletedAbnormally());
+        }
+    }
+
     static void forkJoin() throws Exception {
         try (ForkJoinPool pool = new ForkJoinPool(2)) {
             System.out.println(pool.invoke(new Sum(0, 64)));
@@ -465,5 +511,6 @@ public class LibraryNoSwitch {
         futures();
         blockingQueues();
         forkJoin();
+        counted();
     }
 }

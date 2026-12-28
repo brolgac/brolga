@@ -117,6 +117,11 @@ public abstract class ForkJoinTask<V> implements Future<V>, Serializable {
         }
     }
 
+    /** The task of an entry that stands for one; null for a plain {@code Runnable}'s. */
+    static ForkJoinTask<?> taskOf(Work work) {
+        return work instanceof Queued entry ? entry.task : null;
+    }
+
     /** A new entry for a queue. A task may be in several, of one pool or of more. */
     final Work work() {
         return new Queued(this);
@@ -131,7 +136,9 @@ public abstract class ForkJoinTask<V> implements Future<V>, Serializable {
         try {
             completed = exec();
         } catch (Throwable thrown) {
-            end(State.FAILED, thrown);
+            if (end(State.FAILED, thrown) && this instanceof CountedCompleter<?> completer) {
+                completer.relay(thrown);
+            }
             return;
         }
         if (completed) {
@@ -139,10 +146,13 @@ public abstract class ForkJoinTask<V> implements Future<V>, Serializable {
         }
     }
 
-    /** Ends a task that is still running; does nothing to one that is done. */
-    private void end(State to, Throwable thrown) {
+    /**
+     * Ends a task that is still running and readies its waiters; false, with nothing done, for one
+     * that is done.
+     */
+    private boolean end(State to, Throwable thrown) {
         if (status != State.RUNNING) {
-            return;
+            return false;
         }
         failure = thrown;
         status = to;
@@ -152,6 +162,12 @@ public abstract class ForkJoinTask<V> implements Future<V>, Serializable {
             waiters = null;
             waiting.fireAll();
         }
+        return true;
+    }
+
+    /** Fails {@code task} if it still runs, with nothing passed on from it. */
+    static boolean failAlone(ForkJoinTask<?> task, Throwable thrown) {
+        return task.end(State.FAILED, thrown);
     }
 
     private Completions waiters() {
@@ -205,15 +221,24 @@ public abstract class ForkJoinTask<V> implements Future<V>, Serializable {
     public final void quietlyJoin() {
         if (status == State.RUNNING) {
             runIfQueued();
-            if (status == State.RUNNING) {
-                waiters().awaitUninterruptibly(this);
-            }
+            awaitDone();
         }
     }
 
     public final void quietlyInvoke() {
         // By probe, the entries of a task invoked here stay where they are.
         perform();
+        awaitDone();
+    }
+
+    /**
+     * Waits with no time limit. A {@link CountedCompleter} first runs here what would end it. It is
+     * found by a type test, so that a program without one links no more for it.
+     */
+    private void awaitDone() {
+        if (this instanceof CountedCompleter<?> completer) {
+            completer.helpComplete(Integer.MAX_VALUE);
+        }
         if (status == State.RUNNING) {
             waiters().awaitUninterruptibly(this);
         }
@@ -244,6 +269,9 @@ public abstract class ForkJoinTask<V> implements Future<V>, Serializable {
                 throw new InterruptedException();
             }
             runIfQueued();
+            if (this instanceof CountedCompleter<?> completer) {
+                completer.helpComplete(Integer.MAX_VALUE);
+            }
             if (status == State.RUNNING) {
                 waiters().await(this, false, 0);
             }
@@ -412,8 +440,11 @@ public abstract class ForkJoinTask<V> implements Future<V>, Serializable {
     }
 
     public void completeExceptionally(Throwable ex) {
-        end(State.FAILED,
-                ex instanceof RuntimeException || ex instanceof Error ? ex : new RuntimeException(ex));
+        Throwable thrown =
+                ex instanceof RuntimeException || ex instanceof Error ? ex : new RuntimeException(ex);
+        if (end(State.FAILED, thrown) && this instanceof CountedCompleter<?> completer) {
+            completer.relay(thrown);
+        }
     }
 
     /** Also replaces the result of a task that completed normally. */
