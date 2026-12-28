@@ -10,10 +10,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RecursiveTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
@@ -408,6 +411,46 @@ public class LibraryNoSwitch {
         System.out.println(new CompletableFuture<String>().completeOnTimeout("timed out", 1, TimeUnit.MILLISECONDS).join());
     }
 
+    static final class Sum extends RecursiveTask<Integer> {
+        private final int from;
+        private final int to;
+
+        Sum(int from, int to) {
+            this.from = from;
+            this.to = to;
+        }
+
+        @Override
+        protected Integer compute() {
+            Thread.yield();
+            if (to - from == 1) {
+                return from;
+            }
+            int middle = (from + to) / 2;
+            Sum low = new Sum(from, middle);
+            Sum high = new Sum(middle, to);
+            invokeAll(low, high);
+            return low.join() + high.join();
+        }
+    }
+
+    static void forkJoin() throws Exception {
+        try (ForkJoinPool pool = new ForkJoinPool(2)) {
+            System.out.println(pool.invoke(new Sum(0, 64)));
+            ForkJoinTask<String> task = pool.submit(() -> yielding("submitted"));
+            System.out.println(task.get(1, TimeUnit.DAYS) + " " + task.cancel(true));
+            pool.execute(() -> Thread.yield());
+            System.out.println(pool.awaitQuiescence(1, TimeUnit.DAYS));
+            pool.shutdown();
+            System.out.println(pool.awaitTermination(1, TimeUnit.DAYS));
+        }
+        try (ForkJoinPool stopped = new ForkJoinPool(1)) {
+            stopped.execute(() -> Thread.yield());
+            System.out.println(stopped.shutdownNow().size() <= 1);
+        }
+        System.out.println(ForkJoinPool.commonPool().submit(() -> yielding("common")).get());
+    }
+
     public static void main(String[] args) throws Exception {
         Thread other = Thread.ofVirtual().start(() -> {});
         other.join();
@@ -421,5 +464,6 @@ public class LibraryNoSwitch {
         }
         futures();
         blockingQueues();
+        forkJoin();
     }
 }

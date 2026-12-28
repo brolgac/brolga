@@ -28,11 +28,26 @@ public final class Threads {
     }
 
     /**
-     * Whether tasks can be submitted to {@code CompletableFuture}'s common pool. Only then do
-     * untimed {@code Condition} and blocking-queue waits check whether the running thread is a
-     * common-pool worker.
+     * Whether a pool of fork/join workers can start one. Only then do untimed {@code Condition}
+     * and blocking-queue waits check whether the running thread is such a worker.
      */
-    public static boolean commonPool() {
-        throw new AssertionError("the compiler folds every Threads.commonPool()");
+    public static boolean taskPool() {
+        throw new AssertionError("the compiler folds every Threads.taskPool()");
+    }
+
+    /**
+     * Whether the program names a fork/join class: it reaches one of their methods, or tests or
+     * casts for one.
+     */
+    public static boolean forkJoin() {
+        throw new AssertionError("the compiler folds every Threads.forkJoin()");
+    }
+
+    /**
+     * Whether the program's {@code java.util.Properties} of system properties can exist, so that
+     * a property may differ from what the program was started with.
+     */
+    public static boolean systemProperties() {
+        throw new AssertionError("the compiler folds every Threads.systemProperties()");
     }
 }

@@ -1,6 +1,8 @@
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadFactory;
@@ -14,6 +16,30 @@ public class ThreadOverrides {
     static final class Noisy extends Thread {
         Noisy(Runnable work) {
             super(work);
+        }
+
+        @Override
+        public void start() {
+            Thread.yield();
+            super.start();
+        }
+
+        @Override
+        public void interrupt() {
+            Thread.yield();
+            super.interrupt();
+        }
+
+        @Override
+        public boolean isInterrupted() {
+            Thread.yield();
+            return super.isInterrupted();
+        }
+    }
+
+    static final class NoisyWorker extends ForkJoinWorkerThread {
+        NoisyWorker(ForkJoinPool pool) {
+            super(pool);
         }
 
         @Override
@@ -86,6 +112,10 @@ public class ThreadOverrides {
         }
         try (ExecutorService closed = Executors.newSingleThreadExecutor(factory)) {
             closed.execute(() -> Thread.yield());
+        }
+        try (ForkJoinPool forks = new ForkJoinPool(2, NoisyWorker::new, null, false)) {
+            System.out.println(forks.submit(() -> "forked").get(1, TimeUnit.DAYS));
+            System.out.println(forks.shutdownNow().size());
         }
         System.out.println(CompletableFuture.supplyAsync(() -> "pooled").join());
         System.out.println(new CompletableFuture<String>()

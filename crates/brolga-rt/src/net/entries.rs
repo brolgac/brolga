@@ -439,6 +439,15 @@ pub extern "C" fn jrt_net_available(handle: i64) -> i32 {
     }
 }
 
+/// 1 if a read would not wait, as there are bytes, the end of the stream or an error, and else 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_net_readable(handle: i64) -> i32 {
+    match find(handle) {
+        Ok((on, _)) => sys::readable_within(on.fd, 0).map_or_else(failed, i32::from),
+        Err(code) => code,
+    }
+}
+
 /// Closes a socket and ends every call on it. With a linger time set and data unsent it returns
 /// once the peer has the data or the time is up, while the other threads run. Returns
 /// `-ENOMEM` when no thread could be had for that wait; the socket is closed then, without it.

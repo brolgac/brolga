@@ -12,8 +12,8 @@ use tempfile::TempDir;
 use super::common::{
     CachedJavac, JIT_STDLIB, assert_jit_cli_parity, classes_with_stdlib, collect_files_with_ext,
     compile_java_stages, compile_program_to_executable_with_opts, fixture, javac_command,
-    jit_arguments, log_compile, runtime_staticlib, spawn_in_test, stdlib_classes, stdlib_dir,
-    test_build, workspace_root,
+    log_compile, runtime_staticlib, spawn_in_test, stdlib_classes, stdlib_dir, test_build,
+    workspace_root,
 };
 use crate::{
     oracle,
@@ -22,7 +22,7 @@ use crate::{
 
 #[cfg(feature = "test-jit-cache")]
 use super::common::{
-    assert_same_output, javac_with_stdlib, jit_repeats_plain_run, join_rethrowing,
+    assert_same_output, javac_with_stdlib, jit_arguments, jit_repeats_plain_run, join_rethrowing,
 };
 #[cfg(feature = "test-jit-cache")]
 use brolgac::{ProgramSettings, VerifyCodegen};

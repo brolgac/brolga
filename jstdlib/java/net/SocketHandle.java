@@ -213,6 +213,13 @@ final class SocketHandle {
         return result;
     }
 
+    /** Whether a read would not wait. */
+    boolean readable() throws SocketException {
+        int result = NativeSockets.readable(handle());
+        check(result);
+        return result != 0;
+    }
+
     void setOption(int option, int value) throws SocketException {
         ensureOpen();
         check(NativeSockets.setOption(handle(), option, value));

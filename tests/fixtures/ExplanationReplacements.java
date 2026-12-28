@@ -96,12 +96,19 @@ public class ExplanationReplacements {
     // BEGIN replacement: ForkJoin
     static void exampleForkJoin() throws Exception {
         int[] a = {1, 2, 3, 4};
-        System.out.println(sum(a, 0, 2) + sum(a, 2, 4));
-        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            for (Future<Integer> answer : pool.invokeAll(List.<Callable<Integer>>of(() -> 2, () -> 3))) {
-                System.out.println(answer.get());
+        ForkJoinTask<Integer> low = ForkJoinTask.adapt(() -> sum(a, 0, 2));
+        ForkJoinTask<Integer> high = ForkJoinTask.adapt(() -> sum(a, 2, 4));
+        ForkJoinTask.invokeAll(low, high);
+        System.out.println(low.join() + high.join());
+        Thread later = Thread.ofVirtual().start(() -> {
+            try {
+                Thread.sleep(10);
+                System.out.println("later");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
-        }
+        });
+        later.join();
     }
     // END replacement: ForkJoin
 

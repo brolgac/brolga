@@ -384,8 +384,15 @@ class CookieEdges {
         System.out.println("replaced: " + names(s.get(u("http://one/"))) + "/ " + names(s.get(u("http://two/"))) + "/ " + names(s.getCookies()));
         HttpCookie a = k("age", "v", 0, null, "/"); a.setMaxAge(1);
         System.out.println("age at 0: " + a.hasExpired());
-        Thread.sleep(1500);
-        System.out.println("age at 1.5: " + a.hasExpired());
+        long start;
+        boolean expired;
+        do { // Again when two seconds went by on the clock that a cookie's age is taken from.
+            start = System.currentTimeMillis();
+            HttpCookie b = k("age", "v", 0, null, "/"); b.setMaxAge(1);
+            Thread.sleep(1500);
+            expired = b.hasExpired();
+        } while (System.currentTimeMillis() - start > 1900);
+        System.out.println("age at 1.5: " + expired);
         HttpCookie z = k("zero", "v", 0, null, "/"); z.setMaxAge(-7);
         CookieStore n = new CookieManager().getCookieStore();
         n.add(u("http://h/"), z);

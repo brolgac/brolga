@@ -19,6 +19,7 @@ final class UrlHandlers {
             case "ftp" -> new General(21);
             case "jrt", "jmod" -> new General(-1);
             case "file" -> FILE;
+            case "resource" -> ResourceHandler.INSTANCE;
             case "jar" -> new Jar();
             case "mailto" -> new Mailto();
             default -> null;

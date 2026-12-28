@@ -174,13 +174,13 @@ public abstract class TimeZone implements Serializable, Cloneable {
      */
     private static TimeZone of(String id, boolean warn) {
         Objects.requireNonNull(id);
-        String region = ZoneId.SHORT_IDS.get(id);
+        String region = shortIdRegion(id);
         if (region != null) {
             if (warn) {
                 System.err.println("WARNING: Use of the three-letter time zone ID \"" + id
                         + "\" is deprecated and it will be removed in a future release");
             }
-        } else if (ZoneTable.rules(id) != null) {
+        } else if (ZoneTable.data(id) != null) {
             region = id;
         } else {
             String custom = DefaultZone.customId(id);
@@ -189,7 +189,44 @@ public abstract class TimeZone implements Serializable, Cloneable {
             }
             id = region = "GMT";
         }
-        return new RegionTimeZone(id, ZoneTable.rules(region));
+        return new RegionTimeZone(id, ZoneTable.data(region));
+    }
+
+    /**
+     * The region of a three-letter ID, or null. This is the map the {@code ZoneId.SHORT_IDS}
+     * documentation lists; reading the field would initialize {@code ZoneId}.
+     */
+    static String shortIdRegion(String id) {
+        return switch (id) {
+            case "ACT" -> "Australia/Darwin";
+            case "AET" -> "Australia/Sydney";
+            case "AGT" -> "America/Argentina/Buenos_Aires";
+            case "ART" -> "Africa/Cairo";
+            case "AST" -> "America/Anchorage";
+            case "BET" -> "America/Sao_Paulo";
+            case "BST" -> "Asia/Dhaka";
+            case "CAT" -> "Africa/Harare";
+            case "CNT" -> "America/St_Johns";
+            case "CST" -> "America/Chicago";
+            case "CTT" -> "Asia/Shanghai";
+            case "EAT" -> "Africa/Addis_Ababa";
+            case "ECT" -> "Europe/Paris";
+            case "EST" -> "America/Panama";
+            case "HST" -> "Pacific/Honolulu";
+            case "IET" -> "America/Indiana/Indianapolis";
+            case "IST" -> "Asia/Kolkata";
+            case "JST" -> "Asia/Tokyo";
+            case "MIT" -> "Pacific/Apia";
+            case "MST", "PNT" -> "America/Phoenix";
+            case "NET" -> "Asia/Yerevan";
+            case "NST" -> "Pacific/Auckland";
+            case "PLT" -> "Asia/Karachi";
+            case "PRT" -> "America/Puerto_Rico";
+            case "PST" -> "America/Los_Angeles";
+            case "SST" -> "Pacific/Guadalcanal";
+            case "VST" -> "Asia/Ho_Chi_Minh";
+            default -> null;
+        };
     }
 
     public ZoneId toZoneId() {
@@ -204,14 +241,14 @@ public abstract class TimeZone implements Serializable, Cloneable {
     /**
      * The IDs whose zones have this raw offset. Each zone's offset comes straight from the zone
      * table, the standard offset now that {@link RegionTimeZone} takes as its raw offset, so the
-     * query builds no zone's rules.
+     * query keeps no zone's rules.
      */
     public static String[] getAvailableIDs(int rawOffset) {
         long now = Math.floorDiv(System.currentTimeMillis(), 1000);
         List<String> ids = new ArrayList<>();
         for (String id : TimeZoneNames.IDS) {
-            String region = ZoneId.SHORT_IDS.getOrDefault(id, id);
-            if (ZoneTable.standardOffsetSeconds(region, now) * 1000 == rawOffset) {
+            String region = shortIdRegion(id);
+            if (ZoneTable.standardOffsetSeconds(region == null ? id : region, now) * 1000 == rawOffset) {
                 ids.add(id);
             }
         }
@@ -258,30 +295,37 @@ public abstract class TimeZone implements Serializable, Cloneable {
         if (other == null) {
             return false;
         }
-        Object mine = offsetsFrom1900();
-        Object theirs = other.offsetsFrom1900();
+        long[] mine = offsetsFrom1900();
+        long[] theirs = other.offsetsFrom1900();
         if (mine != null && theirs != null) {
-            return mine.equals(theirs);
+            return Arrays.equals(mine, theirs);
         }
-        if (mine != null && !hasNoTransitions(mine)) {
+        if (mine != null && mine.length != 4) {
             return false;
         }
         return getRawOffset() == other.getRawOffset() && useDaylightTime() == other.useDaylightTime();
     }
 
-    /** Whether an {@link #offsetsFrom1900} value lists neither transitions nor transition rules. */
-    private static boolean hasNoTransitions(Object offsets) {
-        List<?> parts = (List<?>) offsets;
-        return ((List<?>) parts.get(1)).isEmpty() && ((List<?>) parts.get(2)).isEmpty();
+    /**
+     * Numbers that are equal for two zones exactly when their offsets agree at every instant from
+     * 1900-01-01T00:00Z on and their raw offsets are the same; null for a subclass outside this
+     * package. They are the offset at 1900, the raw offset, the number of transitions since and of
+     * yearly rules, and then both lists, so four numbers are a zone with neither.
+     */
+    long[] offsetsFrom1900() {
+        return null;
     }
 
     /**
-     * A value equal for two zones exactly when their offsets agree at every instant from
-     * 1900-01-01T00:00Z on and their raw offsets are the same; null for a subclass outside this
-     * package.
+     * {@code equals} of this package's zones: by probe, two of them are equal when they have the same
+     * ID and the same rules, whatever kind each is.
      */
-    Object offsetsFrom1900() {
-        return null;
+    final boolean equalsZone(Object other) {
+        if (!(other instanceof TimeZone zone) || !getID().equals(zone.getID())) {
+            return false;
+        }
+        long[] theirs = zone.offsetsFrom1900();
+        return theirs != null && Arrays.equals(offsetsFrom1900(), theirs);
     }
 
     public Object clone() {
@@ -298,6 +342,11 @@ public abstract class TimeZone implements Serializable, Cloneable {
      */
     int standardOffset(long date) {
         return getRawOffset();
+    }
+
+    /** The offset that {@link #localToUtc} reads a local time with, where it gives {@code utc}. */
+    int localOffset(long utc) {
+        return getOffset(utc);
     }
 
     /**

@@ -30,6 +30,11 @@ fn a_fraction_is_parsed_as_on_openjdk() {
 }
 
 #[test]
+fn instant_text_and_refusals_match_openjdk() {
+    assert_fixture_parity_all_modes("InstantText", &[]);
+}
+
+#[test]
 fn a_hand_driven_clock_runs_window_and_expiry_logic_like_openjdk() {
     assert_fixture_parity_all_modes("ManualClockWindows", &[]);
 }
@@ -613,6 +618,10 @@ fn java_time_default_zone_matches_openjdk() {
     }
     let tokyo_copy = zoneinfo_of(&zones, "copy", &[("tokyo", "Asia/Tokyo")]) + "/tokyo";
     let sydney_copy = zoneinfo_of(&zones, "copy2", &[("sydney", "Australia/Sydney")]) + "/sydney";
+    // Longer than one read of the file, and no zone's own content.
+    let large = zones.join("large-file");
+    fs::write(&large, [7u8; 20_000]).expect("write large");
+    let large = large.display().to_string();
     let junk = zones.join("junk");
     fs::write(&junk, "not a zone file\n").expect("write junk");
     let junk = junk.display().to_string();
@@ -741,6 +750,11 @@ fn java_time_default_zone_matches_openjdk() {
             ),
         ),
         (
+            "large copy",
+            with(own("large", &[("Asia/Tokyo", &large)]), &large),
+        ),
+        ("a directory", args(&["--dir", "/etc/localtime"])),
+        (
             "copy with no match",
             with(own("none", &[("Asia/Seoul", "Asia/Seoul")]), &tokyo_copy),
         ),
@@ -806,6 +820,70 @@ fn a_zone_name_is_read_the_same_under_another_os_name() {
         let env = [("TZ", "posix/Asia/Tokyo"), ("JAVA_TOOL_OPTIONS", name)];
         assert_fixture_parity_all_modes("TimeDefaultZone", &env);
     }
+}
+
+/// The property comes before `TZ`.
+#[test]
+fn the_time_zone_property_gives_the_default_zone() {
+    for options in [
+        "-Duser.timezone=Asia/Tokyo",
+        "-Duser.timezone=",
+        "-Duser.timezone=Mars/Base",
+    ] {
+        let env = [("TZ", "Europe/Paris"), ("JAVA_TOOL_OPTIONS", options)];
+        assert_fixture_parity_all_modes("TimeDefaultZone", &env);
+    }
+}
+
+/// Every available ID's offsets and daylight saving facts, at each transition of its rules and four
+/// times a year from 1850 to 2150, and `TimeZone` against `ZoneRules` of the same ID. The second run
+/// collects at every allocation, over a few zones.
+#[test]
+fn every_zone_id_answers_as_on_openjdk() {
+    if !under_gc_stress() {
+        assert_fixture_parity_all_modes("UtilZoneWalk", &[("TZ", "UTC")]);
+    }
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("UtilZoneWalk.java")]],
+        workdir.path(),
+    );
+    assert_class_dir_parity_in(
+        workdir.path(),
+        "UtilZoneWalk",
+        &[Invocation {
+            env: &[("TZ", "UTC"), ("JRT_GC_STRESS", "1")],
+            args: &["0", "211"],
+            ..Default::default()
+        }],
+        Default::default(),
+        None,
+        IrText::Keep,
+    );
+}
+
+/// Zones after `setRawOffset`, east and west, with and without yearly rules, on both sides of every
+/// change, and which zones that share an ID are equal. Two zones when every allocation collects.
+#[test]
+fn zones_with_a_moved_raw_offset_change_as_on_openjdk() {
+    let args: &[&str] = if under_gc_stress() { &["0", "7"] } else { &[] };
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("UtilZoneShift.java")]],
+        workdir.path(),
+    );
+    assert_class_dir_parity_in(
+        workdir.path(),
+        "UtilZoneShift",
+        &[Invocation {
+            env: &[("TZ", "UTC")],
+            args,
+            ..Default::default()
+        }],
+        Default::default(),
+        None,
+        IrText::Keep,
+    );
 }
 
 /// Offsets, instants and every `now()` form, under each kind of `TZ` that needs no zone rules.

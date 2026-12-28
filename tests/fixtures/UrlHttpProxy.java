@@ -12,6 +12,8 @@ public class UrlHttpProxy {
     /** Set once which connection a request comes on depends on timing. */
     static boolean unnumbered;
     static String base;
+    /** Set once where a field stands among the others is not what is looked at. */
+    static boolean unordered;
 
     /** A raw server: it logs each request and answers with the route's bytes. */
     static void serve() throws IOException {
@@ -179,9 +181,18 @@ public class UrlHttpProxy {
             say("! " + e);
         }
         for (String request : log) {
-            say("> " + (unnumbered ? request.replaceFirst("^c\\d+ ", "") : request));
+            String shown = unnumbered ? request.replaceFirst("^c\\d+ ", "") : request;
+            say("> " + (unordered ? sorted(shown) : shown));
         }
         log.clear();
+    }
+
+    /** The request with its fields by name. */
+    static String sorted(String request) {
+        int body = request.indexOf(" BODY ");
+        String[] parts = request.substring(0, body < 0 ? request.length() : body).split(" \\| ");
+        Arrays.sort(parts, 1, parts.length);
+        return String.join(" | ", parts) + (body < 0 ? "" : request.substring(body));
     }
 
     static HttpURLConnection open(String path) throws IOException {
@@ -197,6 +208,85 @@ public class UrlHttpProxy {
     static String get(String path) throws IOException {
         var connection = open(path);
         return connection.getResponseCode() + " " + text(connection.getInputStream());
+    }
+
+    /** A proxy that asks for a login, forwards one request with it, closes, and is not there again. */
+    static Proxy leaving() throws IOException {
+        var here = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+        var one = new Thread(() -> {
+            while (!here.isClosed()) {
+                try (var socket = here.accept()) {
+                    var in = new BufferedInputStream(socket.getInputStream());
+                    var out = socket.getOutputStream();
+                    for (String first; (first = line(in)) != null;) {
+                        boolean signed = false;
+                        for (String field; (field = line(in)) != null && !field.isEmpty();) {
+                            signed |= field.toLowerCase(Locale.ROOT)
+                                    .startsWith("proxy-authorization:");
+                        }
+                        if (signed) {
+                            here.close();
+                        }
+                        String answer = signed ? reply("200 OK", "through", "Connection: close")
+                                : reply("407 Proxy", "no", "Proxy-Authenticate: Basic realm=\"gone\"");
+                        out.write(answer.getBytes(StandardCharsets.ISO_8859_1));
+                        out.flush();
+                        if (signed) {
+                            return;
+                        }
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+        });
+        one.setDaemon(true);
+        one.start();
+        return new Proxy(Proxy.Type.HTTP,
+                new InetSocketAddress("127.0.0.1", here.getLocalPort()));
+    }
+
+    static void afterAProxyHasGone(Proxy second) throws Exception {
+        for (String next : new String[] {"direct", "open", "login"}) {
+            // The streamed bodies go first, before the second proxy has accepted a login.
+            for (String kind : new String[] {"fixed", "chunked", "kept", "GET", "HEAD"}) {
+                step("a proxy has gone, then " + next + ", " + kind, () -> {
+                    var first = leaving();
+                    var after = next.equals("direct") ? Proxy.NO_PROXY : second;
+                    ProxySelector.setDefault(new ProxySelector() {
+                        @Override
+                        public List<Proxy> select(URI uri) {
+                            return List.of(first, after);
+                        }
+
+                        @Override
+                        public void connectFailed(URI uri, SocketAddress address,
+                                IOException failed) {
+                            say("failed " + uri.getPath());
+                        }
+                    });
+                    say("first", () -> get("/before"));
+                    String path = "/" + next + "-" + kind;
+                    if (next.equals("login")) {
+                        routes.put(path, "PROXYREALM second-" + kind);
+                    }
+                    var c = open(path);
+                    boolean post = !kind.equals("GET") && !kind.equals("HEAD");
+                    c.setRequestMethod(post ? "POST" : kind);
+                    if (post) {
+                        c.setDoOutput(true);
+                        if (kind.equals("fixed")) {
+                            c.setFixedLengthStreamingMode(kind.length());
+                        } else if (kind.equals("chunked")) {
+                            c.setChunkedStreamingMode(64);
+                        }
+                        try (var out = c.getOutputStream()) {
+                            out.write(kind.getBytes(StandardCharsets.UTF_8));
+                        }
+                    }
+                    say("code", c::getResponseCode);
+                });
+            }
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -259,6 +349,16 @@ public class UrlHttpProxy {
             say("requests " + log.size());
             log.clear();
         });
+        Authenticator.setDefault(new Authenticator() {
+            @Override
+            protected PasswordAuthentication getPasswordAuthentication() {
+                say("asked: " + getRequestingPrompt().replaceFirst("-.*", ""));
+                return new PasswordAuthentication("u", "p".toCharArray());
+            }
+        });
+        unnumbered = true;
+        unordered = true;
+        afterAProxyHasGone(proxy);
         System.exit(0);
     }
 }

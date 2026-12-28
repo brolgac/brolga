@@ -807,7 +807,7 @@ WRITE_WINDOW = fixture("WriteWindow")
 RAW_ENUM_SET = own("RawEnumSet")
 REGEX_SIGNAL_DELAY = own("RegexSignalDelay006")
 CONCURRENT_ABSENT = (
-    ("ForkJoinPool", own("ConcurrentAbsent"), "java.util.concurrent.ForkJoinPool"),
+    ("CountedCompleter", own("ConcurrentAbsent"), "CountedCompleter.tryComplete()"),
     ("CyclicBarrier", own("CyclicBarrierAbsent"), "java.util.concurrent.CyclicBarrier"),
     ("Phaser", own("PhaserAbsent"), "java.util.concurrent.Phaser"),
     ("Exchanger", own("ExchangerAbsent"), "java.util.concurrent.Exchanger"),
@@ -834,7 +834,7 @@ REFUSAL_ABSENCES = {
     "Kem": "method javax/crypto/KEM.getInstance",
     "LibraryCallsNative": "native LibraryCallsNative$Task.run",
     "MethodHandle": "method java/lang/invoke/MethodHandles.publicLookup",
-    "MissingJdkSuper": "super java/util/concurrent/ForkJoinPool",
+    "MissingJdkSuper": "super java/util/concurrent/CountedCompleter",
     "MlDsa": "method java/security/KeyPairGenerator.getInstance",
     "NativeMethod": "native NativeMethod.probe",
     "Reflection": "method java/lang/Class.getDeclaredMethods",
@@ -843,7 +843,7 @@ REFUSAL_ABSENCES = {
     "Socket": "method java/net/Socket.getChannel",
     "Watching": "class java/nio/file/WatchEvent$Kind",
     "SoftRef": "class java/lang/ref/SoftReference",
-    "ConcurrentAbsent[ForkJoinPool]": "class java/util/concurrent/ForkJoinPool",
+    "ConcurrentAbsent[CountedCompleter]": "class java/util/concurrent/CountedCompleter",
     "ConcurrentAbsent[CyclicBarrier]": "class java/util/concurrent/CyclicBarrier",
     "ConcurrentAbsent[Phaser]": "class java/util/concurrent/Phaser",
     "ConcurrentAbsent[Exchanger]": "class java/util/concurrent/Exchanger",
@@ -1315,7 +1315,7 @@ def probes():
             ("Kem", "KEM.getInstance("),
             ("LibraryCallsNative", ("error[NativeMethod]", "LibraryCallsNative$Task.run()")),
             ("MethodHandle", "MethodHandles.publicLookup("),
-            ("MissingJdkSuper", "extends the JDK class java/util/concurrent/ForkJoinPool"),
+            ("MissingJdkSuper", "extends the JDK class java/util/concurrent/CountedCompleter"),
             ("MlDsa", "KeyPairGenerator.getInstance("),
             ("NativeMethod", ("error[NativeMethod]", "NativeMethod.probe()")),
             ("Reflection", "Class.getDeclaredMethods("),

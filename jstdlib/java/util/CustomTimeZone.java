@@ -10,8 +10,8 @@ final class CustomTimeZone extends TimeZone {
 
     CustomTimeZone(String id) {
         setID(id);
-        int seconds = Integer.parseInt(id.substring(4, 6)) * 3600 + Integer.parseInt(id.substring(7, 9)) * 60
-                + (id.length() > 9 ? Integer.parseInt(id.substring(10, 12)) : 0);
+        int seconds = DefaultZone.number(id.substring(4, 6)) * 3600 + DefaultZone.number(id.substring(7, 9)) * 60
+                + (id.length() > 9 ? DefaultZone.number(id.substring(10, 12)) : 0);
         rawOffset = (id.charAt(3) == '-' ? -seconds : seconds) * 1000;
     }
 
@@ -47,13 +47,13 @@ final class CustomTimeZone extends TimeZone {
     }
 
     @Override
-    Object offsetsFrom1900() {
-        return List.of(rawOffset, List.of(), List.of(), rawOffset);
+    long[] offsetsFrom1900() {
+        return new long[] {rawOffset, rawOffset, 0, 0};
     }
 
     @Override
     public boolean equals(Object other) {
-        return other instanceof CustomTimeZone zone && getID().equals(zone.getID()) && rawOffset == zone.rawOffset;
+        return equalsZone(other);
     }
 
     @Override

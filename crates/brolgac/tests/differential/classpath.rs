@@ -5938,3 +5938,332 @@ fn a_resource_that_a_wildcards_order_decides_is_warned_about() {
         assert!(!stderr.contains("NOTICE differs"), "{stderr}");
     }
 }
+
+/// The jars the resource address fixtures run against: the classes of `fixture`, then two jars
+/// of resources, so that a later file of a name is in class path entry 3.
+fn address_jars(work: &Path, fixture: &str) -> &'static str {
+    let source = fixtures_dir().join(format!("{fixture}.java"));
+    run_tool(
+        work,
+        "javac",
+        &["-d", "classes", source.to_str().expect("UTF-8 path")],
+    );
+    let first: &[(&str, &str)] = &[
+        ("logo.png", "logo"),
+        ("other.png", "other"),
+        ("a b.png", "spaced"),
+        ("w%#?[]{}^`|\"<>é;:@&=+$,!*'()~-_.txt", "punctuated"),
+        ("\u{1f600}.txt", "face"),
+        ("c:z", "colon"),
+        ("empty.txt", ""),
+        ("noext", "<html><body>x"),
+        ("page.txt", "text"),
+        ("bytes", "\0\u{1}\u{2}"),
+        ("dir/g.txt", "g"),
+        ("META-INF/x", "one"),
+        ("META-INF/only1", "only1"),
+        ("META-INF/both", "a"),
+    ];
+    let second: &[(&str, &str)] = &[
+        ("META-INF/x", "two"),
+        ("META-INF/only2", "only2"),
+        ("META-INF/both", "b"),
+    ];
+    for (folder, files) in [("first", first), ("second", second)] {
+        for (name, text) in files {
+            let path = work.join(folder).join(name);
+            fs::create_dir_all(path.parent().expect("a resource's folder")).expect("folder");
+            fs::write(path, text).expect("resource");
+        }
+    }
+    for (jar, folder) in [
+        ("app.jar", "classes"),
+        ("a.jar", "first"),
+        ("b.jar", "second"),
+    ] {
+        run_tool(work, "jar", &["--create", "--file", jar, "-C", folder, "."]);
+    }
+    "app.jar:a.jar:b.jar"
+}
+
+/// What `fixture` prints built over the jars optimized, unoptimized and under the JIT.
+fn address_outputs(work: &Path, classpath: &str, fixture: &str) -> [(&'static str, String); 3] {
+    let optimized = compile_and_run_classpath(work, classpath, Some(fixture));
+    let command = |extra: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_brolgac"));
+        command
+            .current_dir(work)
+            .args(["-cp", classpath, "--main", fixture])
+            .args(extra)
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib());
+        command
+    };
+    let built = command(&["--opt-java=off", "-o", "unopt"])
+        .output()
+        .expect("run the compiler");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let unoptimized = Command::new(work.join("unopt")).test_output(fixture);
+    let jit = command(&["--run"]).test_output(fixture);
+    [("unoptimized", unoptimized), ("JIT", jit)]
+        .map(|(mode, out)| {
+            assert!(
+                out.status.success(),
+                "{mode}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            (mode, String::from_utf8_lossy(&out.stdout).into_owned())
+        })
+        .into_iter()
+        .chain([("optimized", optimized)])
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("three modes")
+}
+
+/// Every resource lookup, and what its addresses give, matches `java -cp` over jars.
+#[test]
+fn resource_urls_match_java_cp() {
+    for fixture in ["ResourceUrls", "ResourceLazy"] {
+        let tmp = TempDir::new().expect("temp dir");
+        let work = tmp.path();
+        let classpath = address_jars(work, fixture);
+        let jvm = java_classpath(work, classpath, fixture);
+        for (mode, out) in address_outputs(work, classpath, fixture) {
+            assert_eq!(out, jvm, "{fixture}, {mode}");
+        }
+    }
+}
+
+/// The text of the addresses, a later file's numbered one included, and where they differ from a
+/// jar's.
+#[test]
+fn resource_url_addresses_are_as_recorded() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let classpath = address_jars(work, "ResourceAddresses");
+    let expected = include_str!("../../../../tests/fixtures/ResourceAddresses.expected");
+    for (mode, out) in address_outputs(work, classpath, "ResourceAddresses") {
+        assert_eq!(out, expected, "{mode}");
+    }
+}
+
+/// The address lookups embed and warn by the rule of the stream lookups: a constant name embeds
+/// its file, with every later file of the name where a lookup of all of them is reachable, a
+/// computed name warns, and a method nothing reaches does neither. `--check` lists the same.
+#[test]
+fn resource_url_lookups_embed_and_warn_as_stream_lookups_do() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    for (name, text) in [
+        ("first/one.txt", "1"),
+        ("first/all.txt", "2"),
+        ("first/never.txt", "3"),
+        ("second/one.txt", "4"),
+        ("second/all.txt", "5"),
+    ] {
+        let path = work.join(name);
+        fs::create_dir_all(path.parent().expect("a resource's folder")).expect("folder");
+        fs::write(path, text).expect("resource");
+    }
+    let build = |body: &str| -> (String, String) {
+        let source = format!(
+            "public class App {{ \
+             static void unused(ClassLoader l) throws Exception {{ \
+                 l.getResource(\"never.txt\"); l.getResources(\"\" + l); }} \
+             public static void main(String[] args) throws Exception {{ \
+                 ClassLoader l = App.class.getClassLoader(); {body} }} }}"
+        );
+        fs::write(work.join("App.java"), source).expect("write the program");
+        run_tool(work, "javac", &["-d", "classes", "App.java"]);
+        let run = |extra: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+                .current_dir(work)
+                .args(["-cp", "classes:first:second", "--main", "App"])
+                .args(extra)
+                .arg("--stdlib")
+                .arg(stdlib_dir())
+                .arg("--runtime")
+                .arg(runtime_staticlib())
+                .output()
+                .expect("run the compiler");
+            let text = [out.stdout, out.stderr].concat();
+            let text = String::from_utf8_lossy(&text).into_owned();
+            assert!(out.status.success(), "{extra:?}: {text}");
+            text
+        };
+        (run(&["-o", "app"]), run(&["--check"]))
+    };
+    let lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(|line| line.trim().trim_start_matches("brolgac: "))
+            .filter(|line| line.starts_with("embedded resource") || line.contains("looks up"))
+            .map(|line| line.split("; ").next().expect("a line").to_owned())
+            .collect()
+    };
+
+    // One file of each name, where nothing reachable asks for all of them.
+    let (built, checked) = build("System.out.println(l.getResource(\"one.txt\"));");
+    let expected = ["embedded resource one.txt (1 bytes) from first/one.txt"];
+    assert_eq!(lines(&built), expected, "{built}");
+    assert_eq!(lines(&checked), expected, "{checked}");
+
+    let (built, checked) = build(
+        "System.out.println(l.getResource(\"one.txt\")); \
+         System.out.println(l.getResources(\"all.txt\").hasMoreElements()); \
+         System.out.println(l.getResource(\"gone.txt\")); \
+         System.out.println(ClassLoader.getSystemResource(args.length + \".txt\"));",
+    );
+    let expected = [
+        "embedded resource all.txt (1 bytes) from first/all.txt",
+        "embedded resource all.txt (1 bytes) from second/all.txt",
+        "embedded resource one.txt (1 bytes) from first/one.txt",
+        "embedded resource one.txt (1 bytes) from second/one.txt",
+        "App.main looks up a resource by a name built at run time",
+        "App.main looks up resource \"gone.txt\", which is not on the class path",
+    ];
+    assert_eq!(lines(&built), expected, "{built}");
+    assert_eq!(lines(&checked), expected, "{checked}");
+}
+
+/// A call through an interface is a lookup only where a class loader of the program implements
+/// the interface, with the method it has or one it inherits. Without one it neither warns nor has
+/// the later files embedded.
+#[test]
+fn a_lookup_through_an_interface_needs_a_loader_behind_it() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    for (folder, text) in [("first", "1"), ("second", "2")] {
+        fs::create_dir(work.join(folder)).expect("folder");
+        fs::write(work.join(folder).join("x"), text).expect("resource");
+    }
+    let build = |loader: &str| -> Vec<String> {
+        let source = format!(
+            "import java.io.InputStream; import java.util.stream.Stream; \
+             interface Named {{ Stream<?> resources(String name); \
+                 InputStream getResourceAsStream(String name); }} \
+             {loader} \
+             public class App {{ \
+                 static void ask(Named named) {{ System.out.println( \
+                     named.resources(\"x\").count() + \" \" + named.getResourceAsStream(\"x\")); }} \
+                 public static void main(String[] args) throws Exception {{ \
+                     System.out.println(ClassLoader.getSystemResourceAsStream(\"x\").read()); \
+                     ask({}); }} }}",
+            if loader.is_empty() {
+                "new Named() { \
+                     public Stream<java.net.URL> resources(String n) { return Stream.empty(); } \
+                     public InputStream getResourceAsStream(String n) { return null; } }"
+            } else {
+                "new Loader()"
+            }
+        );
+        fs::write(work.join("App.java"), source).expect("write the program");
+        let _ = fs::remove_dir_all(work.join("classes"));
+        run_tool(work, "javac", &["-d", "classes", "App.java"]);
+        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(work)
+            .args(["-cp", "classes:first:second", "--main", "App", "-o", "app"])
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib())
+            .output()
+            .expect("run the compiler");
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{stderr}");
+        let run = Command::new(work.join("app")).test_output("App");
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        stderr
+            .lines()
+            .filter(|line| line.contains("embedded resource") || line.contains("looks up"))
+            .map(|line| line.trim_start_matches("brolgac: "))
+            .map(|line| line.split(", so ").next().expect("a line").to_owned())
+            .collect()
+    };
+
+    assert_eq!(build(""), ["embedded resource x (1 bytes) from first/x"]);
+    assert_eq!(
+        build("class Loader extends ClassLoader implements Named {}"),
+        [
+            "embedded resource x (1 bytes) from first/x",
+            "embedded resource x (1 bytes) from second/x",
+            "App.ask looks up a resource through the interface Named",
+        ]
+    );
+}
+
+/// A multi-release jar's versioned entry is found under the base name and under its own, by
+/// stream and by address, and its bytes are in the binary once.
+#[test]
+fn a_versioned_entry_has_two_names_and_one_copy() {
+    let tmp = TempDir::new().expect("temp dir");
+    let work = tmp.path();
+    let source = "import java.util.*; public class App { \
+         static void show(java.io.InputStream in) throws Exception { \
+             System.out.println(in == null ? null : in.readAllBytes().length); } \
+         public static void main(String[] args) throws Exception { \
+             ClassLoader l = App.class.getClassLoader(); \
+             show(l.getResourceAsStream(\"big\")); \
+             show(l.getResourceAsStream(\"META-INF/versions/25/big\")); \
+             show(l.getResource(\"META-INF/versions/25/big\").openStream()); \
+             for (var u : Collections.list(l.getResources(\"META-INF/versions/25/big\"))) \
+                 show(u.openStream()); \
+             for (var u : Collections.list(l.getResources(\"big\"))) show(u.openStream()); } }";
+    fs::write(work.join("App.java"), source).expect("write the program");
+    run_tool(work, "javac", &["-d", "classes", "App.java"]);
+    // Two jars, each with a versioned entry of `len` bytes or so.
+    let jars = |len: usize| {
+        for (jar, short) in [("a", 5), ("b", 3)] {
+            let _ = fs::remove_dir_all(work.join(jar));
+            let folder = work.join(jar).join("META-INF/versions/25");
+            fs::create_dir_all(&folder).expect("folder");
+            fs::write(work.join(jar).join("big"), "base").expect("resource");
+            let noise: Vec<u8> = (0..u32::try_from(len - short).expect("a small file"))
+                .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+                .collect();
+            fs::write(folder.join("big"), noise).expect("resource");
+            fs::write(work.join("manifest"), "Multi-Release: true\n").expect("manifest");
+            let jar_file = format!("{jar}.jar");
+            run_tool(work, "jar", &["cfm", &jar_file, "manifest", "-C", jar, "."]);
+        }
+    };
+    let classpath = "classes:a.jar:b.jar";
+    let build = |selection: &str| -> u64 {
+        let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .current_dir(work)
+            .args(["-cp", classpath, "--main", "App", selection, "-o", "app"])
+            .arg("--stdlib")
+            .arg(stdlib_dir())
+            .arg("--runtime")
+            .arg(runtime_staticlib())
+            .output()
+            .expect("run the compiler");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        fs::metadata(work.join("app")).expect("binary").len()
+    };
+    for selection in ["--resources=referenced", "--resources=all"] {
+        jars(16);
+        let small = build(selection);
+        jars(1 << 20);
+        // Each jar's file is about 1 MiB: stored once that is 2 MiB, and under both names 4.
+        let grown = build(selection) - small;
+        assert!(grown < 3 << 20, "{selection}: grew by {grown} bytes");
+        let run = Command::new(work.join("app")).test_output("App");
+        let jvm = java_classpath(work, classpath, "App");
+        assert_eq!(String::from_utf8_lossy(&run.stdout), jvm, "{selection}");
+    }
+}

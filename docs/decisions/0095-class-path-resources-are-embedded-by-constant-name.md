@@ -5,7 +5,7 @@
 
 ## Decision
 
-The compiler embeds a class path resource in the binary only when reachable code names it with a string constant passed straight to `Class.getResourceAsStream`, `ClassLoader.getResourceAsStream` or `getSystemResourceAsStream`. A name built at run time finds nothing and the build warns at the call. `getResource`, which returns a URL, is not provided while `java.net` is out of scope (decision 0060).
+The compiler embeds a class path resource in the binary only when reachable code names it with a string constant passed straight to `Class.getResourceAsStream`, `ClassLoader.getResourceAsStream` or `getSystemResourceAsStream`. A name built at run time finds nothing and the build warns at the call. `getResource` and its relatives follow the same rule and return addresses of their own (decision 0250).
 
 ## Context
 
@@ -18,7 +18,7 @@ Tests `resources_match_java_cp`, `unreferenced_resources_do_not_grow_the_binary`
 ## Consequences
 
 - A program that computes resource names lists them as constants somewhere reachable, or names them in the project file's resources setting.
-- The "Class path resources" row stays `partial` until `getResource` exists; it is "use this instead" for run-time names, not a JVM case.
+- The "Class path resources" row is "use this instead" for run-time names, not a JVM case.
 
 ## What would reopen it
 

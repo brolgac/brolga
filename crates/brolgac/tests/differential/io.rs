@@ -3,10 +3,14 @@
 use std::{
     ffi::CString,
     fs,
-    io::Write,
-    os::unix::ffi::OsStringExt,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    os::{fd::AsRawFd, unix::ffi::OsStringExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::Duration,
 };
 
 use brolgac::OptConfig;
@@ -326,105 +330,71 @@ fn url_connections_differ_from_openjdk_where_intended() {
 
 #[test]
 fn http_url_requests_and_answer_heads_match_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpHeaders", &URL_ENV);
 }
 
 #[test]
 fn http_url_errors_and_state_checks_match_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpErrors", &URL_ENV);
 }
 
 #[test]
 fn http_url_connections_are_kept_and_ended_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpConnections", &URL_ENV);
 }
 
 #[test]
 fn http_url_request_bodies_match_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpBodies", &URL_ENV);
 }
 
 #[test]
 fn http_url_waits_for_continue_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpContinue", &URL_ENV);
 }
 
 #[test]
 fn url_request_fields_are_sent_and_redirected_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlRequestFields", &URL_ENV);
 }
 
 #[test]
 fn file_url_hosts_are_local_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlFileHosts", &URL_ENV);
 }
 
 #[test]
 fn http_url_limits_are_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpLimits", &URL_ENV);
 }
 
 #[test]
 fn http_url_redirects_are_followed_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpRedirects", &URL_ENV);
 }
 
 #[test]
 fn http_url_cookies_go_through_the_handler_as_on_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpCookies", &URL_ENV);
 }
 
 #[test]
+fn http_url_cookies_are_the_same_when_a_request_is_sent_again() {
+    assert_fixture_parity_all_modes("UrlHttpCookiesResent", &URL_ENV);
+}
+
+#[test]
 fn http_url_basic_authentication_matches_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpAuth", &URL_ENV);
 }
 
 #[test]
 fn http_url_connections_take_an_authenticator_when_openjdk_does() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpSetAuthenticator", &URL_ENV);
 }
 
 #[test]
 fn http_url_connections_keep_nothing_of_a_dropped_authenticator() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "UrlHttpAuthenticators",
         include_str!("../../../../tests/fixtures/UrlHttpAuthenticators.expected"),
@@ -433,9 +403,6 @@ fn http_url_connections_keep_nothing_of_a_dropped_authenticator() {
 
 #[test]
 fn http_url_content_keeps_nothing_of_a_type_without_a_handler() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "UrlHttpContentTypes",
         include_str!("../../../../tests/fixtures/UrlHttpContentTypes.expected"),
@@ -444,9 +411,6 @@ fn http_url_content_keeps_nothing_of_a_type_without_a_handler() {
 
 #[test]
 fn http_url_proxies_and_properties_match_openjdk() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_fixture_parity_all_modes("UrlHttpProxy", &URL_ENV);
 }
 
@@ -462,9 +426,6 @@ fn header_dates_of_a_programs_own_connection_are_read_as_on_openjdk() {
 
 #[test]
 fn http_urls_refuse_ambiguous_answers_and_unsafe_requests() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "UrlHttpStrict",
         include_str!("../../../../tests/fixtures/UrlHttpStrict.expected"),
@@ -473,9 +434,6 @@ fn http_urls_refuse_ambiguous_answers_and_unsafe_requests() {
 
 #[test]
 fn an_https_url_connection_fails_when_it_connects() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "UrlHttps",
         include_str!("../../../../tests/fixtures/UrlHttps.expected"),
@@ -484,9 +442,6 @@ fn an_https_url_connection_fails_when_it_connects() {
 
 #[test]
 fn url_connections_for_jar_ftp_and_jrt_fail_when_they_are_opened() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     assert_native_output_all_modes(
         "UrlOtherProtocols",
         include_str!("../../../../tests/fixtures/UrlOtherProtocols.expected"),
@@ -1419,7 +1374,10 @@ fn handler_callbacks_match_openjdk() {
 fn glob_generated_errors_match_openjdk() {
     assert_fixture_parity_all_modes("GlobRandom412", &[]);
     assert_fixture_parity_all_modes("GlobClasses412", &[]);
-    assert_fixture_parity_all_modes("GlobEscapes", UTF_8_LOCALE);
+    assert_fixture_parity_all_modes("GlobEscapes", &[]);
+    if on_linux("Linux only: the JVM's exception names both forms of the letter on macOS") {
+        assert_fixture_parity_all_modes("GlobAccentError", UTF_8_LOCALE);
+    }
 }
 
 /// `Files.move` and `Files.copy` with two faults at once report the one the JVM looks at first.
@@ -2858,4 +2816,275 @@ fn line_number_marks_match_openjdk() {
 #[test]
 fn device_skips_and_malformed_strings_match_openjdk() {
     assert_fixture_parity_all_modes("FileStreamDevices", &[]);
+}
+
+#[test]
+fn a_request_sent_again_by_another_route_carries_that_routes_head() {
+    assert_native_output_all_modes(
+        "UrlHttpResent",
+        include_str!("../../../../tests/fixtures/UrlHttpResent.expected"),
+    );
+}
+
+/// Reads one request, with its body, and returns it as text, or `None` at the connection's end.
+fn read_request(from: &mut BufReader<TcpStream>) -> Option<String> {
+    let mut request = String::new();
+    while !request.ends_with("\r\n\r\n") {
+        if from.read_line(&mut request).expect("read a request's head") == 0 {
+            return None;
+        }
+    }
+    let lower = request.to_ascii_lowercase();
+    let mut body = Vec::new();
+    if lower.contains("transfer-encoding: chunked") {
+        while !body.ends_with(b"0\r\n\r\n") {
+            let read = from.read_until(b'\n', &mut body).expect("read a chunk");
+            assert!(read > 0, "the body ended early");
+        }
+    } else if let Some((_, rest)) = lower.split_once("content-length: ") {
+        let length = rest.split("\r\n").next().expect("a split has a first part");
+        body.resize(length.parse().expect("a body's length"), 0);
+        from.read_exact(&mut body).expect("read a body");
+    }
+    request.push_str(&String::from_utf8_lossy(&body));
+    Some(request)
+}
+
+/// The peers are here because the proxy's end has to arrive while no thread of the program's runs.
+#[test]
+fn a_streamed_body_sent_by_another_route_carries_that_routes_head() {
+    let (_folder, program) = build_fixture_natively("UrlHttpStaleUpload");
+    for mode in ["fixed", "chunked"] {
+        let listen = || TcpListener::bind("127.0.0.1:0").expect("listen on the loopback");
+        let (proxy, origin) = (listen(), listen());
+        let port = |of: &TcpListener| of.local_addr().expect("a bound address").port();
+        let ports = [port(&proxy), port(&origin)].map(|port| port.to_string());
+        // Forwards one request that has a login, then sends a stray byte and is gone.
+        thread::spawn(move || {
+            for socket in proxy.incoming() {
+                let mut from = BufReader::new(socket.expect("accept at the proxy"));
+                while let Some(request) = read_request(&mut from) {
+                    let signed = request.contains("Proxy-authorization: ");
+                    let answer: &[u8] = if signed {
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nthrough"
+                    } else {
+                        b"HTTP/1.1 407 Who\r\nProxy-Authenticate: Basic realm=\"p\"\r\n\
+                          Content-Length: 0\r\n\r\n"
+                    };
+                    from.get_mut()
+                        .write_all(answer)
+                        .expect("answer at the proxy");
+                    if signed {
+                        drop(proxy);
+                        thread::sleep(Duration::from_millis(100));
+                        from.get_mut().write_all(b"x").expect("send a stray byte");
+                        return;
+                    }
+                }
+            }
+        });
+        let (seen, arrived) = mpsc::channel();
+        thread::spawn(move || {
+            for socket in origin.incoming() {
+                let mut from = BufReader::new(socket.expect("accept at the origin"));
+                while let Some(request) = read_request(&mut from) {
+                    seen.send(request).expect("the test waits for the request");
+                    from.get_mut()
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\ndirect")
+                        .expect("answer at the origin");
+                }
+            }
+        });
+        let run = Command::new(&program)
+            .arg(mode)
+            .args(ports)
+            .test_output(&format!("UrlHttpStaleUpload {mode}"));
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            "200 through\nconnectFailed /two\n200 direct\n",
+            "{mode}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let request = arrived.recv().expect("a request reached the origin");
+        assert!(request.starts_with("POST /two HTTP/1.1\r\n"), "{request}");
+        assert!(
+            !request.to_ascii_lowercase().contains("proxy-"),
+            "{request}"
+        );
+        assert!(
+            request.contains("\r\nConnection: keep-alive\r\n"),
+            "{request}"
+        );
+    }
+}
+
+#[test]
+fn a_disabled_scheme_is_not_used_with_a_proxy_as_on_openjdk() {
+    let runs: &[&[&str]] = &[
+        &["both"],
+        &["both", ""],
+        &["both", "Basic"],
+        &["both", "bASIC"],
+        &["both", "Digest,Basic"],
+        &["both", "Digest, Basic"],
+        &["both", "Digest"],
+        &["both", "Basic;Digest"],
+        &["client", " Digest , Basic "],
+        &["fields"],
+        &["challenges"],
+        &["server"],
+        &["set-late"],
+        &["cleared"],
+        &["made"],
+    ];
+    let workdir = TempDir::new().expect("create a temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("UrlHttpDisabled.java")]],
+        workdir.path(),
+    );
+    let invocations: Vec<_> = runs
+        .iter()
+        .map(|args| Invocation {
+            args,
+            ..Default::default()
+        })
+        .collect();
+    assert_class_dir_parity_in(
+        workdir.path(),
+        "UrlHttpDisabled",
+        &invocations,
+        Default::default(),
+        None,
+        IrText::Drop,
+    );
+}
+
+/// Answers each request, and ends or resets a connection a moment after a path ending in `/one`.
+/// `arrivals` hears each request's connection and path.
+fn ending_peer(listener: TcpListener, arrivals: mpsc::Sender<(usize, String)>) {
+    for (connection, socket) in listener.incoming().enumerate() {
+        let socket = socket.expect("accept at the peer");
+        let arrivals = arrivals.clone();
+        thread::spawn(move || {
+            let mut from = BufReader::new(socket);
+            while let Some(request) = read_request(&mut from) {
+                let path = request
+                    .split(' ')
+                    .nth(1)
+                    .expect("a request line has a target");
+                // A run that has ended no longer listens.
+                let _ = arrivals.send((connection, path.to_owned()));
+                from.get_mut()
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                    .expect("answer at the peer");
+                if path.ends_with("/one") {
+                    thread::sleep(Duration::from_millis(50));
+                    if path.contains("/reset/") {
+                        reset_on_close(from.get_ref());
+                    }
+                    return;
+                }
+            }
+        });
+    }
+}
+
+fn reset_on_close(socket: &TcpStream) {
+    let linger = libc::linger {
+        l_onoff: 1,
+        l_linger: 0,
+    };
+    // SAFETY: The option's value is one live `linger`, of the length given.
+    let set = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_LINGER,
+            (&raw const linger).cast(),
+            size_of_val(&linger) as libc::socklen_t,
+        )
+    };
+    assert_eq!(set, 0, "set SO_LINGER");
+}
+
+/// The peer is here because its end has to arrive while no thread of the program's runs.
+#[test]
+fn a_kept_connection_that_ended_unread_is_replaced_as_on_openjdk() {
+    let (folder, program) = build_fixture_natively("UrlHttpEnded");
+    let run = |jvm: bool| {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("listen on the loopback");
+        let port = listener
+            .local_addr()
+            .expect("a bound address")
+            .port()
+            .to_string();
+        let (seen, arrivals) = mpsc::channel();
+        thread::spawn(move || ending_peer(listener, seen));
+        let output = if jvm {
+            oracle::java()
+                .arg("-cp")
+                .arg(folder.path())
+                .arg("UrlHttpEnded")
+                .arg(&port)
+                .output()
+                .expect("run the fixture on the JVM")
+        } else {
+            Command::new(&program)
+                .arg(&port)
+                .test_output("UrlHttpEnded")
+        };
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        // Every request arrives once, and a second one not where the first was.
+        let arrived: Vec<(usize, String)> = arrivals.try_iter().collect();
+        for (cell, line) in stdout.lines().enumerate() {
+            let at = |which: &str| {
+                let end = format!("/{cell}/{which}");
+                let found: Vec<_> = arrived.iter().filter(|(_, p)| p.ends_with(&end)).collect();
+                assert_eq!(found.len(), 1, "{line}: {end} arrived {found:?}");
+                found[0].0
+            };
+            assert_ne!(at("one"), at("two"), "{line}");
+        }
+        stdout
+    };
+    let jvm = run(true);
+    assert_eq!(jvm.lines().count(), 32, "{jvm}");
+    assert_eq!(run(false), jvm);
+}
+
+#[test]
+fn a_programs_own_proxy_login_goes_to_a_proxy_as_on_openjdk() {
+    let workdir = TempDir::new().expect("create a temp dir");
+    compile_java_stages(
+        &[vec![fixtures_dir().join("UrlHttpOwnLogin.java")]],
+        workdir.path(),
+    );
+    let runs: &[&[&str]] = &[&[], &["Digest"]];
+    let invocations: Vec<_> = runs
+        .iter()
+        .map(|args| Invocation {
+            args,
+            ..Default::default()
+        })
+        .collect();
+    assert_class_dir_parity_in(
+        workdir.path(),
+        "UrlHttpOwnLogin",
+        &invocations,
+        Default::default(),
+        None,
+        IrText::Drop,
+    );
+}
+
+#[test]
+fn a_programs_own_basic_login_stays_back_where_the_scheme_is_disabled() {
+    let (_folder, program) = build_fixture_natively("UrlHttpOwnLogin");
+    let run = Command::new(program)
+        .arg("Basic")
+        .test_output("UrlHttpOwnLogin Basic");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        include_str!("../../../../tests/fixtures/UrlHttpOwnLogin.expected"),
+    );
 }

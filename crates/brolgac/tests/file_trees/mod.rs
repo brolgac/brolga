@@ -2497,6 +2497,11 @@ fn run_held(
             ("WAIT_MKDIRAT_REACHED", reached_name),
             ("WAIT_MKDIRAT_READY", ready_name),
         ],
+        Hold::SecondRead(held) => vec![
+            ("WAIT_READ_OF", held),
+            ("WAIT_READ_REACHED", reached_name),
+            ("WAIT_READ_READY", ready_name),
+        ],
         Hold::Removal => vec![
             ("WAIT_UNLINK_ASIDE_REACHED", reached_name),
             ("WAIT_UNLINK_ASIDE_READY", ready_name),
@@ -2524,6 +2529,8 @@ fn run_held(
 enum Hold<'a> {
     /// Before it renames this name to a temporary one.
     SetAside(&'a str),
+    /// Before it reads the file of this name for the second time.
+    SecondRead(&'a str),
     /// Before it removes a temporary name.
     Removal,
     /// Before it makes a folder.
@@ -3722,6 +3729,227 @@ fn a_new_target_written_to_during_a_failing_move_stays() {
             "SOURCEMORE",
             "{label}"
         );
+        moved.clear();
+    }
+}
+
+/// Makes a file whose time, before 1970 and with a fraction, cannot be given to a copy.
+fn source_that_fails_its_copy(source: &Path, content: &[u8]) {
+    fs::write(source, content).expect("source file");
+    fs::File::open(source)
+        .expect("open the source")
+        .set_modified(std::time::UNIX_EPOCH - Duration::from_millis(1500))
+        .expect("set the source's time");
+}
+
+/// Writes `content` in place at `target` and gives it a time no copy here has.
+fn write_in_place(target: &Path, content: &[u8]) {
+    fs::write(target, content).expect("write to the new target");
+    fs::File::open(target)
+        .expect("open the new target")
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+        .expect("set its time");
+}
+
+/// A new target that is as long as the copy that was made and holds the same goes when the move or
+/// copy fails, though its time has changed (issue #840). One of another length stays, whatever it
+/// holds, because another program can still be writing it. So does an empty one, which another
+/// program can just have emptied, and one with other bytes. The exception names it.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds Linux's `renameat2`"
+)]
+fn a_new_target_whose_time_changed_goes_unless_its_content_did() {
+    let moved = FolderMove::new();
+    let (source, target) = (moved.source(), moved.target());
+    // More than two of the pieces in which files are compared.
+    let long: Vec<u8> = (0..150_000_u32).map(|i| (i % 251) as u8).collect();
+    let mut differs_late = long.clone();
+    differs_late[140_000] ^= 1;
+    let cases: [(&[u8], &[u8], bool); 8] = [
+        (b"SOURCE", b"SOURCE", false),
+        (b"", b"", true),
+        (b"SOURCE", b"OTHERS", true),
+        (b"SOURCE", b"SOUR", true),
+        (b"SOURCE", b"", true),
+        (b"SOURCE", b"SOURCEMORE", true),
+        (&long, &long, false),
+        (&long, &differs_late, true),
+    ];
+    let copy: Vec<&std::ffi::OsStr> = vec![
+        "copy".as_ref(),
+        source.as_os_str(),
+        target.as_os_str(),
+        "COPY_ATTRIBUTES".as_ref(),
+    ];
+    for (label, exe) in &moved.program.executables {
+        for args in [&across(&source, &target, false), &copy] {
+            for (number, (content, now, stays)) in cases.into_iter().enumerate() {
+                let what = format!("{label}, {:?}, case {number}", args[0]);
+                source_that_fails_its_copy(&source, content);
+                let hold = Hold::SetAside("target");
+                let (status, said) = run_held(exe, &moved.library, args, hold, &[], |_| {
+                    write_in_place(&target, now);
+                });
+                assert!(status.success(), "{what}");
+                assert!(said[0].starts_with("threw "), "{what}: {said:?}");
+                assert!(fs::read(&source).expect("the source") == content, "{what}");
+                if stays {
+                    let named = format!("suppressed-file {}", target.display());
+                    assert!(said.contains(&named), "{what}: {said:?}");
+                    assert!(fs::read(&target).expect("the target") == now, "{what}");
+                    assert_eq!(names(moved.dir.0.path()), ["target"], "{what}");
+                } else {
+                    assert_eq!(said.len(), 1, "{what}: {said:?}");
+                    assert!(names(moved.dir.0.path()).is_empty(), "{what}");
+                }
+                moved.clear();
+            }
+        }
+
+        // A copy without the attributes fails before its first byte, and another program empties it.
+        let what = format!("{label}, a copy without attributes");
+        let args = [
+            "copy".as_ref(),
+            "/proc/self/mem".as_ref(),
+            target.as_os_str(),
+        ];
+        let hold = Hold::SetAside("target");
+        let (status, said) = run_held(exe, &moved.library, &args, hold, &[], |_| {
+            write_in_place(&target, b"");
+        });
+        assert!(status.success(), "{what}");
+        let named = format!("suppressed-file {}", target.display());
+        assert_eq!(said[0], "threw Input/output error", "{what}");
+        assert!(said.contains(&named), "{what}: {said:?}");
+        assert_eq!(fs::read(&target).expect("the target"), b"", "{what}");
+        moved.clear();
+    }
+}
+
+/// A write of the same length into a part that has already been compared keeps the new target.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds Linux's `renameat2`"
+)]
+fn a_new_target_written_to_while_it_is_compared_stays() {
+    let moved = FolderMove::new();
+    let (source, target) = (moved.source(), moved.target());
+    let args = across(&source, &target, false);
+    let envs = [("TIME_CHANGES_ONCE_ASIDE", "target")];
+    // More than two of the pieces in which files are compared.
+    let content = vec![7_u8; 150_000];
+    let mut written = content.clone();
+    written[0] = 8;
+    for (label, exe) in &moved.program.executables {
+        for writes in [false, true] {
+            let what = format!("{label}, writes {writes}");
+            source_that_fails_its_copy(&source, &content);
+            let hold = Hold::SecondRead("target");
+            let (status, said) = run_held(exe, &moved.library, &args, hold, &envs, |_| {
+                if writes {
+                    write_in_place(&target, &written);
+                }
+            });
+            assert!(status.success(), "{what}");
+            assert!(said[0].starts_with("threw "), "{what}: {said:?}");
+            assert!(fs::read(&source).expect("the source") == content, "{what}");
+            if writes {
+                let named = format!("suppressed-file {}", target.display());
+                assert!(said.contains(&named), "{what}: {said:?}");
+                assert!(fs::read(&target).expect("the target") == written, "{what}");
+            } else {
+                assert_eq!(said.len(), 1, "{what}: {said:?}");
+                assert!(names(moved.dir.0.path()).is_empty(), "{what}");
+            }
+            moved.clear();
+        }
+    }
+}
+
+/// A rename that changes the copy's time does not keep the copy (issue #840). A write between the
+/// comparison with the source and the removal does, also one that leaves the content as it was.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds Linux's `renameat2`"
+)]
+fn a_new_target_written_to_after_it_was_compared_stays() {
+    let moved = FolderMove::new();
+    let (source, target) = (moved.source(), moved.target());
+    let args = across(&source, &target, false);
+    let envs = [
+        ("TIME_CHANGES_ONCE_ASIDE", "target"),
+        ("WAIT_RENAMEAT2_SKIP", "1"),
+    ];
+    for (label, exe) in &moved.program.executables {
+        for now in [None, Some("SOURCE"), Some("OTHERS"), Some("SOURCEMORE")] {
+            let what = format!("{label}, now {now:?}");
+            source_that_fails_its_copy(&source, b"SOURCE");
+            let hold = Hold::SetAside("target");
+            let (status, said) = run_held(exe, &moved.library, &args, hold, &envs, |_| {
+                if let Some(now) = now {
+                    write_in_place(&target, now.as_bytes());
+                }
+            });
+            assert!(status.success(), "{what}");
+            assert!(said[0].starts_with("threw "), "{what}: {said:?}");
+            assert_eq!(fs::read(&source).expect("the source"), b"SOURCE", "{what}");
+            if let Some(now) = now {
+                let named = format!("suppressed-file {}", target.display());
+                assert!(said.contains(&named), "{what}: {said:?}");
+                assert_eq!(
+                    fs::read_to_string(&target).expect("the target"),
+                    now,
+                    "{what}"
+                );
+            } else {
+                assert_eq!(said.len(), 1, "{what}: {said:?}");
+                assert!(names(moved.dir.0.path()).is_empty(), "{what}");
+            }
+            moved.clear();
+        }
+    }
+}
+
+/// The comparison with the source reads files, and in a shutdown hook a read can let another
+/// thread run. That thread's own moves hold the signals, so the comparison must not.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a preloaded library holds Linux's `renameat2`"
+)]
+fn a_copy_is_compared_in_a_hook_beside_another_that_moves() {
+    let moved = FolderMove::new();
+    let (source, target) = (moved.source(), moved.target());
+    let folder = moved.dir.0.path().join("swaps");
+    let args = [
+        "hooks".as_ref(),
+        source.as_os_str(),
+        target.as_os_str(),
+        folder.as_os_str(),
+    ];
+    let content = vec![7_u8; 4_000_000];
+    for (label, exe) in &moved.program.executables {
+        source_that_fails_its_copy(&source, &content);
+        fs::create_dir(&folder).expect("a folder for the other hook");
+        let hold = Hold::SetAside("target");
+        let envs = [("TIME_CHANGES_ONCE_ASIDE", "target")];
+        let (status, said) = run_held(exe, &moved.library, &args, hold, &envs, |_| {
+            // Longer than a thread's turn, so that the next read lets the other hook run.
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        assert!(status.success(), "{label}: {status:?} {said:?}");
+        assert_eq!(said.len(), 2, "{label}: {said:?}");
+        assert!(said.contains(&"swapped".to_owned()), "{label}: {said:?}");
+        assert!(
+            said.iter().any(|line| line.starts_with("threw ")),
+            "{label}: {said:?}"
+        );
+        assert_eq!(names(moved.dir.0.path()), ["swaps"], "{label}");
+        fs::remove_dir_all(&folder).expect("the swapped folder goes");
         moved.clear();
     }
 }

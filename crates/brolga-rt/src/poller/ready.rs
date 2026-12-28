@@ -827,8 +827,31 @@ mod tests {
         }
     }
 
+    /// The arguments that run the test below alone in its process.
+    const LINGER_ALONE: [&str; 2] = [
+        "--exact",
+        "poller::ready::tests::a_lingering_close_waits_for_a_peer_that_reads_nothing",
+    ];
+
+    /// In a process of its own. A child that another test starts holds every open socket until its
+    /// `exec`, and a close waits only when it is the last one.
     #[test]
     fn a_lingering_close_waits_for_a_peer_that_reads_nothing() {
+        if !std::env::args().skip(1).eq(LINGER_ALONE) {
+            let exe = std::env::current_exe().expect("this test binary");
+            let out = std::process::Command::new(exe)
+                .args(LINGER_ALONE)
+                .output()
+                .expect("the child runs");
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success(),
+                "{text}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(text.contains("1 passed"), "{text}");
+            return;
+        }
         let (mut poller, _lock) = backend();
         let (near, _peer) = pair();
         // SAFETY: The descriptor comes from a socket that gives it up.

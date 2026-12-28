@@ -9121,3 +9121,219 @@ verdict = "forced"
 ground = "documentation"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
 reason = "The API explicitly calls for fetching via the single-argument overload and screening for a first match or null. UrlConnectionState traces that call."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/ZoneTable.java"
+method = "ZoneTable.Reader.offsets(int)"
+sha256 = "d60f34b3345101e8808b2354a19280d4f487021b0c21399b8613b80e607506a8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The writer emits a base offset followed by one per change. Filling a counted array from a cursor is routine and matches the adjacent epochSeconds reader."
+
+[[verdict]]
+file = "jstdlib/java/lang/ClassLoader.java"
+method = "ClassLoader.resources(String)"
+sha256 = "c81384e1fed2f4949ae04fd5db3e8e8a0552bd730ab009c3aba6c4aa2d9e556d"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Java 25 requires a deferred getResources and the wrapped IOException. The fixture ResourceUrls shows a sequential source of unknown size with exactly NONNULL and IMMUTABLE. The adapters are idiomatic."
+
+[[verdict]]
+file = "jstdlib/java/time/zone/TzdbZoneRulesProvider.java"
+method = "TzdbZoneRulesProvider.offsets(int[])"
+sha256 = "1cf46fe8c1a96823b6c1ab359a3b9f232fc9e24962b274a046c29f4a642d4337"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "A one-to-one conversion from seconds to ZoneOffset preserves the indices needed by both transition lists. The loop is a conventional array map."
+
+[[verdict]]
+file = "jstdlib/java/time/zone/TzdbZoneRulesProvider.java"
+method = "TzdbZoneRulesProvider.transitions(long[],ZoneOffset[])"
+sha256 = "8d91aab1934e4d5195261b7a0c98f8acdf870f3056bf3f6944efa129761c4487"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "ZoneOffsetTransition.of requires local time at the before offset and zero nanos. The writer places the base first, so adjacent offsets supply the before and after values."
+
+[[verdict]]
+file = "jstdlib/java/util/RegionTimeZone.java"
+method = "RegionTimeZone.unshifted(long)"
+sha256 = "0f60eecf716d5be319d902ab55dae29fc256279f3a131dce49993054395cb53c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The sign test is the standard check for overflow in a signed subtraction. It covers shifted times near either end of a long."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/AbstractExecutorService.java"
+method = "AbstractExecutorService.all(Collection<?extendsCallable<T>>,boolean,long)"
+sha256 = "a96764ea03a935eb35146a644652f64ab9a1bebc1d1b1417d8a8a866fe222a92"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "One path handles both submission policies. Separate progress and cleanup counts let an exception cancel the entire list."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/CompletableFuture.java"
+method = "CompletableFuture.<static1>()"
+sha256 = "b01664975c68fd801527d09c69ff756a7beb9d54c5f9cc9a0fc1a0621d64be20"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The fork/join reachability guard and settings reader implement a local linking choice. Stable properties alone do not dictate this initializer."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/CompletableFuture.java"
+method = "CompletableFuture.defaultExecutor()"
+sha256 = "b82dc39e22f227879e5b3c36fa4dcda98e49c51e65849daed2cb03ec32e55a24"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Returning the shared selector is ordinary delegation. Where.out confirms common-pool identity in that run, without dictating how the executor is obtained."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/CompletableFuture.java"
+method = "CompletableFuture.runAsync(Runnable)"
+sha256 = "10ea7624971589e9a5da650856a042e730130f184df75ea9a6ad4e021a832321"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Passing the default executor to the explicit overload is routine. The queue handoff in AsyncPoolAlone demonstrates execution but cannot identify the call path."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/CompletableFuture.java"
+method = "CompletableFuture.stageRunner()"
+sha256 = "685c6eb80f6f98e60a61a328f27cd53511c62752967e075fc7ae09f8eaf75ee6"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The branch serves a documented project size goal. It lets programs without fork/join references link only the engine while preserving pool identity when compared."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/CompletableFuture.java"
+method = "CompletableFuture.supplyAsync(Supplier<U>)"
+sha256 = "57af7227ed6040cfce39ed115efa2d6d2fdfacbbd6860b796ba8b8e323f46c70"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The explicit overload already creates and submits a future. Reusing it with a default executor is ordinary, and the probes constrain pool choice only for that step."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/Executors.java"
+method = "Executors.newWorkStealingPool(int)"
+sha256 = "80cbae0c4e893f07634f527884d76acf79d18d38ac0868279afd599277002865"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "One constructor call. The documentation fixes every argument, and the first-in-first-out mode is observable."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.ForkJoinPool(int)"
+sha256 = "5f53997d0707ce68401a3ddc9b41f7f72834f4d07c6c1982f446fcce6b49326d"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Delegates to the full constructor with the factory, handler and mode that the documentation gives as defaults."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.commonPool()"
+sha256 = "8de92a2368833cb8cd6459dd9b507cdc63d89b5124af1d1e4d96aeef6b273c8e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "Standard lazy creation of a shared instance."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.handOver(Collection<?extendsCallable<T>>,boolean)"
+sha256 = "4f5290c438bd68297ac15973bb66fb07d9e52e5533b3481fa5952051147366bc"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The helper shares submission across three waits using the pool's Work interface. Partial failure and distinct adapter behaviour explain the design. The success flag is routine cleanup."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.indexTaken(int)"
+sha256 = "d2139d46b0df77ecbbc0be356e263382864b9b8f18bb0fc54d9cd27a0e7e5d95"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "A linear membership test on one field."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.invokeAll(Collection<?extendsCallable<T>>)"
+sha256 = "3aa746f3114b75c8a08bf0c47f2f017c3682ad8fde30e779781ce7826fb51630"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The fixture shows results in input order and tasks helped from the last to the first in both queue modes, which needs a wait from the back. The documentation and the checked exceptions fix the get, the catch and the cancelling."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinTask.java"
+method = "ForkJoinTask.invokeAll(Collection<T>)"
+sha256 = "2d9adc180d6935b0aedde6f8206470897bead5f56441da4bf21c2c623579d847"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "A routine adapter from a collection to the varargs overload that returns its argument, as documented."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinTask.java"
+method = "ForkJoinTask.quietlyJoinUninterruptibly(long,TimeUnit)"
+sha256 = "22a79b65516d21cc54a266d9742f4aa6ac7691bf547247a814603702df13eec6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
+reason = "The usual retry loop with a fixed deadline that restores the interrupt in finally."
+
+[[verdict]]
+file = "jstdlib/java/util/IndexSpliterator.java"
+method = "IndexSpliterator.<anonymous1>.get(int)"
+sha256 = "6d4db4b80e7a83146ab1a3023db0f88525f90d983dc6585a2d2294b4848cd7df"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "List.spliterator specifies indexed reads and bounds translation. OwnCollectionStreams shows one size call and distinguishes failures in get from failures in the action."
+
+[[verdict]]
+file = "jstdlib/java/net/Inet6Address.java"
+method = "Inet6Address.getScopedInterface()"
+sha256 = "e284503847a4e434adcecc5750451b76e0709a2d47a3072f2cbac87a454f349b"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "It keeps the interface's name and looks it up again at each call, so that a program without the call links no list of interfaces."
+
+[[verdict]]
+file = "jstdlib/java/net/InterfaceAddress.java"
+method = "InterfaceAddress.toString()"
+sha256 = "5dac263d4a2d74749afc037a3a5dd9c0c4e2d88c79fc7a46361b206cd624440e"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The documented format fixes the sequence and delimiters. Direct concatenation is conventional. The fixture NetworkInterfaces compares it with the JVM."
+
+[[verdict]]
+file = "jstdlib/java/net/NetworkInterface.java"
+method = "NetworkInterface.addresses()"
+sha256 = "7405007320f523dabca95633d1fe7ac1b199542bdf5f38369d5314a3213d0361"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Projecting a snapshot of bindings into a same-length array with one getter per entry is a standard loop."
+
+[[verdict]]
+file = "jstdlib/java/net/NetworkInterface.java"
+method = "NetworkInterface.take(ByteBuffer,int)"
+sha256 = "45be62474848e552a2fe3cd9910142c4a08e2b27aa05df977e926d95e4de2a3c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "An exact-size array and a bulk ByteBuffer read are a standard way to consume a field from the local runtime record format."

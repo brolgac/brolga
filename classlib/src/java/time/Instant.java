@@ -61,10 +61,9 @@ import static java.time.temporal.ChronoUnit.DAYS;
 import static java.time.temporal.ChronoUnit.NANOS;
 import java.io.Serializable;
 import java.util.Objects;
+import brolga.internal.CivilDate;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
-import java.time.format.DateTimePrintContext;
 import java.time.temporal.ChronoField;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.Temporal;
@@ -250,7 +249,8 @@ public final class Instant
      * @return the current instant using the system clock, not null
      */
     public static Instant now() {
-        return Clock.systemUTC().instant();
+        // What Clock.systemUTC() reads, without the ZoneOffset it brings into the program.
+        return ofEpochMilli(System.currentTimeMillis());
     }
 
     /**
@@ -1186,9 +1186,35 @@ public final class Instant
      */
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder();
-        new DateTimeFormatterBuilder.InstantPrinterParser(-2).print(
-                new DateTimePrintContext(this, null, null), sb);
-        return sb.toString();
+        long[] date = CivilDate.ofEpochDay(Math.floorDiv(seconds, SECONDS_PER_DAY));
+        int second = Math.floorMod(seconds, SECONDS_PER_DAY);
+        long year = date[0];
+        // Four digits at least; a year before 0000 or after 9999 has a sign.
+        String sign = year < 0 ? "-" : year > 9999 ? "+" : "";
+        return sign + padded(Math.abs(year), 4) + "-" + padded(date[1], 2) + "-" + padded(date[2], 2)
+                + "T" + padded(second / SECONDS_PER_HOUR, 2)
+                + ":" + padded(second / SECONDS_PER_MINUTE % 60, 2)
+                + ":" + padded(second % SECONDS_PER_MINUTE, 2)
+                + fraction() + "Z";
+    }
+
+    /** The fraction of the second in no, three, six or nine digits, as few as hold it. */
+    private String fraction() {
+        if (nanos == 0) {
+            return "";
+        }
+        int value = nanos;
+        int width = 9;
+        while (value % 1000 == 0) {
+            value /= 1000;
+            width -= 3;
+        }
+        return "." + padded(value, width);
+    }
+
+    /** A number that is not negative, with zeros in front up to a width of at most nine. */
+    private static String padded(long value, int width) {
+        String digits = String.valueOf(value);
+        return digits.length() < width ? "00000000".substring(0, width - digits.length()) + digits : digits;
     }
 }

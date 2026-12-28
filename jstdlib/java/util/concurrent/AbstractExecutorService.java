@@ -85,7 +85,7 @@ public abstract class AbstractExecutorService implements ExecutorService {
         } finally {
             // "Tasks that have not completed are cancelled". By probe, out of time that is every
             // future from the first one not waited for, done or not.
-            cancelAll(futures.subList(settled, futures.size()));
+            cancelLeftovers(futures.subList(settled, futures.size()));
         }
         return futures;
     }
@@ -132,8 +132,8 @@ public abstract class AbstractExecutorService implements ExecutorService {
         return System.nanoTime() + Math.max(0, nanos);
     }
 
-    private static <T> void cancelAll(List<Future<T>> futures) {
-        for (Future<T> future : futures) {
+    private static void cancelLeftovers(List<? extends Future<?>> futures) {
+        for (Future<?> future : futures) {
             future.cancel(true);
         }
     }
@@ -159,12 +159,14 @@ public abstract class AbstractExecutorService implements ExecutorService {
      * in the order they ended, and what reading the others gave. The time limit is on waiting:
      * only the time parked in {@link #await} comes off it.
      */
-    private static final class Ended<T> {
+    static final class Ended<T> {
         private final ArrayDeque<Future<T>> unread = new ArrayDeque<>();
         private final Thread caller = Thread.currentThread();
         private final boolean timed;
         private long nanosLeft;
         boolean collecting = true;
+        /** Whether a task of a {@link ForkJoinPool}'s has a result: later ones call nothing. */
+        boolean won;
         /** The result, once {@link #read} has returned true. */
         T result;
         /** How many tasks were read and had no result, and why the last of them had none. */
@@ -191,6 +193,14 @@ public abstract class AbstractExecutorService implements ExecutorService {
                 failures++;
             }
             return false;
+        }
+
+        /** Notes that a task has ended with what {@code future} holds. */
+        void add(Future<T> future) {
+            if (collecting) {
+                unread.add(future);
+                LockSupport.unpark(caller);
+            }
         }
 
         /** Parks until there is a task to read, for no longer than the time left when timed. */
@@ -224,17 +234,26 @@ public abstract class AbstractExecutorService implements ExecutorService {
                 if (isCancelled()) {
                     future.cancel(false);
                 }
-                if (collecting) {
-                    unread.add(future);
-                    LockSupport.unpark(caller);
-                }
+                add(future);
             }
         }
     }
 
     /**
+     * Starts a task of an {@code invokeAny} and adds what is to be cancelled to {@code started}.
+     * Returns whether to read results before the next task is started: here one is started only
+     * when those before have given no result so far.
+     */
+    <T> boolean startForAny(Callable<T> task, Ended<T> ended, List<Future<?>> started) {
+        RunnableFuture<T> future = newTaskFor(task);
+        execute(ended.new Task(future));
+        started.add(future);
+        return true;
+    }
+
+    /**
      * The result of the first task to end with one. When none does, the failure of the last to end
-     * is thrown. Every task that {@code execute} took is cancelled on the way out
+     * is thrown. Every task that was started is cancelled on the way out
      * (tests/probes/InvokeAny.java).
      */
     private <T> T any(Collection<? extends Callable<T>> tasks, boolean timed, long nanos)
@@ -245,16 +264,13 @@ public abstract class AbstractExecutorService implements ExecutorService {
         if (count == 0) {
             throw new IllegalArgumentException("tasks is empty");
         }
-        List<Future<T>> started = new ArrayList<>(count);
+        List<Future<?>> started = new ArrayList<>(count);
         Iterator<? extends Callable<T>> rest = tasks.iterator();
         Ended<T> ended = new Ended<>(timed, nanos);
         try {
-            // A task is started only when those started before have given no result so far.
-            while (started.size() < count) {
-                RunnableFuture<T> future = newTaskFor(Objects.requireNonNull(rest.next(), "task"));
-                execute(ended.new Task(future));
-                started.add(future);
-                if (ended.read()) {
+            for (int i = 0; i < count; i++) {
+                if (startForAny(Objects.requireNonNull(rest.next(), "task"), ended, started)
+                        && ended.read()) {
                     return ended.result;
                 }
             }
@@ -268,7 +284,7 @@ public abstract class AbstractExecutorService implements ExecutorService {
             throw ended.failure;
         } finally {
             ended.collecting = false;
-            cancelAll(started);
+            cancelLeftovers(started);
         }
     }
 }

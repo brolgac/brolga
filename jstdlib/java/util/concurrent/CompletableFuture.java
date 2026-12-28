@@ -6,6 +6,7 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import brolga.internal.Threads;
 
 /**
  * A future completed by a call, with stages that run when it completes, on the thread that
@@ -85,6 +86,25 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     public CompletableFuture() {
     }
 
+    // Using this class counts as the common pool's first use, when its properties are read
+    // (fixture ForkJoinLateProperty).
+    static {
+        if (Threads.forkJoin()) {
+            PoolEngine.CommonSettings.read();
+        }
+    }
+
+    /**
+     * The common pool. A program that names no fork/join class gets the engine alone, which
+     * differs for it only in what {@code toString} says.
+     */
+    private static Executor stageRunner() {
+        if (Threads.forkJoin()) {
+            return ForkJoinPool.commonPool();
+        }
+        return PoolEngine.engine();
+    }
+
     public static <U> CompletableFuture<U> completedFuture(U value) {
         CompletableFuture<U> future = new CompletableFuture<>();
         future.outcome = encode(value);
@@ -110,7 +130,7 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     }
 
     public static <U> CompletableFuture<U> supplyAsync(Supplier<U> supplier) {
-        return supplyAsync(supplier, CommonPool.INSTANCE);
+        return supplyAsync(supplier, stageRunner());
     }
 
     public static <U> CompletableFuture<U> supplyAsync(Supplier<U> supplier, Executor executor) {
@@ -120,7 +140,7 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     }
 
     public static CompletableFuture<Void> runAsync(Runnable runnable) {
-        return runAsync(runnable, CommonPool.INSTANCE);
+        return runAsync(runnable, stageRunner());
     }
 
     public static CompletableFuture<Void> runAsync(Runnable runnable, Executor executor) {
@@ -366,7 +386,7 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     }
 
     public Executor defaultExecutor() {
-        return CommonPool.INSTANCE;
+        return stageRunner();
     }
 
     public <U> CompletableFuture<U> newIncompleteFuture() {

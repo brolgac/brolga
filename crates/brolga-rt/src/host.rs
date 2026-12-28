@@ -142,6 +142,29 @@ pub unsafe extern "C" fn jrt_system_host_properties(buf: *mut JrtObjectHeader) -
     unsafe { fill(buf, &block) }
 }
 
+/// What `PoolSettings.parse` gives for the `-D` value of a common fork/join pool property:
+/// `which` is one of that class's constants. `i64::MIN`, that class's `ABSENT`, when the property
+/// was not set, or is a setting that is not an `int`.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_pool_launch_setting(which: i32) -> i64 {
+    // In the order of `PoolSettings`' constants; the last two name classes.
+    const NAMES: [&[u8]; 4] = [
+        b"java.util.concurrent.ForkJoinPool.common.parallelism",
+        b"java.util.concurrent.ForkJoinPool.common.maximumSpares",
+        b"java.util.concurrent.ForkJoinPool.common.threadFactory",
+        b"java.util.concurrent.ForkJoinPool.common.exceptionHandler",
+    ];
+    let index = which as usize & 3;
+    match launcher_options::options().property(NAMES[index]) {
+        None => i64::MIN,
+        Some(_) if index >= 2 => 0,
+        Some(value) => std::str::from_utf8(value)
+            .ok()
+            .and_then(|value| value.parse::<i32>().ok())
+            .map_or(i64::MIN, i64::from),
+    }
+}
+
 /// The JVM's name for the processor architecture.
 fn os_arch() -> &'static str {
     match std::env::consts::ARCH {

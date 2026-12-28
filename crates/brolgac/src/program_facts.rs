@@ -7,9 +7,15 @@
 use std::sync::LazyLock;
 
 use brolga_frontend::{
+    ProgramMetadata,
+    generic_signature::{
+        ClassType, ReferenceType, TypeArgument, TypeParameter, class_signature,
+        method_type_parameters,
+    },
     java_dialect::{
-        JavaBrOp, JavaCmpPred, JavaCondBrOp, JavaConstIntOp, JavaICmpOp, JavaInvokeStaticOp,
-        JavaRefType, JavaUpcastOp,
+        JavaBrOp, JavaCheckCastOp, JavaCmpPred, JavaCondBrOp, JavaConstClassOp, JavaConstIntOp,
+        JavaICmpOp, JavaInstanceOfOp, JavaInvokeStaticOp, JavaMultiNewArrayOp, JavaNewArrayOp,
+        JavaNewOp, JavaRefType, JavaUpcastOp,
     },
     mangle_method_symbol,
 };
@@ -46,8 +52,12 @@ pub(crate) enum ProgramFact {
     /// An uncaught exception's report depends on its `Thread`: code that can set an
     /// uncaught-exception handler, group or thread rename is reached.
     UncaughtNeedsThread,
-    /// The common pool can submit tasks: `CommonPool.execute` is reached.
-    CommonPool,
+    /// A pool of fork/join workers can start one: `PoolEngine.signal` is reached.
+    TaskPool,
+    /// The program names a fork/join class: a method of one is reached, or a type test.
+    ForkJoin,
+    /// System properties can change while the program runs: `System.props` is reached.
+    SystemProperties,
     /// Some reachable code can create a handle with exact invocation behavior.
     ExactHandles,
     /// The program can set a content handler factory: `URLConnection.setContentHandlerFactory`
@@ -56,10 +66,12 @@ pub(crate) enum ProgramFact {
 }
 
 impl ProgramFact {
-    pub(crate) const ALL: [ProgramFact; 5] = [
+    pub(crate) const ALL: [ProgramFact; 7] = [
         ProgramFact::Cooperative,
         ProgramFact::UncaughtNeedsThread,
-        ProgramFact::CommonPool,
+        ProgramFact::TaskPool,
+        ProgramFact::ForkJoin,
+        ProgramFact::SystemProperties,
         ProgramFact::ExactHandles,
         ProgramFact::ContentHandlerFactorySettable,
     ];
@@ -69,7 +81,9 @@ impl ProgramFact {
         match self {
             ProgramFact::Cooperative => "cooperative",
             ProgramFact::UncaughtNeedsThread => "uncaughtNeedsThread",
-            ProgramFact::CommonPool => "commonPool",
+            ProgramFact::TaskPool => "taskPool",
+            ProgramFact::ForkJoin => "forkJoin",
+            ProgramFact::SystemProperties => "systemProperties",
             ProgramFact::ExactHandles => brolga_frontend::handles::EXACT_HANDLES_QUERY_METHOD,
             ProgramFact::ContentHandlerFactorySettable => "factorySettable",
         }
@@ -104,11 +118,18 @@ impl ProgramFact {
                 ),
             ]
         });
-        static COMMON_POOL: LazyLock<[String; 1]> = LazyLock::new(|| {
+        static TASK_POOL: LazyLock<[String; 1]> = LazyLock::new(|| {
             [mangle_method_symbol(
-                "java/util/concurrent/CommonPool",
-                "execute",
-                "(Ljava/lang/Runnable;)V",
+                "java/util/concurrent/PoolEngine",
+                "signal",
+                "()V",
+            )]
+        });
+        static SYSTEM_PROPERTIES: LazyLock<[String; 1]> = LazyLock::new(|| {
+            [mangle_method_symbol(
+                "java/lang/System",
+                "props",
+                "()Ljava/util/Properties;",
             )]
         });
         static EXACT_HANDLES: LazyLock<[String; 1]> = LazyLock::new(|| {
@@ -130,7 +151,38 @@ impl ProgramFact {
             ProgramFact::ExactHandles => &*EXACT_HANDLES,
             ProgramFact::Cooperative => std::slice::from_ref(&*crate::tasks::RUNNER_SYMBOL),
             ProgramFact::UncaughtNeedsThread => &*UNCAUGHT,
-            ProgramFact::CommonPool => &*COMMON_POOL,
+            ProgramFact::TaskPool => &*TASK_POOL,
+            // By class and not by method: see `is_triggered_by`.
+            ProgramFact::ForkJoin => &[],
+            ProgramFact::SystemProperties => &*SYSTEM_PROPERTIES,
+        }
+    }
+
+    /// Whether a method among `methods` makes this fact hold.
+    pub(crate) fn is_reached(self, methods: &FxHashSet<String>) -> bool {
+        match self {
+            ProgramFact::ForkJoin => methods.iter().any(|symbol| self.is_triggered_by(symbol)),
+            _ => self.triggers().iter().any(|s| methods.contains(s)),
+        }
+    }
+
+    /// Whether reaching the method `symbol` makes this fact hold.
+    pub(crate) fn is_triggered_by(self, symbol: &str) -> bool {
+        static FORK_JOIN: LazyLock<[String; 3]> = LazyLock::new(|| {
+            ["ForkJoinPool", "ForkJoinTask", "ForkJoinWorkerThread"].map(|class| {
+                // The part of a method's symbol that all methods of the class and of its
+                // nested classes start with.
+                let class = format!("java/util/concurrent/{class}");
+                let symbol = mangle_method_symbol(&class, "", "()V");
+                let end = symbol
+                    .find("__")
+                    .expect("a method symbol separates the class");
+                symbol[..end].to_string()
+            })
+        });
+        match self {
+            ProgramFact::ForkJoin => FORK_JOIN.iter().any(|prefix| symbol.starts_with(prefix)),
+            _ => self.triggers().iter().any(|s| s == symbol),
         }
     }
 
@@ -166,6 +218,120 @@ impl ProgramFacts {
 
     pub(crate) fn is_empty(self) -> bool {
         self.0 == 0
+    }
+}
+
+/// The class `op` tests or casts for, makes an array or an instance of, or names as a constant.
+/// For an array, of any depth, the element's class, which `getComponentType` gives back.
+pub(crate) fn named_class(ctx: &Context, op: Ptr<Operation>) -> Option<String> {
+    let class = if let Some(test) = Operation::get_op::<JavaInstanceOfOp>(op, ctx) {
+        test.target(ctx)
+    } else if let Some(cast) = Operation::get_op::<JavaCheckCastOp>(op, ctx) {
+        cast.target(ctx)
+    } else if let Some(constant) = Operation::get_op::<JavaConstClassOp>(op, ctx) {
+        constant.class_name(ctx)
+    } else if let Some(new) = Operation::get_op::<JavaNewOp>(op, ctx) {
+        new.class_name(ctx)
+    } else if Operation::is_op::<JavaNewArrayOp>(op, ctx)
+        || Operation::is_op::<JavaMultiNewArrayOp>(op, ctx)
+    {
+        let ty = op.deref(ctx).get_result(0).get_type(ctx);
+        ty.deref(ctx)
+            .downcast_ref::<JavaRefType>()
+            .expect("a new array has a reference type")
+            .descriptor()
+            .to_owned()
+    } else {
+        return None;
+    };
+    let element = class.trim_start_matches('[');
+    if element.len() == class.len() {
+        return Some(class);
+    }
+    let element = element.strip_prefix('L').unwrap_or(element);
+    Some(element.strip_suffix(';').unwrap_or(element).to_owned())
+}
+
+/// Whether `Class`'s queries lead from `class` to a fork/join class: it is one, or one is among
+/// its supertypes, the classes it is nested in, or the types its generic signature and theirs
+/// name. A program that has such a class can tell which class the common pool and its threads
+/// have without calling a method of one.
+///
+/// `cleared` holds the classes earlier calls walked. No class is walked twice, so it is only good
+/// while every call has returned false.
+pub(crate) fn leads_to_fork_join(
+    metadata: &ProgramMetadata,
+    class: &str,
+    cleared: &mut FxHashSet<String>,
+) -> bool {
+    let mut pending = vec![class.to_owned()];
+    while let Some(name) = pending.pop() {
+        if name.starts_with("java/util/concurrent/ForkJoin") {
+            return true;
+        }
+        if !cleared.insert(name.clone()) {
+            continue;
+        }
+        if let Some(info) = metadata.get(&name) {
+            pending.extend(info.super_name.clone());
+            pending.extend(info.interfaces.iter().cloned());
+        }
+        pending.extend(metadata.declaring_classes.get(&name).cloned());
+        if let Some(enclosing) = metadata.enclosing_classes.get(&name) {
+            pending.push(enclosing.class.clone());
+            // A method's type variables are seen from the classes declared in it. A
+            // signature that cannot be read names nothing: the JVM throws for it.
+            if let Some(method) = &enclosing.method
+                && let Some(text) = metadata
+                    .generic_methods
+                    .get(&(enclosing.class.clone(), method.clone()))
+                && let Ok(parameters) = method_type_parameters(text)
+            {
+                bound_classes(&parameters, &mut pending);
+            }
+        }
+        if let Some(text) = metadata.signatures.get(&name)
+            && let Ok(signature) = class_signature(text)
+        {
+            bound_classes(&signature.parameters, &mut pending);
+            for supertype in std::iter::once(&signature.superclass).chain(&signature.interfaces) {
+                class_type_classes(supertype, &mut pending);
+            }
+        }
+    }
+    false
+}
+
+fn bound_classes(parameters: &[TypeParameter], found: &mut Vec<String>) {
+    for bound in parameters.iter().flat_map(|parameter| &parameter.bounds) {
+        reference_classes(bound, found);
+    }
+}
+
+fn reference_classes(ty: &ReferenceType, found: &mut Vec<String>) {
+    match ty {
+        ReferenceType::Class(class) => class_type_classes(class, found),
+        ReferenceType::Array { element, .. } => reference_classes(element, found),
+        ReferenceType::Variable(_) | ReferenceType::Primitive(_) => {}
+    }
+}
+
+fn class_type_classes(class: &ClassType, found: &mut Vec<String>) {
+    let mut name = class.name.clone();
+    found.push(name.clone());
+    let mut arguments = vec![&class.arguments];
+    for (inner, inner_arguments) in &class.inner {
+        name = format!("{name}${inner}");
+        found.push(name.clone());
+        arguments.push(inner_arguments);
+    }
+    for argument in arguments.into_iter().flatten() {
+        match argument {
+            TypeArgument::Any => {}
+            TypeArgument::Extends(ty) | TypeArgument::Super(ty) | TypeArgument::Exact(ty) => {
+                reference_classes(ty, found);
+            }
+        }
     }
 }
 

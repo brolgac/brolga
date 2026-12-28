@@ -23,6 +23,8 @@ import java.nio.file.StandardCopyOption;
  *       is stopped.
  *   <li>{@code swap-hook <folder>} is {@code swap}, with a shutdown hook that says whether the
  *       target exists.
+ *   <li>{@code hooks <source> <target> <folder>} moves a file in a shutdown hook, while another hook
+ *       replaces a file with a folder and back in {@code folder} until that move has ended.
  *   <li>{@code swap-across <folder> <other folder>} moves a file over an existing target on
  *       another file system, until it is stopped.
  * </ul>
@@ -48,6 +50,7 @@ public class FilesMoveRaces {
                 }));
                 swap(Path.of(args[1]));
             }
+            case "hooks" -> hooks(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
             case "swap-across" -> swapAcross(Path.of(args[1]), Path.of(args[2]));
             default -> throw new AssertionError(args[0]);
         }
@@ -61,6 +64,38 @@ public class FilesMoveRaces {
                 Files.move(source, target);
             }
         });
+    }
+
+    private static volatile boolean ended;
+
+    static void hooks(Path source, Path target, Path folder) {
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try {
+                attempt("moved", () -> Files.move(source, target));
+            } catch (IOException e) {
+                System.out.println(e);
+            } finally {
+                ended = true;
+            }
+        }));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            Path next = folder.resolve("s");
+            Path swapped = folder.resolve("t");
+            try {
+                Files.createDirectory(swapped);
+                while (!ended) {
+                    Files.write(next, new byte[] {1});
+                    Files.move(next, swapped, StandardCopyOption.REPLACE_EXISTING);
+                    Files.createDirectory(next);
+                    Files.move(next, swapped, StandardCopyOption.REPLACE_EXISTING);
+                    Thread.yield();
+                }
+                System.out.println("swapped");
+            } catch (IOException e) {
+                System.out.println(e);
+            }
+        }));
+        ready();
     }
 
     static void copy(String[] args) throws IOException {
@@ -139,6 +174,10 @@ public class FilesMoveRaces {
 
     private static void report(String done, Operation operation) throws IOException {
         ready();
+        attempt(done, operation);
+    }
+
+    private static void attempt(String done, Operation operation) throws IOException {
         try {
             operation.run();
             System.out.println(done);

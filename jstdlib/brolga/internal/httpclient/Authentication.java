@@ -181,6 +181,9 @@ final class Authentication {
             if (challenges.isEmpty()) {
                 throw new IOException(name + " header missing for response code " + status);
             }
+            if (party.proxy && message.proxy != null && Client.NO_BASIC_TO_PROXY) {
+                return null;
+            }
             for (String challenge : challenges) {
                 if (isBasic(challenge)) {
                     if (attempts > MOST_ATTEMPTS) {

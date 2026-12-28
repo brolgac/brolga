@@ -6,7 +6,7 @@ import java.util.function.Supplier;
 
 /**
  * Every read, skip, mark and close of a class resource's stream, open, at its end and closed,
- * against a resource in a folder. {@code ResourceStreamsTest} writes the resources.
+ * against a resource in a folder, by name and by address. {@code classpath.rs} writes the resources.
  */
 public class ResourceStreams {
     static void one(String name, Callable<Object> call) {
@@ -111,10 +111,23 @@ public class ResourceStreams {
         }
     }
 
+    static InputStream open(String name) {
+        try {
+            return name.endsWith("short.txt")
+                    ? ResourceStreams.class.getResource("/streams/short.txt").openStream()
+                    : ResourceStreams.class.getResource("/streams/long.txt").openStream();
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
     public static void main(String[] args) throws IOException {
         walk("short", () -> ResourceStreams.class.getResourceAsStream("streams/short.txt"));
         walk("long", () -> ResourceStreams.class.getClassLoader()
                 .getResourceAsStream("streams/long.txt"));
         walk("empty", () -> ClassLoader.getSystemResourceAsStream("streams/empty.txt"));
+        // A resource's address gives the same stream.
+        walk("short address", () -> open("/streams/short.txt"));
+        walk("long address", () -> open("/streams/long.txt"));
     }
 }

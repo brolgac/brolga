@@ -8921,6 +8921,22 @@ fn the_http_client_links_only_what_a_program_asks_for() {
     }
 }
 
+/// The default zone and the text of a date need no `java.time`.
+#[test]
+fn the_default_time_zone_links_no_java_time() {
+    let work = TempDir::new().expect("temp dir");
+    for (class, body) in [
+        ("ZoneName", "java.util.TimeZone.getDefault().getID()"),
+        ("DateText", "new java.util.Date().toString()"),
+    ] {
+        let source = format!(
+            "public class {class} {{ public static void main(String[] args) {{ \
+             System.out.println({body}); }} }}"
+        );
+        assert_links_no(work.path(), class, &source, &["jm_java_time_"]);
+    }
+}
+
 /// Fails where the program's executable holds a compiled method whose name has one of `absent`.
 fn assert_links_no(work: &Path, class: &str, source: &str, absent: &[&str]) {
     use object::{Object, ObjectSymbol};
@@ -8958,9 +8974,6 @@ fn assert_links_no(work: &Path, class: &str, source: &str, absent: &[&str]) {
 
 #[test]
 fn a_url_links_http_only_where_a_program_can_open_a_connection() {
-    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
-        return;
-    }
     let work = TempDir::new().expect("temp dir");
     let parses = "public class Parses { public static void main(String[] args) throws Exception { \
          System.out.println(java.net.URI.create(args[0]).toURL().getHost()); } }";
@@ -8976,6 +8989,28 @@ fn a_url_links_http_only_where_a_program_can_open_a_connection() {
             &["brolga_internal_httpclient", "java_net_Socket"],
         );
     }
+}
+
+/// Opening a resource's address links the code of no other protocol.
+#[test]
+fn a_resource_address_links_no_other_protocol() {
+    if !on_linux("needs a macOS expectation: `URL` connections have run on Linux alone") {
+        return;
+    }
+    let work = TempDir::new().expect("temp dir");
+    let source = "public class Opens { public static void main(String[] args) throws Exception { \
+         System.out.println(Opens.class.getResource(\"/a\").openStream().read()); } }";
+    assert_links_no(
+        work.path(),
+        "Opens",
+        source,
+        &[
+            "brolga_internal_httpclient",
+            "java_net_Socket",
+            "java_net_FileUrlConnection",
+            "java_net_UrlHandlers",
+        ],
+    );
 }
 
 /// Native output: the number of each answer is its own check.
@@ -9569,4 +9604,201 @@ fn a_stop_signal_during_concatenation_conversion_keeps_strings_rooted() {
             ..when_ready("convert", libc::SIGTERM)
         }],
     );
+}
+
+/// `RecursiveTask` and `RecursiveAction` with `invokeAll`, `fork`, `join` and `invoke` at several
+/// parallelisms.
+#[test]
+fn recursive_fork_join_tasks_compute_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinRecursion", &[]);
+}
+
+/// The orders one worker runs forked tasks in, with `tryUnfork` and the peeks and polls.
+#[test]
+fn a_fork_join_worker_runs_its_queue_in_openjdk_order() {
+    assert_fixture_parity_all_modes("ForkJoinOrder", &[]);
+}
+
+#[test]
+fn fork_join_tasks_throw_and_report_each_kind_of_throwable_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinExceptions", &[]);
+}
+
+#[test]
+fn fork_join_tasks_are_cancelled_and_completed_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinCancelAndComplete", &[]);
+}
+
+/// The pool a task sees, and the common pool behind `CompletableFuture`'s async stages, also in
+/// a program that names the fork/join classes only in type tests or not at all.
+#[test]
+fn async_stages_and_tasks_see_their_pool_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinContext", &[]);
+    assert_fixture_parity_all_modes("ForkJoinNamedByType", &[]);
+    assert_fixture_parity_all_modes("AsyncPoolAlone", &[]);
+}
+
+/// `managedBlock`, which waits let another worker stand in, and the limit on the threads.
+#[test]
+fn a_blocked_fork_join_worker_is_stood_in_for_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinBlocking", &[]);
+}
+
+#[test]
+fn a_fork_join_pool_shuts_down_and_checks_its_settings_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinLifecycle", &[]);
+}
+
+#[test]
+fn fork_join_factories_hooks_and_handlers_are_called_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinWorkers", &[]);
+}
+
+/// Overrides on workers, tasks and blockers that throw leave the pool whole.
+#[test]
+fn a_fork_join_pool_stays_whole_whatever_a_programs_own_methods_do() {
+    assert_fixture_parity_all_modes("ForkJoinProgramCode", &[]);
+}
+
+/// A task handed to a pool while it is queued, running or done gets another entry.
+#[test]
+fn a_fork_join_task_handed_over_again_is_queued_again_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinRequeue", &[]);
+}
+
+/// Each route from a program to a fork/join class, with no call of one, chooses the public common
+/// pool. One class file per route, since any one route chooses it for the whole program.
+#[test]
+fn every_route_to_a_fork_join_class_chooses_the_common_pool() {
+    const ROUTES: &[&str] = &[
+        "DirectWorker",
+        "DeepWorker",
+        "PoolSubclass",
+        "TaskSubclass",
+        "ResultTask",
+        "ActionTask",
+        "InstanceOf",
+        "Cast",
+        "ArrayLiteral",
+        "ArrayTest",
+        "NewArray",
+        "MultiNewArray",
+        "PatternSwitch",
+        "NestedInterface",
+        "InterfaceExtending",
+        "Implementer",
+        "Lambda",
+        "SuperArgument",
+        "InterfaceArgument",
+        "ArrayArgument",
+        "Wildcard",
+        "TypeBound",
+        "InheritedArgument",
+        "MemberOfSubclass",
+        "DeclaredInSubclass",
+        "MethodBound",
+        "OuterBound",
+        "Walked",
+        "LookedUp",
+    ];
+    let classes = javac_class_dir(&[fixtures_dir().join("ForkJoinClassRoutes.java")]);
+    let binaries = classes_with_stdlib(classes.path());
+    for route in ROUTES {
+        let entry = format!("ForkJoinClassRoutes${route}");
+        let jvm = oracle::java()
+            .arg("-cp")
+            .arg(classes.path())
+            .arg(&entry)
+            .output()
+            .expect("run the JVM");
+        assert!(jvm.status.success(), "{route} fails on the JVM: {jvm:?}");
+        let exe = classes.path().join(route);
+        compile_program_to_executable_with_opts(
+            &binaries,
+            &entry,
+            runtime_staticlib(),
+            &exe,
+            OptConfig::all_enabled(),
+        )
+        .unwrap_or_else(|e| panic!("{route} does not build: {e}"));
+        let native = Command::new(&exe).output().expect("run the program");
+        assert_same_output(route, &native, &jvm);
+    }
+}
+
+#[test]
+fn a_finished_fork_join_task_does_not_keep_its_pools_alive() {
+    assert_fixture_parity_all_modes("ForkJoinRetention", &[]);
+}
+
+#[test]
+fn a_fork_join_invoke_any_calls_what_openjdk_calls() {
+    assert_fixture_parity_all_modes("ForkJoinInvokeAny", &[]);
+}
+
+#[test]
+fn a_fork_join_pool_keeps_minimum_runnable_workers_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinMinimumRunnable", &[]);
+}
+
+#[test]
+fn every_fork_join_wait_takes_an_interrupt_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinInterrupts", &[]);
+}
+
+/// Arrays of a fork/join class, named or made, choose the public common pool.
+#[test]
+fn an_array_of_a_fork_join_class_chooses_the_common_pool_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinArrayTypes", &[]);
+    assert_fixture_parity_all_modes("ForkJoinNewArray", &[]);
+}
+
+#[test]
+fn fork_join_threads_that_fail_to_start_leave_the_counts_right() {
+    assert_fixture_parity_all_modes("ForkJoinStarting", &[]);
+}
+
+#[test]
+fn the_corners_of_a_fork_join_pool_behave_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinCorners", &[]);
+}
+
+/// What the program sets after the common pool's first use changes nothing.
+#[test]
+fn common_pool_properties_set_late_change_nothing() {
+    for (first, used) in [
+        ("none", "commonPool"),
+        ("cleared", "commonPool"),
+        ("3", "commonPool"),
+        // With these a JVM was seen to start no worker, so no task is given to one.
+        ("-1", "commonPool"),
+        ("0", "commonPool"),
+        ("2,-1", "commonPool"),
+        ("junk,junk", "commonPool"),
+        ("+2,1", "commonPool"),
+        ("3", "constructor"),
+        ("3", "future"),
+        ("3", "async"),
+        ("none", "constructor"),
+        ("none", "future"),
+        ("none", "async"),
+    ] {
+        assert_fixture_parity_all_modes("ForkJoinLateProperty", &[("FIRST", first), ("USE", used)]);
+    }
+}
+
+/// The common pool's `parallelism` and `maximumSpares` properties.
+#[test]
+fn common_pool_properties_are_read_as_openjdk_reads_them() {
+    let common = "-Djava.util.concurrent.ForkJoinPool.common.";
+    for options in [
+        String::new(),
+        format!("{common}parallelism=0"),
+        format!("{common}parallelism=2"),
+        format!("{common}parallelism=junk"),
+        format!("{common}parallelism=2 {common}maximumSpares=-1"),
+        format!("{common}parallelism=1 {common}maximumSpares=0"),
+    ] {
+        assert_fixture_parity_all_modes("ForkJoinProperties", &[("JAVA_TOOL_OPTIONS", &options)]);
+    }
 }

@@ -1,9 +1,5 @@
 package java.util;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.time.ZoneId;
 import brolga.internal.NativeFiles;
 import brolga.internal.ZoneTable;
 
@@ -66,7 +62,7 @@ final class DefaultZone {
 
     /** The time zone ID that {@code id} names, or null. */
     private static String named(String id) {
-        if (ZoneId.SHORT_IDS.containsKey(id) || ZoneTable.ids().contains(id)) {
+        if (TimeZone.shortIdRegion(id) != null || ZoneTable.ids().contains(id)) {
             return id;
         }
         return customId(id);
@@ -93,8 +89,8 @@ final class DefaultZone {
                 return null;
             }
             int hourDigits = digits.length() <= 2 ? digits.length() : digits.length() - 2;
-            hours = Integer.parseInt(digits.substring(0, hourDigits));
-            minutes = hourDigits == digits.length() ? 0 : Integer.parseInt(digits.substring(hourDigits));
+            hours = number(digits.substring(0, hourDigits));
+            minutes = hourDigits == digits.length() ? 0 : number(digits.substring(hourDigits));
         } else if (parts.length <= 3) {
             if (parts[0].isEmpty() || parts[0].length() > 2 || !digits(parts[0])) {
                 return null;
@@ -104,9 +100,9 @@ final class DefaultZone {
                     return null;
                 }
             }
-            hours = Integer.parseInt(parts[0]);
-            minutes = Integer.parseInt(parts[1]);
-            seconds = parts.length == 3 ? Integer.parseInt(parts[2]) : 0;
+            hours = number(parts[0]);
+            minutes = number(parts[1]);
+            seconds = parts.length == 3 ? number(parts[2]) : 0;
         } else {
             return null;
         }
@@ -115,6 +111,15 @@ final class DefaultZone {
         }
         return "GMT" + id.charAt(3) + twoDigits(hours) + ":" + twoDigits(minutes)
                 + (seconds == 0 ? "" : ":" + twoDigits(seconds));
+    }
+
+    /** The value of a short run of ASCII digits. {@code Integer.parseInt} would link the Unicode tables. */
+    static int number(String digits) {
+        int value = 0;
+        for (int i = 0; i < digits.length(); i++) {
+            value = value * 10 + digits.charAt(i) - '0';
+        }
+        return value;
     }
 
     private static boolean digits(String s) {
@@ -155,10 +160,8 @@ final class DefaultZone {
                 return withoutPosix(clean.substring(at + "zoneinfo/".length()));
             }
         }
-        byte[] content;
-        try {
-            content = Files.readAllBytes(Path.of("/etc/localtime"));
-        } catch (IOException e) {
+        byte[] content = read("/etc/localtime");
+        if (content == null) {
             return null;
         }
         String found = find(ZONEINFO, "", content);
@@ -188,8 +191,11 @@ final class DefaultZone {
             }
             names.add(name);
         }
-        String joined = String.join("/", names);
-        return (absolute ? "/" : "") + joined + (trailingSlash && !names.isEmpty() ? "/" : "");
+        StringBuilder joined = new StringBuilder(absolute ? "/" : "");
+        for (int i = 0; i < names.size(); i++) {
+            joined.append(i == 0 ? "" : "/").append(names.get(i));
+        }
+        return joined.append(trailingSlash && !names.isEmpty() ? "/" : "").toString();
     }
 
     /**
@@ -217,18 +223,32 @@ final class DefaultZone {
                     return found;
                 }
             } else if (stat[NativeFiles.STAT_KIND] == NativeFiles.KIND_FILE
-                    && stat[NativeFiles.STAT_SIZE] == content.length && sameContent(path, content)) {
+                    && stat[NativeFiles.STAT_SIZE] == content.length && Arrays.equals(read(path), content)) {
                 return prefix + name;
             }
         }
         return null;
     }
 
-    private static boolean sameContent(String path, byte[] content) {
+    /** The content of a file, or null when it cannot be opened and read to its end. */
+    private static byte[] read(String path) {
+        int file = NativeFiles.open(NativeFiles.path(path), NativeFiles.READ);
+        if (file < 0) {
+            return null;
+        }
         try {
-            return Arrays.equals(Files.readAllBytes(Path.of(path)), content);
-        } catch (IOException e) {
-            return false;
+            byte[] content = new byte[4096];
+            int length = 0;
+            int count;
+            while ((count = NativeFiles.read(file, content, length, content.length - length)) > 0) {
+                length += count;
+                if (length == content.length) {
+                    content = Arrays.copyOf(content, length * 2);
+                }
+            }
+            return count < 0 ? null : Arrays.copyOf(content, length);
+        } finally {
+            NativeFiles.close(file);
         }
     }
 }

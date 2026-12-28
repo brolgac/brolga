@@ -17,6 +17,14 @@ public class Executors {
                 threadFactory);
     }
 
+    public static ExecutorService newWorkStealingPool() {
+        return newWorkStealingPool(Runtime.getRuntime().availableProcessors());
+    }
+
+    public static ExecutorService newWorkStealingPool(int parallelism) {
+        return new ForkJoinPool(parallelism, ForkJoinPool.defaultForkJoinWorkerThreadFactory, null, true);
+    }
+
     public static ExecutorService newSingleThreadExecutor() {
         return newSingleThreadExecutor(defaultThreadFactory());
     }
