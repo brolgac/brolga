@@ -16,6 +16,10 @@ public class ThreadTimeLimits {
     static volatile boolean acted;
 
     static void check(String name, boolean platform, Runnable act, Call call) {
+        System.out.println(name + ": " + once(platform, act, call));
+    }
+
+    static String once(boolean platform, Runnable act, Call call) {
         acted = false;
         Runnable body = () -> {
             try {
@@ -48,7 +52,7 @@ public class ThreadTimeLimits {
         // An act that came after the call leaves an interrupt or a permit behind.
         Thread.interrupted();
         LockSupport.parkNanos(1);
-        System.out.println(name + ": " + result + (after ? " after" : " before") + " the act");
+        return result + (after ? " after" : " before") + " the act";
     }
 
     static void interrupt(String name, Call call) {
@@ -59,6 +63,17 @@ public class ThreadTimeLimits {
     static void unpark(String name, Call call) {
         Thread me = Thread.currentThread();
         check(name, false, () -> LockSupport.unpark(me), call);
+    }
+
+    /** A park with a limit far off. It may return for no reason, so it gets five tries to wait. */
+    static void unparkLate(String name, Call call) {
+        Thread me = Thread.currentThread();
+        String result;
+        int tries = 0;
+        do {
+            result = once(false, () -> LockSupport.unpark(me), call);
+        } while (result.endsWith("before the act") && ++tries < 5);
+        System.out.println(name + ": " + result);
     }
 
     static void notified(String name, Call call) {
@@ -131,14 +146,14 @@ public class ThreadTimeLimits {
         unpark("parkNanos(MIN)", h -> { LockSupport.parkNanos(Long.MIN_VALUE); return null; });
         unpark("parkNanos(0)", h -> { LockSupport.parkNanos(0); return null; });
         unpark("parkNanos(1)", h -> { LockSupport.parkNanos(1); return null; });
-        unpark("parkNanos(MAX)", h -> { LockSupport.parkNanos(Long.MAX_VALUE); return null; });
-        unpark("parkNanos(blocker, MAX)", h -> { LockSupport.parkNanos("b", Long.MAX_VALUE); return null; });
+        unparkLate("parkNanos(MAX)", h -> { LockSupport.parkNanos(Long.MAX_VALUE); return null; });
+        unparkLate("parkNanos(blocker, MAX)", h -> { LockSupport.parkNanos("b", Long.MAX_VALUE); return null; });
         unpark("parkUntil(MIN)", h -> { LockSupport.parkUntil(Long.MIN_VALUE); return null; });
         unpark("parkUntil(-1)", h -> { LockSupport.parkUntil(-1); return null; });
         unpark("parkUntil(0)", h -> { LockSupport.parkUntil(0); return null; });
         unpark("parkUntil(now - 1)", h -> { LockSupport.parkUntil(System.currentTimeMillis() - 1); return null; });
-        unpark("parkUntil(MAX)", h -> { LockSupport.parkUntil(Long.MAX_VALUE); return null; });
+        unparkLate("parkUntil(MAX)", h -> { LockSupport.parkUntil(Long.MAX_VALUE); return null; });
         unpark("parkUntil(blocker, MIN)", h -> { LockSupport.parkUntil("b", Long.MIN_VALUE); return null; });
-        unpark("parkUntil(blocker, MAX)", h -> { LockSupport.parkUntil("b", Long.MAX_VALUE); return null; });
+        unparkLate("parkUntil(blocker, MAX)", h -> { LockSupport.parkUntil("b", Long.MAX_VALUE); return null; });
     }
 }
