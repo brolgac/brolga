@@ -6,7 +6,7 @@ mod references;
 mod reserve;
 mod stack_refs;
 
-pub(crate) use heap_limit::set_heap_max_from_container;
+pub(crate) use heap_limit::use_default_heap_max;
 
 pub(crate) fn minimum_heap() -> usize {
     heap_limit::minimum()
@@ -2167,7 +2167,7 @@ pub fn set_heap_max(max: usize) {
 /// The maximum heap, `usize::MAX` when there is none.
 pub fn heap_max() -> usize {
     with_gc(|state| {
-        state.read_container_limit();
+        state.read_default_maximum();
         state.heap_max
     })
 }
@@ -2186,7 +2186,7 @@ pub struct HeapMemory {
 
 pub fn heap_memory() -> HeapMemory {
     with_gc(|state| {
-        state.read_container_limit();
+        state.read_default_maximum();
         heap_limit::memory(state)
     })
 }
@@ -2237,7 +2237,7 @@ pub extern "C" fn jrt_max_memory() -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_total_memory() -> i64 {
     java_size(with_gc(|state| {
-        state.read_container_limit();
+        state.read_default_maximum();
         heap_limit::totals(state).1
     }))
 }
@@ -2756,7 +2756,7 @@ fn assert_no_lock(word: u32) {
 
 fn collect_locked(state: &mut GcState, entry_fp: usize) {
     let _pause = crate::pauses::measure();
-    state.read_container_limit();
+    state.read_default_maximum();
     if state.stress_interval.unwrap_or(0) > 0 {
         audit_string_hashes(state);
         if let Some(check) = state.stack_check {
@@ -2959,11 +2959,11 @@ fn sweep_large(state: &mut GcState, poison: bool) -> usize {
 #[inline(never)]
 fn finish_mark_stack(state: &mut GcState, worklist: &mut Worklist, peak: usize) {
     let mut stack = std::mem::take(&mut worklist.stack);
-    if state.heap_max != usize::MAX {
-        state.freed_bytes += heap_limit::vector_bytes(&stack);
+    let kept = (2 * peak).max(MARK_STACK_KEPT);
+    if !state.may_keep_mark_stack(stack.capacity().min(2 * kept)) {
+        state.freed_bytes += heap_limit::kept_bytes(heap_limit::vector_bytes(&stack));
         return;
     }
-    let kept = (2 * peak).max(MARK_STACK_KEPT);
     if stack.capacity() > 2 * kept {
         let mut smaller = Vec::new();
         if smaller.try_reserve_exact(kept).is_ok() {
