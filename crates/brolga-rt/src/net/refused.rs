@@ -32,6 +32,8 @@ refuse! {
     jrt_names_answer(Array);
     jrt_names_host(Array) -> i32;
     jrt_names_error(i32, Array) -> i32;
+    jrt_interfaces_list() -> i32;
+    jrt_interfaces_copy(Array);
     jrt_net_bind(i64, Array, i32, i32) -> i32;
     jrt_net_listen(i64, i32) -> i32;
     jrt_net_accept(i64, i32, i32, Array, Array) -> i64;

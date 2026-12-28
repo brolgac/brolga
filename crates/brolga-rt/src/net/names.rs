@@ -82,7 +82,7 @@ unsafe fn copy(array: *mut JrtObjectHeader) -> Vec<u8> {
 /// # Safety
 ///
 /// `array` must be a live `byte[]`.
-unsafe fn fill(array: *mut JrtObjectHeader, bytes: &[u8]) {
+pub(super) unsafe fn fill(array: *mut JrtObjectHeader, bytes: &[u8]) {
     // SAFETY: The caller's.
     let (at, length) = unsafe { payload(array) };
     assert!(

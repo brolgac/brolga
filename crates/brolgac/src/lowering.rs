@@ -1460,6 +1460,9 @@ const CLS_JRT_SB: &str = brolga_frontend::shown_names::CONCATENATION;
 /// Owner of the socket natives in `net.rs`, and of no other member.
 const NATIVE_SOCKETS: &str = "brolga/internal/NativeSockets";
 const NATIVE_NAMES: &str = "brolga/internal/NativeNames";
+/// Owner of the natives that read the network interfaces. A system without sockets has only
+/// `scope`, which an address with a scope in its text asks.
+const NATIVE_INTERFACES: &str = "brolga/internal/NativeInterfaces";
 
 /// Owner of the two calls with which a build with proof checks watches a marked method.
 pub(crate) const NO_ALLOCATION_WATCH: &str = "brolga/internal/NoAllocationWatch";
@@ -1799,12 +1802,9 @@ const INTRINSICS: &[IntrinsicEntry] = &[
     static_rt(NATIVE_SOCKETS, "open", "(Z)J", "jrt_net_open"),
     static_rt(NATIVE_SOCKETS, "urgent", "(J[BZ)I", "jrt_net_urgent"),
     static_rt(NATIVE_SOCKETS, "shutdown", "(JZ)I", "jrt_net_shutdown"),
-    static_rt(
-        "brolga/internal/NativeInterfaces",
-        "scope",
-        "([BI)I",
-        "jrt_interface_scope",
-    ),
+    static_rt(NATIVE_INTERFACES, "scope", "([BI)I", "jrt_interface_scope"),
+    static_rt(NATIVE_INTERFACES, "list", "()I", "jrt_interfaces_list"),
+    static_rt(NATIVE_INTERFACES, "copy", "([B)V", "jrt_interfaces_copy"),
     static_rt(NATIVE_NAMES, "lookup", "([BZ)I", "jrt_names_lookup"),
     static_rt(NATIVE_NAMES, "reverse", "([BI)I", "jrt_names_reverse"),
     static_rt(NATIVE_NAMES, "answer", "([B)V", "jrt_names_answer"),

@@ -372,11 +372,6 @@ java/net/Inet4Address getAddress ()[B virtual public
 java/net/Inet4Address isMCNodeLocal ()Z virtual public
 java/net/Inet6Address equals (Ljava/lang/Object;)Z virtual public
 java/net/Inet6Address getAddress ()[B virtual public
-java/net/Inet6Address getByAddress (Ljava/lang/String;[BI)Ljava/net/Inet6Address; static public
-java/net/Inet6Address getByAddress (Ljava/lang/String;[BLjava/net/NetworkInterface;)Ljava/net/Inet6Address; static public
-java/net/Inet6Address getScopedInterface ()Ljava/net/NetworkInterface; virtual public
-java/net/InetAddress isReachable (I)Z virtual public
-java/net/InetAddress isReachable (Ljava/net/NetworkInterface;II)Z virtual public
 java/net/ServerSocket getChannel ()Ljava/nio/channels/ServerSocketChannel; virtual public
 java/net/ServerSocket implAccept (Ljava/net/Socket;)V virtual protected
 java/net/ServerSocket setSocketFactory (Ljava/net/SocketImplFactory;)V static public

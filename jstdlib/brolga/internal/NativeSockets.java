@@ -32,6 +32,8 @@ public final class NativeSockets {
     public static final int SEND_BUFFER = 7;
     public static final int RECEIVE_BUFFER = 8;
     public static final int TRAFFIC_CLASS = 9;
+    /** How many hops a packet may take, which can only be set. */
+    public static final int HOPS = 10;
     /** {@link #getOption} gives a failure's code added to this. */
     public static final long OPTION_FAILED = -1_000_000L;
 

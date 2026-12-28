@@ -42,7 +42,7 @@ use pliron::{
 };
 
 use super::{
-    InterfaceClasses, MAX_INLINE_RANGE_TESTS, NATIVE_NAMES, NATIVE_SOCKETS,
+    InterfaceClasses, MAX_INLINE_RANGE_TESTS, NATIVE_INTERFACES, NATIVE_NAMES, NATIVE_SOCKETS,
     calls::{
         CallTarget, CallableFuncs, InlineStringCall, SymbolSet, classify_interface,
         classify_special, classify_static, classify_virtual,
@@ -1225,7 +1225,11 @@ impl LowerToJrt for JavaInvokeStaticOp {
 
     fn gap(&self, ctx: &Context, names: &Names<'_>) -> Option<FindingKind> {
         if let Some(system) = names.no_sockets
-            && [NATIVE_SOCKETS, NATIVE_NAMES].contains(&self.owner(ctx).as_str())
+            && match self.owner(ctx).as_str() {
+                NATIVE_SOCKETS | NATIVE_NAMES => true,
+                NATIVE_INTERFACES => self.name(ctx) != "scope",
+                _ => false,
+            }
         {
             return Some(FindingKind::SocketsUnsupported {
                 system: system.to_owned(),

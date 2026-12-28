@@ -1,5 +1,6 @@
 package java.net;
 
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -159,6 +160,37 @@ public sealed class InetAddress implements java.io.Serializable permits Inet4Add
             return six;
         }
         throw AddressLiterals.invalid(ipAddressLiteral);
+    }
+
+    public boolean isReachable(int timeout) throws IOException {
+        return isReachable(null, 0, timeout);
+    }
+
+    /**
+     * Whether the host answers a TCP connection to port 7, by accepting or by refusing it, as
+     * the class page describes for a program without the privilege for ICMP.
+     */
+    public boolean isReachable(NetworkInterface netif, int ttl, int timeout) throws IOException {
+        if (ttl < 0) {
+            throw new IllegalArgumentException("ttl can't be negative");
+        }
+        if (timeout < 0) {
+            throw new IllegalArgumentException("timeout can't be negative");
+        }
+        InetAddress from = null;
+        if (netif != null) {
+            // The first address of this family that the interface lists, as on the JVM.
+            for (InetAddress bound : netif.addresses()) {
+                if (bound.address.length == address.length) {
+                    from = bound;
+                    break;
+                }
+            }
+            if (from == null) {
+                return false;
+            }
+        }
+        return SocketHandle.reaches(this, from, ttl, timeout);
     }
 
     public byte[] getAddress() {

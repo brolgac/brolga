@@ -3114,6 +3114,38 @@ fn allow_preload(cmd: &mut Command) {
     }
 }
 
+/// A stop signal ends a program inside `isReachable`, after its hooks if it has any.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: the echo port is stalled with `LD_PRELOAD`"
+)]
+fn a_stop_signal_ends_a_reachability_test_as_on_openjdk() {
+    let fixture = ModalFixture::new("InterfaceReachSignal");
+    let work = TempDir::new().expect("scratch dir");
+    let library = build_library(work.path(), "stalled_echo", include_str!("stalled_echo.c"));
+    let steps = [
+        Step::Await("ready"),
+        Step::Settle,
+        Step::Signal(libc::SIGTERM),
+    ];
+    for mode in ["noHook", "inMain", "inThread"] {
+        let command = |how| fixture.command_with(&library, how, mode, &[]);
+        let what = format!("{mode} on the JVM");
+        let jvm = signalled_process(command(None), &steps, &what);
+        for how in fixture.compiled(true) {
+            let what = fixture.what(how, mode);
+            let (stdout, mut actual) = test_program::signalled_output(
+                &command(Some(how)),
+                &what,
+                |output, input, stop, signal| follow_steps(output, input, signal, stop, &steps),
+            );
+            actual.stdout = stdout;
+            assert_same_output(&what, &actual, &jvm);
+        }
+    }
+}
+
 /// A lookup the resolver never answers holds up no other thread, no stop signal with its hooks,
 /// no `System.exit` and no end of `main`.
 #[test]

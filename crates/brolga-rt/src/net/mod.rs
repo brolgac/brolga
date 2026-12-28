@@ -24,7 +24,7 @@ pub(crate) mod sys;
 
 pub use entries::*;
 #[cfg(not(windows))]
-pub use interfaces::jrt_interface_scope;
+pub use interfaces::{jrt_interface_scope, jrt_interfaces_copy, jrt_interfaces_list};
 
 /// [`interfaces::jrt_interface_scope`] where the runtime has no sockets: no interface has the
 /// name.
@@ -62,5 +62,7 @@ pub const OPTION_OOB_INLINE: i32 = 6;
 pub const OPTION_SEND_BUFFER: i32 = 7;
 pub const OPTION_RECEIVE_BUFFER: i32 = 8;
 pub const OPTION_TRAFFIC_CLASS: i32 = 9;
+/// How many hops a packet may take, which can only be set.
+pub const OPTION_HOPS: i32 = 10;
 /// What [`jrt_net_get_option`] takes a failure's code from, which no option's value reaches.
 pub const OPTION_FAILED: i64 = -1_000_000;
