@@ -386,12 +386,12 @@ class CookieEdges {
         System.out.println("age at 0: " + a.hasExpired());
         long start;
         boolean expired;
-        do { // Again when a busy machine let two seconds pass.
-            start = System.nanoTime();
+        do { // Again when two seconds went by on the clock that a cookie's age is taken from.
+            start = System.currentTimeMillis();
             HttpCookie b = k("age", "v", 0, null, "/"); b.setMaxAge(1);
             Thread.sleep(1500);
             expired = b.hasExpired();
-        } while (System.nanoTime() - start > 1_900_000_000L);
+        } while (System.currentTimeMillis() - start > 1900);
         System.out.println("age at 1.5: " + expired);
         HttpCookie z = k("zero", "v", 0, null, "/"); z.setMaxAge(-7);
         CookieStore n = new CookieManager().getCookieStore();
