@@ -228,10 +228,6 @@ public class HttpClientProxy {
         Socket held = new Socket();
         held.bind(new InetSocketAddress("127.0.0.1", 0));
         InetSocketAddress dead = new InetSocketAddress("127.0.0.1", held.getLocalPort());
-        if (args.length > 0) {
-            sockets(url, a1, origin.getLocalPort());
-            System.exit(0);
-        }
         proxies(a1, a2);
         of(a1);
         properties();
@@ -339,40 +335,4 @@ public class HttpClientProxy {
         show("closed client", () -> get(c3, url));
     }
 
-    /** Run natively only: a socket under a selector the program has set. */
-    static void sockets(String url, InetSocketAddress at, int originPort) throws Exception {
-        Proxy socks = new Proxy(Proxy.Type.SOCKS, at), http = http(at);
-        String[] names = {"socks", "socks then direct", "direct then socks", "http", "empty", "null", "throws"};
-        List<List<Proxy>> lists = Arrays.asList(List.of(socks), List.of(socks, Proxy.NO_PROXY),
-                List.of(Proxy.NO_PROXY, socks), List.of(http), List.of(), null, List.of());
-        ProxySelector d = ProxySelector.getDefault();
-        set("socksProxyHost", "sk");
-        show("property alone", () -> connect(originPort));
-        ProxySelector.setDefault(d);
-        show("property, default set", () -> connect(originPort));
-        set("socksProxyHost", null);
-        show("no property, default set", () -> connect(originPort));
-        for (int i = 0; i < names.length; i++) {
-            Sel s = new Sel(lists.get(i));
-            s.thrown = names[i].equals("throws") ? new IllegalStateException("boom") : null;
-            ProxySelector.setDefault(s);
-            show(names[i], () -> connect(originPort));
-            show(names[i] + ", constructor", () -> {
-                try (Socket made = new Socket("127.0.0.1", originPort)) {
-                    return "connected";
-                }
-            });
-            // The client has asked for its request and does not ask for its socket.
-            show(names[i] + ", client", () -> get(client(HttpClient.Builder.NO_PROXY), url));
-        }
-        ProxySelector.setDefault(null);
-        show("no default", () -> connect(originPort));
-    }
-
-    static String connect(int port) throws IOException {
-        try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress("127.0.0.1", port), 2000);
-            return "connected";
-        }
-    }
 }

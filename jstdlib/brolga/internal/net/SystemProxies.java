@@ -9,15 +9,11 @@ import java.net.URI;
 import java.util.List;
 import java.util.Locale;
 
-import brolga.internal.http.Grammar;
-
 /**
  * The default selector: the proxy system properties of the networking properties page, read at
  * each {@code select}. Probes `HcProxy` to `HcProxy5` settle what the page leaves open.
  */
 public final class SystemProxies extends ProxySelector {
-    private static final String LOOPBACK = "localhost|127.*|[::1]|0.0.0.0";
-
     @Override
     public List<Proxy> select(URI uri) {
         if (uri == null) {
@@ -81,40 +77,16 @@ public final class SystemProxies extends ProxySelector {
     }
 
     private static String named(String property) {
-        String value = System.getProperty(property);
-        return value == null || value.isEmpty() ? null : value;
+        return ProxyProperties.named(property);
     }
 
-    /** A value that is no number, or zero, counts as not set. */
     private static int port(String property, int otherwise) {
-        Integer port = Integer.getInteger(property);
-        return port == null || port == 0 ? otherwise : port;
+        return ProxyProperties.port(property, otherwise);
     }
 
     private static List<Proxy> to(Proxy.Type type, String name, int port, String host,
             String exceptions) {
-        // Loopback stays direct beside a list, and not beside an empty one.
-        String listed = System.getProperty(exceptions);
-        String direct = listed == null ? LOOPBACK : listed.isEmpty() ? "" : listed + "|" + LOOPBACK;
-        if (matches(Grammar.split(direct.toLowerCase(Locale.ROOT), '|'),
-                host.toLowerCase(Locale.ROOT))) {
-            return List.of(Proxy.NO_PROXY);
-        }
-        return List.of(new Proxy(type, InetSocketAddress.createUnresolved(name, port)));
-    }
-
-    /** A {@code *} stands for anything at either end of a pattern. */
-    private static boolean matches(List<String> patterns, String host) {
-        for (String pattern : patterns) {
-            boolean head = pattern.startsWith("*");
-            boolean tail = pattern.endsWith("*") && pattern.length() > 1;
-            String text = pattern.substring(head ? 1 : 0, pattern.length() - (tail ? 1 : 0));
-            if (head && tail ? host.contains(text)
-                    : head ? host.endsWith(text)
-                    : tail ? host.startsWith(text) : host.equals(text)) {
-                return true;
-            }
-        }
-        return false;
+        return List.of(ProxyProperties.excepted(host, exceptions)
+                ? Proxy.NO_PROXY : new Proxy(type, InetSocketAddress.createUnresolved(name, port)));
     }
 }

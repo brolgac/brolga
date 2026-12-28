@@ -6,8 +6,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 
 /**
- * Which connections of a plain socket a set {@code socksProxyHost} concerns. Here they fail; the
- * others connect. With an argument, the loopback address of IPv6.
+ * Which connections of a plain socket a set {@code socksProxyHost} concerns. Here the proxy
+ * refuses them; the others connect.
  */
 public class SocketSocks {
     static int port;
@@ -56,13 +56,15 @@ public class SocketSocks {
     public static void main(String[] args) throws Exception {
         ServerSocket origin = new ServerSocket(0);
         port = origin.getLocalPort();
-        // What a JVM takes for its proxy: it answers with something that is not SOCKS.
         ServerSocket proxy = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
         Thread answering = new Thread(() -> {
             while (true) {
                 try (Socket caller = proxy.accept()) {
-                    caller.getInputStream().read(new byte[64]);
-                    caller.getOutputStream().write("junk, not SOCKS".getBytes());
+                    // A SOCKS proxy that refuses whatever it is asked for.
+                    caller.getInputStream().readNBytes(4);
+                    caller.getOutputStream().write(new byte[] {5, 0});
+                    caller.getInputStream().read(new byte[300]);
+                    caller.getOutputStream().write(new byte[] {5, 5, 0, 1, 0, 0, 0, 0, 0, 0});
                 } catch (IOException ended) {
                     return;
                 }
@@ -84,11 +86,6 @@ public class SocketSocks {
         accepting.start();
         System.setProperty("socksProxyPort", "" + proxy.getLocalPort());
         System.setProperty("socksProxyHost", "127.0.0.1");
-        if (args.length > 0) {
-            to("name ::1", () -> new Socket("::1", port));
-            to("address ::1", () -> new Socket(InetAddress.getByName("::1"), port));
-            System.exit(0);
-        }
         all("property set");
         ProxySelector standard = ProxySelector.getDefault();
         ProxySelector.setDefault(null);

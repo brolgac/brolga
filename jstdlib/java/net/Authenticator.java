@@ -1,5 +1,7 @@
 package java.net;
 
+import java.io.IOException;
+
 /**
  * A program's answer to a server or proxy that asks who is there. What a request says is held in
  * the authenticator while {@link #getPasswordAuthentication} runs and stays there afterwards, one
@@ -42,6 +44,14 @@ public abstract class Authenticator {
 
     public static void setDefault(Authenticator a) {
         theDefault = a;
+        SocketRoute.login = new SocketRoute.Login() {
+            @Override
+            void logIn(ProxyExchange exchange, String host, InetSocketAddress proxy)
+                    throws IOException {
+                SocksRoute.logIn(exchange, requestPasswordAuthentication(host, proxy.getAddress(),
+                        proxy.getPort(), "SOCKS5", "SOCKS authentication", null));
+            }
+        };
     }
 
     public static Authenticator getDefault() {

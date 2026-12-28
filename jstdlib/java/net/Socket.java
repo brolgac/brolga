@@ -30,9 +30,16 @@ public class Socket implements java.io.Closeable {
     private int timeout;
     private InputStream input;
     private OutputStream output;
+    /** The route of the proxy the socket was made with, or null. */
+    private SocketRoute route;
 
     public Socket() {
         socket = new SocketHandle();
+    }
+
+    public Socket(Proxy proxy) {
+        this();
+        route = SocketRoute.of(proxy);
     }
 
     public Socket(String host, int port) throws UnknownHostException, IOException {
@@ -135,6 +142,7 @@ public class Socket implements java.io.Closeable {
         socket.bind(at);
         bound = true;
         readLocalName();
+        socket.boundAt(local, localPort);
     }
 
     public void connect(SocketAddress endpoint) throws IOException {
@@ -169,50 +177,44 @@ public class Socket implements java.io.Closeable {
         }
     }
 
-    /** Connects a socket that is open and unconnected, and closes it if that fails. */
+    /**
+     * Connects a socket that is open and unconnected, and closes it if that fails. A proxy takes
+     * an unresolved address too.
+     */
     private void open(InetSocketAddress to, int timeout) throws IOException {
-        if (to.isUnresolved()) {
-            socket.close();
-            throw new UnknownHostException(to.getHostString());
-        }
-        InetAddress target = to.getAddress();
+        InetSocketAddress peer;
         try {
-            if (target.isAnyLocalAddress()) {
-                // The wildcard address stands for the machine's own, whose lookup the time limit
-                // does not count (probe `Wild`).
-                target = InetAddress.getLocalHost();
+            socket.ensureUnconnected();
+            SocketRoute way = route != null ? route
+                    : this instanceof SocksCheck.Direct ? null : SocksRoute.byDefault(to);
+            peer = way == null ? null : way.connect(socket, to, timeout);
+            if (peer == null) {
+                peer = openDirectly(socket, to, timeout);
             }
-            SocksCheck check = SocksCheck.installed;
-            if (!(this instanceof SocksCheck.Direct)) {
-                if (check != null) {
-                    check.check(to);
-                } else {
-                    refuseSocksProperty(to.getHostString());
-                }
-            }
-            socket.connect(target, to.getPort(), timeout);
         } catch (IOException failed) {
             socket.close();
             throw failed;
         }
         connected = true;
         bound = true;
-        remote = target;
-        remotePort = to.getPort();
+        remote = peer.getAddress();
+        remotePort = peer.getPort();
         readLocalName();
     }
 
-    /**
-     * A set {@code socksProxyHost} is refused and not passed by, except to loopback. The name the
-     * target goes by decides, not its address (probe `HcSocks`, fixture {@code SocketSocks}).
-     */
-    private static void refuseSocksProperty(String name) throws SocketException {
-        String proxy = System.getProperty("socksProxyHost");
-        if (proxy != null && !proxy.isEmpty() && !name.startsWith("127.")
-                && !name.equals("0:0:0:0:0:0:0:1") && !name.equals("0.0.0.0")
-                && !name.equalsIgnoreCase("localhost")) {
-            throw new SocketException("SOCKS proxies are not supported yet: socksProxyHost is set");
+    static InetSocketAddress openDirectly(SocketHandle socket, InetSocketAddress to, int timeout)
+            throws IOException {
+        if (to.isUnresolved()) {
+            throw new UnknownHostException(to.getHostString());
         }
+        InetAddress target = to.getAddress();
+        if (target.isAnyLocalAddress()) {
+            // The wildcard address stands for the machine's own, whose lookup the time limit
+            // does not count (probe `Wild`).
+            target = InetAddress.getLocalHost();
+        }
+        socket.connect(target, to.getPort(), timeout);
+        return new InetSocketAddress(target, to.getPort());
     }
 
     public InetAddress getInetAddress() {

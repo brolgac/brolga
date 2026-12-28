@@ -34,7 +34,7 @@ final class Connection implements Runnable, ByteSource {
     final Pool pool;
     final String key;
     final String label;
-    private final Socket socket = new Channel();
+    private final Socket socket;
     private InputStream input;
     private OutputStream output;
     private final ReentrantLock lock = new ReentrantLock();
@@ -58,6 +58,12 @@ final class Connection implements Runnable, ByteSource {
     private static final class Channel extends Socket implements SocksCheck.Direct {}
 
     Connection(Pool pool, String key, String label) {
+        this(pool, key, label, new Channel());
+    }
+
+    /** A connection over a socket the caller has made, as one with a proxy of its own. */
+    Connection(Pool pool, String key, String label, Socket socket) {
+        this.socket = socket;
         this.pool = pool;
         this.key = key;
         this.label = label;
@@ -74,7 +80,12 @@ final class Connection implements Runnable, ByteSource {
      * milliseconds, 0 for none.
      */
     void open(InetAddress address, int port, int timeout) throws IOException {
-        socket.connect(new InetSocketAddress(address, port), timeout);
+        open(new InetSocketAddress(address, port), timeout);
+    }
+
+    /** As above; only a socket with a proxy takes an unresolved address. */
+    void open(InetSocketAddress to, int timeout) throws IOException {
+        socket.connect(to, timeout);
         input = socket.getInputStream();
         output = socket.getOutputStream();
         Thread.ofVirtual().start(this);

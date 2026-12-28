@@ -18,6 +18,7 @@ import java.net.MalformedURLException;
 import java.net.ProtocolException;
 import java.net.Proxy;
 import java.net.ProxySelector;
+import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
@@ -319,16 +320,14 @@ public final class UrlHttpConnection extends HttpURLConnection {
         }
         IOException unreached = null;
         for (Proxy proxy : proxies) {
-            if (proxy.type() == Proxy.Type.SOCKS) {
-                throw new SocketException("SOCKS proxies are not supported yet");
-            }
+            Proxy socks = proxy.type() == Proxy.Type.SOCKS ? proxy : null;
             InetSocketAddress through = proxy.type() == Proxy.Type.HTTP
                     ? (InetSocketAddress) proxy.address() : null;
             try {
-                return open(fresh, host, port, through);
+                return open(fresh, host, port, through, socks);
             } catch (IOException failed) {
-                if (selector != null && through != null) {
-                    selector.connectFailed(uri, through, failed);
+                if (selector != null && proxy.type() != Proxy.Type.DIRECT) {
+                    selector.connectFailed(uri, proxy.address(), failed);
                 }
                 unreached = failed;
             }
@@ -336,9 +335,12 @@ public final class UrlHttpConnection extends HttpURLConnection {
         throw unreached;
     }
 
-    private Connection open(boolean fresh, String host, int port, InetSocketAddress through)
-            throws IOException {
+    private Connection open(boolean fresh, String host, int port, InetSocketAddress through,
+            Proxy socks) throws IOException {
         String key = through != null ? "proxy " + through : host + ":" + port;
+        if (socks != null) {
+            key += " " + socks;
+        }
         if (own != null) {
             // Only connections with the same authenticator may share one.
             key += " authenticator " + known.number;
@@ -346,7 +348,8 @@ public final class UrlHttpConnection extends HttpURLConnection {
         Connection next = fresh ? null : POOL.take(key);
         boolean connecting = next == null;
         if (connecting) {
-            next = new Connection(POOL, key, "url");
+            next = socks == null ? new Connection(POOL, key, "url")
+                    : new Connection(POOL, key, "url", new Socket(socks));
         }
         link.lock();
         try {
@@ -362,11 +365,20 @@ public final class UrlHttpConnection extends HttpURLConnection {
                 name = name.substring(1, name.length() - 1);
             }
             try {
-                InetAddress address = through != null && !through.isUnresolved()
-                        ? through.getAddress() : InetAddress.getByName(name);
+                int to = through != null ? through.getPort() : port;
+                InetSocketAddress at;
+                try {
+                    at = new InetSocketAddress(through != null && !through.isUnresolved()
+                            ? through.getAddress() : InetAddress.getByName(name), to);
+                } catch (UnknownHostException unknown) {
+                    if (socks == null) {
+                        throw unknown;
+                    }
+                    // The proxy may know the name.
+                    at = InetSocketAddress.createUnresolved(name, to);
+                }
                 next.create();
-                next.open(address, through != null ? through.getPort() : port,
-                        getConnectTimeout());
+                next.open(at, getConnectTimeout());
             } catch (IOException failed) {
                 drop(next);
                 throw failed;

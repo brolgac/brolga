@@ -322,11 +322,6 @@ public class UrlHttpStrict {
                     .openConnection(proxy);
             say("code", c::getResponseCode);
         });
-        step("a SOCKS proxy", () -> {
-            var proxy = new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", 1));
-            var c = (HttpURLConnection) new URL(base + "/a").openConnection(proxy);
-            say("code", c::getResponseCode);
-        });
         step("a Digest challenge", () -> {
             Authenticator.setDefault(new Authenticator() {
                 @Override

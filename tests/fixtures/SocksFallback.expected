@@ -1,0 +1,29 @@
+-- the second proxy
+  echoed !
+  options kept: true
+  port kept: true, seen by the peer: true, address /127.0.0.1
+  proxies reported: 1
+-- the second proxy, nothing bound
+  echoed !
+  options kept: true
+  proxies reported: 1
+-- the third proxy
+  echoed !
+  options kept: true
+  port kept: true, seen by the peer: true, address /127.0.0.1
+  proxies reported: 2
+-- directly after a proxy
+  echoed !
+  options kept: true
+  port kept: true, seen by the peer: true, address /127.0.0.1
+  proxies reported: 1
+-- no proxy left
+  SocketException: Can't connect to SOCKS proxy:Connection refused (connect failed)
+  proxies reported: 2
+-- no time for the next proxy
+  SocketTimeoutException: Connect timed out
+  proxies reported: 1
+-- no time to go directly
+  SocketTimeoutException: Connect timed out
+  proxies reported: 1
+-- 80 dead proxies passed over, descriptors kept: none
