@@ -937,12 +937,6 @@ fn prepare<'a>(
         hidden_reach = hidden;
         &hidden_reach
     };
-    let mut provenance = OpProvenance {
-        locations: &mut lifted.op_locations,
-        methods: &mut lifted.op_methods,
-        func_methods: &lifted.func_methods,
-        frames: &mut lifted.op_frames,
-    };
     mark_nonnull_returns(ctx, lifted.module, wrong_analysis.nonnull_returns);
     // Only the proof check reads the fact, so only a build with one computes it.
     if reach.java_threads == JavaThreads::Cooperative
@@ -959,6 +953,12 @@ fn prepare<'a>(
             );
         });
     }
+    let mut provenance = OpProvenance {
+        locations: &mut lifted.op_locations,
+        methods: &mut lifted.op_methods,
+        func_methods: &mut lifted.func_methods,
+        frames: &mut lifted.op_frames,
+    };
     mark_cannot_switch(ctx, lifted.module, wrong_analysis.cannot_switch);
     lifted.metadata.nullness.native_nonnull_returns.extend(
         wrong_analysis
@@ -986,6 +986,10 @@ fn prepare<'a>(
                 loop_bounds_widened: wrong_analysis.loop_bounds_widened,
                 field_writes_unwatched: wrong_analysis.field_writes_unwatched,
                 params_assumed_borrowed: wrong_analysis.params_assumed_borrowed,
+                lambda_lookalikes: wrong_analysis.lambda_lookalikes,
+                shape_captures_untested: wrong_analysis.shape_captures_untested,
+                shapes_unverified: wrong_analysis.shapes_unverified,
+                no_shape_copies: false,
             },
         )
     })?;
@@ -1042,8 +1046,14 @@ pub(crate) fn performance_sites(
     entry_class: &str,
 ) -> Result<Vec<perf::RawSite>, CompilerError> {
     let ctx = &mut Context::new();
-    optimize_logged(ctx, class_binaries, entry_class, &OptConfig::all_enabled())
-        .map(|(sites, _, _)| sites)
+    optimize_logged(
+        ctx,
+        class_binaries,
+        entry_class,
+        &OptConfig::all_enabled(),
+        Planted::default(),
+    )
+    .map(|(sites, ..)| sites)
 }
 
 /// Computes local (or local + whole-program) exception findings for a program that compiles.
@@ -1069,7 +1079,7 @@ pub(crate) fn exception_findings_report(
         let mut provenance = OpProvenance {
             locations: &mut lifted.op_locations,
             methods: &mut lifted.op_methods,
-            func_methods: &lifted.func_methods,
+            func_methods: &mut lifted.func_methods,
             frames: &mut lifted.op_frames,
         };
         optimize_java_module(
@@ -1145,7 +1155,7 @@ pub fn check_throws_with_stdlib(
     let mut provenance = OpProvenance {
         locations: &mut lifted.op_locations,
         methods: &mut lifted.op_methods,
-        func_methods: &lifted.func_methods,
+        func_methods: &mut lifted.func_methods,
         frames: &mut lifted.op_frames,
     };
     optimize_java_module(
@@ -1170,7 +1180,8 @@ fn optimize_logged<'c>(
     class_binaries: &'c [Vec<u8>],
     entry_class: &str,
     opt_config: &OptConfig,
-) -> Result<(Vec<perf::RawSite>, DecisionLog, LiftedProgram<'c>), CompilerError> {
+    planted: Planted<'_>,
+) -> Result<(Vec<perf::RawSite>, DecisionLog, LiftedProgram<'c>, OptStats), CompilerError> {
     let mut lifted = lift_program_bytes(ctx, class_binaries, entry_class)?;
     let (_, reach) = prune_to_reachable(
         ctx,
@@ -1185,10 +1196,10 @@ fn optimize_logged<'c>(
     let mut provenance = OpProvenance {
         locations: &mut lifted.op_locations,
         methods: &mut lifted.op_methods,
-        func_methods: &lifted.func_methods,
+        func_methods: &mut lifted.func_methods,
         frames: &mut lifted.op_frames,
     };
-    optimize_java_module(
+    let stats = optimize_java_module(
         ctx,
         lifted.module,
         &lifted.metadata,
@@ -1196,10 +1207,10 @@ fn optimize_logged<'c>(
         &mut provenance,
         opt_config,
         &mut log,
-        Planted::default(),
+        planted,
     )?;
     sites.extend(perf::final_findings(ctx, &lifted, &log));
-    Ok((sites, log, lifted))
+    Ok((sites, log, lifted, stats))
 }
 
 fn run_lifted_jit(
@@ -1530,6 +1541,12 @@ pub struct WrongAnalysis<'a> {
     pub field_writes_unwatched: &'a [&'a str],
     /// Functions whose parameters frame allocation takes as never kept.
     pub params_assumed_borrowed: &'a [&'a str],
+    /// Classes the shapes pass, but not the check at its end, takes for lambda classes.
+    pub lambda_lookalikes: &'a [&'a str],
+    /// The test that chooses a copy of the sort checks the class of the comparator alone.
+    pub shape_captures_untested: bool,
+    /// What the copies of the sort rely on is not checked.
+    pub shapes_unverified: bool,
     /// Lazy classes whose initialization guards the compiler erases everywhere, as a wrong
     /// readiness fact would.
     pub ready_classes: &'a [&'a str],
@@ -1921,6 +1938,28 @@ pub mod testing {
         Ok((lifted, layout, reach))
     }
 
+    /// The performance report of a program that compiles, with the sort copied or not, and how
+    /// many copies the build made.
+    pub fn performance_report(
+        class_binaries: &[Vec<u8>],
+        entry_class: &str,
+        shape_copies: bool,
+    ) -> Result<(crate::PerformanceReport, usize), CompilerError> {
+        let ctx = &mut Context::new();
+        let (sites, _, _, stats) = super::optimize_logged(
+            ctx,
+            class_binaries,
+            entry_class,
+            &OptConfig::all_enabled(),
+            super::Planted {
+                no_shape_copies: !shape_copies,
+                ..Default::default()
+            },
+        )?;
+        let report = crate::perf::build_report(sites, brolga_frontend::is_library_class);
+        Ok((report, stats.shape_copies))
+    }
+
     /// The optimizer's decisions for a program under `opt_config`, sorted: one line per entry
     /// of its decision log, then the performance findings the log gives. An op is named by the
     /// method it was moved into, if any, and its bytecode site, since arena indices differ from
@@ -1933,8 +1972,13 @@ pub mod testing {
         use pliron::{context::Ptr, operation::Operation};
 
         let ctx = &mut Context::new();
-        let (sites, log, lifted) =
-            super::optimize_logged(ctx, class_binaries, entry_class, opt_config)?;
+        let (sites, log, lifted, _) = super::optimize_logged(
+            ctx,
+            class_binaries,
+            entry_class,
+            opt_config,
+            super::Planted::default(),
+        )?;
         let at = |op: &Ptr<Operation>| {
             let method = lifted.op_methods.get(op).map_or("-".to_owned(), |m| {
                 format!("{}.{}{}", m.class, m.name, m.descriptor)
@@ -2030,7 +2074,13 @@ pub mod testing {
         opt_config: &OptConfig,
     ) -> Result<FieldFactOutcome, CompilerError> {
         let ctx = &mut Context::new();
-        let (_, log, _) = super::optimize_logged(ctx, class_binaries, entry_class, opt_config)?;
+        let (_, log, ..) = super::optimize_logged(
+            ctx,
+            class_binaries,
+            entry_class,
+            opt_config,
+            super::Planted::default(),
+        )?;
         Ok(FieldFactOutcome {
             fields: log.nonnull_fields,
             statics: log.nonnull_statics,
@@ -2056,8 +2106,13 @@ pub mod testing {
         opt_config: &OptConfig,
     ) -> Result<NonnullReturnOutcome, CompilerError> {
         let ctx = &mut Context::new();
-        let (_, log, lifted) =
-            super::optimize_logged(ctx, class_binaries, entry_class, opt_config)?;
+        let (_, log, lifted, _) = super::optimize_logged(
+            ctx,
+            class_binaries,
+            entry_class,
+            opt_config,
+            super::Planted::default(),
+        )?;
         Ok(nonnull_return_lines(ctx, &lifted, &log))
     }
 
@@ -2106,7 +2161,13 @@ pub mod testing {
         use pliron::{linked_list::ContainsLinkedList, operation::Operation};
 
         let ctx = &mut Context::new();
-        let (_, _, lifted) = super::optimize_logged(ctx, class_binaries, entry_class, opt_config)?;
+        let (_, _, lifted, _) = super::optimize_logged(
+            ctx,
+            class_binaries,
+            entry_class,
+            opt_config,
+            super::Planted::default(),
+        )?;
         let chains = &lifted.op_frames.chains;
         let mut found = BTreeMap::new();
         for (symbol, func) in crate::class_init::functions_by_symbol(ctx, lifted.module) {

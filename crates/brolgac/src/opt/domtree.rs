@@ -429,12 +429,12 @@ mod tests {
                 let log = &mut crate::opt::decisions::DecisionLog::off();
                 let mut locations = rustc_hash::FxHashMap::default();
                 let mut methods = rustc_hash::FxHashMap::default();
-                let func_methods = rustc_hash::FxHashMap::default();
+                let mut func_methods = rustc_hash::FxHashMap::default();
                 let mut frames = brolga_frontend::OpFrames::default();
                 let mut provenance = crate::opt::OpProvenance {
                     locations: &mut locations,
                     methods: &mut methods,
-                    func_methods: &func_methods,
+                    func_methods: &mut func_methods,
                     frames: &mut frames,
                 };
                 crate::opt::bounds_check::run_bounds_check_elim(ctx, module, log);

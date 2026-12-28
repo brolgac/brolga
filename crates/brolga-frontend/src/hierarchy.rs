@@ -418,6 +418,9 @@ pub struct ProgramMetadata {
     /// The classes whose `<clinit>` only stores a new instance of the class itself, which no code
     /// can observe. The lambda classes that capture nothing are these.
     unobservable_initializers: FxHashSet<String>,
+    /// The classes the compiler made for lambda and method reference sites. A class file cannot
+    /// add to them, whatever it is called.
+    lambda_classes: FxHashSet<String>,
     /// Whether `java.io.File` gives the names it finds in Unicode Normalization Form C on the
     /// system the program is built for. Set it before a body is lifted.
     pub composes_file_names: bool,
@@ -642,6 +645,15 @@ impl ProgramMetadata {
     /// initialized before the classes that initializing it initializes first.
     pub fn initializer_is_unobservable(&self, class: &str) -> bool {
         self.unobservable_initializers.contains(class)
+    }
+
+    /// Whether the compiler made `class` for a lambda or method reference site.
+    ///
+    /// The pass that copies the sort for composed comparators relies on this: only field stores
+    /// write the fields of these classes. A copy holds a captured value across the whole sort,
+    /// and the pass checks the stores alone.
+    pub fn is_lambda_class(&self, class: &str) -> bool {
+        self.lambda_classes.contains(class)
     }
 
     /// `class` and every class its initialization initializes, transitively.
@@ -1519,6 +1531,7 @@ pub(crate) fn build_metadata_without(
         clinit_symbols,
         nullness,
         unloadable,
+        lambda_classes: lambdas.iter().map(|l| l.class_name.clone()).collect(),
         unobservable_initializers: lambdas
             .iter()
             .filter(|l| l.is_singleton())

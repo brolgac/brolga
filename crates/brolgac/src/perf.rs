@@ -18,6 +18,7 @@ use brolga_frontend::{
         ElemKind, JavaArrayGetOp, JavaArrayLengthOp, JavaArraySetOp, JavaCheckCastOp,
         JavaConstIntOp, JavaConstLongOp, JavaGetFieldOp, JavaInstanceOfOp, JavaInvokeInterfaceOp,
         JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaInvokeVirtualOp, JavaNewOp, JavaPutFieldOp,
+        copy_of,
     },
     shown,
 };
@@ -544,7 +545,9 @@ pub(crate) fn final_findings(
     let mut sites = Vec::new();
     for func in functions(ctx, lifted) {
         let func_sym = func.get_symbol_name(ctx).to_string();
-        if log.gone.contains(&func_sym) {
+        // A copy the compiler made reports nothing: the function it was made from speaks for
+        // the code, and nobody can act on what only the copy has.
+        if log.gone.contains(&func_sym) || copy_of(ctx, func).is_some() {
             continue;
         }
         let loops = Loops::of(ctx, func);

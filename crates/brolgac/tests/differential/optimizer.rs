@@ -21,11 +21,390 @@ use super::common::{
     optimized_with_every_body, optimizer_runs, runtime_staticlib, stdlib_classes, stdlib_dir,
     test_build, workspace_root,
 };
-use crate::test_program::TestProgram;
+use crate::{oracle, test_program::TestProgram};
 
 #[test]
 fn composed_callbacks_preserve_calls_exceptions_and_class_identity() {
     assert_fixture_parity_all_modes("ComposedCallbacks", &[]);
+}
+
+/// In `gaps/` because javac's `$deserializeLambda$` calls `SerializedLambda`, which only
+/// deserialization reaches.
+#[test]
+fn sorts_with_composed_comparators_are_copied_and_behave_as_on_the_jvm() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    compile_java_stages(&[vec![fixture("gaps/ShapeCopies.java")]], workdir.path());
+    let (_, opt) = assert_class_dir_parity_all_modes(workdir.path(), "ShapeCopies", &[], None);
+    if optimizer_runs() {
+        assert_eq!(opt.opt_stats.shape_copies, 4, "{:?}", opt.opt_stats);
+    }
+}
+
+#[test]
+fn comparators_that_differ_in_one_key_function_each_take_their_own_copy() {
+    let (_, opt) = assert_fixture_parity_all_modes("ShapeLeaves", &[]);
+    if optimizer_runs() {
+        assert_eq!(opt.opt_stats.shape_copies, 4, "{:?}", opt.opt_stats);
+    }
+}
+
+/// The four comparators with copies, and a fifth with none, differ only in the last class the
+/// test reads. A sixth differs in the class read before it and a seventh in the first.
+#[test]
+fn comparators_that_differ_in_the_last_class_a_test_reads_share_no_copy() {
+    let (_, opt) = assert_fixture_parity_all_modes("ShapeLastStep", &[]);
+    if optimizer_runs() {
+        assert_eq!(opt.opt_stats.shape_copies, 4, "{:?}", opt.opt_stats);
+        assert_eq!(opt.opt_stats.shapes_dropped.len(), 3, "{:?}", opt.opt_stats);
+    }
+}
+
+/// A copy reads a captured value once, before the sort. Nothing but a field store can write one:
+/// a handle or an updater for a capture is not found, or refuses the write as on the JVM.
+#[test]
+fn no_handle_or_updater_writes_a_value_that_a_copied_sort_holds() {
+    let (_, opt) = assert_fixture_parity_all_modes("ShapeCaptureHandles", &[]);
+    if optimizer_runs() {
+        // One for each of the three comparators that hold a callback.
+        assert_eq!(opt.opt_stats.shape_copies, 3, "{:?}", opt.opt_stats);
+    }
+}
+
+/// A copy runs a program's callbacks inside the library's loops, where no cycle polls. Each
+/// place a copy enters a callback polls, so a signal reaches a hook while the sort runs.
+#[test]
+fn a_copied_sort_polls_where_it_enters_a_callback() {
+    let (_, opt) = assert_fixture_parity_all_modes("ShapePolls", &[]);
+    if optimizer_runs() {
+        assert_eq!(opt.opt_stats.shape_copies, 1, "{:?}", opt.opt_stats);
+    }
+    let classes = javac_class_dir(&[fixture("ShapePolls.java")]);
+    let binaries = classes_with_stdlib(classes.path());
+    let polls = brolgac::testing::poll_frames(&binaries, "ShapePolls", &OptConfig::all_enabled())
+        .expect("the program compiles");
+    let copies: Vec<_> = polls
+        .iter()
+        .filter(|(symbol, _)| symbol.ends_with("__shape0"))
+        .collect();
+    assert_eq!(copies.len(), 1, "{polls:?}");
+    let at = copies[0].1;
+    assert!(
+        !at.is_empty()
+            && at
+                .iter()
+                .all(|frames| frames.starts_with("ShapePolls.main:9")),
+        "{at:?}"
+    );
+}
+
+#[test]
+fn a_class_named_like_a_lambda_class_that_changes_its_field_gets_no_copy() {
+    assert_fixture_parity_all_modes("ShapeEscapedCapture", &[]);
+}
+
+#[test]
+fn a_subclass_of_a_class_named_like_a_lambda_class_runs_its_own_method_in_a_sort() {
+    assert_fixture_parity_all_modes("ShapeSubclass", &[]);
+}
+
+#[test]
+fn comparators_of_classes_named_like_lambda_classes_sort_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("ShapeLookalikes", &[]);
+}
+
+/// The pass, made to take a class of the program's for a lambda class, copies the sort for it.
+/// The check at the end of the optimizer refuses the build.
+#[test]
+fn a_copy_for_a_wrong_lambda_class_fails_the_build() {
+    let entry = "ShapeLookalikes";
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("ShapeLookalikes.java")]);
+    let built = brolgac::testing::compile_program_removing(
+        &binaries,
+        entry,
+        runtime_staticlib(),
+        &workdir.path().join(entry),
+        OptConfig::all_enabled(),
+        brolgac::testing::WrongAnalysis {
+            lambda_lookalikes: &["ShapeLookalikes$$Lambda$0"],
+            ..Default::default()
+        },
+    );
+    let Err(error) = built else {
+        panic!("the build is refused");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains(
+            "a shape test names `ShapeLookalikes$$Lambda$0`, which the compiler did not make"
+        ),
+        "{error}"
+    );
+}
+
+/// With a test that checks the class of the comparator alone, comparators that differ further
+/// down reach one copy, and the calls it made direct are wrong for them.
+#[test]
+fn a_shape_test_of_the_comparator_alone_is_caught_at_a_dispatch_check() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let entry = "ShapeLastStep";
+    let run = |proof_checks, shape_captures_untested| {
+        let wrong = brolgac::testing::WrongAnalysis {
+            shape_captures_untested,
+            ..Default::default()
+        };
+        run_wrong("ShapeLastStep.java", entry, wrong, proof_checks, &[])
+    };
+    let honest = run(ProofChecks::Trap, false);
+    assert!(honest.status.success(), "{honest:?}");
+
+    let trapped = run(ProofChecks::Trap, true);
+    assert_eq!(trapped.status.signal(), Some(libc::SIGABRT), "{trapped:?}");
+    let stderr = String::from_utf8_lossy(&trapped.stderr);
+    assert!(
+        stderr.contains("a call the optimizer devirtualized in") && stderr.contains("__shape"),
+        "{stderr}"
+    );
+
+    let trusted = run(ProofChecks::Trust, true);
+    assert_ne!(trusted.stdout, honest.stdout, "{trusted:?}");
+}
+
+/// A copy holds what the test read of a capture. With the pass and the check at its end both
+/// wrong about a class whose field changes during the sort, the copy's own check sees it.
+#[test]
+fn a_capture_that_changes_during_a_copied_sort_is_caught_at_a_load_check() {
+    use std::os::unix::process::ExitStatusExt;
+
+    assert_fixture_parity_all_modes("ShapeChangingLookalike", &[]);
+    let entry = "ShapeChangingLookalike";
+    let run = |proof_checks, wrong: bool| {
+        let lookalikes: &[&str] = if wrong {
+            &["ShapeChangingLookalike$$Lambda$0"]
+        } else {
+            &[]
+        };
+        let wrong = brolgac::testing::WrongAnalysis {
+            lambda_lookalikes: lookalikes,
+            shapes_unverified: wrong,
+            ..Default::default()
+        };
+        run_wrong(
+            "ShapeChangingLookalike.java",
+            entry,
+            wrong,
+            proof_checks,
+            &[],
+        )
+    };
+    let honest = run(ProofChecks::Trap, false);
+    assert!(honest.status.success(), "{honest:?}");
+
+    let trapped = run(ProofChecks::Trap, true);
+    assert_eq!(trapped.status.signal(), Some(libc::SIGABRT), "{trapped:?}");
+    let stderr = String::from_utf8_lossy(&trapped.stderr);
+    assert!(
+        stderr.contains("a load the optimizer removed would have given another value")
+            && stderr.contains("__shape0")
+            && stderr.contains("ShapeChangingLookalike$$Lambda$0.inner"),
+        "{stderr}"
+    );
+
+    let trusted = run(ProofChecks::Trust, true);
+    assert!(trusted.status.success(), "{trusted:?}");
+    assert_ne!(trusted.stdout, honest.stdout, "{trusted:?}");
+}
+
+/// A copy of the sort reports no performance finding, in the program or in the library: the
+/// report is the same whether the sort is copied or not.
+#[test]
+fn copies_of_the_sort_leave_the_performance_report_as_it_is() {
+    for (source, entry) in [
+        ("gaps/ShapeCopies.java", "ShapeCopies"),
+        ("ShapeCategory.java", "ShapeCategory"),
+    ] {
+        let (_workdir, binaries) = javac_with_stdlib(&[fixture(source)]);
+        let report = |shape_copies| {
+            brolgac::testing::performance_report(&binaries, entry, shape_copies)
+                .expect("the program compiles")
+        };
+        let (with, copies) = report(true);
+        let (without, none) = report(false);
+        assert!(copies > 0 && none == 0, "{entry}: {copies} and {none}");
+        assert_eq!(with, without, "{entry}");
+    }
+}
+
+/// Compiles `fixture`, deletes the class files of `missing`, and returns the folder.
+fn compile_without(fixture: &str, missing: &[&str]) -> TempDir {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let source = fixtures_dir().join(format!("{fixture}.java"));
+    compile_java_stages(&[vec![source]], workdir.path());
+    for name in missing {
+        fs::remove_file(workdir.path().join(format!("{name}.class"))).expect("remove class");
+    }
+    workdir
+}
+
+/// `brolgac` on the classes in `dir`, entered at `main`, with `args`.
+fn brolgac_on(dir: &Path, main: &str, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_brolgac"))
+        .arg("--no-project")
+        .arg("-cp")
+        .arg(dir)
+        .args(["--main", main])
+        .args(args)
+        .arg("--stdlib")
+        .arg(stdlib_dir())
+        .arg("--runtime")
+        .arg(runtime_staticlib())
+        .output()
+        .expect("run brolgac")
+}
+
+/// A class that no class file defines stays missing however a class file names it: no lambda
+/// class takes its name. Here only code that nothing runs names it.
+#[test]
+fn a_missing_class_named_like_a_lambda_class_stays_missing_where_nothing_uses_it() {
+    let workdir = compile_without(
+        "ShapeMissingSuper",
+        &[
+            "ShapeMissingSuper$$Lambda$0",
+            "ShapeMissingSuper$$Lambda$1",
+            "ShapeMissingSuper$$Lambda$2",
+        ],
+    );
+    let (_, opt) =
+        assert_class_dir_parity_all_modes(workdir.path(), "ShapeMissingSuper", &[], None);
+    if optimizer_runs() {
+        assert_eq!(opt.opt_stats.shape_copies, 1, "{:?}", opt.opt_stats);
+    }
+    let check = brolgac_on(workdir.path(), "ShapeMissingSuper", &["--check"]);
+    assert!(
+        check.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+/// The JVM ends each use of a missing class in `NoClassDefFoundError`. A build reports each as
+/// it reports any missing class, rather than finding a lambda class under the name.
+#[test]
+fn a_use_of_a_missing_class_named_like_a_lambda_class_is_a_finding() {
+    let workdir = compile_without(
+        "ShapeMissingUses",
+        &["ShapeMissingUses$$Lambda$0", "ShapeMissingUses$$Lambda$1"],
+    );
+    let jvm = oracle::java()
+        .arg("-cp")
+        .arg(workdir.path())
+        .arg("ShapeMissingUses")
+        .output()
+        .expect("java");
+    let mut expected = "[3, 4, 1, 1, 5]\n".to_owned();
+    for what in [
+        "cast",
+        "instanceof",
+        "literal",
+        "array",
+        "array instanceof",
+        "catch",
+    ] {
+        expected.push_str(&format!("{what} java.lang.NoClassDefFoundError\n"));
+    }
+    assert_eq!(String::from_utf8_lossy(&jvm.stdout), expected);
+
+    let check = brolgac_on(
+        workdir.path(),
+        "ShapeMissingUses",
+        &["--check", "--format=json"],
+    );
+    let report: serde_json::Value = serde_json::from_slice(&check.stdout).expect("check JSON");
+    let mut found = Vec::new();
+    for missing in report["missing_dependencies"]
+        .as_array()
+        .expect("missing classes")
+    {
+        for site in missing["referenced_by"].as_array().expect("sites") {
+            found.push(format!(
+                "{} {}.{}",
+                missing["class"].as_str().expect("a class"),
+                site["class"].as_str().expect("a class"),
+                site["method_name"].as_str().expect("a method")
+            ));
+        }
+    }
+    found.sort();
+    let zero = "ShapeMissingUses$$Lambda$0 ShapeMissingUses";
+    assert_eq!(
+        found,
+        [
+            format!("{zero}.array"),
+            format!("{zero}.arrayTest"),
+            format!("{zero}.cast"),
+            format!("{zero}.literal"),
+            format!("{zero}.typeTest"),
+            "ShapeMissingUses$$Lambda$1 Catching.run".to_owned(),
+        ],
+        "{report}"
+    );
+
+    let out = workdir.path().join("out");
+    let out = out.to_str().expect("a UTF-8 path");
+    for level in [&[][..], &["--opt-java=off"]] {
+        let build = brolgac_on(
+            workdir.path(),
+            "ShapeMissingUses",
+            &[level, &["-o", out]].concat(),
+        );
+        let stderr = String::from_utf8_lossy(&build.stderr);
+        assert!(
+            !build.status.success() && stderr.contains("UnresolvedClass:MissingDependency"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn every_comparator_method_sorts_as_on_the_jvm_through_every_sort() {
+    let (_, opt) = assert_fixture_parity_all_modes("ShapeCategory", &[]);
+    if optimizer_runs() {
+        assert_eq!(opt.opt_stats.shape_copies, 4, "{:?}", opt.opt_stats);
+    }
+}
+
+#[test]
+fn an_exception_in_a_copied_sort_shows_the_programs_frames() {
+    let (_, opt) = assert_fixture_parity_all_modes("ShapeTraces", &[]);
+    if optimizer_runs() {
+        assert_eq!(opt.opt_stats.shape_copies, 1, "{:?}", opt.opt_stats);
+    }
+}
+
+#[test]
+fn a_copied_sort_calls_no_comparator_or_key_function() {
+    let (_, opt) = assert_fixture_parity_keeping_ir("ShapeTraces");
+    if !optimizer_runs() {
+        return;
+    }
+    let engine = brolga_frontend::mangle_method_symbol(
+        "java/util/Arrays",
+        "sort",
+        "([Ljava/lang/Object;Ljava/util/Comparator;)V",
+    );
+    let copy = extract_func_ir(opt.jrt_ir(), &format!("{engine}__shape0"));
+    assert!(!copy.contains("jrt.itable_call"), "{copy}");
+    assert!(!copy.contains("jrt.vtable_call"), "{copy}");
+    assert!(!copy.contains("jrt.call "), "a call is not inlined: {copy}");
+    let general = extract_func_ir(opt.jrt_ir(), &engine);
+    assert!(general.contains("jrt.call "), "{general}");
+}
+
+#[test]
+fn comparators_that_hold_nothing_fixed_get_no_copy() {
+    let (_, opt) = assert_fixture_parity_all_modes("ShapeNone", &[]);
+    assert_eq!(opt.opt_stats.shape_copies, 0, "{:?}", opt.opt_stats);
 }
 
 #[test]

@@ -1203,6 +1203,9 @@ trait CallOp {
 
 impl CallOp for JavaInvokeStaticOp {
     fn target(&self, ctx: &Context, names: &Names<'_>) -> CallTarget {
+        if let Some(copy) = self.copy(ctx) {
+            return CallTarget::Direct(copy);
+        }
         classify_static(
             names.metadata,
             &names.funcs,

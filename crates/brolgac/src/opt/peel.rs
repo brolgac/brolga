@@ -409,12 +409,12 @@ mod tests {
     fn peel(ctx: &mut Context, module: ModuleOp) -> usize {
         let mut locations = FxHashMap::default();
         let mut methods = FxHashMap::default();
-        let func_methods = FxHashMap::default();
+        let mut func_methods = FxHashMap::default();
         let mut frames = brolga_frontend::OpFrames::default();
         let mut provenance = OpProvenance {
             locations: &mut locations,
             methods: &mut methods,
-            func_methods: &func_methods,
+            func_methods: &mut func_methods,
             frames: &mut frames,
         };
         run_peel(ctx, module, &mut provenance, &mut DecisionLog::off())

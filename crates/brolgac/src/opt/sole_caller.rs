@@ -598,7 +598,7 @@ mod tests {
             let mut provenance = OpProvenance {
                 locations: &mut FxHashMap::default(),
                 methods: &mut FxHashMap::default(),
-                func_methods: &FxHashMap::default(),
+                func_methods: &mut FxHashMap::default(),
                 frames: &mut OpFrames::default(),
             };
             fold_checks_of_new_objects(ctx, func, &mut provenance);
