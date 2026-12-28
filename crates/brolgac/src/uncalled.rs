@@ -57,7 +57,7 @@ use crate::{
         CallTarget, CallableFuncs, classify_interface, classify_special, classify_static,
         classify_virtual,
     },
-    opt::domtree::DomTree,
+    opt::{domtree::DomTree, inline::call_copy},
     reach, shutdown, tasks, upcalls,
 };
 
@@ -219,6 +219,9 @@ fn referenced(
     layout: Layouts<'_>,
     funcs: &CallableFuncs<'_>,
 ) -> Option<String> {
+    if let Some(copy) = call_copy(ctx, op) {
+        return Some(copy);
+    }
     let target = if let Some(call) = Operation::get_op::<JavaInvokeStaticOp>(op, ctx) {
         let (owner, name) = (call.owner(ctx), call.name(ctx));
         classify_static(metadata, funcs, &owner, &name, &call.descriptor(ctx))

@@ -1458,12 +1458,24 @@ impl JavaPutStaticOp {
         java_invoke_static_owner: StringAttr,
         java_invoke_static_name: StringAttr,
         java_invoke_static_descriptor: StringAttr,
+        java_invoke_static_copy: StringAttr,
     ),
     verifier = "succ",
 )]
 pub struct JavaInvokeStaticOp;
 
 impl JavaInvokeStaticOp {
+    /// The function this call runs instead of the one its method names: a copy of it for the
+    /// callbacks this call passes.
+    pub fn copy(&self, ctx: &Context) -> Option<String> {
+        self.get_attr_java_invoke_static_copy(ctx)
+            .map(|copy| copy.as_str().to_owned())
+    }
+
+    pub fn set_copy(&self, ctx: &mut Context, copy: String) {
+        self.set_attr_java_invoke_static_copy(ctx, StringAttr::new(copy));
+    }
+
     pub fn new(
         ctx: &mut Context,
         owner: impl Into<String>,
@@ -4031,6 +4043,27 @@ pub fn request_inline(ctx: &mut Context, func: FuncOp) {
         .deref_mut(ctx)
         .attributes
         .set(key, BoolAttr::new(true));
+}
+
+const COPY_OF: &str = "java_copy_of";
+
+/// The symbol of the function `func` is a copy of, if it is one.
+pub fn copy_of(ctx: &Context, func: FuncOp) -> Option<String> {
+    let key: Identifier = COPY_OF.try_into().expect("an identifier");
+    func.get_operation()
+        .deref(ctx)
+        .attributes
+        .get::<StringAttr>(&key)
+        .map(|symbol| symbol.as_str().to_owned())
+}
+
+/// Records that `func` is a copy of the function `symbol`.
+pub fn set_copy_of(ctx: &mut Context, func: FuncOp, symbol: &str) {
+    let key: Identifier = COPY_OF.try_into().expect("an identifier");
+    func.get_operation()
+        .deref_mut(ctx)
+        .attributes
+        .set(key, StringAttr::new(symbol.to_owned()));
 }
 
 /// Whether `func` asks to be inlined.

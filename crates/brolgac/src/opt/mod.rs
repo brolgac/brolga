@@ -31,6 +31,7 @@ mod often;
 pub mod peel;
 mod receiver_check;
 mod referent_check;
+mod shapes;
 pub mod singleton_fields;
 mod sole_caller;
 pub mod type_check;
@@ -249,6 +250,10 @@ pub struct OptStats {
     pub locals_promoted: usize,
     pub calls_devirtualized: usize,
     pub calls_inlined: usize,
+    /// Copies of the sort engine made for composed comparators (`shapes`).
+    pub shape_copies: usize,
+    /// The method that creates each composed comparator that got no copy.
+    pub shapes_dropped: Vec<String>,
     pub loops_peeled: usize,
     /// Loads replaced by the constant a field holds (`constant_fields`).
     pub constant_loads: usize,
@@ -279,7 +284,7 @@ pub struct OpProvenance<'a> {
     pub locations: &'a mut FxHashMap<Ptr<Operation>, BytecodeSite>,
     /// Ops that belong to a method other than their function's, such as inlined callee ops.
     pub methods: &'a mut FxHashMap<Ptr<Operation>, MethodId>,
-    pub func_methods: &'a FxHashMap<String, MethodId>,
+    pub func_methods: &'a mut FxHashMap<String, MethodId>,
     pub frames: &'a mut OpFrames,
 }
 
@@ -409,6 +414,14 @@ pub struct Planted<'a> {
     pub field_writes_unwatched: &'a [&'a str],
     /// Functions whose parameters frame allocation takes as never kept.
     pub params_assumed_borrowed: &'a [&'a str],
+    /// Classes the shapes pass, but not the check at its end, takes for lambda classes.
+    pub lambda_lookalikes: &'a [&'a str],
+    /// The test that chooses a copy of the sort checks the class of the comparator alone.
+    pub shape_captures_untested: bool,
+    /// What the copies of the sort rely on is not checked.
+    pub shapes_unverified: bool,
+    /// The sort is not copied. Not a wrong fact: a test compares a build with copies to it.
+    pub no_shape_copies: bool,
 }
 
 /// Runs the configured `java` dialect optimization pipeline in place on `module`, verifying the
@@ -498,6 +511,7 @@ pub fn optimize_java_module(
         }
     }
 
+    let mut captures = shapes::Captures::default();
     if config.inline {
         let marks_entries = crate::shutdown::polls_for_signals(reach);
         // Found once: inlining moves no call out of a loop.
@@ -557,6 +571,31 @@ pub fn optimize_java_module(
                     log,
                 );
                 verify_pass(ctx, module, config, Pass::NullCheck)?;
+            }
+        }
+        // After the rounds, which put a comparator's factories where it is made, and before
+        // `sole_caller`, which could move the sort engine into a single caller.
+        if config.cha_devirt && !planted.no_shape_copies {
+            let made = shapes::run(
+                ctx,
+                module,
+                shapes::Shapes {
+                    metadata,
+                    singletons,
+                    provenance: &mut *provenance,
+                    param_facts: (config.proof_checks == ProofChecks::Trap).then_some(&field_facts),
+                    marks_entries,
+                    lookalikes: planted.lambda_lookalikes,
+                    captures_untested: planted.shape_captures_untested,
+                },
+            );
+            stats.shape_copies = made.copies;
+            stats.shapes_dropped = made.dropped;
+            captures = made.captures;
+            stats.calls_devirtualized += made.devirtualized;
+            stats.calls_inlined += made.inlined;
+            if made.copies > 0 {
+                verify_pass(ctx, module, config, Pass::Inline)?;
             }
         }
         // Last, so that each method is moved in the shape the rounds gave it.
@@ -703,6 +742,10 @@ pub fn optimize_java_module(
         );
     }
 
+    // Lowering and every later run of the program rely on this, in every build that copies.
+    if !planted.shapes_unverified {
+        shapes::verify(ctx, module, metadata, &captures)?;
+    }
     match config.verify_ir {
         VerifyIr::EachPass => {
             exact_fields.verify(ctx, module)?;
@@ -1307,12 +1350,12 @@ mod tests {
         verify_op(&module, ctx).unwrap();
         let mut locations = FxHashMap::default();
         let mut methods = FxHashMap::default();
-        let func_methods = FxHashMap::default();
+        let mut func_methods = FxHashMap::default();
         let mut frames = brolga_frontend::OpFrames::default();
         let mut provenance = OpProvenance {
             locations: &mut locations,
             methods: &mut methods,
-            func_methods: &func_methods,
+            func_methods: &mut func_methods,
             frames: &mut frames,
         };
         let exact_fields = exact_fields::ExactFields::of(ctx, module, &meta);
@@ -1561,11 +1604,11 @@ mod tests {
     }
 
     fn run_null_check(ctx: &mut Context, module: ModuleOp, meta: &ProgramMetadata) -> usize {
-        let (mut locations, mut methods, func_methods) = Default::default();
+        let (mut locations, mut methods, mut func_methods) = Default::default();
         let mut provenance = OpProvenance {
             locations: &mut locations,
             methods: &mut methods,
-            func_methods: &func_methods,
+            func_methods: &mut func_methods,
             frames: &mut OpFrames::default(),
         };
         null_check::run_null_check_elim(
@@ -1580,11 +1623,11 @@ mod tests {
         )
     }
     fn run_escape(ctx: &mut Context, module: ModuleOp, meta: &ProgramMetadata) -> usize {
-        let (mut locations, mut methods, func_methods) = Default::default();
+        let (mut locations, mut methods, mut func_methods) = Default::default();
         let mut provenance = OpProvenance {
             locations: &mut locations,
             methods: &mut methods,
-            func_methods: &func_methods,
+            func_methods: &mut func_methods,
             frames: &mut OpFrames::default(),
         };
         escape::run_escape_sra(ctx, module, meta, &mut provenance, &mut DecisionLog::off())
@@ -1599,11 +1642,11 @@ mod tests {
     ) -> usize {
         let instantiated: FxHashSet<String> =
             instantiated.iter().map(|c| (*c).to_owned()).collect();
-        let (mut locations, mut methods, func_methods) = Default::default();
+        let (mut locations, mut methods, mut func_methods) = Default::default();
         let mut provenance = OpProvenance {
             locations: &mut locations,
             methods: &mut methods,
-            func_methods: &func_methods,
+            func_methods: &mut func_methods,
             frames: &mut OpFrames::default(),
         };
         let exact_fields = exact_fields::ExactFields::of(ctx, module, meta);
@@ -2010,7 +2053,7 @@ mod tests {
             (call_helper.get_operation(), call_site),
         ]);
         let mut methods = FxHashMap::default();
-        let func_methods = FxHashMap::from_iter([
+        let mut func_methods = FxHashMap::from_iter([
             (helper_sym.clone(), helper_method.clone()),
             ("caller".to_owned(), caller_method.clone()),
         ]);
@@ -2018,7 +2061,7 @@ mod tests {
         let mut provenance = OpProvenance {
             locations: &mut locations,
             methods: &mut methods,
-            func_methods: &func_methods,
+            func_methods: &mut func_methods,
             frames: &mut frames,
         };
         let inlined = inline::run_java_inlining(
@@ -2168,7 +2211,7 @@ mod tests {
             };
             let mut locations = FxHashMap::from_iter([(call.get_operation(), site)]);
             let mut methods = FxHashMap::default();
-            let func_methods = FxHashMap::from_iter([
+            let mut func_methods = FxHashMap::from_iter([
                 (callee_sym.clone(), method("addOne")),
                 ("caller".to_owned(), method("caller")),
             ]);
@@ -2176,7 +2219,7 @@ mod tests {
             let mut provenance = OpProvenance {
                 locations: &mut locations,
                 methods: &mut methods,
-                func_methods: &func_methods,
+                func_methods: &mut func_methods,
                 frames: &mut frames,
             };
             let inlined = inline::run_java_inlining(
@@ -2411,7 +2454,7 @@ mod tests {
         let mut provenance = OpProvenance {
             locations: &mut locations,
             methods: &mut methods,
-            func_methods: &FxHashMap::default(),
+            func_methods: &mut FxHashMap::default(),
             frames: &mut frames,
         };
         let stats = load_elim::run_load_elim(

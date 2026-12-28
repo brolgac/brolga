@@ -53,8 +53,8 @@ use crate::{
         ConcatConstArg, IndySite, LAMBDA_INSTANCE_FIELD, LambdaSiteMap, RECIPE_TAG_ARG,
         RECIPE_TAG_CONST, RecordField, RecordMethodKind, ResolvedIndy, SwitchKind, SwitchLabel,
         SynthesizedLambda, emit_lambda_clinit, emit_lambda_init, emit_lambda_sam, emit_unbox,
-        handle_names_interface, jvm_type_descriptor, name_lambdas, resolve_dynamic_bootstrap,
-        resolve_indy,
+        handle_names_interface, jvm_type_descriptor, mentioned_lambda_names, name_lambdas,
+        resolve_dynamic_bootstrap, resolve_indy,
     },
     is_jdk_class, is_library_class,
     java_dialect::{
@@ -1029,6 +1029,11 @@ fn load_program<'c>(
         program.push(cf);
     }
     let class_files = program;
+    // Only the program's own files: the library names no lambda class.
+    let mut mentioned = FxHashSet::default();
+    for cf in replacements.iter().map(|(_, cf)| cf).chain(&class_files) {
+        mentioned_lambda_names(cf, &mut mentioned)?;
+    }
     // The classes of the program's method handles follow every class of its own.
     let handles = handles::plan(&class_files, &facts)?;
     let vars = var_handles::plan(&class_files, &facts, &handles.classes)?;
@@ -1045,7 +1050,7 @@ fn load_program<'c>(
     }
     let class_names: Vec<String> = facts.iter().map(|class| class.info.name.clone()).collect();
     let input_method_counts = facts.iter().map(|class| class.info.methods.len()).collect();
-    let (lambdas, lambda_sites) = name_lambdas(&mut facts);
+    let (lambdas, lambda_sites) = name_lambdas(&mut facts, &mentioned);
     let mut static_values = Vec::with_capacity(facts.len());
     let mut source_files = FxHashMap::default();
     let mut signatures = FxHashMap::default();

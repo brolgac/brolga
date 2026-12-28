@@ -290,9 +290,13 @@ impl ResolvedIndy {
 }
 
 /// Names each class's lambda sites `<host>$$Lambda$<n>`, counting from 0 in each class and
-/// skipping every name a class has or an earlier site took. Returns the synthesized classes in
-/// site order and the class of each site, and leaves `classes` without sites.
-pub fn name_lambdas(classes: &mut [ClassFacts]) -> (Vec<SynthesizedLambda>, LambdaSiteMap) {
+/// skipping every name a class has, every name in `mentioned` and every name an earlier site
+/// took. Returns the synthesized classes in site order and the class of each site, and leaves
+/// `classes` without sites.
+pub fn name_lambdas(
+    classes: &mut [ClassFacts],
+    mentioned: &FxHashSet<String>,
+) -> (Vec<SynthesizedLambda>, LambdaSiteMap) {
     let sites: Vec<Vec<LambdaSite>> = classes
         .iter_mut()
         .map(|class| std::mem::take(&mut class.lambda_sites))
@@ -307,7 +311,10 @@ pub fn name_lambdas(classes: &mut [ClassFacts]) -> (Vec<SynthesizedLambda>, Lamb
             let class_name = loop {
                 let name = format!("{}$$Lambda${counter}", site.host_method.class);
                 counter += 1;
-                if !class_names.contains(name.as_str()) && taken.insert(name.clone()) {
+                if !class_names.contains(name.as_str())
+                    && !mentioned.contains(&name)
+                    && taken.insert(name.clone())
+                {
                     break name;
                 }
             };
@@ -321,6 +328,36 @@ pub fn name_lambdas(classes: &mut [ClassFacts]) -> (Vec<SynthesizedLambda>, Lamb
         }
     }
     (lambdas, site_map)
+}
+
+/// Adds to `mentioned` each class that `cf` names in a class constant, or as the element of an
+/// array class, and that has the form of a lambda class's name. Such a class may be missing, and
+/// stays missing: a lambda class that took its name would be what `cf`'s casts, type tests and
+/// supertypes then found.
+pub(crate) fn mentioned_lambda_names(
+    cf: &ClassFile,
+    mentioned: &mut FxHashSet<String>,
+) -> Result<(), FrontendError> {
+    let cp = &cf.constant_pool;
+    for constant in cp.iter() {
+        let Constant::Class(name_index) = constant else {
+            continue;
+        };
+        let name = cp.try_get_utf8(*name_index)?.to_str_lossy();
+        let element = match name.strip_prefix('[') {
+            Some(rest) => rest
+                .trim_start_matches('[')
+                .strip_prefix('L')
+                .and_then(|rest| rest.strip_suffix(';')),
+            None => Some(&*name),
+        };
+        if let Some(element) = element
+            && element.contains("$$Lambda$")
+        {
+            mentioned.insert(element.to_owned());
+        }
+    }
+    Ok(())
 }
 
 /// The `LambdaMetafactory` `invokedynamic` sites of `cf`, the class `host_class`, in method and

@@ -32,7 +32,7 @@ The stream pipeline's 18%. Every program would have paid for it with 7% of its b
 
 ## What would reopen it
 
-- Copies of a method for the shape of its callback: the class of the object and of the callbacks it holds. This is a large change (L), because a copy needs a name of its own in the lowering, the liveness analysis and stack traces. Issue 903 stays open for it. It is worth building when it brings the two composed comparators at least 5% and costs hello world at most 0.5% of its build.
+- Copies of a method for the shape of its callback: the class of the object and of the callbacks it holds. This is a large change (L), because a copy needs a name of its own in the lowering, the liveness analysis and stack traces. Decision 0251 builds it for sorts. The bar was that it brings the two composed comparators at least 5% and costs hello world at most 0.5% of its build.
 - A form of the pass that costs programs without such chains nothing.
 
 The fixture `ComposedCallbacks` holds what either has to keep: the order of the calls, exceptions and the classes that a program can see.

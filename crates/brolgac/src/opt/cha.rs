@@ -212,43 +212,21 @@ pub fn run_cha_devirt(
                         }
                     };
 
-                let res_ty = if op_ptr.deref(ctx).get_num_results() > 0 {
-                    Some(op_ptr.deref(ctx).get_result(0).get_type(ctx))
-                } else {
-                    None
-                };
-
-                // The check before an `invokeinterface` covers the direct call too.
-                let interface = (kind == DispatchKind::Interface).then(|| owner.clone());
-                if resolved.method.visibility != Visibility::Private {
-                    let call = Arc::new(DispatchCall {
+                rewrite_to_direct(
+                    ctx,
+                    op_ptr,
+                    Direct {
                         kind,
                         owner,
-                        name: name.clone(),
-                        descriptor: desc.clone(),
-                        target: target_owner.clone(),
-                    });
-                    let check = JavaDispatchCheckOp::new(ctx, args[0], call);
-                    check.get_operation().insert_before(ctx, op_ptr);
-                    provenance.replace(op_ptr, check.get_operation());
-                }
-                let direct = JavaInvokeSpecialOp::new(ctx, target_owner, name, desc, args, res_ty);
-                if !proven_nonnull {
-                    direct.set_check_receiver_null(ctx, true);
-                } else if was_nonnull {
-                    direct.set_receiver_proven_nonnull(ctx);
-                }
-                if let Some(interface) = interface {
-                    direct.set_receiver_interface(ctx, interface);
-                }
-                direct.get_operation().insert_before(ctx, op_ptr);
-                provenance.replace(op_ptr, direct.get_operation());
-                if res_ty.is_some() {
-                    let old_res = op_ptr.deref(ctx).get_result(0);
-                    let new_res = direct.get_operation().deref(ctx).get_result(0);
-                    old_res.replace_all_uses_with(ctx, &new_res);
-                }
-                Operation::erase(op_ptr, ctx);
+                        name,
+                        descriptor: desc,
+                        target: target_owner,
+                        private: resolved.method.visibility == Visibility::Private,
+                        proven_nonnull,
+                        was_nonnull,
+                    },
+                    provenance,
+                );
                 devirtualized += 1;
             }
         }
@@ -258,6 +236,152 @@ pub fn run_cha_devirt(
     }
 
     devirtualized
+}
+
+/// A dispatched call and the method it was found to select.
+struct Direct {
+    kind: DispatchKind,
+    owner: String,
+    name: String,
+    descriptor: String,
+    /// The declaring class of the selected method.
+    target: String,
+    private: bool,
+    proven_nonnull: bool,
+    was_nonnull: bool,
+}
+
+/// Replaces the dispatched call `op` with a direct call of `direct`'s method, and returns it.
+fn rewrite_to_direct(
+    ctx: &mut Context,
+    op_ptr: Ptr<Operation>,
+    direct: Direct,
+    provenance: &mut OpProvenance<'_>,
+) -> Ptr<Operation> {
+    let Direct {
+        kind,
+        owner,
+        name,
+        descriptor: desc,
+        target: target_owner,
+        private,
+        proven_nonnull,
+        was_nonnull,
+    } = direct;
+    let args: Vec<Value> = op_ptr.deref(ctx).operands().collect();
+    let res_ty = if op_ptr.deref(ctx).get_num_results() > 0 {
+        Some(op_ptr.deref(ctx).get_result(0).get_type(ctx))
+    } else {
+        None
+    };
+
+    // The check before an `invokeinterface` covers the direct call too.
+    let interface = (kind == DispatchKind::Interface).then(|| owner.clone());
+    if !private {
+        let call = Arc::new(DispatchCall {
+            kind,
+            owner,
+            name: name.clone(),
+            descriptor: desc.clone(),
+            target: target_owner.clone(),
+        });
+        let check = JavaDispatchCheckOp::new(ctx, args[0], call);
+        check.get_operation().insert_before(ctx, op_ptr);
+        provenance.replace(op_ptr, check.get_operation());
+    }
+    let direct = JavaInvokeSpecialOp::new(ctx, target_owner, name, desc, args, res_ty);
+    if !proven_nonnull {
+        direct.set_check_receiver_null(ctx, true);
+    } else if was_nonnull {
+        direct.set_receiver_proven_nonnull(ctx);
+    }
+    if let Some(interface) = interface {
+        direct.set_receiver_interface(ctx, interface);
+    }
+    direct.get_operation().insert_before(ctx, op_ptr);
+    provenance.replace(op_ptr, direct.get_operation());
+    if res_ty.is_some() {
+        let old_res = op_ptr.deref(ctx).get_result(0);
+        let new_res = direct.get_operation().deref(ctx).get_result(0);
+        old_res.replace_all_uses_with(ctx, &new_res);
+    }
+    Operation::erase(op_ptr, ctx);
+    direct.get_operation()
+}
+
+/// The symbol of the compiled method the dispatched call `op` runs on a receiver of exactly
+/// `class`.
+pub(super) fn target_for_class(
+    ctx: &Context,
+    op: Ptr<Operation>,
+    class: &str,
+    metadata: &ProgramMetadata,
+) -> Option<String> {
+    let (owner, name, descriptor) =
+        if let Some(v) = Operation::get_op::<JavaInvokeVirtualOp>(op, ctx) {
+            (v.owner(ctx), v.name(ctx), v.descriptor(ctx))
+        } else {
+            let i = Operation::get_op::<JavaInvokeInterfaceOp>(op, ctx)?;
+            (i.owner(ctx), i.name(ctx), i.descriptor(ctx))
+        };
+    let resolved = metadata.resolve_method(&owner, &name, &descriptor)?;
+    metadata
+        .select_override(class, &resolved.declarer.name, &name, &descriptor)
+        .filter(|selected| !selected.method.is_abstract && !selected.method.is_runtime)
+        .map(|selected| selected.method.symbol.clone())
+}
+
+/// Makes the dispatched call `op` direct, given that a receiver that is not null has exactly
+/// the class `class`. Returns the direct call, or `None` when `op` is no dispatched call or
+/// `class` does not say which compiled method runs. `nonnull` says the receiver cannot be null.
+pub(super) fn devirtualize_for_class(
+    ctx: &mut Context,
+    op: Ptr<Operation>,
+    class: &str,
+    nonnull: bool,
+    metadata: &ProgramMetadata,
+    defined_funcs: &FxHashSet<String>,
+    provenance: &mut OpProvenance<'_>,
+) -> Option<Ptr<Operation>> {
+    let (kind, owner, name, descriptor, was_nonnull) =
+        if let Some(v) = Operation::get_op::<JavaInvokeVirtualOp>(op, ctx) {
+            let kind = DispatchKind::Virtual;
+            (
+                kind,
+                v.owner(ctx),
+                v.name(ctx),
+                v.descriptor(ctx),
+                v.is_nonnull(ctx),
+            )
+        } else {
+            let i = Operation::get_op::<JavaInvokeInterfaceOp>(op, ctx)?;
+            let kind = DispatchKind::Interface;
+            (
+                kind,
+                i.owner(ctx),
+                i.name(ctx),
+                i.descriptor(ctx),
+                i.is_nonnull(ctx),
+            )
+        };
+    let resolved = metadata
+        .resolve_method(&owner, &name, &descriptor)
+        .filter(|r| !r.method.is_static && r.method.visibility != Visibility::Private)?;
+    if !metadata.is_subtype(class, &owner) {
+        return None;
+    }
+    let target = selected_owner(metadata, class, kind, resolved, defined_funcs)?;
+    let direct = Direct {
+        kind,
+        owner,
+        name,
+        descriptor,
+        target,
+        private: false,
+        proven_nonnull: was_nonnull || nonnull,
+        was_nonnull,
+    };
+    Some(rewrite_to_direct(ctx, op, direct, provenance))
 }
 
 /// Whether the receiver of `call` cannot be null: an object `java.new` creates, or a call that

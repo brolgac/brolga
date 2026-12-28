@@ -93,7 +93,7 @@ use brolga_frontend::{
         JavaGetStaticOp, JavaICmpOp, JavaInitClassCheckOp, JavaInitClassOp, JavaInstanceOfOp,
         JavaInvokeSpecialOp, JavaInvokeStaticOp, JavaLocalLoadOp, JavaLocalStoreOp, JavaNewArrayOp,
         JavaNewOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType, JavaReturnOp,
-        JavaSwitchOp, JavaUnaryOp, JavaUpcastOp,
+        JavaSwitchOp, JavaUnaryOp, JavaUpcastOp, copy_of,
     },
 };
 use pliron::{
@@ -948,7 +948,7 @@ pub fn ready_at_block_ends(
             self.0.insert(bb, known.clone());
         }
     }
-    let own = function_class(classes, func.get_symbol_name(ctx).as_ref());
+    let own = function_class(classes, &original_symbol(ctx, func));
     let mut ends = Ends(FxHashMap::default());
     walk_guards(ctx, func, metadata, plan, own, &mut ends);
     ends.0
@@ -1066,7 +1066,7 @@ pub fn elide_guards(
         labels_kept: 0,
     };
     for (symbol, func) in functions_by_symbol(ctx, module) {
-        let own = function_class(&classes, &symbol);
+        let own = function_class(&classes, &original_symbol(ctx, func));
         collect.func = symbol;
         walk_guards(ctx, func, metadata, plan, own, &mut collect);
     }
@@ -1244,7 +1244,7 @@ pub fn elide_inlined_guards(
         }) {
             continue;
         }
-        let own = function_class(&classes, func.get_symbol_name(ctx).as_ref());
+        let own = function_class(&classes, &original_symbol(ctx, func));
         let mut known = Known {
             ctx,
             func,
@@ -1284,6 +1284,11 @@ fn guards_after_the_first(ctx: &Context, func: FuncOp, erase: &mut Vec<(Ptr<Oper
             }
         }
     }
+}
+
+/// The symbol of the method `func` compiles: its own, or what it is a copy of.
+fn original_symbol(ctx: &Context, func: FuncOp) -> String {
+    copy_of(ctx, func).unwrap_or_else(|| func.get_symbol_name(ctx).to_string())
 }
 
 /// What the function `symbol` is. The stub of an empty table entry is no class's method, and

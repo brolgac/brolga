@@ -25,7 +25,7 @@ use brolga_frontend::{
         JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaProgramEntryOp,
         JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType, JavaReturnOp, JavaSwitchOp,
         JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp, JavaViewLoadOp,
-        JavaViewStoreOp, JavaWalkClaimOp, inline_requested,
+        JavaViewStoreOp, JavaWalkClaimOp, inline_requested, set_copy_of,
     },
 };
 use pliron::{
@@ -36,12 +36,14 @@ use pliron::{
             SymbolOpInterface,
         },
         ops::{FuncOp, ModuleOp},
+        type_interfaces::FunctionTypeInterface,
+        types::FunctionType,
     },
     context::{Context, Ptr},
     linked_list::{ContainsLinkedList, LinkedList},
     op::Op,
     operation::Operation,
-    r#type::Typed,
+    r#type::{TypeHandle, Typed, TypedHandle},
     value::Value,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -51,6 +53,7 @@ use crate::opt::{
     decisions::{DecisionLog, InlineBlocker},
     domtree::DomTree,
     field_facts::FieldFacts,
+    func_has_op,
     often::{Often, Sites},
 };
 
@@ -555,11 +558,6 @@ pub(super) fn summarize_callee(
     let blocks: Vec<Ptr<BasicBlock>> = func.get_region(ctx).deref(ctx).iter(ctx).collect();
     let block_count = blocks.len();
     let mut op_count = 0usize;
-    // A callee may throw: its `throw` and `unwind_return` become the caller's, which exits the
-    // caller with the same pending exception the call would have returned with. Call sites
-    // inside a `try` are refused separately. A callee with its own handler is not inlined.
-    let mut has_exc_handlers = false;
-    let mut returns = false;
     let mut is_self_recursive = false;
     let mut calls_nothing = true;
     // An entry branch and one block of work. Exclude wrappers whose bodies
@@ -569,15 +567,6 @@ pub(super) fn summarize_callee(
     for bb in blocks {
         for op_ptr in bb.deref(ctx).iter(ctx) {
             op_count += usize::from(counts_as_work(ctx, op_ptr, traps));
-            if Operation::is_op::<JavaCheckExceptionOp>(op_ptr, ctx)
-                || Operation::is_op::<JavaCatchExceptionOp>(op_ptr, ctx)
-                || Operation::is_op::<JavaClearExceptionOp>(op_ptr, ctx)
-            {
-                has_exc_handlers = true;
-            }
-            if Operation::is_op::<JavaReturnOp>(op_ptr, ctx) {
-                returns = true;
-            }
             if let Some(target) = call_target(ctx, op_ptr, metadata) {
                 is_self_recursive |= target == sym;
                 checked_leaf = false;
@@ -591,8 +580,6 @@ pub(super) fn summarize_callee(
         }
     }
 
-    let is_clinit = metadata.clinit_symbols.iter().any(|c| c == sym);
-    let is_entry = sym == metadata.entry_symbol;
     // Why the callee is over `max_ops` or `max_blocks`, if it is.
     let oversize = |max_ops: usize, max_blocks: usize| {
         if op_count > max_ops {
@@ -608,13 +595,8 @@ pub(super) fn summarize_callee(
         }
     };
     let size_blocker = oversize(MAX_CALLEE_OPS, MAX_CALLEE_BLOCKS);
-    let blocker = if is_clinit || is_entry {
-        Some(InlineBlocker::SpecialCallee)
-    } else if has_exc_handlers {
-        Some(InlineBlocker::CalleeHasExceptionFlow)
-    } else if !returns {
-        // Inlined, it would leave the code after the call with no predecessor.
-        Some(InlineBlocker::CalleeNeverReturns)
+    let blocker = if let Some(never) = never_inlined(ctx, sym, func, metadata) {
+        Some(never)
     } else if is_self_recursive {
         Some(InlineBlocker::Recursive)
     } else if requested {
@@ -639,6 +621,65 @@ pub(super) fn summarize_callee(
     }
 }
 
+/// Whether `op` is a call that stays a call whatever it resolves to: a runtime intrinsic, or a
+/// constructor of `Object`, `Record` or a builtin exception on a receiver that is not null.
+/// With [`never_inlined`], what every inliner leaves alone.
+pub(super) fn is_never_inlined_call(
+    ctx: &Context,
+    op: Ptr<Operation>,
+    metadata: &ProgramMetadata,
+) -> bool {
+    if let Some(st) = Operation::get_op::<JavaInvokeStaticOp>(op, ctx) {
+        let (owner, name, desc) = (st.owner(ctx), st.name(ctx), st.descriptor(ctx));
+        crate::lowering::resolve_static_runtime_intrinsic(&owner, &name, &desc).is_some()
+    } else if let Some(sp) = Operation::get_op::<JavaInvokeSpecialOp>(op, ctx)
+        && !sp.checks_receiver_null(ctx)
+        && sp.name(ctx) == "<init>"
+    {
+        let owner = sp.owner(ctx);
+        (owner == "java/lang/Object" || owner == "java/lang/Record") && sp.descriptor(ctx) == "()V"
+            || metadata.is_builtin_exception(&owner)
+    } else {
+        false
+    }
+}
+
+/// Why the body of `func`, named `sym`, is never inlined, whatever its size and whoever calls
+/// it. With [`is_never_inlined_call`], what every inliner leaves alone.
+///
+/// A callee may throw: its `throw` and `unwind_return` become the caller's, which exits the
+/// caller with the same pending exception the call would have returned with. Each inliner
+/// refuses a call inside a `try` itself. A callee with its own handler is not inlined.
+pub(super) fn never_inlined(
+    ctx: &Context,
+    sym: &str,
+    func: FuncOp,
+    metadata: &ProgramMetadata,
+) -> Option<InlineBlocker> {
+    if sym == metadata.entry_symbol || metadata.clinit_symbols.iter().any(|c| c == sym) {
+        Some(InlineBlocker::SpecialCallee)
+    } else if has_exception_handler(ctx, func) {
+        Some(InlineBlocker::CalleeHasExceptionFlow)
+    } else if !returns(ctx, func) {
+        // Inlined, it would leave the code after the call with no predecessor.
+        Some(InlineBlocker::CalleeNeverReturns)
+    } else {
+        None
+    }
+}
+
+fn has_exception_handler(ctx: &Context, func: FuncOp) -> bool {
+    func_has_op(ctx, func, |op| {
+        Operation::is_op::<JavaCheckExceptionOp>(op, ctx)
+            || Operation::is_op::<JavaCatchExceptionOp>(op, ctx)
+            || Operation::is_op::<JavaClearExceptionOp>(op, ctx)
+    })
+}
+
+fn returns(ctx: &Context, func: FuncOp) -> bool {
+    func_has_op(ctx, func, |op| Operation::is_op::<JavaReturnOp>(op, ctx))
+}
+
 /// The compiled method a call invokes, or why the inliner never takes the call. `None` when the
 /// op is not a call the inliner considers.
 fn resolve_inlinable_target(
@@ -647,34 +688,19 @@ fn resolve_inlinable_target(
     metadata: &ProgramMetadata,
     summaries: &FxHashMap<String, CalleeSummary>,
 ) -> Option<Result<String, InlineBlocker>> {
-    if let Some(st) = Operation::get_op::<JavaInvokeStaticOp>(op_ptr, ctx) {
-        let (owner, name, desc) = (st.owner(ctx), st.name(ctx), st.descriptor(ctx));
-        if crate::lowering::resolve_static_runtime_intrinsic(&owner, &name, &desc).is_some() {
-            return None;
-        }
+    if is_never_inlined_call(ctx, op_ptr, metadata) {
+        return None;
     }
-    if let Some(sp) = Operation::get_op::<JavaInvokeSpecialOp>(op_ptr, ctx) {
-        if sp.checks_receiver_null(ctx) {
-            let sym = call_target(ctx, op_ptr, metadata)?;
-            let summary = summaries.get(&sym)?;
-            return Some(if summary.inline_with_check {
-                Ok(sym)
-            } else {
-                Err(InlineBlocker::ReceiverMayBeNull)
-            });
-        }
-        let owner = sp.owner(ctx);
-        let name = sp.name(ctx);
-        let desc = sp.descriptor(ctx);
-        if (owner == "java/lang/Object" || owner == "java/lang/Record")
-            && name == "<init>"
-            && desc == "()V"
-        {
-            return None;
-        }
-        if metadata.is_builtin_exception(&owner) && name == "<init>" {
-            return None;
-        }
+    if let Some(sp) = Operation::get_op::<JavaInvokeSpecialOp>(op_ptr, ctx)
+        && sp.checks_receiver_null(ctx)
+    {
+        let sym = call_target(ctx, op_ptr, metadata)?;
+        let summary = summaries.get(&sym)?;
+        return Some(if summary.inline_with_check {
+            Ok(sym)
+        } else {
+            Err(InlineBlocker::ReceiverMayBeNull)
+        });
     }
     call_target(ctx, op_ptr, metadata)
         .filter(|sym| summaries.contains_key(sym))
@@ -687,6 +713,9 @@ pub(super) fn call_target(
     op_ptr: Ptr<Operation>,
     metadata: &ProgramMetadata,
 ) -> Option<String> {
+    if let Some(copy) = call_copy(ctx, op_ptr) {
+        return Some(copy);
+    }
     let target = if let Some(st) = Operation::get_op::<JavaInvokeStaticOp>(op_ptr, ctx) {
         metadata.static_call_target(&st.owner(ctx), &st.name(ctx), &st.descriptor(ctx))
     } else if let Some(sp) = Operation::get_op::<JavaInvokeSpecialOp>(op_ptr, ctx) {
@@ -695,6 +724,101 @@ pub(super) fn call_target(
         None
     }?;
     (!target.method.is_runtime).then(|| target.method.symbol.clone())
+}
+
+/// The copy a static call names, if it has one.
+pub(crate) fn call_copy(ctx: &Context, op: Ptr<Operation>) -> Option<String> {
+    Operation::get_op::<JavaInvokeStaticOp>(op, ctx)?.copy(ctx)
+}
+
+/// Whether [`copy_func`] and [`inline_call_site`] can copy the body of `func`: it has no
+/// exception handler, and it returns.
+pub(super) fn can_copy(ctx: &Context, func: FuncOp) -> bool {
+    !has_exception_handler(ctx, func) && returns(ctx, func)
+}
+
+/// A new function `name` with the body and attributes of `func`, whose ops stand for the same
+/// method, lines and frames. It takes parameters of the types `extra` after those of `func`,
+/// which the body does not use. [`can_copy`] must hold.
+pub(super) fn copy_func(
+    ctx: &mut Context,
+    module: ModuleOp,
+    func: FuncOp,
+    name: &str,
+    extra: &[TypeHandle],
+    provenance: &mut OpProvenance<'_>,
+) -> FuncOp {
+    let ty = TypedHandle::<FunctionType>::from_handle(func.get_type(ctx), ctx)
+        .expect("a function has a function type");
+    let (mut params, results) = {
+        let ty = ty.deref(ctx);
+        (ty.arg_types().clone(), ty.res_types().clone())
+    };
+    params.extend_from_slice(extra);
+    let ty = FunctionType::get(ctx, params, results);
+    let copy = FuncOp::new(
+        ctx,
+        name.try_into().expect("a symbol with a suffix is a symbol"),
+        ty,
+    );
+    let original = func.get_symbol_name(ctx).to_string();
+    let attributes = func.get_operation().deref(ctx).attributes.clone();
+    let symbol_name = copy.get_symbol_name(ctx);
+    let type_attr = copy
+        .get_attr_builtin_func_type(ctx)
+        .expect("a new function has a type")
+        .clone();
+    copy.get_operation().deref_mut(ctx).attributes = attributes;
+    copy.set_symbol_name(ctx, symbol_name);
+    copy.set_attr_builtin_func_type(ctx, type_attr);
+    set_copy_of(ctx, copy, &original);
+
+    let dom = DomTree::build(ctx, func);
+    let entry = copy.get_entry_block(ctx);
+    let mut bb_map: FxHashMap<Ptr<BasicBlock>, Ptr<BasicBlock>> = FxHashMap::default();
+    let mut val_map: FxHashMap<Value, Value> = FxHashMap::default();
+    let mut anchor = entry;
+    for (index, &src) in dom.rpo.iter().enumerate() {
+        let args: Vec<Value> = src.deref(ctx).arguments().collect();
+        let dst = if index == 0 {
+            entry
+        } else {
+            let tys = args.iter().map(|v| v.get_type(ctx)).collect();
+            let dst = BasicBlock::new(ctx, None, tys);
+            dst.insert_after(ctx, anchor);
+            anchor = dst;
+            dst
+        };
+        let copied: Vec<Value> = dst.deref(ctx).arguments().collect();
+        val_map.extend(args.into_iter().zip(copied));
+        bb_map.insert(src, dst);
+    }
+    for &src in &dom.rpo {
+        let dst = bb_map[&src];
+        let ops: Vec<Ptr<Operation>> = src.deref(ctx).iter(ctx).collect();
+        for op in ops {
+            let new = if Operation::is_op::<JavaReturnOp>(op, ctx) {
+                let value = (op.deref(ctx).get_num_operands() == 1)
+                    .then(|| map_val(ctx, op.deref(ctx).get_operand(0), &val_map));
+                let ret = JavaReturnOp::new(ctx, value).get_operation();
+                ret.insert_at_back(dst, ctx);
+                ret
+            } else {
+                clone_java_op(ctx, op, dst, &mut val_map, &bb_map, 0)
+            };
+            provenance.replace(op, new);
+        }
+    }
+    let method = provenance.func_methods[&original].clone();
+    provenance.func_methods.insert(name.to_owned(), method);
+    if provenance.frames.synthesized.contains(&original) {
+        provenance.frames.synthesized.insert(name.to_owned());
+    }
+    if let Some(&site) = provenance.frames.adapters.get(&original) {
+        provenance.frames.adapters.insert(name.to_owned(), site);
+    }
+    module.append_operation(ctx, copy.get_operation(), 0);
+    copy
 }
 
 pub(super) fn count_func_ops(ctx: &Context, func: FuncOp, traps: bool) -> usize {
@@ -1166,15 +1290,18 @@ fn clone_java_op(
         }
         cloned.get_operation()
     } else if let Some(op) = Operation::get_op::<JavaInvokeStaticOp>(src_op, ctx) {
-        JavaInvokeStaticOp::new(
+        let cloned = JavaInvokeStaticOp::new(
             ctx,
             op.owner(ctx),
             op.name(ctx),
             op.descriptor(ctx),
             opds,
             res_ty,
-        )
-        .get_operation()
+        );
+        if let Some(copy) = op.copy(ctx) {
+            cloned.set_copy(ctx, copy);
+        }
+        cloned.get_operation()
     } else if let Some(op) = Operation::get_op::<JavaInvokeSpecialOp>(src_op, ctx) {
         let check_null = op.checks_receiver_null(ctx);
         let proven = op.receiver_proven_nonnull(ctx);
@@ -1358,7 +1485,7 @@ mod tests {
         };
         let mut locations = FxHashMap::default();
         let mut methods = FxHashMap::default();
-        let func_methods = FxHashMap::from_iter([("adapter".to_owned(), host.clone())]);
+        let mut func_methods = FxHashMap::from_iter([("adapter".to_owned(), host.clone())]);
         let mut frames = brolga_frontend::OpFrames::default();
         frames.synthesized.insert("adapter".to_owned());
         frames.adapters.insert(
@@ -1384,7 +1511,7 @@ mod tests {
         let mut provenance = OpProvenance {
             locations: &mut locations,
             methods: &mut methods,
-            func_methods: &func_methods,
+            func_methods: &mut func_methods,
             frames: &mut frames,
         };
         let call = CallProvenance {

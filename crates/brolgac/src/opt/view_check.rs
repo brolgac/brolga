@@ -699,7 +699,7 @@ mod tests {
         let mut provenance = OpProvenance {
             locations: &mut locations,
             methods: &mut methods,
-            func_methods: &FxHashMap::default(),
+            func_methods: &mut FxHashMap::default(),
             frames: &mut frames,
         };
         optimize_java_module(

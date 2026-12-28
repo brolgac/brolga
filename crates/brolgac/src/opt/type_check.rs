@@ -1094,12 +1094,12 @@ mod tests {
     fn run_elim(ctx: &mut Context, module: ModuleOp, meta: &ProgramMetadata) -> TypeCheckElim {
         let mut locations = FxHashMap::default();
         let mut methods = FxHashMap::default();
-        let func_methods = FxHashMap::default();
+        let mut func_methods = FxHashMap::default();
         let mut frames = brolga_frontend::OpFrames::default();
         let mut provenance = OpProvenance {
             locations: &mut locations,
             methods: &mut methods,
-            func_methods: &func_methods,
+            func_methods: &mut func_methods,
             frames: &mut frames,
         };
         let exact_fields = ExactFields::of(ctx, module, meta);
@@ -1504,12 +1504,12 @@ mod tests {
 
         let mut locations = FxHashMap::default();
         let mut methods = FxHashMap::default();
-        let func_methods = FxHashMap::default();
+        let mut func_methods = FxHashMap::default();
         let mut frames = brolga_frontend::OpFrames::default();
         let mut provenance = OpProvenance {
             locations: &mut locations,
             methods: &mut methods,
-            func_methods: &func_methods,
+            func_methods: &mut func_methods,
             frames: &mut frames,
         };
         let mut log = DecisionLog::on();
