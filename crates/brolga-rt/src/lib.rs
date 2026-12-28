@@ -824,8 +824,9 @@ pub extern "C" fn jrt_check_uncaught_exception() {
     std::process::exit(1);
 }
 
-/// Ends the process when `System`'s initializer failed, as the JVM fails to start. The report
-/// runs no Java code, because the uncaught-exception handler needs `System`.
+/// Ends the process when `System`'s initializer, or a pure initializer that runs before it,
+/// failed, as the JVM fails to start. The report runs no Java code, because the
+/// uncaught-exception handler needs `System`.
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_check_system_initialized() {
     let exc = get_pending_exception();

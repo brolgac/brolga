@@ -2102,6 +2102,90 @@ fn a_deep_call_with_the_address_space_full_throws_and_runs_hooks() {
     );
 }
 
+/// A program with too little address space to start says that memory ran out. The limits where
+/// that happens during start-up span a few hundred KiB, at a place that moves with the size of the
+/// program, so the test bisects to the least limit at which start-up is done and walks down from
+/// there one page at a time. OpenJDK cannot start this low, so there is no output to compare. ASan
+/// reserves more address space than these limits allow, so it is skipped there.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: a refused allocation is forced with an address-space limit, which macOS rejects"
+)]
+fn every_address_space_limit_too_small_to_start_in_says_memory_ran_out() {
+    use std::os::unix::process::ExitStatusExt;
+
+    const PAGE_KIB: u64 = 4;
+    // So many refusals by the runtime in a row are below every limit that reaches Java code.
+    const BELOW_START_UP: u32 = 16;
+    if under_asan() {
+        return;
+    }
+    let (workdir, binaries) = javac_with_stdlib(&[fixture("StartUnderLimit.java")]);
+    let exe = workdir.path().join("StartUnderLimit");
+    compile_program_to_executable_with_options(
+        &binaries,
+        "StartUnderLimit",
+        runtime_staticlib(),
+        &exe,
+        OptConfig::all_enabled(),
+        ProgramSettings::default(),
+    )
+    .expect("brolgac compilation failed");
+    let under = |kib: u64| {
+        Command::new("sh")
+            .arg("-c")
+            .arg(format!("ulimit -v {kib} && exec \"$0\""))
+            .arg(&exe)
+            .env_remove("JRT_GC_STRESS")
+            .env_remove("RUST_BACKTRACE")
+            .test_output("StartUnderLimit")
+    };
+    let no_stack = |stderr: &str| stderr.starts_with("Not enough address space for a stack of ");
+
+    let (mut low, mut high) = (0, 1 << 20);
+    while high - low > PAGE_KIB {
+        let middle = (low + high) / 2 / PAGE_KIB * PAGE_KIB;
+        let out = under(middle);
+        if out.status.success() || no_stack(&String::from_utf8_lossy(&out.stderr)) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+
+    let mut during_start_up = 0;
+    let mut refused_in_a_row = 0;
+    let mut kib = high;
+    while refused_in_a_row < BELOW_START_UP {
+        let out = under(kib);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let refused = out.status.signal() == Some(libc::SIGABRT)
+            && stderr.starts_with("memory allocation of ");
+        refused_in_a_row = if refused { refused_in_a_row + 1 } else { 0 };
+        if refused {
+            // The runtime's own refusal, before any Java code.
+        } else if out.status.code() == Some(1)
+            && stderr
+                == "Error occurred during initialization of VM\n\
+                    java.lang.OutOfMemoryError: Java heap space\n"
+        {
+            during_start_up += 1;
+        } else {
+            assert!(
+                out.status.success() || (out.status.code() == Some(1) && no_stack(&stderr)),
+                "ulimit -v {kib}: {}\n{stderr}",
+                out.status
+            );
+        }
+        kib -= PAGE_KIB;
+    }
+    assert!(
+        during_start_up > 0,
+        "no limit below {high} KiB failed during start-up"
+    );
+}
+
 /// When `System`'s initializer fails, the program reports the failure natively and exits with
 /// status 1, as the JVM fails to start. Only a changed library can make `System` fail, so the
 /// test builds one from a copy whose `System` initializer throws.

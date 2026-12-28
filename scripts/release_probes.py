@@ -1408,6 +1408,13 @@ LINUX_PRIVILEGED = ("PrivilegedVariables", "PrivilegedBacktrace")
 MACOS_PRIVILEGED = ("PrivilegedVariables", "PrivilegedRemoved")
 PRIVILEGED_PROBES = MACOS_PRIVILEGED if MACOS else LINUX_PRIVILEGED
 BACKTRACE = {"RUST_BACKTRACE": "full"}
+# The runtime copies each argument into a string of its own on the Rust heap before `main`. A
+# refusal of that copy goes to std's allocation error hook, the one place that reads
+# RUST_BACKTRACE. The collector's own refusals print the same words for other sizes and never a
+# backtrace, so the size is what tells them apart. Linux takes up to 131071 bytes in one argument.
+ARGUMENT_BYTES = 131000
+LARGE_ARGUMENTS = ["a" * ARGUMENT_BYTES] * 8
+COPY_REFUSED = f"memory allocation of {ARGUMENT_BYTES} bytes failed"
 # What a privileged program on macOS removes from its environment. No address space limit makes the
 # runtime's own allocation fail there, so the program says which of them it still has.
 REMOVED = {"RUST_BACKTRACE": "full", "PATH_LOCALE": "/var/empty"}
@@ -1416,21 +1423,34 @@ REMOVED = {"RUST_BACKTRACE": "full", "PATH_LOCALE": "/var/empty"}
 WRAPPER = "#include <unistd.h>\nint main(int c, char **v) { return c < 2 ? 2 : execv(v[1], v + 1); }\n"
 
 
-def privileged_cases(limit):
-    """(name, variables, ulimit) of each run."""
-    return [*((name, {name: "not-a-value"}, "") for name in RUNTIME_VARIABLES),
-            ("backtrace", BACKTRACE, f"-v {limit}")]
+def privileged_cases(program, limit):
+    """(name, variables, command) of each run of `program`."""
+    return [*((name, {name: "not-a-value"}, [program]) for name in RUNTIME_VARIABLES),
+            ("backtrace", BACKTRACE, short_of_memory(limit, program))]
+
+
+def short_of_memory(limit, program):
+    """`program` started with the large arguments under an address space limit of `limit` KiB.
+    Not through `under`: a shell that holds these arguments runs out before the program does."""
+    return ["prlimit", f"--as={limit * 1024}", program, *LARGE_ARGUMENTS]
 
 
 def allocation_failure_limit(ctx, program, folder):
-    """An address space limit in KiB under which the runtime's own allocation fails, and the
+    """An address space limit in KiB under which the copy of a large argument is refused and the
     unprivileged program prints a backtrace for it. It depends on the size of the program. Such
-    limits can span only a few pages, so the search tries every page."""
+    limits span only a few pages, so the search tries every page. It returns the fourth from the
+    lower edge, or the last one of a shorter run: the upper edge moves with the environment, which
+    differs under sudo, and the lower edge does not."""
+    found = []
     for limit in range(2000, 64001, 4):
-        text = run(under(f"-v {limit}", [str(program)]), folder, ctx.env(BACKTRACE)).text()
-        if "memory allocation of " in text and "stack backtrace:" in text:
-            return limit
-    raise ProbeError("no address space limit made the program print a backtrace without privileges")
+        text = run(short_of_memory(limit, str(program)), folder, ctx.env(BACKTRACE)).text()
+        if COPY_REFUSED in text and "stack backtrace:" in text:
+            found.append(limit)
+        elif found:
+            break
+    if not found:
+        raise ProbeError("no address space limit made the program print a backtrace without privileges")
+    return found[:4][-1]
 
 
 def variable_controls(ctx, program, folder):
@@ -1448,12 +1468,12 @@ def judge_privileged(mechanism, limit, controls, results):
         if results[name].status != 0:
             variables.problems.append(f"{mechanism} read {name}: {excerpt(results[name], 4)}")
     ran = results["backtrace"]
-    if "memory allocation of " not in ran.text():
-        backtrace.problems.append(f"{mechanism}: no allocation failed under ulimit -v {limit}: {excerpt(ran, 4)}")
+    if COPY_REFUSED not in ran.text():
+        backtrace.problems.append(f"{mechanism}: no argument's copy was refused under {limit} KiB of address space: {excerpt(ran, 4)}")
     if "stack backtrace:" in ran.text() or "0x" in ran.text():
         backtrace.problems.append(f"{mechanism} printed a backtrace: {excerpt(ran, 6)}")
     variables.notes.append(f"{mechanism} copy")
-    backtrace.notes.append(f"ulimit -v {limit}; {mechanism} {excerpt(ran, 3)}")
+    backtrace.notes.append(f"{limit} KiB of address space; {mechanism} {excerpt(ran, 3)}")
     for outcome, failed in ((variables, "READ"), (backtrace, "BACKTRACE")):
         if outcome.problems:
             outcome.verdict = failed
@@ -1563,8 +1583,7 @@ def run_setgid(ctx):
         # After chown, which clears the bit. Without group execute the bit changes no identity.
         copy.chmod(0o2750)
         results = {}
-        for name, variables, ulimit in privileged_cases(limit):
-            cmd = under(ulimit, [str(copy)]) if ulimit else [str(copy)]
+        for name, variables, cmd in privileged_cases(str(copy), limit):
             results[name] = run(cmd, folder, ctx.env(variables))
     return judge_privileged("set-group-ID", limit, variable_controls(ctx, program, folder), results)
 
@@ -1733,8 +1752,7 @@ def privileged_step(program, limit):
         # other user can reach the set-user-ID file.
         descriptor = os.open(copy, os.O_PATH)
         path = f"/proc/self/fd/{descriptor}"
-        for name, variables, ulimit in privileged_cases(limit):
-            cmd = under(ulimit, [path]) if ulimit else [path]
+        for name, variables, cmd in privileged_cases(path, limit):
             results[name] = run_as(uid, gid, cmd, variables, [descriptor])
     print(json.dumps(results))
 
@@ -1910,7 +1928,7 @@ def selftest_signal():
 def selftest_privileged():
     """The verdicts of the privileged probes and the choice to skip them."""
     quiet = Ran(0, b"100\n", b"")
-    refused = Ran(134, b"", b"memory allocation of 4096 bytes failed\n")
+    refused = Ran(134, b"", f"{COPY_REFUSED}\n".encode())
     good = {name: quiet for name in RUNTIME_VARIABLES} | {"backtrace": refused}
 
     def verdicts(controls=(), **changed):
@@ -1920,8 +1938,9 @@ def selftest_privileged():
     assert verdicts() == ("IGNORED", "NO BACKTRACE")
     assert verdicts(JRT_GC_STRESS=Ran(1, b"", b"bad value\n")) == ("READ", "NO BACKTRACE")
     assert verdicts(("control: the program did not notice a bad X",))[0] == "READ"
-    for stderr in (b"memory allocation of 4096 bytes failed\nstack backtrace:\n",
-                   b"memory allocation of 4096 bytes failed at 0x55\n", b"another failure\n"):
+    for stderr in (f"{COPY_REFUSED}\nstack backtrace:\n".encode(),
+                   f"{COPY_REFUSED} at 0x55\n".encode(),
+                   b"memory allocation of 4096 bytes failed\n", b"another failure\n"):
         assert verdicts(backtrace=Ran(134, b"", stderr)) == ("IGNORED", "BACKTRACE"), stderr
 
     kept = Ran(0, "".join(f"{name}={value}\n" for name, value in REMOVED.items()).encode(), b"")

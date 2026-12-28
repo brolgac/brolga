@@ -41,10 +41,12 @@
 //! Such an initializer writes only its own class's statics, with values that do not depend on
 //! when it runs. The only thing it reads that another class writes is a singleton field, which
 //! holds the same object from the end of its pure class's initializer on, and the startup order
-//! runs that initializer first. It terminates and cannot throw: it runs
-//! before the heap and stack limits are armed ([`AllocationFailure::Throws`]), and its
-//! allocation and call depth are bounded by [`MAX_PURE_WORK`] and its acyclic calls. Running it
-//! before `main` is therefore indistinguishable from running it at first use, except that its
+//! runs that initializer first. It terminates, and it throws only when
+//! the system allocator refuses it: it runs before the heap and stack limits are armed
+//! ([`AllocationFailure::Throws`]), and its allocation and call depth are bounded by
+//! [`MAX_PURE_WORK`] and its acyclic calls. A refusal ends the process before any other Java code
+//! runs, so no code sees the class half initialized. Otherwise running it
+//! before `main` is indistinguishable from running it at first use, except that its
 //! objects occupy the heap from the start. Whether a later allocation fails depends on how much
 //! heap is in use, which the implementation decides (object sizes and collection timing already
 //! differ from HotSpot), so a program cannot tell. A cycle among pure classes is harmless for
