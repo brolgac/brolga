@@ -2530,7 +2530,7 @@ pub(crate) fn in_callback() -> bool {
 
 /// Where the call to C returns to under which the innermost callback runs. A signal handler may
 /// ask.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn callback_return_address() -> Option<usize> {
     // SAFETY: The head is null or a linked segment, which stays in its frame while linked.
     unsafe { C_SEGMENTS.load(Ordering::Acquire).as_ref() }.map(|segment| segment.return_address)

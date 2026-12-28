@@ -7924,9 +7924,6 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
     use Step::{Await, Input, Kill, Signal};
     use libc::{SIGINT, SIGTERM};
 
-    if !on_linux("needs a macOS port: the runtime watches for signals in calls to C on Linux") {
-        return;
-    }
     let signals = compile_c_library(
         &fixtures_dir().join("native/foreign_signals.c"),
         "foreignsignals_observed",
@@ -8047,6 +8044,12 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
             stuck_in_main("// stuck in main"),
         ),
         ("deep", twice(), "in C\n", stuck_in_main("// deep in main")),
+        (
+            "frameless",
+            twice(),
+            "in C\n",
+            stuck_in_main("// spinning in main"),
+        ),
         ("loading", twice(), "in C\n", Loading(SIGTERM)),
         // Signals that a thread of C's own sends, to the process and to itself.
         ("threadOnce", vec![], returned, Status(SIGINT)),
@@ -8144,6 +8147,8 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
         ),
     ];
 
+    let preloaded = |mode: &str| mode.starts_with("gc") || mode == "library";
+    let holds = on_linux("needs a macOS port: a preloaded library holds `free` and `calloc`");
     let with_libraries = |mut cmd: Command| {
         cmd.env("FOREIGN_SIGNALS", &signals)
             .env("FOREIGN_HANGS", &hangs);
@@ -8151,6 +8156,9 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
     };
     for (label, exe) in &fixture.exes {
         use std::os::unix::process::ExitStatusExt;
+        if !on_linux("needs a macOS port: `LD_PRELOAD` raises a signal before `main`") {
+            break;
+        }
         let mut cmd =
             with_libraries(fixture.command(Some(Compiled::Binary(label, exe)), "stuck", &[]));
         cmd.env("LD_PRELOAD", &signals)
@@ -8163,6 +8171,7 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
     std::thread::scope(|scope| {
         let runs: Vec<_> = cases
             .iter()
+            .filter(|(mode, ..)| holds || !preloaded(mode))
             .map(|(mode, steps, printed, end)| {
                 let (fixture, with_libraries, line_of) = (&fixture, &with_libraries, &line_of);
                 let signals = &signals;
@@ -8180,7 +8189,7 @@ fn a_later_signal_ends_a_program_whose_call_to_c_has_not_returned() {
                     for how in fixture.compiled(jit) {
                         let what = fixture.what(how, mode);
                         let mut cmd = with_libraries(fixture.command(Some(how), mode, &[]));
-                        if mode.starts_with("gc") || *mode == "library" {
+                        if preloaded(mode) {
                             cmd.env("LD_PRELOAD", signals);
                             allow_preload(&mut cmd);
                         }
@@ -8239,9 +8248,7 @@ fn a_later_signal_ends_a_program_that_stays_in_a_callback() {
     use Step::{Await, Input, Kill, Settle, Signal};
     use libc::{SIGINT, SIGTERM};
 
-    if !on_linux("needs a macOS port: the runtime watches for signals in calls to C on Linux")
-        || !CALLBACKS
-    {
+    if !CALLBACKS {
         return;
     }
     let env = upcall_env();

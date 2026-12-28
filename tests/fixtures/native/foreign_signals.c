@@ -2,7 +2,9 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <pthread.h>
+#ifdef __linux__
 #include <malloc.h>
+#endif
 #include <signal.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -53,6 +55,31 @@ __attribute__((noinline)) void deep_forever(long bytes) {
     forever();
 }
 
+static volatile long rounds;
+
+/* Never returns, has no frame of its own and calls nothing. */
+__attribute__((noinline)) void spin(void) {
+    for (;;) {
+        rounds++;
+    }
+}
+
+static void *say_when_spinning(void *argument) {
+    while (rounds == 0) {
+        usleep(1000);
+    }
+    say("in C\n");
+    return argument;
+}
+
+/* Has another thread say when `spin` runs. */
+void announce_spin(void) {
+    pthread_t thread;
+    if (pthread_create(&thread, 0, say_when_spinning, 0) != 0 || pthread_detach(thread) != 0) {
+        abort();
+    }
+}
+
 struct sending {
     int to_itself;
     int count;
@@ -95,10 +122,9 @@ void signalled_from_a_thread(int to_itself, int count) {
 }
 /* Acknowledge delivery after the runtime's handler, on the Java thread. */
 static struct sigaction watched[NSIG];
-static pid_t java_thread;
+static pthread_t java_thread;
 static int gate_collection;
 static int gate_allocation;
-static unsigned allocations;
 
 static void observed(int signal, siginfo_t *info, void *context) {
     int saved = errno;
@@ -108,7 +134,12 @@ static void observed(int signal, siginfo_t *info, void *context) {
     } else {
         previous->sa_handler(signal);
     }
-    if (gettid() == java_thread && info->si_code != SI_TIMER) {
+#ifdef __linux__
+    int tick = info->si_code == SI_TIMER;
+#else
+    int tick = 0;
+#endif
+    if (pthread_equal(pthread_self(), java_thread) && !tick) {
         say(signal == SIGINT ? "handled INT\n" : "handled TERM\n");
         if (write(acknowledged[1], "x", 1) != 1) {
             _exit(125);
@@ -121,7 +152,7 @@ void observe_signals(int gate) {
     if (pipe(acknowledged) != 0) {
         abort();
     }
-    java_thread = gettid();
+    java_thread = pthread_self();
     gate_collection = gate == 2;
     gate_allocation = gate == 3;
     int signals[] = {SIGHUP, SIGINT, SIGTERM};
@@ -155,6 +186,7 @@ void merged_signals(void) {
     forever();
 }
 
+#ifdef __linux__
 /* LD_PRELOAD runs this before the executable has installed its runtime handlers. */
 __attribute__((constructor)) static void before_main(void) {
     const char *image = getenv("SIGNAL_BEFORE_MAIN");
@@ -182,6 +214,8 @@ void free(void *allocation) {
     }
 }
 
+static unsigned allocations;
+
 /* The first large array is the input; the second is the sort's workspace. */
 extern void *__libc_calloc(size_t count, size_t size);
 extern void *__interceptor_calloc(size_t count, size_t size) __attribute__((weak));
@@ -196,3 +230,4 @@ void *calloc(size_t count, size_t size) {
     }
     return allocation;
 }
+#endif

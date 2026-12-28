@@ -18,6 +18,8 @@ public class ForeignCallSignals {
 
     static final MethodHandle OBSERVE =
             handle("observe_signals", FunctionDescriptor.ofVoid(JAVA_INT));
+    static final MethodHandle ANNOUNCE_SPIN = handle("announce_spin", FunctionDescriptor.ofVoid());
+    static final MethodHandle SPIN = handle("spin", FunctionDescriptor.ofVoid());
     static final MethodHandle MERGED = handle("merged_signals", FunctionDescriptor.ofVoid());
 
     static MethodHandle handle(String name, FunctionDescriptor descriptor) {
@@ -49,6 +51,10 @@ public class ForeignCallSignals {
             case "equal" -> FOREVER.invokeExact(); // equal in main
             case "stuck" -> FOREVER.invokeExact(); // stuck in main
             case "deep" -> DEEP.invokeExact(900_000L); // deep in main
+            case "frameless" -> {
+                ANNOUNCE_SPIN.invokeExact();
+                SPIN.invokeExact(); // spinning in main
+            }
             case "exitStuck" -> System.exit(3);
             case "loading" -> System.load(System.getenv("FOREIGN_HANGS"));
             case "thread" -> THREAD.invokeExact(0, 2); // sent in main
