@@ -10,7 +10,7 @@ use brolga_frontend::{
         ByteOrder, DispatchCall, ElemKind, JavaBinOpKind, JavaCmpPred, JavaUnaryOpKind, NativeKind,
         ReceiverRule,
     },
-    mangle_method_symbol,
+    mangle_class_meta_symbol, mangle_method_symbol,
 };
 use brolga_rt::RemovedCheck;
 use brolga_rt::gc::{
@@ -286,6 +286,7 @@ pub(super) struct ModuleCodegenState {
     /// The interface id and itable slot of each interface some emitted itable holds, by the
     /// symbol of the interface's `ClassMeta`.
     pub itable_slots: FxHashMap<String, (u32, usize)>,
+    pub interface_test_slots: FxHashMap<u32, usize>,
     /// The itable `main` installs in the runtime's `Class` record, and its length, in a program
     /// that needs one.
     pub class_itable: Option<(DataId, usize)>,
@@ -3040,16 +3041,90 @@ impl EmitCranelift for JrtCheckCastArrayOp {
     }
 }
 
+/// Branches on interface membership using the same slot assignment as dispatch. The
+/// length guard precedes the entry load: unrelated classes can have shorter tables.
+fn emit_interface_test(
+    cx: &mut CodegenCx<'_, '_>,
+    obj: ClifValue,
+    interface_id: u32,
+    matched: ClifBlock,
+    failed: ClifBlock,
+) {
+    let runtime_class =
+        interface_id == brolga_rt::SERIALIZABLE_INTERFACE_ID && cx.state.class_itable.is_none();
+    let slot = cx.state.interface_test_slots.get(&interface_id).copied();
+    if slot.is_none() && !runtime_class {
+        cx.builder.ins().jump(failed, &[]);
+        return;
+    }
+    let ptr_ty = cx.ptr_ty();
+    let trusted = MemFlagsData::trusted();
+    let meta = cx
+        .builder
+        .ins()
+        .load(ptr_ty, trusted, obj, OBJECT_CLASS_META_OFFSET);
+    if runtime_class {
+        // The runtime's default Class table is independent of the program's slots.
+        let symbol = mangle_class_meta_symbol("java/lang/Class");
+        let data = *cx
+            .state
+            .meta_datas
+            .get(&symbol)
+            .expect("Class metadata is declared for every program");
+        let class = cx.data_address(data);
+        let is_class = cx.builder.ins().icmp(IntCC::Equal, meta, class);
+        let table = cx.builder.create_block();
+        cx.builder.ins().brif(is_class, matched, &[], table, &[]);
+        cx.builder.switch_to_block(table);
+    }
+    let Some(slot) = slot else {
+        cx.builder.ins().jump(failed, &[]);
+        return;
+    };
+    let len = cx
+        .builder
+        .ins()
+        .load(types::I32, trusted, meta, CLASS_META_ITABLE_LEN_OFFSET);
+    let entry = cx.builder.create_block();
+    let fits = emit_slot_in_table(&mut cx.builder, len, slot);
+    cx.builder.ins().brif(fits, entry, &[], failed, &[]);
+    cx.builder.switch_to_block(entry);
+    let table = cx
+        .builder
+        .ins()
+        .load(ptr_ty, trusted, meta, CLASS_META_ITABLE_OFFSET);
+    let id = cx.builder.ins().load(
+        types::I32,
+        trusted,
+        table,
+        offset_i32(slot * ITABLE_ENTRY_SIZE + ITABLE_ENTRY_ID_OFFSET),
+    );
+    let hit = cx
+        .builder
+        .ins()
+        .icmp_imm_u(IntCC::Equal, id, i64::from(interface_id));
+    cx.builder.ins().brif(hit, matched, &[], failed, &[]);
+}
+
 #[op_interface_impl]
 impl EmitCranelift for JrtInstanceOfInterfaceOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
         let obj = cx.operand(self, 0);
-        let id_val = cx
-            .builder
-            .ins()
-            .iconst(types::I32, i64::from(self.interface_id(cx.ctx)));
-        let res = cx.call_runtime_helper("jrt_instanceof_interface", &[obj, id_val], types::I32)?;
-        cx.value_map.insert(self.get_result(cx.ctx), res);
+        let test = cx.builder.create_block();
+        let yes = cx.builder.create_block();
+        let no = cx.builder.create_block();
+        let merge = cx.builder.create_block();
+        cx.builder.append_block_param(merge, types::I32);
+        cx.builder.ins().brif(obj, test, &[], no, &[]);
+        cx.builder.switch_to_block(test);
+        emit_interface_test(cx, obj, self.interface_id(cx.ctx), yes, no);
+        for (block, value) in [(yes, 1), (no, 0)] {
+            cx.builder.switch_to_block(block);
+            let value = cx.builder.ins().iconst(types::I32, value);
+            cx.builder.ins().jump(merge, &[BlockArg::Value(value)]);
+        }
+        cx.builder.switch_to_block(merge);
+        cx.bind(self.get_result(cx.ctx), cx.builder.block_params(merge)[0]);
         Ok(())
     }
 }
@@ -3057,17 +3132,26 @@ impl EmitCranelift for JrtInstanceOfInterfaceOp {
 #[op_interface_impl]
 impl EmitCranelift for JrtCheckCastInterfaceOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
-        let ptr_ty = cx.ptr_ty();
         let obj = cx.operand(self, 0);
-        let id_val = cx
+        let test = cx.builder.create_block();
+        let fail = cx.builder.create_block();
+        let ok = cx.builder.create_block();
+        cx.builder.set_cold_block(fail);
+        cx.builder.ins().brif(obj, test, &[], ok, &[]);
+        cx.builder.switch_to_block(test);
+        emit_interface_test(cx, obj, self.interface_id(cx.ctx), ok, fail);
+        cx.builder.switch_to_block(fail);
+        let id = cx
             .builder
             .ins()
             .iconst(types::I32, i64::from(self.interface_id(cx.ctx)));
         let meta = cx.meta_addr(&self.meta(cx.ctx), "interface meta")?;
-        let res =
-            cx.call_runtime_helper("jrt_checkcast_interface", &[obj, id_val, meta], ptr_ty)?;
-        cx.bind(self.get_result(cx.ctx), res);
-        cx.mark_may_have_thrown();
+        let ptr_ty = cx.ptr_ty();
+        cx.call_runtime_helper("jrt_checkcast_interface", &[obj, id, meta], ptr_ty)?;
+        let handler = cx.throw_target();
+        cx.builder.ins().jump(handler, &[]);
+        cx.builder.switch_to_block(ok);
+        cx.bind(self.get_result(cx.ctx), obj);
         Ok(())
     }
 }

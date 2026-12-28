@@ -757,6 +757,7 @@ fn emit_to_module<M: Module>(
         },
         dispatch_sites: 0,
         itable_slots: FxHashMap::default(),
+        interface_test_slots: FxHashMap::default(),
         class_itable: None,
         check_names: FxHashMap::default(),
         internal_funcs: FxHashMap::default(),
@@ -951,6 +952,11 @@ fn emit_to_module<M: Module>(
             let slot = slots.slot(il.interface_id)?;
             Some((mangle_class_meta_symbol(name), (il.interface_id, slot)))
         })
+        .collect();
+    state.interface_test_slots = state
+        .itable_slots
+        .values()
+        .map(|&(id, slot)| (id, slot))
         .collect();
     state.class_itable = emit_all_class_metadata(
         module,
@@ -3720,6 +3726,7 @@ mod tests {
             dispatch_traps: FxHashMap::default(),
             dispatch_sites: 0,
             itable_slots: FxHashMap::default(),
+            interface_test_slots: FxHashMap::default(),
             class_itable: None,
             check_names: FxHashMap::default(),
             internal_funcs: FxHashMap::default(),
