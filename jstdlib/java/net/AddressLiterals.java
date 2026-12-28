@@ -178,8 +178,12 @@ final class AddressLiterals {
             return new Inet6Address(null, bytes, (int) number, true);
         }
         Inet6Address unscoped = new Inet6Address(null, bytes, 0, false);
-        int kind = unscoped.isLinkLocalAddress() ? 1 : unscoped.isSiteLocalAddress() ? 2 : 0;
-        int found = NativeInterfaces.scope(zone.getBytes(StandardCharsets.UTF_8), kind);
+        int found = NativeInterfaces.scope(
+                zone.getBytes(StandardCharsets.UTF_8), unscoped.scopeKind());
+        // A program of IPv4 only has no scopes (fixture `NetworkInterfaces`).
+        if (found > 0 && InetAddress.IPV4_ONLY) {
+            found = -2;
+        }
         if (found == -1) {
             throw new UnknownHostException("no such interface " + zone);
         }

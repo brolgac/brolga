@@ -1,69 +1,282 @@
-//! The interface a scoped IPv6 literal names, which every Unix answers alike.
+//! The machine's network interfaces, as `getifaddrs` lists them.
+//!
+//! [`jrt_interfaces_list`] keeps one record for each link, IPv4 address and IPv6 address, in the
+//! system's order: its kind, the length of its name, the name, its flags, then for a link its
+//! number, its MTU and its hardware address with that one's length, for an IPv4 address its 4
+//! bytes, prefix length and broadcast address, and for an IPv6 address its 16 bytes and prefix
+//! length. Numbers are big-endian.
 
-use std::{ffi::CString, ptr};
+use std::{
+    cell::Cell,
+    ffi::{CStr, CString},
+    ptr,
+};
 
-use crate::gc::{ARRAY_PAYLOAD_OFFSET, JrtArrayHeader, JrtObjectHeader};
+use super::{entries::payload, names::fill};
+use crate::{gc::JrtObjectHeader, platform};
 
-/// No interface has the name.
+/// No interface with an address has the name.
 const NO_INTERFACE: i32 = -1;
 /// The interface has no address of the kind asked for.
 const NO_SCOPE: i32 = -2;
 
-/// The scope id an address gets from the interface `name`. A link-local (`kind` 1) or site-local
-/// (`kind` 2) address takes the one of the interface's own address of that kind; any other
-/// (`kind` 0) takes the interface's number.
+const LINK: u8 = 0;
+const IPV4: u8 = 1;
+const IPV6: u8 = 2;
+
+/// The flags of a record, which the library reads.
+const RUNNING: u8 = 1;
+const LOOPBACK: u8 = 2;
+const POINT_TO_POINT: u8 = 4;
+const BROADCAST: u8 = 8;
+const MULTICAST: u8 = 16;
+
+/// The bytes of a hardware address that the library gives.
+const HARDWARE: usize = 6;
+
+thread_local! {
+    static LIST: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+}
+
+/// Calls `visit` with each entry of `getifaddrs`: its name, itself and its address's family, or
+/// `None` for an entry without an address.
+fn each(mut visit: impl FnMut(&CStr, &libc::ifaddrs, Option<i32>)) -> Result<(), i32> {
+    let mut list = ptr::null_mut();
+    // SAFETY: The pointer is to a live local.
+    if unsafe { libc::getifaddrs(&mut list) } != 0 {
+        return Err(crate::net::sys::errno());
+    }
+    let mut next = list;
+    // SAFETY: The list is `getifaddrs`' until it is freed, and each entry's name ends in a zero.
+    unsafe {
+        while let Some(entry) = next.as_ref() {
+            next = entry.ifa_next;
+            let family = entry
+                .ifa_addr
+                .as_ref()
+                .map(|address| i32::from(address.sa_family));
+            visit(CStr::from_ptr(entry.ifa_name), entry, family);
+        }
+        libc::freeifaddrs(list);
+    }
+    Ok(())
+}
+
+/// The scope id an address gets from the interface `name`, which is the interface's number. A
+/// link-local (`kind` 1) or site-local (`kind` 2) address needs an address of that kind on the
+/// interface, any other (`kind` 0) any IPv6 address.
 ///
 /// # Safety
 ///
 /// `name` must be a live `byte[]`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_interface_scope(name: *mut JrtObjectHeader, kind: i32) -> i32 {
-    // SAFETY: The caller's; every array begins with this header, and its payload follows.
-    let bytes = unsafe {
-        let length = (*name.cast::<JrtArrayHeader>()).length;
-        std::slice::from_raw_parts(
-            name.cast::<u8>().add(ARRAY_PAYLOAD_OFFSET),
-            usize::try_from(length).expect("an array's length is not negative"),
-        )
-    };
+    // SAFETY: The caller's.
+    let (at, length) = unsafe { payload(name) };
+    // SAFETY: The payload has the array's length.
+    let bytes = unsafe { std::slice::from_raw_parts(at.as_ptr(), length) };
     let Ok(name) = CString::new(bytes) else {
         return NO_INTERFACE;
     };
-    // SAFETY: The name ends in a zero.
-    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
-    if index == 0 {
-        return NO_INTERFACE;
-    }
-    if kind == 0 {
-        return i32::try_from(index).expect("a small number");
-    }
-    let mut list = ptr::null_mut();
-    // SAFETY: The pointer is to a live local.
-    if unsafe { libc::getifaddrs(&mut list) } != 0 {
-        return NO_SCOPE;
-    }
-    let mut found = NO_SCOPE;
-    let mut next = list;
-    // SAFETY: The list is `getifaddrs`' until it is freed. Each entry's name ends in a zero, and
-    // an address of the family `AF_INET6` is a `sockaddr_in6`.
-    unsafe {
-        while let Some(entry) = next.as_ref() {
-            next = entry.ifa_next;
-            if entry.ifa_addr.is_null()
-                || i32::from((*entry.ifa_addr).sa_family) != libc::AF_INET6
-                || std::ffi::CStr::from_ptr(entry.ifa_name) != name.as_c_str()
-            {
-                continue;
-            }
-            let address = &*entry.ifa_addr.cast::<libc::sockaddr_in6>();
+    let mut known = false;
+    let mut matches = false;
+    let listed = each(|entry_name, entry, family| {
+        if entry_name != name.as_c_str() {
+            return;
+        }
+        known |= matches!(family, Some(libc::AF_INET | libc::AF_INET6));
+        if family == Some(libc::AF_INET6) {
+            // SAFETY: An address of the family `AF_INET6` is a `sockaddr_in6`.
+            let address = unsafe { &*entry.ifa_addr.cast::<libc::sockaddr_in6>() };
             let [first, second, ..] = address.sin6_addr.s6_addr;
             let local = if kind == 1 { 0x80 } else { 0xc0 };
-            if first == 0xfe && second & 0xc0 == local {
-                found = i32::try_from(address.sin6_scope_id).expect("a small number");
-                break;
+            matches |= kind == 0 || first == 0xfe && second & 0xc0 == local;
+        }
+    });
+    if listed.is_err() || !known {
+        return NO_INTERFACE;
+    }
+    if !matches {
+        return NO_SCOPE;
+    }
+    // SAFETY: The name ends in a zero.
+    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    i32::try_from(index).expect("a small number")
+}
+
+/// The number of bits set in a netmask, as the length of the prefix it keeps.
+fn prefix(mask: &[u8]) -> u8 {
+    let bits: u32 = mask.iter().map(|byte| byte.count_ones()).sum();
+    u8::try_from(bits).expect("an address has at most 128 bits")
+}
+
+/// The number of the link `name`, its MTU and its hardware address, empty when it has none.
+#[cfg(target_os = "linux")]
+fn link(name: &CStr, entry: &libc::ifaddrs) -> (u32, i32, Vec<u8>) {
+    // SAFETY: An address of the family `AF_PACKET` is a `sockaddr_ll`.
+    let address = unsafe { &*entry.ifa_addr.cast::<libc::sockaddr_ll>() };
+    // As `SIOCGIFHWADDR` gives it: a shorter address is padded with zeros.
+    let mut hardware = vec![0; HARDWARE];
+    let length = usize::from(address.sll_halen).min(HARDWARE);
+    hardware[..length].copy_from_slice(&address.sll_addr[..length]);
+    // SAFETY: The name ends in a zero.
+    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    (index, mtu(name), hardware)
+}
+
+/// The MTU, which `netdevice(7)` gives through a socket of any family, and -1 for an interface
+/// that has gone.
+#[cfg(target_os = "linux")]
+fn mtu(name: &CStr) -> i32 {
+    let Ok(socket) = std::os::unix::net::UnixDatagram::unbound() else {
+        return -1;
+    };
+    // SAFETY: An all-zero `ifreq` is a valid one.
+    let mut request: libc::ifreq = unsafe { std::mem::zeroed() };
+    // The last byte stays zero.
+    let room = request.ifr_name.len() - 1;
+    for (to, from) in request.ifr_name[..room].iter_mut().zip(name.to_bytes()) {
+        *to = from.cast_signed() as libc::c_char;
+    }
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&socket);
+    // SAFETY: `SIOCGIFMTU` reads the name of a live `ifreq` and writes its MTU.
+    if unsafe { libc::ioctl(fd, libc::SIOCGIFMTU, &raw mut request) } != 0 {
+        return -1;
+    }
+    // SAFETY: The call set this member.
+    unsafe { request.ifr_ifru.ifru_mtu }
+}
+
+/// As on Linux. macOS gives all three in the link's own entry (`getifaddrs(3)`).
+#[cfg(target_os = "macos")]
+fn link(_: &CStr, entry: &libc::ifaddrs) -> (u32, i32, Vec<u8>) {
+    let address = entry.ifa_addr.cast::<libc::sockaddr_dl>();
+    // SAFETY: An address of the family `AF_LINK` is a `sockaddr_dl`, whose data holds the name
+    // and then the hardware address, and may be longer than the declared array.
+    let (index, hardware) = unsafe {
+        let data = (&raw const (*address).sdl_data).cast::<u8>();
+        let at = data.add(usize::from((*address).sdl_nlen));
+        let length = usize::from((*address).sdl_alen).min(HARDWARE);
+        (
+            u32::from((*address).sdl_index),
+            std::slice::from_raw_parts(at, length).to_vec(),
+        )
+    };
+    // SAFETY: The data of an `AF_LINK` entry is null or an `if_data`.
+    let data = unsafe { entry.ifa_data.cast::<libc::if_data>().as_ref() };
+    let mtu = data.map_or(-1, |data| data.ifi_mtu.cast_signed());
+    let hardware = if hardware.len() == HARDWARE {
+        hardware
+    } else {
+        Vec::new()
+    };
+    (index, mtu, hardware)
+}
+
+#[cfg(target_os = "linux")]
+const LINK_FAMILY: i32 = libc::AF_PACKET;
+#[cfg(target_os = "macos")]
+const LINK_FAMILY: i32 = libc::AF_LINK;
+
+fn flags(system: u32) -> u8 {
+    let has = |flag: i32| system & flag.cast_unsigned() != 0;
+    let mut flags = 0;
+    for (set, flag) in [
+        (has(libc::IFF_UP) && has(libc::IFF_RUNNING), RUNNING),
+        (has(libc::IFF_LOOPBACK), LOOPBACK),
+        (has(libc::IFF_POINTOPOINT), POINT_TO_POINT),
+        (has(libc::IFF_BROADCAST), BROADCAST),
+        (has(libc::IFF_MULTICAST), MULTICAST),
+    ] {
+        if set {
+            flags |= flag;
+        }
+    }
+    flags
+}
+
+/// Appends the record of one entry, or nothing for a family the library does not list.
+fn record(into: &mut Vec<u8>, name: &CStr, entry: &libc::ifaddrs, family: i32) {
+    let kind = match family {
+        LINK_FAMILY => LINK,
+        libc::AF_INET => IPV4,
+        libc::AF_INET6 => IPV6,
+        _ => return,
+    };
+    let text = name.to_bytes();
+    into.push(kind);
+    into.push(u8::try_from(text.len()).expect("an interface's name is short"));
+    into.extend_from_slice(text);
+    into.push(flags(entry.ifa_flags));
+    match kind {
+        LINK => {
+            let (index, mtu, hardware) = link(name, entry);
+            into.extend_from_slice(&index.to_be_bytes());
+            into.extend_from_slice(&mtu.to_be_bytes());
+            into.push(u8::try_from(hardware.len()).expect("six bytes"));
+            into.extend_from_slice(&hardware);
+        }
+        IPV4 => {
+            // SAFETY: An address of the family `AF_INET` is a `sockaddr_in`, as are its netmask
+            // and broadcast address.
+            unsafe {
+                let address = &*entry.ifa_addr.cast::<libc::sockaddr_in>();
+                into.extend_from_slice(&address.sin_addr.s_addr.to_ne_bytes());
+                let mask = entry.ifa_netmask.cast::<libc::sockaddr_in>().as_ref();
+                into.push(mask.map_or(0, |mask| prefix(&mask.sin_addr.s_addr.to_ne_bytes())));
+                #[cfg(target_os = "linux")]
+                let other = entry.ifa_ifu;
+                #[cfg(target_os = "macos")]
+                let other = entry.ifa_dstaddr;
+                // The same field holds the peer of a point-to-point link.
+                let broadcast = other
+                    .cast::<libc::sockaddr_in>()
+                    .as_ref()
+                    .filter(|_| flags(entry.ifa_flags) & BROADCAST != 0)
+                    .map_or(0, |broadcast| broadcast.sin_addr.s_addr);
+                into.extend_from_slice(&broadcast.to_ne_bytes());
             }
         }
-        libc::freeifaddrs(list);
+        _ => {
+            // SAFETY: An address of the family `AF_INET6` is a `sockaddr_in6`, as is its netmask.
+            unsafe {
+                let address = &*entry.ifa_addr.cast::<libc::sockaddr_in6>();
+                into.extend_from_slice(&address.sin6_addr.s6_addr);
+                let mask = entry.ifa_netmask.cast::<libc::sockaddr_in6>().as_ref();
+                into.push(mask.map_or(0, |mask| prefix(&mask.sin6_addr.s6_addr)));
+            }
+        }
     }
-    found
+}
+
+/// Reads the interfaces and keeps their records for [`jrt_interfaces_copy`]. Returns their
+/// length, or a negated error number.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_interfaces_list() -> i32 {
+    let mut records = Vec::new();
+    let listed = each(|name, entry, family| {
+        if let Some(family) = family {
+            record(&mut records, name, entry, family);
+        }
+    });
+    match listed {
+        Ok(()) => {
+            let length = i32::try_from(records.len()).expect("a short list");
+            LIST.set(records);
+            length
+        }
+        Err(error) => -platform::translate_errno(error),
+    }
+}
+
+/// Copies what [`jrt_interfaces_list`] read into an array of its length.
+///
+/// # Safety
+///
+/// `into` must be a live `byte[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_interfaces_copy(into: *mut JrtObjectHeader) {
+    let records = LIST.take();
+    // SAFETY: The caller's, and the library asks for an array of this length.
+    unsafe { fill(into, &records) };
 }

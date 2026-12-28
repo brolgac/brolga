@@ -256,6 +256,32 @@ final class SocketHandle {
             StandardSocketOptions.IP_TOS);
     }
 
+    private static final int ECHO_PORT = 7;
+
+    /** The work of {@link InetAddress#isReachable}: one connect from {@code from}, if any. */
+    static boolean reaches(InetAddress to, InetAddress from, int ttl, int timeout)
+            throws IOException {
+        if (InetAddress.IPV4_ONLY && to instanceof Inet6Address) {
+            return false;
+        }
+        SocketHandle socket = new SocketHandle();
+        try {
+            if (ttl > 0) {
+                socket.setOption(NativeSockets.HOPS, ttl);
+            }
+            if (from != null) {
+                check(NativeSockets.bind(socket.handle(), from.address, 0, scope(from)));
+            }
+            // A connect takes 0 for no limit. With 1 it still looks once before it gives up.
+            // An interrupt ends this on no thread, unlike a connect (fixture `InterfaceReachWaits`).
+            int result = NativeSockets.connect(socket.handle(), to.address, ECHO_PORT, scope(to),
+                    Math.max(timeout, 1), false);
+            return result == 0 || result == -NativeSockets.ECONNREFUSED;
+        } finally {
+            socket.close();
+        }
+    }
+
     static final int LONGEST_LINGER = 65535;
 
     /** The runtime's number of an option a socket has. */

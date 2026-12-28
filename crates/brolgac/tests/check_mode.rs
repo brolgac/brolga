@@ -1423,6 +1423,50 @@ fn check_mode_cli_text_and_json_layout() {
 
 /// A check's JSON report and text list the same findings in the same order, with the same name and
 /// place.
+/// The target exists only in a compiler for x86-64.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn a_build_for_windows_refuses_sockets_and_the_list_of_network_interfaces() {
+    for (name, body, refused) in [
+        ("Connects", "new java.net.Socket(\"192.0.2.1\", 9);", true),
+        (
+            "Lists",
+            "java.net.NetworkInterface.getNetworkInterfaces();",
+            true,
+        ),
+        (
+            "Names",
+            "System.out.println(java.net.InetAddress.ofLiteral(\"fe80::1%7\"));",
+            false,
+        ),
+    ] {
+        let sources = tempfile::tempdir().expect("a temporary folder");
+        let source = sources.path().join(format!("{name}.java"));
+        fs::write(
+            &source,
+            format!("class {name} {{ static void main() throws Exception {{ {body} }} }}"),
+        )
+        .expect("a source file");
+        let (classes, _paths) = compile_java_sources(&[source], &[]);
+        let check = Command::new(env!("CARGO_BIN_EXE_brolgac"))
+            .args(["--no-project", "--check", "--target=x86_64-pc-windows-gnu"])
+            .arg("--stdlib")
+            .arg(stdlib_classes_dir())
+            .arg(format!("--main={name}"))
+            .arg("-cp")
+            .arg(classes.path())
+            .output()
+            .expect("brolgac runs");
+        let report = String::from_utf8(check.stdout).expect("the report is UTF-8");
+        assert!(report.contains("Program classes: 1/1"), "{name}: {report}");
+        assert_eq!(
+            report.contains("SocketsUnsupported"),
+            refused,
+            "{name}: {report}"
+        );
+    }
+}
+
 #[test]
 fn check_json_and_text_list_the_same_findings() {
     let (workdir, _paths, _bins) = compile_check_gaps_without_missing_dep();

@@ -5777,6 +5777,18 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             MayThrow::No,
         )
         .never_allocates(),
+        rt0(
+            "jrt_interfaces_list",
+            net::jrt_interfaces_list,
+            MayThrow::No,
+        )
+        .never_allocates(),
+        rt1(
+            "jrt_interfaces_copy",
+            net::jrt_interfaces_copy,
+            MayThrow::No,
+        )
+        .never_allocates(),
         rt2("jrt_names_lookup", net::jrt_names_lookup, MayThrow::No)
             .switching()
             .never_allocates(),

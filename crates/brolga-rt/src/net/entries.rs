@@ -8,9 +8,9 @@ use std::{
 };
 
 use super::{
-    CLOSED, INTERRUPTED, OPTION_FAILED, OPTION_KEEP_ALIVE, OPTION_LINGER, OPTION_NO_DELAY,
-    OPTION_OOB_INLINE, OPTION_RECEIVE_BUFFER, OPTION_REUSE_ADDRESS, OPTION_REUSE_PORT,
-    OPTION_SEND_BUFFER, OPTION_TRAFFIC_CLASS, TIMED_OUT, blocking, sys,
+    CLOSED, INTERRUPTED, OPTION_FAILED, OPTION_HOPS, OPTION_KEEP_ALIVE, OPTION_LINGER,
+    OPTION_NO_DELAY, OPTION_OOB_INLINE, OPTION_RECEIVE_BUFFER, OPTION_REUSE_ADDRESS,
+    OPTION_REUSE_PORT, OPTION_SEND_BUFFER, OPTION_TRAFFIC_CLASS, TIMED_OUT, blocking, sys,
 };
 use crate::{
     gc::{ARRAY_PAYLOAD_OFFSET, JrtArrayHeader, JrtObjectHeader},
@@ -542,6 +542,14 @@ fn set_traffic_class(fd: RawFd, dual: bool, value: i32) -> Result<(), Errno> {
     four
 }
 
+/// Sets how many hops a socket's packets may take, on a dual-stack socket for both families.
+fn set_hops(fd: RawFd, dual: bool, hops: i32) -> Result<(), Errno> {
+    if dual {
+        sys::set_option(fd, libc::IPPROTO_IPV6, libc::IPV6_UNICAST_HOPS, hops)?;
+    }
+    sys::set_option(fd, libc::IPPROTO_IP, libc::IP_TTL, hops)
+}
+
 /// The size to ask for where Java code asks for a buffer of `size` bytes on macOS: the JVM keeps
 /// a receive buffer at 1 KiB or more, and every buffer within four fifths of the `largest` one
 /// that the system allows (`tests/probes/SocketLimitsProbe.java`).
@@ -558,6 +566,7 @@ pub extern "C" fn jrt_net_set_option(handle: i64, which: i32, value: i32) -> i32
         Err(code) => return code,
     };
     status(match which {
+        OPTION_HOPS => set_hops(on.fd, dual, value),
         OPTION_LINGER => sys::set_linger(on.fd, (value >= 0).then_some(value)),
         OPTION_TRAFFIC_CLASS => set_traffic_class(on.fd, dual, value),
         #[cfg(target_os = "macos")]

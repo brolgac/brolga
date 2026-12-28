@@ -2395,6 +2395,55 @@ fn a_local_name_and_an_unknown_one_are_looked_up_as_on_openjdk() {
     assert_fixture_parity_all_modes("SocketLocalNames", &[]);
 }
 
+/// The machine's own interfaces, which say more on a machine with several.
+#[test]
+fn network_interfaces_are_listed_as_on_openjdk() {
+    assert_fixture_parity_all_modes("NetworkInterfaces", &[]);
+}
+
+/// A machine with aliases, broadcast addresses, a tunnel, interfaces that are down and one with no
+/// address, listed also for IPv4 alone and in the last run with an interface that goes.
+#[test]
+fn several_interfaces_are_listed_in_order_and_one_that_goes_as_on_openjdk() {
+    if on_linux("needs a macOS port: the interfaces are stood in for with `LD_PRELOAD`") {
+        assert_preload_parity(
+            "NetworkInterfaces",
+            include_str!("interfaces.c"),
+            &[&["order"], &["order", "ipv4"], &["order", "gone"]],
+            &[],
+            |_| {},
+        );
+    }
+}
+
+#[test]
+fn addresses_are_reachable_as_on_openjdk() {
+    assert_fixture_parity_all_modes("InterfaceReach", &[]);
+    if on_linux("needs a macOS port: the interfaces are stood in for with `LD_PRELOAD`") {
+        assert_preload_parity(
+            "InterfaceReach",
+            include_str!("interfaces.c"),
+            &[&[]],
+            &[],
+            |_| {},
+        );
+    }
+}
+
+/// Waits for a host that answers nothing, beside a thread that keeps running and interrupts.
+#[test]
+fn a_reachability_test_keeps_its_time_limit_as_on_openjdk() {
+    if on_linux("needs a macOS port: the echo port is stalled with `LD_PRELOAD`") {
+        assert_preload_parity(
+            "InterfaceReachWaits",
+            include_str!("stalled_echo.c"),
+            &[&[]],
+            &[],
+            |_| {},
+        );
+    }
+}
+
 /// Builds the library of `source` in `dir`, and returns the environment that puts it in front of
 /// the system.
 fn preload_environment(dir: &Path, source: &str) -> Vec<(&'static str, String)> {

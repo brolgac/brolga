@@ -61,8 +61,54 @@ public final class Inet6Address extends InetAddress {
         return six;
     }
 
+    /** As {@link InetAddress#getByAddress(String, byte[])}, but a mapped address stays one. */
+    public static Inet6Address getByAddress(String host, byte[] addr, int scopeId)
+            throws UnknownHostException {
+        checkLength(addr);
+        return new Inet6Address(host, addr.clone(), Math.max(scopeId, 0), scopeId >= 0);
+    }
+
+    public static Inet6Address getByAddress(String host, byte[] addr, NetworkInterface nif)
+            throws UnknownHostException {
+        checkLength(addr);
+        Inet6Address unscoped = new Inet6Address(host, addr.clone(), 0, false);
+        if (nif == null) {
+            return unscoped;
+        }
+        int kind = unscoped.scopeKind();
+        for (InetAddress bound : nif.addresses()) {
+            if (bound instanceof Inet6Address six && (kind == 0 || six.scopeKind() == kind)) {
+                return new Inet6Address(host, unscoped.address, six.scope, true, nif.getName());
+            }
+        }
+        throw new UnknownHostException("no scope_id found");
+    }
+
+    private static void checkLength(byte[] addr) throws UnknownHostException {
+        if (addr == null || addr.length != BYTES) {
+            throw new UnknownHostException("addr is of illegal length");
+        }
+    }
+
+    /** 1 for a link-local address, 2 for a site-local one, 0 for any other. */
+    int scopeKind() {
+        return isLinkLocalAddress() ? 1 : isSiteLocalAddress() ? 2 : 0;
+    }
+
     public int getScopeId() {
         return scope;
+    }
+
+    /** The interface the scope was named by, and null for a number or none. */
+    public NetworkInterface getScopedInterface() {
+        if (interfaceName == null) {
+            return null;
+        }
+        try {
+            return NetworkInterface.getByName(interfaceName);
+        } catch (SocketException unreadable) {
+            return null;
+        }
     }
 
     private boolean zeroUpTo(int end) {
