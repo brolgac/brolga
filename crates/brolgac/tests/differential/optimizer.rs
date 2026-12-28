@@ -5329,6 +5329,11 @@ fn selects_in<'a, const N: usize>(jrt_ir: &str, names: [&'a str; N]) -> [(&'a st
     })
 }
 
+#[test]
+fn a_local_written_and_read_in_a_small_if_matches_openjdk() {
+    assert_fixture_parity_keeping_every_body("IfSelectReads");
+}
+
 /// A signal check or a throw beside a small `if` keeps its jump.
 #[test]
 fn small_ifs_beside_polls_and_throws_match_openjdk() {
