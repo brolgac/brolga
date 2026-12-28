@@ -164,6 +164,8 @@ final class FileCopying {
         private boolean doubted;
         /** The flags of the original that lock a file, which the copy gets at the very end. */
         private int locks;
+        /** The original of a file, open for reading while the copy is held open too, or CLOSED. */
+        private int original = CLOSED;
 
         Incoming(Path name, Path target, int[] folder, boolean directory, boolean copy) {
             boolean temporary = copy && name != target;
@@ -359,6 +361,72 @@ final class FileCopying {
         }
 
         /**
+         * {@link #remove} for a file whose copying failed, with {@code out} still open on the copy
+         * and {@code in} on the original.
+         */
+        void removeUnfinished(int in, int out, Throwable failure) {
+            // A new target may have to be told from what is saved over it or written to it. The
+            // open descriptor keeps any other file from having its inode number.
+            if (name == target) {
+                identify(out);
+                original = in;
+            }
+            remove(failure);
+            original = CLOSED;
+        }
+
+        /**
+         * Records a file's copy again if only its times are not the recorded ones: what is at
+         * {@code name} still has the copy's number and length, holds what the original holds, and
+         * does not change while it is read. On macOS 15 a copy on ExFAT can show another time than
+         * the one recorded (issue #840). Only while the copy is held open, so that no other file
+         * has its number, and never while signals are held, because a read can switch threads.
+         *
+         * <p>An empty file stays, because a program that has just emptied it to write its own output
+         * leaves nothing else to see.
+         */
+        private boolean isRecordedAgain() {
+            long[] values = new long[NativeFiles.ATTR_SLOTS];
+            // Asked before the open, which would wait at a FIFO.
+            if (original == CLOSED || size == 0 || NativeFiles.attributesIn(startFolder, startName, values) != 0
+                    || !isAsLongAsWritten(values)) {
+                return false;
+            }
+            int reader = NativeFiles.open(startName, NativeFiles.READ | NativeFiles.NOFOLLOW);
+            if (reader < 0) {
+                return false;
+            }
+            try {
+                long[] after = new long[NativeFiles.ATTR_SLOTS];
+                if (NativeFiles.descriptorAttributes(reader, values) != 0 || !isAsLongAsWritten(values)
+                        || !startsWith(original, reader)
+                        || NativeFiles.descriptorAttributes(reader, after) != 0 || !isAsLongAsWritten(after)
+                        || !hasTimesOf(values, after)) {
+                    return false;
+                }
+                written(after);
+                return true;
+            } finally {
+                NativeFiles.close(reader);
+            }
+        }
+
+        /** Whether {@code values} describe a file with the copy's number and its recorded length. */
+        private boolean isAsLongAsWritten(long[] values) {
+            return numbered && values[NativeFiles.ATTR_KIND] == NativeFiles.KIND_FILE
+                    && values[NativeFiles.ATTR_DEVICE] == device && values[NativeFiles.ATTR_INODE] == inode
+                    && values[NativeFiles.ATTR_SIZE] == size;
+        }
+
+        /** Whether two looks at one file show no write or other change between them. */
+        private static boolean hasTimesOf(long[] before, long[] after) {
+            return before[NativeFiles.ATTR_MODIFIED_SECONDS] == after[NativeFiles.ATTR_MODIFIED_SECONDS]
+                    && before[NativeFiles.ATTR_MODIFIED_NANOS] == after[NativeFiles.ATTR_MODIFIED_NANOS]
+                    && before[NativeFiles.ATTR_CHANGED_SECONDS] == after[NativeFiles.ATTR_CHANGED_SECONDS]
+                    && before[NativeFiles.ATTR_CHANGED_NANOS] == after[NativeFiles.ATTR_CHANGED_NANOS];
+        }
+
+        /**
          * Whether the file has the length of the copy, if one is recorded. On a volume such as
          * FAT32 a file saved over the copy can get its inode number and, as coarsely as the volume
          * keeps them, its times. One of the same length is still taken for the copy.
@@ -418,33 +486,43 @@ final class FileCopying {
                 failure.addSuppressed(untold());
                 return;
             }
+            // The second look comes after the first rename, which may be what changed the time.
+            if (isUntoldInPlace(failure) && (!isRecordedAgain() || isUntoldInPlace(failure))) {
+                failure.addSuppressed(untold());
+            }
+        }
+
+        /**
+         * One try of {@link #removeInPlace}. Returns whether what was there is back because it
+         * could not be told from another file, which {@code failure} does not say yet.
+         */
+        private boolean isUntoldInPlace(Throwable failure) {
             NativeFiles.holdSignals();
             try {
                 SetAside there;
                 try {
                     there = SetAside.of(folder, name, directory);
                 } catch (NoSuchFileException gone) {
-                    return;
+                    return false;
                 } catch (IOException stays) {
                     failure.addSuppressed(refused(reasonOf(stays)));
-                    return;
+                    return false;
                 }
                 Look found = lookAt(there.folder, there.asideName);
                 int rc = 0;
                 if (found == Look.SAME) {
                     rc = there.delete();
                     if (rc == 0) {
-                        return;
+                        return false;
                     }
                 }
                 if (!there.restore(failure)) {
-                    return;
+                    return false;
                 }
                 if (found == Look.SAME) {
                     failure.addSuppressed(refused(NativeFiles.message(-rc)));
-                } else if (found != Look.OTHER) {
-                    failure.addSuppressed(untold());
                 }
+                return found != Look.SAME && found != Look.OTHER;
             } finally {
                 NativeFiles.releaseSignals();
             }
@@ -1238,12 +1316,11 @@ final class FileCopying {
                 open = false;
                 check(NativeFiles.close(out), target);
             } catch (Throwable failure) {
-                // A new target may have to be told from what is saved over it or written to it. The
-                // open descriptor keeps any other file from having its inode number.
-                if (open && incoming.name == target) {
-                    incoming.identify(out);
+                if (open) {
+                    incoming.removeUnfinished(in, out, failure);
+                } else {
+                    incoming.remove(failure);
                 }
-                incoming.remove(failure);
                 throw failure;
             } finally {
                 if (open) {
@@ -1252,6 +1329,32 @@ final class FileCopying {
             }
         } finally {
             NativeFiles.close(in);
+        }
+    }
+
+    /** Whether the file {@code whole}, read from its start, begins with all that {@code start} holds. */
+    private static boolean startsWith(int whole, int start) {
+        // 0 is SEEK_SET.
+        if (NativeFiles.seek(whole, 0, 0) != 0) {
+            return false;
+        }
+        byte[] found = new byte[65536];
+        byte[] expected = new byte[found.length];
+        while (true) {
+            int count = NativeFiles.read(start, found, 0, found.length);
+            if (count <= 0) {
+                return count == 0;
+            }
+            for (int have = 0; have < count;) {
+                int n = NativeFiles.read(whole, expected, have, count - have);
+                if (n <= 0) {
+                    return false;
+                }
+                have += n;
+            }
+            if (!Arrays.equals(found, 0, count, expected, 0, count)) {
+                return false;
+            }
         }
     }
 

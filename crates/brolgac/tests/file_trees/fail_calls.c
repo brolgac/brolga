@@ -18,6 +18,9 @@
    for a file that a volume like FAT32 cannot tell from an earlier one.
    FAIL_STATX_OF fails with EIO every statx of an open file whose path contains it. AWAY_AFTER_RESTORE names a
    file that is moved to "<name>-away" as soon as it is renamed back from a temporary name.
+   WAIT_READ_OF names a file whose second read is held, and WAIT_READ_REACHED and WAIT_READ_READY do
+   for it what the others do. TIME_CHANGES_ONCE_ASIDE names a file whose modification time changes with its first rename to a
+   temporary name.
    BIRTH_FOLLOWS_MODIFIED makes statx report no creation time later than the modification time,
    as on APFS, where setting an earlier time moves the creation time back. NUMBER_TAKEN names a file
    of two inode numbers: once it is there, statx reports the second for the file that has the first,
@@ -125,6 +128,14 @@ int renameat2(int old_dir, const char *old_name, int new_dir, const char *new_na
         return -1;
     }
     int result = real(old_dir, old_name, new_dir, new_name, flags);
+    const char *drifting = getenv("TIME_CHANGES_ONCE_ASIDE");
+    static int drifted;
+    if (result == 0 && drifting && !drifted && strcmp(old_name, drifting) == 0
+        && strncmp(new_name, ".brolga-tmp-", 12) == 0) {
+        struct timespec times[2] = {{0, UTIME_OMIT}, {946684800, 0}};
+        drifted = 1;
+        utimensat(new_dir, new_name, times, AT_SYMLINK_NOFOLLOW);
+    }
     const char *restored = getenv("AWAY_AFTER_RESTORE");
     if (result == 0 && restored && strcmp(new_name, restored) == 0
         && strncmp(old_name, ".brolga-tmp-", 12) == 0) {
@@ -245,6 +256,30 @@ int fchmod(int fd, mode_t mode) {
         }
     }
     return result;
+}
+
+ssize_t read(int fd, void *to, size_t count) {
+    static int calls;
+    static ssize_t (*real)(int, void *, size_t);
+    if (!real) {
+        real = (ssize_t (*)(int, void *, size_t))dlsym(RTLD_NEXT, "read");
+    }
+    const char *held = getenv("WAIT_READ_OF");
+    if (held) {
+        char link[64], path[4096];
+        snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+        ssize_t n = readlink(link, path, sizeof path - 1);
+        path[n < 0 ? 0 : n] = 0;
+        const char *name = strrchr(path, '/');
+        if (name && strcmp(name + 1, held) == 0 && ++calls == 2) {
+            close(open(getenv("WAIT_READ_REACHED"), O_WRONLY | O_CREAT, 0600));
+            if (!wait_until_present(getenv("WAIT_READ_READY"))) {
+                errno = ETIMEDOUT;
+                return -1;
+            }
+        }
+    }
+    return real(fd, to, count);
 }
 
 /* Holds the first call that makes a folder, by either name. */
