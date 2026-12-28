@@ -19,7 +19,8 @@ public class ExplainSelectors {
         System.out.println(XMLSignatureFactory.getInstance("DOM"));
         System.out.println(Mac.getInstance("HmacSHA256"));
         System.out.println(new java.lang.ref.SoftReference<>("value").get());
-        System.out.println(java.util.concurrent.ForkJoinPool.commonPool());
+        System.out.println(java.util.concurrent.ForkJoinPool.commonPool()
+                .schedule(() -> {}, 1, java.util.concurrent.TimeUnit.SECONDS));
         System.out.println(ProcessHandle.allProcesses().count());
     }
 }

@@ -99,29 +99,34 @@ final class LockCondition implements Condition {
         long end = timed ? System.nanoTime() + Math.max(0, nanos) : 0;
         boolean throwing = false;
         boolean interrupted = false;
-        while (me.node == null) {
-            if (timed) {
-                long left = end - System.nanoTime();
-                if (left <= 0) {
-                    waiters.remove(me);
-                    break;
+        // A pool may refuse to stand in for the parking thread by throwing, with the holds given up.
+        try {
+            while (me.node == null) {
+                if (timed) {
+                    long left = end - System.nanoTime();
+                    if (left <= 0) {
+                        break;
+                    }
+                    LockSupport.parkNanos(this, left);
+                } else if (Threads.taskPool()) {
+                    WaitQueue.parkForPool(this);
+                } else {
+                    LockSupport.park(this);
                 }
-                LockSupport.parkNanos(this, left);
-            } else if (Threads.commonPool()) {
-                WaitQueue.parkForPool(this);
-            } else {
-                LockSupport.park(this);
-            }
-            if (Thread.interrupted()) {
-                if (interruptible && me.node == null) {
-                    waiters.remove(me);
-                    throwing = true;
-                    break;
+                if (Thread.interrupted()) {
+                    if (interruptible && me.node == null) {
+                        throwing = true;
+                        break;
+                    }
+                    interrupted = true;
                 }
-                interrupted = true;
             }
+        } finally {
+            if (me.node == null) {
+                waiters.remove(me);
+            }
+            holder.reacquire(holds, me.node);
         }
-        holder.reacquire(holds, me.node);
         if (throwing) {
             throw new InterruptedException();
         }

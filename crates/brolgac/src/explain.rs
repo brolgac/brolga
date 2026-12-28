@@ -1747,7 +1747,7 @@ mod tests {
                 "MissingFromLibrary",
             ),
             (
-                "java/util/concurrent/ForkJoinWorkerThread",
+                "java/util/concurrent/CountedCompleter",
                 "<init>",
                 "ForkJoin",
             ),
@@ -1786,7 +1786,7 @@ mod tests {
             1,
             "{fork_join}"
         );
-        assert!(fork_join.contains("Fork/join: missing. Planned: #342."));
+        assert!(fork_join.contains("Fork/join: partly missing. Planned: #342."));
     }
 
     #[test]

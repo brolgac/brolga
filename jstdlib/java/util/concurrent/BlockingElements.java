@@ -378,7 +378,7 @@ final class BlockingElements<E> {
                         return false;
                     }
                     LockSupport.parkNanos(owner, left);
-                } else if (Threads.commonPool()) {
+                } else if (Threads.taskPool()) {
                     Completions.park(owner, 0);
                 } else {
                     LockSupport.park(owner);

@@ -1,9 +1,13 @@
-import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.CountedCompleter;
 
-/** Missing: fork/join executors and tasks. */
+/** Missing: {@code CountedCompleter}. */
 public class ForkJoin {
     public static void main(String[] args) {
-        ForkJoinPool pool = new ForkJoinPool();
-        pool.shutdown();
+        new CountedCompleter<Void>() {
+            @Override
+            public void compute() {
+                tryComplete();
+            }
+        }.invoke();
     }
 }

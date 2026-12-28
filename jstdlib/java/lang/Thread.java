@@ -227,6 +227,10 @@ public class Thread implements Runnable {
     }
 
     public void start() {
+        startUnstarted();
+    }
+
+    private void startUnstarted() {
         if (life != UNSTARTED) {
             throw virtual ? new IllegalThreadStateException("Already started")
                     : new IllegalThreadStateException();
@@ -717,6 +721,11 @@ public class Thread implements Runnable {
         @Override
         public void dispatchUncaught(Thread thread, Throwable thrown) {
             thread.dispatchUncaught(thrown);
+        }
+
+        @Override
+        public void startThread(Thread thread) {
+            thread.startUnstarted();
         }
 
         @Override

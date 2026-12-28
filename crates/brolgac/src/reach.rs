@@ -349,6 +349,8 @@ fn analyze_from(
         unbound_natives: FxHashSet::default(),
         deferred: Vec::new(),
         holding: ProgramFacts::default(),
+        fork_join_named: false,
+        fork_join_cleared: FxHashSet::default(),
         followed: ProgramFacts::default(),
         edges: record.then(|| {
             let mut log = EdgeLog::default();
@@ -408,6 +410,7 @@ fn analyze_from(
         mut result,
         entry_findings,
         holding,
+        fork_join_named,
         edges,
         sites,
         ..
@@ -416,7 +419,7 @@ fn analyze_from(
     for fact in ProgramFact::ALL {
         assert_eq!(
             holding.holds(fact),
-            fact.triggers().iter().any(|s| result.methods.contains(s)),
+            fact.is_reached(&result.methods) || (fact == ProgramFact::ForkJoin && fork_join_named),
             "a program fact disagrees with its reachable sources: {fact:?}"
         );
     }
@@ -879,6 +882,10 @@ struct Analysis<'a> {
     deferred: Vec<(FuncOp, FxHashSet<Ptr<BasicBlock>>)>,
     /// The facts one of whose triggers is reached.
     holding: ProgramFacts,
+    /// Whether the program can get to a fork/join class from a class it names or runs code in.
+    fork_join_named: bool,
+    /// The classes `note_class` found no way from.
+    fork_join_cleared: FxHashSet<String>,
     /// The facts whose arms reachability follows: those that held when the worklist last emptied.
     followed: ProgramFacts,
     /// The edges followed, when they are recorded.
@@ -1004,17 +1011,39 @@ impl Analysis<'_> {
             }
             self.restore_cause(before);
             for fact in ProgramFact::ALL {
-                if fact.triggers().iter().any(|s| s == symbol) {
-                    if let Some(log) = &mut self.edges
-                        && !self.holding.holds(fact)
-                    {
-                        let trigger = log.id(RawNode::Method(symbol.to_owned()));
-                        log.triggers.push((fact, trigger));
-                    }
-                    self.holding.insert(fact);
+                if fact.is_triggered_by(symbol) {
+                    self.hold(fact, symbol);
                 }
             }
         }
+    }
+
+    /// Records that `fact` holds because of the method `trigger`.
+    fn hold(&mut self, fact: ProgramFact, trigger: &str) {
+        if let Some(log) = &mut self.edges
+            && !self.holding.holds(fact)
+        {
+            let trigger = log.id(RawNode::Method(trigger.to_owned()));
+            log.triggers.push((fact, trigger));
+        }
+        self.holding.insert(fact);
+    }
+
+    /// Makes the fork/join fact hold if the program can get from `class` to a fork/join class.
+    fn note_class(&mut self, class: &str) {
+        if self.fork_join_named
+            || !program_facts::leads_to_fork_join(self.metadata, class, &mut self.fork_join_cleared)
+        {
+            return;
+        }
+        self.fork_join_named = true;
+        // A root is initialized before any function is scanned.
+        let trigger = if self.current_func.is_empty() {
+            self.metadata.entry_symbol.clone()
+        } else {
+            self.current_func.clone()
+        };
+        self.hold(ProgramFact::ForkJoin, &trigger);
     }
 
     /// Marks `class` initialized, with what the JVM initializes before it (JVMS §5.5): for a
@@ -1025,6 +1054,8 @@ impl Analysis<'_> {
         if !self.result.initialized.insert(class.to_owned()) {
             return;
         }
+        // Code in a class can get it without naming it, from a stack frame or a lookup.
+        self.note_class(class);
         let Some(info) = self.metadata.get(class) else {
             return;
         };
@@ -1365,6 +1396,9 @@ impl Analysis<'_> {
             || Operation::get_op::<JavaInvokeStaticOp>(op, ctx).is_some_and(|call| {
                 call.owner(ctx) == NATIVE_LIBRARIES && call.name(ctx) == "open"
             });
+        if let Some(class) = program_facts::named_class(ctx, op) {
+            self.note_class(&class);
+        }
         if program_facts::query_fact(ctx, op).is_some() {
             // Answered by the compiler: `prune` folds each branch on it.
             program_facts::assert_query_branches(ctx, op);

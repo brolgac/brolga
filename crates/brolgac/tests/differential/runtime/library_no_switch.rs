@@ -250,6 +250,7 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/util/ArrayDeque.remove",
             "java/util/ArrayDeque.remove",
             "java/util/concurrent/locks/LockCondition$Holder.reacquire",
+            "java/util/concurrent/locks/LockCondition$Holder.reacquire",
             PARK_NANOS,
             "brolga/internal/WaitQueue.parkForPool",
         ]),
@@ -328,6 +329,8 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/util/concurrent/Completions.await",
         ]),
         ("park", &[
+            // A waiter looks again after its park, which an `unpark` since its last look ends.
+            "java/util/concurrent/Completions$PoolThread.parking",
             "java/util/concurrent/locks/LockSupport.park",
             "java/util/concurrent/locks/LockSupport.parkNanos",
         ]),
@@ -558,19 +561,137 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/util/concurrent/Completions.fireAll",
         ]),
     ]),
-    // A worker looks at the queue and the counts again after each task and park.
-    ("java/util/concurrent/CommonPool", &[
-        ("execute", &[]),
-        ("signal", &[]),
-        ("park", &["java/util/concurrent/Completions.park"]),
-    ]),
-    ("java/util/concurrent/CommonPool$Worker", &[
-        ("run", &[
-            "java/lang/Runnable.run",
-            "java/util/concurrent/CommonPool.idleCommonPoolWorker",
+    // A pool counts and takes from its queues with no switch; a worker looks again after each task
+    // and park, and one that another may replace counts itself out before it parks.
+    ("java/util/concurrent/PoolEngine", &[
+        ("execute", &["java/util/concurrent/PoolEngine.push"]),
+        ("push", &["java/util/concurrent/PoolEngine.signal"]),
+        ("signal", &["java/util/concurrent/PoolEngine.growByOne"]),
+        ("growByOne", &[
+            "java/util/concurrent/PoolEngine.noWorkerStarted",
+            "java/util/concurrent/PoolEngine.noWorkerStarted",
+            "java/util/concurrent/PoolEngine.startWorker",
         ]),
-        ("parking", &[]),
+        ("next", &[]),
+        ("runWorker", &[
+            "java/util/concurrent/PoolEngine.next",
+            "java/util/concurrent/PoolEngine.run",
+            "java/util/concurrent/PoolEngine.waitForWork",
+        ]),
+        ("waitForWork", &[
+            "java/util/concurrent/PoolEngine.becameIdle",
+            "java/util/concurrent/PoolEngine.park",
+        ]),
+        ("parking", &["java/util/concurrent/PoolEngine.standIn"]),
+        ("standIn", &[
+            "java/util/concurrent/PoolEngine.growByOne",
+            "java/util/concurrent/PoolEngine.saturated",
+            "java/util/concurrent/PoolEngine.signal",
+        ]),
         ("parked", &[]),
+        ("parkForPool", &["java/util/concurrent/Completions.park"]),
+    ]),
+    ("java/util/concurrent/PoolEngine$Worker", &[
+        ("parking", &["java/util/concurrent/PoolEngine.parking"]),
+        ("parked", &[]),
+    ]),
+    // A worker being started is counted in `starting`, and shutting down looks at the state again
+    // wherever it is reached.
+    ("java/util/concurrent/ForkJoinPool", &[
+        ("submitWork", &[
+            "java/util/concurrent/ForkJoinPool.push",
+            "java/util/concurrent/ForkJoinPool.push",
+        ]),
+        ("startWorker", &[
+            "java/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory.newThread",
+            "java/util/concurrent/ForkJoinPool.freeIndex",
+            "java/util/concurrent/ForkJoinPool.indexTaken",
+        ]),
+        ("next", &["java/util/concurrent/ForkJoinPool.forkedByOthers"]),
+        ("leave", &[
+            "java/util/concurrent/ForkJoinPool.finishIfDone",
+            "java/util/concurrent/ForkJoinPool.finishIfDone",
+            "java/util/concurrent/ForkJoinPool.signal",
+        ]),
+        ("shutdown", &["java/util/concurrent/ForkJoinPool.beginShutdown"]),
+        ("beginShutdown", &["java/util/concurrent/ForkJoinPool.finishIfDone"]),
+        ("shutdownNow", &["java/util/concurrent/ForkJoinPool.stop"]),
+        ("stop", &[
+            "java/util/ArrayList.<init>",
+            "java/util/Iterator.next",
+            "java/util/concurrent/ForkJoinPool.cancelQueued",
+            "java/util/concurrent/ForkJoinPool.finishIfDone",
+        ]),
+        ("entryOf", &["java/util/Iterator.next"]),
+        ("cancelQueued", &[
+            "java/util/ArrayList.<init>",
+            "java/util/Iterator.next",
+            "java/util/concurrent/ForkJoinPool.cancel",
+            "java/util/concurrent/ForkJoinPool.cancel",
+        ]),
+        ("finishIfDone", &[
+            "java/util/concurrent/Completions.fireAll",
+            "java/util/concurrent/ForkJoinPool.cancelQueued",
+        ]),
+        ("quietened", &[
+            "java/util/concurrent/Completions.fireAll",
+            "java/util/concurrent/ForkJoinPool.finishIfDone",
+            "java/util/concurrent/ForkJoinPool.quiet",
+        ]),
+        ("quiet", &["java/util/Iterator.next"]),
+        ("help", &[
+            "java/util/concurrent/ForkJoinPool.awaitSignal",
+            "java/util/concurrent/ForkJoinPool.help",
+            "java/util/concurrent/ForkJoinPool.next",
+            "java/util/concurrent/ForkJoinPool.quiet",
+            "java/util/concurrent/ForkJoinPool.quiet",
+            "java/util/concurrent/ForkJoinPool.quietened",
+            "java/util/concurrent/ForkJoinPool.run",
+        ]),
+        ("awaitQuiet", &[
+            "java/util/concurrent/ForkJoinPool.awaitSignal",
+            "java/util/concurrent/ForkJoinPool.quiet",
+        ]),
+    ]),
+    // A task looks at its state again after `exec`, after each wait and before it ends.
+    ("java/util/concurrent/ForkJoinTask", &[
+        ("fork", &[
+            "java/util/concurrent/ForkJoinPool.push",
+            "java/util/concurrent/ForkJoinPool.push",
+        ]),
+        ("perform", &[
+            "java/util/concurrent/ForkJoinTask.end",
+            "java/util/concurrent/ForkJoinTask.end",
+            "java/util/concurrent/ForkJoinTask.exec",
+        ]),
+        ("end", &["java/util/concurrent/Completions.fireAll"]),
+        ("runIfQueued", &[
+            "java/util/concurrent/ForkJoinPool.entryOf",
+            "java/util/concurrent/ForkJoinTask.perform",
+        ]),
+        ("quietlyJoin", &[
+            "java/util/concurrent/Completions.await",
+            "java/util/concurrent/Completions.awaitUninterruptibly",
+            "java/util/concurrent/ForkJoinTask.runIfQueued",
+        ]),
+        ("quietlyInvoke", &[
+            "java/util/concurrent/Completions.awaitUninterruptibly",
+            "java/util/concurrent/ForkJoinTask.perform",
+        ]),
+        ("cancel", &["java/util/concurrent/ForkJoinTask.end"]),
+        ("invokeAll", &[
+            "java/util/concurrent/ForkJoinTask.cancel",
+            "java/util/concurrent/ForkJoinTask.fork",
+            "java/util/concurrent/ForkJoinTask.quietlyInvoke",
+            "java/util/concurrent/ForkJoinTask.quietlyJoin",
+        ]),
+    ]),
+    ("java/util/concurrent/ForkJoinTask$WrappingTask", &[
+        ("cancel", &["java/util/concurrent/ForkJoinTask.cancel"]),
+        ("exec", &[
+            "java/util/concurrent/ForkJoinTask$WrappingTask.call",
+            "java/util/concurrent/ForkJoinTask$WrappingTask.cancel",
+        ]),
     ]),
     // The first time-out is read again after each park.
     ("java/util/concurrent/Delayer", &[
@@ -639,6 +760,9 @@ fn library_sections_gain_no_call_that_can_switch() {
 #[test]
 fn executor_calls_into_a_programs_thread_are_listed() {
     const OVERRIDABLE: &[&str] = &[
+        "java/util/concurrent/ForkJoinWorkerThread.interrupt",
+        "java/util/concurrent/ForkJoinWorkerThread.isInterrupted",
+        "java/util/concurrent/ForkJoinWorkerThread.start",
         "java/lang/Thread.interrupt",
         "java/lang/Thread.isInterrupted",
         "java/lang/Thread.start",
@@ -657,12 +781,22 @@ fn executor_calls_into_a_programs_thread_are_listed() {
         }
     }
     let listed = [
-        "java/util/concurrent/CommonPool.signal java/lang/Thread.start",
         "java/util/concurrent/Completions.await java/lang/Thread.interrupt",
         "java/util/concurrent/Completions.awaitUninterruptibly java/lang/Thread.interrupt",
+        "java/util/concurrent/ExecutorService.close java/lang/Thread.interrupt",
+        "java/util/concurrent/ForkJoinPool.awaitQuiet java/lang/Thread.interrupt",
+        "java/util/concurrent/ForkJoinPool.awaitQuiet java/lang/Thread.interrupt",
+        "java/util/concurrent/ForkJoinPool.awaitQuiet java/lang/Thread.interrupt",
+        "java/util/concurrent/ForkJoinPool.close java/lang/Thread.interrupt",
+        "java/util/concurrent/ForkJoinPool.help java/lang/Thread.interrupt",
+        "java/util/concurrent/ForkJoinPool.help java/lang/Thread.interrupt",
+        "java/util/concurrent/ForkJoinPool.help java/lang/Thread.interrupt",
+        "java/util/concurrent/ForkJoinPool.stop java/util/concurrent/ForkJoinWorkerThread.interrupt",
+        "java/util/concurrent/ForkJoinTask$WrappingTask.cancel java/lang/Thread.interrupt",
         "java/util/concurrent/Future.completedResult java/lang/Thread.interrupt",
         "java/util/concurrent/Future.completedResult java/lang/Thread.interrupt",
         "java/util/concurrent/FutureTask.cancel java/lang/Thread.interrupt",
+        "java/util/concurrent/PoolEngine.startWorker java/lang/Thread.start",
         "java/util/concurrent/TerminatingExecutorService.close java/lang/Thread.interrupt",
         "java/util/concurrent/ThreadPerTaskExecutor.execute java/lang/Thread.start",
         "java/util/concurrent/ThreadPerTaskExecutor.shutdownNow java/lang/Thread.interrupt",

@@ -1694,6 +1694,12 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "jrt_system_host_properties",
     ),
     static_rt(
+        "brolga/internal/PoolSettings",
+        "launched",
+        "(I)J",
+        "jrt_pool_launch_setting",
+    ),
+    static_rt(
         LOCALE_SUPPORT,
         "caseLanguage",
         "(Ljava/lang/String;)V",

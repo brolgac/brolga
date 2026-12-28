@@ -6320,6 +6320,11 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
                 MayThrow::Yes,
             ),
             rt1(
+                "jrt_pool_launch_setting",
+                host::jrt_pool_launch_setting,
+                MayThrow::No,
+            ),
+            rt1(
                 "jrt_set_default_case_language",
                 case_locale::jrt_set_default_case_language,
                 MayThrow::No,
