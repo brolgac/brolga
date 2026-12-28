@@ -836,6 +836,12 @@ public final class Collections {
         if (cmp == null) {
             return reverseOrder();
         }
+        if (cmp instanceof TurnedNulls<T> turned) {
+            return turned.reversed();
+        }
+        if (cmp instanceof NullsEqual<T> nulls) {
+            return nulls.turned();
+        }
         return (o1, o2) -> cmp.compare(o2, o1);
     }
 

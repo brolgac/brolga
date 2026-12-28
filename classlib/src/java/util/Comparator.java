@@ -128,12 +128,12 @@ public interface Comparator<T> {
 
     // brolgac: a null comparator counts all non-null values as equal, in nullsLast too.
     static <T> Comparator<T> nullsFirst(Comparator<? super T> comparator) {
-        return (a, b) -> a == null && b == null ? 0 : a == null ? -1 : b == null ? 1
+        return (NullsEqual<T>) (a, b) -> a == null && b == null ? 0 : a == null ? -1 : b == null ? 1
                 : comparator == null ? 0 : comparator.compare(a, b);
     }
 
     static <T> Comparator<T> nullsLast(Comparator<? super T> comparator) {
-        return (a, b) -> a == null && b == null ? 0 : a == null ? 1 : b == null ? -1
+        return (NullsEqual<T>) (a, b) -> a == null && b == null ? 0 : a == null ? 1 : b == null ? -1
                 : comparator == null ? 0 : comparator.compare(a, b);
     }
 
