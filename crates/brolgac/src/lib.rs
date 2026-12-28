@@ -17,7 +17,9 @@ pub mod jrt_dialect;
 pub mod layout;
 pub mod lowering;
 mod no_allocation;
+mod null_safety;
 pub use no_allocation::{Contract, Verdict};
+pub use null_safety::NullSafetySection;
 mod no_switch;
 pub mod opt;
 mod output;
@@ -84,6 +86,7 @@ pub use crate::{
         check_reachable_program_bytes_with_stdlib, check_reachable_program_exceptions_with_stdlib,
         check_reachable_program_performance_with_stdlib,
         check_reachable_program_with_options_with_stdlib, check_reachable_program_with_sections,
+        check_whole_program_with_packages,
     },
     codegen::{TargetCpu, codegen_was_verified, watch_codegen_verification},
     lowering::{Assertions, Limits, ProgramSettings},

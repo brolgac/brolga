@@ -43,11 +43,22 @@ pub struct ProgramTable {
     pub stack_size: Option<String>,
 }
 
+/// The `[null-safety]` table, which says how null annotations are taken.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct NullSafetyTable {
+    /// The project's own packages, each with the packages below it. Left out, the package of
+    /// the main class and below.
+    pub packages: Option<Vec<String>>,
+}
+
 #[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct FileContents {
     #[serde(default)]
     program: ProgramTable,
+    #[serde(default)]
+    null_safety: NullSafetyTable,
 }
 
 /// One project setting, named by its key in `[program]`.
@@ -223,8 +234,8 @@ pub fn discover(dir: &Path) -> Result<Option<PathBuf>, ProjectError> {
     Ok(None)
 }
 
-/// Reads the `[program]` table of a project file.
-pub fn load(path: &Path) -> Result<ProgramTable, ProjectError> {
+/// Reads the tables of a project file.
+pub fn load(path: &Path) -> Result<(ProgramTable, NullSafetyTable), ProjectError> {
     let text = std::fs::read_to_string(path).map_err(|source| ProjectError::Read {
         path: path.to_owned(),
         source,
@@ -233,7 +244,7 @@ pub fn load(path: &Path) -> Result<ProgramTable, ProjectError> {
         path: path.to_owned(),
         message: e.message().to_owned(),
     })?;
-    Ok(contents.program)
+    Ok((contents.program, contents.null_safety))
 }
 
 /// The settings a build uses: the file's, with the command line's on top.
@@ -246,6 +257,8 @@ pub struct Project {
     /// Settings the command line changes from the file's, in `ProjectSetting::ALL` order.
     /// Empty without a file, since nothing is overridden.
     pub overrides: Vec<Override>,
+    /// The file's `[null-safety]` table. The command line has no option for it.
+    pub null_safety: NullSafetyTable,
     /// Whether the file gave the class path, whose entries are then relative to its folder.
     classpath_from_file: bool,
 }
@@ -285,6 +298,7 @@ impl Project {
                 .try_into()
                 .expect("merged program tables deserialize"),
             overrides,
+            null_safety: NullSafetyTable::default(),
         }
     }
 

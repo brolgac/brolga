@@ -777,3 +777,13 @@ by = "#380"
 names = [
     "brolga.contract.NoAllocation",
 ]
+
+[[approved]]
+sort = "json"
+by = "pending"
+why = "The counts of methods under null annotations in the report of --check (#41, record 0255); the names are provisional."
+names = [
+    "CheckReport.null_safety", "NullSafetySection.status", "NullSafetySection.counted",
+    "NullSafetySection.counted.checked_methods", "NullSafetySection.counted.declared_methods",
+    "NullSafetySection.counted.unmarked_methods", "NullSafetySection.no_project",
+]

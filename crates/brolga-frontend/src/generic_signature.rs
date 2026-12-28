@@ -15,6 +15,7 @@ pub struct TypeParameter {
     pub name: String,
     /// The class bound, if one is written, then the interface bounds.
     pub bounds: Vec<ReferenceType>,
+    pub has_class_bound: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -78,6 +79,42 @@ pub fn class_signature(text: &str) -> Result<ClassSignature, Refusal> {
             interfaces,
         })
     })
+}
+
+/// The types of a method signature, a primitive one as [`ReferenceType::Primitive`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct MethodTypes {
+    pub type_parameters: Vec<TypeParameter>,
+    pub parameters: Vec<ReferenceType>,
+    /// `None` for `void`.
+    pub result: Option<ReferenceType>,
+}
+
+/// The method signature `text`, without its `throws` clause.
+pub fn method_signature(text: &str) -> Result<MethodTypes, Refusal> {
+    read(text, |reader| {
+        let type_parameters = reader.type_parameters()?;
+        reader.expect_char('(')?;
+        let mut parameters = Vec::new();
+        while !reader.eat(')') {
+            parameters.push(reader.java_type()?);
+        }
+        let result = if reader.eat('V') {
+            None
+        } else {
+            Some(reader.java_type()?)
+        };
+        Some(MethodTypes {
+            type_parameters,
+            parameters,
+            result,
+        })
+    })
+}
+
+/// The field or record component signature `text`.
+pub fn field_signature(text: &str) -> Result<ReferenceType, Refusal> {
+    read(text, Reader::reference_type)
 }
 
 /// The type parameters of the method signature `text`, all of which the JVM reads to give them.
@@ -162,8 +199,10 @@ impl<'a> Reader<'a> {
         loop {
             let name = self.identifier().to_owned();
             let mut bounds = Vec::new();
+            let mut has_class_bound = false;
             if self.eat(':') {
                 if self.starts_reference() {
+                    has_class_bound = true;
                     bounds.push(self.reference_type()?);
                 } else if !self.rest.starts_with(':') {
                     return None;
@@ -174,7 +213,11 @@ impl<'a> Reader<'a> {
             } else if name.is_empty() && !parameters.is_empty() {
                 return None;
             }
-            parameters.push(TypeParameter { name, bounds });
+            parameters.push(TypeParameter {
+                name,
+                bounds,
+                has_class_bound,
+            });
             if self.eat('>') {
                 break;
             }

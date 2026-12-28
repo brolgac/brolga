@@ -16,6 +16,9 @@ use brolga_frontend::{
 use pliron::context::Context;
 use serde::Serialize;
 
+use crate::null_safety::NullSafetySection;
+use brolga_frontend::NullTables;
+
 use crate::{
     CompilerError, ProofChecks, class_init,
     layout::ProgramLayout,
@@ -336,6 +339,12 @@ pub struct CheckReport {
     /// Present when the program marks a method.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contracts: Option<ContractSection>,
+    /// Present when the program has a null annotation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub null_safety: Option<NullSafetySection>,
+    /// What the null annotations say, when the program has one.
+    #[serde(skip)]
+    pub null_tables: Option<NullTables>,
     pub program_classes: Vec<ClassReport>,
     /// `jstdlib` classes that produced at least one finding (compiler or `jstdlib` bugs).
     pub stdlib_issues: Vec<ClassReport>,
@@ -379,6 +388,25 @@ pub fn check_program_bytes_with_stdlib(
         stdlib_binaries,
         None,
         CheckSections::default(),
+    )
+}
+
+/// [`check_program_bytes_with_stdlib`] with the project's own packages, where `brolga.toml`
+/// lists them.
+pub fn check_whole_program_with_packages(
+    program_binaries: &[Vec<u8>],
+    stdlib_binaries: &[Vec<u8>],
+    null_safety_packages: Option<&[String]>,
+) -> Result<CheckReport, CompilerError> {
+    check_program(
+        program_binaries,
+        KnownFacts::default(),
+        stdlib_binaries,
+        None,
+        CheckSections {
+            null_safety_packages,
+            ..CheckSections::default()
+        },
     )
 }
 
@@ -460,7 +488,7 @@ pub fn check_reachable_program_with_options_with_stdlib(
             performance,
             exceptions,
             why,
-            resources: None,
+            ..CheckSections::default()
         },
     )
 }
@@ -474,6 +502,8 @@ pub struct CheckSections<'a> {
     pub why: Option<&'a crate::why::WhyRequest>,
     /// The class path resources that a compile would embed.
     pub resources: Option<crate::Resources<'a>>,
+    /// The project's own packages, where `brolga.toml` lists them.
+    pub null_safety_packages: Option<&'a [String]>,
 }
 
 /// Checks what can execute from `entry_class`'s `main`, and adds `sections` from the same lifted
@@ -504,6 +534,7 @@ fn check_program(
         exceptions: exceptions_scope,
         why,
         resources,
+        null_safety_packages,
     }: CheckSections<'_>,
 ) -> Result<CheckReport, CompilerError> {
     let mut ctx = Context::new();
@@ -577,6 +608,18 @@ fn check_program(
     );
     let finalizer_warnings = reach.as_ref().map_or_else(Vec::new, |reach| {
         lifted.finalizer_warnings(&reach.instantiated)
+    });
+    let own = crate::null_safety::project_classes(entry_class, null_safety_packages);
+    let reached_symbol = reach
+        .as_ref()
+        .map(|reach| |symbol: &str| reach.methods.contains(symbol));
+    let null_tables = lifted.null_tables(
+        reached_symbol.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
+        &|class| own.as_ref().is_some_and(|own| own(class)),
+    )?;
+    let null_safety = null_tables.as_ref().map(|tables| match own {
+        Some(_) => NullSafetySection::count(tables),
+        None => NullSafetySection::NoProject,
     });
     lifted.release_class_files();
     let is_library = lifted.library_classes();
@@ -655,6 +698,8 @@ fn check_program(
     });
     report.class_path_findings = finalizer_warnings;
     report.contracts = contracts;
+    report.null_safety = null_safety;
+    report.null_tables = null_tables;
     report.resources = resource_plan;
     report.performance = performance;
     report.hierarchy = hierarchy;
@@ -1067,6 +1112,8 @@ pub fn build_check_report(
         missing_jdk_classes,
         missing_dependencies,
         contracts: None,
+        null_safety: None,
+        null_tables: None,
         program_classes,
         stdlib_issues,
         performance: None,
@@ -1200,6 +1247,9 @@ impl CheckReport {
                 CheckScope::WholeInput => None,
             };
             contracts.format_text(&mut out, entry);
+        }
+        if let Some(null_safety) = &self.null_safety {
+            null_safety.format_text(&mut out);
         }
 
         out.push_str("\nPer-class findings (program):\n");

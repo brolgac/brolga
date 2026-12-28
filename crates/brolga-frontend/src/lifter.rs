@@ -31,7 +31,7 @@ use ristretto_classfile::{
 };
 
 use crate::{
-    FrontendError,
+    FrontendError, NullTables,
     access::Access,
     bundles,
     descriptor::{
@@ -75,6 +75,7 @@ use crate::{
     linkage::{EmptySlot, Invoke, Mismatch, emit_empty_slot_stub},
     locking, logging_format, mangle_field_symbol, mangle_method_symbol,
     message_format::{self, MESSAGE_FORMAT, Needs},
+    null_marks,
     null_messages::{self, LocalName, LocalNames, NullAction, NullMessage, Sources},
     regex_calls,
     resolve::package_of,
@@ -200,6 +201,8 @@ enum ClassSlot<'c> {
 struct MethodBodies<'c> {
     /// Library classes first, then program classes, in class path order.
     class_files: Option<Vec<ClassSlot<'c>>>,
+    /// How many of the first class files are inputs; generated ones follow.
+    input_classes: usize,
     /// The original method table length of each input class, excluding appended helpers.
     input_method_counts: Vec<usize>,
     library: Option<&'c LibraryClasses>,
@@ -258,6 +261,26 @@ impl<'c> MethodBodies<'c> {
 }
 
 impl<'c> LiftedProgram<'c> {
+    /// What the null annotations of the program's classes say, for those that the build can
+    /// reach, which are those of `reached` methods, or with `None` all. `own` says whether a
+    /// class is in the project. `None` when the program has no annotation.
+    pub fn null_tables(
+        &self,
+        reached: Option<&dyn Fn(&str) -> bool>,
+        own: &dyn Fn(&str) -> bool,
+    ) -> Result<Option<NullTables>, FrontendError> {
+        let is_library = self.library_classes();
+        let mut files = Vec::new();
+        // The standard library's classes are told by name, so none of its files is parsed here.
+        let names = &self.class_names[..self.bodies.input_classes];
+        for (class, name) in names.iter().enumerate() {
+            if !is_library(name) {
+                files.push(self.bodies.class_file(class)?);
+            }
+        }
+        null_marks::tables(&files, reached, own)
+    }
+
     /// Releases parsed input and generated class files after lifting and bytecode inspection are
     /// complete. Metadata, cataloguing, concrete method membership and lifted IR stay available.
     pub fn release_class_files(&mut self) {
@@ -1029,6 +1052,7 @@ fn load_program<'c>(
         program.push(cf);
     }
     let class_files = program;
+    let input_classes = facts.len();
     // Only the program's own files: the library names no lambda class.
     let mut mentioned = FxHashSet::default();
     for cf in replacements.iter().map(|(_, cf)| cf).chain(&class_files) {
@@ -1237,6 +1261,7 @@ fn load_program<'c>(
                     .chain(class_files.into_iter().map(ClassSlot::Parsed))
                     .collect()
             }),
+            input_classes,
             input_method_counts,
             library,
             lambdas,

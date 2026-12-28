@@ -24,6 +24,7 @@ pub mod linkage;
 pub mod locking;
 pub mod logging_format;
 pub mod message_format;
+mod null_marks;
 pub mod null_messages;
 pub mod regex_calls;
 pub mod resolve;
@@ -63,6 +64,7 @@ pub use lifter::{
     lift_program, lift_program_for_check, lift_program_lazily,
 };
 pub use linkage::{EmptySlot, SlotError};
+pub use null_marks::{ClassNullness, CodeStatus, Declared, MethodNullness, NullTables, Nullness};
 pub use null_messages::{NullAction, NullMessage, NullSource};
 pub use resolve::{ResolvedField, ResolvedMethod};
 pub use shown_names::shown;
