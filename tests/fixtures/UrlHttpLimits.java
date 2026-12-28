@@ -68,13 +68,21 @@ public class UrlHttpLimits {
 
     static void twice(String label, String field, long pause, boolean proxied) throws Exception {
         extra = field;
-        log.setLength(0);
-        int port = serve();
-        var proxy = proxied ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", port)) : Proxy.NO_PROXY;
-        var url = proxied ? "http://nohost.invalid/" : "http://127.0.0.1:" + port + "/";
-        get(url, proxy);
-        Thread.sleep(pause);
-        get(url, proxy);
+        long wall;
+        long steady;
+        do { // Again when the pause was a second off on either clock.
+            log.setLength(0);
+            int port = serve();
+            var proxy = proxied ? new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", port)) : Proxy.NO_PROXY;
+            var url = proxied ? "http://nohost.invalid/" : "http://127.0.0.1:" + port + "/";
+            get(url, proxy);
+            wall = System.currentTimeMillis();
+            steady = System.nanoTime();
+            Thread.sleep(pause);
+            get(url, proxy);
+            wall = System.currentTimeMillis() - wall;
+            steady = (System.nanoTime() - steady) / 1_000_000;
+        } while (Math.abs(wall - pause) > 1000 || Math.abs(steady - pause) > 1000);
         System.out.println(label + ":" + log);
     }
 
