@@ -150,6 +150,21 @@ public class HttpClientAsync {
         SEEN = new CopyOnWriteArrayList<>();
     }
 
+    /** The two ends of a connection. */
+    static ServerSocket holding;
+    static Socket held;
+
+    /**
+     * A port that refuses for as long as {@code held} is open, and that no other program can take.
+     * One that is bound and never listens does so on Linux, but macOS doesn't answer there.
+     */
+    static int refusingPort() throws IOException {
+        holding = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        held = new Socket(Proxy.NO_PROXY);
+        held.connect(holding.getLocalSocketAddress());
+        return held.getLocalPort();
+    }
+
     public static void main(String[] args) throws Exception {
         System.setProperty("jdk.httpclient.allowRestrictedHeaders", "host");
         ServerSocket server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
@@ -157,10 +172,7 @@ public class HttpClientAsync {
         Thread accept = new Thread(() -> { try { while (true) { Socket s = server.accept(); Thread t = new Thread(() -> serve(s)); t.setDaemon(true); t.start(); } } catch (IOException e) { } });
         accept.setDaemon(true); accept.start();
         HttpClient c = builder().followRedirects(HttpClient.Redirect.NORMAL).build();
-        // Bound and never listening, so it refuses, and no other program can take the port.
-        Socket held = new Socket();
-        held.bind(new InetSocketAddress("127.0.0.1", 0));
-        int closed = held.getLocalPort();
+        int closed = refusingPort();
 
         System.out.println("-- redirect leftovers");
         System.out.println("host " + state(c.sendAsync(HttpRequest.newBuilder(uri("/away")).header("Host", "h.test").build(), BodyHandlers.ofString()))); seen("host", 0);

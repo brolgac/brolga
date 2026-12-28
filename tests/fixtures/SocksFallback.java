@@ -83,32 +83,46 @@ public class SocksFallback {
         return "keepAlive=" + socket.getKeepAlive() + " noDelay=" + socket.getTcpNoDelay()
                 + " linger=" + socket.getSoLinger() + " reuse=" + socket.getReuseAddress()
                 + " oob=" + socket.getOOBInline() + " class=" + socket.getTrafficClass()
-                + " send=" + socket.getSendBufferSize() + " receive=" + socket.getReceiveBufferSize()
+                // The nearest 4 KiB, because macOS sizes them by the segments of the connection.
+                + " send=" + (socket.getSendBufferSize() + 2048) / 4096
+                + " receive=" + (socket.getReceiveBufferSize() + 2048) / 4096
                 + " timeout=" + socket.getSoTimeout();
+    }
+
+    static void setOptions(Socket socket) throws IOException {
+        socket.setKeepAlive(true);
+        socket.setTcpNoDelay(true);
+        socket.setSoLinger(true, 3);
+        socket.setReuseAddress(true);
+        socket.setOOBInline(true);
+        socket.setTrafficClass(16);
+        socket.setSendBufferSize(20000);
+        socket.setReceiveBufferSize(30000);
+        socket.setSoTimeout(4000);
+    }
+
+    /** The same options after a connect without proxies: macOS enlarges the buffers in one. */
+    static String connectedDirectly(InetSocketAddress to) throws IOException {
+        try (Socket socket = new Socket(Proxy.NO_PROXY)) {
+            setOptions(socket);
+            socket.connect(to);
+            return options(socket);
+        }
     }
 
     static void attempt(String what, boolean bind, InetSocketAddress to, int timeout) {
         System.out.println("-- " + what);
         try (Socket socket = new Socket()) {
-            socket.setKeepAlive(true);
-            socket.setTcpNoDelay(true);
-            socket.setSoLinger(true, 3);
-            socket.setReuseAddress(true);
-            socket.setOOBInline(true);
-            socket.setTrafficClass(16);
-            socket.setSendBufferSize(20000);
-            socket.setReceiveBufferSize(30000);
-            socket.setSoTimeout(4000);
+            setOptions(socket);
             if (bind) {
                 socket.bind(new InetSocketAddress("127.0.0.1", 0));
             }
             int port = socket.getLocalPort();
-            String set = options(socket);
             caller = 0;
             socket.connect(to, timeout);
             socket.getOutputStream().write('!');
             System.out.println("  echoed " + (char) socket.getInputStream().read());
-            System.out.println("  options kept: " + options(socket).equals(set));
+            System.out.println("  options kept: " + options(socket).equals(direct));
             if (bind) {
                 System.out.println("  port kept: " + (socket.getLocalPort() == port)
                         + ", seen by the peer: " + (caller == port)
@@ -140,18 +154,34 @@ public class SocksFallback {
                 + (open() - before < 40 ? "none" : open() - before));
     }
 
+    /** What {@link #options} gives where nothing is lost. */
+    static String direct;
+
+    /** The two ends of a connection. */
+    static ServerSocket holding;
+    static Socket held;
+
+    /**
+     * A port that refuses for as long as {@code held} is open, and that no other program can take.
+     * One that is bound and never listens does so on Linux, but macOS doesn't answer there.
+     */
+    static int refusingPort() throws IOException {
+        holding = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        held = new Socket(Proxy.NO_PROXY);
+        held.connect(holding.getLocalSocketAddress());
+        return held.getLocalPort();
+    }
+
     public static void main(String[] args) throws Exception {
         ServerSocket origin = serve(SocksFallback::echo);
         ServerSocket proxy = serve(SocksFallback::socks);
-        // Bound and never listening, so it refuses for as long as the program runs.
-        Socket held = new Socket();
-        held.bind(new InetSocketAddress("127.0.0.1", 0));
         Proxy down = new Proxy(Proxy.Type.SOCKS,
-                new InetSocketAddress("127.0.0.1", held.getLocalPort()));
+                new InetSocketAddress("127.0.0.1", refusingPort()));
         Proxy good = new Proxy(Proxy.Type.SOCKS,
                 new InetSocketAddress("127.0.0.1", proxy.getLocalPort()));
         InetSocketAddress far = new InetSocketAddress(InetAddress.getByName("192.0.2.7"), 80);
         InetSocketAddress near = new InetSocketAddress("127.0.0.1", origin.getLocalPort());
+        direct = connectedDirectly(near);
 
         selecting(0, down, good);
         attempt("the second proxy", true, far, 5000);

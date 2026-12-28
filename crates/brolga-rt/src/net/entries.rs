@@ -546,6 +546,10 @@ fn set_traffic_class(fd: RawFd, dual: bool, value: i32) -> Result<(), Errno> {
 fn set_hops(fd: RawFd, dual: bool, hops: i32) -> Result<(), Errno> {
     if dual {
         sys::set_option(fd, libc::IPPROTO_IPV6, libc::IPV6_UNICAST_HOPS, hops)?;
+        // It covers both families on macOS, which refuses the other option on an IPv6 socket.
+        if cfg!(target_os = "macos") {
+            return Ok(());
+        }
     }
     sys::set_option(fd, libc::IPPROTO_IP, libc::IP_TTL, hops)
 }

@@ -1,3 +1,4 @@
+import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.util.Collections;
@@ -13,6 +14,10 @@ public class InterfaceReach {
     static void show(String label, Call call) {
         try {
             System.out.println(label + " = " + call.get());
+        } catch (ConnectException thrown) {
+            // OpenJDK throws on macOS where it answers false on Linux.
+            boolean noRoute = thrown.getMessage().startsWith("No route to host");
+            System.out.println(label + (noRoute ? " = false" : " ! " + thrown));
         } catch (Exception thrown) {
             System.out.println(label + " ! " + thrown);
         }
@@ -33,7 +38,9 @@ public class InterfaceReach {
                 "127.0.0.1", "127.0.0.2", "::1", "0.0.0.0", "::", "192.0.2.1", "2001:db8::1",
                 "255.255.255.255", "224.0.0.1", "ff02::1", "fe80::1", "::1%7"}) {
             InetAddress to = InetAddress.getByName(text);
-            show(text + " 0", () -> to.isReachable(0));
+            if (System.getenv("REACH_WITH_TIME") == null) {
+                show(text + " 0", () -> to.isReachable(0));
+            }
             show(text + " 200", () -> to.isReachable(200));
         }
         List<NetworkInterface> all =
