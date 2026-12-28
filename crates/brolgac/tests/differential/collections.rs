@@ -8,10 +8,10 @@ use tempfile::TempDir;
 
 use super::common::{
     assert_differential_parity, assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
-    assert_fixture_parity_with_args, assert_native_output_all_modes, build_fixture_natively,
-    collect_files_with_ext, compile_program_to_executable_with_opts, javac_command,
-    run_fixture_natively, runtime_staticlib, stdlib_classes, stdlib_dir, under_gc_stress,
-    workspace_root,
+    assert_fixture_parity_with_args, assert_jit_cli_parity, assert_native_output_all_modes,
+    build_fixture_natively, collect_files_with_ext, compile_program_to_executable_with_opts,
+    fixtures_dir, javac_command, run_fixture_natively, runtime_staticlib, stdlib_classes,
+    stdlib_dir, under_gc_stress, workspace_root,
 };
 use crate::test_program::TestProgram;
 
@@ -124,6 +124,26 @@ fn spliterators_and_stream_support_match_openjdk() {
 #[test]
 fn stream_spliterators_match_openjdk() {
     assert_fixture_parity_all_modes("StreamSpliterators", &[]);
+}
+
+/// The streams that library classes outside `java.util.stream` hand out.
+#[test]
+fn library_stream_sources_match_openjdk() {
+    assert_fixture_parity_all_modes("StreamLibrarySources", &[]);
+    let service = fixtures_dir().join("services/ServiceStream.java");
+    assert_jit_cli_parity(&[service], "ServiceStream", &[]);
+}
+
+/// Each characteristic those streams report holds of the elements they give.
+#[test]
+fn library_stream_characteristics_are_true() {
+    assert_native_output_all_modes("StreamPromises", "0 broken\n");
+}
+
+/// A program's collections that inherit `stream()` and `spliterator()`.
+#[test]
+fn own_collection_streams_match_openjdk() {
+    assert_fixture_parity_all_modes("OwnCollectionStreams", &[]);
 }
 
 #[test]

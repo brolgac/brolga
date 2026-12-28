@@ -4,7 +4,9 @@ import java.io.Serializable;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.LongBuffer;
+import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
+import java.util.stream.StreamSupport;
 
 /**
  * A growable vector of bits stored in 64-bit words. {@link #size()} reports the words held, which
@@ -427,23 +429,128 @@ public class BitSet implements Cloneable, Serializable {
 
     /** The set bits in ascending order, read when the terminal operation starts. */
     public IntStream stream() {
-        return IntStream.__jrtFromIterator(() -> new PrimitiveIterator.OfInt() {
-            private int next = nextSetBit(0);
+        return StreamSupport.intStream(new SetBits(), false);
+    }
 
-            @Override
-            public boolean hasNext() {
-                return next >= 0;
+    private long countFrom(long index) {
+        if (index >= used * 64L) {
+            return 0;
+        }
+        int word = (int) (index >>> 6);
+        long count = Long.bitCount(words[word] & (-1L << index));
+        while (++word < used) {
+            count += Long.bitCount(words[word]);
+        }
+        return count;
+    }
+
+    /**
+     * The set bits from {@code from} up to {@code end}, read a word at a time. A negative estimate
+     * stands for a spliterator that was never split. It counts the bits still to come when asked.
+     */
+    private final class SetBits implements Spliterator.OfInt {
+        /** Where the next word is looked for. */
+        private long from;
+        private final long end;
+        private int estimate;
+        /** The bits still to hand out from the word that starts at {@code base}. */
+        private long word;
+        private int base;
+
+        /** All bits of the set. */
+        SetBits() {
+            this(0, Long.MAX_VALUE, -1);
+        }
+
+        SetBits(long from, long end, int estimate) {
+            this.from = from;
+            this.end = end;
+            this.estimate = estimate;
+        }
+
+        /** The first set bit from {@code index} that is before the end, or -1. */
+        private int bitAt(long index) {
+            if (index > Integer.MAX_VALUE) {
+                return -1;
             }
+            int bit = nextSetBit((int) index);
+            return bit < end ? bit : -1;
+        }
 
-            @Override
-            public int nextInt() {
-                if (next < 0) {
-                    throw new NoSuchElementException();
+        /** Reads the next word with a bit to hand out; false after the last, and from then on. */
+        private boolean refill() {
+            for (long index = from; index < end && index >> 6 < used; index = (index | 63) + 1) {
+                int w = (int) (index >> 6);
+                long bits = words[w] & (-1L << index);
+                long past = w * 64L + 64 - end;
+                if (past > 0) {
+                    bits &= -1L >>> (int) past;
                 }
-                int bit = next;
-                next = bit == Integer.MAX_VALUE ? -1 : nextSetBit(bit + 1);
-                return bit;
+                if (bits != 0) {
+                    base = w * 64;
+                    word = bits;
+                    from = base + 64L;
+                    return true;
+                }
             }
-        }, Spliterator.ORDERED | Spliterator.DISTINCT | Spliterator.SORTED);
+            from = Long.MAX_VALUE;
+            return false;
+        }
+
+        @Override
+        public boolean tryAdvance(IntConsumer action) {
+            Objects.requireNonNull(action);
+            if (word == 0 && !refill()) {
+                return false;
+            }
+            int bit = base + Long.numberOfTrailingZeros(word);
+            word &= word - 1;
+            action.accept(bit);
+            return true;
+        }
+
+        @Override
+        public void forEachRemaining(IntConsumer action) {
+            Objects.requireNonNull(action);
+            while (word != 0 || refill()) {
+                int bit = base + Long.numberOfTrailingZeros(word);
+                word &= word - 1;
+                action.accept(bit);
+            }
+        }
+
+        /** Halves the range of indexes, unless one half would have no bit. */
+        @Override
+        public Spliterator.OfInt trySplit() {
+            long start = word != 0 ? base + Long.numberOfTrailingZeros(word) : from;
+            long stop = end == Long.MAX_VALUE ? previousSetBit(Integer.MAX_VALUE) + 1L : end;
+            long middle = (start + stop) >>> 1;
+            int first = bitAt(start);
+            if (first < 0 || first >= middle || bitAt(middle) < 0) {
+                return null;
+            }
+            int half = (int) (estimateSize() >>> 1);
+            var prefix = new SetBits(start, middle, half);
+            word = 0;
+            from = middle;
+            estimate = half;
+            return prefix;
+        }
+
+        @Override
+        public long estimateSize() {
+            return estimate < 0 ? Long.bitCount(word) + countFrom(from) : estimate;
+        }
+
+        @Override
+        public int characteristics() {
+            int order = Spliterator.ORDERED | Spliterator.DISTINCT | Spliterator.SORTED;
+            return estimate < 0 ? order | Spliterator.SIZED : order;
+        }
+
+        @Override
+        public Comparator<? super Integer> getComparator() {
+            return null;
+        }
     }
 }

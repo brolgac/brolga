@@ -2997,6 +2997,27 @@ fn build_library(work: &Path, name: &str, source: &str) -> PathBuf {
     work.join(library)
 }
 
+/// `Files.list` says its names are distinct, also when the directory returns one twice.
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: `readdir` is stood in for with `LD_PRELOAD`"
+)]
+fn a_listing_gives_a_repeated_name_once() {
+    let (_built, program) = build_fixture_natively("ListRepeatedNames");
+    let work = TempDir::new().expect("create a temp dir");
+    let shim = build_library(work.path(), "list_twice", include_str!("list_twice.c"));
+    let mut command = Command::new(&program);
+    command.env("LD_PRELOAD", &shim);
+    allow_preload(&mut command);
+    let out = command.test_output("ListRepeatedNames");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "the directory gave 3\nlist gives [once, twice]\n",
+        "{out:?}"
+    );
+}
+
 /// Lets a preloaded library into a program that an ASan build made, whose runtime checks that it
 /// loads first.
 fn allow_preload(cmd: &mut Command) {

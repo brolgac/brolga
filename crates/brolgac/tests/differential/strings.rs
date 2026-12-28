@@ -1028,7 +1028,8 @@ public class Passed {
         ("killer.name", &["named", "none", "constructor"]),
         // `--throws`. No program names a lambda's method in a query, so no candidate is one.
         ("methods.method", &["named", "lambda", "constructor"]),
-        ("site.method", &["named", "none", "lambda", "constructor"]),
+        // No program here reaches a step of the library with no name that can throw.
+        ("site.method", &["named", "lambda", "constructor"]),
         ("declared.method", &["named", "lambda", "constructor"]),
         ("callees.method", &["named", "lambda", "constructor"]),
         ("candidates.method", &["named", "constructor"]),
