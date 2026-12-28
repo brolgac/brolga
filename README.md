@@ -23,7 +23,7 @@ If you're interested in _running_ brolgac (vs building from source), you need:
 * **Modern(ish) CPU**:
     * **x86-64**: Intel [Nehalem](https://en.wikipedia.org/wiki/Nehalem_(microarchitecture)) (2008) or AMD [Bulldozer](https://en.wikipedia.org/wiki/Bulldozer_(microarchitecture)) (2011) or later.
     * **aarch64**: any CPU (ARMv8.0 or later). There's no Linux aarch64 download yet, so you'd build brolga from source.
-    * **Apple silicon**: M1 or later. The first download comes with 0.2 ([#485](https://github.com/brolgac/brolga/issues/485)), so until then you'd build brolga from source. Intel Macs aren't supported.
+    * **Apple silicon**: M1 or later. Intel Macs aren't supported.
 * **JDK 8 or later**, to compile your application: brolgac reads the `.class` files `javac` writes for Java 8 through 25. (With a newer JDK, use `javac --release 25`.) brolgac itself doesn't need a JDK.
 * **glibc** (Linux): 2.39 or newer to run `brolgac`. The programs it builds need glibc 2.34 or newer.
 * **C compiler**: `cc` links each binary.
@@ -68,13 +68,13 @@ Why do we do this? It's partly practical, but even more so, many of the features
 
 Finalizers are omitted because they're on their way out anyway ([JEP 421](https://openjdk.org/jeps/421)) and have a clear replacement, [Cleaner](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ref/Cleaner.html). `java.awt` and Swing are left out because they're very large. We'd like brolga to build desktop apps eventually, using a native toolkit called through [`java.lang.foreign`](https://github.com/brolgac/brolga/issues/379).
 
-brolga is still experimental and incomplete, and basic functionality like [networking](https://github.com/brolgac/brolga/milestone/13) and [parallel threads](https://github.com/brolgac/brolga/milestone/16) is still lacking, but they'll ship before 1.0.
+brolga is still experimental and incomplete, and basic functionality like [HTTP and TLS](https://github.com/brolgac/brolga/milestone/13) and [parallel threads](https://github.com/brolgac/brolga/milestone/16) is still lacking, but they'll ship before 1.0.
 
 ### What to Do Instead
 
-If you're reliant on a legacy feature, the answer is simple: use the newer feature. Use Cleaner (pending [#127](https://github.com/brolgac/brolga/issues/127)) instead of finalizers. Use [`java.lang.foreign`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/package-summary.html) (pending [#379](https://github.com/brolgac/brolga/issues/379)) instead of JNI. Use...well, `nothing` instead of SecurityManager, since that concept primarily existed for Applets anyway (also dead).
+If you're reliant on a legacy feature, the answer is simple: use the newer feature. Use Cleaner (coming in [0.3](https://github.com/brolgac/brolga/milestone/13)) instead of finalizers. Use [`java.lang.foreign`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/package-summary.html) instead of JNI. Use...well, `nothing` instead of SecurityManager, since that concept primarily existed for Applets anyway (also dead).
 
-Reliance on reflection is trickier to overcome but not insurmountable. Many frameworks out there rely on reflection, like Spring and Guice, and these will need to be replaced with frameworks/libraries that don't use reflection, like [Dagger](https://dagger.dev/), which relies on [annotation processors](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/Processor.html) at build time to generate code. Jackson and Gson's data binding won't work, but Gson's streaming and tree APIs do; Jackson's streaming API is blocked on [#127](https://github.com/brolgac/brolga/issues/127) and [#438](https://github.com/brolgac/brolga/issues/438). Brolga will ship its own native-friendly data binding adapters downstream of [#519](https://github.com/brolgac/brolga/issues/519).
+Reliance on reflection is trickier to overcome but not insurmountable. Many frameworks out there rely on reflection, like Spring and Guice, and these will need to be replaced with frameworks/libraries that don't use reflection, like [Dagger](https://dagger.dev/), which relies on [annotation processors](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/Processor.html) at build time to generate code. Jackson and Gson's data binding won't work, but Gson's streaming and tree APIs do; Jackson's streaming API is blocked on [#1014](https://github.com/brolgac/brolga/issues/1014). Brolga will ship its own native-friendly data binding adapters downstream of [#519](https://github.com/brolgac/brolga/issues/519).
 
 ## Installing
 
@@ -127,13 +127,13 @@ Brolga aims to change that: it compiles normal .class files and JARs to native, 
 
 For **command-line applications**, you get native single-binary builds that you might expect from Rust or Go, without an entire JRE. Fast startup times and fast execution times mean users (and coding agents) spend less time waiting for your application to finish.
 
-**Serverless applications** (e.g. AWS Lambda) get cold starts in the milliseconds and solid runtime throughput (pending [#438](https://github.com/brolgac/brolga/issues/438)). Cold starts are impacted both by application size and runtime initialization overhead, and Brolga minimizes both. Lower memory usage can also reduce your cloud bill.
+**Serverless applications** (e.g. AWS Lambda) get cold starts in the milliseconds and solid runtime throughput (pending [HTTP and TLS](https://github.com/brolgac/brolga/milestone/13)). Cold starts are impacted both by application size and runtime initialization overhead, and Brolga minimizes both. Lower memory usage can also reduce your cloud bill.
 
 Historically, **games** built with Java have been hindered by the garbage collector and memory bloat. Ill-timed garbage collection can cause frame drops during big boss battles; large quantities of small types (e.g. vectors, points) hurt performance and bloat memory; and a ban on JIT compilation on consoles limits the market. Brolga has answers for all of those: highly optimized Project Valhalla-style value types (pending [#52](https://github.com/brolgac/brolga/issues/52)) for better memory efficiency, more control over your GC durations and timings (pending [#378](https://github.com/brolgac/brolga/issues/378)), and perhaps later, console compatibility.
 
 For **desktop applications**, Java is largely _too heavy_ for many consumer devices that don't have abundant memory, and the "write once, run anywhere" defaults of Swing and JavaFX saddle users with very non-native-looking applications. Swing and JavaFX can't work on Brolga, but strong `java.lang.foreign` support (pending [#379](https://github.com/brolgac/brolga/issues/379)) means applications can leverage the same native UI ecosystem that Rust and Go applications use, like webviews, GTK, or ImGui.
 
-Besides being faster and lighter, Brolga brings **static analysis** fully to bear on applications. It offers build-time sandboxing (pending [#499](https://github.com/brolgac/brolga/issues/499)): Brolga can detect and reject library dependencies that make undesirable network requests or disk IO operations. It can transitively report on every possible exception that can be thrown from a method. To maximize performance, there are also annotations like `@NoAlloc` (pending [#380](https://github.com/brolgac/brolga/issues/380)) that fail a build if a method transitively allocates data on the heap, a boon for latency-sensitive applications.
+Besides being faster and lighter, Brolga brings **static analysis** fully to bear on applications. It offers build-time sandboxing (pending [#499](https://github.com/brolgac/brolga/issues/499)): Brolga can detect and reject library dependencies that make undesirable network requests or disk IO operations. It can transitively report on every possible exception that can be thrown from a method. To maximize performance, there are also annotations like `@NoAllocation` (pending [#380](https://github.com/brolgac/brolga/issues/380)) that fail a build if a method transitively allocates data on the heap, a boon for latency-sensitive applications.
 
 Brolga is still highly experimental and in early development. If you need a battle-tested runtime that offers the best possible long-run performance, OpenJDK is the right choice. If you have an application that needs native performance and relies on reflection (or runtime classloading or agents), GraalVM Native Image is still the answer.
 
@@ -161,7 +161,8 @@ This is a simplified list. For more details, see [docs/jdk-differences.md](./doc
 | Class path resources and `ServiceLoader` | ✅ | Built into the binary |
 | Networking | ⚠️ | TCP sockets on Linux. macOS and the rest come in [0.3](https://github.com/brolgac/brolga/milestone/13) |
 | `java.lang.foreign` | ⚠️ | Native memory and calls to C work. Calls from C into Java need x86-64 Linux ([#379](https://github.com/brolgac/brolga/issues/379)) |
-| `Cleaner` and soft references | [#127](https://github.com/brolgac/brolga/issues/127) | `WeakReference` works today |
+| `Cleaner` | [0.3](https://github.com/brolgac/brolga/milestone/13) | |
+| Soft references | [#1014](https://github.com/brolgac/brolga/issues/1014) | `WeakReference` works today |
 | Method handles and `VarHandle` | ⚠️ | Methods and fields, and numbers in byte arrays |
 | Zip and jar files | [#398](https://github.com/brolgac/brolga/issues/398) | Reading zlib and gzip data works today |
 | Encryption | [#439](https://github.com/brolgac/brolga/issues/439) | `MessageDigest` and `SecureRandom` work today |
