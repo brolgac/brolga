@@ -929,7 +929,34 @@ public final class Files {
     public static DirectoryStream<Path> newDirectoryStream(Path dir,
             DirectoryStream.Filter<? super Path> filter) throws IOException {
         Objects.requireNonNull(filter);
-        return new UnixDirectoryStream(dir, filter);
+        DirectoryStream<Path> stream = new UnixDirectoryStream(dir, filter);
+        return onWindows() == 0 ? stream : new PlainDirectoryStream(stream);
+    }
+
+    /**
+     * 1 in a program built for Windows, else 0. Windows opens no name relative to an open folder,
+     * so a stream there cannot promise what SecureDirectoryStream does, and a JVM on Windows hands
+     * out none either.
+     */
+    private static native int onWindows();
+
+    /** A folder's entries and nothing else of the stream that reads them. */
+    private static final class PlainDirectoryStream implements DirectoryStream<Path> {
+        private final DirectoryStream<Path> entries;
+
+        PlainDirectoryStream(DirectoryStream<Path> entries) {
+            this.entries = entries;
+        }
+
+        @Override
+        public Iterator<Path> iterator() {
+            return entries.iterator();
+        }
+
+        @Override
+        public void close() throws IOException {
+            entries.close();
+        }
     }
 
     /** The file type detectors the class path lists, made at the first probe. */

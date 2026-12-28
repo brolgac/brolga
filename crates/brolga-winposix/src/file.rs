@@ -173,8 +173,9 @@ pub(crate) fn handle_of(fd: c_int) -> Option<HANDLE> {
     Some(handle as HANDLE)
 }
 
-/// Opens `path`, which is already in UTF-16, as [`open`] does.
-pub(crate) fn open_wide(path: &[u16], flags: c_int, _mode: mode_t) -> c_int {
+/// Opens `path`, which is already in UTF-16, as [`open`] does. A file it makes with a `mode` that
+/// lets nobody write is read-only to later opens, which is all of a mode that Windows keeps.
+pub(crate) fn open_wide(path: &[u16], flags: c_int, mode: mode_t) -> c_int {
     let path_only = flags & O_PATH != 0;
     let access = if path_only {
         FILE_READ_ATTRIBUTES
@@ -198,7 +199,12 @@ pub(crate) fn open_wide(path: &[u16], flags: c_int, _mode: mode_t) -> c_int {
         (false, _, true) => TRUNCATE_EXISTING,
         (false, _, false) => OPEN_EXISTING,
     };
-    let mut attributes = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS;
+    let mut attributes = FILE_FLAG_BACKUP_SEMANTICS
+        | if creates && mode & 0o200 == 0 {
+            FILE_ATTRIBUTE_READONLY
+        } else {
+            FILE_ATTRIBUTE_NORMAL
+        };
     // A file that must be new is not made through a link, as `O_EXCL` has it.
     let new = creates && flags & libc::O_EXCL != 0;
     if flags & O_NOFOLLOW != 0 || new {
@@ -243,8 +249,12 @@ pub(crate) fn open_wide(path: &[u16], flags: c_int, _mode: mode_t) -> c_int {
         GetFileInformationByHandle(handle, &mut info) != 0
             && info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0
     };
-    let refused = if flags & O_DIRECTORY != 0 && !is_folder {
+    // The link itself is open. Only a descriptor that stands for a path may be one.
+    let is_link = flags & O_NOFOLLOW != 0 && !path_only && !new && crate::links::is_symlink(handle);
+    let refused = if flags & O_DIRECTORY != 0 && (!is_folder || is_link) {
         Some(crate::ENOTDIR)
+    } else if is_link {
+        Some(crate::ELOOP)
     } else if is_folder && !path_only && flags & O_ACCMODE != libc::O_RDONLY {
         Some(crate::EISDIR)
     } else {

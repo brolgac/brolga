@@ -218,6 +218,12 @@ pub extern "C" fn jrt_on_macos() -> i32 {
     i32::from(cfg!(target_os = "macos"))
 }
 
+/// Whether the program is built for Windows, for library code that answers differently there.
+#[unsafe(no_mangle)]
+pub extern "C" fn jrt_on_windows() -> i32 {
+    i32::from(cfg!(windows))
+}
+
 /// The offset from UTC, in seconds, of the local time zone at `epoch_second`, from the zone the
 /// `TZ` variable or `/etc/localtime` selects. `0` when the C library cannot convert the time.
 #[unsafe(no_mangle)]

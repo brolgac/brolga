@@ -38,11 +38,17 @@ Copy `hello.exe` to a Windows machine and run it. Under WSL 2 it also runs from 
 
 `brolgac --settings hello.exe` shows what a program was built for, on the line `target = "x86_64-pc-windows-gnu"`. `--check` takes `--target` too, and then reports what a build for Windows would refuse. `--run` runs the program on the machine brolgac is on, so it takes no `--target`.
 
+A program for Windows is built for the baseline CPU level, x86-64-v2. `--target-cpu=native` means the CPU of the machine brolgac is on, so a build with `--target` refuses it.
+
 ## What differs on Windows
 
 - **Sockets are missing.** A program that reaches `java.net` sockets does not build: the build reports `SocketsUnsupported` (`brolgac --explain SocketsUnsupported`).
 - **Paths are in the Unix style.** A program sees one tree: `C:\Users\me` is `/c/Users/me`, and `\\host\share\file` is `/unc/host/share/file`. `user.dir`, `user.home` and `java.io.tmpdir` have that form. A path written the Windows way opens the right file, but `Path.of("C:\\x").isAbsolute()` is false.
 - **The file system is Windows's.** A name is found whatever its case, a file has one read-only flag and no permission bits, a file time has units of 100 ns, and making a symbolic link needs developer mode or an elevated process.
+- **A folder's stream is a plain one.** `Files.newDirectoryStream` gives no `SecureDirectoryStream`, as on a JVM on Windows, because Windows opens no name relative to an open folder.
+- **A junction is a folder.** `Files.walkFileTree` goes through a junction and a delete of the tree deletes what lies behind it, as on a JVM on Windows. `BasicFileAttributes.isOther` is false for one, where a JVM says true.
+- **C's `long` has 32 bits.** `Linker.canonicalLayouts` gives `long` and `unsigned long` four bytes and `wchar_t` two, as Windows has them.
+- **Ctrl+C can wait for a write.** A program with a shutdown hook whose main thread waits in a write, to a full pipe for one, does not run the hook until the write returns. On Linux the write is interrupted.
 - **The load address depends on your linker.** With GNU ld 2.44 or newer, Windows loads the program at an address it picks for each run. With an older GNU ld, as in Ubuntu 24.04, the program loads at one fixed address. It runs either way.
 - **Only x86-64.** There is no build for Windows on aarch64.
 

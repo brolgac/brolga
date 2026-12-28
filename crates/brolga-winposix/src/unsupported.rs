@@ -18,7 +18,7 @@ use crate::{c_long, timespec};
 
 use crate::{
     errno::fail,
-    gid_t, mode_t, rlim_t,
+    gid_t, rlim_t,
     time::{clockid_t, timer_t},
     uid_t,
 };
@@ -346,10 +346,6 @@ pub unsafe fn fchownat(
     _group: gid_t,
     _flags: c_int,
 ) -> c_int {
-    fail(crate::ENOSYS)
-}
-
-pub unsafe fn fchmod(_fd: c_int, _mode: mode_t) -> c_int {
     fail(crate::ENOSYS)
 }
 

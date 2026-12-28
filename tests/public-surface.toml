@@ -123,6 +123,14 @@ names = [
 
 [[approved]]
 sort = "environment"
+by = "#992"
+why = "On Windows a program reads it for `user.name`, as a JVM there does."
+names = [
+    "USERNAME",
+]
+
+[[approved]]
+sort = "environment"
 by = "#125"
 names = [
     "JAVA_TOOL_OPTIONS",

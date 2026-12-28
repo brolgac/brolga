@@ -2096,6 +2096,13 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "jrt_on_macos",
     ),
     static_rt("java/util/DefaultZone", "onMacOS", "()I", "jrt_on_macos"),
+    static_rt("java/nio/file/Files", "onWindows", "()I", "jrt_on_windows"),
+    static_rt(
+        "brolga/internal/foreign/NativeLinker",
+        "onWindows",
+        "()I",
+        "jrt_on_windows",
+    ),
     static_rt("java/util/UUID", "randomBytes", "([B)V", "jrt_random_bytes"),
     static_rt(
         "java/security/SecureRandom",

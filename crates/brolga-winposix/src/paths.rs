@@ -8,16 +8,20 @@ use std::{ffi::CStr, mem, ptr};
 
 use libc::{c_char, c_int};
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_PATH_NOT_FOUND, GetLastError, HANDLE, INVALID_HANDLE_VALUE},
+    Foundation::{
+        CloseHandle, ERROR_NO_MORE_FILES, ERROR_PATH_NOT_FOUND, GetLastError, HANDLE,
+        INVALID_HANDLE_VALUE,
+    },
     Storage::FileSystem::{
         CreateDirectoryW, CreateFileW, CreateHardLinkW, DeleteFileW, FILE_ATTRIBUTE_DIRECTORY,
         FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FindClose,
-        FindFirstFileW, FindNextFileW, GetFileAttributesW, GetFinalPathNameByHandleW,
+        FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_WRITE_ATTRIBUTES, FileBasicInfo, FindClose, FindFirstFileW, FindNextFileW,
+        GetFileAttributesW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
         GetFullPathNameW, INVALID_FILE_ATTRIBUTES, MOVEFILE_REPLACE_EXISTING, MoveFileExW,
-        OPEN_EXISTING, ReOpenFile, RemoveDirectoryW, SetFileAttributesW, SetFileTime,
-        WIN32_FIND_DATAW,
+        OPEN_EXISTING, ReOpenFile, RemoveDirectoryW, SetFileAttributesW,
+        SetFileInformationByHandle, SetFileTime, WIN32_FIND_DATAW,
     },
 };
 
@@ -171,8 +175,11 @@ fn is_separator(unit: u16) -> bool {
     unit == u16::from(b'/') || unit == u16::from(b'\\')
 }
 
+/// Whether `path` names its own place: it starts at a root, or at a drive's root as `C:\x`
+/// does. `C:x` is a name like any other, which stays below the folder it is joined to.
 fn is_absolute(path: &[u16]) -> bool {
-    path.first().copied().is_some_and(is_separator) || path.len() >= 2 && path[1] == u16::from(b':')
+    path.first().copied().is_some_and(is_separator)
+        || path.len() >= 3 && path[1] == u16::from(b':') && is_separator(path[2])
 }
 
 /// The path of the open file `handle`, with no trailing zero.
@@ -587,6 +594,11 @@ pub unsafe fn readdir(listing: *mut DIR) -> *mut dirent {
     let listing = unsafe { &mut *listing };
     // SAFETY: The find handle is open, and the record is the listing's own.
     if !listing.unread && unsafe { FindNextFileW(listing.find, &mut listing.found) } == 0 {
+        // The end of the folder leaves `errno` alone, and any other failure sets it.
+        // SAFETY: Reads the thread's last error.
+        if unsafe { GetLastError() } != ERROR_NO_MORE_FILES {
+            fail_win32::<i8>();
+        }
         return ptr::null_mut();
     }
     listing.unread = false;
@@ -624,6 +636,89 @@ pub unsafe fn closedir(listing: *mut DIR) -> c_int {
     0
 }
 
+/// A file's attributes once it has `mode`: the read-only attribute follows the owner's leave to
+/// write.
+fn with_mode(attributes: u32, mode: mode_t) -> u32 {
+    let wanted = if mode & 0o200 == 0 {
+        attributes | FILE_ATTRIBUTE_READONLY
+    } else {
+        attributes & !FILE_ATTRIBUTE_READONLY
+    };
+    if wanted == 0 {
+        FILE_ATTRIBUTE_NORMAL
+    } else {
+        wanted
+    }
+}
+
+/// A second handle to the file or folder that `handle` holds open, with the rights `access`,
+/// or `INVALID_HANDLE_VALUE` with the reason as the thread's last error.
+///
+/// Windows reopens a file from its handle and refuses that for a folder, so a folder is opened
+/// by the path its handle names.
+fn reopened(handle: HANDLE, access: u32) -> HANDLE {
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    // SAFETY: The handle is open.
+    let again = unsafe { ReOpenFile(handle, access, share, FILE_FLAG_BACKUP_SEMANTICS) };
+    if again != INVALID_HANDLE_VALUE {
+        return again;
+    }
+    let Ok(mut path) = path_of_handle(handle) else {
+        return INVALID_HANDLE_VALUE;
+    };
+    path.push(0);
+    // SAFETY: `path` ends in a zero.
+    unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            access,
+            share,
+            ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            ptr::null_mut(),
+        )
+    }
+}
+
+/// [`fchmodat`] through a descriptor, however the descriptor was opened: the file is opened again
+/// for this one change.
+pub unsafe fn fchmod(fd: c_int, mode: mode_t) -> c_int {
+    let Some(handle) = handle_of(fd) else {
+        return -1;
+    };
+    let again = reopened(handle, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES);
+    if again == INVALID_HANDLE_VALUE {
+        return fail_win32();
+    }
+    // SAFETY: A zeroed record is valid, both calls get this call's own, and the handle is this
+    // call's own to close.
+    unsafe {
+        let mut info: FILE_BASIC_INFO = mem::zeroed();
+        let size = size_of::<FILE_BASIC_INFO>() as u32;
+        let mut result = 0;
+        if GetFileInformationByHandleEx(again, FileBasicInfo, (&raw mut info).cast(), size) == 0 {
+            result = fail_win32();
+        } else {
+            let wanted = with_mode(info.FileAttributes, mode);
+            if wanted != info.FileAttributes {
+                // A time of zero is left as it is.
+                info = FILE_BASIC_INFO {
+                    FileAttributes: wanted,
+                    ..mem::zeroed()
+                };
+                if SetFileInformationByHandle(again, FileBasicInfo, (&raw const info).cast(), size)
+                    == 0
+                {
+                    result = fail_win32();
+                }
+            }
+        }
+        CloseHandle(again);
+        result
+    }
+}
+
 /// Sets or clears the read-only attribute, which is all of a mode that Windows keeps.
 pub unsafe fn fchmodat(folder: c_int, path: *const c_char, mode: mode_t, _flags: c_int) -> c_int {
     // SAFETY: The caller's path.
@@ -637,14 +732,7 @@ pub unsafe fn fchmodat(folder: c_int, path: *const c_char, mode: mode_t, _flags:
         if attributes == INVALID_FILE_ATTRIBUTES {
             return fail_win32();
         }
-        let mut wanted = if mode & 0o200 == 0 {
-            attributes | FILE_ATTRIBUTE_READONLY
-        } else {
-            attributes & !FILE_ATTRIBUTE_READONLY
-        };
-        if wanted == 0 {
-            wanted = FILE_ATTRIBUTE_NORMAL;
-        }
+        let wanted = with_mode(attributes, mode);
         if wanted != attributes && SetFileAttributesW(path.as_ptr(), wanted) == 0 {
             return fail_win32();
         }
@@ -724,19 +812,11 @@ pub unsafe fn futimens(fd: c_int, times: *const crate::timespec) -> c_int {
     let Some(handle) = handle_of(fd) else {
         return -1;
     };
-    // SAFETY: The handle is open, and the new one is closed by `set_times`.
-    let again = unsafe {
-        ReOpenFile(
-            handle,
-            FILE_WRITE_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            FILE_FLAG_BACKUP_SEMANTICS,
-        )
-    };
+    let again = reopened(handle, FILE_WRITE_ATTRIBUTES);
     if again == INVALID_HANDLE_VALUE {
         return fail_win32();
     }
-    // SAFETY: The caller's `times`.
+    // SAFETY: The caller's `times`, and `set_times` closes the new handle.
     unsafe { set_times(again, times) }
 }
 

@@ -328,11 +328,12 @@ code = [{ file = "INSTALL.md", contains = "because Apple has not notarized it" }
 
 [[runtime]]
 name = "Windows"
-status = "missing"
+status = "partial"
 size = "XL"
 decision = "0060"
-note = "Not started. The runtime calls `pthread_getattr_np`, which the `libc` crate does not provide for Windows targets, so it does not build there."
-code = [{ file = "crates/brolga-rt/src/limits.rs", contains = "libc::pthread_getattr_np(libc::pthread_self(), &mut attr)" }]
+note = "A program builds for Windows on x86-64 from Linux on x86-64, with `--target=x86_64-pc-windows-gnu` and a runtime built for that target, and is linked with MinGW-w64 (`docs/windows.md`). brolgac itself does not run on Windows. A workflow builds the top-level fixtures on Linux, runs them on a Windows machine and compares what they print with the Linux JVM's output; `experiments/windows-sweep/known-differences.txt` lists the ones that differ, each with its reason. The differential tests, the tests that collect on every allocation and the sanitizers do not run there. Sockets are missing, and a program that reaches them does not build (`SocketsUnsupported`). Paths are in the Unix style, such as `/c/Users/me`, where a JVM on Windows shows `C:\\Users\\me`. `Files.newDirectoryStream` gives no `SecureDirectoryStream`. A program with a shutdown hook that waits in a write to a full pipe does not react to Ctrl+C. Windows on aarch64 is not built for."
+tests = ["crates/brolgac/src/project.rs::the_record_names_the_target", "crates/brolgac/src/platform/windows.rs::gnu_ld_places_thread_locals_from_2_44"]
+code = [{ file = ".github/workflows/windows.yml", contains = "sweep.py run pack experiments/windows-sweep/known-differences.txt" }, { file = "crates/brolgac/src/platform.rs", contains = "Target::WindowsX64 => \"x86_64-pc-windows-gnu\".to_owned()," }]
 
 [[runtime]]
 name = "Garbage collection"

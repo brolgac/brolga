@@ -216,7 +216,8 @@ Code generation:
   --target=<target>    the machine and system the program is built for (default the ones
                        brolgac runs on). x86_64-pc-windows-gnu builds a Windows program on
                        Linux on x86-64, linked with MinGW-w64, and needs --runtime to name a
-                       runtime built for Windows. --settings shows the target.
+                       runtime built for Windows. Such a build is at the baseline CPU level,
+                       and takes no --target-cpu=native. --settings shows the target.
   --target-cpu=baseline|native
                        the CPU features the binary may use. baseline (the default) is
                        x86-64-v2 on x86-64, so the binary runs on any x86-64 CPU since about
@@ -841,6 +842,12 @@ fn main() {
         opt_config.proof_checks = brolgac::ProofChecks::Trap;
     }
 
+    if target != Target::Host && target_cpu == TargetCpu::Native {
+        usage_error(
+            "--target-cpu=native uses the features of this machine's CPU, so it cannot be \
+             combined with --target for another machine",
+        );
+    }
     if run_jit && target != Target::Host {
         usage_error(
             "--run runs the program on this machine, so it cannot be combined with --target",
