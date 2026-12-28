@@ -157,12 +157,19 @@ public class SocketErrors {
         System.out.println(never + " " + never.isBound() + " " + never.getLocalPort());
     }
 
-    /** macOS delivers the other end's reset a moment later, even over loopback. */
-    static void letAnswerArrive() throws IOException {
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException unexpected) {
-            throw new IOException(unexpected);
+    /**
+     * Returns once what this program's other connections sent before has arrived, and the reset
+     * that answers it has come back. On Linux both have happened when the call that sends returns.
+     * On macOS they are still under way, but nothing sent later over loopback overtakes them.
+     */
+    static void letAnswerArrive(InetAddress loop) throws IOException {
+        try (ServerSocket listening = new ServerSocket(0, 1, loop);
+                Socket from = new Socket(loop, listening.getLocalPort());
+                Socket to = listening.accept()) {
+            from.getOutputStream().write(1);
+            to.getInputStream().read();
+            to.getOutputStream().write(1);
+            from.getInputStream().read();
         }
     }
 
@@ -179,7 +186,7 @@ public class SocketErrors {
                 peer.setSoLinger(true, 0);
                 peer.close();
                 if (writeFirst) {
-                    letAnswerArrive();
+                    letAnswerArrive(loop);
                     show("reset write", done(() -> out.write(1)));
                     show("reset write again", done(() -> out.write(1)));
                     show("then read", () -> in.read());
@@ -198,7 +205,7 @@ public class SocketErrors {
             OutputStream out = client.getOutputStream();
             show("gone read", () -> client.getInputStream().read());
             show("gone write", done(() -> out.write(1)));
-            letAnswerArrive();
+            letAnswerArrive(loop);
             show("gone write 2", done(() -> out.write(1)));
             show("gone write 3", done(() -> out.write(1)));
             show("gone read again", () -> client.getInputStream().read());
@@ -206,7 +213,10 @@ public class SocketErrors {
         }
     }
 
-    /** A plain close of a socket with input that was never read still ends its stream cleanly. */
+    /**
+     * A plain close of a socket with input that was never read ends its stream and then resets the
+     * connection. On macOS a read between the two sees the end of the stream, on the JVM too.
+     */
     static void unread(InetAddress loop) throws IOException {
         try (ServerSocket server = new ServerSocket(0, 50, loop);
                 Socket client = new Socket(loop, server.getLocalPort())) {
@@ -216,6 +226,7 @@ public class SocketErrors {
                 Thread.yield();
             }
             peer.close();
+            letAnswerArrive(loop);
             show("closed with input unread", () -> client.getInputStream().read());
             show("and again", () -> client.getInputStream().read());
         }
