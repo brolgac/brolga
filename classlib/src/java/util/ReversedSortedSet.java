@@ -94,8 +94,7 @@ class ReversedSortedSet<E> extends AbstractSet<E> implements SortedSet<E> {
 
     @Override
     public Comparator<? super E> comparator() {
-        Comparator<? super E> comp = base.comparator();
-        return comp != null ? comp.reversed() : Collections.reverseOrder();
+        return Collections.reverseOrder(base.comparator());
     }
 
     @Override
@@ -234,8 +233,7 @@ class ReversedSortedSet<E> extends AbstractSet<E> implements SortedSet<E> {
 
         @Override
         public Comparator<? super E> comparator() {
-            Comparator<? super E> comp = base.comparator();
-            return comp != null ? comp.reversed() : Collections.reverseOrder();
+            return Collections.reverseOrder(base.comparator());
         }
 
         @Override

@@ -1578,6 +1578,13 @@ fn null_arguments_are_refused_where_openjdk_refuses_them() {
     assert_fixture_parity_all_modes("NullArguments", &[]);
 }
 
+/// A comparator from `nullsFirst` or `nullsLast` keeps two nulls equal through what is added to it,
+/// and `Collections.reverseOrder` of it does not.
+#[test]
+fn nulls_comparators_add_and_turn_as_on_the_jvm() {
+    assert_fixture_parity_all_modes("NullsThen", &[]);
+}
+
 /// A stream accepts one operation: a second one, or any after `close`, throws.
 #[test]
 fn stream_state_matches_openjdk() {
