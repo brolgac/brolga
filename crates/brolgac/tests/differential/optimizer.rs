@@ -5377,3 +5377,13 @@ fn selects_of_less_plain_locals_match_openjdk() {
     let expected = [2, 0, 2, 2, 4, 1, 1, 1, 1];
     assert_eq!(selects_in(opt.jrt_ir(), names).map(|(_, n)| n), expected);
 }
+
+#[test]
+fn interface_membership_covers_every_object_kind_and_null() {
+    assert_fixture_parity_all_modes("InterfaceMembership", &[]);
+}
+
+#[test]
+fn runtime_class_membership_works_when_its_default_table_has_other_slots() {
+    assert_fixture_parity_all_modes("ClassMembershipOnly", &[]);
+}

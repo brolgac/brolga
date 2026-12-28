@@ -1092,7 +1092,7 @@ fn container_memory_limit() -> Option<i64> {
 }
 
 /// `maxMemory` is the limit in force: the environment's, else the program's, else what a
-/// container leaves the heap, else the machine's physical memory.
+/// container leaves the heap, else three quarters of the machine's memory.
 #[test]
 fn runtime_max_memory_is_the_limit_in_force() {
     let physical = on_linux("needs a macOS port: physical memory is read from `/proc/meminfo`")
@@ -1109,7 +1109,7 @@ fn runtime_max_memory_is_the_limit_in_force() {
         })
         .map(|physical| match container_memory_limit() {
             Some(limit) if limit < physical => limit - (16 << 20) - limit / 10,
-            _ => physical,
+            _ => physical / 4 * 3,
         });
     let (workdir, binaries) = javac_with_stdlib(&[fixture("RuntimeMemory.java")]);
     for (compiled, runs) in [

@@ -176,7 +176,7 @@ pub extern "C" fn jrt_arm_limits(max_heap: usize, stack_size: usize) {
         }
     }
     match heap {
-        usize::MAX => gc::set_heap_max_from_container(),
+        usize::MAX => gc::use_default_heap_max(),
         limit => gc::set_heap_max(limit),
     }
     gc::arm_cushion();

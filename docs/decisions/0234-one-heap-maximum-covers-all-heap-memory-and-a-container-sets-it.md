@@ -1,6 +1,6 @@
 # 0234: One heap maximum covers all heap memory, and a container's limit sets it
 
-- Status: adopted (amends 0087, 0094, 0099 and 0235)
+- Status: adopted (amends 0087, 0094, 0099 and 0235; amended by 0257)
 - Date: 2026-12-26
 - Issues: #875, #814, #947
 
@@ -8,7 +8,7 @@
 
 **What the maximum covers.** The heap maximum bounds the memory the heap holds: regions of slabs with their unused parts, large objects, the reserve for errors, and the collector's tables. Before, it bounded the bytes of live objects. Program code, stacks, native segments and the runtime's other buffers are outside it.
 
-**Where it comes from.** `--max-heap`, `BROLGA_MAX_HEAP` and `-Xmx` in `JAVA_TOOL_OPTIONS` set it, as before. Without them, a container's memory limit (cgroup v2, the tightest on the way to the root) sets it, less 16 MiB and a tenth of the limit, and at least half the limit stays for the heap. The file is read at the first collection or at the first question about memory, so a small program reads nothing. Without a limit anywhere there is no maximum.
+**Where it comes from.** `--max-heap`, `BROLGA_MAX_HEAP` and `-Xmx` in `JAVA_TOOL_OPTIONS` set it, as before. Without them, a container's memory limit (cgroup v2, the tightest on the way to the root) sets it, less 16 MiB and a tenth of the limit, and at least half the limit stays for the heap. The file is read at the first collection or at the first question about memory, so a small program reads nothing. Without a limit anywhere there was no maximum; since 0257 it is three quarters of the machine's memory.
 
 **The reserve belongs to errors.** 24 blocks of 64 KiB are part of the maximum, and only the runtime's error scopes take from them. What such an object used goes back to the reserve when it dies, large traces included. An ordinary object never gets that room. A program that keeps the errors it catches can use the reserve up. Further errors then take memory past the maximum, as long as the system gives it, and that memory stays with errors as well.
 
