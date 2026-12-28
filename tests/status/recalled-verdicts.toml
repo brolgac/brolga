@@ -9292,3 +9292,48 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-27"
 reason = "The usual retry loop with a fixed deadline that restores the interrupt in finally."
+
+[[verdict]]
+file = "jstdlib/java/util/IndexSpliterator.java"
+method = "IndexSpliterator.<anonymous1>.get(int)"
+sha256 = "6d4db4b80e7a83146ab1a3023db0f88525f90d983dc6585a2d2294b4848cd7df"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "List.spliterator specifies indexed reads and bounds translation. OwnCollectionStreams shows one size call and distinguishes failures in get from failures in the action."
+
+[[verdict]]
+file = "jstdlib/java/net/Inet6Address.java"
+method = "Inet6Address.getScopedInterface()"
+sha256 = "e284503847a4e434adcecc5750451b76e0709a2d47a3072f2cbac87a454f349b"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "It keeps the interface's name and looks it up again at each call, so that a program without the call links no list of interfaces."
+
+[[verdict]]
+file = "jstdlib/java/net/InterfaceAddress.java"
+method = "InterfaceAddress.toString()"
+sha256 = "5dac263d4a2d74749afc037a3a5dd9c0c4e2d88c79fc7a46361b206cd624440e"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The documented format fixes the sequence and delimiters. Direct concatenation is conventional. The fixture NetworkInterfaces compares it with the JVM."
+
+[[verdict]]
+file = "jstdlib/java/net/NetworkInterface.java"
+method = "NetworkInterface.addresses()"
+sha256 = "7405007320f523dabca95633d1fe7ac1b199542bdf5f38369d5314a3213d0361"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Projecting a snapshot of bindings into a same-length array with one getter per entry is a standard loop."
+
+[[verdict]]
+file = "jstdlib/java/net/NetworkInterface.java"
+method = "NetworkInterface.take(ByteBuffer,int)"
+sha256 = "45be62474848e552a2fe3cd9910142c4a08e2b27aa05df977e926d95e4de2a3c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "An exact-size array and a bulk ByteBuffer read are a standard way to consume a field from the local runtime record format."
