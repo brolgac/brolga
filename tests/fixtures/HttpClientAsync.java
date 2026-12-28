@@ -157,9 +157,10 @@ public class HttpClientAsync {
         Thread accept = new Thread(() -> { try { while (true) { Socket s = server.accept(); Thread t = new Thread(() -> serve(s)); t.setDaemon(true); t.start(); } } catch (IOException e) { } });
         accept.setDaemon(true); accept.start();
         HttpClient c = builder().followRedirects(HttpClient.Redirect.NORMAL).build();
-        ServerSocket gone = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
-        int closed = gone.getLocalPort();
-        gone.close();
+        // Bound and never listening, so it refuses, and no other program can take the port.
+        Socket held = new Socket();
+        held.bind(new InetSocketAddress("127.0.0.1", 0));
+        int closed = held.getLocalPort();
 
         System.out.println("-- redirect leftovers");
         System.out.println("host " + state(c.sendAsync(HttpRequest.newBuilder(uri("/away")).header("Host", "h.test").build(), BodyHandlers.ofString()))); seen("host", 0);
@@ -204,6 +205,7 @@ public class HttpClientAsync {
             }
             seen(p, p.equals("limit") ? 1 : 0);
         }
+        held.close();
 
         System.out.println("-- cancel");
         for (String p : new String[] {"/silent", "/head"}) {

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
@@ -282,9 +283,10 @@ public class HttpClientLifecycle {
         SEEN.clear();
 
         System.out.println("-- addresses that cannot be reached");
-        ServerSocket gone = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
-        int closedPort = gone.getLocalPort();
-        gone.close();
+        // Bound and never listening, so it refuses, and no other program can take the port.
+        Socket held = new Socket();
+        held.bind(new InetSocketAddress("127.0.0.1", 0));
+        int closedPort = held.getLocalPort();
         for (String address : new String[] {"http://127.0.0.1:" + closedPort + "/",
                 "http://nowhere.invalid/", "http://255.255.255.255/"}) {
             try {
@@ -297,6 +299,7 @@ public class HttpClientLifecycle {
                                 ? " " + causes(failed) : ""));
             }
         }
+        held.close();
 
         System.out.println("-- a connect past its time limit");
         // A full backlog takes no further connection, so the connect only waits.
