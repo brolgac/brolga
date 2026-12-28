@@ -51,6 +51,17 @@ impl GcState {
             .max(self.heap_max / 64 / size_of::<*mut JrtObjectHeader>())
     }
 
+    /// Whether a worklist of `entries` may wait for the next collection. It saves that collection
+    /// from growing one again, and takes at most a sixteenth of the room that the heap has left.
+    /// A refused allocation drops it.
+    pub(super) fn may_keep_mark_stack(&self, entries: usize) -> bool {
+        let room = self
+            .heap_max
+            .saturating_sub(self.backing_bytes())
+            .saturating_sub(self.table_bytes);
+        self.heap_max == usize::MAX || entries * size_of::<*mut JrtObjectHeader>() <= room / 16
+    }
+
     #[inline(never)]
     pub(super) fn sample_tables(&mut self) {
         if self.heap_max != usize::MAX {
@@ -68,7 +79,7 @@ impl GcState {
     }
 
     #[inline(never)]
-    pub(super) fn read_container_limit(&mut self) {
+    pub(super) fn read_default_maximum(&mut self) {
         if !self.cgroup_unread || self.collections < self.cgroup_retry_at {
             return;
         }
@@ -78,9 +89,11 @@ impl GcState {
             return;
         };
         self.cgroup_unread = false;
+        let physical = physical_memory();
         if let Some(heap) = limit
             .and_then(|limit| usize::try_from(limit).ok())
-            .and_then(|limit| container_heap(limit, physical_memory()))
+            .and_then(|limit| container_heap(limit, physical))
+            .or_else(|| machine_heap(physical))
         {
             let minimum = minimum_bytes(self);
             if heap < minimum {
@@ -174,7 +187,13 @@ fn container_heap(limit: usize, physical: usize) -> Option<usize> {
     (limit < physical).then(|| limit - reserve)
 }
 
-pub(crate) fn set_heap_max_from_container() {
+/// The maximum without a setting or a container's limit: three quarters of the machine's memory,
+/// or none when the system does not say how much it has.
+fn machine_heap(physical: usize) -> Option<usize> {
+    (physical != usize::MAX).then(|| physical / 4 * 3)
+}
+
+pub(crate) fn use_default_heap_max() {
     set_heap_max(usize::MAX);
     with_gc(|state| state.cgroup_unread = true);
 }
@@ -807,12 +826,19 @@ mod tests {
     }
 
     #[test]
+    fn a_machine_gives_the_heap_three_quarters() {
+        const GIB: usize = 1 << 30;
+        assert_eq!(machine_heap(16 * GIB), Some(12 * GIB));
+        assert_eq!(machine_heap(usize::MAX), None);
+    }
+
+    #[test]
     fn a_limit_that_could_not_be_read_is_asked_for_at_later_collections() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         reset_runtime();
         TEST_MEMORY_LIMIT.set(Some(8 << 20));
         TEST_MEMORY_BUSY.set(2);
-        set_heap_max_from_container();
+        use_default_heap_max();
         let ask = |collections| {
             with_gc(|s| s.collections = collections);
             heap_max();
@@ -835,16 +861,19 @@ mod tests {
         reset_runtime();
         set_stress_interval(0);
         TEST_MEMORY_LIMIT.set(Some(8 << 20));
-        set_heap_max_from_container();
+        use_default_heap_max();
         assert!(!allocate(16).is_null());
         assert!(with_gc(|s| s.cgroup_unread));
         assert_eq!(heap_memory().max, 4 << 20);
-        set_heap_max_from_container();
+        use_default_heap_max();
         set_heap_max(1 << 30);
         assert_eq!(heap_max(), 1 << 30);
         TEST_MEMORY_LIMIT.set(None);
-        set_heap_max_from_container();
-        assert_eq!(heap_max(), usize::MAX);
+        use_default_heap_max();
+        assert_eq!(
+            heap_max(),
+            machine_heap(physical_memory()).unwrap_or(usize::MAX)
+        );
         reset_runtime();
     }
 }
@@ -892,7 +921,20 @@ mod worklist_tests {
     }
 
     #[test]
-    fn a_finite_collection_returns_its_worklist_capacity() {
+    fn a_worklist_is_kept_when_it_takes_little_of_the_room() {
+        let mut state = GcState::new_const();
+        state.heap_max = 64 << 20;
+        let sixteenth = (4 << 20) / size_of::<*mut JrtObjectHeader>();
+        assert!(state.may_keep_mark_stack(sixteenth));
+        assert!(!state.may_keep_mark_stack(sixteenth + 1));
+        state.large_bytes = state.heap_max;
+        assert!(!state.may_keep_mark_stack(1));
+        // No linked block was allocated for this arithmetic-only case.
+        state.large_bytes = 0;
+    }
+
+    #[test]
+    fn a_collection_keeps_its_worklist_until_memory_is_refused() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         reset_runtime();
         set_stress_interval(0);
@@ -900,6 +942,8 @@ mod worklist_tests {
         with_gc(|state| {
             state.mark_stack.reserve_exact(257);
             collect_locked(state, 0);
+            assert!(state.mark_stack.capacity() >= 257);
+            trim_tables(state, false);
             assert_eq!(state.mark_stack.capacity(), 0);
         });
         reset_runtime();
