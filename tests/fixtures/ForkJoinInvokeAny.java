@@ -154,13 +154,20 @@ public class ForkJoinInvokeAny {
         return () -> value;
     }
 
-    /** Ends when the gate opens, or when it is interrupted. */
+    /** Ends when the gate opens, and not before: an interrupt comes ahead of the cancelled state. */
     static Callable<String> held(String value) {
         CountDownLatch opened = gate;
         return () -> {
-            try {
-                opened.await();
-            } catch (InterruptedException e) {
+            boolean interrupted = false;
+            while (true) {
+                try {
+                    opened.await();
+                    break;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) {
                 Thread.currentThread().interrupt();
             }
             return value;
