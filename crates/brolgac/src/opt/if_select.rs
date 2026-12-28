@@ -551,9 +551,8 @@ fn hoist(ctx: &mut Context, blocks: &[Ptr<BasicBlock>], to: Ptr<Operation>) {
             if let Some(local) = local_load(ctx, op)
                 && let Some(&(_, value)) = written.iter().find(|&&(l, _)| l == local)
             {
-                op.deref(ctx)
-                    .get_result(0)
-                    .replace_all_uses_with(ctx, &value);
+                let result = op.deref(ctx).get_result(0);
+                result.replace_all_uses_with(ctx, &value);
                 continue;
             }
             op.unlink(ctx);
@@ -658,5 +657,44 @@ fn replace(ctx: &mut Context, head: Ptr<BasicBlock>, shape: Shape) {
             op.insert_at_back(head, ctx);
         }
         BasicBlock::erase(join, ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jrt_dialect::JrtReturnOp;
+    use pliron::builtin::{op_interfaces::OneResultInterface, types::FunctionType};
+
+    #[test]
+    fn a_forwarded_local_read_releases_its_operation_borrow() {
+        let ctx = &mut Context::new();
+        let ty = FunctionType::get(ctx, vec![], vec![]);
+        let func = FuncOp::new(ctx, "forwarded".try_into().unwrap(), ty);
+        let head = func.get_entry_block(ctx);
+        let side = BasicBlock::new(ctx, None, vec![]);
+        let join = BasicBlock::new(ctx, None, vec![]);
+        side.insert_at_back(func.get_region(ctx), ctx);
+        join.insert_at_back(func.get_region(ctx), ctx);
+        let value = JrtConstI32Op::new(ctx, 7);
+        value.get_operation().insert_at_back(head, ctx);
+        let value = value.get_result(ctx);
+        let branch = JrtCondBrOp::new(ctx, value, side, vec![], join, vec![]).get_operation();
+        branch.insert_at_back(head, ctx);
+        JrtLocalStoreOp::new(ctx, 0, value)
+            .get_operation()
+            .insert_at_back(side, ctx);
+        let load = JrtLocalLoadOp::new(ctx, 0, value.get_type(ctx));
+        load.get_operation().insert_at_back(side, ctx);
+        let use_read = JrtLocalStoreOp::new(ctx, 1, load.get_result(ctx)).get_operation();
+        use_read.insert_at_back(side, ctx);
+        JrtBrOp::new(ctx, join, vec![])
+            .get_operation()
+            .insert_at_back(side, ctx);
+        JrtReturnOp::new(ctx, None)
+            .get_operation()
+            .insert_at_back(join, ctx);
+        hoist(ctx, &[side], branch);
+        assert_eq!(use_read.deref(ctx).get_operand(0), value);
     }
 }
