@@ -506,10 +506,27 @@ fn lower_java_to_jrt_impl(
             ClassInit::FirstUse => {}
         }
         let plan = &reach.class_init;
-        for clinit in &plan.pure_clinits {
-            let call_clinit = JrtCallOp::new(ctx, clinit.clone(), vec![], None);
-            call_clinit.get_operation().insert_at_back(bb, ctx);
-            bb = check_uncaught(ctx, bb);
+        // A pure initializer fails only when the system refuses it memory. `System` has not
+        // started, so no Java code can report that, and none may run.
+        if !plan.pure_clinits.is_empty() {
+            let failed = BasicBlock::new(ctx, None, vec![]);
+            failed.insert_at_back(region, ctx);
+            let report = JrtCallRuntimeOp::new(ctx, "jrt_check_system_initialized", vec![], None);
+            report.get_operation().insert_at_back(failed, ctx);
+            // The report ends the process, so this return only closes the block.
+            let status = JrtConstI32Op::new(ctx, 1);
+            status.get_operation().insert_at_back(failed, ctx);
+            let ret = JrtReturnOp::new(ctx, Some(status.get_result(ctx)));
+            ret.get_operation().insert_at_back(failed, ctx);
+            for clinit in &plan.pure_clinits {
+                let call_clinit = JrtCallOp::new(ctx, clinit.clone(), vec![], None);
+                call_clinit.get_operation().insert_at_back(bb, ctx);
+                let next = BasicBlock::new(ctx, None, vec![]);
+                next.insert_at_back(region, ctx);
+                let check = JrtCheckExceptionOp::new(ctx, next, failed);
+                check.get_operation().insert_at_back(bb, ctx);
+                bb = next;
+            }
         }
         let limits = settings.limits;
         let size_arg = |ctx: &mut Context, bytes: usize| {

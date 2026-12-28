@@ -39,7 +39,8 @@ pub enum JavaThreads {
 pub enum AllocationFailure {
     /// The allocation throws `OutOfMemoryError` when it would pass the maximum heap or the
     /// system allocator fails, leaving the heap unchanged. The limits are armed after the pure
-    /// initializers run, so an allocation in one of those cannot throw. The runtime builds
+    /// initializers run, so an allocation in one of those throws only when the system allocator
+    /// fails, and the process then ends before any other Java code runs. The runtime builds
     /// errors, `Class` objects and string literals from a reserve that ignores the maximum.
     Throws,
 }

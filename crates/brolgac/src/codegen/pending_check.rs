@@ -16,7 +16,9 @@
 //! forgets its test fails here.
 //!
 //! The C-ABI `main` is exempt. It tests after each startup step by calling
-//! `jrt_check_startup_exception` or `jrt_check_uncaught_exception`, which end the process.
+//! `jrt_check_system_initialized`, `jrt_check_startup_exception` or
+//! `jrt_check_uncaught_exception`, which end the process, or with a test of its own that branches
+//! to the uncaught-exception handler.
 
 use cranelift_codegen::ir::{
     Block, ExternalName, FuncRef, Function, GlobalValueData, Inst, InstructionData, Opcode, Value,
