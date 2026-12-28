@@ -9337,3 +9337,1137 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
 reason = "An exact-size array and a bulk ByteBuffer read are a standard way to consume a field from the local runtime record format."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Authentication.java"
+method = "Authentication.Attempts.sign(Message,byte[])"
+sha256 = "e5339567637146c67d09295d95b7660e74fa65fcff225efbb584d811b208c188"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The proxy gate and three array copies splice credentials into an already serialized head."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Connection.java"
+method = "Connection.Channel.getOutputStream()"
+sha256 = "9b293cc124e9e52154ad153017a019dc685f46a2e577f29f2a27610dfb0d0212"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Socket specifies stream behavior. The leaving flag and immediate native send keep a goodbye from blocking behind a write that waits."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Connection.java"
+method = "Connection.close()"
+sha256 = "dd38948fa11c2ad482e2c57e78f76614f77c342a26e8bdd2de47289b705ed761"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The lock snapshot, waiter signal and early transport shutdown serve a handshake or a goodbye that stalls. The repeated shutdown is unusual but tied to this socket pair."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Exchange.java"
+method = "Exchange.hasFailed()"
+sha256 = "746d1173d4cd134c75edeb35e3627067d89b7fb78b9483ad680fbef151ce97f1"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "A null check under the same lock used by writers is routine. The finally block is standard lock discipline."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.HttpsUrlConnection(URL,Proxy)"
+sha256 = "a026cd98b1b52bbbb77ff5415757fbbf7c5fb3a38e517eaf358eb9afddc871e3"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The documented superclass takes a URL. Java inheritance and reuse of the local HTTP engine explain the additional delegate with an owner reference."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.addRequestProperty(String,String)"
+sha256 = "ec5004419621ad0c0771a73fde222123de12be13e62127185be62604f0a289dc"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding an additional request field unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.connect()"
+sha256 = "f7478833d85b7452cf713056c8e736f31add6e8b93cd28bcf1c0a601096a3d2b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding connection establishment unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.disconnect()"
+sha256 = "c8933b3f858eb8f630407a593c5bddecf37003c3225441872946306a8d0db3a7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding disconnection unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getAllowUserInteraction()"
+sha256 = "41c33d1c7e9864de123a12c059a123af6630f186742ee5cb0b28c2958f09c448"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the interaction flag unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getCipherSuite()"
+sha256 = "c65081c998891eee90e776e0d55a86371b2b5f3a0fb6745c4714cf9d674b7832"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The specified answer is the active cipher suite. Https.java checks session information and suite availability. Asking the session is a direct expression of that contract."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getConnectTimeout()"
+sha256 = "f649a6e3bb0963be552da957e5dc4eae1e8d1d3020a28784160c48561e05c4a9"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the connect timeout unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getDoInput()"
+sha256 = "3a7a5d23afc82d910072903c1426cef397929af72dac4b9a09936b3f42b526f3"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the input flag unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getDoOutput()"
+sha256 = "2acd59f632840b894a8b2541dacc88fa76a902cfa45e8b44c32aea07038dd59b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the output flag unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getErrorStream()"
+sha256 = "01d352e5b1a9a84f129e292b31373b1dc4a4cf5f761d3b9075711c217b382abf"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the error stream unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getHeaderField(String)"
+sha256 = "61ac813d28d3f800b4970144e89fd08bb04cfbab53bc741fc2a1415968ab1677"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding a named field lookup unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getHeaderField(int)"
+sha256 = "7164852bb30d53ab9b34f412700bf3fe8981e51a8046e29ace8369d60832ee88"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding an indexed field lookup unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getHeaderFieldKey(int)"
+sha256 = "307c8f76856d187704d29a4b38b0b6d0a9837a4580f9dddbff21c14470043ea1"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding an indexed key lookup unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getHeaderFields()"
+sha256 = "ac5288a818b8022f86b2324b1ff1c6944118c015b11649ef120bb1e94f0e68bd"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the complete header map unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getIfModifiedSince()"
+sha256 = "749e263efda7b062d58ae9583a388a5b136931a5e00fa09c3e573b04ec3c07af"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the modification cutoff unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getInputStream()"
+sha256 = "c08416d0cd4b54f66e00292cf9fc8b0e918be03df3bb1be199cf541fd566b78a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding response stream access unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getInstanceFollowRedirects()"
+sha256 = "90cd4dd5d20419de3709113118f486987ba0379936e0a0bc87632e11e75d057b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the redirect flag unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getOutputStream()"
+sha256 = "2f294902ea92c98473f2437b76e9042fd10769c4001bdf6058afd747f2436828"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding request stream access unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getReadTimeout()"
+sha256 = "f183014a546f1b4720c36c7e5a57579c70681802c6f5d1495127c7c55713b563"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the read timeout unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getRequestMethod()"
+sha256 = "6ea2902459943cef886757602e4adf16b4caaeeb8b49bf98a05d3719e3103259"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the HTTP verb unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getRequestProperties()"
+sha256 = "aa25c3360af518a4adfa6ab2dad6b85870f1e2f64bc4c5ed0b945d050d628196"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding request property enumeration unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getRequestProperty(String)"
+sha256 = "67484128d42ebbf723240f7e7dc99e99ec0d24dfe20a6984eeaec10d367eb91f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding one request property lookup unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getResponseCode()"
+sha256 = "3c585fd05571237e9d1fec6ec534723e91c3a8d86ba71357c3d272421455bdb7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the response code unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getResponseMessage()"
+sha256 = "ce9f2d9acb4fa77d5fe53bb13aa7380c5566aafe2d99537d6c43eed89e5399b1"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the response message unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getSSLSession()"
+sha256 = "5504d4026eee34bb96e0a71c396dda072091da99e8591dc98773d3651590147b"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The supported override must return the session in an Optional. Https.java pairs this query with the cipher check. Wrapping the delegate's validated session is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getURL()"
+sha256 = "a3828618abeb99b439cdef477fc8ea0b118e3627fbe97bc31ca3e89df93e6735"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the effective URL unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.getUseCaches()"
+sha256 = "7652c35b6484362d43b70a43252f5ad6c1282d792507d593e2ea4ce44c16da9f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the cache flag unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setAllowUserInteraction(boolean)"
+sha256 = "dd8651026fc93e8dd4c28da9c1171a7ee741c34d3f70f5e2bf9366bf775057de"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the interaction setting unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setAuthenticator(Authenticator)"
+sha256 = "2351af914757c9ea88a8412d159c3f6acff8fcd370166447b9448443fda6a478"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the authenticator unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setChunkedStreamingMode(int)"
+sha256 = "55924c57c8bdde8db78c6cb9ddb892c4b5f60f87393967853805462821f7c5b2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the chunk size unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setConnectTimeout(int)"
+sha256 = "87cc12af9fc05503c318745338c3e79cb3a3c7e95323f3b6b94232797003f78c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the connection timeout unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setDoInput(boolean)"
+sha256 = "dd6d504dab8154a86102a5d982f4512483cadd56895d0c7b4b3c700aaf9f99b8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the input setting unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setDoOutput(boolean)"
+sha256 = "117e78767fc247eac633dd55c4569631f7ec318b0112e1ef76b3eac4f30c454e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the output setting unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setFixedLengthStreamingMode(int)"
+sha256 = "bd567b70d66564240070dca9789e8bec3759338b7ea5e372cf5b558d006861b9"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the integer body length unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setFixedLengthStreamingMode(long)"
+sha256 = "d2dec2e0c2fcfe5b69ef315148d625d746ecc53085fc8743a8550450ad643af2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the long body length unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setIfModifiedSince(long)"
+sha256 = "80440a5d8dd79d7f35d7cfdf3b67e45205d370c58751b6a1364c8fd9b9385dc2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the modification time unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setInstanceFollowRedirects(boolean)"
+sha256 = "00f412e388939f61b480df06213f6b48a36bb57965365d6285112a58c2df82ae"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the redirect setting unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setReadTimeout(int)"
+sha256 = "4601acda5da24bfbbd8bc0b27ac89440e6b74f9185add98aa1d94b5cad758339"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the read timeout unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setRequestMethod(String)"
+sha256 = "de26d39e158bf4c7598b2bf908ffb18a86d70b8181ee04125479ceefc7a196a9"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the request method unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setRequestProperty(String,String)"
+sha256 = "3b8a3fb1c4f2ecd962e6df62edcbc13fbc2d84f9020a781c217e8144c1041bd4"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the request property pair unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.setUseCaches(boolean)"
+sha256 = "aa07f62ea66427bbff4e2064bba02baf40da030f9dae68292c0bc52fb6767092"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the cache setting unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/HttpsUrlConnection.java"
+method = "HttpsUrlConnection.usingProxy()"
+sha256 = "ac08d0d1f47ec424eb9df38fae1d8d389a42413422e326afa284db9195ea87fe"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Forwarding the proxy query unchanged follows from using one HTTP delegate. The choice to share that state is architectural."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/UrlHttpConnection.java"
+method = "UrlHttpConnection.again(IOException)"
+sha256 = "ff5cf14600da5e36b7967887233a423b12862977e829b6b315d8cfaba7f91e5d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Typed copies preserve categories on repeated failure. Subtype precedence follows from matching overlapping exception classes. The remaining cases are a flat enumeration."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/UrlHttpConnection.java"
+method = "UrlHttpConnection.held()"
+sha256 = "37f0b1a6a9271cdd4c1fb5fc1762259f0925623e52c6b9d0d6bd02be8cfd90c5"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "A program's callback can reach the connection while it is being set up. Checking both flags under the link lock covers that."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.BIO_ctrl(MemorySegment,int,long,MemorySegment)"
+sha256 = "5f8c193acf46f8dec1123e437a2f56ed24c13ceb9b6c5991df97663f9562c22d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The BIO control handle takes address, int, long and address and yields long. The body adds no command logic."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.BIO_ctrl_pending(MemorySegment)"
+sha256 = "55fb765670beee8c83b7d84d9c99eb5e0f78765682486b34ac0c8a7653e201bd"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "A single BIO pointer yields a long pending count with no conversion beyond the required cast."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.BIO_free(MemorySegment)"
+sha256 = "5d3a4feff1db76631443cc9fc5556488228322a7c101b6356dc26e9a45061346"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The descriptor accounts for the BIO address and integer release status. Ownership decisions occur elsewhere."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.BIO_new_bio_pair(MemorySegment,long,MemorySegment,long)"
+sha256 = "2fe6e561ec62cb97e8eaa8730608cecb4914eb1fb3aa69482b7707f3e3506da4"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The alternating output addresses and long capacities follow the pair descriptor exactly, including the integer result."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.BIO_read_ex(MemorySegment,MemorySegment,long,MemorySegment)"
+sha256 = "78c82459b634ab0747b91d8c10e2d6aee1d11d4ab3fd69e9736bcc892ca3547a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The BIO, buffer, long size and count address match the read descriptor. The integer status passes through."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.BIO_write_ex(MemorySegment,MemorySegment,long,MemorySegment)"
+sha256 = "23c297dc2f5de527e7dfbf18951f6553e770bf2ed41e618ed942aaf8a620d046"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The write descriptor explains both buffer arguments, size, count pointer and integer status."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.ERR_clear_error()"
+sha256 = "1d1e83b71af0c74cfb83d94ac9144bd9a9827e434db1608cf4320f11b5639dcb"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Clearing the error queue is a zero-argument void call with only the usual throwable handling."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.ERR_error_string_n(long,MemorySegment,long)"
+sha256 = "f33624cfa9fb78e07b6e1e3db014b7478d24cf5cd3aa09e7a76e0b11a7f8a59b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The long error number, destination address and long capacity go to a void formatter as declared."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.ERR_get_error()"
+sha256 = "235b03dc138450e02f19a75b88d44d0a8cc73d6320d19206075e1a88d6cbbdbf"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The error query takes no arguments and returns a long, with no interpretation here."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.ERR_peek_error()"
+sha256 = "d9d246eee639a1ba3704c89c1e56a212f7d37f7583ff32b3a191e5847dc0f6cf"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The zero-argument error peek has a fixed native result type. Exact invocation and unchecked translation recur across the binding table."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.ERR_peek_last_error()"
+sha256 = "daf11bbf65e348e561a1faf76426e4471800a73198c5c5b52afba6e3e15d4226"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The last error is read for the text about a certificate. This is the same mechanical long-returning adapter as the other peek."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.OPENSSL_version_major()"
+sha256 = "abe1dc19bebde0625327b6a472dc3f6c0d4a72d3311def9f37d9dba4d57cc7ff"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The major version handle takes no arguments and returns int. Only the standard exception adapter surrounds it."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.OpenSSL_version(int)"
+sha256 = "78dc1da1bc100e210bdb3fe7db9cfcde630a2ea17139147398c62d2229b1c731"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "An integer selector yields an address, hence the segment cast for version text."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.OpenSsl()"
+sha256 = "75710f1aa1c1c4a770247380640ec6b56fbd85b43a273f10401dfd80a89f1bb4"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "An empty private constructor is routine for an object created only by its own loader."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_CIPHER_standard_name(MemorySegment)"
+sha256 = "a18d6da358d660904e905ad4cada570d86135598074fb312036108ae4942555d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The cipher address maps to a name address. The wrapper performs no naming policy or decoding."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_CTX_clear_options(MemorySegment,long)"
+sha256 = "c82dd3f3d7cf503e817d4d10a8ee0a6ef9646ea75cac1ba38675a0ed5e1aa6d6"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Context and long mask go straight to the clear handle with its long result."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_CTX_ctrl(MemorySegment,int,long,MemorySegment)"
+sha256 = "41a914f8531a4f8ffa1f1ad811f9905b85e69306d36a2b88725930129e997059"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The context control descriptor accounts for both addresses, the command, the long operand and the long result."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_CTX_free(MemorySegment)"
+sha256 = "a095b84d343e27289c8e51406bcc5b06fee0ef6385b77a0e1ee101c0677c146e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The context release handle consumes one address and returns void. There is no cleanup algorithm here."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_CTX_get_security_level(MemorySegment)"
+sha256 = "d536ec71f9198a7975bff6f98d98bb67f83e331447ea25738932617ba8bc3edd"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The context address and integer level match the getter descriptor exactly."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_CTX_new(MemorySegment)"
+sha256 = "c77b761490ea117e552f9ffeff3a40c631ca01043eac641ccf454022e5426ac2"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The method pointer goes directly to the constructor handle and the resulting context address comes back unchanged."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_CTX_set_default_verify_paths(MemorySegment)"
+sha256 = "465f1447c4c54231507f5e62657d9a6c9e0d2a12c8abb4a28457c8a89daf6409"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Default trust path setup returns the integer status for one context address without interpretation."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_CTX_set_options(MemorySegment,long)"
+sha256 = "667ec2a36edf5c6d93ad8d581ea1599c1bc5ec17ac86b1eb8859bc7edb013749"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The setter forwards the context and long mask and returns the resulting long unchanged."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_CTX_set_security_level(MemorySegment,int)"
+sha256 = "f3c881e9a5d7b11cba750f6763087fe1999255eb45593845db347c83ff5b22c7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "A context address and integer level match the void setter. There is no additional policy."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_CTX_set_verify(MemorySegment,int,MemorySegment)"
+sha256 = "7c9d09a7dc3a169226a4fccc82dc7fa2a7a5512a2f0106fe166f8708b299c160"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The context, integer mode and callback address match the void verification setter in order."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_SESSION_get_id(MemorySegment,MemorySegment)"
+sha256 = "c1a4c6cc1e8ee81a7120dcd9c1b9aacdb3ba0ddea9f1fe2643ae7efb138451de"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Session and length addresses yield the ID address directly, consistent with the borrowed pointer comment."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_connect(MemorySegment)"
+sha256 = "8a45642e6cb2552b9405f43958bae686a14faba8f832481efc429bbdff3ba4a0"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "One connection pointer yields an integer handshake result. There is no retry sequence to identify."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_ctrl(MemorySegment,int,long,MemorySegment)"
+sha256 = "a84c94e79c44b9bd182cb1f48a7fc5e65eface0d83a0c2511d02c9686066d60a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The connection control call mirrors its four descriptor operands and long result, following the same convention as context control."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_free(MemorySegment)"
+sha256 = "8f5167705c9065fdeecc7af833e7cd79ad71bef36a7f34f649a606c5a0316bd3"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "A single connection address goes to a void release handle. The wrapper makes no lifetime decisions."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_get0_param(MemorySegment)"
+sha256 = "85fd646869b2c8c0ffca0e62c8485208fbc98440bf3bdb534c296dce8e9ef014"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The one-address lookup returns an address for verification parameters, with no extra steps."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_get0_peer_certificate(MemorySegment)"
+sha256 = "e3d0ebe46c77b1f6f384a07a11a58097c8d26a2a42854500a21c2d408488ff7b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The segment result matches the certificate address. OpenSSL lends the certificate, so nothing is freed."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_get_current_cipher(MemorySegment)"
+sha256 = "124776e96d9bc66f415850283ab1f2461e02daa59d67a86ca0eb6c7014ab14e3"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The cipher lookup returns a segment for one connection address without processing it."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_get_error(MemorySegment,int)"
+sha256 = "1fb199de892e9f7a5e317c6b35ec9272d391eb87c856dae437c187293ed95e83"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The connection pointer and prior integer result are passed in descriptor order for an integer error code."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_get_session(MemorySegment)"
+sha256 = "415dbca5f22ad31347f3cf759dae3d170dbf6217530d1d96fe6c52e93f802229"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The connection-to-session pointer mapping is a single exact call. The wrapper has no lifetime logic."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_get_verify_result(MemorySegment)"
+sha256 = "8aa30dafe364052dc000dddf48bb0d9c2db7bee4f1a803d6f0922eb4b795b6b3"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The verification result is the descriptor’s long for one SSL address. No verification rule appears here."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_get_version(MemorySegment)"
+sha256 = "1f96b68d8c479b857f9e6873d31dd17713b5d6cf45e50ccfe2adad2ef39212eb"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "A connection address yields the version string address unchanged under the exact call."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_new(MemorySegment)"
+sha256 = "b3567a4c23b9d45b4547a2d07e121662aa9559bfd03e3d429f7087a698e917fc"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "One context address yields one connection address under the descriptor. The wrapper adds no allocation policy."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_pending(MemorySegment)"
+sha256 = "6f38efa4a0e403e0d022d1b61203a81d1b32e75176e411497e84a3709b529289"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The exact call returns an integer pending count for one address. The borrowed pointer comment is inapplicable here and looks like repeated boilerplate."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_read_ex(MemorySegment,MemorySegment,long,MemorySegment)"
+sha256 = "189d0c908c70709380e5c8ef02602683f134ae905a8624fd9d9f3a106f685aee"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Connection, buffer, long size and count address match the read handle and the result is its integer status."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_set_bio(MemorySegment,MemorySegment,MemorySegment)"
+sha256 = "fff79dda4ca25c52c2a245392e569bec2f78e185bb7ac17b54e4bb43463f9b9f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Three addresses and no result follow the BIO attachment descriptor directly."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_shutdown(MemorySegment)"
+sha256 = "ec121de4b8ddf355ee5f63b3f8c41a2d63c87d5f9c4ad8aedc2805f7e9db9f00"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The shutdown call forwards one connection and returns int. The body makes no choice about repeated shutdown."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.SSL_write_ex(MemorySegment,MemorySegment,long,MemorySegment)"
+sha256 = "a6fa0db718a9be1ba6b4634c3f190e257325ad74c47ca9c1436eb80e4f65f9d8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The write handle receives the connection, buffer, length and count address directly and returns integer status."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.TLS_client_method()"
+sha256 = "26f5baae121a4064a31312f20e772b4b172b130514fe5b836ea95720056d0d94"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The zero-argument method selection handle returns a segment. No selection logic occurs here."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.X509_VERIFY_PARAM_clear_flags(MemorySegment,long)"
+sha256 = "f118b4be0a0ed3186a9833a6bef7010fa0159766f514d1337af520fcf7f9cf81"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The verification parameter pointer and long flags match the integer-returning clear operation."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.X509_VERIFY_PARAM_set1_host(MemorySegment,MemorySegment,long)"
+sha256 = "202160296bb7f6e43550879295362b0a37c01342eaa75cb1b7d20691146b22cc"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Parameters, host address and long length map directly to the integer status call."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.X509_VERIFY_PARAM_set1_ip(MemorySegment,MemorySegment,long)"
+sha256 = "3b817ff0cd36d0c5f195c8831f7fd07ab86441bde7b54ae3eb3df52690bc0470"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Parameter and IP addresses precede the long byte length as the descriptor requires. The status passes through."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.X509_VERIFY_PARAM_set_hostflags(MemorySegment,int)"
+sha256 = "d87db1794ba5b9e9ec2ded29edeea63a8ce1c5843a268658d878c32d0d058990"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "One address and integer flags match the void host flag setter. No flag selection occurs here."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.X509_check_host(MemorySegment,MemorySegment,long,int,MemorySegment)"
+sha256 = "6ad3fbcf4627510aa78779d9574ae21a72daffa0e5d60cb85c108b255c9b3043"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The five arguments and integer result follow the host check binding. The catch is the one that every binding has."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.X509_check_ip(MemorySegment,MemorySegment,long,int)"
+sha256 = "19a283acec24b963cb906bd29f558440adea5acd1ebe2eed1597d3224f0b9803"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The four arguments and integer result track the IP check descriptor. The wrapper follows the project's repeated native call pattern."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.X509_verify_cert_error_string(long)"
+sha256 = "e4221e8ca2565195f30a72b7cf4a00496652cb383fe80ad4f524c8a16d804a7a"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "A long verification code yields a message address directly. No message construction occurs here."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.bind(SymbolLookup,String,FunctionDescriptor)"
+sha256 = "6759c69dd892cee48d0353bb19bcbc64a7d3c8fcabc735fae2dfe3c206999d19"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Resolving a required symbol and passing its address and descriptor to a downcall is ordinary FFM plumbing."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.text(MemorySegment)"
+sha256 = "9a13c001dcf5446f70d0e7ed40535d0059a4d15af05c6998dba788ad624dc851"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "A null assertion and a bounded C string read are conventional. The same 4096 limit appears in the local loader."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/OpenSsl.java"
+method = "OpenSsl.unchecked(Throwable)"
+sha256 = "a160288a8f30dcbdf4b1e18e085dbf2540182594a7b11cfe5e5d48abca7a8355"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Preserving runtime exceptions and errors while rejecting checked failures is ordinary handling of invokeExact on C functions."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.TlsRecords(String,byte[])"
+sha256 = "5ac6ff8a46a5528c147ac40a806fec992b1b9b6edb4642158bf5c14e97680df5"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Delegating to a fuller constructor with the verification flag enabled is a conventional default."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.available()"
+sha256 = "e40c2cf73dc600a0a352be7e8fc7f9434633b70a371fadb242bde11ac0a90910"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The authenticated and peer-close flags gate OpenSSL's plaintext count. The fence follows local resource management."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.badName(String)"
+sha256 = "35ddb78fc042c4dd778a39251f632fccea0b71c775469490f5941091b21f42ce"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "A single typed exception construction with a host in its diagnostic has no distinctive control flow."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.close()"
+sha256 = "e8856e11576df701cdcafdfe09d16ad5eddbd679b4855143a85eb13dd1875d6e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "AutoCloseable specifies resource release. Marking closed and invoking idempotent cleanup under the repeated lifetime guard is ordinary."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.ensureUsable()"
+sha256 = "a913189f7b104374fc8b9009a144120d385c96596aa318cdf7e59f0e66477e9e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The synchronized entry point exposes the existing liveness test with the same lifetime fence as adjacent methods."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.hasReceivedClose()"
+sha256 = "e8bc75387a2ff6f145cc3448c313a9ece21442e0ac1e8f32706653557b92931c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Reading the peer-close bit under the recurring synchronization and lifetime guard is routine."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.isAuthenticated()"
+sha256 = "a48dfc97b14a50cc7a5c07f2921f75dd7a46ee045bbe085618e8288f3d42fbc5"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The authentication bit is returned under the class-wide accessor pattern. No independent algorithm appears."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.isClosed()"
+sha256 = "f3472e635d9cfc3de7a59c43f29c927a1a2cc9dde52d1de196c57d3802cb3b67"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "A synchronized closed flag read repeats the class's lifetime convention."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.isClosingOutput()"
+sha256 = "ee2ec030751b0e05af91749ba71e46639272b4e8b4dc912f61fd6f254bef41bc"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The output-closing flag getter repeats the same fenced read used for other state bits."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.isFailed()"
+sha256 = "06326a85b9f7ff118b278827cd64969dee6190b0e9342a3659763b5ec0f9d87c"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The getter exposes the broken flag with the same synchronization and lifetime convention as its neighbors."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.live()"
+sha256 = "5edcd6df18c615f6dcff5199bad06ff3d2ac23f2e092c53bd6d543ddee5e5057"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Two conventional guards distinguish prior failure from ordinary closure. TlsFailures exercises repeated rejection."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.outgoingPending()"
+sha256 = "7e546dea0b5f7f1d1513b7df3bb1c3374a39aa3bb43f21aa2154ba5bb26c49f9"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The network BIO query follows the paired BIO design and the same lifetime checks and fences as neighboring native operations."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.release()"
+sha256 = "d2db1e6f6e4b1c83d2cf403616059e1dcf95d01be6490eb39744c80a938a41ca"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The resource holder and optional TlsReaper registration explain the two cleanup steps."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.require(boolean,String)"
+sha256 = "0319bc79fe517cc53f51148a01468f08f204cbf67ffcc0c37a6c5f92aea12302"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Turning a false predicate into a phase-specific failure is a standard assertion helper for native results."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.transportCleanup(AutoCloseable)"
+sha256 = "782b62e8e2f87e2c1f4e1812cb684464ae04fa9799d1d778f61d21b6c227c4ab"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Storing a cleanup handle in resources under the fence fits the stated goal of avoiding retention of the socket itself."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.transportEnded()"
+sha256 = "71940218e83749ac0b6f43121d4e2985963ee11df3fc89b3361c97f0efdf9b8e"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The transport EOF getter is another synchronized boolean read with the uniform lifetime guard."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+method = "TlsRecords.unidentified()"
+sha256 = "d1f78f4013e446b14fd0eb57fd622ab82fe28deada0b17c68176eb4e27e72c94"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Rebuilding records from the retained host and literal with a different identity policy fits this engine's verifier support and lifetime discipline."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsSocket.java"
+method = "TlsSocket.Output.write(int)"
+sha256 = "a9ec4f6dec2eac5adc70d82dd517ddde8d19a4c4ca2dfb6cb61929df9e22dfa7"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "OutputStream specifies the low eight bits. Narrowing into a reusable array and protecting it during bulk delegation is routine."
+
+[[verdict]]
+file = "jstdlib/java/net/InetSocketAddress.java"
+method = "InetSocketAddress.getHostString()"
+sha256 = "315e73d5b65c2569dacdf2f4d73d7f314970ab24d8cfe68cec89bde1e1f294ad"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The API requires a hostname when available and numeric text otherwise without reverse lookup. The unresolved field and knownName supply exactly those cases."
+
+[[verdict]]
+file = "jstdlib/javax/net/ssl/HttpsURLConnection.java"
+method = "HttpsURLConnection.getDefaultHostnameVerifier()"
+sha256 = "72136c2a621d3992c8b65c409eea4471d9cdd7b91c6dc4146e1b549f168a9d10"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The documented default verifier is the object inherited by new instances. Https.java compares identity. A static field read is direct."
+
+[[verdict]]
+file = "jstdlib/javax/net/ssl/HttpsURLConnection.java"
+method = "HttpsURLConnection.getHostnameVerifier()"
+sha256 = "4c5368317a05985a8d264e5ba7a5d8589c5a9a66d2c528e6f8c2948c14a5dac1"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The contract asks for the verifier installed on this instance. Https.java exercises overrides and initial identity."
+
+[[verdict]]
+file = "jstdlib/javax/net/ssl/HttpsURLConnection.java"
+method = "HttpsURLConnection.setDefaultHostnameVerifier(HostnameVerifier)"
+sha256 = "83cc1df018e6a55254fa64ea4cf6c2f57a05d54fb9adffedfc68f5a6ae18b289"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The API requires rejecting null with IllegalArgumentException and changing the verifier inherited by future instances. Https.java exercises null and replacement."
+
+[[verdict]]
+file = "jstdlib/javax/net/ssl/HttpsURLConnection.java"
+method = "HttpsURLConnection.setDefaultSSLSocketFactory(SSLSocketFactory)"
+sha256 = "e47efb43a2e87817e9295668ea3208f86c9a5a58aeb4ff28f3d69664a98f2304"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The API specifies null rejection with IllegalArgumentException and replacement of the static factory. Https.java tries both operations."
+
+[[verdict]]
+file = "jstdlib/javax/net/ssl/HttpsURLConnection.java"
+method = "HttpsURLConnection.setHostnameVerifier(HostnameVerifier)"
+sha256 = "34c97654e79842e172e0fc0bc1892ecc244d95c62b5058ca22c424f1fea9378a"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The verifier must replace this instance's verifier and null must raise IllegalArgumentException. The null probe exercises that boundary."
+
+[[verdict]]
+file = "jstdlib/javax/net/ssl/HttpsURLConnection.java"
+method = "HttpsURLConnection.setSSLSocketFactory(SSLSocketFactory)"
+sha256 = "233a2a8850639529574dfb3a9da5587d9818b00779de461af0ede409b87cf0c0"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The contract requires an instance factory replacement and IllegalArgumentException on null. The probe tries null and custom factories."
+
+[[verdict]]
+file = "jstdlib/java/net/ProxyExchange.java"
+method = "ProxyExchange.left()"
+sha256 = "91735e006dd0bd0b792e58b4f6c7eb4b9d6cbc0fc7c061d50c33299b7d2986ff"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The nanoTime example explains elapsed subtraction. Handling zero and expiry follows Socket.connect. Ceiling division is a routine way to keep a positive wait finite."
