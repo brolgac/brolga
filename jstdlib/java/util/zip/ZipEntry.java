@@ -1,9 +1,12 @@
 package java.util.zip;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -18,9 +21,8 @@ public class ZipEntry implements ZipConstants, Cloneable {
     // ZipEntryWalk).
     private static final int ROOM = 0xffff - CENHDR;
 
-    // NTFS extra field (APPNOTE.TXT 4.5.5) and extended timestamp (Info-ZIP extrafld.txt, "UT").
+    // NTFS extra field (APPNOTE.TXT 4.5.5).
     private static final int NTFS_TAG = 0x000a;
-    private static final int TIMESTAMP_TAG = 0x5455;
 
     // From 1601, where NTFS times start, to 1970, in microseconds.
     private static final long NTFS_EPOCH_MICROS = 11_644_473_600_000_000L;
@@ -32,7 +34,10 @@ public class ZipEntry implements ZipConstants, Cloneable {
     private static final int FIRST_YEAR = 1980;
     private static final int LAST_YEAR_OF_SET_TIME = 2099;
     private static final int LAST_YEAR_OF_SET_TIME_LOCAL = 2107;
-    private static final LocalDateTime DOS_START = LocalDateTime.of(FIRST_YEAR, 1, 1, 0, 0);
+
+    // The widths in bits of the fields of an MS-DOS date and time (APPNOTE.TXT 4.4.6), from the
+    // high bits down: years since 1980, month, day, hour, minute and two-second steps.
+    private static final int[] DOS_WIDTHS = {7, 4, 5, 5, 6, 5};
 
     /** No MS-DOS time. Its low 32 bits are all ones, which is no date (fixture ZipEntryWalk). */
     static final long NO_TIME = -1;
@@ -55,6 +60,8 @@ public class ZipEntry implements ZipConstants, Cloneable {
     long crc = -1;
     long size = -1;
     long compressedSize = -1;
+    /** Whether the program set compressedSize, which a header's value does not count as. */
+    boolean compressedSizeSet;
     int method = -1;
     byte[] extra;
     String comment;
@@ -78,6 +85,7 @@ public class ZipEntry implements ZipConstants, Cloneable {
         crc = e.crc;
         size = e.size;
         compressedSize = e.compressedSize;
+        compressedSizeSet = e.compressedSizeSet;
         method = e.method;
         extra = e.extra;
         comment = e.comment;
@@ -102,12 +110,21 @@ public class ZipEntry implements ZipConstants, Cloneable {
             return -1;
         }
         LocalDateTime at = local != null ? local : rolledOver(dosTime);
-        return at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        ZonedDateTime zoned = at.atZone(ZoneId.systemDefault());
+        // A number whose fields are no date takes the later of the two times that a repeated
+        // hour gives, a date the earlier one (fixture ZipEntryWalk).
+        // Rolling over changes the number of a time whose fields were no date.
+        if (local == null && pack(at) != (int) dosTime) {
+            zoned = zoned.withLaterOffsetAtOverlap();
+        }
+        return zoned.toInstant().toEpochMilli();
     }
 
     public void setTimeLocal(LocalDateTime time) {
         LocalDateTime at = time.truncatedTo(ChronoUnit.MILLIS);
-        boolean inRange = at.isAfter(DOS_START) && at.getYear() <= LAST_YEAR_OF_SET_TIME_LOCAL;
+        // Not a constant of the class: every program with an entry would then hold java.time.
+        boolean inRange = at.isAfter(LocalDateTime.of(FIRST_YEAR, 1, 1, 0, 0))
+                && at.getYear() <= LAST_YEAR_OF_SET_TIME_LOCAL;
         // The FileTime keeps the nanoseconds (fixture ZipEntryWalk).
         keep(at, inRange ? null : FileTime.from(time.atZone(ZoneId.systemDefault()).toInstant()));
     }
@@ -120,8 +137,8 @@ public class ZipEntry implements ZipConstants, Cloneable {
             return local;
         }
         // Throws DateTimeException for fields that are no date, NO_TIME's among them.
-        return LocalDateTime.of(year(dosTime), month(dosTime), day(dosTime), hour(dosTime),
-                minute(dosTime), second(dosTime));
+        int[] f = fields(dosTime);
+        return LocalDateTime.of(f[0], f[1], f[2], f[3], f[4], f[5]);
     }
 
     /** Takes a header's MS-DOS number in place of a time that was set. */
@@ -130,10 +147,72 @@ public class ZipEntry implements ZipConstants, Cloneable {
         local = null;
     }
 
-    private void keep(LocalDateTime at, FileTime outOfRange) {
+    private void keep(LocalDateTime at, FileTime time) {
         dosTime = NO_TIME;
         local = at;
-        modified = outOfRange;
+        modified = time;
+    }
+
+    /** Whether there is an MS-DOS time to write: one from a header, or one the program set. */
+    boolean hasSetTime() {
+        return local != null || dosTime != NO_TIME;
+    }
+
+    /**
+     * The MS-DOS number to write, when hasSetTime(): a header's as it stands, else that of the
+     * local time. A year before 1980 gives the first day of 1980, and one past 2107 loses its
+     * high bits (fixture ZipWriteBytes).
+     */
+    int dosNumber() {
+        if (local == null) {
+            return (int) dosTime;
+        }
+        return pack(local.getYear() < FIRST_YEAR
+                ? LocalDateTime.of(FIRST_YEAR, 1, 1, 0, 0)
+                : local);
+    }
+
+    /**
+     * The extra field block for the times that are not in the MS-DOS number, empty when there are
+     * none: the extended timestamp (extrafld.txt, "UT"), whose central form has the modification
+     * time only, or, when a time is past its signed 4 bytes, the NTFS field, which is the same in
+     * both headers (APPNOTE.TXT 4.5.5).
+     */
+    byte[] timeField(boolean central) {
+        FileTime[] times = {modified, accessed, created};
+        int flags = 0;
+        boolean late = false;
+        for (int which = 0; which < 3; which++) {
+            if (times[which] != null) {
+                flags |= 1 << which;
+                late |= times[which].to(TimeUnit.SECONDS) > Integer.MAX_VALUE;
+            }
+        }
+        if (flags == 0) {
+            return new byte[0];
+        }
+        if (late) {
+            ByteBuffer b = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN);
+            b.putShort((short) NTFS_TAG).putShort((short) 32);
+            // Reserved, then attribute 1 with its size.
+            b.putInt(0).putShort((short) 1).putShort((short) 24);
+            for (FileTime time : times) {
+                b.putLong(time == null
+                        ? Long.MIN_VALUE
+                        : (time.to(TimeUnit.MICROSECONDS) + NTFS_EPOCH_MICROS) * 10);
+            }
+            return b.array();
+        }
+        int written = central ? flags & 1 : flags;
+        int length = 1 + 4 * Integer.bitCount(written);
+        ByteBuffer b = ByteBuffer.allocate(4 + length).order(ByteOrder.LITTLE_ENDIAN);
+        b.putShort((short) ZipFields.TIMESTAMP_TAG).putShort((short) length).put((byte) flags);
+        for (int which = 0; which < 3; which++) {
+            if ((written & 1 << which) != 0) {
+                b.putInt((int) times[which].to(TimeUnit.SECONDS));
+            }
+        }
+        return b.array();
     }
 
     /**
@@ -141,42 +220,44 @@ public class ZipEntry implements ZipConstants, Cloneable {
      * of the year, so month 0 is December of the year before (fixture ZipEntryWalk).
      */
     private static LocalDateTime rolledOver(long number) {
-        return LocalDateTime.of(year(number), 1, 1, 0, 0)
-                .plusMonths(month(number) - 1)
-                .plusDays(day(number) - 1)
-                .plusHours(hour(number))
-                .plusMinutes(minute(number))
-                .plusSeconds(second(number));
+        int[] f = fields(number);
+        return LocalDateTime.of(f[0], 1, 1, 0, 0)
+                .plusMonths(f[1] - 1)
+                .plusDays(f[2] - 1)
+                .plusHours(f[3])
+                .plusMinutes(f[4])
+                .plusSeconds(f[5]);
     }
 
-    // The fields of an MS-DOS date and time, from the high bits down: 7 of years since 1980, 4 of
-    // month, 5 of day, 5 of hour, 6 of minute and 5 of two-second steps.
-    private static int year(long number) {
-        return (int) (number >>> 25 & 0x7f) + FIRST_YEAR;
+    /** The MS-DOS number of a time; a year past the width of its field loses its high bits. */
+    private static int pack(LocalDateTime at) {
+        int[] values = {at.getYear() - FIRST_YEAR, at.getMonthValue(), at.getDayOfMonth(),
+            at.getHour(), at.getMinute(), at.getSecond() / 2};
+        int number = 0;
+        for (int i = 0; i < DOS_WIDTHS.length; i++) {
+            number = number << DOS_WIDTHS[i] | values[i];
+        }
+        return number;
     }
 
-    private static int month(long number) {
-        return (int) (number >>> 21 & 0xf);
-    }
-
-    private static int day(long number) {
-        return (int) (number >>> 16 & 0x1f);
-    }
-
-    private static int hour(long number) {
-        return (int) (number >>> 11 & 0x1f);
-    }
-
-    private static int minute(long number) {
-        return (int) (number >>> 5 & 0x3f);
-    }
-
-    private static int second(long number) {
-        return (int) (number & 0x1f) * 2;
+    /** The year, month, day, hour, minute and second that an MS-DOS number holds. */
+    private static int[] fields(long number) {
+        var values = new int[DOS_WIDTHS.length];
+        for (int i = DOS_WIDTHS.length - 1; i >= 0; i--) {
+            values[i] = (int) number & (1 << DOS_WIDTHS[i]) - 1;
+            number >>>= DOS_WIDTHS[i];
+        }
+        values[0] += FIRST_YEAR;
+        values[5] *= 2;
+        return values;
     }
 
     public ZipEntry setLastModifiedTime(FileTime time) {
-        modified = Objects.requireNonNull(time, "lastModifiedTime");
+        Objects.requireNonNull(time, "lastModifiedTime");
+        // The MS-DOS date that gets written is that of this call, in this zone, unlike that of a
+        // time from an extra field (fixture ZipWriteBytes).
+        keep(LocalDateTime.ofInstant(
+                Instant.ofEpochMilli(time.toMillis()), ZoneId.systemDefault()), time);
         return this;
     }
 
@@ -225,6 +306,7 @@ public class ZipEntry implements ZipConstants, Cloneable {
 
     public void setCompressedSize(long csize) {
         compressedSize = csize;
+        compressedSizeSet = true;
     }
 
     public void setCrc(long crc) {
@@ -295,7 +377,7 @@ public class ZipEntry implements ZipConstants, Cloneable {
             }
             if (tag == NTFS_TAG) {
                 takeNtfs(data, at, length);
-            } else if (tag == TIMESTAMP_TAG) {
+            } else if (tag == ZipFields.TIMESTAMP_TAG) {
                 takeTimestamps(data, at, length);
             }
             at += length;

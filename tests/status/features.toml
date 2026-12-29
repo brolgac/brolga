@@ -565,16 +565,21 @@ gap_answer = "planned"
 size = "M"
 library_issues = [398]
 decision = "0153"
-note = "Zip files can be read, by `ZipFile`, `ZipInputStream` and `ZipEntry`: stored and deflated entries, with and without a data descriptor, Zip64, archives with bytes in front, and names in UTF-8 or the charset given, with the JVM's exceptions for damaged archives. A negative offset of the central directory is refused when the file is opened, and a stored entry with a negative size in its local Zip64 field by `getNextEntry`. `available()` of a stream from a `ZipFile` is never negative, and is 0 after the end. `ZipFile` reads the central directory when it opens and keeps it in memory. A `ZipFile` that is not closed keeps its file open until the program ends, as a `RandomAccessFile` does. No zip file can be written: `ZipOutputStream` and `ZipError` do not exist, nor do the `ByteBuffer` methods of `Inflater` (deferred past 0.1 by decision 0153)."
+note = "Zip files can be read, by `ZipFile`, `ZipInputStream` and `ZipEntry`: stored and deflated entries, with and without a data descriptor, Zip64, archives with bytes in front, and names in UTF-8 or the charset given, with the JVM's exceptions for damaged archives. A negative offset of the central directory is refused when the file is opened, and a stored entry with a negative size in its local Zip64 field by `getNextEntry`. `available()` of a stream from a `ZipFile` is never negative, and is 0 after the end. `ZipFile` reads the central directory when it opens and keeps it in memory. A `ZipFile` that is not closed keeps its file open until the program ends, as a `RandomAccessFile` does. Zip files are written by `ZipOutputStream`, with the JVM's bytes for the same calls, times and time zone: data descriptors, extended timestamp and NTFS fields, and Zip64 records from 65,535 entries or 4 GiB on. A name that the charset lacks is refused before anything of the entry is written, so the stream stays usable. After the output has failed under a local header, an entry's data, a data descriptor, the central directory or the end record, `finish` and `close` throw `ZipException` and write no central directory, so what is there does not look whole; `close` still closes the output (fixture `ZipWriteRefused`). A comment or header that cannot be encoded or is too long is reported before any of the central directory is written. `ZipError` does not exist, nor do the `ByteBuffer` methods of `Inflater` (deferred past 0.1 by decision 0153)."
 tests = [
     "crates/brolgac/tests/differential/io.rs::zip_entries_match_openjdk",
+    "crates/brolgac/tests/differential/io.rs::zip_archives_are_written_byte_for_byte_as_on_openjdk",
+    "crates/brolgac/tests/differential/io.rs::zip_output_stream_calls_match_openjdk",
+    "crates/brolgac/tests/differential/io.rs::zip_archives_hold_nothing_of_a_failed_call",
     "crates/brolgac/tests/differential/io.rs::zip_input_streams_match_openjdk",
+    "crates/brolgac/tests/differential/io.rs::zip_stored_entries_are_read_in_the_same_pieces_as_on_openjdk",
     "crates/brolgac/tests/differential/io.rs::zip_files_match_openjdk",
     "crates/brolgac/tests/differential/io.rs::damaged_zip_archives_end_as_on_openjdk",
     "crates/brolgac/tests/differential/io.rs::zip_headers_with_two_faults_report_the_same_one_as_openjdk",
+    "crates/brolgac/tests/differential/io.rs::zip_headers_are_refused_after_the_entry_is_made_as_on_openjdk",
     "crates/brolgac/tests/differential/io.rs::zip_sizes_and_positions_past_their_types_are_refused",
 ]
-probes = [{ file = "ZipWriting", finding = { type = "UnresolvedClass", class = "java/util/zip/ZipOutputStream" } }]
+probes = [{ file = "ZipErrors", finding = { type = "UnresolvedClass", class = "java/util/zip/ZipError" } }]
 
 [[runtime]]
 covers = { packages = ["java/util/jar"] }

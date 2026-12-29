@@ -307,15 +307,20 @@ public class ZipInputStream extends InflaterInputStream implements ZipConstants 
                 : new Sums(crc, ZipFields.u32(sizes, 0), ZipFields.u32(sizes, width));
     }
 
-    /** One read: of the input that is left in buf, or of the other stream. */
+    /**
+     * The input that is left in buf and then, for what that leaves of the range, one read of the
+     * other stream (fixture ZipStoredReads).
+     */
     private int takeSome(byte[] b, int off, int length) throws IOException {
-        int left = len - pos;
-        if (left <= 0) {
+        int count = Math.max(0, Math.min(length, len - pos));
+        if (count == 0) {
             return in.read(b, off, length);
         }
-        int count = Math.min(length, left);
         System.arraycopy(buf, pos, b, off, count);
         pos += count;
+        if (count < length) {
+            count += Math.max(0, in.read(b, off + count, length - count));
+        }
         return count;
     }
 

@@ -264,9 +264,18 @@ public class ExplanationReplacements {
 
     // BEGIN replacement: Jar
     static void exampleJar() throws Exception {
-        Path extracted = Files.createTempFile("extracted", ".txt");
-        try { Files.writeString(extracted, "inside"); System.out.println(Files.readString(extracted)); System.out.println(Files.readAllBytes(extracted).length); }
-        finally { Files.deleteIfExists(extracted); }
+        Path jar = Files.createTempFile("example", ".jar");
+        try {
+            try (var out = new java.util.zip.ZipOutputStream(Files.newOutputStream(jar))) {
+                out.putNextEntry(new java.util.zip.ZipEntry("inside.txt"));
+                out.write("inside".getBytes());
+            }
+            try (var zip = new java.util.zip.ZipFile(jar.toFile())) {
+                System.out.println(new String(zip.getInputStream(zip.getEntry("inside.txt")).readAllBytes()));
+            }
+        } finally {
+            Files.deleteIfExists(jar);
+        }
     }
     // END replacement: Jar
 

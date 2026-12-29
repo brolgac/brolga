@@ -103,7 +103,10 @@ public class ZipEntryWalk extends ZipBytes {
 
     /** Header times that a zone skips or repeats, and a header over a time already set. */
     static void headers() {
-        int[][] dos = {{22634, 5056}, {22883, 3008}, {22875, 3008}, {22854, 4576}, {22663, 3488}};
+        int[][] dos = {{22634, 5056}, {22883, 3008}, {22875, 3008}, {22854, 4576}, {22663, 3488},
+            // Fields that are no date and roll over into a skipped or repeated time.
+            {13661, 3006}, {22883, 2016}, {22882, 52416}, {22883, 3006}, {22875, 3006},
+            {22663, 3486}, {22634, 2016}};
         for (String zone : new String[] {"America/New_York", "Europe/London",
             "Australia/Lord_Howe"}) {
             for (int[] d : dos) {
