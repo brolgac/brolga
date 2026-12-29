@@ -66,19 +66,20 @@ use crate::{
         JrtArrayStoreOp, JrtBinOp, JrtBrOp, JrtCCallOp, JrtCallOp, JrtCallRuntimeOp,
         JrtCastProofCheckOp, JrtCatchExceptionOp, JrtCheckCastArrayOp, JrtCheckCastClassOp,
         JrtCheckCastInterfaceOp, JrtCheckExceptionOp, JrtCheckReceiverOp, JrtClassSwitchOp,
-        JrtClassWordOp, JrtClearExceptionOp, JrtCondBrOp, JrtConstClassOp, JrtConstF32Op,
-        JrtConstF64Op, JrtConstI32Op, JrtConstI64Op, JrtConstNullOp, JrtConstPrimitiveClassOp,
-        JrtConstStringOp, JrtCurrentThreadOp, JrtDispatchCheckOp, JrtEnumLabelOp,
-        JrtFieldFactCheckOp, JrtGlobalAddrOp, JrtICmpOp, JrtITableCallOp, JrtInitClassCheckOp,
-        JrtInitClassOp, JrtInstanceOfArrayOp, JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp,
-        JrtInstanceOfInterfaceOp, JrtLoadCheckOp, JrtLoadFieldOp, JrtLoadGlobalOp, JrtLocalLoadOp,
-        JrtLocalStoreOp, JrtMainArgsOp, JrtMonitorEnterOp, JrtMonitorExitOp, JrtMultiNewArrayOp,
-        JrtNativeLoadOp, JrtNativeStoreOp, JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp,
-        JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp,
-        JrtPtrCmpOp, JrtRegisterGlobalRootOp, JrtReturnOp, JrtSelectOp, JrtStoreFieldOp,
-        JrtStoreGlobalOp, JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp,
-        JrtUnwindReturnOp, JrtVTableCallOp, JrtViewLoadOp, JrtViewStoreOp, JrtWalkClaimOp,
-        TypeTestTarget, is_primitive_array_meta,
+        JrtClassWordOp, JrtClearExceptionOp, JrtCondBrOp, JrtConditionCheckOp, JrtConstClassOp,
+        JrtConstF32Op, JrtConstF64Op, JrtConstI32Op, JrtConstI64Op, JrtConstNullOp,
+        JrtConstPrimitiveClassOp, JrtConstStringOp, JrtCurrentThreadOp, JrtDispatchCheckOp,
+        JrtEnumLabelOp, JrtFieldFactCheckOp, JrtGlobalAddrOp, JrtICmpOp, JrtITableCallOp,
+        JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp, JrtInstanceOfClassOp,
+        JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadCheckOp, JrtLoadFieldOp,
+        JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp, JrtMainArgsOp, JrtMonitorEnterOp,
+        JrtMonitorExitOp, JrtMultiNewArrayOp, JrtNativeLoadOp, JrtNativeStoreOp,
+        JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp,
+        JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp, JrtPtrCmpOp,
+        JrtRegisterGlobalRootOp, JrtReturnOp, JrtSelectOp, JrtStoreFieldOp, JrtStoreGlobalOp,
+        JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp,
+        JrtVTableCallOp, JrtViewLoadOp, JrtViewStoreOp, JrtWalkClaimOp, TypeTestTarget,
+        is_primitive_array_meta,
     },
     layout::{ProgramLayout, offset_i32},
     lowering::JrtFrames,
@@ -3265,7 +3266,10 @@ impl EmitCranelift for JrtBinOp {
         let rhs = cx.operand(self, 1);
         let kind = self.kind(cx.ctx);
         let ty = cx.builder.func.dfg.value_type(lhs);
-        let v = if matches!(kind, JavaBinOpKind::Div | JavaBinOpKind::Rem) && !ty.is_float() {
+        let v = if let Some(value) = float_ops::constant_compare(cx.ctx, self.get_operation(), kind)
+        {
+            cx.builder.ins().iconst(types::I32, i64::from(value))
+        } else if matches!(kind, JavaBinOpKind::Div | JavaBinOpKind::Rem) && !ty.is_float() {
             let throw_bb = cx.throw_target();
             emit_int_div(
                 &mut cx.builder,
@@ -3587,6 +3591,17 @@ fn emit_fused_compare(
     (source, kind): (Ptr<Operation>, JavaBinOpKind),
     pred: JavaCmpPred,
 ) -> ClifValue {
+    if let Some(result) = float_ops::constant_compare(cx.ctx, source, kind) {
+        let holds = match pred {
+            JavaCmpPred::Eq => result == 0,
+            JavaCmpPred::Ne => result != 0,
+            JavaCmpPred::Lt => result < 0,
+            JavaCmpPred::Le => result <= 0,
+            JavaCmpPred::Gt => result > 0,
+            JavaCmpPred::Ge => result >= 0,
+        };
+        return cx.builder.ins().iconst(types::I8, i64::from(holds));
+    }
     let source = source.deref(cx.ctx);
     let lhs = cx.value_map[&source.get_operand(0)];
     let rhs = cx.value_map[&source.get_operand(1)];
@@ -3851,6 +3866,21 @@ impl EmitCranelift for JrtNonnullParamCheckOp {
         let value = cx.operand(self, 0);
         let is_null = cx.builder.ins().icmp_imm_s(IntCC::Equal, value, 0);
         cx.abort_naming(is_null, RemovedCheck::NonnullParam, &self.param(cx.ctx))
+    }
+}
+
+#[op_interface_impl]
+impl EmitCranelift for JrtConditionCheckOp {
+    fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
+        if cx.state.proof_checks == ProofChecks::Trust {
+            return Ok(());
+        }
+        let value = cx.operand(self, 0);
+        let differs =
+            cx.builder
+                .ins()
+                .icmp_imm_s(IntCC::NotEqual, value, i64::from(self.expected(cx.ctx)));
+        cx.abort_if(differs, RemovedCheck::Condition)
     }
 }
 
@@ -4349,6 +4379,7 @@ mod tests {
         assert!(op_impls_static::<JrtLoadCheckOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtNonnullParamCheckOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtNonnullFoldCheckOp, dyn EmitCranelift>());
+        assert!(op_impls_static::<JrtConditionCheckOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtCastProofCheckOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtInstanceOfFoldCheckOp, dyn EmitCranelift>());
         assert!(op_impls_static::<JrtInitClassCheckOp, dyn EmitCranelift>());

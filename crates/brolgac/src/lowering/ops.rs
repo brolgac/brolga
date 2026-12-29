@@ -60,17 +60,18 @@ use crate::{
         JrtBinOp, JrtBrOp, JrtCCallOp, JrtCallOp, JrtCallRuntimeOp, JrtCastProofCheckOp,
         JrtCatchExceptionOp, JrtCheckCastArrayOp, JrtCheckCastClassOp, JrtCheckCastInterfaceOp,
         JrtCheckExceptionOp, JrtCheckReceiverOp, JrtClassWordOp, JrtClearExceptionOp, JrtCondBrOp,
-        JrtConstClassOp, JrtConstF32Op, JrtConstF64Op, JrtConstI32Op, JrtConstI64Op,
-        JrtConstNullOp, JrtConstPrimitiveClassOp, JrtConstStringOp, JrtCurrentThreadOp,
-        JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp, JrtICmpOp, JrtITableCallOp,
-        JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp, JrtInstanceOfClassOp,
-        JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadCheckOp, JrtLoadFieldOp,
-        JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp, JrtMonitorExitOp,
-        JrtMultiNewArrayOp, JrtNativeLoadOp, JrtNativeStoreOp, JrtNonnullFieldCheckOp,
-        JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp, JrtNonnullResultCheckOp, JrtNullCheckOp,
-        JrtPollSignalOp, JrtPtrCmpOp, JrtPtrType, JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp,
-        JrtStringHashCodeOp, JrtSwitchOp, JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp,
-        JrtVTableCallOp, JrtViewLoadOp, JrtViewStoreOp, JrtWalkClaimOp, TypeTestTarget,
+        JrtConditionCheckOp, JrtConstClassOp, JrtConstF32Op, JrtConstF64Op, JrtConstI32Op,
+        JrtConstI64Op, JrtConstNullOp, JrtConstPrimitiveClassOp, JrtConstStringOp,
+        JrtCurrentThreadOp, JrtDispatchCheckOp, JrtEnumLabelOp, JrtFieldFactCheckOp, JrtICmpOp,
+        JrtITableCallOp, JrtInitClassCheckOp, JrtInitClassOp, JrtInstanceOfArrayOp,
+        JrtInstanceOfClassOp, JrtInstanceOfFoldCheckOp, JrtInstanceOfInterfaceOp, JrtLoadCheckOp,
+        JrtLoadFieldOp, JrtLoadGlobalOp, JrtLocalLoadOp, JrtLocalStoreOp, JrtMonitorEnterOp,
+        JrtMonitorExitOp, JrtMultiNewArrayOp, JrtNativeLoadOp, JrtNativeStoreOp,
+        JrtNonnullFieldCheckOp, JrtNonnullFoldCheckOp, JrtNonnullParamCheckOp,
+        JrtNonnullResultCheckOp, JrtNullCheckOp, JrtPollSignalOp, JrtPtrCmpOp, JrtPtrType,
+        JrtReturnOp, JrtStoreFieldOp, JrtStoreGlobalOp, JrtStringHashCodeOp, JrtSwitchOp,
+        JrtThrowOp, JrtUnaryOp, JrtUnwindReturnOp, JrtVTableCallOp, JrtViewLoadOp, JrtViewStoreOp,
+        JrtWalkClaimOp, TypeTestTarget,
     },
     layout::{ArrayMetaLayout, Layouts},
     opt::{
@@ -585,7 +586,16 @@ impl LowerToJrt for JavaICmpOp {
         let pred = self.pred(cx.ctx);
         let src_res = self.get_result(cx.ctx);
         let lowered = JrtICmpOp::new(cx.ctx, pred, lhs, rhs);
-        cx.emit_and_bind(src_res, lowered);
+        if let Some(expected) = self.folded_value(cx.ctx) {
+            let actual = lowered.get_result(cx.ctx);
+            cx.emit(lowered);
+            let check = JrtConditionCheckOp::new(cx.ctx, actual, expected);
+            cx.emit(check);
+            let constant = JrtConstI32Op::new(cx.ctx, i32::from(expected));
+            cx.emit_and_bind(src_res, constant);
+        } else {
+            cx.emit_and_bind(src_res, lowered);
+        }
         Ok(())
     }
 }
