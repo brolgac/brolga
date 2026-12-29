@@ -85,6 +85,8 @@ pub(super) struct CalleeSummary {
     op_count: usize,
     /// Small enough to inline even when the receiver check must remain, or asked for.
     inline_with_check: bool,
+    /// The same at a site that runs often, where the limits for a method that calls nothing hold.
+    often_with_check: bool,
     /// The method is annotated `@brolga.internal.Inline`.
     requested: bool,
     /// Why no call to this callee is inlined, or `None` when calls to it can be.
@@ -411,7 +413,9 @@ impl SiteContext<'_> {
         }
         let target = resolved
             .entry(op)
-            .or_insert_with(|| resolve_inlinable_target(ctx, op, self.metadata, self.summaries))
+            .or_insert_with(|| {
+                resolve_inlinable_target(ctx, op, self.metadata, self.summaries, often)
+            })
             .clone()?;
         // The requested round says nothing about other calls: the round before has.
         if self.round == Round::Requested
@@ -501,7 +505,8 @@ fn inlinable_calls(
     for bb in func.get_region(ctx).deref(ctx).iter(ctx) {
         let often = sites.runs_often(depths.as_ref().map_or(0, |d| d.of[&bb]));
         for op_ptr in bb.deref(ctx).iter(ctx) {
-            let Some(Ok(target)) = resolve_inlinable_target(ctx, op_ptr, metadata, summaries)
+            let Some(Ok(target)) =
+                resolve_inlinable_target(ctx, op_ptr, metadata, summaries, often)
             else {
                 continue;
             };
@@ -614,6 +619,7 @@ pub(super) fn summarize_callee(
         func,
         op_count,
         inline_with_check: requested || (checked_leaf && op_count <= MAX_CHECKED_CALLEE_OPS),
+        often_with_check: round != Round::Direct && calls_nothing && often_blocker.is_none(),
         requested,
         blocker,
         often_blocker,
@@ -687,6 +693,7 @@ fn resolve_inlinable_target(
     op_ptr: Ptr<Operation>,
     metadata: &ProgramMetadata,
     summaries: &FxHashMap<String, CalleeSummary>,
+    often: bool,
 ) -> Option<Result<String, InlineBlocker>> {
     if is_never_inlined_call(ctx, op_ptr, metadata) {
         return None;
@@ -696,11 +703,13 @@ fn resolve_inlinable_target(
     {
         let sym = call_target(ctx, op_ptr, metadata)?;
         let summary = summaries.get(&sym)?;
-        return Some(if summary.inline_with_check {
-            Ok(sym)
-        } else {
-            Err(InlineBlocker::ReceiverMayBeNull)
-        });
+        return Some(
+            if summary.inline_with_check || often && summary.often_with_check {
+                Ok(sym)
+            } else {
+                Err(InlineBlocker::ReceiverMayBeNull)
+            },
+        );
     }
     call_target(ctx, op_ptr, metadata)
         .filter(|sym| summaries.contains_key(sym))
