@@ -1,4 +1,5 @@
-import java.util.ArrayList;
+import java.util.*;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /** Guard facts must respect counter overflow, changing lists, casts and exception paths. */
 public class ListLoopChecks {
@@ -18,6 +19,7 @@ public class ListLoopChecks {
         return a;
     }
     static int unit(ArrayList<Object> a) {
+        if (a.size() == 0) return 0;
         int s = 0;
         for (int i = 0; i < a.size(); i++) {
             if (i < 0) throw new IllegalStateException();
@@ -175,8 +177,29 @@ public class ListLoopChecks {
             System.out.println(++finished);
         }
     }
+    static int generic(List<Object> a) {
+        int s = 0;
+        for (int i = 0; i < a.size(); i++) s += ((Item) a.get(i)).value;
+        return s;
+    }
+    static void kinds() {
+        Object[] values = {new Item(3), new Item(5), new Item(8)};
+        List<Object> original = Arrays.asList(values);
+        List<List<Object>> lists = List.of(
+            new ArrayList<>(original), new LinkedList<>(original), new Vector<>(original),
+            new CopyOnWriteArrayList<>(original), original, List.copyOf(original),
+            Collections.unmodifiableList(new ArrayList<>(original)),
+            Collections.synchronizedList(new ArrayList<>(original)),
+            Collections.checkedList(new ArrayList<>(original), Object.class),
+            new ArrayList<>(original).subList(0, 2), new ArrayList<>(original).reversed(),
+            Collections.emptyList(), Collections.singletonList(values[0]));
+        for (List<Object> list : lists) {
+            System.out.println(generic(list));
+        }
+    }
     public static void main(String[] args) {
         for (int k = 0; k < 5; k++) for (int f = 0; f < 9; f++) probe(k, f);
+        kinds();
         int[] a = {3, 5, 8};
         for (int n = -1; n <= 4; n++) {
             try {
