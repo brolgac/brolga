@@ -256,7 +256,7 @@ fn parameter_types(descriptor: &str) -> Vec<&str> {
 }
 
 /// A field descriptor as Java source writes the type, with binary names.
-fn type_text(descriptor: &str) -> String {
+pub(crate) fn type_text(descriptor: &str) -> String {
     let element = descriptor.trim_start_matches('[');
     let dimensions = descriptor.len() - element.len();
     let mut text = match element {

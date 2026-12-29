@@ -20,6 +20,9 @@
 //!   compiles the programs with javac and runs each on the JVM as `run` would, with no compiled
 //!   program. It prints the seeds whose runs differ and exits 1 if there are any.
 //!
+//! `brolga-fuzz emit --null-safety [--safe]` emits marked programs for the null checker.
+//! With `--safe`, every use is guarded and every program must be accepted.
+//!
 //! `brolga-fuzz version` prints the generator version.
 //!
 //! The output folder defaults to `reports/fuzz/seeds-<from>-<n>`.
@@ -55,6 +58,27 @@ fn main() {
         PathBuf::from,
     );
     let small = flag("--small");
+    if flag("--null-safety") {
+        assert_eq!(
+            args.first().map(String::as_str),
+            Some("emit"),
+            "--null-safety currently emits programs for the acceptance oracle"
+        );
+        for seed in from..from.checked_add(count).expect("seed range fits") {
+            let dir = out.join(format!("f{seed}"));
+            std::fs::create_dir_all(&dir).expect("create a program folder");
+            std::fs::write(
+                dir.join("Main.java"),
+                if flag("--safe") {
+                    brolga_fuzz::nullflow::generate_safe(seed)
+                } else {
+                    brolga_fuzz::nullflow::generate(seed)
+                },
+            )
+            .expect("write a program");
+        }
+        return;
+    }
     let mode = if flag("--threads") {
         Mode::Threads
     } else {

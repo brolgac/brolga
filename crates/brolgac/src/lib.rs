@@ -17,6 +17,7 @@ pub mod jrt_dialect;
 pub mod layout;
 pub mod lowering;
 mod no_allocation;
+mod null_safety;
 pub use no_allocation::{Contract, Verdict};
 mod no_switch;
 pub mod opt;
@@ -83,6 +84,7 @@ pub use crate::{
         check_reachable_program_bytes_with_stdlib, check_reachable_program_exceptions_with_stdlib,
         check_reachable_program_performance_with_stdlib,
         check_reachable_program_with_options_with_stdlib, check_reachable_program_with_sections,
+        check_whole_program_with_packages,
     },
     codegen::{TargetCpu, codegen_was_verified, watch_codegen_verification},
     lowering::{Assertions, Limits, ProgramSettings},
@@ -625,6 +627,7 @@ pub fn run_program_jit_with_resources<'c>(
 
 /// A lifted program pruned to what can execute from its entry point, then optimized.
 struct Prepared<'a> {
+    null_warnings: Vec<brolga_frontend::Finding>,
     layout: ProgramLayout,
     reach: Reachability,
     java_ir_before_opt: Option<String>,
@@ -913,6 +916,33 @@ fn prepare<'a>(
             platform,
         )
     })?;
+    let mut null_warnings = Vec::new();
+    if opt_config.null_safety.level != project::NullSafetyLevel::Off {
+        let own = null_safety::project_classes(
+            Some(&lifted.metadata.entry_class),
+            opt_config.null_safety.packages.as_deref(),
+        );
+        if let Some(tables) = lifted.null_tables(Some(&|s| reach.methods.contains(s)), &|c| {
+            own.as_ref().is_some_and(|own| own(c))
+        })? {
+            let findings = lifted.null_findings(&tables, &|s| reach.methods.contains(s));
+            if opt_config.null_safety.level == project::NullSafetyLevel::Error
+                && !findings.is_empty()
+            {
+                return Err(CompilerError::Unsupported(check::in_listing_order(
+                    findings,
+                    lifted.library_classes(),
+                )));
+            }
+            null_warnings = findings
+                .into_iter()
+                .map(|mut f| {
+                    f.category = brolga_frontend::FindingCategory::Ignored;
+                    f
+                })
+                .collect();
+        }
+    }
     // Constants are read before optimization moves them between methods.
     let (embedded, resource_plan) = match resources {
         None => Default::default(),
@@ -999,6 +1029,7 @@ fn prepare<'a>(
         &mut provenance,
     );
     Ok(Prepared {
+        null_warnings,
         layout,
         reach,
         java_ir_before_opt,
@@ -1115,14 +1146,37 @@ pub fn check_throws_with_stdlib(
     query: &ThrowsQuery,
     unloadable: &unloadable::Unloadable,
 ) -> Result<(ThrowsQueryReport, Option<ThrowsStats>), CompilerError> {
-    let check_report = check_reachable_program_with_options_with_stdlib(
+    check_throws_with_null_safety(
         program_binaries,
         known,
         stdlib_binaries,
         entry_class,
-        false,
-        None,
-        None,
+        query,
+        unloadable,
+        &project::NullSafetyTable::default(),
+    )
+}
+
+/// An exception query with the same null checking policy as the project's build.
+pub fn check_throws_with_null_safety(
+    program_binaries: &[Vec<u8>],
+    known: KnownFacts,
+    stdlib_binaries: &[Vec<u8>],
+    entry_class: &str,
+    query: &ThrowsQuery,
+    unloadable: &unloadable::Unloadable,
+    null_safety: &project::NullSafetyTable,
+) -> Result<(ThrowsQueryReport, Option<ThrowsStats>), CompilerError> {
+    let check_report = check_reachable_program_with_sections(
+        program_binaries,
+        known,
+        stdlib_binaries,
+        entry_class,
+        CheckSections {
+            null_safety_packages: null_safety.packages.as_deref(),
+            null_safety_level: null_safety.level,
+            ..CheckSections::default()
+        },
     )?;
     let unsupported = check_report.finding_count();
     if check_report.refuses_build() {
@@ -1168,7 +1222,9 @@ pub fn check_throws_with_stdlib(
         Planted::default(),
     )?;
     let analysis = throws::analyze(ctx, &lifted, &layout, &reach);
-    let report = analysis.answer_query(entry_class, query, |cls| !program_classes.contains(cls));
+    let mut report =
+        analysis.answer_query(entry_class, query, |cls| !program_classes.contains(cls));
+    report.null_safety_warnings = check_report.null_safety_warnings;
     Ok((report, Some(analysis.stats)))
 }
 
@@ -1272,7 +1328,11 @@ pub(crate) fn run_lifted_jit_with(
     }
     let jrt_ir = ir_text(ctx, lowered.module, opt_config.keep_ir_text, &mut times);
     let artifacts = CompileArtifacts {
-        warnings: lifted.finalizer_warnings(&prepared.reach.instantiated),
+        warnings: lifted
+            .finalizer_warnings(&prepared.reach.instantiated)
+            .into_iter()
+            .chain(prepared.null_warnings)
+            .collect(),
         java_ir_before_opt: prepared.java_ir_before_opt,
         java_ir,
         jrt_ir,
@@ -1474,7 +1534,11 @@ fn compile_lifted_to_object<'c>(
         None => why::WhyReport::default(),
     };
     let artifacts = CompileArtifacts {
-        warnings: lifted.finalizer_warnings(&prepared.reach.instantiated),
+        warnings: lifted
+            .finalizer_warnings(&prepared.reach.instantiated)
+            .into_iter()
+            .chain(prepared.null_warnings)
+            .collect(),
         java_ir_before_opt: prepared.java_ir_before_opt,
         java_ir,
         jrt_ir,

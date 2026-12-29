@@ -24,8 +24,8 @@ use brolgac::unloadable::Unloadable;
 use brolgac::{
     BuildOutcome, BuildReport, CHECK_JSON_SCHEMA_VERSION, CheckOutputFormat, CheckSections,
     ExceptionCheckScope, OptConfig, Phase, Retained, Symbols, TargetCpu, ThrowsQuery,
-    check_program_bytes_with_stdlib, check_reachable_program_with_sections,
-    check_throws_with_stdlib, compile_program_to_executable_retaining,
+    check_reachable_program_with_sections, check_throws_with_null_safety,
+    compile_program_to_executable_retaining,
     platform::Target,
     project::{self, ProgramTable, Project},
     run_program_jit_with_resources,
@@ -919,6 +919,7 @@ fn main() {
         None => None,
     };
     let project = resolve_project(project_choice, cli, &named_main, report_settings);
+    opt_config.null_safety = project.null_safety.clone();
     let settings = project.program_settings().unwrap_or_else(|e| {
         note!("brolgac: {e}");
         process::exit(2);
@@ -1188,13 +1189,14 @@ fn main() {
             let entry = main_class
                 .as_deref()
                 .expect("--throws requires --main, checked above");
-            match check_throws_with_stdlib(
+            match check_throws_with_null_safety(
                 &program_binaries,
                 known,
                 &stdlib_binaries,
                 entry,
                 query,
                 &findings.unloadable,
+                &project.null_safety,
             ) {
                 Ok((report, _)) => {
                     print_report(&report.format_json());
@@ -1236,6 +1238,8 @@ fn main() {
                     performance: check_performance,
                     exceptions: check_exceptions,
                     why: why_request.as_ref(),
+                    null_safety_packages: project.null_safety.packages.as_deref(),
+                    null_safety_level: project.null_safety.level,
                     resources: resource_source(loaded.as_ref()).map(|cp| brolgac::Resources {
                         provider: cp,
                         selection: resource_selection,
@@ -1245,7 +1249,12 @@ fn main() {
             None if why_target.is_some() => {
                 usage_error("--why needs --main, the entry point its chains start from")
             }
-            None => check_program_bytes_with_stdlib(&program_binaries, &stdlib_binaries),
+            None => brolgac::check::check_whole_program_with_null_safety(
+                &program_binaries,
+                &stdlib_binaries,
+                project.null_safety.packages.as_deref(),
+                project.null_safety.level,
+            ),
         };
         // Settings and service findings accompany the check and its resource report.
         let report = report.map(|mut report| {
@@ -1517,21 +1526,24 @@ fn resolve_project(
         ProjectChoice::File(path) => Some(path),
         ProjectChoice::Ignore => return Project::resolve(None, &cli),
     };
+    let mut null_safety = project::NullSafetyTable::default();
     let file = path.map(|path| {
-        let table = project::load(&path).unwrap_or_else(|e| {
+        let (table, table_of_nulls) = project::load(&path).unwrap_or_else(|e| {
             note!("brolgac: {e}");
             process::exit(2);
         });
         if report && path.parent() != cwd.as_deref().ok() {
             note!("brolgac: project file {}", path.display());
         }
+        null_safety = table_of_nulls;
         (path, table)
     });
     // What is named is read for this only when there is a `main` to replace.
     if cli.main.is_none() && file.as_ref().is_some_and(|(_, table)| table.main.is_some()) {
         cli.main = named_main();
     }
-    let project = Project::resolve(file, &cli);
+    let mut project = Project::resolve(file, &cli);
+    project.null_safety = null_safety;
     if report {
         for line in project.report() {
             note!("brolgac: {line}");

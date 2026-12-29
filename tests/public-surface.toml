@@ -779,3 +779,19 @@ by = "#380"
 names = [
     "brolga.contract.NoAllocation",
 ]
+
+[[approved]]
+sort = "json"
+by = "pending"
+why = "Nullable uses in checked project code (#41, record 0255); names proposed in the nullflow report."
+names = [
+    "CheckReport.null_safety_warnings", "ThrowsQueryReport.null_safety_warnings",
+    "FindingKind.NullDereference", "FindingKind.NullDereference.use_site", "FindingKind.NullDereference.origin",
+    "FindingKind.NullForNonNull", "FindingKind.NullForNonNull.use_site", "FindingKind.NullForNonNull.origin",
+]
+
+[[approved]]
+sort = "explanation"
+by = "pending"
+why = "Explanations for nullable uses (#41, record 0255); names are provisional."
+names = ["NullDereference", "NullForNonNull"]
