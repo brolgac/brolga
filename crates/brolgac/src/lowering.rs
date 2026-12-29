@@ -1630,7 +1630,7 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "([B)I",
         "jrt_library_search_path",
     ),
-    static_rt(NATIVE_LIBRARIES, "dylib", "()Z", "jrt_library_dylib"),
+    static_rt(NATIVE_LIBRARIES, "system", "()I", "jrt_library_system"),
     static_rt(
         CLS_REFERENCE,
         "attach",

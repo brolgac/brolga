@@ -16,6 +16,11 @@ public final class NativeLibraries {
     /** The longest name {@code mapLibraryName} takes. */
     private static final int LONGEST_NAME = 240;
 
+    /** What {@code system} answers. */
+    static final int LINUX = 0;
+    static final int MACOS = 1;
+    static final int WINDOWS = 2;
+
     private NativeLibraries() {
     }
 
@@ -40,7 +45,8 @@ public final class NativeLibraries {
 
     private static native int searchPath(byte[] buffer);
 
-    private static native boolean dylib();
+    /** The system the program was built for. */
+    private static native int system();
 
     /** {@code text} as C reads a string, or null when C cannot: it holds a NUL. */
     private static byte[] cString(String text) {
@@ -83,14 +89,86 @@ public final class NativeLibraries {
     }
 
     public static String mapName(String name) {
+        return mapName(name, system());
+    }
+
+    static String mapName(String name, int system) {
         if (Objects.requireNonNull(name).length() > LONGEST_NAME) {
             throw new IllegalArgumentException("name too long");
         }
-        return "lib" + name + (dylib() ? ".dylib" : ".so");
+        return switch (system) {
+            case WINDOWS -> name + ".dll";
+            case MACOS -> "lib" + name + ".dylib";
+            default -> "lib" + name + ".so";
+        };
+    }
+
+    /**
+     * Whether {@code path} is absolute. Windows also takes a path that starts with two
+     * backslashes, as a network share's does, or with a drive's root.
+     */
+    static boolean isAbsolute(String path, int system) {
+        return path.startsWith("/")
+                || system == WINDOWS && (path.startsWith("\\\\") || startsWithDriveRoot(path, 0));
+    }
+
+    /** Whether {@code text} has a drive's letter and colon at {@code at}, as {@code C:}. */
+    private static boolean startsWithDrive(String text, int at) {
+        if (at + 1 >= text.length() || text.charAt(at + 1) != ':') {
+            return false;
+        }
+        int letter = text.charAt(at) | 0x20;
+        return letter >= 'a' && letter <= 'z';
+    }
+
+    /** Whether {@code text} has a drive and a separator at {@code at}, as {@code C:\\}. */
+    private static boolean startsWithDriveRoot(String text, int at) {
+        if (at + 2 >= text.length() || !startsWithDrive(text, at)) {
+            return false;
+        }
+        char separator = text.charAt(at + 2);
+        return separator == '\\' || separator == '/';
+    }
+
+    static boolean holdsSeparator(String name, int system) {
+        return name.indexOf('/') >= 0 || system == WINDOWS && name.indexOf('\\') >= 0;
+    }
+
+    /**
+     * The folders in {@code list}, where an empty entry is the current folder. A colon separates
+     * them. On Windows a semicolon does in a list that has one, and otherwise the colon of a drive
+     * that starts an entry does not.
+     */
+    static ArrayList<String> folders(String list, int system) {
+        char separator = system == WINDOWS && list.indexOf(';') >= 0 ? ';' : ':';
+        var folders = new ArrayList<String>();
+        int start = 0;
+        for (int i = 0; i <= list.length(); i++) {
+            if (i == list.length() || list.charAt(i) == separator
+                    && !(system == WINDOWS && i == start + 1 && startsWithDriveRoot(list, start))) {
+                folders.add(i == start ? "." : list.substring(start, i));
+                start = i + 1;
+            }
+        }
+        return folders;
+    }
+
+    /**
+     * The path of {@code file} in {@code folder}. Windows reads two separators at the start as a
+     * network share's, a drive with none after it as the drive's current folder, and no {@code /}
+     * in a path that starts with {@code \\?\}.
+     */
+    static String inFolder(String folder, String file, int system) {
+        boolean windows = system == WINDOWS;
+        if (folder.endsWith("/") || windows
+                && (folder.endsWith("\\") || folder.length() == 2 && startsWithDrive(folder, 0))) {
+            return folder + file;
+        }
+        return folder + (windows && folder.startsWith("\\\\") ? "\\" : "/") + file;
     }
 
     public static void load(String filename) {
-        if (!Objects.requireNonNull(filename).startsWith("/")) {
+        if (!isAbsolute(Objects.requireNonNull(filename), system())) {
             throw new UnsatisfiedLinkError("Expecting an absolute path of the library: " + filename);
         }
         String file = canonical(filename);
@@ -101,24 +179,20 @@ public final class NativeLibraries {
     }
 
     public static void loadLibrary(String name) {
-        if (Objects.requireNonNull(name).indexOf('/') >= 0) {
+        int system = system();
+        if (holdsSeparator(Objects.requireNonNull(name), system)) {
             throw new UnsatisfiedLinkError("Directory separator should not appear in library name: " + name);
         }
-        String folders = searchPath();
-        String file = mapName(name);
-        int start = 0;
-        while (start <= folders.length()) {
-            int colon = folders.indexOf(':', start);
-            int end = colon < 0 ? folders.length() : colon;
-            String folder = end == start ? "." : folders.substring(start, end);
-            String found = canonical(folder + "/" + file);
+        String searched = searchPath();
+        String file = mapName(name, system);
+        for (String folder : folders(searched, system)) {
+            String found = canonical(inFolder(folder, file, system));
             if (found != null) {
                 keep(found);
                 return;
             }
-            start = end + 1;
         }
-        throw new UnsatisfiedLinkError("no " + name + " in java.library.path: " + folders);
+        throw new UnsatisfiedLinkError("no " + name + " in java.library.path: " + searched);
     }
 
     /** Opens the file at {@code path} for good. */

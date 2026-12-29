@@ -248,7 +248,7 @@ fn default_folders() -> &'static str {
 
 /// Writes what a JVM would give `java.library.path` into `buffer` and returns its length, which
 /// may exceed the buffer's: `-Djava.library.path` from `JAVA_TOOL_OPTIONS`, or the default
-/// folders after those of `LD_LIBRARY_PATH`.
+/// folders, which on Linux and macOS come after those of `LD_LIBRARY_PATH`.
 ///
 /// # Safety
 /// `buffer` must be a live `byte[]`.
@@ -258,7 +258,10 @@ pub unsafe extern "C" fn jrt_library_search_path(buffer: *mut JrtObjectHeader) -
         Some(given) => given.to_vec(),
         None => {
             let mut folders = Vec::new();
-            if let Some(first) = privilege::own_variable("LD_LIBRARY_PATH") {
+            // The variable belongs to the loaders of Linux and macOS.
+            if !cfg!(windows)
+                && let Some(first) = privilege::own_variable("LD_LIBRARY_PATH")
+            {
                 folders = first.into_vec();
                 folders.push(b':');
             }
@@ -270,8 +273,13 @@ pub unsafe extern "C" fn jrt_library_search_path(buffer: *mut JrtObjectHeader) -
     unsafe { answer(buffer, &folders) }
 }
 
-/// Whether a library's file name ends in `.dylib` here and not in `.so`.
+/// The system the program is built for, which decides how a library's name and path read: 0 for
+/// Linux, 1 for macOS, 2 for Windows. `NativeLibraries.java` names the same numbers.
 #[unsafe(no_mangle)]
-pub extern "C" fn jrt_library_dylib() -> i32 {
-    i32::from(cfg!(target_os = "macos"))
+pub extern "C" fn jrt_library_system() -> i32 {
+    if cfg!(windows) {
+        2
+    } else {
+        i32::from(cfg!(target_os = "macos"))
+    }
 }
