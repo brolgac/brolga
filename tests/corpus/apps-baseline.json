@@ -4565,17 +4565,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "()V",
-            "missing_class": "java/util/concurrent/ForkJoinPool",
-            "name": "<init>",
-            "owner": "java/util/concurrent/ForkJoinPool",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(F)V",
             "missing_class": "java/awt/BasicStroke",
             "name": "<init>",
@@ -4719,17 +4708,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/util/concurrent/ForkJoinTask",
-            "name": "get",
-            "owner": "java/util/concurrent/ForkJoinTask",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/lang/String;",
             "missing_class": "javax/imageio/metadata/IIOMetadata",
             "name": "getNativeMetadataFormatName",
@@ -4745,17 +4723,6 @@
             "missing_class": "javax/imageio/ImageWriter",
             "name": "getDefaultWriteParam",
             "owner": "javax/imageio/ImageWriter",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "java/util/concurrent/ForkJoinPool",
-            "name": "shutdown",
-            "owner": "java/util/concurrent/ForkJoinPool",
             "type": "UnresolvedMethod"
           }
         },
@@ -4873,17 +4840,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/ForkJoinTask;",
-            "missing_class": "java/util/concurrent/ForkJoinPool",
-            "name": "submit",
-            "owner": "java/util/concurrent/ForkJoinPool",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljavax/imageio/IIOImage;Ljavax/imageio/ImageWriteParam;)V",
             "missing_class": "javax/imageio/ImageWriter",
             "name": "writeToSequence",
@@ -4942,13 +4898,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/awt/image/BufferedImage",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/concurrent/ForkJoinPool",
             "type": "UnresolvedClass"
           }
         },
@@ -5917,17 +5866,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "()Ljava/util/Enumeration;",
-            "missing_class": "java/net/NetworkInterface",
-            "name": "getNetworkInterfaces",
-            "owner": "java/net/NetworkInterface",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "()Ljavax/management/MBeanServer;",
             "missing_class": "java/lang/management/ManagementFactory",
             "name": "getPlatformMBeanServer",
@@ -6372,17 +6310,6 @@
             "missing_class": "java/security/KeyStore$PrivateKeyEntry",
             "name": "getCertificate",
             "owner": "java/security/KeyStore$PrivateKeyEntry",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/util/Enumeration;",
-            "missing_class": "java/net/NetworkInterface",
-            "name": "getInetAddresses",
-            "owner": "java/net/NetworkInterface",
             "type": "UnresolvedMethod"
           }
         },
@@ -7080,13 +7007,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/net/JarURLConnection",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/net/NetworkInterface",
             "type": "UnresolvedClass"
           }
         },
@@ -19749,17 +19669,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "()Ljava/util/Enumeration;",
-            "missing_class": "java/net/NetworkInterface",
-            "name": "getNetworkInterfaces",
-            "owner": "java/net/NetworkInterface",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "()Ljavax/management/MBeanServer;",
             "missing_class": "java/lang/management/ManagementFactory",
             "name": "getPlatformMBeanServer",
@@ -20050,17 +19959,6 @@
             "missing_class": "java/net/JarURLConnection",
             "name": "getJarFileURL",
             "owner": "java/net/JarURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/util/Enumeration;",
-            "missing_class": "java/net/NetworkInterface",
-            "name": "getInetAddresses",
-            "owner": "java/net/NetworkInterface",
             "type": "UnresolvedMethod"
           }
         },
@@ -20641,13 +20539,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/net/JarURLConnection",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/net/NetworkInterface",
             "type": "UnresolvedClass"
           }
         },
@@ -27824,17 +27715,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(I)V",
-            "missing_class": "java/util/concurrent/ForkJoinPool",
-            "name": "<init>",
-            "owner": "java/util/concurrent/ForkJoinPool",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/io/InputStream;)V",
             "missing_class": "org/xml/sax/InputSource",
             "name": "<init>",
@@ -27883,17 +27763,6 @@
             "missing_class": "java/nio/channels/FileChannel",
             "name": "open",
             "owner": "java/nio/channels/FileChannel",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "(Ljava/util/concurrent/ForkJoinPool$ManagedBlocker;)V",
-            "missing_class": "java/util/concurrent/ForkJoinPool",
-            "name": "managedBlock",
-            "owner": "java/util/concurrent/ForkJoinPool",
             "type": "UnresolvedMethod"
           }
         },
@@ -28000,6 +27869,17 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
+            "descriptor": "()I",
+            "missing_class": "jdk/incubator/vector/VectorMask",
+            "name": "trueCount",
+            "owner": "jdk/incubator/vector/VectorMask",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
             "descriptor": "()J",
             "missing_class": "java/nio/channels/FileChannel",
             "name": "size",
@@ -28092,6 +27972,17 @@
             "missing_class": "jdk/incubator/vector/ByteVector",
             "name": "eq",
             "owner": "jdk/incubator/vector/ByteVector",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Ljdk/incubator/vector/Vector;)Ljdk/incubator/vector/VectorMask;",
+            "missing_class": "jdk/incubator/vector/LongVector",
+            "name": "eq",
+            "owner": "jdk/incubator/vector/LongVector",
             "type": "UnresolvedMethod"
           }
         },
@@ -28212,22 +28103,6 @@
             "edge": "Superclass",
             "supertype": "org/xml/sax/ext/DefaultHandler2",
             "type": "MissingSupertype"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "io/brackit/query/util/forkjoin/Task",
-            "edge": "Superclass",
-            "supertype": "java/util/concurrent/RecursiveAction",
-            "type": "MissingSupertype"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/util/concurrent/ForkJoinPool",
-            "type": "UnresolvedClass"
           }
         },
         {
@@ -30756,17 +30631,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/net/Proxy;)V",
-            "missing_class": null,
-            "name": "<init>",
-            "owner": "java/net/Socket",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/util/List;)V",
             "missing_class": "java/lang/ProcessBuilder",
             "name": "<init>",
@@ -32946,28 +32810,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/NetworkInterface;",
-            "missing_class": "java/net/NetworkInterface",
-            "name": "getByName",
-            "owner": "java/net/NetworkInterface",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "(Ljava/net/InetAddress;)Ljava/net/NetworkInterface;",
-            "missing_class": "java/net/NetworkInterface",
-            "name": "getByInetAddress",
-            "owner": "java/net/NetworkInterface",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "([Ljava/lang/reflect/AccessibleObject;Z)V",
             "missing_class": "java/lang/reflect/AccessibleObject",
             "name": "setAccessible",
@@ -33817,13 +33659,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/reflect/Method",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/net/NetworkInterface",
             "type": "UnresolvedClass"
           }
         },
@@ -34716,28 +34551,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/NetworkInterface;",
-            "missing_class": "java/net/NetworkInterface",
-            "name": "getByName",
-            "owner": "java/net/NetworkInterface",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "(Ljava/net/InetAddress;)Ljava/net/NetworkInterface;",
-            "missing_class": "java/net/NetworkInterface",
-            "name": "getByInetAddress",
-            "owner": "java/net/NetworkInterface",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "call_kind": "virtual",
             "descriptor": "()I",
             "missing_class": "java/lang/reflect/Field",
@@ -35291,13 +35104,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/reflect/Method",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/net/NetworkInterface",
             "type": "UnresolvedClass"
           }
         },
@@ -36188,32 +35994,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/NetworkInterface;",
-            "missing_class": "java/net/NetworkInterface",
-            "name": "getByName",
-            "owner": "java/net/NetworkInterface",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;",
             "missing_class": null,
             "name": "forName",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "(Ljava/net/InetAddress;)Ljava/net/NetworkInterface;",
-            "missing_class": "java/net/NetworkInterface",
-            "name": "getByInetAddress",
-            "owner": "java/net/NetworkInterface",
             "type": "UnresolvedMethod"
           }
         },
@@ -37094,13 +36878,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/reflect/Method",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/net/NetworkInterface",
             "type": "UnresolvedClass"
           }
         },
@@ -38944,17 +38721,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "()Ljava/util/concurrent/ForkJoinPool;",
-            "missing_class": "java/util/concurrent/ForkJoinPool",
-            "name": "commonPool",
-            "owner": "java/util/concurrent/ForkJoinPool",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "()Ljavax/xml/parsers/DocumentBuilderFactory;",
             "missing_class": "javax/xml/parsers/DocumentBuilderFactory",
             "name": "newInstance",
@@ -39021,6 +38787,17 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
+            "descriptor": "(Ljava/lang/Class;Ljava/lang/invoke/MethodHandles$Lookup;)Ljava/lang/invoke/MethodHandles$Lookup;",
+            "missing_class": null,
+            "name": "privateLookupIn",
+            "owner": "java/lang/invoke/MethodHandles",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "static",
             "descriptor": "(Ljava/lang/ClassLoader;[Ljava/lang/Class;Ljava/lang/reflect/InvocationHandler;)Ljava/lang/Object;",
             "missing_class": "java/lang/reflect/Proxy",
             "name": "newProxyInstance",
@@ -39047,28 +38824,6 @@
             "missing_class": null,
             "name": "forName",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;)Ljava/net/NetworkInterface;",
-            "missing_class": "java/net/NetworkInterface",
-            "name": "getByName",
-            "owner": "java/net/NetworkInterface",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "(Ljava/net/InetAddress;)Ljava/net/NetworkInterface;",
-            "missing_class": "java/net/NetworkInterface",
-            "name": "getByInetAddress",
-            "owner": "java/net/NetworkInterface",
             "type": "UnresolvedMethod"
           }
         },
@@ -39113,6 +38868,17 @@
             "missing_class": "java/text/BreakIterator",
             "name": "next",
             "owner": "java/text/BreakIterator",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "()Lcom/github/benmanes/caffeine/cache/NodeFactory;",
+            "missing_class": null,
+            "name": "invoke",
+            "owner": "java/lang/invoke/MethodHandle",
             "type": "UnresolvedMethod"
           }
         },
@@ -39735,15 +39501,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "com/github/benmanes/caffeine/cache/BoundedLocalCache$PerformCleanupTask",
-            "edge": "Superclass",
-            "supertype": "java/util/concurrent/ForkJoinTask",
-            "type": "MissingSupertype"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "java/lang/ProcessBuilder",
             "type": "UnresolvedClass"
           }
@@ -39780,13 +39537,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/reflect/Method",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/net/NetworkInterface",
             "type": "UnresolvedClass"
           }
         },
@@ -41444,17 +41194,6 @@
             "missing_class": null,
             "name": "forName",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "(Ljava/lang/String;[BI)Ljava/net/Inet6Address;",
-            "missing_class": null,
-            "name": "getByAddress",
-            "owner": "java/net/Inet6Address",
             "type": "UnresolvedMethod"
           }
         },
