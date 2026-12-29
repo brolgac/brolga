@@ -1,5 +1,6 @@
 package java.util;
 
+import java.io.Serializable;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -18,7 +19,7 @@ import java.util.stream.Stream;
 final class SynchronizedCollections {
     private SynchronizedCollections() {}
 
-    static class OfCollection<E> implements Collection<E> {
+    static class OfCollection<E> implements Collection<E>, Serializable {
         private final Collection<E> base;
         final Object mutex;
 
@@ -478,7 +479,7 @@ final class SynchronizedCollections {
         }
     }
 
-    static class OfMap<K, V> implements Map<K, V> {
+    static class OfMap<K, V> implements Map<K, V>, Serializable {
         private final Map<K, V> map;
         final Object mutex;
         private Set<K> keys;

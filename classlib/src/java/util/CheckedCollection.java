@@ -19,10 +19,11 @@
  */
 package java.util;
 
+import java.io.Serializable;
 import java.util.function.IntFunction;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
-class CheckedCollection<E> implements Collection<E> {
+class CheckedCollection<E> implements Collection<E>, Serializable {
     Collection<E> innerCollection;
     Class<E> type;
 
