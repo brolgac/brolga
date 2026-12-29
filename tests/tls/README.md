@@ -162,7 +162,7 @@ another replacement, or, where `javac` refuses it, that as its reason.
 
 The differential test runs `--check`, so an edit to the client fails it until the list follows.
 
-The list has 1,666 changes: a test notices 1,461, `javac` refuses 25, and 180 have a reason. A run
+The list has 1,688 changes: a test notices 1,482, `javac` refuses 25, and 181 have a reason. A run
 with `--jobs 8` in eight parts (`--part`) took about three hours on a shared 32-core machine.
 
 A change counts as noticed only when a test fails twice with it, since loopback tests can fail on

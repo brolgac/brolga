@@ -2700,6 +2700,41 @@ decision = "0209"
 run_probes = ["RegexQuotations"]
 
 [[difference]]
+row = "HTTP client (`java.net.http`)"
+category = "unsupported"
+decision = "0260"
+text = "A `TRACE` request carries no `Authorization`, `Proxy-Authorization`, `Cookie` or `Cookie2` field, whether the program, a cookie handler or an authenticator would have set it (RFC 9110, 9.3.8). The cookie handler and the authenticator are not asked, and a 401 or 407 is the answer. The login for a proxy still goes with the `CONNECT` request of a tunnel."
+tests = ["crates/brolgac/tests/differential/io/tls.rs::no_trace_request_carries_a_credential"]
+
+[[difference]]
+row = "Connections through `URL`"
+category = "unsupported"
+decision = "0260"
+text = "With the method `TRACE`, a connection sends no `Authorization`, `Proxy-Authorization`, `Cookie` or `Cookie2` field, whether the program, a cookie handler or an authenticator would have set it (RFC 9110, 9.3.8). The cookie handler and the authenticator are not asked, and a 401 or 407 is the answer. The login for a proxy still goes with the `CONNECT` request of a tunnel."
+tests = ["crates/brolgac/tests/differential/io/tls.rs::no_trace_request_carries_a_credential"]
+
+[[difference]]
+row = "Connections through `URL`"
+category = "unsupported"
+decision = "0262"
+text = "A connection fails with an IOException and sends no request where the `User-Agent` field or a tunnel's `CONNECT` request would take `http.agent` or `java.version` with a control character other than a tab in it, which a field value cannot hold (RFC 9110, 5.5). A request with its own `User-Agent` property is sent, except through a tunnel."
+tests = ["crates/brolgac/tests/differential/io/tls.rs::a_setting_with_a_control_character_is_not_sent"]
+
+[[difference]]
+row = "HTTP client (`java.net.http`)"
+category = "unsupported"
+decision = "0262"
+text = "A request without its own `User-Agent` header fails with an IllegalArgumentException, and is not sent, where `java.version` holds what a field value cannot (RFC 9110, 5.5)."
+tests = ["crates/brolgac/tests/differential/io/tls.rs::a_setting_with_a_control_character_is_not_sent"]
+
+[[difference]]
+row = "TCP sockets"
+category = "unsupported"
+decision = "0262"
+text = "A socket through an HTTP proxy's tunnel fails with an IOException where `http.agent` or `java.version` holds a control character other than a tab (RFC 9110, 5.5). A SOCKS version 4 connection fails with a SocketException where `user.name` holds a NUL, which would end the user id early. Nothing is sent in either case."
+tests = ["crates/brolgac/tests/differential/io/tls.rs::a_setting_with_a_control_character_is_not_sent"]
+
+[[difference]]
 row = "`https` through `URL`"
 category = "unsupported"
 decision = "0228"
