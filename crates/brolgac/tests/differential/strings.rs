@@ -1503,6 +1503,12 @@ fn cast_messages_match_openjdk() {
     assert_fixture_parity_all_modes("CastMessages", &[]);
 }
 
+/// A test against a class without subclasses compares the class record itself.
+#[test]
+fn casts_and_type_tests_match_for_classes_with_and_without_subclasses() {
+    assert_fixture_parity_all_modes("LeafClassTests", &[]);
+}
+
 /// Runs `cmd` with `input` on standard input and returns its standard output, which must be
 /// UTF-8, after checking it exited cleanly.
 fn run_with_input(cmd: &mut oracle::Java, input: &str, what: &str) -> String {
