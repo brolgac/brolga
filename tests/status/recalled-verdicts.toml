@@ -10894,3 +10894,93 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
 reason = "The delay contract requires a positive interval. Reusing the rate entry point's validation pattern and switching the mode is routine."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/ZipEntry.java"
+method = "ZipEntry.ZipEntry(ZipEntry)"
+sha256 = "1f2af0b5046ac7898c6cb9381d67eb30b554ca8baebd31696b15dbddfe62399d"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "Straight field copy in this class’s declaration order. ZipEntryWalk copies confirms sharing of extra data and the API requires null rejection."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/ZipEntry.java"
+method = "ZipEntry.getTimeLocal()"
+sha256 = "ac7ca14ef90f22903e472591b2638d74811057b8f6dc6359bafca64aa1a18014"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "The local value, raw header and precise instant explain the branches. ZipEntryWalk shows invalid DOS fields must remain visible to the local getter."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/ZipOutputStream.java"
+method = "ZipOutputStream.Stored.ahead()"
+sha256 = "073cc07c0a25282040ab6d9903887e62abe958b726c9c8a163b2c6d908f0cca8"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "ZipWriteCalls shows either size supplying the other, mismatch preserving both, and the inferred size surviving rejection for missing CRC."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/ZipOutputStream.java"
+method = "ZipOutputStream.Stored.take(byte[],int,int)"
+sha256 = "5274c66126332a69ad265e4be749932ed0403f8ad73c89b3d9aa00071daf5456"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "Overruns accumulate in the reported size without reaching the sink. The unusual count-before-check order follows directly from ZipWriteCalls."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/ZipOutputStream.java"
+method = "ZipOutputStream.ensureOpen()"
+sha256 = "609253d280fa3a3830c7e1779cd6069b1995999e7b6e0c368351c48224d8fd91"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "A closed flag and a single throwing guard are conventional. ZipWriteCalls confirms rejection even for empty or invalid writes after close."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/ZipOutputStream.java"
+method = "ZipOutputStream.setMethod(int)"
+sha256 = "54fa2f510d95faf540f6697bb06438f137645278eb6e25adfa379091250e2b6f"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "The API requires validation and setting a default. ZipWriteCalls confirms both accepted constants and rejection on either side."
+
+[[verdict]]
+file = "jstdlib/java/util/zip/ZipOutputStream.java"
+method = "ZipOutputStream.write(byte[],int,int)"
+sha256 = "b7594946b6bd6d66dfc78aee6ad1e5456fa973f30b1f29922209321ba49e5f00"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "ZipWriteCalls pins closed, range, empty and absent-entry precedence. Dispatch through data() handles method changes on an open entry."
+
+[[verdict]]
+file = "jstdlib/java/nio/file/Files.java"
+method = "Files.readAllLines(Path,Charset)"
+sha256 = "b5b7c2fc387ab1e2969e6f75b8ef45b429f6aa12d33403fb650a89f00a852a0f"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "The API points to newBufferedReader and requires closure. Reading to EOF into a growable list is a standard Java idiom."
+
+[[verdict]]
+file = "jstdlib/java/nio/file/Files.java"
+method = "Files.try(BufferedReaderreader=newBufferedReader(,))"
+sha256 = "4ed0777d29ba0e3d59e3ed8c98bc60e153e2cd1e9cbbb6f35c83bbd6c67d25a8"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "This is the same resource block inside readAllLines. Automatic closing and a readLine loop are ordinary choices."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/tls/TlsSocket.java"
+method = "TlsSocket.Output.write(int)"
+sha256 = "4f2065c538ac6c0dc98fe0881d8b143431eb8e9314fc8fac8eef92c9d7fdea62"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "OutputStream requires the low byte. Reusing one byte under the writer lock and delegating to bulk write is a standard adapter."
