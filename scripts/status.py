@@ -259,6 +259,20 @@ def row_problems(row):
     return problems + evidence_problems(row)
 
 
+def tls_table_problems():
+    """Each line of the tables in docs/tls.md names a test that exists."""
+    problems = []
+    test_text = "".join(p.read_text() for p in sorted(TEST_SOURCES.rglob("*.rs")))
+    page = REPO / "docs" / "tls.md"
+    for number, line in enumerate(page.read_text().splitlines(), 1):
+        if not line.startswith("| ") or line.startswith("| ---") or line.endswith("| Test |"):
+            continue
+        name = re.search(r"\| `(\w+)` \|$", line)
+        if not name or not re.search(rf"#\[test\]\s+(?:#\[[^\n]*\]\s+)*fn {name[1]}\(", test_text):
+            problems.append(f"docs/tls.md:{number}: names no test")
+    return problems
+
+
 def evidence_problems(row):
     """Checks the evidence a row or a difference names, as far as that needs no build."""
     problems = []
@@ -1780,7 +1794,7 @@ def main():
             quotes, pages = check_quotes(differences)
             print(f"{quotes} quotes stand on the {pages} documentation pages they name")
             return
-        problems = demand_history.check()
+        problems = demand_history.check() + tls_table_problems()
         doc_path = demand_history.DIFFERENCES.relative_to(REPO).as_posix()
         doc = demand_history.DIFFERENCES.read_text()
         # A full run rewrites these tables at its end, so they may be old when it starts.
