@@ -243,6 +243,10 @@ impl fmt::Display for MethodHandleKind {
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(tag = "type")]
 pub enum FindingKind {
+    /// A nullable value used as a receiver.
+    NullDereference { use_site: String, origin: String },
+    /// A nullable value supplied to a non-null declaration.
+    NullForNonNull { use_site: String, origin: String },
     /// A method marked `@NoAllocation` that can put something on the Java heap. `chain` is the
     /// shortest way to it from the marked method, which is its first step; `what` is what the
     /// last step does.
@@ -843,6 +847,22 @@ impl FindingKind {
 impl fmt::Display for FindingKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NullDereference { use_site, origin }
+            | Self::NullForNonNull { use_site, origin } => {
+                let literal = origin.starts_with("a null literal");
+                let advice = if literal {
+                    "Supply a non-null value."
+                } else if origin.contains("may have changed the field after") {
+                    "Copy the field into a local variable first, then test that local for null."
+                } else {
+                    "Test the value for null first, or use Objects.requireNonNull(…)."
+                };
+                write!(f, "{use_site}\n  From {origin}.\n  {advice}")?;
+                if matches!(self, Self::NullForNonNull { .. }) {
+                    f.write_str("\n  If the declaration accepts null, declare it @Nullable.")?;
+                }
+                f.write_str("\n  Setting: [null-safety] level = \"error\", \"warn\" or \"off\" in brolga.toml")
+            }
             Self::Allocation { what, chain } => {
                 let marked = chain.first().expect("a chain starts at the marked method");
                 write!(
@@ -1644,6 +1664,14 @@ mod tests {
     fn one_of_each_kind() -> Vec<FindingKind> {
         let s = |text: &str| text.to_owned();
         vec![
+            FindingKind::NullDereference {
+                use_site: "an instance call".into(),
+                origin: "a nullable parameter".into(),
+            },
+            FindingKind::NullForNonNull {
+                use_site: "a non-null return".into(),
+                origin: "a null literal".into(),
+            },
             FindingKind::FinalizerNeverRuns { class: s("app/C") },
             FindingKind::UnsupportedInstruction {
                 opcode: 0xa8,

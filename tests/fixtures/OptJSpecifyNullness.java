@@ -49,6 +49,8 @@ public class OptJSpecifyNullness {
         return a.value + b.value + a.tag.length() + b.tag.length();
     }
 
+    // This body deliberately dereferences null to check runtime and optimizer behavior.
+    @NullUnmarked
     static int sumNullable(@Nullable Holder a, Holder b) {
         return a.value + b.value;
     }

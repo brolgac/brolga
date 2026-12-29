@@ -10,3 +10,5 @@ pub mod tree;
 
 pub use program::{Coverage, GENERATOR_VERSION, Program, Size, generate};
 pub use threads::{THREADS_VERSION, ThreadSize, generate_threads};
+
+pub mod nullflow;

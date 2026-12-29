@@ -16,6 +16,8 @@ use brolga_frontend::{
 use pliron::context::Context;
 use serde::Serialize;
 
+use brolga_frontend::NullTables;
+
 use crate::{
     CompilerError, ProofChecks, class_init,
     layout::ProgramLayout,
@@ -330,12 +332,18 @@ pub struct CheckReport {
     /// goes on.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub class_path_findings: Vec<Finding>,
+    /// Nullable uses that the project reports as warnings.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub null_safety_warnings: Vec<Finding>,
     pub ranked_gaps: Vec<RankedGap>,
     pub missing_jdk_classes: Vec<MissingClassReport>,
     pub missing_dependencies: Vec<MissingClassReport>,
     /// Present when the program marks a method.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contracts: Option<ContractSection>,
+    /// What the null annotations say, when the program has one.
+    #[serde(skip)]
+    pub null_tables: Option<NullTables>,
     pub program_classes: Vec<ClassReport>,
     /// `jstdlib` classes that produced at least one finding (compiler or `jstdlib` bugs).
     pub stdlib_issues: Vec<ClassReport>,
@@ -379,6 +387,40 @@ pub fn check_program_bytes_with_stdlib(
         stdlib_binaries,
         None,
         CheckSections::default(),
+    )
+}
+
+/// [`check_program_bytes_with_stdlib`] with the project's own packages, where `brolga.toml`
+/// lists them.
+pub fn check_whole_program_with_packages(
+    program_binaries: &[Vec<u8>],
+    stdlib_binaries: &[Vec<u8>],
+    null_safety_packages: Option<&[String]>,
+) -> Result<CheckReport, CompilerError> {
+    check_whole_program_with_null_safety(
+        program_binaries,
+        stdlib_binaries,
+        null_safety_packages,
+        crate::project::NullSafetyLevel::Error,
+    )
+}
+
+pub fn check_whole_program_with_null_safety(
+    program_binaries: &[Vec<u8>],
+    stdlib_binaries: &[Vec<u8>],
+    null_safety_packages: Option<&[String]>,
+    null_safety_level: crate::project::NullSafetyLevel,
+) -> Result<CheckReport, CompilerError> {
+    check_program(
+        program_binaries,
+        KnownFacts::default(),
+        stdlib_binaries,
+        None,
+        CheckSections {
+            null_safety_packages,
+            null_safety_level,
+            ..CheckSections::default()
+        },
     )
 }
 
@@ -460,7 +502,7 @@ pub fn check_reachable_program_with_options_with_stdlib(
             performance,
             exceptions,
             why,
-            resources: None,
+            ..CheckSections::default()
         },
     )
 }
@@ -474,6 +516,9 @@ pub struct CheckSections<'a> {
     pub why: Option<&'a crate::why::WhyRequest>,
     /// The class path resources that a compile would embed.
     pub resources: Option<crate::Resources<'a>>,
+    /// The project's own packages, where `brolga.toml` lists them.
+    pub null_safety_packages: Option<&'a [String]>,
+    pub null_safety_level: crate::project::NullSafetyLevel,
 }
 
 /// Checks what can execute from `entry_class`'s `main`, and adds `sections` from the same lifted
@@ -504,6 +549,8 @@ fn check_program(
         exceptions: exceptions_scope,
         why,
         resources,
+        null_safety_packages,
+        null_safety_level,
     }: CheckSections<'_>,
 ) -> Result<CheckReport, CompilerError> {
     let mut ctx = Context::new();
@@ -578,6 +625,23 @@ fn check_program(
     let finalizer_warnings = reach.as_ref().map_or_else(Vec::new, |reach| {
         lifted.finalizer_warnings(&reach.instantiated)
     });
+    let own = crate::null_safety::project_classes(entry_class, null_safety_packages);
+    let reached_symbol = reach
+        .as_ref()
+        .map(|reach| |symbol: &str| reach.methods.contains(symbol));
+    let null_tables = if null_safety_level == crate::project::NullSafetyLevel::Off {
+        None
+    } else {
+        lifted.null_tables(
+            reached_symbol.as_ref().map(|f| f as &dyn Fn(&str) -> bool),
+            &|class| own.as_ref().is_some_and(|own| own(class)),
+        )?
+    };
+    let null_findings = null_tables.as_ref().map_or_else(Vec::new, |tables| {
+        lifted.null_findings(tables, &|s| {
+            reached_symbol.as_ref().is_none_or(|reached| reached(s))
+        })
+    });
     lifted.release_class_files();
     let is_library = lifted.library_classes();
     let native_dispatch = match entry_class {
@@ -593,6 +657,15 @@ fn check_program(
         .collect();
     if let Some(reach) = &reach {
         all_findings.extend(reach.findings.iter().cloned());
+    }
+    let mut null_safety_warnings = Vec::new();
+    if null_safety_level == crate::project::NullSafetyLevel::Warn {
+        null_safety_warnings.extend(null_findings.into_iter().map(|mut f| {
+            f.category = FindingCategory::Ignored;
+            f
+        }));
+    } else {
+        all_findings.extend(null_findings);
     }
     all_findings.extend(lowering_findings);
     all_findings.extend(native_dispatch);
@@ -669,7 +742,9 @@ fn check_program(
         }
     });
     report.class_path_findings = finalizer_warnings;
+    report.null_safety_warnings = null_safety_warnings;
     report.contracts = contracts;
+    report.null_tables = null_tables;
     report.resources = resource_plan;
     report.performance = performance;
     report.hierarchy = hierarchy;
@@ -1099,10 +1174,12 @@ pub fn build_check_report(
         scope,
         summary,
         class_path_findings: Vec::new(),
+        null_safety_warnings: Vec::new(),
         ranked_gaps,
         missing_jdk_classes,
         missing_dependencies,
         contracts: None,
+        null_tables: None,
         program_classes,
         stdlib_issues,
         performance: None,
@@ -1114,10 +1191,21 @@ pub fn build_check_report(
 }
 
 impl CheckReport {
-    /// Whether a build of the checked program would be refused for a finding listed here.
-    /// A check without an entry class names no program to build, so it refuses nothing.
+    /// Whether this check refuses the program. Without an entry class, only violations of
+    /// the project's null policy refuse; other findings describe a whole-input survey.
     pub fn refuses_build(&self) -> bool {
-        matches!(self.scope, CheckScope::Reachable { .. }) && self.finding_count() > 0
+        (matches!(self.scope, CheckScope::Reachable { .. }) && self.finding_count() > 0)
+            || self
+                .program_classes
+                .iter()
+                .flat_map(|class| &class.methods)
+                .flat_map(|method| &method.findings)
+                .any(|finding| {
+                    matches!(
+                        finding.kind,
+                        FindingKind::NullDereference { .. } | FindingKind::NullForNonNull { .. }
+                    )
+                })
     }
 
     /// The findings on checked methods, the program's and the library's.
@@ -1187,6 +1275,17 @@ impl CheckReport {
                 let _ = writeln!(
                     out,
                     "  - {}",
+                    crate::explain::format_finding(finding, &self.hierarchy)
+                );
+            }
+        }
+
+        if !self.null_safety_warnings.is_empty() {
+            out.push_str("\nNull safety warnings:\n");
+            for finding in &self.null_safety_warnings {
+                let _ = writeln!(
+                    out,
+                    "  {}",
                     crate::explain::format_finding(finding, &self.hierarchy)
                 );
             }
@@ -1339,7 +1438,20 @@ fn format_class_reports(
             }
             any_method_findings = true;
             // A step of the library with no name is given as its class.
-            let method = if m.name.is_empty() {
+            let lambda = m
+                .name
+                .strip_prefix("lambda$")
+                .and_then(|name| name.rsplit_once('$'))
+                .map(|(enclosing, _)| enclosing);
+            let method = if m.findings.iter().any(|f| {
+                matches!(
+                    f.kind,
+                    FindingKind::NullDereference { .. } | FindingKind::NullForNonNull { .. }
+                )
+            }) && let Some(enclosing) = lambda
+            {
+                format!("lambda in `{enclosing}`")
+            } else if m.name.is_empty() {
                 cls.class.clone()
             } else {
                 format!("{}{}", m.name, m.descriptor)

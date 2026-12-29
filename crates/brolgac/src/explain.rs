@@ -715,7 +715,27 @@ pub fn format_finding(finding: &Finding, parents: &Parents) -> String {
     } else {
         let shown = finding.location.shown();
         let class = shown.owner.replace('/', ".");
-        let at = shown.member(&class, "");
+        let suffix = if matches!(
+            finding.kind,
+            FindingKind::NullDereference { .. } | FindingKind::NullForNonNull { .. }
+        ) {
+            java_parameters(&shown.descriptor).expect("a checked method has a valid descriptor")
+        } else {
+            String::new()
+        };
+        let at = if matches!(
+            finding.kind,
+            FindingKind::NullDereference { .. } | FindingKind::NullForNonNull { .. }
+        ) {
+            shown
+                .name
+                .strip_prefix("lambda$")
+                .and_then(|name| name.rsplit_once('$'))
+                .map(|(enclosing, _)| format!("lambda in `{class}.{enclosing}`"))
+                .unwrap_or_else(|| shown.member(&class, &suffix))
+        } else {
+            shown.member(&class, &suffix)
+        };
         match finding.location.line {
             Some(line) => format!("{at}, line {line}: "),
             None => format!("{at}: "),

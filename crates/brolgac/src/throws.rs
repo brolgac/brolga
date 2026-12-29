@@ -83,6 +83,8 @@ pub enum ThrowsQuery {
 /// Top-level JSON document printed by `brolgac --check --throws` / `--throws-all`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ThrowsQueryReport {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub null_safety_warnings: Vec<Finding>,
     pub schema_version: u32,
     pub entry_class: String,
     pub analysis_scope: AnalysisScope,
@@ -134,6 +136,7 @@ impl ThrowsQueryReport {
         class_path_findings: Vec<Finding>,
     ) -> Self {
         Self {
+            null_safety_warnings: Vec::new(),
             schema_version: THROWS_JSON_SCHEMA_VERSION,
             entry_class: entry_class.to_owned(),
             analysis_scope: AnalysisScope::whole_program(entry_class),
@@ -995,6 +998,7 @@ impl ThrowsAnalysis {
             },
         };
         ThrowsQueryReport {
+            null_safety_warnings: Vec::new(),
             schema_version: THROWS_JSON_SCHEMA_VERSION,
             entry_class: entry_class.to_owned(),
             analysis_scope: AnalysisScope::whole_program(entry_class),
