@@ -140,6 +140,8 @@ pub enum RemovedCheck {
     UnreachedHandler = 11,
     /// A class that the walk of `@NoAllocation` took to have started had not.
     UnstartedClass = 12,
+    /// An integer comparison the optimizer folded disagreed with its proof.
+    Condition = 13,
 }
 
 impl RemovedCheck {
@@ -158,6 +160,7 @@ impl RemovedCheck {
             10 => Self::Load,
             11 => Self::UnreachedHandler,
             12 => Self::UnstartedClass,
+            13 => Self::Condition,
             _ => panic!("unknown removed check kind {raw}"),
         }
     }
@@ -194,6 +197,11 @@ impl RemovedCheck {
                 return format!(
                     "a class was used before its initialization began, where the optimizer \
                      removed the guard, in {name}"
+                );
+            }
+            Self::Condition => {
+                return format!(
+                    "an integer comparison the optimizer folded gave the wrong result in {name}"
                 );
             }
             Self::NullFold => {

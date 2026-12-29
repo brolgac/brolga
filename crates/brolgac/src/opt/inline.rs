@@ -1205,7 +1205,11 @@ fn clone_java_op(
         JavaCCallOp::new(ctx, &op.signature(ctx), opds[0], opds[1..].to_vec(), res_ty)
             .get_operation()
     } else if let Some(op) = Operation::get_op::<JavaICmpOp>(src_op, ctx) {
-        JavaICmpOp::new(ctx, op.pred(ctx), opds[0], opds[1]).get_operation()
+        let cloned = JavaICmpOp::new(ctx, op.pred(ctx), opds[0], opds[1]);
+        if let Some(expected) = op.folded_value(ctx) {
+            cloned.set_folded_value(ctx, expected);
+        }
+        cloned.get_operation()
     } else if let Some(op) = Operation::get_op::<JavaRefCmpOp>(src_op, ctx) {
         JavaRefCmpOp::new(ctx, op.pred(ctx), opds[0], opds[1]).get_operation()
     } else if let Some(op) = Operation::get_op::<JavaNewOp>(src_op, ctx) {

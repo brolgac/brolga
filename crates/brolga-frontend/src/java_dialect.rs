@@ -1287,10 +1287,28 @@ impl JavaCCallOp {
     name = "java.icmp",
     format = "$java_cmp_pred $0 `,` $1",
     interfaces = [NOpdsInterface<2>, OneResultInterface],
-    attributes = (java_cmp_pred: StringAttr),
-    verifier = "succ",
+    attributes = (java_cmp_pred: StringAttr, java_cmp_folded: BoolAttr),
 )]
 pub struct JavaICmpOp;
+
+impl Verify for JavaICmpOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        if self.folded_value(ctx).is_some()
+            && !(0..2).all(|i| {
+                self.get_operation()
+                    .deref(ctx)
+                    .get_operand(i)
+                    .get_type(ctx)
+                    .deref(ctx)
+                    .downcast_ref::<IntegerType>()
+                    .is_some_and(|ty| matches!(ty.width(), 32 | 64))
+            })
+        {
+            return verify_err!(self.loc(ctx), "a folded comparison needs integer operands");
+        }
+        Ok(())
+    }
+}
 
 impl JavaICmpOp {
     pub fn new(ctx: &mut Context, pred: JavaCmpPred, lhs: Value, rhs: Value) -> Self {
@@ -1306,6 +1324,16 @@ impl JavaICmpOp {
         let op = Self { op };
         op.set_attr_java_cmp_pred(ctx, StringAttr::new(pred.as_str().to_owned()));
         op
+    }
+
+    /// A dominating guard or counter invariant proved this result. Keep the comparison
+    /// through Java optimization so structural bounds verification still sees its branches.
+    pub fn folded_value(&self, ctx: &Context) -> Option<bool> {
+        self.get_attr_java_cmp_folded(ctx).map(|a| a.clone().into())
+    }
+
+    pub fn set_folded_value(&self, ctx: &mut Context, expected: bool) {
+        self.set_attr_java_cmp_folded(ctx, BoolAttr::new(expected));
     }
 
     pub fn pred(&self, ctx: &Context) -> JavaCmpPred {
@@ -4222,6 +4250,23 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::MAY_THROW_OPS;
+
+    #[test]
+    fn folded_comparisons_need_integer_operands() {
+        use super::{JavaCmpPred, JavaConstIntOp, JavaConstNullOp, JavaICmpOp};
+        use pliron::{
+            builtin::op_interfaces::OneResultInterface, common_traits::Verify, context::Context,
+            op::Op, operation::Operation,
+        };
+        let ctx = &mut Context::new();
+        let value = JavaConstIntOp::new(ctx, 1).get_result(ctx);
+        let compare = JavaICmpOp::new(ctx, JavaCmpPred::Lt, value, value);
+        compare.set_folded_value(ctx, false);
+        compare.verify(ctx).unwrap();
+        let reference = JavaConstNullOp::new(ctx).get_result(ctx);
+        Operation::replace_operand(compare.get_operation(), ctx, 0, reference);
+        assert!(compare.verify(ctx).is_err());
+    }
 
     #[test]
     fn receiver_check_rejects_an_integer_operand() {

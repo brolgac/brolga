@@ -5,7 +5,7 @@ use cranelift_codegen::ir::{InstBuilder, Value as ClifValue, immediates::Ieee32}
 use pliron::{context::Ptr, operation::Operation, value::Value};
 
 use super::emit::CodegenCx;
-use crate::jrt_dialect::{JrtBinOp, JrtConstF64Op, JrtUnaryOp};
+use crate::jrt_dialect::{JrtBinOp, JrtConstF32Op, JrtConstF64Op, JrtUnaryOp};
 
 /// A `float` that a `double` operand is exactly.
 enum Widened {
@@ -95,5 +95,37 @@ pub(super) fn narrowed(
         JavaBinOpKind::Sub => ins.fsub(lhs, rhs),
         JavaBinOpKind::Mul => ins.fmul(lhs, rhs),
         _ => ins.fdiv(lhs, rhs),
+    })
+}
+
+/// The JVM three-way result when both operands of a floating comparison are constants.
+/// Widening a float to double is exact, including subnormals and signed zeros.
+pub(super) fn constant_compare(
+    ctx: &pliron::context::Context,
+    source: Ptr<Operation>,
+    kind: JavaBinOpKind,
+) -> Option<i32> {
+    let single = match kind {
+        JavaBinOpKind::Fcmpl | JavaBinOpKind::Fcmpg => true,
+        JavaBinOpKind::Dcmpl | JavaBinOpKind::Dcmpg => false,
+        _ => return None,
+    };
+    let read = |index| {
+        let op = source.deref(ctx).get_operand(index).defining_op()?;
+        if single {
+            let bits = Operation::get_op::<JrtConstF32Op>(op, ctx)?.bits(ctx);
+            Some(f64::from(f32::from_bits(bits)))
+        } else {
+            let bits = Operation::get_op::<JrtConstF64Op>(op, ctx)?.bits(ctx);
+            Some(f64::from_bits(bits))
+        }
+    };
+    let (a, b) = (read(0)?, read(1)?);
+    Some(match a.partial_cmp(&b) {
+        Some(std::cmp::Ordering::Less) => -1,
+        Some(std::cmp::Ordering::Equal) => 0,
+        Some(std::cmp::Ordering::Greater) => 1,
+        None if matches!(kind, JavaBinOpKind::Fcmpl | JavaBinOpKind::Dcmpl) => -1,
+        None => 1,
     })
 }
