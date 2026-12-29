@@ -95,6 +95,12 @@ final class OpenSsl {
                 FunctionDescriptor.of(ADDRESS, JAVA_INT));
         static final MethodHandle TLS_client_method = bind("TLS_client_method",
                 FunctionDescriptor.of(ADDRESS));
+        static final MethodHandle TLS_server_method = bind("TLS_server_method",
+                FunctionDescriptor.of(ADDRESS));
+        static final MethodHandle SSL_accept = bind("SSL_accept",
+                FunctionDescriptor.of(JAVA_INT, ADDRESS));
+        static final MethodHandle SSL_certs_clear = bind("SSL_certs_clear",
+                FunctionDescriptor.ofVoid(ADDRESS));
         static final MethodHandle SSL_CTX_new = bind("SSL_CTX_new",
                 FunctionDescriptor.of(ADDRESS, ADDRESS));
         static final MethodHandle SSL_CTX_free = bind("SSL_CTX_free",
@@ -348,6 +354,21 @@ final class OpenSsl {
     // SSL_connect(3), OpenSSL 3.0.0 and 4.0.4.
     int SSL_connect(MemorySegment a0) {
         try { return (int) Calls.SSL_connect.invokeExact(a0); } catch (Throwable t) { throw unchecked(t); }
+    }
+
+    // TLS_server_method(3), OpenSSL 3.0.0 and 4.0.4.
+    MemorySegment TLS_server_method() {
+        try { return (MemorySegment) Calls.TLS_server_method.invokeExact(); } catch (Throwable t) { throw unchecked(t); }
+    }
+
+    // SSL_accept(3), OpenSSL 3.0.0 and 4.0.4.
+    int SSL_accept(MemorySegment a0) {
+        try { return (int) Calls.SSL_accept.invokeExact(a0); } catch (Throwable t) { throw unchecked(t); }
+    }
+
+    // SSL_CTX_set_cert_cb(3), OpenSSL 3.0.0 and 4.0.4.
+    void SSL_certs_clear(MemorySegment a0) {
+        try { Calls.SSL_certs_clear.invokeExact(a0); } catch (Throwable t) { throw unchecked(t); }
     }
 
     // SSL_get_error(3), OpenSSL 3.0.0 and 4.0.4.

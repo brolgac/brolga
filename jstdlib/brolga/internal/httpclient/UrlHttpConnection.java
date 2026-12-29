@@ -26,6 +26,7 @@ import java.net.URL;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -485,11 +486,10 @@ public final class UrlHttpConnection extends HttpURLConnection {
         if (listed == null || listed.isEmpty()) {
             return null;
         }
-        try {
-            return Secure.Versions.of(listed.split(","));
-        } catch (IllegalArgumentException unknown) {
-            throw new RuntimeException(unknown);
-        }
+        // As a JVM splits it: empty names are left out, and nothing is trimmed.
+        var names = new ArrayList<>(Arrays.asList(listed.split(",")));
+        names.removeIf(String::isEmpty);
+        return new Secure.Versions(names);
     }
 
     /** A pool's key for connections that not every request may use. */

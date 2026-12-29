@@ -234,7 +234,7 @@ public class TlsAnswers {
         }
         try (TlsRecords records = new TlsRecords("good", null)) {
             records.handshake();
-            records.transportFailed(new AssertionError("scripted"));
+            records.transportFailed(new AssertionError("scripted"), true);
             int calls = count(CALLS);
             refused(records::handshake, "TLS transport failed");
             check(refused(records::shutdown, "TLS transport failed").getClass() == SSLException.class);

@@ -22,7 +22,8 @@ import java.util.List;
  * the connect's time limit holds in each step. The cases run beside each other and print in order.
  */
 public class SocksAnswers {
-    static final int LIMIT = 1500;
+    // Collecting at every allocation makes a connection slow, and several at once slower.
+    static final int LIMIT = System.getenv("JRT_GC_STRESS") == null ? 1500 : 6000;
 
     interface Script {
         void run(InputStream in, OutputStream out) throws Exception;

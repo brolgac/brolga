@@ -344,20 +344,25 @@ def main():
         servers.certificates(folder)
         peers = Peers(folder)
         env = {k: v for k, v in os.environ.items() if not k.startswith("SSL_CERT")}
+        preloads = {}
+        for kind, flags in (("full", []), ("room", ["-DROOM"])):
+            library = pathlib.Path(temporary) / f"{kind}.so"
+            subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror", *flags,
+                            str(HERE / "alerts-full.c"), "-ldl", "-o", str(library)], check=True)
+            preloads[kind] = ":".join(filter(None, [str(library), env.get("LD_PRELOAD")]))
+        # An alert never waits, so one that a slow peer has left no room for is dropped. What the
+        # peer sees is compared with room for every alert.
         ours = run([options.program],
                    env | {"SSL_CERT_FILE": str(folder / "root.pem"),
-                          "SSL_CERT_DIR": str(folder / "missing")}, peers)
+                          "SSL_CERT_DIR": str(folder / "missing"),
+                          "LD_PRELOAD": preloads["room"]}, peers)
         # With no room for an alert, the program gets the same, at once. A subclass's own stream
         # is written as any record is, and an accepted connection ends with a close_notify that
         # waits as data does: both are left out.
-        full = pathlib.Path(temporary) / "full.so"
-        subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror",
-                        str(HERE / "alerts-full.c"), "-ldl", "-o", str(full)], check=True)
         plain = [name for name in CASES if not name.startswith(("own-socket", "trusted"))]
-        preload = ":".join(filter(None, [str(full), env.get("LD_PRELOAD")]))
         stuffed = run([options.program], env | {
             "SSL_CERT_FILE": str(folder / "root.pem"), "SSL_CERT_DIR": str(folder / "missing"),
-            "LD_PRELOAD": preload}, peers, plain)
+            "LD_PRELOAD": preloads["full"]}, peers, plain)
         for name in plain:
             assert stuffed[name]["got"] == ours[name]["got"], (name, stuffed[name], ours[name])
             # A server of the library's own sends weak-key/1.3's alert, not this client.
