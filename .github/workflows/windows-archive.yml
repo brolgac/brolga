@@ -1,0 +1,61 @@
+name: Windows archive
+
+# Builds brolgac's archive for Windows on Linux, then uses it on Windows with nothing else installed
+# (scripts/windows_archive_check.py). Started by hand on the commit to try. It publishes nothing: the
+# owner downloads the archive.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    name: archive for Windows
+    if: ${{ github.event.repository.private == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use runner's Java 25
+        run: |
+          test -n "$JAVA_HOME_25_X64"
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
+      - name: Install the Windows target and MinGW-w64
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+      - name: Clippy for Windows
+        run: cargo clippy --locked -p brolgac --target x86_64-pc-windows-gnu -- -D warnings
+      - name: Build the archive
+        run: |
+          python3 scripts/windows_link.py fetch
+          python3 scripts/dist.py --target x86_64-pc-windows-gnu --out archive
+      - name: Pack programs and what the JVM prints
+        run: python3 scripts/windows_archive_check.py pack archive/pack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-archive
+          path: archive
+          retention-days: 14
+
+  archive-run:
+    name: use the archive on Windows
+    needs: archive
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-archive
+          path: archive
+      - name: Build and run programs with it
+        shell: bash
+        run: python scripts/windows_archive_check.py run archive/brolgac-*.zip archive/pack

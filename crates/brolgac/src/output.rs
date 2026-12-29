@@ -11,10 +11,9 @@
 //! it holds and fills one differs between systems, and [`Host`] does it.
 
 use std::{
-    fs::{self, File, Metadata, Permissions},
+    fs::{self, File},
     io,
     marker::PhantomData,
-    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -50,8 +49,7 @@ impl Staging {
         let staging = Self {
             folder: name.keep().map_err(|failed| failed.error)?,
         };
-        // The umask applies to a new folder, and may take the owner's access too.
-        fs::set_permissions(&staging.folder, Permissions::from_mode(0o700))?;
+        Current::open_to_owner(&staging.folder)?;
         Ok(staging)
     }
 
@@ -94,8 +92,7 @@ pub(crate) fn install(linked: &Path, output: &Path) -> io::Result<()> {
 }
 
 fn install_on<H: Host>(linked: &Path, output: &Path) -> io::Result<()> {
-    // The umask may have left the linker's output unreadable.
-    fs::set_permissions(linked, Permissions::from_mode(0o700))?;
+    H::open_to_owner(linked)?;
     Destination::<H>::of(output).receive(linked, output)
 }
 
@@ -152,8 +149,7 @@ impl<H: Host> Reservation<H> {
     /// Copies `linked` into the reserved file and renames it to `output`.
     fn replace(self, linked: &Path, output: &Path) -> io::Result<()> {
         let mode = self.file.metadata()?.permissions();
-        // The copy may open the file for writing, whatever the umask left of its mode.
-        self.file.set_permissions(Permissions::from_mode(0o600))?;
+        H::make_writable(&self.file)?;
         H::fill(&self.file, linked)?;
         self.file.set_permissions(mode)?;
         if !self.holds_its_name() {
@@ -167,10 +163,7 @@ impl<H: Host> Reservation<H> {
 
     /// Whether the name still leads to the reserved file itself.
     fn holds_its_name(&self) -> bool {
-        match (fs::symlink_metadata(&self.name), self.file.metadata()) {
-            (Ok(named), Ok(held)) => identity(&named) == identity(&held),
-            _ => false,
-        }
+        H::is_at(&self.file, &self.name).unwrap_or(false)
     }
 }
 
@@ -183,15 +176,16 @@ impl<H: Host> Drop for Reservation<H> {
     }
 }
 
-fn identity(metadata: &Metadata) -> (u64, u64) {
-    (metadata.dev(), metadata.ino())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::host::macos::MacOs;
-    use std::{fs::OpenOptions, io::Read, os::unix::fs::symlink, process::Command};
+    use std::{
+        fs::OpenOptions,
+        io::Read,
+        os::unix::fs::{PermissionsExt, symlink},
+        process::Command,
+    };
 
     /// Another writer of the folder takes the reserved name for a symlink to a file, or for a
     /// file of their own, before the copy.

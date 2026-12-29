@@ -1,10 +1,33 @@
 # Building a Windows program
 
-Experimental. brolgac on Linux on x86-64 can build a program that runs on Windows on x86-64. The program is linked with MinGW-w64, and needs nothing installed on the Windows machine. brolgac itself does not run on Windows yet ([#486](https://github.com/brolgac/brolga/issues/486)).
+Experimental. There are two ways to build a program that runs on Windows on x86-64 ([#486](https://github.com/brolgac/brolga/issues/486)):
 
-No download carries the runtime for Windows yet, so you build brolgac and that runtime from source.
+- **On Windows**, with brolgac's archive for Windows. You need a JDK for `javac`, and nothing else: no WSL 2, no Visual Studio and no MinGW-w64.
+- **On Linux** on x86-64, linked with MinGW-w64.
 
-## What you need
+Either way the program needs nothing installed on the machine it runs on.
+
+## On Windows
+
+No release has an archive for Windows yet. `python3 scripts/dist.py --target x86_64-pc-windows-gnu` builds one on Linux (`scripts/windows_link.py fetch` first, once).
+
+Unpack the archive into a folder of your choice and put its `bin` folder on your `PATH`. In a Command Prompt:
+
+```
+javac --release 25 -d classes Hello.java
+brolgac -cp classes --main Hello -o hello.exe
+hello.exe
+```
+
+- `-cp` takes entries separated by `;`, as `java` does on Windows, and `\` or `/` in a path.
+- `--check` and `--run` work as on Linux. `--target-cpu=native` builds for the CPU of your machine.
+- Without `-o` the program is `a.exe`.
+- The archive carries the linker it uses, LLD, and the libraries it links, in `lib\brolgac\windows-link`. No other linker is looked for.
+- Windows may warn before it starts `brolgac.exe`, because the file is not signed.
+- A build that is stopped can leave a folder `brolgac-link-...` in your temporary folder, which you can delete.
+- Working on brolgac itself needs Linux, macOS or WSL 2.
+
+## On Linux: what you need
 
 On Linux on x86-64, beside what the README lists for building from source:
 
@@ -36,7 +59,7 @@ target/release/brolgac -cp classes --main Hello \
 
 Copy `hello.exe` to a Windows machine and run it. Under WSL 2 it also runs from the Linux shell: `./hello.exe`.
 
-`brolgac --settings hello.exe` shows what a program was built for, on the line `target = "x86_64-pc-windows-gnu"`. `--check` takes `--target` too, and then reports what a build for Windows would refuse. `--run` runs the program on the machine brolgac is on, so it takes no `--target`.
+`brolgac --settings hello.exe` shows what a program was built for, on the line `target = "x86_64-pc-windows-gnu"`. `--check` takes `--target` too, and then reports what a build for Windows would refuse. `--run` runs the program on the machine brolgac is on, so it takes no `--target`. On Windows itself no option is needed.
 
 A program for Windows is built for the baseline CPU level, x86-64-v2. `--target-cpu=native` means the CPU of the machine brolgac is on, so a build with `--target` refuses it.
 
