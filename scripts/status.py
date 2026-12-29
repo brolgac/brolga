@@ -590,16 +590,26 @@ def example_names_target(code, finding):
     return (not member or member in code) and (not cls or cls.rsplit("/")[-1] in code)
 
 
-def replacement_example_problems(replacements, page_text, fixture):
+# The programs that hold the help pages' examples. Each page has its example in one of them.
+REPLACEMENT_FIXTURES = ("ExplanationReplacements", "ExplanationNetworkReplacements")
+
+
+def replacement_fixtures():
+    return {name: (REPO / f"tests/fixtures/{name}.java").read_text() for name in REPLACEMENT_FIXTURES}
+
+
+def replacement_example_problems(replacements, page_text, fixtures):
     """Compare whole executable examples, including their cleanup, with the pages."""
     problems = []
     rust = (REPO / "crates/brolgac/tests/differential/strings.rs").read_text()
-    if not re.search(r'assert_fixture_parity_all_modes\("ExplanationReplacements",\s*&\[\]\)', rust):
-        problems.append("shared replacement fixture is not run in all modes")
-    main = fixture.split("public static void main(String[] args) throws Exception {", 1)
-    if len(main) != 2:
-        problems.append("shared replacement fixture has no main")
-    main = main[-1]
+    mains = {}
+    for fixture_name, fixture in fixtures.items():
+        if not re.search(rf'assert_fixture_parity_all_modes\("{fixture_name}",\s*&\[\]\)', rust):
+            problems.append(f"{fixture_name}: replacement fixture is not run in all modes")
+        main = fixture.split("public static void main(String[] args) throws Exception {", 1)
+        if len(main) != 2:
+            problems.append(f"{fixture_name}: replacement fixture has no main")
+        mains[fixture_name] = main[-1]
     for entry in replacements:
         name = entry["page"]
         if bool(entry.get("code")) == bool(entry.get("none")):
@@ -630,9 +640,11 @@ def replacement_example_problems(replacements, page_text, fixture):
             if name == "ModulePath" and source_path not in test_body:
                 problems.append("ModulePath: test no longer compiles its Java fixture")
         else:
-            source = fixture
+            source = "\n".join(fixtures.values())
             if entry.get("test"):
                 problems.append(f"{name}: class-path test needs a Java source")
+            main = "\n".join(mains[fixture_name] for fixture_name, fixture in fixtures.items()
+                             if f"// BEGIN replacement: {name}\n" in fixture)
             if len(re.findall(rf"(?m)^\s*example{re.escape(name)}\(\);$", main)) != 1:
                 problems.append(f"{name}: main does not call its replacement example")
         region = re.findall(rf"(?ms)^\s*// BEGIN replacement: {re.escape(name)}\n(.*?)^\s*// END replacement: {re.escape(name)}\s*$", source)
@@ -667,14 +679,14 @@ def explain_page_problems(features):
     problems = [f"explanation page missing: {name}" for name in sorted(expected - pages.keys())]
     problems += [f"explanation page has no kind or feature: {name}" for name in sorted(pages.keys() - expected)]
     replacements = tomllib.loads((REPO / "tests/status/explain-replacements.toml").read_text())["replacement"]
-    fixture = (REPO / "tests/fixtures/ExplanationReplacements.java").read_text()
+    fixtures = replacement_fixtures()
     tested = {entry["page"] for entry in replacements}
     feature_names = {r["explain_name"] for r in rows}
     problems += [f"replacement test has no feature page: {name}" for name in sorted(tested - feature_names)]
     problems += [f"feature page has no replacement or reason: {name}" for name in sorted(feature_names - tested)]
     problems += [f"replacement page listed twice: {name}" for name, count in Counter(entry["page"] for entry in replacements).items() if count > 1]
     problems += replacement_example_problems(
-        replacements, {name: path.read_text() for name, path in pages.items()}, fixture)
+        replacements, {name: path.read_text() for name, path in pages.items()}, fixtures)
     available_options = set(re.findall(r'"(--[a-z-]+|-[a-z]+)"',
                                        (REPO / "crates/brolgac/src/cli.rs").read_text()))
     for name, path in pages.items():
@@ -1708,20 +1720,23 @@ def selftest():
     assert "(../tests/status/demand-coverage.md)" in demand_history.summary_line(demand_history.read())
     assert plain_text("<p>No\n <b>order</b>.</p><script>x</script>") == "No order."
     replacement_rows = tomllib.loads((REPO / "tests/status/explain-replacements.toml").read_text())["replacement"]
-    fixture = (REPO / "tests/fixtures/ExplanationReplacements.java").read_text()
+    fixtures = replacement_fixtures()
     page_text = {entry["page"]: (REPO / "docs/explain" / f"{entry['page']}.md").read_text()
                  for entry in replacement_rows}
-    assert replacement_example_problems(replacement_rows, page_text, fixture) == []
+    assert replacement_example_problems(replacement_rows, page_text, fixtures) == []
     for name, old, new in [
         ("ConcurrencyExtras", "latch.countDown()", "latch.madeUp()"),
         ("SecureRandom", "random.nextBytes(key)", "random.nonexistent().nextBytes(key)"),
     ]:
         changed = {**page_text, name: page_text[name].replace(old, new)}
-        found = replacement_example_problems(replacement_rows, changed, fixture)
+        found = replacement_example_problems(replacement_rows, changed, fixtures)
         assert any(f"{name}: page code differs" in problem for problem in found), found
-    changed_fixture = fixture.replace("        exampleFinalization();\n", "", 1)
-    found = replacement_example_problems(replacement_rows, page_text, changed_fixture)
-    assert any("Finalization: main does not call" in problem for problem in found), found
+    for fixture_name, name in [("ExplanationReplacements", "Finalization"),
+                               ("ExplanationNetworkReplacements", "Sockets")]:
+        changed = fixtures[fixture_name].replace(f"        example{name}();\n", "", 1)
+        found = replacement_example_problems(
+            replacement_rows, page_text, {**fixtures, fixture_name: changed})
+        assert any(f"{name}: main does not call" in problem for problem in found), found
     row = "| [0001](0001-a.md) | A sentence | Adopted |"
     assert index_problems(row, {"0001-a.md"}) == []
     page = "## Open\n\n| Project | What | Here | Upstream | Status | Checked |\n| --- | --- | --- | --- | --- | --- |\n| X | `a \\| b` | c | {} | Known | d |\n\n## Fixed\n"

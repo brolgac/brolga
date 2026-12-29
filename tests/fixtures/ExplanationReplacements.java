@@ -1,18 +1,7 @@
-import com.sun.net.httpserver.HttpServer;
 import java.lang.reflect.TypeVariable;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.io.InputStream;
 import java.text.DateFormat;
-import java.lang.reflect.ParameterizedType;
-import java.lang.reflect.Type;
-import java.math.BigDecimal;
-import java.net.URI;
 import java.nio.ByteBuffer;
-import java.math.BigInteger;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.SecureRandom;
@@ -23,10 +12,7 @@ import java.util.concurrent.atomic.*;
 import java.util.concurrent.locks.*;
 import java.util.logging.*;
 import java.io.*;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class ExplanationReplacements {
     static int sum(int[] a, int lo, int hi) {
@@ -231,37 +217,6 @@ public class ExplanationReplacements {
     }
     // END replacement: Logging
 
-    // BEGIN replacement: URIAndURL
-    static void exampleURIAndURL() throws Exception {
-        java.net.URLConnection connection = java.net.URI.create("http://localhost:8080/").toURL().openConnection();
-        connection.setUseCaches(false);
-    }
-    // END replacement: URIAndURL
-
-    // BEGIN replacement: HttpClient
-    static void exampleHttpClient() throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:8080/")).build();
-        HttpClient client = HttpClient.newHttpClient();
-        CompletableFuture<Void> printed = client.sendAsync(request, HttpResponse.BodyHandlers.ofLines())
-                .thenAccept(response -> response.body().forEach(System.out::println));
-        printed.cancel(true);
-    }
-    // END replacement: HttpClient
-
-    // BEGIN replacement: HttpServer
-    static void exampleHttpServer() throws Exception {
-        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
-        server.stop(0);
-    }
-    // END replacement: HttpServer
-
-    // BEGIN replacement: Sockets
-    static void exampleSockets() throws Exception {
-        InetAddress host = InetAddress.ofLiteral("127.0.0.1");
-        System.out.println(new InetSocketAddress(host, 8080));
-    }
-    // END replacement: Sockets
-
     // BEGIN replacement: Jar
     static void exampleJar() throws Exception {
         Path jar = Files.createTempFile("example", ".jar");
@@ -337,10 +292,6 @@ public class ExplanationReplacements {
         exampleJavaSerialization();
         exampleFileAttributes();
         exampleLogging();
-        exampleURIAndURL();
-        exampleSockets();
-        exampleHttpServer();
-        exampleHttpClient();
         exampleJar();
         exampleJMX();
         exampleObservable();
