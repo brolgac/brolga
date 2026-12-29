@@ -6839,6 +6839,43 @@ fn native_methods_that_no_call_can_run_are_not_findings() {
     }
 }
 
+/// The method that javac adds to a class with a serializable lambda is no finding. Reading an
+/// object, which would call it, is one.
+#[test]
+fn reading_an_object_is_a_finding_and_the_method_that_restores_lambdas_is_not() {
+    for report in check_both_ways("LambdaReader") {
+        let methods: std::collections::BTreeSet<_> = all_program_findings(&report)
+            .into_iter()
+            .map(|finding| finding.location.method_name.clone())
+            .collect();
+        assert_eq!(methods, ["read".to_owned()].into(), "{:?}", report.scope);
+        assert!(report.stdlib_issues.is_empty(), "{:?}", report.scope);
+        let class = &report.program_classes[0];
+        assert!(
+            class
+                .methods
+                .iter()
+                .all(|m| m.name != "$deserializeLambda$"),
+            "{:?}",
+            report.scope
+        );
+    }
+}
+
+/// A method that a program itself gives that name is checked like any other.
+#[test]
+fn a_program_s_own_method_named_like_the_one_for_lambdas_is_checked() {
+    let [_, whole] = check_both_ways("OwnLambdaDeserializer");
+    let methods: Vec<_> = all_program_findings(&whole)
+        .into_iter()
+        .map(|finding| finding.location.method_name.as_str())
+        .collect();
+    assert!(!methods.is_empty());
+    for method in methods {
+        assert_eq!(method, "$deserializeLambda$");
+    }
+}
+
 /// A missing superclass of the JDK is reported as a class this library lacks, in the program's
 /// own code. The JVM has that class, so the message does not say the JVM cannot load the
 /// subclass. A superclass this library has is no finding.
