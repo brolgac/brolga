@@ -21,6 +21,7 @@ ForeignPaths                     prints a fact of the host
 FormatNulls                      the default locale is en_US here and en on the Linux JVM
 HostFacts547                     prints a fact of the host
 JavaToolOptions                  prints a fact of the host
+LibraryNames                     a library's name is probe.dll, a backslash is a separator, and a path with a drive or a share is absolute
 ListFormats                      the default locale is en_US here and en on the Linux JVM
 LocaleSetCategoryFirst           the default locale is en_US here and en on the Linux JVM
 ?RealNames548                    Windows finds a name whatever its case; without leave to make a symbolic link it stops there

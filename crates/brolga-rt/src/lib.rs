@@ -7057,8 +7057,8 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         )
         .never_allocates(),
         rt0(
-            "jrt_library_dylib",
-            native_libraries::jrt_library_dylib,
+            "jrt_library_system",
+            native_libraries::jrt_library_system,
             MayThrow::No,
         )
         .never_allocates(),
