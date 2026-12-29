@@ -1,7 +1,11 @@
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.RecursiveTask;
 
-/** A chain of a million forks and joins ends in StackOverflowError, and the pool stays usable. */
+/**
+ * A chain of forks and joins that is too deep for a worker's stack ends in StackOverflowError, and
+ * the pool stays usable. A task that was forked when the stack ran out can stay queued: the worker
+ * runs it later, down to the same depth. So the chain is only a few times as long as a stack holds.
+ */
 public class ForkJoinDeep {
     static final class Chain extends RecursiveTask<Integer> {
         final int left;
@@ -23,7 +27,7 @@ public class ForkJoinDeep {
         for (int parallelism : new int[] {1, 4}) {
             var pool = new ForkJoinPool(parallelism);
             try {
-                System.out.println("depth " + pool.invoke(new Chain(1_000_000)));
+                System.out.println("depth " + pool.invoke(new Chain(20_000)));
             } catch (StackOverflowError e) {
                 System.out.println("StackOverflowError");
             }
