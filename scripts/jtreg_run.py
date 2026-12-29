@@ -60,7 +60,12 @@ GROUPS = {
     "math": ("test/jdk/java/math", None),
     "concurrent": ("test/jdk/java/util/concurrent", None),
     "threads": ("test/jdk/java/lang", ["Thread", "ThreadGroup", "ThreadLocal", "InheritableThreadLocal"]),
+    "zip": ("test/jdk/java/util", ["zip"]),
 }
+
+# The groups whose tests may use files. They run in a folder of their own in the container's memory,
+# which is the only place they can write to beside /tmp.
+FILE_GROUPS = {"zip"}
 
 # `Runtime.getRuntime()` may be followed only by `.availableProcessors()`, which reads one number and
 # starts nothing. Any other use (exec, halt, hooks, loading) and every method reference drops the test.
@@ -69,8 +74,9 @@ RUNTIME_ACCESS = re.compile(
     r"|\bRuntime\s*\.\s*getRuntime\b(?!\s*\(\s*\)\s*\.\s*availableProcessors\s*\(\s*\))"
 )
 
-# A test whose sources mention any of these is dropped unread, so socket, process and file
-# tests never run. The last pattern catches File classes reached through `import java.io.*`.
+# A test whose sources mention any of these is dropped unread, so socket and process tests never
+# run, and file tests only in FILE_GROUPS. The last pattern catches File classes reached through
+# `import java.io.*`.
 SCAN = [
     ("java.net", re.compile(r"java\.net\b")),
     ("java.nio.channels", re.compile(r"java\.nio\.channels\b")),
@@ -84,6 +90,7 @@ SCAN = [
     ("jdk.internal.*", re.compile(r"\bjdk\.internal\.")),
     ("File class name", re.compile(r"\b(File|RandomAccessFile|FileChannel|Files|Paths?)\b")),
 ]
+FILE_LABELS = {"java.io.File", "java.nio.file", "File class name"}
 
 # `@run main` options that keep a test: a separate VM changes nothing for a native binary.
 RUN_OPTIONS_KEPT = re.compile(r"othervm|timeout=\d+")
@@ -106,6 +113,7 @@ RUN_TIMEOUT = 30
 # how long any docker call is allowed. Nothing in the harness waits without a bound.
 HOST_GRACE = 30
 DOCKER_CALL_TIMEOUT = 30
+FILES_TMPFS = "512m"
 NATIVE_HEAP = "512m"  # the JVM's default under the container's 2 GiB limit
 
 OUTCOMES = ["pass", "unsupported", "compile-fail", "trap", "differs-on", "fail", "timeout", "crash",
@@ -205,8 +213,11 @@ def tag_reason(tags):
     return None
 
 
-def scan_reason(sources):
+def scan_reason(sources, files=False):
+    """Why the sources exclude a test, or None. `files` admits a test that uses files."""
     for label, pattern in SCAN:
+        if files and label in FILE_LABELS:
+            continue
         for source in sources:
             if pattern.search(source.read_text(errors="replace")):
                 return "mentions " + label
@@ -287,7 +298,9 @@ def cmd_select(args):
             if not blocks:
                 continue
             same_dir = [f] + sorted(p for p in f.parent.glob("*.java") if p != f)
-            scanned = scan_reason(same_dir)
+            # The zip tests share one folder, where a single socket test would drop them all. For them
+            # the run step scans each file beside the test that javac compiled with it.
+            scanned = scan_reason([f], files=True) if group in FILE_GROUPS else scan_reason(same_dir)
             for i, tags in enumerate(blocks):
                 total += 1
                 reason = tag_reason(tags) or scanned
@@ -360,9 +373,10 @@ def source_path(parsed):
     return base + "/" + relative if sep else base
 
 
-def sandbox(ctx, work, argv, writable, env=()):
+def sandbox(ctx, work, argv, writable, env=(), files=False):
     """Runs argv in a fresh locked-down container: the test tree read-only at /tests, the test's
-    work folder at /work (writable only for javac), the JDK read-only, nothing else.
+    work folder at /work (writable only for javac), the JDK read-only, nothing else. With `files`
+    the program starts in an empty folder in memory that it may write to.
 
     `timeout -s KILL` inside the container ends the program at the limit. If the container has
     not exited HOST_GRACE seconds later, the host kills it and then the docker client, each call
@@ -378,7 +392,8 @@ def sandbox(ctx, work, argv, writable, env=()):
            "-v", f"{work}:/work:{'rw' if writable else 'ro'}",
            "-v", f"{ctx.jdk}:{ctx.jdk}:ro", "-v", f"{ctx.jdk_conf}:{ctx.jdk_conf}:ro",
            *[a for k, v in env for a in ("-e", f"{k}={v}")],
-           "-w", "/work", IMAGE, "timeout", "-s", "KILL", str(limit), *argv]
+           *(["--tmpfs", f"/files:rw,noexec,nosuid,nodev,size={FILES_TMPFS},uid=65534,gid=65534"] if files else []),
+           "-w", "/files" if files else "/work", IMAGE, "timeout", "-s", "KILL", str(limit), *argv]
     start = time.monotonic()
     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
@@ -414,7 +429,7 @@ def first_line(data, ctx):
     for path, label in ((ctx.out, "<out>"), (ctx.src, "<tests>")):
         text = text.replace(str(path), label)
     for line in text.splitlines():
-        if line.strip():
+        if line.strip() and not line.startswith("Picked up JAVA_TOOL_OPTIONS"):
             return line.strip()[:200]
     return ""
 
@@ -426,6 +441,9 @@ def run_test(ctx, i, test):
     work.chmod(0o777)
     (work / "classes").chmod(0o777)
     done = lambda outcome, detail="": (outcome, detail)
+    files = test["group"] in FILE_GROUPS
+    # Where jtreg says a test finds the files that lie beside its source.
+    places = [f"-Dtest.src=/tests/{Path(test['file']).parent}", "-Dtest.classes=/work/classes"] if files else []
 
     sources = ["/tests/" + test["file"], *["/tests/" + e for e in test["extra"]]]
     javac = sandbox(ctx, work, [str(ctx.jdk / "bin" / "javac"), *JAVAC_FLAGS,
@@ -438,16 +456,17 @@ def run_test(ctx, i, test):
         # error carries a file prefix, and a command-line error (exit 2) starts the line.
         errors = [line for line in javac.stderr.splitlines() if b": error: " in line or line.startswith(b"error: ")]
         return done("javac-fail", f"exit {javac.code}: {first_line(errors[0], ctx)}" if errors else f"exit {javac.code}")
-    scanned = {test["file"]} | {str(p.relative_to(ctx.src)) for p in (ctx.src / test["file"]).parent.glob("*.java")}
+    beside = [] if files else (ctx.src / test["file"]).parent.glob("*.java")
+    scanned = {test["file"]} | {str(p.relative_to(ctx.src)) for p in beside}
     parsed = [source_path(p)[len("/tests/"):] for p in PARSED.findall(javac.stderr.decode(errors="replace"))]
     implicit = [ctx.src / p for p in parsed if p not in scanned]
-    reason = scan_reason(implicit)
+    reason = scan_reason(implicit, files)
     if reason:
         return done("scan-drop", f"an implicitly compiled source {reason}")
 
     for r in test["runs"]:
-        jvm = sandbox(ctx, work, [str(ctx.jdk / "bin" / "java"), corpus_lib.NO_PERF_DATA, "-ea", "-esa", *r["vm"],
-                                  "-cp", "/work/classes", r["cls"], *r["args"]], writable=False)
+        jvm = sandbox(ctx, work, [str(ctx.jdk / "bin" / "java"), corpus_lib.NO_PERF_DATA, "-ea", "-esa", *r["vm"], *places,
+                                  "-cp", "/work/classes", r["cls"], *r["args"]], writable=False, files=files)
         if jvm.timed_out or jvm.code != 0:
             return done("baseline-fail", "timed out" if jvm.timed_out else f"exit {jvm.code}")
 
@@ -482,7 +501,8 @@ def run_test(ctx, i, test):
         for r in test["runs"]:
             name = f"bin-{r['cls']}-{opt}"
             n = sandbox(ctx, work, ["/work/" + name, *r["args"]], writable=False,
-                        env=[("BROLGA_MAX_HEAP", NATIVE_HEAP)])
+                        env=[("BROLGA_MAX_HEAP", NATIVE_HEAP), *([("JAVA_TOOL_OPTIONS", " ".join(places))] if files else [])],
+                        files=files)
             if n.timed_out or n.code != 0:
                 failed = n
                 break
@@ -586,7 +606,7 @@ def cmd_run(args):
 
 
 def selftest():
-    """Checks which `Runtime.getRuntime` mentions the scan keeps and which it drops."""
+    """Checks what the scan keeps and drops: uses of `Runtime.getRuntime`, and of files."""
     kept = [
         "int n = Runtime.getRuntime().availableProcessors();",
         "int n = Runtime.getRuntime()\n    .availableProcessors();",
@@ -613,6 +633,15 @@ def selftest():
         for text in dropped:
             path.write_text(text)
             assert scan_reason([path]) == "mentions Runtime.getRuntime", f"kept a test it must drop: {text!r}"
+        for text in ["import java.io.*; class T { File f; }", "import java.nio.file.Files;", "import java.io.FileInputStream;"]:
+            path.write_text(text)
+            assert scan_reason([path], files=True) is None, f"dropped a file test it must keep: {text!r}"
+            assert scan_reason([path]), f"kept a file test it must drop: {text!r}"
+        for text in ["import java.io.File; import java.net.Socket;", "import java.nio.file.Files; new ProcessBuilder();",
+                     "import java.io.File; Runtime.getRuntime().exec(cmd);", "import java.nio.channels.FileChannel;",
+                     "import java.nio.file.Files; System.load(path);"]:
+            path.write_text(text)
+            assert scan_reason([path], files=True), f"kept a test it must drop: {text!r}"
     print("jtreg_run selftest: ok")
 
 
