@@ -1166,6 +1166,7 @@ fn only_a_program_that_reaches_the_runner_links_the_scheduler() {
         "CopyOnWriteWithoutTasks",
         "ConcurrentLinkedWithoutTasks",
         "BlockingQueuesWithoutTasks",
+        "UnboundedQueuesWithoutTasks",
         "PoolWithoutTasks",
         "SkipListWithoutTasks",
         "AddersWithoutTasks",
@@ -2178,6 +2179,51 @@ fn a_blocking_queue_that_waits_for_good_is_reported_as_a_deadlock() {
     }
 }
 
+/// A wait on a queue without a limit that nothing can end gets the deadlock report. The JVM waits
+/// for good, so only the native side runs.
+#[test]
+fn an_unbounded_queue_that_waits_for_good_is_reported_as_a_deadlock() {
+    let one = TaskProgram::build("UnboundedQueuesWithoutTasks");
+    for (what, line) in [
+        ("priority", 57),
+        ("delay", 58),
+        ("take", 59),
+        ("transfer", 60),
+    ] {
+        let out = one.native(&[what], &[]);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "waiting\n");
+        assert_eq!(
+            deadlock_lines(&out),
+            [
+                "  \"main\" #1 parked".to_owned(),
+                format!(
+                    "      at UnboundedQueuesWithoutTasks.waitForGood(UnboundedQueuesWithoutTasks.java:{line})"
+                ),
+            ],
+        );
+    }
+}
+
+/// The same with several threads, each at its own wait.
+#[test]
+fn threads_that_wait_for_good_on_unbounded_queues_are_all_reported() {
+    let out = TaskProgram::build("UnboundedQueuesDeadlock").native(&[], &[]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "waiting\n");
+    assert_eq!(
+        deadlock_lines(&out),
+        [
+            "  \"main\" #1 parked",
+            "      at UnboundedQueuesDeadlock.main(UnboundedQueuesDeadlock.java:27)",
+            "  \"sender\" #2 parked",
+            "      at UnboundedQueuesDeadlock.lambda$main$0(UnboundedQueuesDeadlock.java:23)",
+            "  \"priority\" #3 parked",
+            "      at UnboundedQueuesDeadlock.lambda$main$1(UnboundedQueuesDeadlock.java:24)",
+            "  \"delay\" #4 parked",
+            "      at UnboundedQueuesDeadlock.lambda$main$2(UnboundedQueuesDeadlock.java:25)",
+        ],
+    );
+}
+
 /// A wait in `ExecutorCompletionService.take` that nothing can end gets the deadlock report, with
 /// no thread and with a pool thread that waits too. The JVM waits for good, so only the native
 /// side runs.
@@ -2268,6 +2314,38 @@ fn only_a_program_that_uses_a_blocking_queue_links_one() {
         .filter(|s| s.contains("concurrent_Linked") || s.contains("concurrent_SynchronousQueue"))
         .collect();
     assert!(others.is_empty(), "BlockingQueueOneKind links {others:?}");
+}
+
+/// A program that uses no queue without a limit links none of their classes, also when it uses the
+/// blocking queues with one.
+#[test]
+fn only_a_program_that_uses_an_unbounded_queue_links_one() {
+    let kept = OptConfig {
+        symbols: Symbols::Kept,
+        ..test_build(OptConfig::all_enabled())
+    };
+    let classes = [
+        "concurrent_PriorityBlockingQueue",
+        "concurrent_DelayQueue",
+        "concurrent_LinkedTransferQueue",
+        "concurrent_OrderedElements",
+        "concurrent_TransferElements",
+    ];
+    for name in ["BlockingQueuesWithoutTasks", "BlockingQueueOneKind"] {
+        let symbols = TaskProgram::build_with(name, kept.clone()).defined_symbols();
+        let linked: Vec<&String> = symbols
+            .iter()
+            .filter(|s| classes.iter().any(|class| s.contains(class)))
+            .collect();
+        assert!(linked.is_empty(), "{name} links {linked:?}");
+    }
+    let symbols = TaskProgram::build_with("UnboundedQueuesWithoutTasks", kept).defined_symbols();
+    for class in classes {
+        assert!(
+            symbols.iter().any(|s| s.contains(class)),
+            "UnboundedQueuesWithoutTasks does not link {class}"
+        );
+    }
 }
 
 /// A program that uses none of `ExecutorCompletionService`, `AtomicMarkableReference`,
