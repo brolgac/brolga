@@ -532,7 +532,11 @@ def main():
         "from Unicode CLDR, under\n"
         "stdlib-LICENSE-UNICODE, and from the IANA time zone database, which is in the\n"
         "public domain; stdlib-NOTICE says which parts. The other entries are in the\n"
-        "compiler only. PROGRAM-NOTICES, beside this file, gathers the notices a program\n"
+        "compiler only. " + ("" if "windows" not in args.target else
+        "What lib/brolgac/windows-link holds comes from the MinGW-w64 and LLVM\n"
+        "projects, under windows-LICENSE-MINGW-W64 and windows-LICENSE-LLVM. Its\n"
+        "rust-lld.exe, which one of the two archives has, is LLVM's linker.\n") +
+        "PROGRAM-NOTICES, beside this file, gathers the notices a program\n"
         "carries into one text, which `brolgac --notices` prints.\n\n"
         "Each crate entry names the crate's licence expression, the licence it is used\n"
         "under, and the licence and notice files from the crate's own source.\n"])

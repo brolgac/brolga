@@ -17,11 +17,15 @@ The archive holds one folder, brolgac-<version>-<target>/:
                               includes Rust's library from the toolchain's own records;
                               PROGRAM-NOTICES gathers the notices every built program carries
 
---target x86_64-pc-windows-gnu builds the archive for Windows, on Linux. It is a .zip. The compiler
-is bin/brolgac.exe, and lib/brolgac/windows-link/ holds the linker and the libraries it links into
-every program (scripts/windows_link.py, whose `fetch` has to have run). It has no examples, whose
-scripts need a Unix shell. brolgac.exe is linked by the toolchain's LLD, because an older GNU ld
-makes a program that ends at its start when Windows moves it (platform/windows.rs).
+--target x86_64-pc-windows-gnu builds the archives for Windows, on Linux. They are .zip files. The
+compiler is bin/brolgac.exe, and lib/brolgac/windows-link/ holds the linker and the libraries it
+links into every program (scripts/windows_link.py, whose `fetch` has to have run). They have no
+examples, whose scripts need a Unix shell. The archive whose name ends in -no-lld lacks only
+the linker, which is most of the other one's size, and its brolgac takes the user's.
+
+brolgac.exe is linked by the toolchain's LLD. GNU ld drops table entries that the compiler
+registers from its crates, so that its brolgac.exe refuses every program, and an older one makes a
+program that ends at its start when Windows moves it (platform/windows.rs).
 
 The compiler and runtime are built in their own target folder, <target dir>/dist, with every
 build path remapped (--remap-path-prefix), so neither carries a path of this machine; the build
@@ -145,6 +149,33 @@ def path_with_dlltool(dist_target):
     return f"{folder}{os.pathsep}{os.environ['PATH']}"
 
 
+# GCC's driver links through collect2, which finds the linker. Debian and Ubuntu build MinGW-w64's
+# collect2 with a fixed linker, and it runs that one whatever -fuse-ld says. This one stands in for
+# it in a folder that the driver is told to search first.
+COLLECT2 = """#!{python} -I
+import os, sys
+os.execv({lld!r}, [{lld!r}, *(a for a in sys.argv[1:] if not a.startswith("-fuse-ld="))])
+"""
+
+
+def lld_arguments(dist_target, host):
+    """What makes MinGW-w64's GCC driver link with the toolchain's LLD."""
+    lld = pathlib.Path(output(["rustc", "--print", "sysroot"]).strip()) / f"lib/rustlib/{host}/bin/gcc-ld/ld.lld"
+    folder = dist_target / "collect2"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "collect2").write_text(COLLECT2.format(python=sys.executable, lld=str(lld)))
+    (folder / "collect2").chmod(0o755)
+    asked = [f"-B{folder}", "-fuse-ld=lld"]
+    driver = shutil.which("x86_64-w64-mingw32-gcc")
+    if driver is None:
+        fail("x86_64-w64-mingw32-gcc is not on PATH; it comes with MinGW-w64")
+    ours = output([lld, "--version"])
+    found = subprocess.run([driver, *asked, "-Wl,--version"], capture_output=True, text=True)
+    if found.returncode != 0 or found.stdout != ours:
+        fail(f"{driver} does not link with {lld} but answers: {found.stdout}{found.stderr}")
+    return asked
+
+
 def host_paths(remaps, files):
     """Each (file, path) where a build path still appears in a built file, as it is or as dlltool
     writes it in a symbol's name."""
@@ -217,8 +248,7 @@ def main():
                      str(std): f"/rustc/{rustc['commit-hash']}"}.items(), key=lambda kv: len(kv[0]))
     flags = [f"--remap-path-prefix={path}={to}" for path, to in remaps]
     if windows:
-        lld = pathlib.Path(output(["rustc", "--print", "sysroot"]).strip()) / f"lib/rustlib/{host}/bin/gcc-ld"
-        flags += [f"-Clink-arg=-B{lld}", "-Clink-arg=-fuse-ld=lld", "-Clink-arg=-Wl,--no-insert-timestamp"]
+        flags += [f"-Clink-arg={a}" for a in [*lld_arguments(dist_target, host), "-Wl,--no-insert-timestamp"]]
     config = f"target.{target}.rustflags={json.dumps(flags)}"
 
     print(f"dist: brolgac {version}+{commit} for {target}", file=sys.stderr)
@@ -272,18 +302,22 @@ def main():
         + [arg for item in included for arg in ("--include", item)], stdout=subprocess.DEVNULL)
 
     out.mkdir(parents=True, exist_ok=True)
-    archive = out / f"{name}{'-TEST' if args.test_licences else ''}{'.zip' if windows else '.tar.gz'}"
+    test = "-TEST" if args.test_licences else ""
+    archives = [out / f"{name}{test}{'.zip' if windows else '.tar.gz'}"]
     if windows:
-        zip_tree(top, archive)
+        zip_tree(top, archives[0])
+        (lib / "windows-link" / windows_link.LLD).unlink()
+        archives.append(out / f"{name}-no-lld{test}.zip")
+        zip_tree(top, archives[1])
     else:
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
             add_tree(tar, top, name)
-        with open(archive, "wb") as f, gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as gz:
+        with open(archives[0], "wb") as f, gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as gz:
             gz.write(buf.getvalue())
     shutil.rmtree(stage)
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    print(f"{archive}\nsha256 {digest}")
+    for archive in archives:
+        print(f"{archive}\nsha256 {hashlib.sha256(archive.read_bytes()).hexdigest()}")
 
 
 if __name__ == "__main__":
