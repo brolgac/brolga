@@ -269,6 +269,9 @@ impl ObjectTarget {
         target_cpu: TargetCpu,
         verify_codegen: VerifyCodegen,
     ) -> Result<Self, CompilerError> {
+        if cfg!(all(windows, target_arch = "aarch64")) {
+            return Self::windows_arm64(verify_codegen);
+        }
         if cfg!(windows) {
             return Self::windows_x64(target_cpu, verify_codegen);
         }
