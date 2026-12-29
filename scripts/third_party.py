@@ -46,6 +46,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 RUST_IN_TREE = {"core", "alloc", "std", "panic_unwind", "panic_abort", "unwind", "std_detect",
                 "rustc_std_workspace_core", "rustc_std_workspace_alloc", "rustc_std_workspace_std",
                 "compiler_builtins", "proc_macro", "test", "sysroot"}
+# The runtime and what it depends on, which cargo metadata lists with their licences. Some are in
+# Rust's library too.
+CARGO_CRATES = {"brolga_rt", "libc", "libm", "brolga_winposix", "windows_sys", "windows_link"}
 RUST_RECORD = "share/doc/rust/COPYRIGHT-library.html"
 # The record for the whole toolchain. A dependency of std that is missing from RUST_RECORD
 # (addr2line in 1.101.0) is taken from here.
@@ -154,10 +157,11 @@ class Missing(Exception):
 
 def archive_crates(members):
     """Crate names of a Rust staticlib's members. compiler-rt's C objects belong to
-    compiler_builtins."""
+    compiler_builtins. A member that rustc makes for the functions a crate imports from a library
+    of Windows, such as `kernel32.dlls00012.o`, holds their names and no one's code."""
     crates = set()
     for name in members:
-        if name.startswith("__.SYMDEF"):
+        if name.startswith("__.SYMDEF") or re.fullmatch(r"[a-z0-9-]+\.dll(?:[ht]|s\d{5})\.o", name):
             continue
         rust = re.match(r"^([A-Za-z0-9_]+)-[0-9a-f]{16}\.", name)
         if rust:
@@ -223,11 +227,11 @@ def rust_library(runtime):
                              text=True).stdout.split()
     linked = archive_crates(members)
     unknown = sorted(c for c in linked if c not in RUST_IN_TREE and c not in record_crates
-                     and c not in ("brolga_rt", "libc", "libm"))
+                     and c not in CARGO_CRATES)
     if unknown:
         raise Missing(f"runtime crates in neither Rust's tree nor the toolchain record: {', '.join(unknown)}")
     out_of_tree = [entry for c in sorted(linked) if c not in RUST_IN_TREE and c in record_crates
-                   and c not in ("libc", "libm") for entry in record_crates[c]]
+                   and c not in CARGO_CRATES for entry in record_crates[c]]
     ids = licence_ids(in_tree)
     for _, licence, notices in out_of_tree:
         if not notices:
@@ -239,7 +243,7 @@ def rust_library(runtime):
             raise Missing(f"{toolchain} has no {RUST_LICENCES}/{lid}.txt, which its record names")
         texts.append((f"{lid}.txt", path.read_text()))
     taken_from_full = sorted({c for c in linked if c in from_full and c not in RUST_IN_TREE
-                              and c not in ("libc", "libm")})
+                              and c not in CARGO_CRATES})
     return {"toolchain": toolchain, "in_tree_crates": sorted(c for c in linked if c in RUST_IN_TREE),
             "from_full_record": taken_from_full,
             "in_tree": in_tree, "out_of_tree": out_of_tree, "licences": texts}
@@ -287,7 +291,8 @@ def selftest():
     assert matches("Apache-2.0 WITH LLVM-exception", "LICENSE", "Apache License\nVersion 2.0\nLLVM Exceptions")
     assert not matches("Apache-2.0 WITH LLVM-exception", "LICENSE-APACHE", "Apache License Version 2.0")
     assert archive_crates(["std-0123456789abcdef.std.a1-cgu.0.rcgu.o", "0123456789abcdef-udivti3.o",
-                           "__.SYMDEF SORTED", "gimli-0123456789abcdef.gimli.b2-cgu.0.rcgu.o"]) \
+                           "__.SYMDEF SORTED", "kernel32.dllt.o", "kernel32.dllh.o",
+                           "api-ms-win-core-synch-l1-2-0.dlls00001.o", "gimli-0123456789abcdef.gimli.b2-cgu.0.rcgu.o"]) \
         == {"std", "compiler_builtins", "gimli"}
     try:
         archive_crates(["stray.o"])
@@ -546,6 +551,9 @@ def main():
                 print(f"third_party: --include takes NAME=PATH, not {item!r}", file=sys.stderr)
                 sys.exit(1)
             included.append((name, pathlib.Path(path).read_text()))
+        windows = "" if "windows" not in args.target else (
+            "windows-LICENSE-MINGW-W64 and windows-LICENSE-LLVM, for the C runtime and the stack\n"
+            "unwinder that a program for Windows starts and ends with;\n")
         out = render(linked, rust, source_of, "", [
             "Notices for programs built by brolgac\n\n"
             "brolgac links code from the projects below into the programs it builds, and their\n"
@@ -563,6 +571,7 @@ def main():
             "runtime-LICENSE-UNICODE and runtime-LICENSE-CORE-MATH, for the runtime's fdlibm\n"
             "port, its Unicode tables and its cube root; stdlib-NOTICE and\n"
             "stdlib-LICENSE-UNICODE, for the locale data from Unicode CLDR;\n"
+            f"{windows}"
             "then the runtime's Rust crates and Rust's own library. The release archive also\n"
             "carries each of those files beside this one. The time zone rules come from the IANA\n"
             "time zone database, which is in the public domain and asks for no notice.\n"], included)

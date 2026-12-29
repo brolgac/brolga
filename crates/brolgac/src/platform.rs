@@ -10,6 +10,7 @@ use std::{
     ffi::OsString,
     io,
     path::{Path, PathBuf},
+    process::Command,
     sync::OnceLock,
 };
 
@@ -30,6 +31,8 @@ pub(crate) fn host() -> &'static dyn Platform {
     return &linux::Linux;
     #[cfg(target_os = "macos")]
     return &MacOs;
+    #[cfg(windows)]
+    return &Windows;
 }
 
 /// A machine and system a build can be for.
@@ -43,9 +46,9 @@ pub enum Target {
 
 impl Target {
     /// Every target of this compiler. The code generator has the machine it runs on and no
-    /// other, so only a compiler on x86-64 builds for Windows.
+    /// other, so only a compiler on x86-64 builds for Windows. On Windows that is the host.
     pub fn all() -> &'static [Target] {
-        if cfg!(target_arch = "x86_64") {
+        if cfg!(all(target_arch = "x86_64", not(windows))) {
             &[Target::Host, Target::WindowsX64]
         } else {
             &[Target::Host]
@@ -83,9 +86,9 @@ pub fn selected() -> Target {
     SELECTED.get().copied().unwrap_or(Target::Host)
 }
 
-/// Whether the build is for Windows and not for the system the compiler runs on.
+/// Whether the build is for Windows.
 pub(crate) fn targets_windows() -> bool {
-    selected() == Target::WindowsX64
+    cfg!(windows) || selected() == Target::WindowsX64
 }
 
 /// The system the build is for.
@@ -144,6 +147,13 @@ pub(crate) trait Platform: Sync {
 
     /// The arguments the linker gets for `link`, in order.
     fn link_arguments(&self, link: &Link<'_>) -> Vec<OsString>;
+
+    /// The command that does `link`.
+    fn link_command(&self, link: &Link<'_>) -> Result<Command, CompilerError> {
+        let mut command = Command::new(self.linker());
+        command.args(self.link_arguments(link));
+        Ok(command)
+    }
 
     /// The object file to hand to a link that says what it drops. It is `object` itself, or a
     /// copy written to `copy` that links to the same bytes.

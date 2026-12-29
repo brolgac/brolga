@@ -10,8 +10,10 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read};
-use std::os::unix::ffi::OsStrExt;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -467,12 +469,16 @@ fn open_lock(dir: &Path) -> Result<fs::File, StdlibError> {
         lock: path.clone(),
         error,
     };
+    #[cfg(unix)]
+    let no_follow = libc::O_NOFOLLOW;
+    #[cfg(windows)]
+    let no_follow = windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(no_follow)
         .open(&path)
         .map_err(fail)?;
     if !lock.metadata().map_err(fail)?.is_file() {
@@ -711,7 +717,7 @@ fn stamp_of(
             name,
             value
                 .as_deref()
-                .map_or(b"<unset>".as_slice(), OsStr::as_bytes),
+                .map_or(b"<unset>".as_slice(), OsStr::as_encoded_bytes),
         );
     }
 
@@ -720,7 +726,11 @@ fn stamp_of(
         let name = file
             .strip_prefix(workspace)
             .expect("sources lie in the workspace");
-        field(&mut sources_hash, "name", name.as_os_str().as_bytes());
+        field(
+            &mut sources_hash,
+            "name",
+            name.as_os_str().as_encoded_bytes(),
+        );
         field(&mut sources_hash, "bytes", &fs::read(&file)?);
     }
     Ok(format!(
@@ -752,6 +762,17 @@ pub const JAVAC_ENV: [&str; 5] = [
     "LC_CTYPE",
 ];
 
+#[cfg(unix)]
+fn is_executable(file: &fs::Metadata) -> bool {
+    file.permissions().mode() & 0o111 != 0
+}
+
+/// Windows tells a program by its name.
+#[cfg(windows)]
+fn is_executable(_file: &fs::Metadata) -> bool {
+    true
+}
+
 /// What identifies the JDK that the `javac` on `PATH` runs, found without starting it. A `javac`
 /// found through links inside `<home>/bin` of a JDK gives its home, the home's `release` file
 /// and its module image's size and time. Any other `javac` is a launcher shim, such as a
@@ -762,11 +783,8 @@ pub const JAVAC_ENV: [&str; 5] = [
 /// `path` and `java_home` are the values of `PATH` and `JAVA_HOME`.
 fn jdk_identity(path: &OsStr, java_home: Option<&OsStr>) -> Result<String, StdlibError> {
     let javac = std::env::split_paths(path)
-        .map(|dir| dir.join("javac"))
-        .find(|candidate| {
-            fs::metadata(candidate)
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
+        .map(|dir| dir.join(format!("javac{}", std::env::consts::EXE_SUFFIX)))
+        .find(|candidate| fs::metadata(candidate).is_ok_and(|m| m.is_file() && is_executable(&m)))
         .ok_or_else(|| StdlibError::Javac {
             stderr: "no javac on PATH".to_owned(),
         })?;
