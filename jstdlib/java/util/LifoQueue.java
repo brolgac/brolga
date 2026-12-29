@@ -1,5 +1,6 @@
 package java.util;
 
+import java.io.Serializable;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.Predicate;
@@ -10,7 +11,7 @@ import java.util.stream.Stream;
  * Each call makes one call on the deque, except {@code addAll}, which adds one element at a time
  * through {@code add} (fixture {@code CollectionsLifoQueue}).
  */
-final class LifoQueue<E> extends AbstractQueue<E> {
+final class LifoQueue<E> extends AbstractQueue<E> implements Serializable {
     final Deque<E> deque;
 
     LifoQueue(Deque<E> deque) {

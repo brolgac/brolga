@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import brolga.internal.SerialComparator;
 import java.util.function.Function;
 import java.util.function.ToDoubleFunction;
 import java.util.function.ToIntFunction;
@@ -34,13 +35,13 @@ public interface Comparator<T> {
     int compare(T o1, T o2);
 
     default Comparator<T> reversed() {
-        return (a, b) -> compare(b, a);
+        return (SerialComparator<T>) (a, b) -> compare(b, a);
     }
 
     // brolgac: the factories and combining methods here refuse a null argument at the call.
     default Comparator<T> thenComparing(Comparator<? super T> other) {
         Objects.requireNonNull(other);
-        return (a, b) -> {
+        return (SerialComparator<T>) (a, b) -> {
             int r = compare(a, b);
             if (r == 0) {
                 r = other.compare(a, b);
@@ -57,7 +58,7 @@ public interface Comparator<T> {
     default <U extends Comparable<? super U>> Comparator<T> thenComparing(
             Function<? super T, ? extends U> keyExtractor) {
         Objects.requireNonNull(keyExtractor);
-        return (a, b) -> {
+        return (SerialComparator<T>) (a, b) -> {
             int r = compare(a, b);
             if (r == 0) {
                 U k = keyExtractor.apply(a);
@@ -70,7 +71,7 @@ public interface Comparator<T> {
 
     default Comparator<T> thenComparingInt(ToIntFunction<? super T> keyExtractor) {
         Objects.requireNonNull(keyExtractor);
-        return (a, b) -> {
+        return (SerialComparator<T>) (a, b) -> {
             int r = compare(a, b);
             if (r == 0) {
                 r = Integer.compare(keyExtractor.applyAsInt(a), keyExtractor.applyAsInt(b));
@@ -81,7 +82,7 @@ public interface Comparator<T> {
 
     default Comparator<T> thenComparingLong(ToLongFunction<? super T> keyExtractor) {
         Objects.requireNonNull(keyExtractor);
-        return (a, b) -> {
+        return (SerialComparator<T>) (a, b) -> {
             int r = compare(a, b);
             if (r == 0) {
                 r = Long.compare(keyExtractor.applyAsLong(a), keyExtractor.applyAsLong(b));
@@ -92,7 +93,7 @@ public interface Comparator<T> {
 
     default Comparator<T> thenComparingDouble(ToDoubleFunction<? super T> keyExtractor) {
         Objects.requireNonNull(keyExtractor);
-        return (a, b) -> {
+        return (SerialComparator<T>) (a, b) -> {
             int r = compare(a, b);
             if (r == 0) {
                 r = Double.compare(keyExtractor.applyAsDouble(a), keyExtractor.applyAsDouble(b));
@@ -105,13 +106,13 @@ public interface Comparator<T> {
             Comparator<? super U> keyComparator) {
         Objects.requireNonNull(keyExtractor);
         Objects.requireNonNull(keyComparator);
-        return (a, b) -> keyComparator.compare(keyExtractor.apply(a), keyExtractor.apply(b));
+        return (SerialComparator<T>) (a, b) -> keyComparator.compare(keyExtractor.apply(a), keyExtractor.apply(b));
     }
 
     static <T, U extends Comparable<? super U>> Comparator<T> comparing(
             Function<? super T, ? extends U> keyExtractor) {
         Objects.requireNonNull(keyExtractor);
-        return (a, b) -> {
+        return (SerialComparator<T>) (a, b) -> {
             U k = keyExtractor.apply(a);
             U m = keyExtractor.apply(b);
             return k.compareTo(m);
@@ -139,16 +140,16 @@ public interface Comparator<T> {
 
     static <T> Comparator<T> comparingInt(ToIntFunction<? super T> keyExtractor) {
         Objects.requireNonNull(keyExtractor);
-        return (a, b) -> Integer.compare(keyExtractor.applyAsInt(a), keyExtractor.applyAsInt(b));
+        return (SerialComparator<T>) (a, b) -> Integer.compare(keyExtractor.applyAsInt(a), keyExtractor.applyAsInt(b));
     }
 
     static <T> Comparator<T> comparingLong(ToLongFunction<? super T> keyExtractor) {
         Objects.requireNonNull(keyExtractor);
-        return (a, b) -> Long.compare(keyExtractor.applyAsLong(a), keyExtractor.applyAsLong(b));
+        return (SerialComparator<T>) (a, b) -> Long.compare(keyExtractor.applyAsLong(a), keyExtractor.applyAsLong(b));
     }
 
     static <T> Comparator<T> comparingDouble(ToDoubleFunction<? super T> keyExtractor) {
         Objects.requireNonNull(keyExtractor);
-        return (a, b) -> Double.compare(keyExtractor.applyAsDouble(a), keyExtractor.applyAsDouble(b));
+        return (SerialComparator<T>) (a, b) -> Double.compare(keyExtractor.applyAsDouble(a), keyExtractor.applyAsDouble(b));
     }
 }

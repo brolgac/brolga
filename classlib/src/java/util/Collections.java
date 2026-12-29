@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import brolga.internal.SerialComparator;
 import java.io.Serializable;
 import java.util.stream.Stream;
 import java.util.RandomAccess;
@@ -33,7 +34,9 @@ public final class Collections {
     }
 
     @SuppressWarnings("rawtypes")
-    public static final Set EMPTY_SET = new TemplateCollections.AbstractImmutableSet<>() {
+    public static final Set EMPTY_SET = new EmptySet();
+
+    private static final class EmptySet extends TemplateCollections.AbstractImmutableSet<Object> implements Serializable {
         @Override public int size() {
             return 0;
         }
@@ -69,10 +72,12 @@ public final class Collections {
         }
         @Override public void clear() {
         }
-    };
+    }
 
     @SuppressWarnings("rawtypes")
-    public static final Map EMPTY_MAP = new TemplateCollections.AbstractImmutableMap<>() {
+    public static final Map EMPTY_MAP = new EmptyMap();
+
+    private static final class EmptyMap extends TemplateCollections.AbstractImmutableMap<Object, Object> implements Serializable {
         @Override public Set<Entry<Object, Object>> entrySet() {
             return emptySet();
         }
@@ -108,10 +113,12 @@ public final class Collections {
         @Override public void replaceAll(BiFunction<? super Object, ? super Object, ?> function) {
             Objects.requireNonNull(function);
         }
-    };
+    }
 
     @SuppressWarnings("rawtypes")
-    public static final List EMPTY_LIST = new TemplateCollections.AbstractImmutableList<>() {
+    public static final List EMPTY_LIST = new EmptyList();
+
+    private static final class EmptyList extends TemplateCollections.AbstractImmutableList<Object> implements Serializable {
         @Override public Object get(int index) {
             throw new IndexOutOfBoundsException("Index: " + index);
         }
@@ -155,7 +162,7 @@ public final class Collections {
         }
         @Override public void clear() {
         }
-    };
+    }
 
     private static final Iterator<?> EMPTY_ITERATOR = new Iterator<>() {
         @Override public boolean hasNext() {
@@ -268,7 +275,7 @@ public final class Collections {
 
     public static <K, V> Map<K, V> singletonMap(final K key, final V value) {
         final Set<Entry<K, V>> entries = singleton(new AbstractMap.SimpleImmutableEntry<>(key, value));
-        return new TemplateCollections.AbstractImmutableMap<>() {
+        class SingletonMap extends TemplateCollections.AbstractImmutableMap<K, V> implements Serializable {
             @Override public Set<Entry<K, V>> entrySet() {
                 return entries;
             }
@@ -293,7 +300,8 @@ public final class Collections {
                     throw new UnsupportedOperationException();
                 }
             }
-        };
+        }
+        return new SingletonMap();
     }
 
     public static <T> List<T> nCopies(final int n, final T o) {
@@ -647,7 +655,7 @@ public final class Collections {
 
     // brolgac: every mutator throws, including a call that would change nothing, and the view keeps
     // the list's random access.
-    private static class UnmodifiableList<T> extends AbstractList<T> {
+    private static class UnmodifiableList<T> extends AbstractList<T> implements Serializable {
         private final List<? extends T> list;
 
         UnmodifiableList(List<? extends T> list) {
@@ -830,7 +838,7 @@ public final class Collections {
     }
 
     @SuppressWarnings("unchecked")
-    private static Comparator<Object> reverseOrder = (o1, o2) -> ((Comparable<Object>) o2).compareTo(o1);
+    private static Comparator<Object> reverseOrder = (SerialComparator<Object>) (o1, o2) -> ((Comparable<Object>) o2).compareTo(o1);
 
     public static <T> Comparator<T> reverseOrder(final Comparator<T> cmp) {
         if (cmp == null) {
@@ -842,7 +850,7 @@ public final class Collections {
         if (cmp instanceof NullsEqual<T> nulls) {
             return nulls.turned();
         }
-        return (o1, o2) -> cmp.compare(o2, o1);
+        return (SerialComparator<T>) (o1, o2) -> cmp.compare(o2, o1);
     }
 
     public static <T> Enumeration<T> enumeration(Collection<T> c) {

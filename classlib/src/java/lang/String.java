@@ -46,7 +46,7 @@ import java.util.stream.Stream;
  */
 public final class String implements Serializable, Comparable<String>, CharSequence,
         Constable, ConstantDesc {
-    public static final Comparator<String> CASE_INSENSITIVE_ORDER = (o1, o2) -> o1.compareToIgnoreCase(o2);
+    public static final Comparator<String> CASE_INSENSITIVE_ORDER = (brolga.internal.SerialComparator<String>) (o1, o2) -> o1.compareToIgnoreCase(o2);
 
     public String() {
     }
