@@ -1,6 +1,13 @@
 use std::{env, fs, path::PathBuf};
 
+/// The main thread's stack on Windows, which fixes it when a program starts. `--run` runs the
+/// program on it, so it is what a built program gets (`platform/windows.rs`).
+const WINDOWS_STACK_BYTES: u64 = 16 * 1024 * 1024;
+
 fn main() {
+    if env::var("CARGO_CFG_WINDOWS").is_ok() {
+        println!("cargo:rustc-link-arg-bins=-Wl,--stack,{WINDOWS_STACK_BYTES}");
+    }
     let pages = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"))
         .join("../../docs/explain");
     println!("cargo:rerun-if-changed={}", pages.display());

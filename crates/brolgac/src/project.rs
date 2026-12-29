@@ -144,7 +144,12 @@ fn recorded_entry(entry: &str) -> String {
         .components()
         .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
     if local {
-        return entry.to_owned();
+        return if cfg!(windows) {
+            // As written on another system, so that both builds have the same bytes.
+            entry.replace('\\', "/")
+        } else {
+            entry.to_owned()
+        };
     }
     let last_name = path.components().rev().find_map(|c| match c {
         Component::Normal(name) => Some(name),

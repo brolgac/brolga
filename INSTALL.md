@@ -5,6 +5,7 @@ brolgac compiles Java 25 command-line programs to native binaries for the system
 ## What you need
 
 - **Linux:** the compiler archive needs x86-64 with glibc 2.39 or later. By default an executable you build needs Linux, an x86-64-v2 or newer CPU, a compatible glibc and `libgcc_s.so.1`, which most distributions install (Debian's package is `libgcc-s1`). Building on the oldest system you support helps keep it portable. With `--target-cpu=native`, the destination CPU also needs the features used from the build machine.
+- **Windows:** no release has an archive for Windows yet. `docs/windows.md` in the repository says how to build one, and how to build a program for Windows on Linux.
 - **macOS:** the compiler and the executables you build need macOS 15 or newer on Apple silicon (M1 or newer). Macs with an Intel processor are not supported. Releases before 0.2 have no archive for macOS.
 - A JDK 8 or later, to compile your application. brolgac reads the class files `javac` writes for Java 8 through 25. With a JDK later than 25, compile with `javac --release 25`. brolgac itself doesn't need a JDK.
 - A C compiler and the C library's development files, which brolgac uses to link.
