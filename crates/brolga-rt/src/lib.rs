@@ -4663,8 +4663,11 @@ impl MultiArrayLevels<'_> {
 }
 
 /// Builds the `String[]` passed to the entry class's `main` from the process arguments,
-/// leaving out the program name in `argv[0]`. Arguments are decoded in the locale's codeset, as
-/// the JVM decodes them. The array is rooted while its strings are allocated.
+/// leaving out the program name in `argv[0]`.
+///
+/// On Windows C `main` gets its arguments in the machine's code page, which lacks most
+/// characters. So they are read from the command line as Windows holds it, in UTF-16, and
+/// `argc` and `argv` are not used.
 ///
 /// # Safety
 /// `ref_array_meta` must point to the static `String[]` `ClassMeta`. When `argc` is
@@ -4675,37 +4678,79 @@ pub unsafe extern "C" fn jrt_main_args(
     argc: i32,
     argv: *const *const c_char,
 ) -> *mut JrtObjectHeader {
-    let count = argc.saturating_sub(1).max(0);
-    // The environment bounds the arguments, so they come from the reserve.
-    gc::in_reserve(|| {
-        // SAFETY: The meta is valid per the caller, and the count is non-negative.
-        let array = unsafe { jrt_alloc_array(ref_array_meta, count) };
-        // SAFETY: Same contract as this function's.
-        unsafe { fill_main_args(array, count, argv) };
-        array
-    })
+    #[cfg(not(windows))]
+    // SAFETY: Same contract as this function's.
+    unsafe {
+        main_args_from_argv(ref_array_meta, argc, argv)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+
+        _ = (argc, argv);
+        let args: Vec<Vec<u16>> = std::env::args_os()
+            .skip(1)
+            .map(|arg| arg.encode_wide().collect())
+            .collect();
+        // SAFETY: The meta is valid per the caller.
+        unsafe {
+            string_array(ref_array_meta, args.len(), |i| {
+                alloc_string_joined(&[Piece::Units(&args[i])])
+            })
+        }
+    }
 }
 
-/// Stores `argv[1..]` as strings into `array`.
+/// [`jrt_main_args`] from `argv` on every system. The arguments are decoded in the locale's
+/// codeset, as the JVM decodes them.
 ///
 /// # Safety
-/// `array` must be a `String[]` of `count` elements, and `argv` hold `count + 1` C strings.
-unsafe fn fill_main_args(array: *mut JrtObjectHeader, count: i32, argv: *const *const c_char) {
-    with_gc_roots([array], |_| {
-        for i in 0..count as usize {
+/// As [`jrt_main_args`].
+unsafe extern "C" fn main_args_from_argv(
+    ref_array_meta: *const ClassMeta,
+    argc: i32,
+    argv: *const *const c_char,
+) -> *mut JrtObjectHeader {
+    let count = argc.saturating_sub(1).max(0) as usize;
+    // SAFETY: The meta is valid per the caller.
+    unsafe {
+        string_array(ref_array_meta, count, |i| {
             // SAFETY: `argv` holds `argc` valid C strings per the caller, and `i + 1 < argc`.
-            let bytes = unsafe { CStr::from_ptr(*argv.add(i + 1)) }.to_bytes();
-            let arg = stdio::decode_locale_bytes(bytes);
-            let string = alloc_string_from_str(&arg);
-            // SAFETY: `array` is a rooted reference array with `count` elements starting at
-            // `ARRAY_PAYLOAD_OFFSET`, and `i < count`.
-            unsafe {
-                let elems =
-                    (array as *mut u8).add(ARRAY_PAYLOAD_OFFSET) as *mut *mut JrtObjectHeader;
-                *elems.add(i) = string;
+            let bytes = CStr::from_ptr(*argv.add(i + 1)).to_bytes();
+            alloc_string_from_str(&stdio::decode_locale_bytes(bytes))
+        })
+    }
+}
+
+/// A `String[]` of `count` program arguments, where `string` allocates each. The array is
+/// rooted while its strings are allocated.
+///
+/// # Safety
+/// `ref_array_meta` must point to the static `String[]` `ClassMeta`.
+unsafe fn string_array(
+    ref_array_meta: *const ClassMeta,
+    count: usize,
+    string: impl Fn(usize) -> *mut JrtObjectHeader,
+) -> *mut JrtObjectHeader {
+    let length = i32::try_from(count).expect("the system bounds the arguments");
+    // The environment bounds the arguments, so they come from the reserve.
+    gc::in_reserve(|| {
+        // SAFETY: The meta is valid per the caller, and the length is non-negative.
+        let array = unsafe { jrt_alloc_array(ref_array_meta, length) };
+        with_gc_roots([array], |_| {
+            for i in 0..count {
+                let string = string(i);
+                // SAFETY: `array` is a rooted reference array with `count` elements starting at
+                // `ARRAY_PAYLOAD_OFFSET`, and `i < count`.
+                unsafe {
+                    let elems =
+                        (array as *mut u8).add(ARRAY_PAYLOAD_OFFSET) as *mut *mut JrtObjectHeader;
+                    *elems.add(i) = string;
+                }
             }
-        }
-    });
+        });
+        array
+    })
 }
 
 // --- String.valueOf, Float/Double bit conversions, and StringBuilder helpers ---
@@ -7361,12 +7406,13 @@ pub fn for_each_runtime_symbol(mut f: impl FnMut(&'static str, *const u8)) {
         f(name, ptr);
     }
     for spec in runtime_fn_specs() {
-        // `--run` can run one program after another, so its installer keeps the tick-aware
-        // handler on a signal that has a timer.
-        let ptr = if spec.name == "jrt_install_signal_handlers" {
-            shutdown::reinstall_signal_handlers as *const u8
-        } else {
-            spec.ptr
+        let ptr = match spec.name {
+            // `--run` can run one program after another, so its installer keeps the tick-aware
+            // handler on a signal that has a timer.
+            "jrt_install_signal_handlers" => shutdown::reinstall_signal_handlers as *const u8,
+            // The process's own command line holds the compiler's arguments too.
+            "jrt_main_args" => main_args_from_argv as *const u8,
+            _ => spec.ptr,
         };
         f(spec.name, ptr);
     }

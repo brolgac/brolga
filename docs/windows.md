@@ -50,6 +50,8 @@ A program for Windows is built for the baseline CPU level, x86-64-v2. `--target-
 - **`FileOutputStream` writes over a hidden file.** A JVM on Windows refuses to, though its `Files.writeString` and `Files.newOutputStream` do not, and neither do they here.
 - **A folder's stream is a plain one.** `Files.newDirectoryStream` gives no `SecureDirectoryStream`, as on a JVM on Windows, because Windows opens no name relative to an open folder.
 - **A junction is a folder.** `Files.walkFileTree` goes through a junction and a delete of the tree deletes what lies behind it, as on a JVM on Windows. `BasicFileAttributes.isOther` is false for one, where a JVM says true.
+- **`*` and `?` in an argument stay as they are.** The `java` command on Windows replaces an argument such as `*.txt` with the names of the files it matches. A program built here gets `*.txt`, whichever shell starts it.
+- **Arguments keep every character.** A JVM on Windows can turn a character that the machine's code page lacks into `?`. A program built here gets it as it was written.
 - **C's `long` has 32 bits.** `Linker.canonicalLayouts` gives `long` and `unsigned long` four bytes and `wchar_t` two, as Windows has them.
 - **Ctrl+C can wait for a write.** A program with a shutdown hook whose main thread waits in a write, to a full pipe for one, does not run the hook until the write returns. On Linux the write is interrupted.
 - **The load address depends on your linker.** With GNU ld 2.44 or newer, Windows loads the program at an address it picks for each run. With an older GNU ld, as in Ubuntu 24.04, the program loads at one fixed address. It runs either way.
