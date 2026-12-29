@@ -3,8 +3,10 @@
 //! It runs after [`bounds_check`](super::bounds_check) and looks only at the accesses that pass
 //! left checked. An innermost loop qualifies when it holds no call and its header compares the
 //! counter, a local slot the loop only steps one way by constants, with a value the loop does
-//! not change. An access qualifies when its index is the very value the header compared and its
-//! array is defined outside the loop.
+//! not change. Up to 32 single-predecessor unconditional edges may precede the comparison,
+//! and up to 32 single-predecessor branch arguments may forward its invariant bound. An access
+//! qualifies when its index is the very value the header compared and its array is defined
+//! outside the loop.
 //!
 //! On the way in, a chain of tests picks the copy when no qualifying access can fail, and the
 //! loop as it was otherwise. Both run the same operations on the same local slots, so an
@@ -193,7 +195,60 @@ impl Loop<'_> {
         if self.header.deref(ctx).arguments().next().is_some() || self.is_handler(ctx) {
             return None;
         }
-        let term = self.header.deref(ctx).get_terminator(ctx)?;
+        // Reject loops with no stable checked array before following inlining's block chain.
+        let candidates: Vec<_> = self
+            .blocks
+            .iter()
+            .flat_map(|bb| bb.deref(ctx).iter(ctx))
+            .filter_map(|op| {
+                let (arr, index) = array_access(ctx, op)?;
+                (is_checked_access(ctx, op) && !self.defines(ctx, arr)).then_some((op, arr, index))
+            })
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        // The exit comparison must have a stable bound. This inspects terminators only;
+        // following the header's block chain is reserved for loops that can gain a copy.
+        let invariant_bound = self.blocks.iter().any(|bb| {
+            let Some(term) = bb.deref(ctx).get_terminator(ctx) else {
+                return false;
+            };
+            if !Operation::is_op::<JavaCondBrOp>(term, ctx)
+                || term
+                    .deref(ctx)
+                    .successors()
+                    .all(|succ| self.body.contains(&succ))
+            {
+                return false;
+            }
+            let Some(cmp) = term.deref(ctx).get_operand(0).defining_op() else {
+                return false;
+            };
+            Operation::is_op::<JavaICmpOp>(cmp, ctx)
+                && cmp
+                    .deref(ctx)
+                    .operands()
+                    .any(|value| self.bound(ctx, forwarded(ctx, value)).is_some())
+        });
+        if !invariant_bound {
+            return None;
+        }
+        let mut guard = self.header;
+        let mut term = guard.deref(ctx).get_terminator(ctx)?;
+        // Inlined accessors leave a chain of unconditional blocks before the comparison.
+        // Stop after at most 32 edges, including cycles that never reach a comparison.
+        for _ in 0..32 {
+            if !Operation::is_op::<JavaBrOp>(term, ctx) {
+                break;
+            }
+            let next = term.deref(ctx).get_successor(0);
+            if !self.body.contains(&next) || dom.preds(next) != [guard] {
+                return None;
+            }
+            guard = next;
+            term = guard.deref(ctx).get_terminator(ctx)?;
+        }
         if !Operation::is_op::<JavaCondBrOp>(term, ctx) {
             return None;
         }
@@ -208,7 +263,7 @@ impl Loop<'_> {
             (false, true) => (on_false, negate_pred(cmp.pred(ctx))),
             _ => return None,
         };
-        if dom.preds(inside) != [self.header] {
+        if dom.preds(inside) != [guard] {
             return None;
         }
         let lhs = condition.deref(ctx).get_operand(0);
@@ -262,26 +317,22 @@ impl Loop<'_> {
             }
             step = step.max(delta.checked_abs()?);
         }
-        let bound = self.bound(ctx, other)?;
+        let bound = self.bound(ctx, forwarded(ctx, other))?;
 
         let mut arrays: Vec<Value> = Vec::new();
         let mut accesses = Vec::new();
-        for &bb in self.blocks {
-            if !dom.dominates(inside, bb) {
+        for (op, arr, idx) in candidates {
+            let bb = op
+                .deref(ctx)
+                .get_parent_block()
+                .expect("an access belongs to a block");
+            if idx != index || !dom.dominates(inside, bb) {
                 continue;
             }
-            for op in bb.deref(ctx).iter(ctx) {
-                let Some((arr, idx)) = array_access(ctx, op) else {
-                    continue;
-                };
-                if idx != index || !is_checked_access(ctx, op) || self.defines(ctx, arr) {
-                    continue;
-                }
-                if !arrays.contains(&arr) {
-                    arrays.push(arr);
-                }
-                accesses.push(op);
+            if !arrays.contains(&arr) {
+                arrays.push(arr);
             }
+            accesses.push(op);
         }
         (!accesses.is_empty()).then_some(Plan {
             slot,
@@ -597,6 +648,27 @@ impl Chain {
             .insert_at_back(self.at, ctx);
         self.at = next;
     }
+}
+
+/// Follows at most 32 single-predecessor branch arguments. It ends at the function's parameters,
+/// because the lifter's prologue has no predecessor.
+fn forwarded(ctx: &Context, mut value: Value) -> Value {
+    for _ in 0..32 {
+        let DefiningEntity::Block(block) = value.defining_entity() else {
+            break;
+        };
+        let preds = block.preds(ctx);
+        let [pred] = preds.as_slice() else { break };
+        let Some(term) = pred.deref(ctx).get_terminator(ctx) else {
+            break;
+        };
+        if !Operation::is_op::<JavaBrOp>(term, ctx) {
+            break;
+        }
+        let index = value.find_index(ctx);
+        value = term.deref(ctx).get_operand(index);
+    }
+    value
 }
 
 /// The amount `value` adds to `from`, when it is `from + c`, `c + from` or `from - c`.
