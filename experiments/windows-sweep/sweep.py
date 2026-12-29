@@ -6,8 +6,8 @@ runs it on the JVM, builds it with `brolgac` for Linux and for Windows, runs bot
 standard output and exit status. The JVM is the Linux one, so a fixture whose output depends on
 the system shows as a difference here even where a Windows JVM would agree.
 
-A fixture counts only when its Linux build matches the JVM with no arguments, input or
-environment beyond a heap limit, which leaves out the ones their tests run in some other way.
+A fixture counts only when its Linux build matches the JVM with no input, no environment beyond
+a heap limit, and no arguments except those in `ARGUMENTS`, which leaves out the ones their tests run in some other way.
 
 Usage:
   sweep.py OUT_DIR [NAME_FILTER]    build and run, on Linux with a way to run a Windows program
@@ -48,6 +48,8 @@ HEAP = "256m"
 WORKERS = 4
 # Fixtures that probe a limit of the system, which their tests run under settings of their own.
 PROBES_A_LIMIT = ("Limit", "Memory", "WithoutRoom", "Heap", "Exhaust")
+# The arguments of the fixtures that get some. No code page of Windows has all of these characters.
+ARGUMENTS = {"ProgramArguments": ["\u00e9 \u00fc", "\u65e5\u672c", "\U0001f600", "", 'a"b', "c\\"]}
 
 
 def run(command, cwd, env=None, limit=LIMIT):
@@ -67,19 +69,20 @@ def one(name, out, out_pack=None):
     classes = work / "classes"
     classes.mkdir(parents=True, exist_ok=True)
     source = FIXTURES / f"{name}.java"
+    arguments = ARGUMENTS.get(name, [])
     status, _, err = run(
         ["javac", "-proc:none", "-nowarn", "-sourcepath", str(FIXTURES), "-d", str(classes), str(source)],
         work,
     )
     if status != 0:
         return {"name": name, "result": "skip", "why": "javac"}
-    jvm = run(["java", f"-Xmx{HEAP}", "-cp", str(classes), name], work)
+    jvm = run(["java", f"-Xmx{HEAP}", "-cp", str(classes), name, *arguments], work)
     if jvm[0] == "timeout":
         return {"name": name, "result": "skip", "why": "the JVM run timed out"}
     built = run([str(BROLGAC), "-cp", str(classes), "--main", name, "-o", str(work / "linux")], work)
     if built[0] != 0:
         return {"name": name, "result": "skip", "why": "does not build for Linux"}
-    linux = run([str(work / "linux")], work)
+    linux = run([str(work / "linux"), *arguments], work)
     if linux[:2] != jvm[:2]:
         return {"name": name, "result": "skip", "why": "the Linux build differs from the JVM as run here"}
     built = run(
@@ -95,7 +98,7 @@ def one(name, out, out_pack=None):
     if out_pack is not None:
         shutil.move(work / "windows.exe", out_pack / f"{name}.exe")
         return {"name": name, "result": "built", "jvm": [jvm[0], base64.b64encode(jvm[1]).decode()]}
-    return compare(name, jvm, run([str(work / "windows.exe")], work))
+    return compare(name, jvm, run([str(work / "windows.exe"), *arguments], work))
 
 
 def compare(name, jvm, windows):
@@ -158,7 +161,7 @@ def run_pack(pack, known_file):
         status, stdout = expected[name]
         jvm = base64.b64decode(stdout)
         with tempfile.TemporaryDirectory() as work:
-            windows = run([str(pack / f"{name}.exe")], work)
+            windows = run([str(pack / f"{name}.exe"), *ARGUMENTS.get(name, [])], work)
         result = compare(name, (status, jvm), windows)
         if result["result"] != "pass":
             (differences / f"{name}.jvm.txt").write_bytes(jvm)
