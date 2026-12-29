@@ -732,3 +732,10 @@ java/util/logging/StreamHandler setEncoding (Ljava/lang/String;)V virtual public
 java/util/zip/Inflater inflate (Ljava/nio/ByteBuffer;)I virtual public
 java/util/zip/Inflater setDictionary (Ljava/nio/ByteBuffer;)V virtual public
 java/util/zip/Inflater setInput (Ljava/nio/ByteBuffer;)V virtual public
+java/util/zip/ZipInputStream read ()I virtual public
+java/util/zip/ZipInputStream readAllBytes ()[B virtual public
+java/util/zip/ZipInputStream readNBytes (I)[B virtual public
+java/util/zip/ZipInputStream readNBytes ([BII)I virtual public
+java/util/zip/ZipInputStream skip (J)J virtual public
+java/util/zip/ZipInputStream skipNBytes (J)V virtual public
+java/util/zip/ZipInputStream transferTo (Ljava/io/OutputStream;)J virtual public

@@ -560,12 +560,21 @@ fixtures = ["DeflaterCalls", "DeflaterStreams", "DeflaterStreamsEnded"]
 covers = { packages = ["java/util/zip"] }
 explain_name = "Zip"
 name = "`java.util.zip` archives"
-status = "missing"
-size = "L"
+status = "partial"
+gap_answer = "planned"
+size = "M"
 library_issues = [398]
 decision = "0153"
-note = "No zip file can be read or written. `ZipEntry`, `ZipFile`, `ZipInputStream`, `ZipOutputStream` and `ZipError` do not exist, nor do the `ByteBuffer` methods of `Inflater` (deferred past 0.1 by decision 0153)."
-probes = [{ file = "ZipFiles", finding = { type = "UnresolvedClass", class = "java/util/zip/ZipFile" } }]
+note = "Zip files can be read, by `ZipFile`, `ZipInputStream` and `ZipEntry`: stored and deflated entries, with and without a data descriptor, Zip64, archives with bytes in front, and names in UTF-8 or the charset given, with the JVM's exceptions for damaged archives. A negative offset of the central directory is refused when the file is opened, and a stored entry with a negative size in its local Zip64 field by `getNextEntry`. `available()` of a stream from a `ZipFile` is never negative, and is 0 after the end. `ZipFile` reads the central directory when it opens and keeps it in memory. A `ZipFile` that is not closed keeps its file open until the program ends, as a `RandomAccessFile` does. No zip file can be written: `ZipOutputStream` and `ZipError` do not exist, nor do the `ByteBuffer` methods of `Inflater` (deferred past 0.1 by decision 0153)."
+tests = [
+    "crates/brolgac/tests/differential/io.rs::zip_entries_match_openjdk",
+    "crates/brolgac/tests/differential/io.rs::zip_input_streams_match_openjdk",
+    "crates/brolgac/tests/differential/io.rs::zip_files_match_openjdk",
+    "crates/brolgac/tests/differential/io.rs::damaged_zip_archives_end_as_on_openjdk",
+    "crates/brolgac/tests/differential/io.rs::zip_headers_with_two_faults_report_the_same_one_as_openjdk",
+    "crates/brolgac/tests/differential/io.rs::zip_sizes_and_positions_past_their_types_are_refused",
+]
+probes = [{ file = "ZipWriting", finding = { type = "UnresolvedClass", class = "java/util/zip/ZipOutputStream" } }]
 
 [[runtime]]
 covers = { packages = ["java/util/jar"] }
