@@ -40,6 +40,8 @@ final class TlsConstants {
     static final long USE_CHECK_TIME = 0x2;
     static final long NO_CHECK_TIME = 0x200000;
     static final long VERIFIED = 0;
+    static final long HOSTNAME_MISMATCH = 62;
+    static final long IP_ADDRESS_MISMATCH = 64;
 
     // bio.h.in
     static final int SHUTDOWN_WRITE = 142;

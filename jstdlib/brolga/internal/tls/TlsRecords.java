@@ -32,6 +32,7 @@ public final class TlsRecords implements AutoCloseable {
     private final String expected;
     private final String asked;
     private final byte[] literal;
+    private final boolean identified;
     private MemorySegment ssl = MemorySegment.NULL;
     private MemorySegment network = MemorySegment.NULL;
     private boolean authenticated;
@@ -66,6 +67,7 @@ public final class TlsRecords implements AutoCloseable {
     private TlsRecords(String host, byte[] address, boolean identified) throws SSLException {
         asked = host;
         literal = address;
+        this.identified = identified;
         // Validation precedes library initialization and, critically, any transport output.
         expected = peer(host, address);
         api = OpenSsl.load();
@@ -76,7 +78,7 @@ public final class TlsRecords implements AutoCloseable {
             scratch = arena.allocate(OUTGOING_RECORD, 8);
             writing = arena.allocate(RECORD, 8);
             size = arena.allocate(JAVA_LONG);
-            setup(address, identified);
+            setup(address);
             cleanup = TlsReaper.register(this, resources);
             kept = true;
         } finally {
@@ -136,7 +138,7 @@ public final class TlsRecords implements AutoCloseable {
         return new SSLHandshakeException("TLS expected host " + host + ": invalid DNS name");
     }
 
-    private void setup(byte[] address, boolean identified) throws SSLException {
+    private void setup(byte[] address) throws SSLException {
         connection(TlsContext.get(api));
         MemorySegment parameters = api.SSL_get0_param(ssl);
         require(api.X509_VERIFY_PARAM_clear_flags(parameters, NO_CHECK_TIME | USE_CHECK_TIME) == 1,
@@ -242,30 +244,36 @@ public final class TlsRecords implements AutoCloseable {
             if (!authenticated) {
                 throw new IllegalStateException("a name is checked after the handshake");
             }
-            MemorySegment certificate = api.SSL_get0_peer_certificate(ssl);
             byte[] address = null;
             try {
                 address = InetAddress.ofLiteral(host).getAddress();
             } catch (IllegalArgumentException dns) {
                 // A DNS name.
             }
-            try (Arena temporary = Arena.ofConfined()) {
-                if (address != null) {
-                    MemorySegment bytes = temporary.allocate(address.length);
-                    MemorySegment.copy(address, 0, bytes, JAVA_BYTE, 0, address.length);
-                    return api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1;
-                }
-                String name;
+            String name = null;
+            if (address == null) {
                 try {
                     name = peer(host, null);
                 } catch (SSLHandshakeException unusable) {
                     return false;
                 }
-                return api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
-                        HOST_FLAGS, MemorySegment.NULL) == 1;
             }
+            return certificateNames(api.SSL_get0_peer_certificate(ssl), name, address);
         } finally {
             Reference.reachabilityFence(this);
+        }
+    }
+
+    /** Whether the certificate is for the address, or for the name where the address is null. */
+    private boolean certificateNames(MemorySegment certificate, String name, byte[] address) {
+        try (Arena temporary = Arena.ofConfined()) {
+            if (address != null) {
+                MemorySegment bytes = temporary.allocate(address.length);
+                MemorySegment.copy(address, 0, bytes, JAVA_BYTE, 0, address.length);
+                return api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1;
+            }
+            return api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
+                    HOST_FLAGS, MemorySegment.NULL) == 1;
         }
     }
 
@@ -304,8 +312,16 @@ public final class TlsRecords implements AutoCloseable {
                 return outcome(result, true);
             }
             require(!server, "accepting a connection");
-            require(api.SSL_get0_peer_certificate(ssl).address() != 0, "requiring a peer certificate");
+            MemorySegment certificate = api.SSL_get0_peer_certificate(ssl);
+            require(certificate.address() != 0, "requiring a peer certificate");
             require(api.SSL_get_verify_result(ssl) == VERIFIED, "verifying the peer");
+            // The library compares the name too. This comparison stands on its own.
+            if (identified && !certificateNames(certificate, expected, literal)) {
+                // What the check queued is no reason to report.
+                api.ERR_clear_error();
+                throw failed(true, "verifying the peer",
+                        literal == null ? HOSTNAME_MISMATCH : IP_ADDRESS_MISMATCH);
+            }
             authenticated = true;
             return 0;
         } finally {
@@ -511,12 +527,20 @@ public final class TlsRecords implements AutoCloseable {
     }
 
     private SSLException failed(boolean handshaking, String operation) {
+        return failed(handshaking, operation, VERIFIED);
+    }
+
+    /** {@code refusal} is what a check of ours found wrong with a certificate the library took. */
+    private SSLException failed(boolean handshaking, String operation, long refusal) {
         broken = true;
         if (session != null) {
             session.invalidate();
         }
         // Only library reason strings enter the diagnostic; never received protocol bytes.
         long verification = ssl.address() != 0 ? api.SSL_get_verify_result(ssl) : VERIFIED;
+        if (verification == VERIFIED) {
+            verification = refusal;
+        }
         // The earliest entry is the cause. A refused chain is the exception: looking for its
         // root can queue unrelated entries first, and the latest one is the refusal.
         long code = verification == VERIFIED ? api.ERR_peek_error() : api.ERR_peek_last_error();
