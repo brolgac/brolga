@@ -145,8 +145,8 @@ final class Secure {
     }
 
     /**
-     * What was negotiated counts, as a socket may not have applied the list: TLS 1.3, or TLS 1.2
-     * where listed. A socket with no session cannot show either.
+     * What was negotiated counts, as a socket may not have applied the list. A socket with no
+     * session cannot show it.
      */
     private static void require(SSLSession session, Versions versions) throws SSLException {
         if (session == null) {
@@ -154,7 +154,7 @@ final class Secure {
                     + " against the program's list");
         }
         String protocol = session.getProtocol();
-        if (!"TLSv1.3".equals(protocol) && !(versions.tls12() && "TLSv1.2".equals(protocol))) {
+        if (!versions.allow(protocol)) {
             throw new SSLHandshakeException("The connection's protocol is " + protocol
                     + ", which the program's list of protocols does not allow");
         }
@@ -171,6 +171,9 @@ final class Secure {
 
     /** A program's list of protocols, as it named them. */
     record Versions(List<String> names) {
+        private static final String TLS_1_2 = "TLSv1.2";
+        private static final String TLS_1_3 = "TLSv1.3";
+
         /** Null for no list; a name that is no protocol's is refused. */
         static Versions of(String[] protocols) {
             if (protocols == null) {
@@ -182,17 +185,22 @@ final class Secure {
         }
 
         boolean tls12() {
-            return names.contains("TLSv1.2");
+            return names.contains(TLS_1_2);
         }
 
         boolean tls13() {
-            return names.contains("TLSv1.3");
+            return names.contains(TLS_1_3);
+        }
+
+        /** Whether a connection may use the protocol it negotiated: TLS 1.3, or TLS 1.2 where listed. */
+        boolean allow(String negotiated) {
+            return TLS_1_3.equals(negotiated) || TLS_1_2.equals(negotiated) && tls12();
         }
 
         void requireKnown() {
             for (String name : names) {
                 switch (name) {
-                    case "TLSv1.2", "TLSv1.3", "SSLv2Hello", "SSLv3", "TLSv1", "TLSv1.1", "DTLSv1.0",
+                    case TLS_1_2, TLS_1_3, "SSLv2Hello", "SSLv3", "TLSv1", "TLSv1.1", "DTLSv1.0",
                             "DTLSv1.2" -> { }
                     default -> throw new IllegalArgumentException("Unsupported protocol: " + name);
                 }
