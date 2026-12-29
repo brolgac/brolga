@@ -1,8 +1,8 @@
 name: Windows archive
 
-# Builds brolgac's archive for Windows on Linux, then uses it on Windows with nothing else installed
+# Builds brolgac's archives for Windows on Linux, then uses them on Windows with nothing else installed
 # (scripts/windows_archive_check.py). Started by hand on the commit to try. It publishes nothing: the
-# owner downloads the archive.
+# owner downloads the archives.
 on:
   workflow_dispatch:
 
@@ -44,7 +44,7 @@ jobs:
           retention-days: 14
 
   archive-run:
-    name: use the archive on Windows
+    name: use the archives on Windows
     needs: archive
     runs-on: windows-2025
     timeout-minutes: 30
@@ -58,4 +58,10 @@ jobs:
           path: archive
       - name: Build and run programs with it
         shell: bash
-        run: python scripts/windows_archive_check.py run archive/brolgac-*.zip archive/pack
+        run: |
+          test "$(ls archive/brolgac-*.zip | wc -l)" = 2
+          status=0
+          for archive in archive/brolgac-*.zip; do
+            python scripts/windows_archive_check.py run "$archive" archive/pack || status=1
+          done
+          exit $status
