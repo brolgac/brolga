@@ -13,6 +13,12 @@ A program can set these properties to any text. When the text can't stand in tha
 - `http.agent` or `java.version` holds a control character other than a tab, such as a line break. RFC 9110, section 5.5, doesn't allow these characters in a field.
 - `user.name` holds a NUL character. In SOCKS version 4 a NUL ends the name, so the rest would be read as something else.
 
+`user.name` stays the user's name for SOCKS version 4. Sending an empty name was considered (#1105), so that a program doesn't tell a proxy who runs it. The owner decided against it on 2026-12-29 for three reasons:
+
+- Java has no other way for a program to give this name for a connection.
+- It only concerns SOCKS version 4, which is old. Version 5 asks for a login with the program's own `Authenticator`.
+- OpenJDK sends the same name.
+
 A request that sets its own `User-Agent` isn't affected, except when it goes through a proxy's tunnel, because the tunnel's `CONNECT` request uses the two properties.
 
 ## Evidence
