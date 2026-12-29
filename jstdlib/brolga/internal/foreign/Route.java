@@ -67,10 +67,6 @@ public final class Route extends Router {
             shape.value((Shape) signature.argument(i));
         }
         long plan = NativeCalls.plan(shape.toArray());
-        if (plan == 0) {
-            throw new UnsupportedOperationException(
-                    "brolgac does not pass structs or unions by value on this processor yet (#1058): " + signature);
-        }
         long slots = NativeCalls.planSlots(plan);
         if (allowHeap) {
             // Native addresses use one more linkage slot when heap access is allowed.

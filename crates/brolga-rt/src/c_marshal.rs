@@ -44,8 +44,6 @@ const STACK: usize = RESULT_VECTOR + 4;
 
 /// What the Java side asks of one call, sorted.
 struct Plan {
-    /// Whether a struct or union in it cannot be passed on this processor.
-    refused: bool,
     sorted: Sorted,
     /// Whether each argument is a struct or union, whose value is its address.
     aggregates: Vec<bool>,
@@ -127,8 +125,6 @@ impl Plan {
             .map(|_| reader.value().expect("an argument has a type"))
             .collect();
         let is_struct = |value: &Value| matches!(value, Value::Aggregate { .. });
-        let refused =
-            HOST == Convention::Apple && arguments.iter().chain(result.as_ref()).any(is_struct);
         let sorted = c_abi::sort(HOST, &arguments, result.as_ref(), variadic);
         // Two for the function's address, and two more for each thing a call passes besides the
         // arguments.
@@ -147,7 +143,6 @@ impl Plan {
             + 2
             + 2 * hidden.iter().filter(|&&passed| passed).count() as u64;
         Plan {
-            refused,
             aggregates: arguments.iter().map(is_struct).collect(),
             sorted,
             slots,
@@ -177,8 +172,7 @@ unsafe fn plan_at(plan: i64) -> &'static Plan {
     unsafe { &*(plan as usize as *const Plan) }
 }
 
-/// The plan of the signature that `shape` encodes, or 0 when it has a struct or union and this
-/// machine's convention for them is not trusted yet (#1058).
+/// The plan of the signature that `shape` encodes.
 ///
 /// # Safety
 /// `shape` must be a live `int[]` in the encoding [`Reader`] describes.
@@ -194,9 +188,6 @@ pub unsafe extern "C" fn jrt_c_plan(shape: *mut JrtObjectHeader) -> i64 {
             plans.entry(encoded).or_insert(plan)
         }
     };
-    if plan.refused {
-        return 0;
-    }
     std::ptr::from_ref::<Plan>(plan) as i64
 }
 

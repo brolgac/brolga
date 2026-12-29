@@ -144,15 +144,15 @@ int main(void) {
     place("variable: struct {char[3]}", &b3, 3, 32);
     place("variable: int", &word, 4, 40);
 
-    /* Case 3: does an array of no elements stop two floats from being an HFA? brolgac says no. */
+    /* Case 3: does an array of no elements stop two floats from being an HFA? brolgac says yes. */
     struct gapped g = {8.5f, {}, 9.5f};
     memset(&spied, 0, sizeof spied);
     ((void (*)(struct gapped))entry)(g);
     int in_vector_registers = memcmp(&spied.d[0], &g.a, 4) == 0 && memcmp(&spied.d[1], &g.b, 4) == 0;
     printf("%-52s clang: %-19s brolgac: %s%s\n", "struct {float, int[0], float}",
-           in_vector_registers ? "s0 and s1" : "not in s0 and s1", "s0 and s1",
-           in_vector_registers ? "" : "   DIFFERS");
-    differences += !in_vector_registers;
+           in_vector_registers ? "s0 and s1" : "not in s0 and s1", "not in s0 and s1",
+           in_vector_registers ? "   DIFFERS" : "");
+    differences += in_vector_registers;
 
     printf("%d difference(s)\n", differences);
     return differences != 0;
