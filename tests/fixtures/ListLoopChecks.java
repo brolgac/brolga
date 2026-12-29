@@ -182,6 +182,52 @@ public class ListLoopChecks {
         for (int i = 0; i < a.size(); i++) s += ((Item) a.get(i)).value;
         return s;
     }
+    /** Its list is private and always an ArrayList, so the calls of the interface are copied in. */
+    static final class Shelf {
+        private final List<Item> items = new ArrayList<>();
+        int total() {
+            int s = 0;
+            for (int i = 0; i < items.size(); i++) s += items.get(i).value;
+            return s;
+        }
+        /** The size in the loop's test is an old one once the list has shrunk. */
+        int shrinks(int at) {
+            int s = 0;
+            for (int i = 0; i < items.size(); i++) {
+                if (i == at) items.removeLast();
+                s = s * 31 + items.get(i).value;
+            }
+            return s;
+        }
+        /** The limit is the size on one path only. */
+        int chosen(boolean whole, int other) {
+            int limit = whole ? items.size() : other;
+            int s = 0;
+            for (int i = 0; i < limit; i++) s += items.get(i).value;
+            return s;
+        }
+    }
+    static void shelves() {
+        for (int count = 0; count < 4; count++) {
+            for (int form = 0; form < 7; form++) {
+                var shelf = new Shelf();
+                for (int i = 0; i < count; i++) shelf.items.add(i == 2 ? null : new Item(i + 3));
+                try {
+                    System.out.println(switch (form) {
+                        case 0 -> shelf.total();
+                        case 1 -> shelf.shrinks(0);
+                        case 2 -> shelf.shrinks(1);
+                        case 3 -> shelf.chosen(true, 9);
+                        case 4 -> shelf.chosen(false, 1);
+                        case 5 -> shelf.chosen(false, 3);
+                        default -> shelf.chosen(false, -1);
+                    });
+                } catch (RuntimeException e) {
+                    System.out.println(e.getClass().getName());
+                }
+            }
+        }
+    }
     static void kinds() {
         Object[] values = {new Item(3), new Item(5), new Item(8)};
         List<Object> original = Arrays.asList(values);
@@ -200,6 +246,7 @@ public class ListLoopChecks {
     public static void main(String[] args) {
         for (int k = 0; k < 5; k++) for (int f = 0; f < 9; f++) probe(k, f);
         kinds();
+        shelves();
         int[] a = {3, 5, 8};
         for (int n = -1; n <= 4; n++) {
             try {

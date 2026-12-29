@@ -163,6 +163,19 @@ impl<'a> LowerCx<'a> {
         matches!(target, CallTarget::ITable { .. })
     }
 
+    /// Whether the receiver of `call` was proven to implement `interface`. The type-check pass
+    /// leaves the proof right before the call, in place of the receiver check.
+    fn receiver_proven(&self, call: Ptr<Operation>, interface: &str) -> bool {
+        call.deref(self.ctx)
+            .get_prev()
+            .and_then(|op| Operation::get_op::<JavaCastProofCheckOp>(op, self.ctx))
+            .is_some_and(|proof| {
+                proof.target(self.ctx) == interface
+                    && proof.get_operation().deref(self.ctx).get_operand(0)
+                        == call.deref(self.ctx).get_operand(0)
+            })
+    }
+
     fn assert_loadable(&self, class: &str) {
         if let Some(failure) = self.metadata.load_failure_of(class) {
             panic!("a type test, allocation or call names {class}: {failure:?}");
@@ -1135,6 +1148,9 @@ impl LowerCx<'_> {
                 let call = JrtITableCallOp::new(self.ctx, meta, slot, args, res_ty);
                 if nonnull {
                     call.set_nonnull(self.ctx, true);
+                }
+                if self.receiver_proven(src_op, &interface) {
+                    call.set_entry_proven(self.ctx);
                 }
                 self.emit_call_result(src_op, call, has_res);
             }

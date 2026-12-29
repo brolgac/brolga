@@ -2561,6 +2561,7 @@ impl EmitCranelift for JrtITableCallOp {
                 interface_id,
                 itable_slot,
                 slot,
+                self.is_entry_proven(cx.ctx),
             )?,
             None => emit_itable_lookup(cx, receiver, &interface_meta, slot)?,
         };
@@ -2614,7 +2615,7 @@ fn emit_itable_lookup(
 
 /// Reads the method from the receiver's itable entry at the interface's slot. A null receiver,
 /// a table too short to hold the slot, or an entry for another interface or none, takes the
-/// lookup, which throws as the JVM does.
+/// lookup, which throws as the JVM does. When the entry is `proven`, only null takes the lookup.
 fn emit_itable_entry_load(
     cx: &mut CodegenCx<'_, '_>,
     receiver: ClifValue,
@@ -2622,6 +2623,7 @@ fn emit_itable_entry_load(
     interface_id: u32,
     itable_slot: usize,
     slot: u32,
+    proven: bool,
 ) -> Result<ClifValue, CompilerError> {
     let ptr_ty = cx.ptr_ty();
     let trusted = MemFlagsData::trusted();
@@ -2631,8 +2633,6 @@ fn emit_itable_entry_load(
     let method_off = offset_i32(usize::try_from(slot).expect("a slot fits in usize") * 8);
 
     let meta_bb = cx.builder.create_block();
-    let entry_bb = cx.builder.create_block();
-    let found_bb = cx.builder.create_block();
     let lookup_bb = cx.builder.create_block();
     let merge_bb = cx.builder.create_block();
     cx.builder.set_cold_block(lookup_bb);
@@ -2647,30 +2647,34 @@ fn emit_itable_entry_load(
         .builder
         .ins()
         .load(ptr_ty, trusted, receiver, OBJECT_CLASS_META_OFFSET);
-    let len = cx.builder.ins().load(
-        types::I32,
-        trusted,
-        class_meta,
-        CLASS_META_ITABLE_LEN_OFFSET,
-    );
-    let in_table = emit_slot_in_table(&mut cx.builder, len, itable_slot);
-    cx.builder
-        .ins()
-        .brif(in_table, entry_bb, &[], lookup_bb, &[]);
-
-    cx.builder.switch_to_block(entry_bb);
+    if !proven {
+        let len = cx.builder.ins().load(
+            types::I32,
+            trusted,
+            class_meta,
+            CLASS_META_ITABLE_LEN_OFFSET,
+        );
+        let in_table = emit_slot_in_table(&mut cx.builder, len, itable_slot);
+        let entry_bb = cx.builder.create_block();
+        cx.builder
+            .ins()
+            .brif(in_table, entry_bb, &[], lookup_bb, &[]);
+        cx.builder.switch_to_block(entry_bb);
+    }
     let table = cx
         .builder
         .ins()
         .load(ptr_ty, trusted, class_meta, CLASS_META_ITABLE_OFFSET);
-    let id = cx.builder.ins().load(types::I32, trusted, table, id_off);
-    let hit = cx
-        .builder
-        .ins()
-        .icmp_imm_u(IntCC::Equal, id, i64::from(interface_id));
-    cx.builder.ins().brif(hit, found_bb, &[], lookup_bb, &[]);
-
-    cx.builder.switch_to_block(found_bb);
+    if !proven {
+        let id = cx.builder.ins().load(types::I32, trusted, table, id_off);
+        let hit = cx
+            .builder
+            .ins()
+            .icmp_imm_u(IntCC::Equal, id, i64::from(interface_id));
+        let found_bb = cx.builder.create_block();
+        cx.builder.ins().brif(hit, found_bb, &[], lookup_bb, &[]);
+        cx.builder.switch_to_block(found_bb);
+    }
     let found = if slot == 0 {
         cx.builder.ins().load(
             ptr_ty,

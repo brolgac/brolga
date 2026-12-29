@@ -652,7 +652,7 @@ impl Chain {
 
 /// Follows at most 32 single-predecessor branch arguments. It ends at the function's parameters,
 /// because the lifter's prologue has no predecessor.
-fn forwarded(ctx: &Context, mut value: Value) -> Value {
+pub(super) fn forwarded(ctx: &Context, mut value: Value) -> Value {
     for _ in 0..32 {
         let DefiningEntity::Block(block) = value.defining_entity() else {
             break;
