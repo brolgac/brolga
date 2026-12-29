@@ -45,8 +45,34 @@ public class ForkJoinDelays {
         return first.getClass().getName() + (first instanceof InterruptedException ? "" : " " + first.getMessage());
     }
 
+    /** On a JVM, a wait for the end of a pool asks the pool for its tasks now and then. Ours has to end by itself. */
+    private static final boolean ASKS = !System.getProperty("java.vm.name").equals("brolgac");
+
     private static boolean ends(ForkJoinPool pool) throws InterruptedException {
-        return pool.awaitTermination(20, TimeUnit.SECONDS);
+        for (int second = 0; ASKS && second < 20; second++) {
+            if (pool.awaitTermination(1, TimeUnit.SECONDS)) {
+                return true;
+            }
+            pool.getDelayedTaskCount();
+        }
+        return pool.awaitTermination(ASKS ? 0 : 20, TimeUnit.SECONDS);
+    }
+
+    private static void close(ForkJoinPool pool) {
+        if (ASKS) {
+            Thread asks = new Thread(() -> {
+                try {
+                    while (!pool.awaitTermination(1, TimeUnit.SECONDS)) {
+                        pool.getDelayedTaskCount();
+                    }
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            asks.setDaemon(true);
+            asks.start();
+        }
+        pool.close();
     }
 
     private static void await(CountDownLatch latch) {
@@ -216,7 +242,7 @@ public class ForkJoinDelays {
 
         ForkJoinPool closed = new ForkJoinPool(1);
         ScheduledFuture<Integer> waited = closed.schedule(() -> 8, 40, MS);
-        closed.close();
+        close(closed);
         System.out.println("close waits: " + waited.state() + " " + closed.isTerminated());
 
         ForkJoinPool busy = new ForkJoinPool(1);
