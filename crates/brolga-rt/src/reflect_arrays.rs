@@ -17,7 +17,7 @@ use crate::{
     CLASS_CLASS_META,
     gc::{
         CLASS_FLAG_ARRAY, CLASS_FLAG_INTERFACE, CLASS_FLAG_REF_ARRAY, ClassMeta, ITABLE_HOLE,
-        JrtClassHeader, JrtObjectHeader, add_class_object, jrt_alloc_array, throw_out_of_memory,
+        JrtClassHeader, JrtObjectHeader, Refused, add_class_object, jrt_alloc_array,
     },
     throw_guard::enter_runtime_entry,
 };
@@ -178,7 +178,7 @@ unsafe fn build(component: *const ClassMeta, template: *const ClassMeta, id: u32
     Some(Built(record))
 }
 
-/// The record of the arrays of `component`, or `None` without memory or an id for it.
+/// The record of the arrays of `component`, or what refused the memory or an id for it.
 ///
 /// A record built here has its `Class` object already, so that nothing asked of it later has to
 /// allocate one.
@@ -188,7 +188,7 @@ unsafe fn build(component: *const ClassMeta, template: *const ClassMeta, id: u32
 unsafe fn record_of(
     component: *const ClassMeta,
     table: *const ArrayRecords,
-) -> Option<*const ClassMeta> {
+) -> Result<*const ClassMeta, Refused> {
     // No step here panics: a panic's source location would be linked into programs that make no
     // array this way.
     RELEASE.get_or_init(|| release);
@@ -196,26 +196,28 @@ unsafe fn record_of(
     let records = match &mut *held {
         Some(records) => records,
         // SAFETY: The caller's guarantee is `emitted`'s.
-        none => none.insert(unsafe { emitted(table) }?),
+        none => none.insert(unsafe { emitted(table) }.ok_or(Refused::Host)?),
     };
     if let Some(&record) = records.by_component.get(&component.addr()) {
-        return Some(record);
+        return Ok(record);
     }
     if records.next_id >= END_BUILT_ID {
-        return None;
+        return Err(Refused::Host);
     }
-    records.by_component.try_reserve(1).ok()?;
-    records.built.try_reserve(1).ok()?;
+    records
+        .by_component
+        .try_reserve(1)
+        .map_err(|_| Refused::Host)?;
+    records.built.try_reserve(1).map_err(|_| Refused::Host)?;
     // SAFETY: The caller guarantees `component`, and the template is an emitted array record.
-    let built = unsafe { build(component, records.template, records.next_id) }?;
+    let built = unsafe { build(component, records.template, records.next_id) };
+    let built = built.ok_or(Refused::Host)?;
     let record = built.0.as_ptr().cast_const();
-    if !add_class_object(CLASS_CLASS_META.get(), record) {
-        return None;
-    }
+    add_class_object(CLASS_CLASS_META.get(), record)?;
     records.next_id += 1;
     records.built.push(built);
     records.by_component.insert(component.addr(), record);
-    Some(record)
+    Ok(record)
 }
 
 /// Makes the next built record take `id`.
@@ -251,9 +253,12 @@ pub unsafe extern "C" fn jrt_reflect_new_array(
     // SAFETY: `component` is a `Class` object, whose record lasts as long as the program, and
     // `table` is the program's. The lock is released before the array's allocation.
     let record = unsafe { record_of((*component.cast::<JrtClassHeader>()).target_meta, table) };
-    let Some(record) = record else {
-        throw_out_of_memory();
-        return ptr::null_mut();
+    let record = match record {
+        Ok(record) => record,
+        Err(refused) => {
+            refused.throw();
+            return ptr::null_mut();
+        }
     };
     // SAFETY: The record is a valid array record.
     unsafe { jrt_alloc_array(record, length) }

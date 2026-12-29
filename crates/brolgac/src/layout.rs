@@ -104,6 +104,8 @@ pub struct ClassLayout {
     pub origin: ClassOrigin,
     pub is_interface: bool,
     pub is_enum: bool,
+    /// Whether marking may trace the inherited soft referent.
+    pub is_soft_reference: bool,
     /// What `Class.getModifiers()` reports for the class.
     pub modifiers: u16,
     /// The subtype ids of the class and its subclasses, or an interface's own id. A class that
@@ -811,6 +813,8 @@ impl ProgramLayout {
             origin: info.origin,
             is_interface: info.is_interface,
             is_enum,
+            is_soft_reference: info.name == "java/lang/ref/SoftReference"
+                || parent_layout.is_some_and(|p| p.is_soft_reference),
             modifiers: info.modifiers,
             interval,
             fields,

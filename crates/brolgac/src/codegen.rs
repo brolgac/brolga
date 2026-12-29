@@ -1688,11 +1688,19 @@ fn emit_class_meta<M: Module>(
         offset_of!(ClassMeta, name_len),
         cls.class_name.len() as u64,
     );
-    write_le_u32(
-        &mut bytes,
-        offset_of!(ClassMeta, elem_size),
-        signature_record,
-    );
+    write_le_u32(&mut bytes, offset_of!(ClassMeta, elem_size), {
+        assert_eq!(
+            signature_record & brolga_rt::gc::CLASS_SOFT_REFERENCE,
+            0,
+            "signature record fits below the soft reference marker"
+        );
+        signature_record
+            | if cls.is_soft_reference {
+                brolga_rt::gc::CLASS_SOFT_REFERENCE
+            } else {
+                0
+            }
+    });
     write_le_u32(
         &mut bytes,
         offset_of!(ClassMeta, instance_size),

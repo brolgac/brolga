@@ -754,6 +754,21 @@ pub(crate) fn throw_vm_error(
     fallback_name: &str,
     msg: Option<fmt::Arguments<'_>>,
 ) {
+    // "All soft references to softly-reachable objects are guaranteed to have been cleared
+    // before the virtual machine throws an OutOfMemoryError."
+    if meta == runtime_class_meta(|m| m.oom) {
+        gc::clear_soft_before_oom();
+    }
+    raise_vm_error(meta, fallback_name, msg);
+}
+
+/// [`throw_vm_error`] without its clearing of soft references, for a caller that has cleared
+/// them.
+pub(crate) fn raise_vm_error(
+    meta: *const ClassMeta,
+    fallback_name: &str,
+    msg: Option<fmt::Arguments<'_>>,
+) {
     gc::uncounted_allocations(|| throw_builtin_with_msg(meta, fallback_name, msg));
     let exc = get_pending_exception();
     // SAFETY: `exc` is the `Throwable` just thrown, which holds both flags at their offsets.
@@ -763,8 +778,13 @@ pub(crate) fn throw_vm_error(
     }
 }
 
+/// Throws a Java exception. An `OutOfMemoryError` that the program throws clears no soft
+/// reference: the virtual machine does not throw it.
+///
+/// # Safety
+/// `exc` must be null or a live `Throwable` with a live class record.
 #[unsafe(no_mangle)]
-pub extern "C" fn jrt_throw(exc: *mut JrtObjectHeader) {
+pub unsafe extern "C" fn jrt_throw(exc: *mut JrtObjectHeader) {
     let _entry = enter_runtime_entry!(jrt_throw);
     if exc.is_null() {
         throw_null_reference();
@@ -906,7 +926,7 @@ pub extern "C" fn jrt_check_startup_exception() {
         let flag = (exc as *const u8).add(THROWABLE_SUPPRESSION_DISABLED_OFFSET) as *const i32;
         ((*exc).class_meta, *flag != 0)
     };
-    // Only `throw_vm_error` raises an exact heap or stack error with suppression disabled.
+    // Only the runtime raises an exact heap or stack error with suppression disabled.
     if !suppression_disabled {
         return;
     }

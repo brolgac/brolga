@@ -43,18 +43,6 @@ public class ExplanationReplacements {
         public void close() { System.out.println("closed"); }
     }
 
-    // BEGIN replacement: References
-    static void exampleReferences() throws Exception {
-        LinkedHashMap<String, String> cache = new LinkedHashMap<>() {
-            protected boolean removeEldestEntry(Map.Entry<String, String> eldest) { return size() > 1; }
-        };
-        cache.put("a", "1"); cache.put("b", "2"); System.out.println(cache.size());
-        try (Closer c = new Closer()) { System.out.println("open"); }
-        HashMap<String, String> attached = new HashMap<>();
-        attached.put("key", "data"); attached.remove("key"); System.out.println(attached.size());
-    }
-    // END replacement: References
-
     // BEGIN replacement: ClassMetadata
     static void exampleClassMetadata() throws Exception {
         Class<?> type = String.class;
@@ -354,7 +342,6 @@ public class ExplanationReplacements {
     // END replacement: SecureRandom
 
     public static void main(String[] args) throws Exception {
-        exampleReferences();
         exampleClassMetadata();
         exampleResourceURLs();
         exampleGenericSignatures();

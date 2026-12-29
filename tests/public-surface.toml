@@ -628,7 +628,6 @@ names = [
     "PreviewClassFile",
     "ProcessExecution",
     "RedefinesBuiltinClass",
-    "References",
     "Reflection",
     "ReservedMethodName",
     "ReservedPackage",

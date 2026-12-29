@@ -833,6 +833,7 @@ fn no_runtime_entry_allocates_more_than_its_table_entry_says() {
             &[
                 "made_once_string",
                 "throw_vm_error",
+                "raise_vm_error",
                 "call_object_to_string",
             ],
         )

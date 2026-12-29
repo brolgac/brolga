@@ -589,15 +589,11 @@ note = "`Cleaner` with both forms of `create`, `register` and `Cleanable.clean`.
 fixtures = ["CleanerContract", "CleanerCollected", "CleanerExit", "CleanerEnds", "CleanerNeverBlocks"]
 
 [[runtime]]
-covers = { packages = ["java/lang/ref"] }
-explain_name = "References"
 name = "Soft references"
-status = "missing"
-size = "M"
-library_issues = [127]
-decision = "0153"
-note = "`SoftReference` does not exist (deferred past 0.1 by decision 0153)."
-probes = [{ file = "SoftReferences", finding = { type = "UnresolvedClass", class = "java/lang/ref/SoftReference" } }]
+status = "supported"
+note = "`SoftReference` with both constructors and the inherited reference and queue operations, including subclasses. Strongly reachable referents stay. What only soft references keep may fill half of the room that the rest of the program leaves under the maximum heap, and the least recently used references are cleared first. A refused allocation lowers that share in steps and clears all of them only before an `OutOfMemoryError`. Every other `OutOfMemoryError` the runtime raises clears them first. One that the program or a library throws with `throw` clears nothing, as on the JVM."
+fixtures = ["SoftReferenceContract", "SoftReferenceOom", "SoftReferenceReclaim", "SoftReferenceRaise", "SoftReferenceLimit"]
+tests = ["crates/brolgac/tests/differential/runtime/references.rs::an_oom_error_that_java_code_throws_clears_no_soft_reference", "crates/brolga-rt/src/gc/references/tests.rs::every_other_error_the_runtime_raises_clears_soft_targets_once", "crates/brolgac/tests/differential/runtime/references.rs::soft_references_obey_the_reference_contract", "crates/brolga-rt/src/gc/references/tests.rs::pressure_clears_all_reverse_strong_chains_but_keeps_strong_referents", "crates/brolga-rt/src/gc/references/tests.rs::system_refusal_clears_soft_targets_before_retry_and_before_oom", "crates/brolga-rt/src/gc/references/tests.rs::growing_strong_data_evicts_in_steps_without_emptying_the_cache", "crates/brolga-rt/src/gc/references/tests.rs::unknown_maximum_keeps_soft_data_without_reading_physical_memory", "crates/brolga-rt/src/gc/references/tests.rs::recent_entries_survive_and_shared_targets_count_once", "crates/brolga-rt/src/gc/references/tests.rs::a_get_after_a_successful_pressure_retry_is_used_by_the_next_collection", "crates/brolga-rt/src/gc/references/tests.rs::an_oversized_recent_entry_does_not_discard_an_older_entry_that_fits"]
 
 [[runtime]]
 name = "`Class` metadata queries and `ClassValue`"
@@ -1918,6 +1914,15 @@ decision = "0210"
 quote = "as defined by the ToASCII operation of RFC 3490."
 page = "java.base/java/net/IDN.html"
 tests = ["crates/brolgac/tests/differential/io.rs::idn_differs_from_openjdk_where_intended"]
+
+[[difference]]
+row = "Soft references"
+category = "allowed"
+text = "Soft references are cleared at other times than on OpenJDK. What only they keep may fill half of the room that the rest of the program leaves under the maximum heap. The least recently used are cleared first, and all of them before an `OutOfMemoryError`. An `OutOfMemoryError` that the runtime raises for an array or a string over its length limit clears them too, where OpenJDK keeps them. One that code throws with `throw` clears nothing on either."
+decision = "0253"
+quote = "Otherwise no constraints are placed upon the time at which a soft reference will be cleared"
+page = "java.base/java/lang/ref/SoftReference.html"
+tests = ["crates/brolgac/tests/differential/runtime/references.rs::soft_references_are_cleared_before_a_length_limit_error", "crates/brolga-rt/src/gc/references/tests.rs::growing_strong_data_evicts_in_steps_without_emptying_the_cache"]
 
 [[difference]]
 row = "TCP sockets"

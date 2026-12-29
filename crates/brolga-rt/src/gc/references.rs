@@ -2,8 +2,8 @@
 //! points `Reference` calls.
 //!
 //! The rule is that a referent left unmarked by marking has its reference cleared before its
-//! slot is reused. `referent` is not among a class's reference offsets, so marking never follows
-//! it. Compiled code never loads or stores it, so an address it holds reaches a program only
+//! slot is reused. `referent` is not among a class's reference offsets; only the soft retention
+//! phase follows it. Compiled code never loads or stores it; a referent reaches a program only
 //! through [`jrt_reference_get`], whose result the stack maps root.
 
 use super::*;
@@ -26,6 +26,77 @@ pub const REFERENCE_QUEUE_OFFSET: usize = offset_of!(JrtReferenceHeader, queue);
 /// The entries a list keeps room for however few it holds.
 const LIST_KEPT: usize = if cfg!(test) { 4 } else { 64 };
 
+/// Sixteen age buckets keep ordering linear and need no scratch allocation. Uses older
+/// than fifteen collections tie; uses within a collection tie too.
+const AGE_BUCKETS: usize = 16;
+/// Exists only during a transactional soft closure, never at sweep or ordinary marking.
+const SLOT_TRIAL: u8 = 2;
+
+/// The part of the maximum heap that the log of one trial may take while the heap is full. One
+/// entry may hold a whole cache, and then its log has a place for each object in it.
+const SOFT_LOG_SHARE: usize = 16;
+/// Half of the room left by strong objects is the initial cache budget.
+const SOFT_SHARE: usize = 2;
+/// Refusal retries halve the ordinary budget three times, then use zero: four pressure passes.
+pub(super) const PRESSURE_STEPS: u32 = 4;
+static SOFT_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[repr(C)]
+struct JrtSoftReferenceHeader {
+    reference: JrtReferenceHeader,
+    used: u64,
+}
+
+pub const SOFT_REFERENCE_USED_OFFSET: usize = offset_of!(JrtSoftReferenceHeader, used);
+
+fn touch(reference: *mut JrtObjectHeader) {
+    // SAFETY: Callers pass a live SoftReference, whose field is runtime-written.
+    unsafe {
+        write_field(
+            reference,
+            SOFT_REFERENCE_USED_OFFSET,
+            SOFT_EPOCH.load(Ordering::Relaxed),
+        )
+    };
+}
+
+fn age(reference: *mut JrtObjectHeader) -> usize {
+    if !is_soft(reference) {
+        return AGE_BUCKETS - 1;
+    }
+    // SAFETY: This live registration is a SoftReference or subclass.
+    let used = unsafe { (*reference.cast::<JrtSoftReferenceHeader>()).used };
+    SOFT_EPOCH
+        .load(Ordering::Relaxed)
+        .wrapping_sub(used)
+        .min((AGE_BUCKETS - 1) as u64) as usize
+}
+
+/// In-place counting partition; each swap fills a bucket slot, bounding swaps by registrations.
+fn order(references: &mut [*mut JrtObjectHeader]) {
+    let mut ends = [0; AGE_BUCKETS];
+    for &r in references.iter() {
+        ends[age(r)] += 1;
+    }
+    let mut next = [0; AGE_BUCKETS];
+    for i in 1..AGE_BUCKETS {
+        ends[i] += ends[i - 1];
+    }
+    next[1..].copy_from_slice(&ends[..AGE_BUCKETS - 1]);
+    for bucket in 0..AGE_BUCKETS {
+        while next[bucket] < ends[bucket] {
+            let at = next[bucket];
+            let dest = age(references[at]);
+            if dest == bucket {
+                next[bucket] += 1;
+            } else {
+                references.swap(at, next[dest]);
+                next[dest] += 1;
+            }
+        }
+    }
+}
+
 /// The collector's lists. Neither is a root by itself; their capacity counts as heap storage.
 ///
 /// `pending.capacity() >= pending.len() + registered.len()` always holds, so that a collection
@@ -35,6 +106,14 @@ pub(super) struct References {
     pub(super) paths: Option<&'static ReferencePaths>,
     /// Constructed references whose referent was not null when they were last looked at.
     registered: Vec<*mut JrtObjectHeader>,
+    /// Whether a registration may retain a soft target.
+    pub(super) has_soft: bool,
+    /// A pressure pass traces only strong fields.
+    pub(super) clear_soft: bool,
+    /// Refusal pressure for the current allocation only.
+    pub(super) pressure: u32,
+    /// Object bytes retained only softly by the last collection.
+    pub(super) soft_bytes: usize,
     /// References a collection cleared, waiting for Java code to move them to their queues.
     pending: Vec<*mut JrtObjectHeader>,
 }
@@ -44,6 +123,10 @@ impl References {
         Self {
             paths: None,
             registered: Vec::new(),
+            has_soft: false,
+            clear_soft: false,
+            pressure: 0,
+            soft_bytes: 0,
             pending: Vec::new(),
         }
     }
@@ -87,8 +170,47 @@ fn process(state: &mut GcState, worklist: &mut Worklist, peak: &mut usize) {
         pending.capacity() - pending.len() >= state.references.registered.len(),
         "every registered reference has room to be pending"
     );
-    // Marking what is pending can mark referents, so it comes before any reference is cleared.
-    keep_pending(state, &mut pending, worklist, peak);
+    state.references.soft_bytes = 0;
+    let retaining = state.references.has_soft && !state.references.clear_soft;
+    // Pending references reachable without soft links belong to the strong baseline.
+    keep_pending::<false>(state, &mut pending, worklist, peak);
+    if retaining {
+        let strong = marked_bytes(state);
+        let budget = if state.heap_max == usize::MAX {
+            // When memory discovery fails, retain until an actual refusal.
+            usize::MAX
+        } else {
+            (state.heap_max.saturating_sub(strong) / SOFT_SHARE) >> state.references.pressure
+        };
+        order(&mut state.references.registered);
+        let mut closure = Closure::new(
+            budget,
+            worklist
+                .capacity_limit
+                .max(state.heap_max / SOFT_LOG_SHARE / size_of::<*mut JrtObjectHeader>()),
+            std::mem::take(&mut worklist.stack),
+        );
+        // Entries that share data too large for the budget walk it again each time. Together
+        // they may walk as much as everything that is kept, and what is left then goes.
+        let failing = strong + budget.min(state.backing_bytes());
+        for &reference in &state.references.registered {
+            if closure.wasted > failing {
+                break;
+            }
+            if is_marked(reference) && is_soft(reference) {
+                // SAFETY: Marked registrations are live references.
+                closure.retain(unsafe { fields(reference) }.0);
+            }
+        }
+        state.references.soft_bytes = closure.retained;
+        closure.log.clear();
+        worklist.stack = closure.log;
+        SOFT_EPOCH.fetch_add(1, Ordering::Relaxed);
+    }
+    // A queue that a soft reference keeps also keeps its pending references. They are outside
+    // the budget, because looking for them at every entry would take the product of both lists.
+    let kept = keep_pending::<false>(state, &mut pending, worklist, peak);
+    pending.truncate(kept);
     let registered = &mut state.references.registered;
     registered.retain(|&reference| {
         if !is_marked(reference) {
@@ -116,23 +238,144 @@ fn process(state: &mut GcState, worklist: &mut Worklist, peak: &mut usize) {
         }
         false
     });
+    state.references.has_soft = state.references.has_soft && registered.iter().any(|&r| is_soft(r));
     let needed = pending.len() + registered.len();
     cut(registered, registered.len());
     cut(&mut pending, needed);
     state.references.pending = pending;
 }
 
-/// Keeps the pending references that are reachable or whose queue is, and marks them. The others
-/// can never be polled, so they go: a queue dropped with its references does not keep them.
+/// Follows one soft referent at a time and marks what it keeps, or nothing when that doesn't fit.
+/// The log holds the marks of the current trial. An entry also doesn't fit when the log can't
+/// grow, because then memory is short.
+struct Closure {
+    log: Vec<*mut JrtObjectHeader>,
+    retained: usize,
+    remaining: usize,
+    capacity_limit: usize,
+    /// Bytes walked by trials that failed.
+    wasted: usize,
+}
+
+impl Closure {
+    fn new(budget: usize, capacity_limit: usize, log: Vec<*mut JrtObjectHeader>) -> Self {
+        Self {
+            log,
+            retained: 0,
+            remaining: budget,
+            capacity_limit,
+            wasted: 0,
+        }
+    }
+
+    fn add(&mut self, object: *mut JrtObjectHeader) -> bool {
+        if object.is_null() || is_marked(object) {
+            return true;
+        }
+        // SAFETY: Unmarked referents are live until this pass sweeps.
+        let bytes = unsafe {
+            let header = payload_to_header(object);
+            match (*header).kind {
+                HEAP_KIND_SLAB => usize::from((*header).size),
+                HEAP_KIND_LARGE | HEAP_KIND_RESERVE_LARGE => (*large_prefix(header)).size,
+                kind => panic!("a soft object has invalid heap kind {kind}"),
+            }
+        };
+        if bytes > self.remaining {
+            return false;
+        }
+        if self.log.len() == self.log.capacity() {
+            let room = (2 * self.log.len()).max(64).min(self.capacity_limit);
+            if room <= self.log.len() || self.log.try_reserve_exact(room - self.log.len()).is_err()
+            {
+                return false;
+            }
+        }
+        #[cfg(test)]
+        tests::WALKED.set(tests::WALKED.get() + 1);
+        self.log.push(object);
+        self.remaining -= bytes;
+        // SAFETY: Trial state is private to this closure and is restored before ordinary marking.
+        unsafe {
+            (*payload_to_header(object)).state = SLOT_TRIAL;
+        }
+        true
+    }
+
+    fn children(&mut self, object: *mut JrtObjectHeader) -> bool {
+        // SAFETY: The trial log contains marked live objects with valid class metadata.
+        unsafe {
+            let meta = &*(*object).class_meta;
+            if meta.flags & CLASS_FLAG_ARRAY != 0 {
+                if meta.flags & CLASS_FLAG_REF_ARRAY != 0 {
+                    let array = &*object.cast::<JrtArrayHeader>();
+                    let elements = object
+                        .cast::<u8>()
+                        .add(ARRAY_PAYLOAD_OFFSET)
+                        .cast::<*mut JrtObjectHeader>();
+                    for i in 0..array.length.max(0) as usize {
+                        if !self.add(*elements.add(i)) {
+                            return false;
+                        }
+                    }
+                }
+            } else if meta.flags & CLASS_FLAG_STRING == 0 {
+                for i in 0..meta.ref_field_count as usize {
+                    let offset = *meta.ref_offsets.add(i) as usize;
+                    if !self.add(
+                        *object
+                            .cast::<u8>()
+                            .add(offset)
+                            .cast::<*mut JrtObjectHeader>(),
+                    ) {
+                        return false;
+                    }
+                }
+                if meta.elem_size & CLASS_SOFT_REFERENCE != 0 && !self.add(fields(object).0) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn retain(&mut self, object: *mut JrtObjectHeader) {
+        self.log.clear();
+        let before = self.remaining;
+        let mut fits = self.add(object);
+        let mut scanned = 0;
+        while fits && scanned < self.log.len() {
+            fits = self.children(self.log[scanned]);
+            scanned += 1;
+        }
+        let final_state = if fits { SLOT_MARKED } else { SLOT_UNMARKED };
+        for &object in &self.log {
+            // SAFETY: The log holds exactly the objects this trial marked.
+            unsafe {
+                (*payload_to_header(object)).state = final_state;
+            }
+        }
+        let walked = before - self.remaining;
+        if fits {
+            self.retained += walked;
+        } else {
+            self.wasted = self.wasted.saturating_add(walked);
+            self.remaining = before;
+        }
+    }
+}
+
+/// Moves reachable pending references, or those with reachable queues, to the front and marks
+/// them. Returns the kept prefix; the caller drops the rest after the soft closure.
 ///
 /// Each pass but the last keeps at least one more, so there are at most as many passes as
 /// pending references.
-fn keep_pending(
+fn keep_pending<const SOFT: bool>(
     state: &GcState,
-    pending: &mut Vec<*mut JrtObjectHeader>,
+    pending: &mut [*mut JrtObjectHeader],
     worklist: &mut Worklist,
     peak: &mut usize,
-) {
+) -> usize {
     let mut kept = 0;
     loop {
         let before = kept;
@@ -151,10 +394,27 @@ fn keep_pending(
         if kept == before {
             break;
         }
-        worklist.drain(peak);
-        trace_overflowed(state, worklist, peak);
+        worklist.drain::<SOFT>(peak);
+        trace_overflowed::<SOFT>(state, worklist, peak);
     }
-    pending.truncate(kept);
+    kept
+}
+
+/// Counts marked objects with the same header and large-prefix accounting as the sweep.
+fn marked_bytes(state: &GcState) -> usize {
+    let mut bytes = 0;
+    for_each_marked_object(state, |object| {
+        // SAFETY: The walk supplies live objects whose kind identifies their allocation.
+        unsafe {
+            let header = payload_to_header(object);
+            bytes += match (*header).kind {
+                HEAP_KIND_SLAB => usize::from((*header).size),
+                HEAP_KIND_LARGE | HEAP_KIND_RESERVE_LARGE => (*large_prefix(header)).size,
+                other => panic!("a marked object has invalid heap kind {other}"),
+            };
+        }
+    });
+    bytes
 }
 
 /// Gives back a list's room after it has emptied out, keeping at least `needed` places. A smaller
@@ -170,11 +430,17 @@ fn cut(list: &mut Vec<*mut JrtObjectHeader>, needed: usize) {
     }
 }
 
+/// Whether the compiler marked this reference class as soft, including subclasses.
+fn is_soft(reference: *mut JrtObjectHeader) -> bool {
+    // SAFETY: Every registration is a live reference until this collection sweeps it.
+    unsafe { (*(*reference).class_meta).elem_size & CLASS_SOFT_REFERENCE != 0 }
+}
+
 /// Whether marking reached `obj`.
 fn is_marked(obj: *mut JrtObjectHeader) -> bool {
     // SAFETY: `obj` is a payload of this heap, which has a header whatever its state.
     match unsafe { (*payload_to_header(obj)).state } {
-        SLOT_MARKED => true,
+        SLOT_MARKED | SLOT_TRIAL => true,
         SLOT_UNMARKED => false,
         state => panic!("a reference holds a corrupted or swept object (state={state:#x})"),
     }
@@ -236,9 +502,26 @@ pub unsafe extern "C" fn jrt_reference_init(
             collect_now();
         }
         if !reserve() {
-            collect_now();
-            if !reserve() {
-                throw_out_of_memory();
+            let mut reserved = false;
+            for pressure in 1..=PRESSURE_STEPS {
+                let clearing = pressure == PRESSURE_STEPS || with_gc(|s| s.heap_max == usize::MAX);
+                if clearing {
+                    collect_clearing_soft();
+                } else {
+                    with_gc(|s| s.references.pressure = pressure);
+                    collect_now();
+                    with_gc(|s| s.references.pressure = 0);
+                }
+                if reserve() {
+                    reserved = true;
+                    break;
+                }
+                if clearing {
+                    break;
+                }
+            }
+            if !reserved {
+                throw_out_of_memory_after_clearing();
                 return;
             }
         }
@@ -248,6 +531,11 @@ pub unsafe extern "C" fn jrt_reference_init(
             // SAFETY: A live `Reference` holds `referent` at this offset.
             unsafe { write_field(reference, REFERENCE_REFERENT_OFFSET, referent) };
             state.references.paths = Some(paths);
+            let soft = is_soft(reference);
+            if soft {
+                touch(reference);
+            }
+            state.references.has_soft |= soft;
             state.references.registered.push(reference);
         });
     });
@@ -263,6 +551,9 @@ pub unsafe extern "C" fn jrt_reference_get(
 ) -> *mut JrtObjectHeader {
     // SAFETY: The caller gives a live `Reference`.
     let (referent, _) = unsafe { fields(reference) };
+    if is_soft(reference) {
+        touch(reference);
+    }
     if !referent.is_null() && stressed() {
         // SAFETY: `referent` is a payload of this heap.
         let state = unsafe { (*payload_to_header(referent)).state };
