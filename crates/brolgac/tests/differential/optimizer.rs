@@ -28,13 +28,9 @@ fn composed_callbacks_preserve_calls_exceptions_and_class_identity() {
     assert_fixture_parity_all_modes("ComposedCallbacks", &[]);
 }
 
-/// In `gaps/` because javac's `$deserializeLambda$` calls `SerializedLambda`, which only
-/// deserialization reaches.
 #[test]
 fn sorts_with_composed_comparators_are_copied_and_behave_as_on_the_jvm() {
-    let workdir = TempDir::new().expect("failed to create temp dir");
-    compile_java_stages(&[vec![fixture("gaps/ShapeCopies.java")]], workdir.path());
-    let (_, opt) = assert_class_dir_parity_all_modes(workdir.path(), "ShapeCopies", &[], None);
+    let (_, opt) = assert_fixture_parity_all_modes("ShapeCopies", &[]);
     if optimizer_runs() {
         assert_eq!(opt.opt_stats.shape_copies, 4, "{:?}", opt.opt_stats);
     }
@@ -220,7 +216,7 @@ fn a_capture_that_changes_during_a_copied_sort_is_caught_at_a_load_check() {
 #[test]
 fn copies_of_the_sort_leave_the_performance_report_as_it_is() {
     for (source, entry) in [
-        ("gaps/ShapeCopies.java", "ShapeCopies"),
+        ("ShapeCopies.java", "ShapeCopies"),
         ("ShapeCategory.java", "ShapeCategory"),
     ] {
         let (_workdir, binaries) = javac_with_stdlib(&[fixture(source)]);
@@ -3645,7 +3641,8 @@ fn without_load_checks(ir: &str) -> String {
 /// renamed by first appearance, since the checks change the order in which scalar replacement
 /// creates values.
 fn assert_only_fact_checks_added(trust: &str, trap: &str, fixture: &str) {
-    const FACT_CHECKS: [&str; 10] = [
+    const FACT_CHECKS: [&str; 11] = [
+        "jrt.condition_check",
         "java.init_class_check",
         "jrt.init_class_check",
         "java.param_fact_check",
@@ -5424,4 +5421,36 @@ fn loop_type_guards_keep_narrowed_loads_behind_their_checks() {
 #[test]
 fn loop_loads_stay_behind_writes_initializers_and_earlier_exceptions() {
     assert_fixture_parity_all_modes("LoopLoadLimits", &[]);
+}
+
+#[test]
+fn constant_floating_comparisons_and_clamp_bounds_match_the_jvm() {
+    assert_fixture_parity_all_modes("ConstantFloatCompare", &[]);
+}
+
+#[test]
+fn comparisons_answered_by_a_branch_hold_only_where_it_does() {
+    let (_, opt) = assert_fixture_parity_keeping_every_body("AnsweredComparisons");
+    if optimizer_runs() {
+        for method in ["_choice_", "_zero_", "_constants_", "_versioned_"] {
+            let body = extract_func_ir(opt.jrt_ir(), method);
+            assert!(body.contains("jrt.condition_check"), "{body}");
+        }
+        // Its first condition is followed by more than the pass remembers.
+        let deep = extract_func_ir(opt.jrt_ir(), "_deep_");
+        assert!(!deep.contains("jrt.condition_check"), "{deep}");
+    }
+}
+
+#[test]
+fn list_loop_comparisons_keep_overflow_mutation_casts_and_handlers() {
+    let (_, opt) = assert_fixture_parity_keeping_every_body("ListLoopChecks");
+    if optimizer_runs() {
+        let unit = extract_func_ir(opt.jrt_ir(), "_unit_");
+        assert!(unit.contains("jrt.condition_check"), "{unit}");
+        for method in ["_wraps_", "_negative_"] {
+            let body = extract_func_ir(opt.jrt_ir(), method);
+            assert!(!body.contains("jrt.condition_check"), "{body}");
+        }
+    }
 }

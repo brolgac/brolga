@@ -22,7 +22,6 @@ use std::{
     fs,
     mem::{offset_of, size_of},
     num::NonZeroUsize,
-    os::unix::ffi::OsStringExt,
     path::Path,
     sync::{Arc, Mutex, atomic::AtomicPtr},
 };
@@ -270,6 +269,9 @@ impl ObjectTarget {
         target_cpu: TargetCpu,
         verify_codegen: VerifyCodegen,
     ) -> Result<Self, CompilerError> {
+        if cfg!(windows) {
+            return Self::windows_x64(target_cpu, verify_codegen);
+        }
         Ok(Self {
             isa: build_object_isa(target_cpu, verify_codegen)?,
             platform: platform::host(),
@@ -283,7 +285,7 @@ impl ObjectTarget {
     ) -> Result<Self, CompilerError> {
         match platform::selected() {
             platform::Target::Host => Self::host(target_cpu, verify_codegen),
-            platform::Target::WindowsX64 => Self::windows_x64(verify_codegen),
+            platform::Target::WindowsX64 => Self::windows_x64(target_cpu, verify_codegen),
             platform::Target::WindowsArm64 => Self::windows_arm64(verify_codegen),
         }
     }
@@ -303,15 +305,27 @@ impl ObjectTarget {
         })
     }
 
-    /// Windows on x86-64, at the baseline level whatever the machine the compiler runs on has.
-    fn windows_x64(verify_codegen: VerifyCodegen) -> Result<Self, CompilerError> {
-        let codegen_error = |e| CompilerError::Codegen(format!("{e}"));
-        let mut builder =
-            cranelift_codegen::isa::lookup_by_name(&platform::Target::WindowsX64.name())
-                .map_err(codegen_error)?;
-        builder
-            .enable(TargetCpu::Baseline.name())
-            .map_err(|e| CompilerError::Codegen(e.to_string()))?;
+    /// Windows on x86-64.
+    ///
+    /// # Panics
+    /// On [`TargetCpu::Native`] when the compiler runs on another system.
+    fn windows_x64(
+        target_cpu: TargetCpu,
+        verify_codegen: VerifyCodegen,
+    ) -> Result<Self, CompilerError> {
+        let builder = match target_cpu {
+            TargetCpu::Baseline => {
+                let mut builder =
+                    cranelift_codegen::isa::lookup_by_name(&platform::Target::WindowsX64.name())
+                        .map_err(|e| CompilerError::Codegen(e.to_string()))?;
+                builder
+                    .enable(target_cpu.name())
+                    .map_err(|e| CompilerError::Codegen(e.to_string()))?;
+                builder
+            }
+            TargetCpu::Native if cfg!(windows) => target_cpu.isa_builder()?,
+            TargetCpu::Native => panic!("a build for another machine is a baseline one"),
+        };
         Ok(Self {
             isa: builder
                 .finish(windows_flags(verify_codegen, "true")?)
@@ -359,8 +373,15 @@ fn windows_flags(
     is_pic: &str,
 ) -> Result<settings::Flags, CompilerError> {
     let mut flag_builder = build_base_flag_builder(verify_codegen)?;
+    flag_builder
+        .set("is_pic", is_pic)
+        .map_err(|e| CompilerError::Codegen(e.to_string()))?;
+    probe_stack(&mut flag_builder)?;
+    Ok(settings::Flags::new(flag_builder))
+}
+
+fn probe_stack(flag_builder: &mut settings::Builder) -> Result<(), CompilerError> {
     for (name, value) in [
-        ("is_pic", is_pic),
         ("enable_probestack", "true"),
         ("probestack_strategy", "inline"),
     ] {
@@ -368,7 +389,7 @@ fn windows_flags(
             .set(name, value)
             .map_err(|e| CompilerError::Codegen(e.to_string()))?;
     }
-    Ok(settings::Flags::new(flag_builder))
+    Ok(())
 }
 
 fn object_flags(verify_codegen: VerifyCodegen) -> Result<settings::Flags, CompilerError> {
@@ -393,6 +414,9 @@ fn build_jit_isa(verify_codegen: VerifyCodegen) -> Result<Arc<dyn TargetIsa>, Co
     flag_builder
         .set("is_pic", is_pic)
         .map_err(|e| CompilerError::Codegen(e.to_string()))?;
+    if cfg!(windows) {
+        probe_stack(&mut flag_builder)?;
+    }
     let isa_builder =
         cranelift_native::builder().map_err(|e| CompilerError::Codegen(e.to_string()))?;
     isa_builder
@@ -666,7 +690,7 @@ pub(crate) fn run_jit_main(
     // C `main` receives the program name first, and the entry code skips it.
     let argv: Vec<CString> = std::iter::once(OsString::from("brolgac"))
         .chain(program_args.iter().cloned())
-        .map(|arg| CString::new(arg.into_vec()).expect("an argument holds no NUL byte"))
+        .map(|arg| CString::new(arg.into_encoded_bytes()).expect("an argument holds no NUL byte"))
         .collect();
     let argv_ptrs: Vec<*const c_char> = argv.iter().map(|arg| arg.as_ptr()).collect();
     let argc = i32::try_from(argv.len()).expect("the argument count fits in an i32");

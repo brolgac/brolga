@@ -1130,6 +1130,58 @@ impl JrtDispatchCheckOp {
     }
 }
 
+/// Checks the result of an integer comparison folded by the optimizer. It stays at the
+/// comparison, may be copied or removed with unreachable code, and otherwise never moves.
+#[pliron_op(
+    name = "jrt.condition_check",
+    format = "$0 `==` $jrt_condition_expected",
+    interfaces = [NOpdsInterface<1>, NResultsInterface<0>],
+    attributes = (jrt_condition_expected: BoolAttr),
+)]
+pub struct JrtConditionCheckOp;
+
+impl Verify for JrtConditionCheckOp {
+    fn verify(&self, ctx: &Context) -> PlironResult<()> {
+        let value = self.get_operation().deref(ctx).get_operand(0);
+        if !value
+            .get_type(ctx)
+            .deref(ctx)
+            .downcast_ref::<IntegerType>()
+            .is_some_and(|ty| ty.width() == 32)
+            || self.get_attr_jrt_condition_expected(ctx).is_none()
+        {
+            return verify_err!(
+                self.loc(ctx),
+                "jrt.condition_check needs an i32 and an expected boolean"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl JrtConditionCheckOp {
+    pub fn new(ctx: &mut Context, value: Value, expected: bool) -> Self {
+        let op = Operation::new(
+            ctx,
+            Self::get_concrete_op_info(),
+            vec![],
+            vec![value],
+            vec![],
+            0,
+        );
+        let op = Self { op };
+        op.set_attr_jrt_condition_expected(ctx, BoolAttr::new(expected));
+        op
+    }
+
+    pub fn expected(&self, ctx: &Context) -> bool {
+        self.get_attr_jrt_condition_expected(ctx)
+            .expect("a condition check carries its expected result")
+            .clone()
+            .into()
+    }
+}
+
 /// Checks the value a folded comparison with null knew to be non-null
 /// (`java.nonnull_fold_check`). When proof checks trap, codegen aborts if the value is null;
 /// otherwise it emits nothing.

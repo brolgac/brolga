@@ -23,7 +23,7 @@ use super::common::{
     dies_with_test, extract_func_ir, fixture, fixtures_dir, java_classpath, javac_class_dir,
     javac_command, javac_sources_dir, javac_with_stdlib, jit_arguments, join_rethrowing,
     macos_waits_staticlib, optimizer_runs, run_fixture_natively, run_fixture_natively_with,
-    run_tool, runtime_staticlib, spawn_in_test, stdlib_classes, test_build, under_asan,
+    run_tool, runtime_staticlib, spawn_in_test, stdlib_classes, stdlib_dir, test_build, under_asan,
     under_gc_stress, workspace_root,
 };
 use crate::{
@@ -7763,6 +7763,56 @@ fn loading_a_c_library_matches_openjdk() {
     assert_fixture_parity_all_modes("ForeignCallLoading", &env);
 }
 
+#[test]
+fn library_names_and_refusals_match_openjdk() {
+    assert_fixture_parity_all_modes("LibraryNames", &[]);
+}
+
+/// How each system reads a library's name, a path to one and a list of folders. No JVM here runs
+/// the rules of another system, and they are not public, so the fixture is compiled into java.base
+/// and holds what each call gives.
+#[test]
+fn library_names_paths_and_folder_lists_read_as_each_system_has_them() {
+    let sources = workspace_root().join("tests/fixtures").join("library");
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    // Not cached: the run reads the built library, which the cache's key does not cover.
+    let javac = javac_command()
+        .args(["-proc:none", "--patch-module"])
+        .arg(format!(
+            "java.base={}:{}",
+            sources.display(),
+            stdlib_dir().display()
+        ))
+        .args(["-implicit:none", "-d"])
+        .arg(workdir.path())
+        .arg(sources.join("brolga/internal/NativeLibraryRules.java"))
+        .output()
+        .expect("failed to invoke javac");
+    assert!(
+        javac.status.success(),
+        "{}",
+        String::from_utf8_lossy(&javac.stderr)
+    );
+    let mut class_paths = Vec::new();
+    collect_files_with_ext(workdir.path(), "class", &mut class_paths);
+    let mut classes = stdlib_classes().to_vec();
+    for path in &class_paths {
+        classes.push(fs::read(path).expect("read fixture class"));
+    }
+    let executable = workdir.path().join("rules");
+    compile_program_to_executable_with_opts(
+        &classes,
+        "brolga/internal/NativeLibraryRules",
+        runtime_staticlib(),
+        &executable,
+        OptConfig::all_enabled(),
+    )
+    .unwrap_or_else(|e| panic!("NativeLibraryRules compilation failed: {e}"));
+    let out = Command::new(&executable).test_output("NativeLibraryRules");
+    assert!(out.status.success(), "NativeLibraryRules failed: {out:?}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "checked 232\n");
+}
+
 /// Whether this JVM looks for libraries in the host's multiarch folders, as the builds of Debian
 /// and Ubuntu do. A compiled program does so on every host that has them, whichever JVM is there.
 fn jvm_searches_multiarch_folders() -> bool {
@@ -8661,6 +8711,12 @@ fn calls_to_c_with_many_arguments_match_openjdk() {
 #[test]
 fn variable_numbers_and_errno_match_openjdk() {
     assert_fixture_parity_all_modes("ForeignVariableNumbers", &[]);
+}
+
+/// A struct result and variable arguments of functions that every system's C library has.
+#[test]
+fn c_library_functions_with_structs_and_variable_arguments_match_openjdk() {
+    assert_fixture_parity_all_modes("ForeignCRuntime", &[]);
 }
 
 /// Structs and unions by value, variable arguments, `errno` and `critical`: the values, what the

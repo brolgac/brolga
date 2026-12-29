@@ -180,6 +180,28 @@ fn tls_goes_through_a_socks_proxy_as_on_openjdk() {
 }
 
 #[test]
+fn no_trace_request_carries_a_credential() {
+    against_peers("HttpsTrace", "https-server.py");
+}
+
+#[test]
+fn a_trace_request_counts_toward_the_retry_limit() {
+    against_peers("HttpsTraceCounted", "https-server.py");
+}
+
+#[test]
+fn a_setting_with_a_control_character_is_not_sent() {
+    for setting in ["http.agent", "java.version"] {
+        against_peers_with("HttpsSettings", "https-server.py", &[], &[setting]);
+    }
+}
+
+#[test]
+fn an_upload_does_not_start_after_a_disconnect_during_its_head() {
+    against_peers("HttpsUploadEnded", "https-server.py");
+}
+
+#[test]
 fn https_tunnels_and_plain_proxies_have_a_setting_each_for_basic_logins() {
     against_peers("HttpsDisabled", "https-server.py");
 }

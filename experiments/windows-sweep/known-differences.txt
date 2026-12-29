@@ -17,10 +17,14 @@ FileTimesSet548                  Windows keeps a file time in units of 100 ns, a
 ?FilesWalkGone                   the order of a folder's entries, and the fixture reads /proc itself
 ?FilesWalkTree                   walks links and devices; the same on a Windows runner and from WSL 2 so far
 FlaggedMethods                   casts a folder's stream to SecureDirectoryStream, which a build for Windows does not hand out
+ForeignCallLoading               a library's name is abc.dll, a path without a drive is not absolute, and Windows has no libz.so.1
 ForeignPaths                     prints a fact of the host
+ForeignVariableNumbers           calls snprintf, which the C library that Windows ships does not have; ForeignCRuntime passes variable arguments there
+?ForkJoinLateProperty            prints a number that depends on the processors, and the JVM may have run on another machine
 FormatNulls                      the default locale is en_US here and en on the Linux JVM
 HostFacts547                     prints a fact of the host
 JavaToolOptions                  prints a fact of the host
+LibraryNames                     a library's name is probe.dll, a backslash is a separator, and a path with a drive or a share is absolute
 ListFormats                      the default locale is en_US here and en on the Linux JVM
 LocaleSetCategoryFirst           the default locale is en_US here and en on the Linux JVM
 ?RealNames548                    Windows finds a name whatever its case; without leave to make a symbolic link it stops there

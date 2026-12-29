@@ -10,8 +10,8 @@
 //! Slots carry one fact of their own. A slot is non-negative when each of its stores writes a
 //! non-negative constant, `c + 1` for such a constant below the largest `int` (what a peeled
 //! first iteration leaves once load elimination knows the counter's first value), or `v + 1`,
-//! where `v` is a load of that slot and a dominating test proves `v < a.length`, so the addition
-//! cannot overflow. A load reads the last store on its
+//! where `v` is a load of that slot and a dominating test proves `v < b` for a signed int `b`,
+//! so the addition cannot overflow. A load reads the last store on its
 //! path, or zero where no store came first (Cranelift defines an unwritten variable as zero), so
 //! by induction every load of the slot is non-negative.
 //!
@@ -44,6 +44,7 @@ use pliron::{
     },
     context::{Context, Ptr},
     linked_list::ContainsLinkedList,
+    op::Op,
     operation::Operation,
     value::Value,
 };
@@ -53,6 +54,9 @@ use crate::opt::{
     domtree::DomTree,
     func_has_op, unwrap_upcast,
 };
+
+/// Additional scalar guards retained on a path, and guards examined for one folded comparison.
+const MAX_SCALAR_GUARDS: usize = 32;
 
 /// Marks `java.array_get` and `java.array_set` operations as `inbounds` when dominating loop
 /// guards or constant allocation sizes statically prove `0 <= index < array.length`.
@@ -74,8 +78,12 @@ pub fn run_bounds_check_elim(ctx: &mut Context, module: ModuleOp, log: &mut Deci
 
 #[derive(Debug, Clone)]
 enum GuardFact {
-    /// Proves `idx_val < arr_val.length`.
-    LtArrayLen { idx_val: Value, arr_val: Value },
+    /// Proves a strict signed upper bound, optionally an array length.
+    Lt {
+        idx_val: Value,
+        bound: Value,
+        arr_val: Option<Value>,
+    },
     /// Proves `idx_val >= 0`.
     NonNeg { idx_val: Value },
 }
@@ -116,11 +124,11 @@ fn run_in_func(ctx: &mut Context, func: FuncOp, log: &mut DecisionLog) -> usize 
                 return c >= 0;
             }
             if let Some(loaded) = slot_inc_by_one(ctx, slot, rhs) {
-                // `loaded + 1` cannot overflow when a dominating test proves `loaded < length`.
+                // A strict signed upper bound keeps `loaded + 1` from overflowing.
                 return block_guards.get(&bb).is_some_and(|guards| {
-                    guards.iter().any(
-                        |g| matches!(g, GuardFact::LtArrayLen { idx_val, .. } if *idx_val == loaded),
-                    )
+                    guards
+                        .iter()
+                        .any(|g| matches!(g, GuardFact::Lt { idx_val, .. } if *idx_val == loaded))
                 });
             }
             is_constant_inc_by_one(ctx, rhs)
@@ -138,6 +146,12 @@ fn run_in_func(ctx: &mut Context, func: FuncOp, log: &mut DecisionLog) -> usize 
         let ops: Vec<Ptr<Operation>> = bb.deref(ctx).iter(ctx).collect();
 
         for op_ptr in ops {
+            if let Some(cmp) = Operation::get_op::<JavaICmpOp>(op_ptr, ctx)
+                && cmp.folded_value(ctx).is_none()
+                && let Some(expected) = folded_compare(ctx, cmp, &active_guards, &nonneg_slots)
+            {
+                cmp.set_folded_value(ctx, expected);
+            }
             if let Some(get) = Operation::get_op::<JavaArrayGetOp>(op_ptr, ctx) {
                 if get.is_inbounds(ctx) {
                     continue;
@@ -302,6 +316,16 @@ fn collect_dom_guards(
                 let cond = term_op.deref(ctx).get_operand(0);
                 let taken_true = child == true_bb;
                 if let Some(fact) = extract_cmp_guard(ctx, cond, taken_true) {
+                    let scalar = |g: &GuardFact| matches!(g, GuardFact::Lt { arr_val: None, .. });
+                    if scalar(&fact)
+                        && child_guards.iter().filter(|g| scalar(g)).count() == MAX_SCALAR_GUARDS
+                    {
+                        let first = child_guards
+                            .iter()
+                            .position(scalar)
+                            .expect("the retained scalar guards include their oldest");
+                        child_guards.remove(first);
+                    }
                     child_guards.push(fact);
                 }
             }
@@ -323,39 +347,81 @@ fn extract_cmp_guard(ctx: &Context, cond: Value, taken_true: bool) -> Option<Gua
     };
 
     match eff_pred {
-        JavaCmpPred::Lt => {
-            if let Some(arr) = array_of_length_val(ctx, rhs) {
-                return Some(GuardFact::LtArrayLen {
-                    idx_val: lhs,
-                    arr_val: unwrap_upcast(ctx, arr),
-                });
-            }
-            if const_i32(ctx, lhs).is_some_and(|c| c >= -1) {
-                return Some(GuardFact::NonNeg { idx_val: rhs });
-            }
+        JavaCmpPred::Lt if array_of_length_val(ctx, rhs).is_some() => Some(GuardFact::Lt {
+            idx_val: lhs,
+            bound: rhs,
+            arr_val: array_of_length_val(ctx, rhs).map(|a| unwrap_upcast(ctx, a)),
+        }),
+        JavaCmpPred::Gt if array_of_length_val(ctx, lhs).is_some() => Some(GuardFact::Lt {
+            idx_val: rhs,
+            bound: lhs,
+            arr_val: array_of_length_val(ctx, lhs).map(|a| unwrap_upcast(ctx, a)),
+        }),
+        JavaCmpPred::Lt if const_i32(ctx, lhs).is_some_and(|c| c >= -1) => {
+            Some(GuardFact::NonNeg { idx_val: rhs })
         }
-        JavaCmpPred::Gt => {
-            if let Some(arr) = array_of_length_val(ctx, lhs) {
-                return Some(GuardFact::LtArrayLen {
-                    idx_val: rhs,
-                    arr_val: unwrap_upcast(ctx, arr),
-                });
-            }
-            if const_i32(ctx, rhs).is_some_and(|c| c >= -1) {
-                return Some(GuardFact::NonNeg { idx_val: lhs });
-            }
+        JavaCmpPred::Gt if const_i32(ctx, rhs).is_some_and(|c| c >= -1) => {
+            Some(GuardFact::NonNeg { idx_val: lhs })
         }
-        JavaCmpPred::Ge => {
-            if const_i32(ctx, rhs).is_some_and(|c| c >= 0) {
-                return Some(GuardFact::NonNeg { idx_val: lhs });
-            }
+        JavaCmpPred::Lt => Some(GuardFact::Lt {
+            idx_val: lhs,
+            bound: rhs,
+            arr_val: array_of_length_val(ctx, rhs).map(|a| unwrap_upcast(ctx, a)),
+        }),
+        JavaCmpPred::Gt => Some(GuardFact::Lt {
+            idx_val: rhs,
+            bound: lhs,
+            arr_val: array_of_length_val(ctx, lhs).map(|a| unwrap_upcast(ctx, a)),
+        }),
+        JavaCmpPred::Ge if const_i32(ctx, rhs).is_some_and(|c| c >= 0) => {
+            Some(GuardFact::NonNeg { idx_val: lhs })
         }
         JavaCmpPred::Le if const_i32(ctx, lhs).is_some_and(|c| c >= 0) => {
-            return Some(GuardFact::NonNeg { idx_val: rhs });
+            Some(GuardFact::NonNeg { idx_val: rhs })
         }
-        _ => {}
+        _ => None,
     }
-    None
+}
+
+/// What a dominating strict upper bound or a non-negative counter establishes here.
+fn folded_compare(
+    ctx: &Context,
+    cmp: JavaICmpOp,
+    guards: &[GuardFact],
+    nonneg: &FxHashSet<u16>,
+) -> Option<bool> {
+    use JavaCmpPred::{Eq, Ge, Gt, Le, Lt, Ne};
+    let op = cmp.get_operation().deref(ctx);
+    let (lhs, rhs) = (op.get_operand(0), op.get_operand(1));
+    let pred = cmp.pred(ctx);
+    for guard in guards.iter().rev().take(MAX_SCALAR_GUARDS) {
+        let GuardFact::Lt { idx_val, bound, .. } = guard else {
+            continue;
+        };
+        if *idx_val == lhs && *bound == rhs {
+            return Some(matches!(pred, Ne | Lt | Le));
+        }
+        if *idx_val == rhs && *bound == lhs {
+            return Some(matches!(pred, Ne | Gt | Ge));
+        }
+    }
+    let known_nonnegative = |v| {
+        const_i32(ctx, v).is_some_and(|c| c >= 0)
+            || local_slot_of(ctx, v).is_some_and(|slot| nonneg.contains(&slot))
+            || is_nonneg_bitwise(ctx, v)
+            || guards
+                .iter()
+                .rev()
+                .take(MAX_SCALAR_GUARDS)
+                .any(|g| matches!(g, GuardFact::NonNeg { idx_val } if *idx_val == v))
+    };
+    match pred {
+        Lt if const_i32(ctx, rhs) == Some(0) && known_nonnegative(lhs) => Some(false),
+        Ge if const_i32(ctx, rhs) == Some(0) && known_nonnegative(lhs) => Some(true),
+        Gt if const_i32(ctx, lhs) == Some(0) && known_nonnegative(rhs) => Some(false),
+        Le if const_i32(ctx, lhs) == Some(0) && known_nonnegative(rhs) => Some(true),
+        Eq | Ne | Lt | Le | Gt | Ge => None,
+    }
 }
 
 /// The half of `0 <= index < length` that `inbounds_proof` could not establish.
@@ -416,7 +482,7 @@ fn inbounds_proof(
 
     // Case 2: a dominating `idx < arr.length` test on these values, and `idx >= 0`.
     let has_upper = guards.iter().any(|g| {
-        matches!(g, GuardFact::LtArrayLen { idx_val, arr_val } if *idx_val == idx && *arr_val == arr_u)
+        matches!(g, GuardFact::Lt { idx_val, arr_val: Some(arr_val), .. } if *idx_val == idx && *arr_val == arr_u)
     });
 
     if !has_upper {

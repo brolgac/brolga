@@ -45,7 +45,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -2283,15 +2282,15 @@ fn link(
         None => object_path.to_owned(),
     };
     let listing = staging.listing();
-    let output = Command::new(platform.linker())
-        .args(platform.link_arguments(&platform::Link {
+    let output = platform
+        .link_command(&platform::Link {
             object: &object_path,
             runtime: runtime_lib,
             output: &linked,
             symbols,
             listing: functions.map(|_| listing.as_path()),
             address_sanitizer: std::env::var("JRT_LINK_ASAN").ok().as_deref() == Some("1"),
-        }))
+        })?
         .output()
         .map_err(|e| platform.linker_not_started(&e))?;
 

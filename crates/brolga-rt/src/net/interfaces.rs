@@ -117,12 +117,13 @@ fn prefix(mask: &[u8]) -> u8 {
 /// The number of the link `name`, its MTU and its hardware address, empty when it has none.
 #[cfg(target_os = "linux")]
 fn link(name: &CStr, entry: &libc::ifaddrs) -> (u32, i32, Vec<u8>) {
-    // SAFETY: An address of the family `AF_PACKET` is a `sockaddr_ll`.
-    let address = unsafe { &*entry.ifa_addr.cast::<libc::sockaddr_ll>() };
     // As `SIOCGIFHWADDR` gives it: a shorter address is padded with zeros.
     let mut hardware = vec![0; HARDWARE];
-    let length = usize::from(address.sll_halen).min(HARDWARE);
-    hardware[..length].copy_from_slice(&address.sll_addr[..length]);
+    // SAFETY: The address of a link's entry is null or a `sockaddr_ll`.
+    if let Some(address) = unsafe { entry.ifa_addr.cast::<libc::sockaddr_ll>().as_ref() } {
+        let length = usize::from(address.sll_halen).min(HARDWARE);
+        hardware[..length].copy_from_slice(&address.sll_addr[..length]);
+    }
     // SAFETY: The name ends in a zero.
     let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
     (index, mtu(name), hardware)
@@ -311,6 +312,8 @@ pub extern "C" fn jrt_interfaces_list() -> i32 {
             six.push((place.unwrap_or(usize::MAX), own));
         }
         Some(family) => record(&mut records, name, entry, family),
+        // On Linux a link without a hardware address, such as a VPN's, has no address here.
+        None if cfg!(target_os = "linux") => record(&mut records, name, entry, LINK_FAMILY),
         None => {}
     });
     match listed {

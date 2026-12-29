@@ -10471,3 +10471,111 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
 reason = "The nanoTime example explains elapsed subtraction. Handling zero and expiry follows Socket.connect. Ceiling division is a routine way to keep a positive wait finite."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/OrderedElements.java"
+method = "OrderedElements.fill(Collection<?extendsE>)"
+sha256 = "dfd03ac1527d18789613d16071cad282bbba1b67df698235adcd14843eb42a2b"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "Copying and validating input before building a heap is conventional. The probe accepts a lone non-comparable object, consistent with ordering only when comparisons arise."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/OrderedElements.java"
+method = "OrderedElements.goesBefore(Object,Object)"
+sha256 = "e8b0f925f1d38aa729bf78057f785332f219a4406655f84efb19c9ec37a5a5a1"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The class pages require a least head under natural or supplied order. A negative comparison is the conventional strict test. The choice of one helper is local."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/OrderedElements.java"
+method = "OrderedElements.removeIf(Predicate<?superE>)"
+sha256 = "29dc332e672562ce66c596f0731b9f235c28fdc754e85a4e7650e37ad2a87641"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The throwing predicate leaves the priority queue intact. Separating selected references from survivors and falling back to identity removal fits this heap’s change tracking."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/OrderedElements.java"
+method = "OrderedElements.toArray(T[])"
+sha256 = "6749acf0e59245b0a1b1e022bd4fb1d4e3404a57c901beecf398143755b7b33f"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-28"
+reason = "The typed array contract specifies reuse, exact size and type on allocation, and a null after the last entry when space remains. Bulk copying is ordinary."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.beginShutdown()"
+sha256 = "9afbc902b133a3d505602796f0057975df565b1eaee332cf75462194aeb57b62"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "I see the local pool state machine and its shared finishIfDone check."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.cancelDelayedTasksOnShutdown()"
+sha256 = "a5e54d81e125524a55946d55cce63cf77162e3730a7258525131ee8af2290a97"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "The two timing cases and common pool exception come straight from the contract. I see no distinctive technique."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.getDelayedTaskCount()"
+sha256 = "9a903f0860e69b9a671e9375f693548aefd429d1c9ea71a207df9ec86c65ff18"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "The absent-or-size expression is a standard lazy collection query."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.isShut()"
+sha256 = "2ba80492e7b2095b41bf652377d0acb9764d96a2468f789c400b455fbb9e7b05"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "OverriddenIsShutdown reports termination without a second run despite a false public shutdown result. The pool needs an independent shutdown signal."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.requirePositive(long)"
+sha256 = "a7f61d4c55d8278726b1a589a3c82b686e9fa869b914d9233f453085d4e5953c"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "Both periodic methods specify IllegalArgumentException for a nonpositive interval. This is the literal boundary check."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.schedule(Runnable,long,TimeUnit)"
+sha256 = "75f8bc01dc24b5cecdec6b34797dad50be0b6b9bfe93f36b5f50a33b0f5b51ed"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "One-shot Runnable scheduling is a natural special case of the shared action helper. Zero disables repetition here."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.scheduleAtFixedRate(Runnable,long,long,TimeUnit)"
+sha256 = "6bfa79fad1538b66a18d23cc92862e7917ab3420cdf1a6d8436d2223993e5413"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "NullWithZeroPeriod gets IllegalArgumentException for a null command and zero period. Checking the interval first explains that precedence."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/ForkJoinPool.java"
+method = "ForkJoinPool.scheduleWithFixedDelay(Runnable,long,long,TimeUnit)"
+sha256 = "b401cd8d9ddfc31202c5d5d45571a4bbb7e49c90fb9c2100f56c563cf373c818"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "The delay contract requires a positive interval. Reusing the rate entry point's validation pattern and switching the mode is routine."

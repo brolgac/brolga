@@ -497,7 +497,12 @@ final class Exchange<T> implements Runnable {
                 head = sends == 1 && asked != null ? asked : client.cookies.head(current);
             }
             if (login != null) {
-                head = login.sign(current, head);
+                // No login goes with a TRACE request (RFC 9110, 9.3.8).
+                if (current.method.equals("TRACE")) {
+                    login.unsigned();
+                } else {
+                    head = login.sign(current, head);
+                }
             }
             Pool.Key key = current.key();
             Connection used;

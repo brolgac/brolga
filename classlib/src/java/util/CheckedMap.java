@@ -19,12 +19,13 @@
  */
 package java.util;
 
+import java.io.Serializable;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-class CheckedMap<K, V> implements Map<K, V> {
+class CheckedMap<K, V> implements Map<K, V>, Serializable {
     private Map<K, V> innerMap;
     private Class<K> keyType;
     private Class<V> valueType;

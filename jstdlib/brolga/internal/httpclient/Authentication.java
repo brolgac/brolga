@@ -139,6 +139,11 @@ final class Authentication {
             return signed;
         }
 
+        /** Counts a request that goes out without {@link #sign}. */
+        void unsigned() {
+            sends++;
+        }
+
         private void sign(Party party, Message message, StringBuilder lines) {
             if (own(party, message)) {
                 return;
@@ -192,6 +197,10 @@ final class Authentication {
             int status = answer.status;
             // Through a tunnel it is the server that answers, which gets no proxy's login.
             if (status == 407 && message.secure) {
+                return null;
+            }
+            // No login can go with a TRACE request.
+            if ((status == 401 || status == 407) && message.method.equals("TRACE")) {
                 return null;
             }
             if (status != 407) {

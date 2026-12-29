@@ -127,7 +127,8 @@ Project file:
 
 Inputs:
   -cp <path>, --classpath=<path>, --class-path=<path>
-                       directories and .jar files separated by `:`, searched in order; the first
+                       directories and .jar files separated by `:`, or `;` on Windows, searched in
+                       order; the first
                        definition of a class wins. With one jar, its Main-Class is the default
                        --main. {DEFAULT_LIBRARY}
                        Jars and class files are untrusted: the compiler reads nothing outside
@@ -162,7 +163,7 @@ Inputs:
                        stderr.
 
 Output:
-  -o <file>            the executable (default a.out).
+  -o <file>            the executable (default {DEFAULT_OUTPUT}).
   --no-strip           keep the executable's symbol table, so gdb and perf can name its
                        functions. It is stripped by default, which makes it much smaller.
                        Never changes output.
@@ -313,6 +314,9 @@ const DEFAULT_RUNTIME: &str = "next to this binary";
 /// Where the default runtime comes from, for --help.
 #[cfg(feature = "dist")]
 const DEFAULT_RUNTIME: &str = "<prefix>/lib/brolgac";
+
+/// The executable when `-o` names none, as a C compiler of the system calls it.
+const DEFAULT_OUTPUT: &str = if cfg!(windows) { "a.exe" } else { "a.out" };
 
 /// Exits with status 2 after printing `message` and the usage line.
 fn usage_error(message: &str) -> ! {
@@ -662,7 +666,7 @@ fn main() {
     // Project settings given here, as written; they override the project file's.
     let mut cli = ProgramTable::default();
     let mut project_choice = ProjectChoice::Discover;
-    let mut output = PathBuf::from("a.out");
+    let mut output = PathBuf::from(DEFAULT_OUTPUT);
     let mut runtime: Option<PathBuf> = None;
     let mut opt_config = OptConfig::all_enabled();
     let mut run_jit = false;

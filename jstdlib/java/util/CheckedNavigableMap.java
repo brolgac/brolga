@@ -1,5 +1,6 @@
 package java.util;
 
+import java.io.Serializable;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -9,7 +10,7 @@ import java.util.function.Function;
  * are put, when a function gives a value to store, and through the entries it hands out; its
  * sub-range and descending views, its key sets and its entries are checked in the same way.
  */
-final class CheckedNavigableMap<K, V> implements NavigableMap<K, V> {
+final class CheckedNavigableMap<K, V> implements NavigableMap<K, V>, Serializable {
     private final NavigableMap<K, V> map;
     private final Class<K> keyType;
     private final Class<V> valueType;

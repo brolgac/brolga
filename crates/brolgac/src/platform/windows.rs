@@ -1,5 +1,7 @@
-//! Windows, built from another system: COFF objects, linked for x86-64 by MinGW-w64's GCC driver
-//! and GNU ld, and for aarch64 by llvm-mingw's Clang driver and LLD.
+//! Windows: COFF objects. Another system links them for x86-64 with MinGW-w64's GCC driver and
+//! GNU ld, and for aarch64 with llvm-mingw's Clang driver and LLD. On Windows, which is x86-64,
+//! the linker is LLD, which comes with brolgac together with the C runtime's objects and
+//! libraries, so that nothing has to be installed.
 
 use std::{
     collections::BTreeMap,
@@ -13,7 +15,7 @@ use cranelift_module::DataDescription;
 use cranelift_object::object::{self, BinaryFormat};
 
 use super::{Link, Platform, Target};
-use crate::{CompilerError, Symbols, project};
+use crate::{CompilerError, Symbols, install, project};
 
 pub(crate) struct Windows;
 
@@ -25,6 +27,47 @@ const SETTINGS_SECTION: &str = ".brolga";
 /// stack a program may ask for without the linker's help: the default stack and the runtime's
 /// reserve fit eight times over.
 const STACK_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The folder of the linker and of what it links in every program, beside the runtime.
+const LINK_FOLDER: &str = "windows-link";
+
+/// The libraries of the C runtime and of Windows that Rust's standard library and the runtime
+/// call. LLD reads each once and finds what one needs of another whatever their order.
+/// `scripts/windows_link.py` puts them in the folder.
+const LIBRARIES: [&str; 9] = [
+    "unwind", "mingw32", "mingwex", "msvcrt", "kernel32", "advapi32", "ntdll", "ws2_32", "userenv",
+];
+
+/// The arguments of the LLD in `folder` for `link`. They are what the GCC driver would give a
+/// linker for a static program, with those of [`Windows::link_arguments`].
+fn lld_arguments(folder: &Path, link: &Link<'_>) -> Vec<OsString> {
+    let mut search = OsString::from("-L");
+    search.push(folder);
+    let mut arguments: Vec<OsString> = vec![
+        "-flavor".into(),
+        "gnu".into(),
+        "-m".into(),
+        "i386pep".into(),
+        "-Bstatic".into(),
+        folder.join("crt2.o").into(),
+        search,
+        link.object.into(),
+        link.runtime.into(),
+        "-o".into(),
+        link.output.into(),
+        "--gc-sections".into(),
+        format!("--undefined={}", project::RECORD_SYMBOL).into(),
+        "--stack".into(),
+        STACK_BYTES.to_string().into(),
+        "--no-insert-timestamp".into(),
+    ];
+    match link.symbols {
+        Symbols::Stripped => arguments.push("--strip-all".into()),
+        Symbols::Kept => {}
+    }
+    arguments.extend(LIBRARIES.map(|library| format!("-l{library}").into()));
+    arguments
+}
 
 impl Platform for Windows {
     fn without_sockets(&self) -> Option<&'static str> {
@@ -60,6 +103,21 @@ impl Platform for Windows {
         }
     }
 
+    fn link_command(&self, link: &Link<'_>) -> Result<Command, CompilerError> {
+        if !cfg!(windows) {
+            let mut command = Command::new(self.linker());
+            command.args(self.link_arguments(link));
+            return Ok(command);
+        }
+        let exe = std::env::current_exe().expect("the running binary has a path");
+        let folder = install::files_dir(&exe)
+            .map_err(|e| CompilerError::Linker(e.to_string()))?
+            .join(LINK_FOLDER);
+        let mut command = Command::new(folder.join("rust-lld.exe"));
+        command.args(lld_arguments(&folder, link));
+        Ok(command)
+    }
+
     /// GNU ld drops unreferenced sections of a COFF object as it does of an ELF one, and each
     /// function has its own section. The libraries after the runtime are the Windows ones that
     /// Rust's standard library and the runtime call. `-static` leaves the program needing no
@@ -75,6 +133,8 @@ impl Platform for Windows {
             "-Wl,--gc-sections".into(),
             format!("-Wl,--undefined={}", project::RECORD_SYMBOL).into(),
             format!("-Wl,--stack,{STACK_BYTES}").into(),
+            // Two builds of one program have the same bytes.
+            "-Wl,--no-insert-timestamp".into(),
         ];
         if !places_thread_locals(&linker_version(self.linker())) {
             // The executable loads where it was linked for.
@@ -114,6 +174,12 @@ impl Platform for Windows {
     }
 
     fn linker_not_started(&self, error: &io::Error) -> CompilerError {
+        if cfg!(windows) {
+            return CompilerError::Linker(format!(
+                "cannot run the linker that comes with brolgac, {LINK_FOLDER}\\rust-lld.exe: \
+                 {error}. Reinstall brolgac from its archive"
+            ));
+        }
         let install = match super::selected() {
             Target::WindowsArm64 => "it is part of llvm-mingw; put that toolchain's `bin` on PATH",
             Target::WindowsX64 | Target::Host => {
