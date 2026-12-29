@@ -12,3 +12,9 @@ rustflags = ["-C", "force-frame-pointers=yes", "--cfg", "jrt_frame_pointers"]
 [target.x86_64-pc-windows-gnu]
 linker = "x86_64-w64-mingw32-gcc"
 rustflags = ["-C", "force-frame-pointers=yes", "--cfg", "jrt_frame_pointers"]
+
+# Windows on aarch64, built from Linux with llvm-mingw. The collector steps over Rust frames by
+# their unwind tables there too.
+[target.aarch64-pc-windows-gnullvm]
+linker = "aarch64-w64-mingw32-clang"
+rustflags = ["-C", "force-frame-pointers=yes", "--cfg", "jrt_frame_pointers"]

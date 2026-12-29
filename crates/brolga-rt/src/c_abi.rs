@@ -4,8 +4,8 @@
 //!
 //! The rules are those of the System V x86-64 psABI ("Parameter Passing", "Returning of Values"),
 //! of the Procedure Call Standard for the Arm 64-bit Architecture ("Parameter passing", "Result
-//! return", whose stage and rule numbers appear below), and of Apple's "Writing ARM64 code for
-//! Apple platforms". `java.lang.foreign` allows no packed struct and nothing aligned to more than
+//! return", whose stage and rule numbers appear below), of Apple's "Writing ARM64 code for
+//! Apple platforms", and of Microsoft's "Overview of ARM64 ABI conventions". `java.lang.foreign` allows no packed struct and nothing aligned to more than
 //! eight bytes, so no rule for those is here.
 
 /// A platform's C calling convention.
@@ -14,6 +14,8 @@ pub enum Convention {
     SystemV,
     Aapcs64,
     Apple,
+    /// Windows on aarch64: AAPCS64, but for a function that takes variable arguments.
+    WindowsArm64,
 }
 
 impl Convention {
@@ -21,7 +23,7 @@ impl Convention {
     const fn general_registers(self) -> u8 {
         match self {
             Convention::SystemV => 6,
-            Convention::Aapcs64 | Convention::Apple => 8,
+            Convention::Aapcs64 | Convention::Apple | Convention::WindowsArm64 => 8,
         }
     }
 }
@@ -274,6 +276,25 @@ impl Sorter {
         }
     }
 
+    /// Windows on aarch64, for every argument of a function that takes variable ones, the named
+    /// ones included: "All composites are treated alike", and "SIMD and floating-point registers
+    /// aren't used. Effectively, it's the same as following rules C.12–C.15 to allocate arguments
+    /// to an imaginary stack, where the first 64 bytes of the stack are loaded into x0-x7". So an
+    /// argument may lie partly in registers and partly on the stack.
+    fn windows_arm64_variable(&mut self, arg: usize, value: &Value) {
+        let size = match value {
+            Value::Scalar(_) => 8,
+            // B.4, with no homogeneous aggregate to except.
+            Value::Aggregate { size, .. } if *size > 16 => return self.by_pointer(arg, *size),
+            Value::Aggregate { size, .. } => *size,
+        };
+        for word in 0..size.div_ceil(8) {
+            let to = self.take_general();
+            let to = to.unwrap_or_else(|| self.stack_slot(8, 8));
+            self.copy(arg, 8 * word, (size - 8 * word).min(8), to);
+        }
+    }
+
     /// B.4: the address of a copy, which travels as any pointer does.
     fn by_pointer(&mut self, arg: usize, len: usize) {
         let to = self.take_general();
@@ -379,7 +400,12 @@ pub fn sort(
             Convention::Apple if variadic.is_some_and(|first| i >= first) => {
                 sorter.apple_variable(i, argument);
             }
-            Convention::Aapcs64 | Convention::Apple => sorter.aarch64(i, argument),
+            Convention::WindowsArm64 if variadic.is_some() => {
+                sorter.windows_arm64_variable(i, argument);
+            }
+            Convention::Aapcs64 | Convention::Apple | Convention::WindowsArm64 => {
+                sorter.aarch64(i, argument);
+            }
         }
     }
     Sorted {
@@ -407,7 +433,9 @@ impl Sorter {
             }
             Value::Aggregate { size, members } => match self.convention {
                 Convention::SystemV => self.system_v_returned(*size, members),
-                Convention::Aapcs64 | Convention::Apple => aarch64_returned(*size, members),
+                Convention::Aapcs64 | Convention::Apple | Convention::WindowsArm64 => {
+                    aarch64_returned(*size, members)
+                }
             },
         }
     }
@@ -462,8 +490,17 @@ mod tests {
     const FLOAT: Scalar = Scalar::Float(4);
     const DOUBLE: Scalar = Scalar::Float(8);
 
-    const EVERY: [Convention; 3] = [Convention::SystemV, Convention::Aapcs64, Convention::Apple];
-    const AARCH64: [Convention; 2] = [Convention::Aapcs64, Convention::Apple];
+    const EVERY: [Convention; 4] = [
+        Convention::SystemV,
+        Convention::Aapcs64,
+        Convention::Apple,
+        Convention::WindowsArm64,
+    ];
+    const AARCH64: [Convention; 3] = [
+        Convention::Aapcs64,
+        Convention::Apple,
+        Convention::WindowsArm64,
+    ];
 
     fn scalar(scalar: Scalar) -> Value {
         Value::Scalar(scalar)
@@ -755,6 +792,60 @@ mod tests {
         ));
         assert_eq!(places(&apple, 5), [Stack(56)]);
         assert_eq!(apple.stack, 64);
+    }
+
+    #[test]
+    fn windows_on_aarch64_sorts_a_call_without_variable_arguments_as_aapcs64() {
+        let call = [
+            scalar(LONG),
+            scalar(DOUBLE),
+            structure(&[DOUBLE, DOUBLE]),
+            structure(&[LONG, LONG, LONG]),
+            structure(&[INT, INT]),
+        ];
+        assert_eq!(
+            sort(Convention::WindowsArm64, &call, Some(&call[2]), None),
+            sort(Convention::Aapcs64, &call, Some(&call[2]), None)
+        );
+    }
+
+    #[test]
+    fn windows_on_aarch64_passes_no_argument_of_a_variable_call_in_a_vector_register() {
+        // `f(double, ...)` called with a `double`, a struct of two `double`s and one of four.
+        let call = [
+            scalar(DOUBLE),
+            scalar(DOUBLE),
+            structure(&[DOUBLE, DOUBLE]),
+            structure(&[DOUBLE, DOUBLE, DOUBLE, DOUBLE]),
+        ];
+        let sorted = sort(Convention::WindowsArm64, &call, Some(&call[0]), Some(1));
+        assert_eq!(places(&sorted, 0), [General(0)]);
+        assert_eq!(places(&sorted, 1), [General(1)]);
+        assert_eq!(places(&sorted, 2), [General(2), General(3)]);
+        // Four `double`s are more than 16 bytes, and no homogeneous aggregate is excepted.
+        assert!(sorted.steps.contains(&Step::ByPointer {
+            arg: 3,
+            len: 32,
+            at: 0,
+            to: General(4)
+        }));
+        assert_eq!((sorted.stack, sorted.vectors), (0, 0));
+        // The result still comes back in a vector register.
+        assert_eq!(
+            sorted.returned,
+            sort(Convention::Aapcs64, &call, Some(&call[0]), None).returned
+        );
+    }
+
+    #[test]
+    fn windows_on_aarch64_splits_a_variable_call_s_argument_between_registers_and_stack() {
+        let mut call = filled(7, LONG);
+        call.push(structure(&[LONG, LONG]));
+        call.push(scalar(DOUBLE));
+        let sorted = sort(Convention::WindowsArm64, &call, None, Some(1));
+        assert_eq!(places(&sorted, 7), [General(7), Stack(0)]);
+        assert_eq!(places(&sorted, 8), [Stack(8)]);
+        assert_eq!(sorted.stack, 16);
     }
 
     #[test]

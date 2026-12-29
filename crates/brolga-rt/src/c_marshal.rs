@@ -22,6 +22,8 @@ const HOST: Convention = if cfg!(target_arch = "x86_64") {
     Convention::SystemV
 } else if cfg!(target_os = "macos") {
     Convention::Apple
+} else if cfg!(windows) {
+    Convention::WindowsArm64
 } else {
     Convention::Aapcs64
 };

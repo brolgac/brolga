@@ -118,11 +118,39 @@ a relative name, so `Path.of("C:\\x").isAbsolute()` is false and `toAbsolutePath
 current folder in front of it. A program on a Windows JVM prints `C:\Users\me` where one
 built here prints `/c/Users/me`.
 
+## Windows on aarch64
+
+2026-12-28, Windows 11 build 26300 on aarch64 under WSL 2, JDK 25.0.5.1, llvm-mingw 20261215
+(LLD 23.1.8), built with `--target=aarch64-pc-windows-gnullvm`:
+
+| Result | Fixtures |
+| --- | ---: |
+| Same as the JVM | 1011 |
+| Different | 34 |
+| Left out (the JVM or the Linux program was not usable as an oracle) | 251 |
+
+No program crashed and none computed a wrong value. 24 of the 34 are on
+`known-differences.txt`, which was written for x86-64. Of the other ten:
+
+- `AttributeTypes`: the order of a folder's entries.
+- `FileMoveChecks`, `FilesCopyStream`, `Rewrite464Callbacks`: Windows refused a symbolic link,
+  because this machine has developer mode off and the run was not elevated.
+- `ForeignVariableNumbers`: the default lookup finds no `snprintf`, because `msvcrt.dll` on
+  aarch64 does not export it.
+- `FileAttributes548`, `FileStreamDevices`, `FilesWalkGone`, `RealNames548`,
+  `SecureDirectoryCrossDevice466`: not examined.
+
+The 1011 were then run again with `JRT_GC_STRESS=1`, which collects at every allocation, and
+compared with their own plain runs: 990 printed the same, 18 did not finish in 180 seconds, and
+three differed. The three are expected to: `CoderBlocks` and `CoderStreams` take fewer cases
+when the variable is set, and `ReferenceRemoveIdle` prints whether a referent was collected.
+
 ## Running it
 
 `sweep.py OUT_DIR [NAME_FILTER]` builds and runs under WSL 2, after
 `cargo build --release -p brolgac -p brolga-rt` and the same for `brolga-rt` with
-`--target x86_64-pc-windows-gnu`.
+`--target x86_64-pc-windows-gnu`, or with `--target aarch64-pc-windows-gnullvm` on an aarch64
+machine.
 
 Every run gets 256 MB of heap and four fixtures run at a time. Do not raise either without
 thought: a fixture that allocates until refused otherwise takes the machine's memory on the

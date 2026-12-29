@@ -1,5 +1,5 @@
-//! Windows on x86-64, built from another system: COFF objects, linked by MinGW-w64's GCC driver
-//! and GNU ld.
+//! Windows, built from another system: COFF objects, linked for x86-64 by MinGW-w64's GCC driver
+//! and GNU ld, and for aarch64 by llvm-mingw's Clang driver and LLD.
 
 use std::{
     collections::BTreeMap,
@@ -12,7 +12,7 @@ use std::{
 use cranelift_module::DataDescription;
 use cranelift_object::object::{self, BinaryFormat};
 
-use super::{Link, Platform};
+use super::{Link, Platform, Target};
 use crate::{CompilerError, Symbols, project};
 
 pub(crate) struct Windows;
@@ -54,7 +54,10 @@ impl Platform for Windows {
     fn finish_object(&self, _object: &mut object::write::Object<'static>) {}
 
     fn linker(&self) -> &'static str {
-        "x86_64-w64-mingw32-gcc"
+        match super::selected() {
+            Target::WindowsArm64 => "aarch64-w64-mingw32-clang",
+            Target::WindowsX64 | Target::Host => "x86_64-w64-mingw32-gcc",
+        }
     }
 
     /// GNU ld drops unreferenced sections of a COFF object as it does of an ELF one, and each
@@ -111,9 +114,14 @@ impl Platform for Windows {
     }
 
     fn linker_not_started(&self, error: &io::Error) -> CompilerError {
+        let install = match super::selected() {
+            Target::WindowsArm64 => "it is part of llvm-mingw; put that toolchain's `bin` on PATH",
+            Target::WindowsX64 | Target::Host => {
+                "on Debian or Ubuntu, install the package mingw-w64"
+            }
+        };
         CompilerError::Linker(format!(
-            "cannot run the C compiler `{}`: {error}. brolgac links with it; on Debian or \
-             Ubuntu, install the package mingw-w64",
+            "cannot run the C compiler `{}`: {error}. brolgac links with it; {install}",
             self.linker()
         ))
     }

@@ -2390,10 +2390,21 @@ macro_rules! frame_here {
         let (pc, sp, fp): (usize, usize, usize);
         // SAFETY: Reads three registers and touches no memory.
         unsafe {
+            #[cfg(target_arch = "x86_64")]
             std::arch::asm!(
                 "lea {pc}, [rip]",
                 "mov {sp}, rsp",
                 "mov {fp}, rbp",
+                pc = out(reg) pc,
+                sp = out(reg) sp,
+                fp = out(reg) fp,
+                options(nomem, nostack, preserves_flags),
+            );
+            #[cfg(target_arch = "aarch64")]
+            std::arch::asm!(
+                "adr {pc}, .",
+                "mov {sp}, sp",
+                "mov {fp}, x29",
                 pc = out(reg) pc,
                 sp = out(reg) sp,
                 fp = out(reg) fp,
@@ -2463,8 +2474,8 @@ pub(crate) fn walk_frames_above(
 /// The frame that called the generated frame whose frame pointer is `fp`.
 #[cfg(windows)]
 fn caller_of_generated(fp: usize) -> libc::frames::Frame {
-    // SAFETY: A generated frame keeps its caller's frame pointer at `[rbp]` and its return
-    // address at `[rbp + 8]`.
+    // SAFETY: A generated frame keeps its caller's frame pointer where its own points and its
+    // return address in the word above, on x86-64 and on aarch64 alike.
     unsafe {
         libc::frames::Frame {
             pc: *((fp + 8) as *const usize),

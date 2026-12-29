@@ -3,6 +3,7 @@
 //! On Windows x64 a Rust frame's `rbp` does not point at the caller's saved `rbp`, so no chain
 //! of frame pointers leads through one. Every such function has an unwind entry instead, and
 //! `RtlVirtualUnwind` reads it. Code the compiler generates has no entry and keeps the chain.
+//! On aarch64 the walk is the same one, with that processor's registers.
 
 use std::{mem, ptr};
 
@@ -24,9 +25,9 @@ pub struct Frame {
 /// Only the three registers of `frame` are read: an unwind entry of Rust or C restores every
 /// other saved register from the stack.
 pub fn caller(frame: Frame) -> Option<Frame> {
-    let mut image = 0u64;
+    let mut image = 0;
     // SAFETY: Looks an address up in the function tables of the loaded images.
-    let entry = unsafe { RtlLookupFunctionEntry(frame.pc as u64, &mut image, ptr::null_mut()) };
+    let entry = unsafe { RtlLookupFunctionEntry(frame.pc as _, &mut image, ptr::null_mut()) };
     if entry.is_null() {
         return None;
     }
@@ -34,26 +35,53 @@ pub fn caller(frame: Frame) -> Option<Frame> {
     // `frame.pc`, and the unwind reads the stack of a live frame.
     unsafe {
         let mut context: CONTEXT = mem::zeroed();
-        context.Rip = frame.pc as u64;
-        context.Rsp = frame.sp as u64;
-        context.Rbp = frame.fp as u64;
+        set_registers(&mut context, frame);
         let mut handler_data = ptr::null_mut();
-        let mut establisher = 0u64;
+        let mut establisher = 0;
         RtlVirtualUnwind(
             UNW_FLAG_NHANDLER,
             image,
-            frame.pc as u64,
+            frame.pc as _,
             entry,
             &mut context,
             &mut handler_data,
             &mut establisher,
             ptr::null_mut(),
         );
-        Some(Frame {
-            pc: context.Rip as usize,
-            sp: context.Rsp as usize,
-            fp: context.Rbp as usize,
-        })
+        Some(registers(&context))
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn set_registers(context: &mut CONTEXT, frame: Frame) {
+    context.Rip = frame.pc as u64;
+    context.Rsp = frame.sp as u64;
+    context.Rbp = frame.fp as u64;
+}
+
+#[cfg(target_arch = "x86_64")]
+fn registers(context: &CONTEXT) -> Frame {
+    Frame {
+        pc: context.Rip as usize,
+        sp: context.Rsp as usize,
+        fp: context.Rbp as usize,
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+fn set_registers(context: &mut CONTEXT, frame: Frame) {
+    context.Pc = frame.pc as u64;
+    context.Sp = frame.sp as u64;
+    context.Anonymous.Anonymous.Fp = frame.fp as u64;
+}
+
+#[cfg(target_arch = "aarch64")]
+fn registers(context: &CONTEXT) -> Frame {
+    Frame {
+        pc: context.Pc as usize,
+        sp: context.Sp as usize,
+        // SAFETY: Both views of the general registers are plain words.
+        fp: unsafe { context.Anonymous.Anonymous.Fp } as usize,
     }
 }
 

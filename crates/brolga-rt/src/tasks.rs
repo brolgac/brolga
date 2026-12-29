@@ -2247,7 +2247,136 @@ mod arch {
     }
 }
 
-#[cfg(all(target_arch = "aarch64", not(miri)))]
+/// Windows on aarch64. The registers a function preserves are those of other systems, and `x18`
+/// holds the thread information block, where the thread's record of its stack is: the base at
+/// 0x08, the limit at 0x10 and the lowest address reserved at 0x1478. The record moves with the
+/// stack, since Windows and the unwinder read it.
+#[cfg(all(target_arch = "aarch64", windows, not(miri)))]
+mod arch {
+    use super::{Stack, task_main};
+
+    /// The bytes `switch_stacks` saves: x19–x28, x29, x30, d8–d15, FPCR, then the stack's lowest
+    /// reserved address, its limit and its base.
+    const FRAME: usize = 192;
+    const SAVED_X29: usize = 80;
+    const RETURN: usize = 88;
+
+    /// The running context's floating-point settings, FPCR. The status flags are in FPSR.
+    pub(super) fn fp_control() -> usize {
+        let fpcr: usize;
+        // SAFETY: Reading FPCR has no effect.
+        unsafe {
+            std::arch::asm!("mrs {}, fpcr", out(reg) fpcr, options(nomem, nostack, preserves_flags));
+        }
+        fpcr
+    }
+
+    /// Lays out a new task's stack so that the first switch to it returns into `task_entry`
+    /// with the task's id in `x19`, a zero frame pointer, the settings `fp_control` and the
+    /// stack's own bounds. Returns its `sp`.
+    pub(super) fn preset(stack: &Stack, id: u32, fp_control: usize) -> usize {
+        let top = stack.top() & !15;
+        let sp = top - FRAME;
+        let mut words = [0usize; FRAME / 8];
+        words[0] = id as usize;
+        words[RETURN / 8] = task_entry as extern "C" fn() as usize;
+        words[20] = fp_control;
+        // The stack has memory for its top alone, and Windows gives it more as it is used
+        // (`libc::STACK_COMMITTED`), moving the limit down from here.
+        words[21] = stack.base.addr();
+        words[22] = (stack.top() - libc::STACK_COMMITTED).max(stack.low());
+        words[23] = top;
+        // SAFETY: The words lie at the top of a mapping no task runs on.
+        unsafe { std::ptr::with_exposed_provenance_mut::<[usize; FRAME / 8]>(sp).write(words) };
+        sp
+    }
+
+    /// The `x29` a suspended context stored.
+    pub(super) fn saved_frame_pointer(sp: usize) -> usize {
+        // SAFETY: A suspended stack holds the registers `switch_stacks` stored above `sp`.
+        unsafe { std::ptr::with_exposed_provenance::<usize>(sp + SAVED_X29).read() }
+    }
+
+    pub(super) fn suspended_frame(sp: usize) -> libc::frames::Frame {
+        libc::frames::Frame {
+            // SAFETY: As for `saved_frame_pointer`.
+            pc: unsafe { std::ptr::with_exposed_provenance::<usize>(sp + RETURN).read() },
+            sp: sp + FRAME,
+            fp: saved_frame_pointer(sp),
+        }
+    }
+
+    /// Saves the callee-saved registers and the thread's stack bounds on the running stack,
+    /// stores its stack pointer through `save_sp`, and resumes the stack suspended at `load_sp`.
+    ///
+    /// FPCR, which a call to C can change, is saved and restored with them, and written only when
+    /// the two contexts differ. The status flags in FPSR stay as they are: the C ABI lets any
+    /// call change them.
+    ///
+    /// # Safety
+    /// `load_sp` must be a suspended context's `sp` or a preset one, and `save_sp` writable.
+    #[unsafe(naked)]
+    pub(super) unsafe extern "C" fn switch_stacks(save_sp: *mut usize, load_sp: usize) {
+        core::arch::naked_asm!(
+            "sub sp, sp, #192",
+            "stp x19, x20, [sp, #0]",
+            "stp x21, x22, [sp, #16]",
+            "stp x23, x24, [sp, #32]",
+            "stp x25, x26, [sp, #48]",
+            "stp x27, x28, [sp, #64]",
+            "stp x29, x30, [sp, #80]",
+            "stp d8, d9, [sp, #96]",
+            "stp d10, d11, [sp, #112]",
+            "stp d12, d13, [sp, #128]",
+            "stp d14, d15, [sp, #144]",
+            "ldr x11, [x18, #0x1478]",
+            "str x11, [sp, #168]",
+            // The base is the lower word of the pair in the block and the upper one here.
+            "ldp x11, x12, [x18, #0x08]",
+            "stp x12, x11, [sp, #176]",
+            "mrs x9, fpcr",
+            "str x9, [sp, #160]",
+            "mov x10, sp",
+            "str x10, [x0]",
+            "mov sp, x1",
+            "ldr x11, [sp, #168]",
+            "str x11, [x18, #0x1478]",
+            "ldp x12, x11, [sp, #176]",
+            "stp x11, x12, [x18, #0x08]",
+            "ldr x10, [sp, #160]",
+            "cmp x9, x10",
+            "b.eq 2f",
+            "msr fpcr, x10",
+            "2:",
+            "ldp x19, x20, [sp, #0]",
+            "ldp x21, x22, [sp, #16]",
+            "ldp x23, x24, [sp, #32]",
+            "ldp x25, x26, [sp, #48]",
+            "ldp x27, x28, [sp, #64]",
+            "ldp x29, x30, [sp, #80]",
+            "ldp d8, d9, [sp, #96]",
+            "ldp d10, d11, [sp, #112]",
+            "ldp d12, d13, [sp, #128]",
+            "ldp d14, d15, [sp, #144]",
+            "add sp, sp, #192",
+            "ret",
+        )
+    }
+
+    /// Where a new task's first switch returns: calls `task_main` with the id `preset` left in
+    /// `x19`. The stack is aligned already.
+    #[unsafe(naked)]
+    extern "C" fn task_entry() {
+        core::arch::naked_asm!(
+            "mov x0, x19",
+            "bl {main}",
+            "brk #0",
+            main = sym task_main,
+        )
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", not(windows), not(miri)))]
 mod arch {
     use super::{Stack, task_main};
 
