@@ -8713,6 +8713,12 @@ fn variable_numbers_and_errno_match_openjdk() {
     assert_fixture_parity_all_modes("ForeignVariableNumbers", &[]);
 }
 
+/// A struct result and variable arguments of functions that every system's C library has.
+#[test]
+fn c_library_functions_with_structs_and_variable_arguments_match_openjdk() {
+    assert_fixture_parity_all_modes("ForeignCRuntime", &[]);
+}
+
 /// Structs and unions by value, variable arguments, `errno` and `critical`: the values, what the
 /// linker refuses and the order of the checks before a call.
 #[test]

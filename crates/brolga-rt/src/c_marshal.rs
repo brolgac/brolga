@@ -18,7 +18,9 @@ use crate::c_abi::{self, Convention, Place, Returned, Scalar, Sorted, Step, Valu
 use crate::gc::{ARRAY_PAYLOAD_OFFSET, JrtArrayHeader, JrtObjectHeader};
 
 /// The convention of the machine the program is built for.
-const HOST: Convention = if cfg!(target_arch = "x86_64") {
+const HOST: Convention = if cfg!(all(windows, target_arch = "x86_64")) {
+    Convention::Windows
+} else if cfg!(target_arch = "x86_64") {
     Convention::SystemV
 } else if cfg!(target_os = "macos") {
     Convention::Apple
@@ -41,6 +43,8 @@ const RESULT_GENERAL: usize = RESULT_ADDRESS + 1;
 const RESULT_VECTOR: usize = RESULT_GENERAL + 2;
 /// The words of the stack arguments, and after them the copies of arguments passed by address.
 const STACK: usize = RESULT_VECTOR + 4;
+// `calloc` aligns a block to 16 bytes, which the copies need on Windows.
+const _: () = assert!(STACK.is_multiple_of(2));
 
 /// What the Java side asks of one call, sorted.
 struct Plan {
@@ -396,7 +400,7 @@ pub unsafe extern "C" fn jrt_c_release(block: i64) {
 // that could change it. The frame has unwind information, so a stop signal that finds C running
 // can walk to the caller.
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(windows)))]
 #[unsafe(naked)]
 unsafe extern "C" fn trampoline(block: *mut u64) {
     std::arch::naked_asm!(
@@ -459,6 +463,64 @@ unsafe extern "C" fn trampoline(block: *mut u64) {
         function = const FUNCTION * 8,
         words = const STACK_WORDS * 8,
         vectors = const VECTORS * 8,
+        errno = const ERRNO * 8,
+        capture = const CAPTURE * 8,
+        general = const GENERAL * 8,
+        vector = const VECTOR * 8,
+        result_general = const RESULT_GENERAL * 8,
+        result_vector = const RESULT_VECTOR * 8,
+        stack = const STACK * 8,
+    )
+}
+
+/// For Windows, whose stop signals arrive on a thread of their own. So the program never walks this
+/// frame, and it has no unwind information.
+#[cfg(all(target_arch = "x86_64", windows))]
+#[unsafe(naked)]
+unsafe extern "C" fn trampoline(block: *mut u64) {
+    std::arch::naked_asm!(
+        "push rbp",
+        "mov rbp, rsp",
+        "push rbx",
+        "sub rsp, 8",
+        "mov rbx, rcx",
+        // The stack arguments and the shadow store under them, below a stack pointer that stays
+        // aligned to 16. A JVM's limit on arguments keeps them within a page.
+        "mov rcx, [rbx + {words}]",
+        "lea rax, [rcx*8 + 15]",
+        "and rax, -16",
+        "sub rsp, rax",
+        "2:",
+        "sub rcx, 1",
+        "jc 3f",
+        "mov rax, [rbx + rcx*8 + {stack}]",
+        "mov [rsp + rcx*8], rax",
+        "jmp 2b",
+        "3:",
+        "movq xmm0, [rbx + {vector}]",
+        "movq xmm1, [rbx + {vector} + 8]",
+        "movq xmm2, [rbx + {vector} + 16]",
+        "movq xmm3, [rbx + {vector} + 24]",
+        "mov rcx, [rbx + {general}]",
+        "mov rdx, [rbx + {general} + 8]",
+        "mov r8, [rbx + {general} + 16]",
+        "mov r9, [rbx + {general} + 24]",
+        "call qword ptr [rbx + {function}]",
+        "mov rcx, [rbx + {errno}]",
+        "test rcx, rcx",
+        "jz 4f",
+        "mov ecx, [rcx]",
+        "mov rdx, [rbx + {capture}]",
+        "mov [rdx], ecx",
+        "4:",
+        "mov [rbx + {result_general}], rax",
+        "movq [rbx + {result_vector}], xmm0",
+        "mov rbx, [rbp - 8]",
+        "mov rsp, rbp",
+        "pop rbp",
+        "ret",
+        function = const FUNCTION * 8,
+        words = const STACK_WORDS * 8,
         errno = const ERRNO * 8,
         capture = const CAPTURE * 8,
         general = const GENERAL * 8,
@@ -547,11 +609,12 @@ mod tests {
     #[test]
     fn a_call_counts_the_slots_a_jvm_counts() {
         let slots = |encoded: &[i32]| Plan::new(encoded).slots;
-        // `void(struct { char c[9]; })`: a long's two and a byte's one.
-        assert_eq!(slots(&[-1, 0, 0, 1, 3, 9, 0]), 5);
+        // `void(struct { char c[9]; })`: a long's two and a byte's one, or an address's two.
+        let nine_bytes = if HOST == Convention::Windows { 2 } else { 3 };
+        assert_eq!(slots(&[-1, 0, 0, 1, 3, 9, 0]), 2 + nine_bytes);
         // `void(int, long)` with `errno` captured.
         assert_eq!(slots(&[-1, 1, 0, 2, 1, 4, 1, 8]), 7);
-        // A mixed sixteen-byte result uses more than one result register on every convention.
+        // A mixed sixteen-byte result uses more than one register, or memory.
         assert_eq!(slots(&[-1, 0, 3, 16, 2, 0, 0, 8, 8, 1, 8, 0]), 4);
     }
 

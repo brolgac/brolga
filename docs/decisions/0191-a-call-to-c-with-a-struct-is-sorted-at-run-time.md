@@ -9,7 +9,7 @@
 A downcall handle whose arguments and result are numbers and pointers is called where the `invokeExact` stands (decision 0180). A handle with a struct or union, variable arguments or captured `errno` takes another path:
 
 - The runtime sorts the signature by the rules of the platform's calling convention, once for each distinct encoded signature (`c_abi.rs`, `c_marshal.rs`).
-- A block of native memory takes copies of the arguments, and one assembly routine for each architecture loads the registers and the stack from it and calls the function (`c_marshal.rs`).
+- A block of native memory takes copies of the arguments, and an assembly routine loads the registers and the stack from it and calls the function (`c_marshal.rs`). There is one for each architecture, and one for Windows.
 
 A routed handle has its own subclass. `Router.possible()` asks the existing whole-program facts mechanism whether the routed factory is reachable. Reachability folds the query before optimization, so a program without that factory keeps the original scalar entry and call. A returning routed arm left until code generation prevents Java load hoisting even when the backend removes it; moving the cast into that arm also preserves the scalar loop's register use.
 
@@ -35,6 +35,7 @@ The descriptor of a function is a value that a program can compute, so a build d
 - Thirty CPU-pinned process runs of ten million C `abs` calls took 37.4 ± 3.3 ms on main and 35.2 ± 2.7 ms on the port, with matching JVM checksums. Earlier returning-arm versions regressed; the retained whole-program fact and separate scalar entry remove that regression. These are shared-machine process measurements, not isolated call latency.
 - **Linux AArch64:** on a Graviton machine, 1,101 signatures print what a C caller of the same functions prints: without the optimizer, with it, from memory, and with a collection at every allocation. In 30,000 random signatures every value reached C and came back right, with the C side built by gcc and again by clang. The C compiler is the reference there.
 - **macOS:** on an M5 Ultra with macOS 27.2, 30,000 random signatures reach C and come back right, with the C side built by Apple's clang, and the default sample also with a collection at every allocation. `tests/probes/AppleArgumentPlaces.c` finds no difference in where clang puts an argument (#1058).
+- **Windows on x86-64:** 2,707 signatures reach C and come back right, 2,590 of them random. The C side was built with MinGW-w64's gcc, and the programs ran on Windows 11 and under Wine 10 (#1082). The C compiler is the reference there. gcc and clang disagree about a function that returns an empty struct: clang passes the address of the result, gcc passes nothing. The program follows clang, and Microsoft's rule for "other sizes".
 
 ## What is given up
 

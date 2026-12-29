@@ -4,8 +4,8 @@
 //!
 //! The rules are those of the System V x86-64 psABI ("Parameter Passing", "Returning of Values"),
 //! of the Procedure Call Standard for the Arm 64-bit Architecture ("Parameter passing", "Result
-//! return", whose stage and rule numbers appear below), and of Apple's "Writing ARM64 code for
-//! Apple platforms". `java.lang.foreign` allows no packed struct and nothing aligned to more than
+//! return", whose stage and rule numbers appear below), of Apple's "Writing ARM64 code for Apple
+//! platforms", and of Microsoft's "x64 calling convention". `java.lang.foreign` allows no packed struct and nothing aligned to more than
 //! eight bytes, so no rule for those is here.
 
 /// A platform's C calling convention.
@@ -14,6 +14,8 @@ pub enum Convention {
     SystemV,
     Aapcs64,
     Apple,
+    /// Windows on x86-64.
+    Windows,
 }
 
 impl Convention {
@@ -22,12 +24,26 @@ impl Convention {
         match self {
             Convention::SystemV => 6,
             Convention::Aapcs64 | Convention::Apple => 8,
+            Convention::Windows => 4,
+        }
+    }
+
+    /// The alignment of the copy of an argument that travels by its address.
+    const fn copy_alignment(self) -> usize {
+        match self {
+            Convention::SystemV | Convention::Aapcs64 | Convention::Apple => 8,
+            // "the caller-allocated temporary memory must be 16-byte aligned"
+            Convention::Windows => 16,
         }
     }
 }
 
-/// How many vector registers carry arguments, in every convention here.
+/// How many vector registers carry arguments, in every convention but Windows's.
 const VECTOR_REGISTERS: u8 = 8;
+
+/// The stack below the arguments of a call on Windows. "The caller must always allocate sufficient
+/// space to store four register parameters, even if the callee doesn't take that many parameters."
+const WINDOWS_SHADOW: usize = 32;
 
 /// The most members a homogeneous floating-point aggregate has.
 const MOST_HFA_MEMBERS: usize = 4;
@@ -136,7 +152,8 @@ enum Class {
 
 struct Sorter {
     convention: Convention,
-    /// The next general-purpose register (NGRN).
+    /// The next general-purpose register (NGRN). On Windows it counts the arguments of
+    /// both kinds and the address of a result, because the register follows from the position.
     general: u8,
     /// The next vector register (NSRN).
     vector: u8,
@@ -283,8 +300,32 @@ impl Sorter {
 
     fn pointer_to_copy(&mut self, arg: usize, len: usize, to: Place) {
         let at = self.copies;
-        self.copies += len.next_multiple_of(8);
+        self.copies += len.next_multiple_of(self.convention.copy_alignment());
         self.steps.push(Step::ByPointer { arg, len, at, to });
+    }
+
+    /// "Any argument that doesn't fit in 8 bytes, or isn't 1, 2, 4, or 8 bytes, must be passed by
+    /// reference. A single argument is never spread across multiple registers."
+    fn windows(&mut self, arg: usize, value: &Value, variable: bool) {
+        let register = self.take_general();
+        let floating = matches!(value, Value::Scalar(Scalar::Float(_)));
+        let to = match register {
+            Some(Place::General(n)) if floating => {
+                // "For floating-point values only, both the integer register and the
+                // floating-point register must contain the value".
+                if variable {
+                    self.copy(arg, 0, 8, Place::General(n));
+                }
+                Place::Vector(n)
+            }
+            Some(to) => to,
+            None => self.stack_slot(8, 8),
+        };
+        match value {
+            Value::Scalar(_) => self.copy(arg, 0, 8, to),
+            Value::Aggregate { size, .. } if in_one_word(*size) => self.copy(arg, 0, *size, to),
+            Value::Aggregate { size, .. } => self.pointer_to_copy(arg, *size, to),
+        }
     }
 
     /// Apple: "Assign the variadic argument to the appropriate number of 8-byte stack slots",
@@ -307,6 +348,11 @@ impl Sorter {
             self.copy(arg, 0, size, to);
         }
     }
+}
+
+/// Whether Windows passes and returns an aggregate of this size as an integer of the same size.
+fn in_one_word(size: usize) -> bool {
+    matches!(size, 1 | 2 | 4 | 8)
 }
 
 /// The class of each eightbyte of an aggregate, or `None` when it travels in memory.
@@ -353,7 +399,13 @@ fn homogeneous(size: usize, members: &[(usize, Scalar)]) -> Option<(usize, usize
 
 /// Whether an aggregate argument travels as the address of a copy.
 pub fn by_address(convention: Convention, size: usize, members: &[(usize, Scalar)]) -> bool {
-    convention != Convention::SystemV && size > 16 && homogeneous(size, members).is_none()
+    match convention {
+        Convention::SystemV => false,
+        Convention::Aapcs64 | Convention::Apple => {
+            size > 16 && homogeneous(size, members).is_none()
+        }
+        Convention::Windows => !in_one_word(size),
+    }
 }
 
 /// Sorts a call whose arguments from `variadic` on are variable ones.
@@ -367,26 +419,30 @@ pub fn sort(
         convention,
         general: 0,
         vector: 0,
-        stack: 0,
+        stack: match convention {
+            Convention::Windows => WINDOWS_SHADOW,
+            Convention::SystemV | Convention::Aapcs64 | Convention::Apple => 0,
+        },
         copies: 0,
         steps: Vec::new(),
     };
-    // The result comes first: under System V its address takes the first register.
+    // The result comes first: under System V and on Windows its address takes the first register.
     let returned = sorter.returned(result);
     for (i, argument) in arguments.iter().enumerate() {
+        let variable = variadic.is_some_and(|first| i >= first);
         match convention {
             Convention::SystemV => sorter.system_v(i, argument),
-            Convention::Apple if variadic.is_some_and(|first| i >= first) => {
-                sorter.apple_variable(i, argument);
-            }
+            Convention::Windows => sorter.windows(i, argument, variable),
+            Convention::Apple if variable => sorter.apple_variable(i, argument),
             Convention::Aapcs64 | Convention::Apple => sorter.aarch64(i, argument),
         }
     }
     Sorted {
         steps: sorter.steps,
         returned,
-        // Apple: "insert padding on the stack to maintain the 8-byte alignment requirements".
-        stack: sorter.stack.next_multiple_of(8),
+        // Apple: "insert padding on the stack to maintain the 8-byte alignment requirements". The
+        // copies follow the arguments, so they need theirs too.
+        stack: sorter.stack.next_multiple_of(convention.copy_alignment()),
         vectors: sorter.vector,
         copies: sorter.copies,
     }
@@ -408,6 +464,14 @@ impl Sorter {
             Value::Aggregate { size, members } => match self.convention {
                 Convention::SystemV => self.system_v_returned(*size, members),
                 Convention::Aapcs64 | Convention::Apple => aarch64_returned(*size, members),
+                Convention::Windows if in_one_word(*size) => {
+                    Returned::Registers(vec![(0, *size, Place::General(0))])
+                }
+                // "Otherwise, the caller must allocate memory for the return value and pass a
+                // pointer to it as the first argument."
+                Convention::Windows => {
+                    Returned::Memory(self.take_general().expect("no argument has a register yet"))
+                }
             },
         }
     }
@@ -462,6 +526,7 @@ mod tests {
     const FLOAT: Scalar = Scalar::Float(4);
     const DOUBLE: Scalar = Scalar::Float(8);
 
+    /// Those with a standard that knows empty structs.
     const EVERY: [Convention; 3] = [Convention::SystemV, Convention::Aapcs64, Convention::Apple];
     const AARCH64: [Convention; 2] = [Convention::Aapcs64, Convention::Apple];
 
@@ -807,5 +872,94 @@ mod tests {
             assert_eq!(sorted.steps, [copy(1, 0, 8, General(0))]);
             assert_eq!(sorted.returned, Returned::Registers(Vec::new()));
         }
+    }
+
+    /// The examples of "x64 calling convention", with its own register names in the comments.
+    #[test]
+    fn a_windows_argument_takes_the_register_of_its_position() {
+        // "a in RCX, b in XMM1, c in R8, d in XMM3, f then e passed on stack"
+        let mixed = [INT, DOUBLE, INT, FLOAT, INT, FLOAT].map(scalar);
+        let sorted = sort(Convention::Windows, &mixed, None, None);
+        let expected = [
+            General(0),
+            Vector(1),
+            General(2),
+            Vector(3),
+            Stack(32),
+            Stack(40),
+        ];
+        for (arg, place) in expected.into_iter().enumerate() {
+            assert_eq!(places(&sorted, arg), [place]);
+        }
+        assert_eq!(sorted.stack, 48);
+        // The room for four registers is there without any argument.
+        assert_eq!(sort(Convention::Windows, &[], None, None).stack, 32);
+    }
+
+    #[test]
+    fn a_windows_struct_is_an_integer_or_the_address_of_an_aligned_copy() {
+        for (members, size) in [
+            (vec![BYTE], 1),
+            (vec![BYTE, BYTE], 2),
+            (vec![FLOAT], 4),
+            (vec![DOUBLE], 8),
+            (vec![FLOAT, FLOAT], 8),
+        ] {
+            let sorted = sort(
+                Convention::Windows,
+                &[structure(&members)],
+                Some(&structure(&members)),
+                None,
+            );
+            assert_eq!(sorted.steps, [copy(0, 0, size, General(0))]);
+            assert_eq!(
+                sorted.returned,
+                Returned::Registers(vec![(0, size, General(0))])
+            );
+        }
+        // The document has no empty struct. Its size is one of the "other sizes", and gcc and clang
+        // give it a register.
+        let others = [vec![], vec![BYTE; 3], vec![INT; 3], vec![LONG, LONG]];
+        let call: Vec<Value> = others
+            .iter()
+            .chain([&vec![DOUBLE; 4]])
+            .map(|m| structure(m))
+            .collect();
+        let sorted = sort(Convention::Windows, &call, None, None);
+        let by_pointer = |arg, len, at, to| Step::ByPointer { arg, len, at, to };
+        assert_eq!(
+            sorted.steps,
+            [
+                by_pointer(0, 0, 0, General(0)),
+                by_pointer(1, 3, 0, General(1)),
+                by_pointer(2, 12, 16, General(2)),
+                by_pointer(3, 16, 32, General(3)),
+                by_pointer(4, 32, 48, Stack(32)),
+            ]
+        );
+        assert_eq!((sorted.stack, sorted.copies), (48, 80));
+        for members in others {
+            // "pass a pointer to it as the first argument. The remaining arguments are then
+            // shifted one argument to the right."
+            let sorted = sort(
+                Convention::Windows,
+                &[scalar(INT), scalar(DOUBLE)],
+                Some(&structure(&members)),
+                None,
+            );
+            assert_eq!(sorted.returned, Returned::Memory(General(0)));
+            assert_eq!(places(&sorted, 0), [General(1)]);
+            assert_eq!(places(&sorted, 1), [Vector(2)]);
+        }
+    }
+
+    #[test]
+    fn a_windows_variable_number_has_both_registers() {
+        let call = [LONG, DOUBLE, DOUBLE, INT, DOUBLE].map(scalar);
+        let sorted = sort(Convention::Windows, &call, None, Some(2));
+        assert_eq!(places(&sorted, 1), [Vector(1)]);
+        assert_eq!(places(&sorted, 2), [General(2), Vector(2)]);
+        assert_eq!(places(&sorted, 3), [General(3)]);
+        assert_eq!(places(&sorted, 4), [Stack(32)]);
     }
 }
