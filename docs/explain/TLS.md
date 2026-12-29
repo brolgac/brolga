@@ -1,6 +1,6 @@
 # TLS
 
-The default socket factory has client sockets backed by the machine's OpenSSL 3 or 4. It always checks the certificate chain and the expected DNS name or IP address.
+The default socket factory has client sockets backed by the machine's OpenSSL 3 or 4. It always checks the certificate chain and the expected DNS name or IP address. [A table](../tls.md) lists what it supports and refuses.
 
 ## The expected name or address
 
