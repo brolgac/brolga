@@ -294,7 +294,8 @@ const SECTIONS: &[(&str, &[Row])] = &[
         ("poll", &[]),
         ("peek", &[]),
         ("add", &[]),
-        ("awaitService", &["java/util/concurrent/Completions.park", PARK_NANOS]),
+        ("awaitService", &["java/util/concurrent/BlockingElements.park", PARK_NANOS]),
+        ("park", &["java/util/concurrent/Completions.park"]),
         ("put", &[AWAIT_SERVICE]),
         ("take", &[AWAIT_SERVICE]),
         ("offerWithin", &[AWAIT_SERVICE]),
@@ -740,16 +741,129 @@ const SECTIONS: &[(&str, &[Row])] = &[
     ]),
 ];
 
+/// The queues without a limit, in the program `UnboundedQueuesNoSwitch`.
+#[rustfmt::skip]
+const UNBOUNDED: &[(&str, &[Row])] = &[
+    // A place is found by comparing, and taken only if the queue has not changed since. What
+    // moves the elements compares nothing.
+    ("java/util/concurrent/OrderedElements", &[
+        ("goesBefore", &[
+            "java/lang/Comparable.compareTo",
+            "java/util/Comparator.compare",
+        ]),
+        ("placeAbove", &["java/util/concurrent/OrderedElements.goesBefore"]),
+        ("placeBelow", &[
+            "java/util/concurrent/OrderedElements.goesBefore",
+            "java/util/concurrent/OrderedElements.goesBefore",
+        ]),
+        ("raise", &[]),
+        ("sink", &[]),
+        ("order", &["java/util/concurrent/OrderedElements.placeBelow"]),
+        ("tryAdd", &["java/util/concurrent/OrderedElements.placeAbove"]),
+        ("tryRemove", &[
+            "java/util/concurrent/OrderedElements.placeAbove",
+            "java/util/concurrent/OrderedElements.placeBelow",
+        ]),
+        ("tryTake", &["java/util/concurrent/OrderedElements.tryRemove"]),
+        ("poll", &["java/util/concurrent/OrderedElements.tryTake"]),
+        ("clear", &[]),
+        ("removeSame", &["java/util/concurrent/OrderedElements.tryRemove"]),
+        ("remove", &[
+            EQUALS,
+            "java/util/concurrent/OrderedElements.removeSame",
+        ]),
+        ("contains", &[EQUALS]),
+        ("removeIf", &[
+            "java/util/concurrent/OrderedElements.order",
+            "java/util/concurrent/OrderedElements.removeSame",
+            "java/util/function/Predicate.test",
+        ]),
+        ("toArray", &[]),
+    ]),
+    // An element is handed over in the step that finds a waiting taker.
+    ("java/util/concurrent/PriorityBlockingQueue", &[
+        ("insert", &["java/util/concurrent/OrderedElements.tryAdd"]),
+        ("poll", &[
+            "java/util/concurrent/OrderedElements.poll",
+            "java/util/concurrent/PriorityBlockingQueue.take",
+        ]),
+        ("take", &[
+            AWAIT_SERVICE,
+            "java/util/concurrent/OrderedElements.poll",
+            "java/util/concurrent/PriorityBlockingQueue.take",
+        ]),
+        ("drainTo", &[
+            "java/util/Collection.add",
+            "java/util/concurrent/OrderedElements.poll",
+            "java/util/concurrent/PriorityBlockingQueue.drainTo",
+            "java/util/concurrent/PriorityBlockingQueue.insert",
+            "java/util/concurrent/PriorityBlockingQueue.insert",
+        ]),
+        ("clear", &[]),
+    ]),
+    // A taker asks for the head's delay again when the head changed, and parks with no call
+    // between.
+    ("java/util/concurrent/DelayQueue", &[
+        ("insert", &["java/util/concurrent/OrderedElements.tryAdd"]),
+        ("readyFirst", &[]),
+        ("expired", &[
+            "java/util/concurrent/Delayed.getDelay",
+            "java/util/concurrent/OrderedElements.tryTake",
+        ]),
+        ("poll", &[
+            "java/util/concurrent/DelayQueue.expired",
+            "java/util/concurrent/DelayQueue.take",
+        ]),
+        ("take", &[
+            "java/util/concurrent/BlockingElements.park",
+            "java/util/concurrent/DelayQueue.expired",
+            "java/util/concurrent/DelayQueue.take",
+            PARK_NANOS,
+        ]),
+        ("drainTo", &[
+            "java/util/Collection.add",
+            "java/util/concurrent/DelayQueue.drainTo",
+            "java/util/concurrent/DelayQueue.expired",
+            "java/util/concurrent/DelayQueue.insert",
+            "java/util/concurrent/DelayQueue.insert",
+        ]),
+        ("clear", &[]),
+    ]),
+    // A sender is in line before its element can leave, and only then parks.
+    ("java/util/concurrent/TransferElements", &[
+        ("admit", &[]),
+        ("tryTransfer", &[]),
+        ("transfer", &["java/util/concurrent/TransferElements.awaitReceipt"]),
+        ("awaitReceipt", &[
+            "java/util/concurrent/TransferElements.park",
+            PARK_NANOS,
+        ]),
+        ("takerWaits", &[]),
+        ("waitingTakers", &[]),
+    ]),
+];
+
 /// The library's sections call nothing that can switch beyond what `SECTIONS` lists, and a run
 /// with the proof checks switches in no method proved unable to.
 #[test]
 fn library_sections_gain_no_call_that_can_switch() {
-    let (_classes, binaries) = task_binaries("LibraryNoSwitch");
-    let calls = brolgac::testing::switching_calls(&binaries, "LibraryNoSwitch")
-        .expect("the fixture compiles");
+    assert_sections("LibraryNoSwitch", SECTIONS);
+}
+
+/// The same for the queues without a limit. They have a program of their own, whose orders and
+/// delays yield: in the other one every ordered collection would count as able to switch.
+#[test]
+fn unbounded_queues_gain_no_call_that_can_switch() {
+    assert_sections("UnboundedQueuesNoSwitch", UNBOUNDED);
+}
+
+fn assert_sections(program: &'static str, sections: &[(&str, &[Row])]) {
+    let (_classes, binaries) = task_binaries(program);
+    let calls =
+        brolgac::testing::switching_calls(&binaries, program).expect("the fixture compiles");
     let mut seen = BTreeSet::new();
     let mut changed = Vec::new();
-    for &(class, rows) in SECTIONS {
+    for &(class, rows) in sections {
         for &(method, listed) in rows {
             assert!(seen.insert((class, method)), "one row a method");
             let mut listed = listed.to_vec();
@@ -775,7 +889,7 @@ fn library_sections_gain_no_call_that_can_switch() {
             proof_checks: ProofChecks::Trap,
             ..test_build(OptConfig::all_enabled())
         };
-        TaskProgram::build_with("LibraryNoSwitch", opt).assert_parity(&[]);
+        TaskProgram::build_with(program, opt).assert_parity(&[]);
     }
 }
 

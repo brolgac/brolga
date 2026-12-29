@@ -1,6 +1,6 @@
 # ConcurrencyExtras
 
-This library lacks `Phaser`, `CyclicBarrier`, `StampedLock` and several queues.
+This library lacks `Phaser`, `CyclicBarrier`, `Exchanger` and `StampedLock`.
 
 For held read and write locks, use `ReentrantReadWriteLock`. It does not offer `StampedLock` optimistic reads. For a one-shot rendezvous, `CountDownLatch` may suffice; it cannot be reused like `CyclicBarrier`. The other missing contracts need a JVM.
 
