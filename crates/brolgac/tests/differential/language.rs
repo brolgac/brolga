@@ -1188,14 +1188,9 @@ fn lambda_identity_matches_openjdk() {
     assert!(opt.opt_stats.singleton_fields >= 12, "{:#?}", opt.opt_stats);
 }
 
-/// In `gaps/` because javac's `$deserializeLambda$` calls `SerializedLambda`, which only
-/// deserialization reaches.
 #[test]
 fn serializable_lambdas_match_openjdk() {
-    assert_reachability_fixture(
-        fixture("gaps/SerializableLambdas.java"),
-        "SerializableLambdas",
-    );
+    assert_reachability_fixture(fixture("SerializableLambdas.java"), "SerializableLambdas");
 }
 
 #[test]

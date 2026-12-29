@@ -12,7 +12,6 @@
 use std::{
     ffi::{OsStr, OsString},
     fmt,
-    os::unix::ffi::OsStrExt,
     path::PathBuf,
 };
 
@@ -454,7 +453,7 @@ impl<'a> ArgParser<'a> {
     }
 
     fn read(&mut self, arg: &'a OsStr) -> Result<Arg, ArgError> {
-        let bytes = arg.as_bytes();
+        let bytes = arg.as_encoded_bytes();
         // Only `--name=value` and `-j<number>`, as `make` takes it, have an inline value; `=` in
         // another single-dash option or an input belongs to the text.
         let split = bytes
@@ -473,7 +472,9 @@ impl<'a> ArgParser<'a> {
             }
             None => (bytes, None),
         };
-        let (name, inline) = (OsStr::from_bytes(name), inline.map(OsStr::from_bytes));
+        // SAFETY: `arg` is whole, or was split beside an ASCII `=` or after an ASCII `-j`.
+        let part = |bytes| unsafe { OsStr::from_encoded_bytes_unchecked(bytes) };
+        let (name, inline) = (part(name), inline.map(part));
         let Some(option) = name.to_str().and_then(CliOption::lookup) else {
             if bytes.starts_with(b"-") {
                 return Err(ArgError::UnknownOption(arg.to_string_lossy().into_owned()));
@@ -509,7 +510,7 @@ impl<'a> ArgParser<'a> {
                 let Some(found) = self.args.get(self.next) else {
                     return Err(ArgError::MissingValue { spelling, kind });
                 };
-                if found.as_bytes().starts_with(b"-") {
+                if found.as_encoded_bytes().starts_with(b"-") {
                     return Err(ArgError::ValueLooksLikeOption {
                         spelling,
                         found: found.to_string_lossy().into_owned(),

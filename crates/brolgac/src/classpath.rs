@@ -464,22 +464,25 @@ struct ModuleInfo {
 /// The folder of service configuration files, as a resource name prefix.
 const SERVICES: &str = "META-INF/services/";
 
-/// Splits a class path string on `:`. An empty element names the current directory, as it does
-/// for `java -cp`.
+/// Splits a class path string on `:`, or on `;` on Windows. An empty element names the current
+/// directory, as it does for `java -cp`.
 pub fn split(path: impl AsRef<std::ffi::OsStr>) -> Vec<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
-
-    path.as_ref()
-        .as_bytes()
-        .split(|b| *b == b':')
-        .map(|p| {
-            PathBuf::from(if p.is_empty() {
-                std::ffi::OsStr::new(".")
+    std::env::split_paths(path.as_ref())
+        .map(|entry| {
+            if entry.as_os_str().is_empty() {
+                PathBuf::from(".")
             } else {
-                std::ffi::OsStr::from_bytes(p)
-            })
+                entry
+            }
         })
         .collect()
+}
+
+/// The `/`-separated name of a file or folder at `inner`, a path relative to a class path
+/// folder. `None` when the name is not Unicode.
+fn entry_name(inner: &Path) -> Option<String> {
+    let parts: Option<Vec<&str>> = inner.iter().map(std::ffi::OsStr::to_str).collect();
+    Some(parts?.join("/"))
 }
 
 impl Classpath {
@@ -987,12 +990,7 @@ impl Classpath {
         loops.sort();
         files.sort();
         outside.sort();
-        let name_of = |file: &Path| {
-            file.strip_prefix(root)
-                .ok()
-                .and_then(Path::to_str)
-                .map(str::to_owned)
-        };
+        let name_of = |file: &Path| file.strip_prefix(root).ok().and_then(entry_name);
         for link in outside {
             if let Some(name) = name_of(&link) {
                 self.problem(root, Some(&name), ProblemKind::LinkOutsideRoot);
@@ -1071,8 +1069,9 @@ impl Classpath {
                 None => {
                     // A link's target is what gets read, so its real path decides hiddenness.
                     let hidden = fs::canonicalize(&file).map_or(true, |real| {
-                        real.strip_prefix(&canonical_root)
-                            .map_or(true, |inner| has_hidden_component(&inner.to_string_lossy()))
+                        real.strip_prefix(&canonical_root).map_or(true, |inner| {
+                            inner.iter().any(|c| c.as_encoded_bytes().starts_with(b"."))
+                        })
                     });
                     self.add_resource(name, size, hidden, Origin::File(file));
                 }
@@ -1263,7 +1262,7 @@ pub fn is_wildcard(entry: &Path) -> bool {
 /// name, as the `java` command reads a class path.
 fn wildcard_folder(entry: &Path) -> Option<&Path> {
     let bytes = entry.as_os_str().as_encoded_bytes();
-    let wild = bytes == b"*" || bytes.ends_with(b"/*");
+    let wild = bytes == b"*" || bytes.ends_with(b"/*") || cfg!(windows) && bytes.ends_with(b"\\*");
     if !wild || entry.exists() {
         return None;
     }

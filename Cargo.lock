@@ -237,6 +237,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "toml",
+ "windows-sys 0.61.2",
  "yaxpeax-arch",
  "yaxpeax-arm",
  "zip",
