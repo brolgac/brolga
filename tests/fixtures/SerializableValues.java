@@ -1,4 +1,5 @@
 import java.io.Serializable;
+import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.*;
@@ -207,11 +208,80 @@ public class SerializableValues {
         is("new Object", new Object());
     }
 
+    /** Views of what the wrappers and the empty map give. */
+    static void views() {
+        ArrayList<String> list = new ArrayList<>(List.of("a", "b"));
+        HashMap<String, String> map = new HashMap<>(Map.of("a", "b"));
+        TreeMap<String, String> sortedMap = new TreeMap<>(map);
+        SortedSet<String> syncSorted = Collections.synchronizedSortedSet(new TreeSet<>(list));
+        NavigableSet<String> syncNavigable = Collections.synchronizedNavigableSet(new TreeSet<>(list));
+        SortedSet<String> fixedSorted = Collections.unmodifiableSortedSet(new TreeSet<>(list));
+        NavigableSet<String> fixedNavigable = Collections.unmodifiableNavigableSet(new TreeSet<>(list));
+        NavigableSet<String> checkedNavigable = Collections.checkedNavigableSet(new TreeSet<>(list), String.class);
+        is("synchronizedList subList", Collections.synchronizedList(list).subList(0, 1));
+        is("synchronizedList reversed", Collections.synchronizedList(list).reversed());
+        is("unmodifiableList subList", Collections.unmodifiableList(list).subList(0, 1));
+        is("unmodifiableList reversed", Collections.unmodifiableList(list).reversed());
+        is("checkedList subList", Collections.checkedList(list, String.class).subList(0, 1));
+        is("checkedList reversed", Collections.checkedList(list, String.class).reversed());
+        is("synchronizedSortedSet headSet", syncSorted.headSet("z"));
+        is("synchronizedNavigableSet headSet", syncNavigable.headSet("z", true));
+        is("synchronizedNavigableSet descendingSet", syncNavigable.descendingSet());
+        is("unmodifiableSortedSet headSet", fixedSorted.headSet("z"));
+        is("checkedSortedSet reversed", Collections.checkedSortedSet(new TreeSet<>(list), String.class).reversed());
+        is("synchronizedNavigableSet reversed", syncNavigable.reversed());
+        is("unmodifiableNavigableSet reversed", fixedNavigable.reversed());
+        is("synchronizedSortedMap reversed", Collections.synchronizedSortedMap(sortedMap).reversed());
+        is("unmodifiableSortedMap reversed", Collections.unmodifiableSortedMap(sortedMap).reversed());
+        is("checkedSortedMap reversed", Collections.checkedSortedMap(sortedMap, String.class, String.class).reversed());
+        is("unmodifiableNavigableSet headSet", fixedNavigable.headSet("z", true));
+        is("unmodifiableNavigableSet descendingSet", fixedNavigable.descendingSet());
+        is("checkedNavigableSet headSet", checkedNavigable.headSet("z", true));
+        is("checkedNavigableSet descendingSet", checkedNavigable.descendingSet());
+        is("synchronizedSortedMap headMap", Collections.synchronizedSortedMap(sortedMap).headMap("z"));
+        is("synchronizedNavigableMap descendingMap", Collections.synchronizedNavigableMap(sortedMap).descendingMap());
+        is("synchronizedNavigableMap navigableKeySet", Collections.synchronizedNavigableMap(sortedMap).navigableKeySet());
+        is("unmodifiableSortedMap headMap", Collections.unmodifiableSortedMap(sortedMap).headMap("z"));
+        is("unmodifiableNavigableMap descendingMap", Collections.unmodifiableNavigableMap(sortedMap).descendingMap());
+        is("unmodifiableNavigableMap navigableKeySet", Collections.unmodifiableNavigableMap(sortedMap).navigableKeySet());
+        is("checkedNavigableMap descendingMap",
+                Collections.checkedNavigableMap(sortedMap, String.class, String.class).descendingMap());
+        is("checkedNavigableMap navigableKeySet",
+                Collections.checkedNavigableMap(sortedMap, String.class, String.class).navigableKeySet());
+        is("checkedMap keySet", Collections.checkedMap(map, String.class, String.class).keySet());
+        is("checkedMap values", Collections.checkedMap(map, String.class, String.class).values());
+        is("emptyMap keySet", Collections.emptyMap().keySet());
+        is("emptyMap values", Collections.emptyMap().values());
+        is("emptyMap entrySet", Collections.emptyMap().entrySet());
+        is("Map.of entrySet of one", Map.of(1, 1).entrySet());
+        is("newSequencedSetFromMap", Collections.newSequencedSetFromMap(new LinkedHashMap<String, Boolean>()));
+        is("reverseOrder of nullsFirst", Collections.reverseOrder(Comparator.nullsFirst(String.CASE_INSENSITIVE_ORDER)));
+    }
+
+    static void clocks() {
+        Clock utc = Clock.systemUTC();
+        is("Clock.systemUTC", utc);
+        is("Clock.system", Clock.system(ZoneOffset.UTC));
+        is("Clock.fixed", Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
+        is("Clock.offset", Clock.offset(utc, Duration.ofSeconds(1)));
+        is("Clock.tick", Clock.tick(utc, Duration.ofSeconds(1)));
+        is("Clock.tickMillis", Clock.tickMillis(ZoneOffset.UTC));
+        is("Clock.tickSeconds", Clock.tickSeconds(ZoneOffset.UTC));
+        is("Clock.withZone", utc.withZone(ZoneOffset.ofHours(1)));
+        is("InstantSource.system", InstantSource.system());
+        is("InstantSource.fixed", InstantSource.fixed(Instant.EPOCH));
+        is("InstantSource.offset", InstantSource.offset(InstantSource.system(), Duration.ofSeconds(1)));
+        is("InstantSource.tick", InstantSource.tick(InstantSource.system(), Duration.ofSeconds(1)));
+        is("InstantSource.withZone", InstantSource.system().withZone(ZoneOffset.UTC));
+    }
+
     /** The documentation leaves these open, and OpenJDK answers the opposite for each. */
     static void differing() {
         is("a TreeMap entry", new TreeMap<>(Map.of("a", "b")).entrySet().iterator().next());
         is("singletonMap keySet", Collections.singletonMap(1, 1).keySet());
         is("singletonMap values", Collections.singletonMap(1, 1).values());
+        is("synchronizedSortedSet reversed", Collections.synchronizedSortedSet(new TreeSet<>(Set.of(1))).reversed());
+        is("unmodifiableSortedSet reversed", Collections.unmodifiableSortedSet(new TreeSet<>(Set.of(1))).reversed());
         is("partitioningBy", Stream.of(1, 2).collect(Collectors.partitioningBy(i -> i > 1)));
     }
 
@@ -223,5 +293,7 @@ public class SerializableValues {
         promised();
         System.out.println("-- no promise");
         others();
+        views();
+        clocks();
     }
 }

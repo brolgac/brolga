@@ -81,6 +81,13 @@ public final class Collections {
         @Override public Set<Entry<Object, Object>> entrySet() {
             return emptySet();
         }
+        // By probe, both are Serializable, as the entry set is (fixture SerializableValues).
+        @Override public Set<Object> keySet() {
+            return emptySet();
+        }
+        @Override public Collection<Object> values() {
+            return emptySet();
+        }
         @Override Set<Object> __jrtKeySource() {
             return emptySet();
         }

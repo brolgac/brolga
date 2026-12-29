@@ -2299,6 +2299,6 @@ fn values_of_library_factories_are_serializable_as_documented() {
     // OpenJDK prints the opposite of each.
     assert_eq!(
         run_fixture_natively("SerializableValues", &[("DIFFERING", "1")], &[]),
-        "a TreeMap entry true\nsingletonMap keySet false\nsingletonMap values false\npartitioningBy true\n"
+        "a TreeMap entry true\nsingletonMap keySet false\nsingletonMap values false\nsynchronizedSortedSet reversed true\nunmodifiableSortedSet reversed true\npartitioningBy true\n"
     );
 }

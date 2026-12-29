@@ -1884,7 +1884,7 @@ note = "A chained table in insertion order. A write waits for another thread's c
 [[difference]]
 row = "Java serialization"
 category = "allowed"
-text = "Some values whose documentation doesn't say whether they are `Serializable` answer `instanceof Serializable` the other way than on OpenJDK: an entry of a `TreeMap`'s entry set and the map of `Collectors.partitioningBy` are, and the key set and the values of `Collections.singletonMap` aren't."
+text = "Some values whose documentation doesn't say whether they are `Serializable` answer `instanceof Serializable` the other way than on OpenJDK: an entry of a `TreeMap`'s entry set, the reversed views of `Collections.synchronizedSortedSet` and `unmodifiableSortedSet`, and the map of `Collectors.partitioningBy` are, and the key set and the values of `Collections.singletonMap` aren't."
 decision = "0003"
 quote = "There are no guarantees on the type, mutability, serializability, or thread-safety of the Map returned."
 page = "java.base/java/util/stream/Collectors.html"
