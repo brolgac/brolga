@@ -8663,31 +8663,10 @@ fn variable_numbers_and_errno_match_openjdk() {
     assert_fixture_parity_all_modes("ForeignVariableNumbers", &[]);
 }
 
-#[test]
-fn a_struct_by_value_is_refused_when_the_handle_is_made() {
-    if platform::STRUCTS_BY_VALUE {
-        return;
-    }
-    let printed = run_fixture_natively("ForeignCallRefused", &[], &[]);
-    let lines: Vec<&str> = printed.lines().collect();
-    assert_eq!(lines.len(), 3, "{printed}");
-    for line in lines {
-        assert!(
-            line.starts_with(
-                "brolgac does not pass structs or unions by value on this processor yet (#1058): "
-            ),
-            "{printed}"
-        );
-    }
-}
-
 /// Structs and unions by value, variable arguments, `errno` and `critical`: the values, what the
 /// linker refuses and the order of the checks before a call.
 #[test]
 fn structs_variable_arguments_and_errno_match_openjdk() {
-    if !platform::STRUCTS_BY_VALUE {
-        return;
-    }
     let library = compile_c_library(
         &fixtures_dir().join("native/foreign_structs.c"),
         "foreignstructs",
@@ -8729,9 +8708,6 @@ fn assert_shapes_parity(seed: u64, named_cases: bool, random_signatures: usize) 
 /// random signatures for each seed in that range instead of the small sample.
 #[test]
 fn calls_to_c_with_random_structs_match_openjdk() {
-    if !platform::STRUCTS_BY_VALUE {
-        return;
-    }
     let Ok(range) = std::env::var("BROLGAC_TEST_SHAPES") else {
         assert_shapes_parity(0x0614, true, 40);
         return;
