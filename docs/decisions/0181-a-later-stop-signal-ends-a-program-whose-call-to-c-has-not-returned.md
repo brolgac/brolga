@@ -28,7 +28,12 @@ Without this a program stuck in C could only be killed. The owner chose the rule
 ## What is given up
 
 - C code built without unwind tables is not seen. The signal then waits as the first one does.
-- macOS has no such watch yet.
+- On macOS the handler doesn't unwind. It compares the link register, and then the return address of
+  each frame record, with the listed calls. Apple's unwinder would take the link register of Java
+  code for its caller, and that register names the last call to C until the next call, also when C
+  has returned. The walk reads nothing below the interrupted stack pointer or above the top of the
+  running stack. C that breaks Apple's rule for the frame pointer may not be seen, and the signal
+  then waits as the first one does.
 - The handler calls `_Unwind_Backtrace`, which POSIX doesn't list as safe in a handler. The unwinder finds its tables through glibc's `_dl_find_object`, which is safe there and came with glibc 2.35. `libgcc_s` of GCC 16 imports nothing else for it. An older system goes through `dl_iterate_phdr`, which takes the loader's lock, so a thread of C's that holds the lock could hang the handler. The program can then only be killed, as it could without this decision.
 - A signal that lands in the few instructions before or after `dlopen` or `dlclose` counts as one during the load.
 - A hook stuck in C takes two more signals: the first waits for that call and the next ends the program.

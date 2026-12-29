@@ -12,11 +12,11 @@ Last updated 2026-12-26 18:32 UTC. No rented machine is running, and none has ru
 
 | Category | Amount | Confidence |
 | --- | ---: | --- |
-| Rented machines | about $54.23 | DigitalOcean $11.97 computed; AWS $42.26 as Cost Explorer reports it on 2026-12-26, with the tax posted so far; no invoice seen yet |
+| Rented machines | about $54.76 | DigitalOcean $11.97 computed; AWS $42.26 as Cost Explorer reports it on 2026-12-26, with the tax posted so far, and $0.53 computed for 2026-12-28; no invoice seen yet |
 | Pay-per-token inference | $18.48 | Provider's charge |
 | Subscriptions | $200 a month plus tax since 2026-12-12 ($120 before), not attributed | Shared with other work; see below |
 | Owner's own machines | not tracked | Electricity and wear |
-| **Out of pocket, known** | **about $72.71** | Without the subscriptions |
+| **Out of pocket, known** | **about $73.24** | Without the subscriptions |
 
 Tokens used under the subscriptions, in millions. The sections below split them by model. These are minimums, because the logs of about 300 sessions from 2026-12-22 to 12-26 are lost (see "What the token counts miss").
 
@@ -64,6 +64,7 @@ At public API prices this use would have cost about $8,532, and the lost session
 | 2026-12-23 | AWS | 5 (c7i.8xlarge, 32 vCPU, spot, us-west-2): full suites of the waiting library and C-interop branches | 8.74 | about $0.59 | $5.09 | Computed from launch and terminate times and the spot price of each hour |
 | 2026-12-23 | AWS | 8 (c8i.8xlarge, 32 vCPU, spot, us-west-2b, c and d): full suites of the waiting branches and of the joined stage; three reclaimed by AWS, five terminated when idle, the last on 12-24 at 10:03 UTC | 29.53 | $0.623 to $0.658 | $18.77 | Computed from launch and terminate times and the spot price of each hour. One end time is known only to the quarter hour |
 | 2026-12-25 | AWS | 1 (c7i.8xlarge, 32 vCPU, spot, us-west-2d): OpenJDK's tests against the 0.2.0 archive | 0.15 | $0.523 | $0.08 | Computed from launch and terminate times (18:55:26 to 19:04:10 UTC) and the spot price at launch |
+| 2026-12-28 | AWS | 1 (Graviton c8g.8xlarge, 32 vCPU, spot, us-west-2c): tests of calls to C on Linux AArch64 (#974, #614) and the whole suite there | 0.95 | $0.557 to $0.562 | $0.53 | Computed from launch and terminate times (19:31:43 to 20:28:47 UTC) and the spot price of each hour |
 
 - **Checked against AWS Cost Explorer on 2026-12-12** (read access granted that day; each query costs $0.01). For 2026-12-06 and 12-07 AWS billed $8.83 for instances: $6.41 on-demand and $2.43 spot, where the rows said about $6.35 and $3.5 to $4. The table below replaces this check. It also corrects two figures here: the spot share of 12-07 alone is $1.94, and one base-image snapshot is billed, not two.
 
