@@ -50,6 +50,11 @@ fn explanation_replacements_match_openjdk() {
 }
 
 #[test]
+fn explanation_replacements_on_the_network_match_openjdk() {
+    assert_fixture_parity_all_modes("ExplanationNetworkReplacements", &[]);
+}
+
+#[test]
 fn most_used_lang_members_match_openjdk() {
     assert_fixture_parity_all_modes("MembersLang", &[]);
 }

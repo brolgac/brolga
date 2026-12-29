@@ -1,5 +1,6 @@
 # Each code page has a complete Java example matching a marked, executed fixture region.
-# The shared fixture calls each example from main and compares all modes with OpenJDK.
+# A shared fixture calls each example from main and compares all modes with OpenJDK. The examples
+# that use the network have a second one.
 [[replacement]]
 page = "ClassMetadata"
 code = true
