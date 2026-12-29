@@ -9352,6 +9352,17 @@ fn the_http_server_answers_many_connections_on_virtual_threads() {
     assert_fixture_parity_all_modes("HttpServerLoad", &[]);
 }
 
+/// Every member of the HTTPS types, which need no TLS server.
+#[test]
+fn the_https_types_of_the_http_server_hold_what_openjdk_holds() {
+    assert_fixture_parity_all_modes("HttpsTypes", &[]);
+}
+
+#[test]
+fn a_plain_server_with_code_for_https_answers_as_on_openjdk() {
+    assert_fixture_parity_all_modes("HttpsShapedServer", &[]);
+}
+
 /// Every mutator of read-only headers and every documented null check of the package.
 #[test]
 fn the_http_server_package_refuses_changes_and_nulls_as_openjdk_does() {

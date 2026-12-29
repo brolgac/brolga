@@ -35,6 +35,10 @@ static int answer(Connection *s, int error) { assert(!awaiting); awaiting = s; s
 unsigned int OPENSSL_version_major(void) { entered(); const char *major=getenv("TLS_FAKE_MAJOR"); return major?atoi(major):4; }
 const char *OpenSSL_version(int type) { entered(); (void)type; atomic_fetch_add(&versions,1); const char *text=getenv("TLS_FAKE_TEXT"); return text?text:"OpenSSL 4 test double"; }
 const void *TLS_client_method(void) { entered(); return (void *)1; }
+/* The library needs these; the programs run with it never take the server's side. */
+const void *TLS_server_method(void) { abort(); }
+int SSL_accept(void *s) { (void)s; abort(); }
+void SSL_certs_clear(void *s) { (void)s; abort(); }
 void *SSL_CTX_new(const void *method) { step(); assert(method); if(fails("SSL_CTX_new")) return NULL;
  assert(atomic_fetch_add(&contexts,1)==0); Context *c=calloc(1,sizeof(Context));
  /* A documented configuration can be stricter in versions/level, or enable unwanted options. */

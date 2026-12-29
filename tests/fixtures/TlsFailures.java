@@ -345,8 +345,20 @@ public class TlsFailures {
             Throwable first = thrown(socket::startHandshake);
             Throwable second = thrown(() -> socket.getOutputStream().write(1));
             Throwable third = thrown(() -> socket.getOutputStream().write(1));
-            check(first instanceof SSLException && second instanceof IOException, "refusals");
-            if (COMPILED) {
+            // The failed handshake closed the socket.
+            check(first instanceof SSLException && second instanceof SocketException, "refusals");
+            check(socket.isClosed() && third != second, "a new exception each time");
+        }
+        // A JVM does not end a connection for this.
+        if (COMPILED) {
+            Faulty faulty = new Faulty(port("ECHO"));
+            try (SSLSocket socket = layered(faulty, true)) {
+                socket.startHandshake();
+                faulty.write = new SSLException("scripted");
+                Throwable first = thrown(() -> socket.getOutputStream().write(1));
+                faulty.write = null;
+                Throwable second = thrown(() -> socket.getOutputStream().write(1));
+                Throwable third = thrown(() -> socket.getOutputStream().write(1));
                 check(second != first && third != second, "a new exception each time");
                 check(second.getCause() == first && third.getCause() == first, "the first is the cause");
                 check(second.getClass() == first.getClass(), "the same class");
@@ -414,9 +426,12 @@ public class TlsFailures {
         say("a dropped layered socket leaves the caller's open");
     }
 
-    /** A read that times out inside a handshake costs nothing, whichever call ran the handshake. */
+    /**
+     * A read that times out inside a handshake costs nothing where the call reports it.
+     * getSession cannot, and closes the socket; shutdownOutput makes no handshake.
+     */
     static void timeoutsByEntry() throws Exception {
-        String[] entries = {"startHandshake", "read", "write", "shutdownOutput", "getSession"};
+        String[] entries = {"startHandshake", "read", "write", "getSession"};
         for (String entry : entries) {
             Faulty faulty = new Faulty(port("ECHO"));
             try (SSLSocket socket = layered(faulty, false)) {
@@ -424,7 +439,6 @@ public class TlsFailures {
                     case "startHandshake" -> socket::startHandshake;
                     case "read" -> () -> socket.getInputStream().read();
                     case "write" -> () -> socket.getOutputStream().write(1);
-                    case "shutdownOutput" -> socket::shutdownOutput;
                     default -> () -> socket.getSession();
                 };
                 faulty.read = new SocketTimeoutException("scripted");
@@ -432,8 +446,16 @@ public class TlsFailures {
                 faulty.read = null;
                 check(failed instanceof SocketTimeoutException || entry.equals("getSession")
                         || !COMPILED, entry + ": " + failed);
-                if (COMPILED) check(exchange(socket, "ij").equals("ij"), "after " + entry);
+                if (entry.equals("getSession")) check(socket.isClosed(), "open after " + entry);
+                else if (COMPILED) check(exchange(socket, "ij").equals("ij"), "after " + entry);
             }
+        }
+        Faulty untouched = new Faulty(port("ECHO"));
+        try (SSLSocket socket = layered(untouched, false)) {
+            untouched.read = new SocketTimeoutException("scripted");
+            socket.shutdownOutput();
+            untouched.read = null;
+            check(socket.isOutputShutdown() && !socket.isClosed(), "shutdownOutput before a handshake");
         }
         System.out.println("a timeout in each handshake checked");
     }
@@ -492,6 +514,40 @@ public class TlsFailures {
         System.out.println("the peer each session names checked");
     }
 
+    /**
+     * close() reports no IOException, of close_notify or of the transport, and what is unchecked as it
+     * is. It asks the transport once, and a later close asks for nothing.
+     */
+    static void duringClose() throws Exception {
+        for (String call : new String[] {"close", "write"}) {
+            for (boolean shaken : new boolean[] {true, false}) {
+                for (Throwable fault : faults()) {
+                    // Without a handshake there is no close_notify to write.
+                    if (call.equals("write") && !shaken) continue;
+                    Failing transport = new Failing(port("ECHO"));
+                    SSLSocket socket = over(transport, "localhost", true);
+                    if (shaken) socket.startHandshake();
+                    SSLSession session = shaken ? socket.getSession() : null;
+                    transport.arm(call, fault, 0);
+                    Throwable failed = thrown(socket::close);
+                    String what = call + " in close, " + shaken + ", " + fault;
+                    check(failed == (fault instanceof IOException ? null : fault), what + ": " + failed);
+                    check(socket.isClosed(), what + ": not closed");
+                    // A close_notify that could not be sent leaves the session as it was.
+                    check(session == null || session.isValid(), what + ": the session");
+                    check(call.equals("close") ? transport.asked == 1 : transport.raw.isClosed(),
+                            what + ": the transport");
+                    int asked = transport.asked;
+                    socket.close();
+                    check(transport.asked == asked, what + ": the second close asked again");
+                    transport.disarm();
+                    transport.raw.close();
+                }
+            }
+        }
+        System.out.println("failures during close checked");
+    }
+
     public static void main(String[] args) throws Exception {
         timeoutsByEntry();
         connectAfterClose();
@@ -502,6 +558,7 @@ public class TlsFailures {
         afterShutdown();
         abandoned();
         passedOn();
+        duringClose();
     }
 }
 
@@ -615,41 +672,17 @@ class TlsFailuresRules extends TlsFailures {
         }
     }
 
-    /** A close whose transport threw is closed, and the next one asks the transport again. */
-    static void duringClose() throws Exception {
-        for (boolean shaken : new boolean[] {true, false}) {
-            for (Throwable fault : faults()) {
-                Failing transport = new Failing(port("ECHO"));
-                SSLSocket socket = over(transport, "localhost", true);
-                if (shaken) socket.startHandshake();
-                transport.arm("close", fault, 0);
-                Throwable first = thrown(socket::close);
-                check(first == fault, "close: " + first);
-                check(socket.isClosed(), "not closed");
-                check(thrown(socket::close) == fault && transport.asked == 2, "the second close");
-                transport.disarm();
-                socket.close();
-                check(transport.raw.isClosed(), "the third close");
-                transport.arm("close", fault, 0);
-                socket.close();
-                check(transport.asked == 0, "a close after one that succeeded");
-                transport.disarm();
-                transport.raw.close();
-            }
-        }
-        // The notification's own failure is reported, and the transport is still closed.
-        for (String call : new String[] {"write", "flush"}) {
-            for (Throwable fault : faults()) {
-                Failing transport = new Failing(port("ECHO"));
-                SSLSocket socket = over(transport, "localhost", true);
-                socket.startHandshake();
-                transport.arm(call, fault, 0);
-                Throwable failed = thrown(socket::close);
-                check(failed == fault, call + " in close: " + failed);
-                check(transport.raw.isClosed() && socket.isClosed(), "not closed");
-                socket.close();
-                transport.raw.close();
-            }
+    /** The flush after close_notify fails as the write does. */
+    static void flushDuringClose() throws Exception {
+        for (Throwable fault : faults()) {
+            Failing transport = new Failing(port("ECHO"));
+            SSLSocket socket = over(transport, "localhost", true);
+            socket.startHandshake();
+            transport.arm("flush", fault, 0);
+            Throwable failed = thrown(socket::close);
+            check(failed == (fault instanceof IOException ? null : fault), "flush in close: " + failed);
+            check(transport.raw.isClosed() && socket.isClosed(), "not closed");
+            socket.close();
         }
     }
 
@@ -813,6 +846,6 @@ class TlsFailuresRules extends TlsFailures {
         atCreation();
         duringOperations();
         duringHandshake();
-        duringClose();
+        flushDuringClose();
     }
 }

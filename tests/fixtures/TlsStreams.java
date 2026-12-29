@@ -71,7 +71,7 @@ public class TlsStreams {
     /**
      * Where this library differs from the JVM, by name: the JVM's answer and ours, or null where
      * they are the same. After close(), what reads or asks refuses, as a plain Socket's streams and
-     * methods do, and so does flush().
+     * methods do.
      */
     static String[] differs(String method, boolean end, boolean shutIn, boolean shutOut,
             boolean closed) {
@@ -80,7 +80,7 @@ public class TlsStreams {
                 case "read()", "read(byte[])", "read(byte[],int,int)" -> new String[] {"-1", "IOException"};
                 case "readAllBytes()", "readNBytes(2)", "readNBytes(byte[],0,2)", "skip(2)",
                         "available()", "transferTo" -> new String[] {"0", "IOException"};
-                case "flush()", "shutdownInput()", "shutdownOutput()" -> new String[] {"ok", "IOException"};
+                case "shutdownInput()", "shutdownOutput()" -> new String[] {"ok", "IOException"};
                 // The JVM calls both halves shut once closed.
                 case "flags" -> shutIn && shutOut ? null
                         : new String[] {"true true true", "true " + shutIn + " " + shutOut};

@@ -5,8 +5,11 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketException;
+import java.util.List;
 import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 
@@ -88,6 +91,9 @@ final class Secure {
             boolean programs, HostnameVerifier verifier, Versions versions) throws IOException {
         connection.secure(tls, layered);
         boolean done = false;
+        if (versions != null) {
+            tell(tls, versions);
+        }
         if (tls instanceof TlsControl control) {
             // A factory may hand out a socket that has shaken hands, its name checked by then.
             done = control.isHandshaken();
@@ -109,6 +115,9 @@ final class Secure {
                 throw failed;
             }
         }
+        if (versions != null) {
+            require(tls.getSession(), versions);
+        }
         if (programs || verifier != null) {
             boolean named = tls instanceof TlsControl control && control.isFor(host);
             if (!named && (verifier == null || !accepted(verifier, host, tls))) {
@@ -116,6 +125,39 @@ final class Secure {
             }
         }
         connection.secured();
+    }
+
+    /**
+     * Gives a program's own socket its list to apply, before the handshake, and refuses a name that
+     * is no protocol's for one of this library's, which is offered the versions separately. What
+     * either throws is wrapped (fixture `HttpsVerifiers`).
+     */
+    private static void tell(SSLSocket tls, Versions versions) {
+        try {
+            if (tls instanceof TlsControl) {
+                versions.requireKnown();
+            } else {
+                tls.setEnabledProtocols(versions.names().toArray(String[]::new));
+            }
+        } catch (RuntimeException thrown) {
+            throw new RuntimeException(thrown);
+        }
+    }
+
+    /**
+     * What was negotiated counts, as a socket may not have applied the list: TLS 1.3, or TLS 1.2
+     * where listed. A socket with no session cannot show either.
+     */
+    private static void require(SSLSession session, Versions versions) throws SSLException {
+        if (session == null) {
+            throw new SSLException("The socket has no session, so its protocol cannot be checked"
+                    + " against the program's list");
+        }
+        String protocol = session.getProtocol();
+        if (!"TLSv1.3".equals(protocol) && !(versions.tls12() && "TLSv1.2".equals(protocol))) {
+            throw new SSLHandshakeException("The connection's protocol is " + protocol
+                    + ", which the program's list of protocols does not allow");
+        }
     }
 
     /** What the program's verifier throws is wrapped (probe `Probe5`). */
@@ -127,24 +169,34 @@ final class Secure {
         }
     }
 
-    /** The versions of TLS a program's list leaves, or a list with neither. */
-    record Versions(boolean tls12, boolean tls13) {
-        /** Null for no list. */
+    /** A program's list of protocols, as it named them. */
+    record Versions(List<String> names) {
+        /** Null for no list; a name that is no protocol's is refused. */
         static Versions of(String[] protocols) {
             if (protocols == null) {
                 return null;
             }
-            boolean older = false;
-            boolean newer = false;
-            for (String name : protocols) {
+            Versions versions = new Versions(List.of(protocols));
+            versions.requireKnown();
+            return versions;
+        }
+
+        boolean tls12() {
+            return names.contains("TLSv1.2");
+        }
+
+        boolean tls13() {
+            return names.contains("TLSv1.3");
+        }
+
+        void requireKnown() {
+            for (String name : names) {
                 switch (name) {
-                    case "TLSv1.2" -> older = true;
-                    case "TLSv1.3" -> newer = true;
-                    case "SSLv2Hello", "SSLv3", "TLSv1", "TLSv1.1", "DTLSv1.0", "DTLSv1.2" -> { }
+                    case "TLSv1.2", "TLSv1.3", "SSLv2Hello", "SSLv3", "TLSv1", "TLSv1.1", "DTLSv1.0",
+                            "DTLSv1.2" -> { }
                     default -> throw new IllegalArgumentException("Unsupported protocol: " + name);
                 }
             }
-            return new Versions(older, newer);
         }
     }
 }

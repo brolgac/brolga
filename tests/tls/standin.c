@@ -74,6 +74,8 @@ typedef struct Handle { uint32_t magic; int kind, dead; atomic_int busy; } Handl
 static Handle *quarantine[QUARANTINE];
 static int quarantine_next;
 static long live[4];
+/* Of live[K_CTX], those of each side. */
+static long side_contexts[2];
 
 typedef struct Bytes { unsigned char *data; size_t size, room; } Bytes;
 
@@ -87,14 +89,14 @@ typedef struct Bio {
     int peer_refused;
 } Bio;
 
-typedef struct Context { Handle h; long min, max, mode; uint64_t options; int verify, level, roots; } Context;
+typedef struct Context { Handle h; long min, max, mode; uint64_t options; int verify, level, roots, server; } Context;
 
 typedef struct Connection {
     Handle h;
     Context *ctx;
     Bio *bio;
     char host[256];
-    int ip, sni, flags_set, cleared_time;
+    int ip, sni, flags_set, cleared_time, certs_cleared;
     int error, awaiting_ret;
     int fatal, connected, sent_flight, got_flight, got_close, sent_close;
     /* A write was answered with ZERO_RETURN, which the client must report, not try again. */
@@ -267,9 +269,14 @@ const void *TLS_client_method(void) {
     entered("TLS_client_method");
     return (const void *)&live;
 }
+const void *TLS_server_method(void) {
+    entered("TLS_server_method");
+    return (const void *)&side_contexts;
+}
 void *SSL_CTX_new(const void *method) {
     entered("SSL_CTX_new");
-    REQUIRE(method == (const void *)&live, "SSL_CTX_new of another method");
+    REQUIRE(method == (const void *)&live || method == (const void *)&side_contexts,
+            "SSL_CTX_new of another method");
     REQUIRE(cleared, "SSL_CTX_new with a stale error queue");
     cleared = 0;
     if (planned(F_CTX_NEW)) {
@@ -277,6 +284,8 @@ void *SSL_CTX_new(const void *method) {
         return NULL;
     }
     Context *c = make(sizeof(*c), K_CTX);
+    c->server = method == (const void *)&side_contexts;
+    side_contexts[c->server]++;
     c->min = 0x304;
     c->max = 0x304;
     c->level = 3;
@@ -285,6 +294,7 @@ void *SSL_CTX_new(const void *method) {
 }
 void SSL_CTX_free(Context *c) {
     enter_on(c, K_CTX, "SSL_CTX_free");
+    side_contexts[c->server]--;
     release(&c->h);
 }
 int SSL_CTX_set_default_verify_paths(Context *c) {
@@ -572,8 +582,23 @@ int SSL_get_error(Connection *s, int ret) {
 
 static const unsigned char filler[4] = {'h', 's', 'h', 's'};
 
+/* Says that a peer was accepted, with its last flight still to be sent. */
+int SSL_accept(Connection *s) {
+    start_io(s, "SSL_accept");
+    REQUIRE(s->ctx->server, "SSL_accept on a client's context");
+    REQUIRE(s->certs_cleared, "SSL_accept with the configuration's certificates");
+    emit(s, 'H', filler, sizeof(filler));
+    flush_out(s, SIZE_MAX);
+    return 1;
+}
+void SSL_certs_clear(Connection *s) {
+    enter_on(s, K_SSL, "SSL_certs_clear");
+    REQUIRE(s->ctx->server, "SSL_certs_clear on a client's connection");
+    s->certs_cleared = 1;
+}
 int SSL_connect(Connection *s) {
     start_io(s, "SSL_connect");
+    REQUIRE(!s->ctx->server, "SSL_connect on a server's context");
     REQUIRE(s->flags_set && s->cleared_time && s->sni == !s->ip, "SSL_connect before the checks are set");
     int way = planned(F_CONNECT);
     if (way == W_NONE) {
@@ -963,12 +988,14 @@ long long tls_sim_value(int which) {
     case 13: return newest && !newest->h.dead && newest->bio && !newest->fatal && newest->want_input
                     && newest->input_total + newest->bio->peer->written.size > newest->wanted_at;
     case 14: return queued;
+    case 15: return live[K_CTX];
     default: return -1;
     }
 }
 long long tls_sim_count(int fn) { return (long long)counts[fn]; }
 __attribute__((destructor)) static void at_exit(void) {
-    if (live[K_SSL] || live[K_BIO] || live[K_CTX] > 1) {
+    /* Each side keeps its one context for the life of the process. */
+    if (live[K_SSL] || live[K_BIO] || side_contexts[0] > 1 || side_contexts[1] > 1) {
         say("stand-in: seed %lld: at exit %ld connections, %ld BIOs, %ld contexts not given back\n",
             seed_now, live[K_SSL], live[K_BIO], live[K_CTX]);
         abort();

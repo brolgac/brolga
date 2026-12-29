@@ -81,8 +81,9 @@ fn against_peers_with(
         format!("{}.java", fixture.trim_end_matches("Rules"))
     };
     compile_java_stages(&[vec![fixtures_dir().join(source)]], &classes);
-    // TlsCommonName uses the HTTP clients too.
-    let pooled = fixture.starts_with("Https") || fixture == "TlsCommonName";
+    // TlsCommonName and TlsLateChoices use the HTTP clients too.
+    let pooled =
+        fixture.starts_with("Https") || fixture == "TlsCommonName" || fixture == "TlsLateChoices";
     let suppression = tls_lsan_options(if pooled {
         "lsan-pooled.supp"
     } else {
@@ -356,6 +357,75 @@ fn https_fails_and_http_works_where_the_tls_library_cannot_be_loaded() {
 fn tls_sockets_answer_every_method_in_every_state_as_their_transport_does() {
     against_peers("TlsSurface", "failure-server.py");
     against_peers("TlsSurfaceRules", "failure-server.py");
+}
+
+#[test]
+fn tls_sockets_report_no_application_protocol_as_the_jvm_does() {
+    against_peers("TlsApplicationProtocol", "failure-server.py");
+}
+
+#[test]
+fn tls_sockets_take_their_mode_and_protocols_as_on_the_jvm() {
+    against_peers("TlsModes", "failure-server.py");
+}
+
+#[test]
+fn tls_choices_made_once_a_socket_is_in_use_are_as_on_the_jvm() {
+    against_peers("TlsLateChoices", "failure-server.py");
+    against_peers_with("TlsLateChoices", "failure-server.py", &[], &["first"]);
+    against_peers_with("TlsLateChoicesRules", "failure-server.py", &[], &["preset"]);
+}
+
+#[test]
+fn a_tls_server_under_a_configuration_with_anonymous_suites_answers_none() {
+    let configuration = TempDir::new().expect("a temporary folder");
+    let path = configuration.path().join("openssl.cnf");
+    std::fs::write(
+        &path,
+        "openssl_conf = init\n[init]\nssl_conf = ssl\n[ssl]\nsystem_default = system\n\
+         [system]\nCipherString = ALL:@SECLEVEL=0\n",
+    )
+    .expect("the configuration is written");
+    let path = path.to_str().expect("a UTF-8 temporary path");
+    if let Some(dir) = against_peers_with(
+        "TlsLateChoicesRules",
+        "failure-server.py",
+        &[("OPENSSL_CONF", path)],
+        &[],
+    ) {
+        let verdicts = std::fs::read_to_string(dir.path().join("certs/anonymous"))
+            .expect("the peer was asked");
+        assert!(
+            !verdicts.is_empty() && verdicts.lines().all(|verdict| verdict == "refused"),
+            "{verdicts}"
+        );
+    }
+}
+
+#[test]
+fn tls_protocols_of_a_socket_stay_inside_what_openssl_cnf_leaves() {
+    let dir = TempDir::new().expect("a temporary folder");
+    for (bound, left_out) in [
+        ("MinProtocol = TLSv1.3", "TLSv1.2"),
+        ("MaxProtocol = TLSv1.2", "TLSv1.3"),
+    ] {
+        let conf = dir.path().join(format!("{left_out}.cnf"));
+        std::fs::write(
+            &conf,
+            format!(
+                "openssl_conf = init\n[init]\nssl_conf = ssl\n[ssl]\n\
+                 system_default = defaults\n[defaults]\n{bound}\n"
+            ),
+        )
+        .expect("the folder was just made");
+        let conf = conf.to_str().expect("a UTF-8 temporary path");
+        against_peers_with(
+            "TlsModesRules",
+            "failure-server.py",
+            &[("OPENSSL_CONF", conf)],
+            &[left_out],
+        );
+    }
 }
 
 #[test]
@@ -1001,6 +1071,9 @@ fn every_listed_change_to_the_tls_client_still_fits_its_source() {
     );
 }
 
+/// What the stand-in's socket in server mode is run with, each in a process of its own.
+const SERVING: [&str; 4] = ["SSL_accept", "SSL_CTX_new", "SSL_new", "BIO_new_bio_pair"];
+
 // No JVM beside it: a JVM's sockets do not call this library. The program judges each outcome
 // by the rules of tests/tls/README.md.
 #[test]
@@ -1046,7 +1119,14 @@ fn tls_sockets_keep_their_rules_against_every_answer_of_the_stand_in() {
         OptConfig::all_enabled(),
     )
     .expect("the driver compiles");
-    let output = Command::new(&exe)
+    // A case that hangs or grows fails here; AddressSanitizer needs more memory than any limit.
+    let mut command = Command::new("timeout");
+    command.arg("600");
+    if !super::super::common::under_asan() {
+        command.args(["prlimit", "--data=2147483648", "--"]);
+    }
+    let output = command
+        .arg(&exe)
         .arg("fixed")
         .env("LD_LIBRARY_PATH", dir.path())
         .env("LSAN_OPTIONS", tls_lsan_options("lsan.supp"))
@@ -1059,6 +1139,21 @@ fn tls_sockets_keep_their_rules_against_every_answer_of_the_stand_in() {
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
+    for failing in SERVING {
+        let output = Command::new(&exe)
+            .args(["serving", failing])
+            .env("LD_LIBRARY_PATH", dir.path())
+            .env("LSAN_OPTIONS", tls_lsan_options("lsan.supp"))
+            .output()
+            .expect("the driver starts");
+        assert!(
+            output.status.success(),
+            "{}\n{}{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 #[test]
@@ -1634,4 +1729,49 @@ fn tls_lsan_options(file: &str) -> String {
         std::env::var("LSAN_OPTIONS").unwrap_or_default(),
         workspace_root().join("tests/tls").join(file).display()
     )
+}
+
+/// Seeded plans over one socket compare a line a seed with the JVM's; races check allowed results.
+#[test]
+fn tls_seeded_socket_sequences_match_the_jvm() {
+    if !on_linux("needs a macOS port: TLS has not run there") {
+        return;
+    }
+    let dir = TempDir::new().expect("a temporary folder");
+    let certs = dir.path().join("certs");
+    let (_server, ports) = peers("sequences.py", &certs);
+    let classes = dir.path().join("classes");
+    compile_java_stages(
+        &[vec![workspace_root().join("tests/tls/TlsSequences.java")]],
+        &classes,
+    );
+    let count = if super::super::common::under_gc_stress() || super::super::common::under_asan() {
+        "40"
+    } else {
+        "160"
+    };
+    let port = ports["control"].to_string();
+    let roots = certs.join("root.pem");
+    let suppression = tls_lsan_options("lsan.supp");
+    let mut options = trusting(&certs, "trust.p12").to_vec();
+    // The JVM's run alone is allowed one result that ours is not (README, "What is compared").
+    options.push("-Dtls.oracle=true".to_owned());
+    let options: Vec<_> = options.iter().map(String::as_str).collect();
+    assert_class_dir_success_in(
+        &classes,
+        "TlsSequences",
+        &[Invocation {
+            env: &[
+                ("TLS_CONTROL_PORT", port.as_str()),
+                ("SSL_CERT_FILE", roots.to_str().expect("a UTF-8 path")),
+                ("LSAN_OPTIONS", suppression.as_str()),
+            ],
+            jvm_options: &options,
+            args: &["1", count],
+            ..Default::default()
+        }],
+        Default::default(),
+        None,
+        IrText::Drop,
+    );
 }
