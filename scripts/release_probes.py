@@ -817,8 +817,6 @@ CONCURRENT_ABSENT = (
 # `check_mode.rs::release_refusals_still_name_missing_apis` checks these in `just check`.
 REFUSAL_ABSENCES = {
     "Acls": "class java/nio/file/attribute/AclFileAttributeView",
-    "ScheduledExecutors": "method java/util/concurrent/Executors.newScheduledThreadPool",
-    "DelayedExecutor": "method java/util/concurrent/CompletableFuture.delayedExecutor",
     "ModuleQueries": "method java/lang/Class.getModule",
     "ClassFileApi": "method java/lang/classfile/ClassFile.of",
     "ClassLoading": "method java/lang/Class.forName",
@@ -1296,8 +1294,6 @@ def probes():
     # What does not build.
     for name, names in (
             ("Acls", "java.nio.file.attribute.AclFileAttributeView"),
-            ("ScheduledExecutors", "Executors.newScheduledThreadPool("),
-            ("DelayedExecutor", "CompletableFuture.delayedExecutor("),
             ("ModuleQueries", "Class.getModule("),
             ("ClassFileApi", "ClassFile.of("),
             ("ClassLoading", "Class.forName("),
@@ -1320,7 +1316,7 @@ def probes():
             ("Serialization", "java.io.ObjectOutputStream"),
             ("Socket", "Socket.getChannel("),
             ("Watching", "java.nio.file.WatchEvent$Kind")):
-        source = f"tests/status/{name}.java" if name in {"ScheduledExecutors", "DelayedExecutor", "ModuleQueries", "Rmi", "Observable"} else own(name)
+        source = f"tests/status/{name}.java" if name in {"ModuleQueries", "Rmi", "Observable"} else own(name)
         add(Refused(name, source, names=names, required_absence=REFUSAL_ABSENCES[name]))
     add(Check("AbsentClass", "REFUSED", absent_class, (ABSENT,)))
     add(Check("ConcurrentAbsent", "REFUSED ALL", concurrent_absent,

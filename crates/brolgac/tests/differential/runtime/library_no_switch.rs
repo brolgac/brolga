@@ -487,6 +487,7 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/util/concurrent/Completions.fireAll",
         ]),
         ("shutdown", &[
+            "java/util/concurrent/ThreadPoolExecutor.shuttingDown",
             "java/util/concurrent/ThreadPoolExecutor.tryTerminate",
             "java/util/concurrent/ThreadPoolExecutor.tryTerminate",
         ]),
@@ -615,9 +616,11 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/util/concurrent/ForkJoinPool.signal",
         ]),
         ("shutdown", &["java/util/concurrent/ForkJoinPool.beginShutdown"]),
-        ("beginShutdown", &["java/util/concurrent/ForkJoinPool.finishIfDone"]),
+        ("beginShutdown", &[
+            "java/util/concurrent/DelayedTasks.shutDown", "java/util/concurrent/ForkJoinPool.finishIfDone"]),
         ("shutdownNow", &["java/util/concurrent/ForkJoinPool.stop"]),
         ("stop", &[
+            "java/util/concurrent/DelayedTasks.shutDown",
             "java/util/ArrayList.<init>",
             "java/util/Iterator.next",
             "java/util/concurrent/ForkJoinPool.cancelQueued",
@@ -666,7 +669,8 @@ const SECTIONS: &[(&str, &[Row])] = &[
             "java/util/concurrent/ForkJoinTask.exec",
             "java/util/concurrent/CountedCompleter.relay",
         ]),
-        ("end", &["java/util/concurrent/Completions.fireAll"]),
+        ("end", &[
+            "java/util/concurrent/ForkJoinTask.ended", "java/util/concurrent/Completions.fireAll"]),
         ("runIfQueued", &[
             "java/util/concurrent/ForkJoinPool.entryOf",
             "java/util/concurrent/ForkJoinTask.perform",
@@ -695,6 +699,7 @@ const SECTIONS: &[(&str, &[Row])] = &[
     ("java/util/concurrent/ForkJoinTask$WrappingTask", &[
         ("cancel", &["java/util/concurrent/ForkJoinTask.cancel"]),
         ("exec", &[
+            "java/util/concurrent/ForkJoinTask$WrappingTask.endsAfterRun",
             "java/util/concurrent/ForkJoinTask$WrappingTask.call",
             "java/util/concurrent/ForkJoinTask$WrappingTask.cancel",
         ]),
@@ -719,7 +724,46 @@ const SECTIONS: &[(&str, &[Row])] = &[
         ("isBelow", &[]),
     ]),
     // The first time-out is read again after each park.
+    // A task's time-out is forgotten before its entry is queued, and only a task that no thread
+    // took is taken out again.
+    ("java/util/concurrent/DelayedTasks", &[
+        ("start", &[
+            "java/util/concurrent/DelayedTasks$DelayedTask.cancel",
+            "java/util/concurrent/DelayedTasks.enable",
+        ]),
+        ("enable", &[
+            "java/util/concurrent/DelayedTasks$DelayedTask.cancel",
+            "java/util/concurrent/ForkJoinPool.finishIfDone",
+            "java/util/concurrent/ForkJoinPool.push",
+        ]),
+        ("limit", &[]),
+        ("drop", &["java/util/concurrent/ForkJoinPool.finishIfDone"]),
+        // It goes over a copy. A task that was queued since is cancelled all the same.
+        ("shutDown", &[
+            "java/util/concurrent/DelayedTasks$DelayedTask.cancel",
+            "java/util/concurrent/Delayer.waiting",
+        ]),
+    ]),
+    // The pool is asked again after the queue took a task, and a task is cancelled only by the
+    // one who took it out.
+    ("java/util/concurrent/ScheduledThreadPoolExecutor", &[
+        ("accept", &[
+            "java/util/concurrent/ScheduledThreadPoolExecutor.letWait",
+            "java/util/concurrent/ScheduledThreadPoolExecutor.reject",
+        ]),
+        ("letWait", &[
+            "java/util/concurrent/ScheduledThreadPoolExecutor.leaveIfDrained",
+            "java/util/concurrent/ScheduledThreadPoolExecutor.shuttingDown",
+            "java/util/concurrent/ScheduledThreadPoolExecutor.startForDelayed",
+        ]),
+        ("mayRun", &[]),
+        ("shuttingDown", &[
+            "java/util/concurrent/RunnableScheduledFuture.cancel",
+        ]),
+        ("takeOut", &[]),
+    ]),
     ("java/util/concurrent/Delayer", &[
+        ("at", &[]),
         ("after", &[]),
         ("cancel", &[]),
         ("run", &[
@@ -770,6 +814,7 @@ const UNBOUNDED: &[(&str, &[Row])] = &[
         ("removeSame", &["java/util/concurrent/OrderedElements.tryRemove"]),
         ("remove", &[
             EQUALS,
+            "java/util/concurrent/OrderedElements.removeSame",
             "java/util/concurrent/OrderedElements.removeSame",
         ]),
         ("contains", &[EQUALS]),
@@ -930,7 +975,7 @@ fn executor_calls_into_a_programs_thread_are_listed() {
         "java/util/concurrent/ForkJoinPool.help java/lang/Thread.interrupt",
         "java/util/concurrent/ForkJoinPool.help java/lang/Thread.interrupt",
         "java/util/concurrent/ForkJoinPool.stop java/util/concurrent/ForkJoinWorkerThread.interrupt",
-        "java/util/concurrent/ForkJoinTask$WrappingTask.cancel java/lang/Thread.interrupt",
+        "java/util/concurrent/ForkJoinTask$WrappingTask.interrupt java/lang/Thread.interrupt",
         "java/util/concurrent/Future.completedResult java/lang/Thread.interrupt",
         "java/util/concurrent/Future.completedResult java/lang/Thread.interrupt",
         "java/util/concurrent/FutureTask.cancel java/lang/Thread.interrupt",

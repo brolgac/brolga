@@ -17,14 +17,6 @@ page = "NioChannels"
 code = true
 
 [[replacement]]
-page = "ScheduledExecutors"
-code = true
-
-[[replacement]]
-page = "ForkJoin"
-code = true
-
-[[replacement]]
 page = "ConcurrencyExtras"
 code = true
 
@@ -46,10 +38,6 @@ code = true
 
 [[replacement]]
 page = "Preferences"
-code = true
-
-[[replacement]]
-page = "CompletableFuture"
 code = true
 
 [[replacement]]

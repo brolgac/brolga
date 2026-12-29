@@ -355,7 +355,7 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     public CompletableFuture<T> orTimeout(long timeout, TimeUnit unit) {
         Objects.requireNonNull(unit);
         if (outcome == null) {
-            timeOut(Delayer.after(unit.toNanos(timeout),
+            timeOut(Delayer.common().after(unit.toNanos(timeout),
                     () -> {
                         if (outcome == null) {
                             completeExceptionally(new TimeoutException());
@@ -368,7 +368,7 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     public CompletableFuture<T> completeOnTimeout(T value, long timeout, TimeUnit unit) {
         Objects.requireNonNull(unit);
         if (outcome == null) {
-            timeOut(Delayer.after(unit.toNanos(timeout), () -> {
+            timeOut(Delayer.common().after(unit.toNanos(timeout), () -> {
                 if (outcome == null) {
                     complete(value);
                 }
@@ -380,9 +380,20 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     /** Drops {@code timeout} when this completes first. */
     private void timeOut(Delayer.Timeout timeout) {
         then(new Stage(new CompletableFuture<>(), null, () -> {
-            Delayer.cancel(timeout);
+            Delayer.common().cancel(timeout);
             return NIL;
         }));
+    }
+
+    public static Executor delayedExecutor(long delay, TimeUnit unit) {
+        return delayedExecutor(delay, unit, stageRunner());
+    }
+
+    /** The delayer's thread hands each task to the executor once the delay has passed since {@code execute}. */
+    public static Executor delayedExecutor(long delay, TimeUnit unit, Executor executor) {
+        long nanos = unit.toNanos(delay);
+        Objects.requireNonNull(executor);
+        return task -> Delayer.common().after(nanos, () -> executor.execute(task));
     }
 
     public Executor defaultExecutor() {

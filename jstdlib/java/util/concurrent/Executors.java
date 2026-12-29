@@ -51,6 +51,32 @@ public class Executors {
         return newThreadPerTaskExecutor(Thread.ofVirtual().factory());
     }
 
+    public static ScheduledExecutorService newScheduledThreadPool(int corePoolSize) {
+        return new ScheduledThreadPoolExecutor(corePoolSize);
+    }
+
+    public static ScheduledExecutorService newScheduledThreadPool(int corePoolSize, ThreadFactory threadFactory) {
+        return new ScheduledThreadPoolExecutor(corePoolSize, threadFactory);
+    }
+
+    public static ScheduledExecutorService newSingleThreadScheduledExecutor() {
+        return newSingleThreadScheduledExecutor(defaultThreadFactory());
+    }
+
+    public static ScheduledExecutorService newSingleThreadScheduledExecutor(ThreadFactory threadFactory) {
+        return new DelegatedScheduled(newScheduledThreadPool(1, threadFactory)) {
+            @Override
+            public void close() {
+                pool.close();
+            }
+        };
+    }
+
+    public static ScheduledExecutorService unconfigurableScheduledExecutorService(
+            ScheduledExecutorService executor) {
+        return new DelegatedScheduled(Objects.requireNonNull(executor));
+    }
+
     public static ExecutorService unconfigurableExecutorService(ExecutorService executor) {
         return new Delegated(Objects.requireNonNull(executor));
     }
@@ -156,6 +182,37 @@ public class Executors {
         public <T> T invokeAny(Collection<? extends Callable<T>> tasks, long timeout, TimeUnit unit)
                 throws InterruptedException, ExecutionException, TimeoutException {
             return pool.invokeAny(tasks, timeout, unit);
+        }
+    }
+
+    private static class DelegatedScheduled extends Delegated implements ScheduledExecutorService {
+        private final ScheduledExecutorService scheduler;
+
+        DelegatedScheduled(ScheduledExecutorService scheduler) {
+            super(scheduler);
+            this.scheduler = scheduler;
+        }
+
+        @Override
+        public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+            return scheduler.schedule(command, delay, unit);
+        }
+
+        @Override
+        public <V> ScheduledFuture<V> schedule(Callable<V> callable, long delay, TimeUnit unit) {
+            return scheduler.schedule(callable, delay, unit);
+        }
+
+        @Override
+        public ScheduledFuture<?> scheduleAtFixedRate(Runnable command, long initialDelay, long period,
+                TimeUnit unit) {
+            return scheduler.scheduleAtFixedRate(command, initialDelay, period, unit);
+        }
+
+        @Override
+        public ScheduledFuture<?> scheduleWithFixedDelay(Runnable command, long initialDelay, long delay,
+                TimeUnit unit) {
+            return scheduler.scheduleWithFixedDelay(command, initialDelay, delay, unit);
         }
     }
 

@@ -3,7 +3,10 @@ package java.util.concurrent;
 import java.util.TreeSet;
 import java.util.concurrent.locks.LockSupport;
 
-/** The daemon thread that runs a future's time-outs, each when its time comes. */
+/**
+ * A daemon thread that runs actions, each when its time comes: the time-outs and delays of
+ * {@code CompletableFuture} and the common pool, or those of one other {@link ForkJoinPool}.
+ */
 final class Delayer implements Runnable {
     /** An action and the {@code nanoTime} to run it at. */
     static final class Timeout implements Comparable<Timeout> {
@@ -11,7 +14,7 @@ final class Delayer implements Runnable {
 
         private final long at;
         private final long order = made++;
-        private final Runnable action;
+        final Runnable action;
 
         private Timeout(long at, Runnable action) {
             this.at = at;
@@ -25,41 +28,82 @@ final class Delayer implements Runnable {
         }
     }
 
-    private static final TreeSet<Timeout> timeouts = new TreeSet<>();
-    private static Thread thread;
+    private static Delayer common;
 
-    private Delayer() {
+    private final String name;
+    private final TreeSet<Timeout> timeouts = new TreeSet<>();
+    private Thread thread;
+    private boolean ended;
+
+    /** The thread is started for the first action. */
+    Delayer(String name) {
+        this.name = name;
+    }
+
+    /** The one that the common pool and {@code CompletableFuture} share. */
+    static Delayer common() {
+        if (common == null) {
+            common = new Delayer("ForkJoinPool.commonPool-delayScheduler");
+        }
+        return common;
+    }
+
+    /** The time after a delay. Half the range keeps any two times' difference within a long. */
+    static long time(long nanos) {
+        return System.nanoTime() + Math.max(0, Math.min(nanos, Long.MAX_VALUE / 2));
     }
 
     /** Runs {@code action} on the delayer's thread after {@code nanos}. */
-    static Timeout after(long nanos, Runnable action) {
-        // Half the range keeps any two times' difference within a long.
-        long delay = Math.max(0, Math.min(nanos, Long.MAX_VALUE / 2));
-        Timeout timeout = new Timeout(System.nanoTime() + delay, action);
+    Timeout after(long nanos, Runnable action) {
+        return at(time(nanos), action);
+    }
+
+    /** Runs {@code action} on the delayer's thread at a time that {@link #time} gave. */
+    Timeout at(long time, Runnable action) {
+        Timeout timeout = new Timeout(time, action);
         timeouts.add(timeout);
         if (thread == null) {
             thread = Thread.ofPlatform()
-                    .name("ForkJoinPool.commonPool-delayScheduler")
+                    .name(name)
                     .daemon(true)
                     .inheritInheritableThreadLocals(false)
-                    .start(new Delayer());
+                    .start(this);
         } else if (timeouts.first() == timeout) {
             LockSupport.unpark(thread);
         }
         return timeout;
     }
 
-    static void cancel(Timeout timeout) {
+    /** Drops an action, and returns whether it was still to run. */
+    boolean cancel(Timeout timeout) {
         boolean soonest = !timeouts.isEmpty() && timeouts.first() == timeout;
-        if (timeouts.remove(timeout) && soonest) {
+        boolean waited = timeouts.remove(timeout);
+        if (waited && soonest) {
             // Its timed park would otherwise hide a deadlock until the cancelled time.
             LockSupport.unpark(thread);
         }
+        return waited;
+    }
+
+    /** How many actions are still to run. */
+    int size() {
+        return timeouts.size();
+    }
+
+    /** The actions still to run, the soonest first. */
+    Timeout[] waiting() {
+        return timeouts.toArray(new Timeout[0]);
+    }
+
+    /** Lets the thread end. No action is added after this. */
+    void end() {
+        ended = true;
+        LockSupport.unpark(thread);
     }
 
     @Override
     public void run() {
-        while (true) {
+        while (!ended) {
             Thread.interrupted();
             if (timeouts.isEmpty()) {
                 LockSupport.park(this);
@@ -74,7 +118,7 @@ final class Delayer implements Runnable {
                 try {
                     next.action.run();
                 } catch (Throwable thrown) {
-                    // A subclass's override ran and threw. The other time-outs still have to fire.
+                    // Code of the program ran and threw. The other actions still have to run.
                 }
             }
         }

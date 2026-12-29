@@ -503,7 +503,7 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
      * the pool can terminate. By probe (tests/fixtures/ThreadPoolDrain.java) the JVM asks the
      * queue only of a shut-down pool, and does not mind whether anything was taken out.
      */
-    private void leaveIfDrained() {
+    final void leaveIfDrained() {
         if (state == SHUTDOWN && size > 0 && queue.isEmpty()) {
             drained++;
             wake();
@@ -544,6 +544,7 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
             state = SHUTDOWN;
         }
         try {
+            shuttingDown();
             wake();
         } finally {
             tryTerminate();
@@ -580,6 +581,31 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
     @Override
     public boolean isShutdown() {
         return state != RUNNING;
+    }
+
+    // For ScheduledThreadPoolExecutor, which asks the pool itself and not a subclass's override.
+
+    final boolean isShut() {
+        return state != RUNNING;
+    }
+
+    final boolean isStopped() {
+        return state >= STOPPED;
+    }
+
+    /** Called by {@code shutdown} before it looks at the queue. */
+    void shuttingDown() {
+    }
+
+    final void reject(Runnable task) {
+        handler.rejectedExecution(task, this);
+    }
+
+    /** Starts a thread for a queued task if the pool has fewer than the core size, or none at all. */
+    final void startForDelayed() {
+        if (!start(null, TO_CORE) && size + starting == 0) {
+            start(null, 1);
+        }
     }
 
     public boolean isTerminating() {

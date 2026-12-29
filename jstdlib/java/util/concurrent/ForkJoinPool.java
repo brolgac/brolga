@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import brolga.internal.PoolSettings;
 import brolga.internal.ThreadAccess;
@@ -14,7 +15,7 @@ import brolga.internal.ThreadAccess;
  * when they have none. {@link PoolEngine} has the scheduling; here are the workers a factory
  * makes, their own queues, quiescence with {@code helpQuiesce}, and shutting down.
  */
-public class ForkJoinPool extends PoolEngine {
+public class ForkJoinPool extends PoolEngine implements ScheduledExecutorService {
     public interface ForkJoinWorkerThreadFactory {
         ForkJoinWorkerThread newThread(ForkJoinPool pool);
     }
@@ -63,6 +64,9 @@ public class ForkJoinPool extends PoolEngine {
     private Completions termination;
     /** Made by the threads that wait for quiescence. */
     private Completions quiescence;
+    /** Made for the first task with a delay or a time limit. */
+    private DelayedTasks delayed;
+    private boolean cancelsDelayed;
 
     public ForkJoinPool() {
         this(Runtime.getRuntime().availableProcessors());
@@ -229,6 +233,93 @@ public class ForkJoinPool extends PoolEngine {
                         ? worker.queue : submissions;
         queue.add(work);
         return task;
+    }
+
+    // Tasks with a delay or a time limit.
+
+    /** "RejectedExecutionException - if the pool is shutdown", also to its own workers. */
+    private DelayedTasks delayed() {
+        if (state != RUNNING) {
+            throw new RejectedExecutionException();
+        }
+        if (delayed == null) {
+            delayed = new DelayedTasks(this, this == common ? Delayer.common()
+                    : new Delayer(workerPrefix.replace("-worker-", "-delayScheduler")));
+        }
+        return delayed;
+    }
+
+    @Override
+    public ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
+        return startAction(command, delay, 0, unit, false);
+    }
+
+    @Override
+    public <V> ScheduledFuture<V> schedule(Callable<V> callable, long delay, TimeUnit unit) {
+        Objects.requireNonNull(callable);
+        long nanos = unit.toNanos(delay);
+        DelayedTasks tasks = delayed();
+        DelayedTasks.DelayedCall<V> task = new DelayedTasks.DelayedCall<>(tasks, callable, nanos);
+        tasks.start(task);
+        return task;
+    }
+
+    @Override
+    public ScheduledFuture<?> scheduleAtFixedRate(Runnable command, long initialDelay, long period,
+            TimeUnit unit) {
+        requirePositive(period);
+        return startAction(command, initialDelay, period, unit, true);
+    }
+
+    @Override
+    public ScheduledFuture<?> scheduleWithFixedDelay(Runnable command, long initialDelay, long delay,
+            TimeUnit unit) {
+        requirePositive(delay);
+        return startAction(command, initialDelay, delay, unit, false);
+    }
+
+    private static void requirePositive(long period) {
+        if (period <= 0) {
+            throw new IllegalArgumentException();
+        }
+    }
+
+    /** A period of zero is for an action that runs once. */
+    private ScheduledFuture<?> startAction(Runnable command, long delay, long period, TimeUnit unit,
+            boolean even) {
+        Objects.requireNonNull(command);
+        long delayNanos = unit.toNanos(delay);
+        long periodNanos = unit.toNanos(period);
+        DelayedTasks tasks = delayed();
+        DelayedTasks.DelayedAction task =
+                new DelayedTasks.DelayedAction(tasks, command, delayNanos, periodNanos, even);
+        tasks.start(task);
+        return task;
+    }
+
+    /** The limit counts from this call, so also while the task is queued. */
+    public <V> ForkJoinTask<V> submitWithTimeout(Callable<V> callable, long timeout, TimeUnit unit,
+            Consumer<? super ForkJoinTask<V>> timeoutAction) {
+        Objects.requireNonNull(callable);
+        long end = Delayer.time(unit.toNanos(timeout));
+        DelayedTasks tasks = delayed();
+        DelayedTasks.TimedTask<V> task = new DelayedTasks.TimedTask<>(tasks, callable, timeoutAction);
+        submitWork(task.work());
+        tasks.limit(task, end);
+        return task;
+    }
+
+    public void cancelDelayedTasksOnShutdown() {
+        if (this != common) {
+            cancelsDelayed = true;
+            if (state != RUNNING && delayed != null) {
+                delayed.shutDown(true);
+            }
+        }
+    }
+
+    public long getDelayedTaskCount() {
+        return delayed == null ? 0 : delayed.size();
     }
 
     // By probe, invokeAny hands every task to execute(ForkJoinTask) before it reads a result,
@@ -717,6 +808,9 @@ public class ForkJoinPool extends PoolEngine {
     private void beginShutdown() {
         if (this != common && state == RUNNING) {
             state = SHUTDOWN;
+            if (delayed != null) {
+                delayed.shutDown(cancelsDelayed);
+            }
             finishIfDone();
         }
     }
@@ -731,6 +825,9 @@ public class ForkJoinPool extends PoolEngine {
     private void stop() {
         if (this != common && state < STOPPED) {
             state = STOPPED;
+            if (delayed != null) {
+                delayed.shutDown(true);
+            }
             cancelQueued();
             for (ForkJoinWorkerThread worker : new ArrayList<>(workers)) {
                 // By probe, the worker that stops its own pool is left alone.
@@ -775,13 +872,14 @@ public class ForkJoinPool extends PoolEngine {
      * A pool that was shut down ends once it is quiet or stopped: its idle workers are woken to
      * leave, and it has terminated when the last has.
      */
-    private void finishIfDone() {
+    final void finishIfDone() {
         if (state == RUNNING || state == TERMINATED) {
             return;
         }
         if (state == STOPPED) {
             cancelQueued();
-        } else if (!ending && !(queued == 0 && starting == 0 && idle.size() == workers.size())) {
+        } else if (!ending && !(queued == 0 && starting == 0 && idle.size() == workers.size()
+                && (delayed == null || delayed.size() == 0))) {
             return;
         }
         ending = true;
@@ -791,6 +889,9 @@ public class ForkJoinPool extends PoolEngine {
         }
         if (workers.isEmpty() && starting == 0 && state != TERMINATED) {
             state = TERMINATED;
+            if (delayed != null) {
+                delayed.terminated();
+            }
             if (termination != null) {
                 termination.fireAll();
             }
@@ -799,6 +900,11 @@ public class ForkJoinPool extends PoolEngine {
 
     @Override
     public boolean isShutdown() {
+        return state != RUNNING;
+    }
+
+    /** For {@link DelayedTasks}, which asks the pool itself and not a subclass's override. */
+    final boolean isShut() {
         return state != RUNNING;
     }
 

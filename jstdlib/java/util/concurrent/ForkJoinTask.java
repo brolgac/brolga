@@ -162,7 +162,12 @@ public abstract class ForkJoinTask<V> implements Future<V>, Serializable {
             waiters = null;
             waiting.fireAll();
         }
+        ended();
         return true;
+    }
+
+    /** Called once, when the task has ended in whatever way. */
+    void ended() {
     }
 
     /** Fails {@code task} if it still runs, with nothing passed on from it. */
@@ -662,7 +667,27 @@ public abstract class ForkJoinTask<V> implements Future<V>, Serializable {
             } finally {
                 interruptTarget = null;
             }
+            return endsAfterRun();
+        }
+
+        /** Whether a run that threw nothing completes the task. */
+        boolean endsAfterRun() {
             return true;
+        }
+
+        /** Interrupts the thread that runs the task, if one does. */
+        final void interruptRun() {
+            interrupt(interruptTarget);
+        }
+
+        private static void interrupt(Thread running) {
+            if (running != null) {
+                try {
+                    running.interrupt();
+                } catch (Throwable ignored) {
+                    // cancel is documented not to throw.
+                }
+            }
         }
 
         /** By probe, only the call that cancels interrupts, and it drops what that throws. */
@@ -671,12 +696,8 @@ public abstract class ForkJoinTask<V> implements Future<V>, Serializable {
             Thread running = interruptTarget;
             boolean first = !isDone();
             boolean cancelled = super.cancel(mayInterruptIfRunning);
-            if (first && cancelled && mayInterruptIfRunning && running != null) {
-                try {
-                    running.interrupt();
-                } catch (Throwable ignored) {
-                    // cancel is documented not to throw.
-                }
+            if (first && cancelled && mayInterruptIfRunning) {
+                interrupt(running);
             }
             return cancelled;
         }
@@ -712,7 +733,7 @@ public abstract class ForkJoinTask<V> implements Future<V>, Serializable {
         }
     }
 
-    static final class CallableTask<T> extends WrappingTask<T> {
+    static class CallableTask<T> extends WrappingTask<T> {
         private final Callable<? extends T> callable;
         private final boolean wraps;
 
