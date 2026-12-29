@@ -52,6 +52,11 @@ PROBES_A_LIMIT = ("Limit", "Memory", "WithoutRoom", "Heap", "Exhaust")
 ARGUMENTS = {"ProgramArguments": ["\u00e9 \u00fc", "\u65e5\u672c", "\U0001f600", "", 'a"b', "c\\"]}
 
 
+# The JVM and the Linux build take their default locale from here, so that a pack holds the same
+# output whoever builds it.
+PLAIN_LOCALE = dict(os.environ, LC_ALL="C.UTF-8")
+
+
 def run(command, cwd, env=None, limit=LIMIT):
     # WSL hands a Windows program only the variables that `WSLENV` names.
     env = dict(env or os.environ, BROLGA_MAX_HEAP=HEAP, WSLENV="BROLGA_MAX_HEAP")
@@ -76,13 +81,13 @@ def one(name, out, out_pack=None):
     )
     if status != 0:
         return {"name": name, "result": "skip", "why": "javac"}
-    jvm = run(["java", f"-Xmx{HEAP}", "-cp", str(classes), name, *arguments], work)
+    jvm = run(["java", f"-Xmx{HEAP}", "-cp", str(classes), name, *arguments], work, PLAIN_LOCALE)
     if jvm[0] == "timeout":
         return {"name": name, "result": "skip", "why": "the JVM run timed out"}
     built = run([str(BROLGAC), "-cp", str(classes), "--main", name, "-o", str(work / "linux")], work)
     if built[0] != 0:
         return {"name": name, "result": "skip", "why": "does not build for Linux"}
-    linux = run([str(work / "linux"), *arguments], work)
+    linux = run([str(work / "linux"), *arguments], work, PLAIN_LOCALE)
     if linux[:2] != jvm[:2]:
         return {"name": name, "result": "skip", "why": "the Linux build differs from the JVM as run here"}
     built = run(
