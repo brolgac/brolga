@@ -19,6 +19,12 @@ Reasoning, not measurement. The unread rule exists to keep careless or hostile c
 - `javac -proc:none`, the JVM baseline and both binaries run only in the container with the full flag set from `AGENTS.md`, with no network, mounting only the test tree read-only and a per-test work folder.
 - The run happens on a rented machine that holds no credentials.
 
+**The zip tests may use files** (the owner agreed on 2026-12-29). Nearly every test of `java.util.zip` opens an archive, so the scan would leave almost none.
+
+- The scan admits `java.io.File`, `java.nio.file` and the names of file classes in the group `zip`, and in no other. Processes, sockets, channels, `System.load` and the JDK's internal packages still drop a test.
+- Such a test starts in an empty folder in the container's memory, 512 MB large. It can write only there and to `/tmp`.
+- All these tests lie in one folder, so each is scanned by itself. A file that `javac` compiles along with it is scanned before anything runs.
+
 ## Consequences
 
 - Tests are fetched at a pinned commit into a folder outside every checkout. No test source, class file, binary or full output is copied back; only outcomes, relative paths and the first line of our own error output.
@@ -90,3 +96,20 @@ With the archive of `aff9031a` (2026-12-25), same commit pin, all six groups, on
 
 - No test that passed with 0.1.0 fails or stops now. `ZeroScalingTests` and `RotateHuge` pass now, and four tests that did not build.
 - Two tests build now and do not pass. `CheckedNull` finds a call on a checked map that should throw (#839). `LockSupport/ParkLoops` runs at full load without an end, also with 120 seconds, and stops at a signal. That fits the one thread of the system that all Java threads share, but nobody has confirmed the cause.
+
+## The zip tests
+
+At `2c8fa164` (2026-12-29), a branch with the reading and writing of zip archives (#398), same commit pin, all seven groups, on a rented machine without credentials: 267 tests, all with an outcome.
+
+| Outcome | Six older groups, 0.2.0 | Six older groups | `zip` |
+| --- | ---: | ---: | ---: |
+| pass | 186 | 206 | 23 |
+| unsupported | 44 | 25 | 6 |
+| fail | 6 | 4 | 0 |
+| timeout | 1 | 2 | 0 |
+| javac-fail | 1 | 1 | 0 |
+
+- **Every zip test that builds passes.** The other six need `java.util.jar` (2), `ByteBuffer.allocateDirect` (3) or `System.runFinalization` (1).
+- The filter keeps 29 of 89 zip tests. Most of the others use `junit` or `testng` (37), and none is dropped for using files.
+- `Collections/CheckedNull` passes now (#839).
+- Failing as before: three `BigDecimal` tests and `Collections/EmptyIterator`. `LockSupport/ParkLoops` runs out of time as before, and so does `Collections/RotateHuge`, which passed with the 0.2.0 archive.
