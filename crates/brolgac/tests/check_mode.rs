@@ -5927,7 +5927,6 @@ fn explanation_selectors_cover_missing_calls_beyond_the_status_probes() {
         "MethodHandles",
         "RuntimeBytecode",
         "MissingFromLibrary",
-        "References",
         "ForkJoin",
         "ProcessExecution",
     ] {
@@ -5936,6 +5935,10 @@ fn explanation_selectors_cover_missing_calls_beyond_the_status_probes() {
             "{cause} absent from {causes:?}"
         );
     }
+    assert!(
+        !causes.iter().any(|cause| cause == "References"),
+        "{causes:?}"
+    );
     let text = report.format_text();
     assert!(text.contains("See #104"), "{text}");
     assert!(text.contains("Planned: #339"), "{text}");

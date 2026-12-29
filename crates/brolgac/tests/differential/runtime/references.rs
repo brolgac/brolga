@@ -13,8 +13,9 @@ use crate::test_program::TestProgram as _;
 use super::super::common::{
     assert_differential_parity_with_opts, assert_fixture_parity_all_modes,
     assert_fixture_parity_keeping_ir, assert_fixture_parity_with_args,
-    compile_program_to_executable_with_opts, extract_func_ir, fixture, javac_with_stdlib,
-    optimizer_runs, runtime_staticlib, test_build, under_asan, under_gc_stress,
+    compile_program_to_executable_with_opts, extract_func_ir, fixture, java_classpath,
+    javac_class_dir, javac_with_stdlib, optimizer_runs, runtime_staticlib, test_build, under_asan,
+    under_gc_stress,
 };
 use super::{
     ModalFixture, SignalCase, Step, assert_fixture_parity_with_settings, assert_signal_parity,
@@ -348,4 +349,74 @@ fn enqueue_clears_before_it_links() {
     let link = at("add");
     assert!(at("drain") < clear && clear < link, "{ir}");
     assert!(!ir[clear..link].contains("java.new"), "{ir}");
+}
+
+#[test]
+fn soft_references_obey_the_reference_contract() {
+    assert_fixture_parity_all_modes("SoftReferenceContract", &[]);
+}
+
+/// "All soft references to softly-reachable objects are guaranteed to have been cleared before
+/// the virtual machine throws an OutOfMemoryError."
+#[test]
+fn soft_references_are_cleared_before_a_heap_limit_error() {
+    assert_fixture_parity_with_settings(
+        "SoftReferenceOom",
+        ProgramSettings {
+            limits: Limits {
+                max_heap: Some(16 << 20),
+                stack_size: None,
+            },
+            ..Default::default()
+        },
+    );
+}
+
+/// "All soft references ... cleared before ... an OutOfMemoryError." Releasing the cache makes
+/// this allocation fit, so the failed placement must retry rather than report an error.
+#[test]
+fn soft_references_release_memory_for_an_allocation_that_then_succeeds() {
+    assert_fixture_parity_with_settings(
+        "SoftReferenceReclaim",
+        ProgramSettings {
+            limits: Limits {
+                max_heap: Some(32 << 20),
+                stack_size: None,
+            },
+            ..Default::default()
+        },
+    );
+}
+
+/// "All soft references ... cleared before the virtual machine throws an OutOfMemoryError." One
+/// that the program or a library throws is not the virtual machine's, on the JVM or here.
+#[test]
+fn an_oom_error_that_java_code_throws_clears_no_soft_reference() {
+    assert_fixture_parity_all_modes("SoftReferenceRaise", &[]);
+}
+
+/// "All soft references ... cleared before the virtual machine throws an OutOfMemoryError." So
+/// it is here for an array or a string over its length limit, where the JVM keeps them.
+#[test]
+fn soft_references_are_cleared_before_a_length_limit_error() {
+    let source = [fixture("SoftReferenceLimit.java")];
+    let classes = javac_class_dir(&source);
+    let jvm = java_classpath(classes.path(), ".", "SoftReferenceLimit");
+    assert_eq!(jvm, "false\nfalse\n");
+    for (build, out) in native_builds("SoftReferenceLimit") {
+        assert_eq!(out.status.code(), Some(0), "{build}: {out:?}");
+        assert_eq!(out.stdout, b"true\ntrue\n", "{build}");
+        assert!(out.stderr.is_empty(), "{build}: {out:?}");
+    }
+}
+
+/// "Otherwise no constraints are placed upon the time at which a soft reference will be
+/// cleared." Ordinary collections retain our soft closure, including real Java subclasses.
+#[test]
+fn soft_references_retain_subclass_targets_and_fields_in_ordinary_collections() {
+    for (build, out) in native_builds("SoftReferenceRetain") {
+        assert_eq!(out.status.code(), Some(0), "{build}: {out:?}");
+        assert_eq!(out.stdout, b"true\ntrue\ntrue\n", "{build}");
+        assert!(out.stderr.is_empty(), "{build}: {out:?}");
+    }
 }

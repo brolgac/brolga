@@ -1,11 +1,11 @@
 package java.lang.ref;
 
 /**
- * A reference to an object that the collector does not follow. The collector clears it once
- * nothing else reaches the object, and hands it to its queue if it was registered with one.
+ * A reference whose referent the collector handles separately from ordinary fields. A cleared
+ * reference is handed to its queue if it was registered with one.
  */
-public abstract sealed class Reference<T> permits PhantomReference, WeakReference {
-    /** Only the runtime reads or writes this field, which the collector does not trace. */
+public abstract sealed class Reference<T> permits PhantomReference, SoftReference, WeakReference {
+    /** Only the runtime reads or writes this field, outside ordinary field tracing. */
     private Object referent;
 
     /**

@@ -1460,7 +1460,6 @@ mod tests {
         }
         for (class, expected) in [
             ("java/util/zip/GZIPInputStream", "Zip"),
-            ("java/lang/ref/SoftReference", "References"),
             ("java/nio/file/WatchEvent$Kind", "FileWatching"),
             ("java/sql/Date", "SQL"),
         ] {
@@ -1915,9 +1914,21 @@ mod tests {
                 "allProcesses",
                 "ProcessExecution",
             ),
-            ("java/lang/ref/ReferenceQueue", "remove", "References"),
-            ("java/lang/ref/Reference", "reachabilityFence", "References"),
-            ("java/lang/ref/SoftReference", "<init>", "References"),
+            (
+                "java/lang/ref/ReferenceQueue",
+                "remove",
+                "MissingFromLibrary",
+            ),
+            (
+                "java/lang/ref/Reference",
+                "reachabilityFence",
+                "MissingFromLibrary",
+            ),
+            (
+                "java/lang/ref/SoftReference",
+                "<init>",
+                "MissingFromLibrary",
+            ),
             (
                 "javax/lang/model/SourceVersion",
                 "isIdentifier",

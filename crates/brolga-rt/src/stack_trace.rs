@@ -16,7 +16,7 @@ use crate::{
     gc::{
         ARRAY_PAYLOAD_OFFSET, ClassMeta, JrtArrayHeader, JrtObjectHeader,
         THROWABLE_BACKTRACE_OFFSET, THROWABLE_DETAIL_MSG_OFFSET,
-        THROWABLE_STACK_TRACE_DISABLED_OFFSET, THROWABLE_STACK_TRACE_OFFSET,
+        THROWABLE_STACK_TRACE_DISABLED_OFFSET, THROWABLE_STACK_TRACE_OFFSET, clear_soft_before_oom,
         for_each_return_address, jrt_alloc_array, runtime_class_meta, with_gc_roots,
     },
 };
@@ -1040,6 +1040,8 @@ unsafe fn long_array_mut<'a>(buffer: *mut JrtObjectHeader) -> &'a mut [u64] {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn jrt_stack_walk_open(buffer: *mut JrtObjectHeader) -> i32 {
     if !try_decode() {
+        // The library throws `OutOfMemoryError` for the runtime here.
+        clear_soft_before_oom();
         return 0;
     }
     // SAFETY: Caller guarantees `buffer` is a `long[]`, which only this walk holds.
@@ -1090,6 +1092,8 @@ pub unsafe extern "C" fn jrt_stack_walk_next(buffer: *mut JrtObjectHeader) -> i3
 #[unsafe(no_mangle)]
 pub extern "C" fn jrt_stack_walk_caller() -> i64 {
     if !try_decode() {
+        // As in `jrt_stack_walk_open`.
+        clear_soft_before_oom();
         return -2;
     }
     let mut caller = -1;

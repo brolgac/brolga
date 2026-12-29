@@ -841,7 +841,6 @@ REFUSAL_ABSENCES = {
     "Serialization": "class java/io/ObjectOutputStream",
     "Socket": "method java/net/Socket.getChannel",
     "Watching": "class java/nio/file/WatchEvent$Kind",
-    "SoftRef": "class java/lang/ref/SoftReference",
     "ConcurrentAbsent[CyclicBarrier]": "class java/util/concurrent/CyclicBarrier",
     "ConcurrentAbsent[Phaser]": "class java/util/concurrent/Phaser",
     "ConcurrentAbsent[Exchanger]": "class java/util/concurrent/Exchanger",
@@ -1320,8 +1319,7 @@ def probes():
             ("Security", "System.getSecurityManager("),
             ("Serialization", "java.io.ObjectOutputStream"),
             ("Socket", "Socket.getChannel("),
-            ("Watching", "java.nio.file.WatchEvent$Kind"),
-            ("SoftRef", "java.lang.ref.SoftReference")):
+            ("Watching", "java.nio.file.WatchEvent$Kind")):
         source = f"tests/status/{name}.java" if name in {"ScheduledExecutors", "DelayedExecutor", "ModuleQueries", "Rmi", "Observable"} else own(name)
         add(Refused(name, source, names=names, required_absence=REFUSAL_ABSENCES[name]))
     add(Check("AbsentClass", "REFUSED", absent_class, (ABSENT,)))
@@ -1339,6 +1337,7 @@ def probes():
     add(Check("UnsearchableFolder", "NAMED", unsearchable_folder, (HELLO,)))
 
     # Library and runtime.
+    add(Same("SoftRef", own("SoftRef")))
     for name in ("LocksOneThread", "LocksBoundaries", "BigDecimalNearScaleLimits", "RandomGeneratorDefaults",
                  "RandomSequences", "RandomDistributions", "TimeLocalizedStyles", "TimeLaterMembers",
                  "TimeDayPeriods", "TimeInstantSource", "TimeLocalizedBy", "DateParsing",

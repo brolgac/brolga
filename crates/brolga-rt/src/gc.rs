@@ -19,8 +19,8 @@ pub use stack_refs::{JRT_STACK_CHECK, JRT_TASK_STACK_CHECK, StackCheck, jrt_arm_
 
 pub use references::{
     JRT_REFERENCE_PATHS, REFERENCE_QUEUE_OFFSET, REFERENCE_REFERENT_OFFSET, ReferencePaths,
-    jrt_reachability_fence, jrt_reference_clear, jrt_reference_get, jrt_reference_init,
-    jrt_reference_refers_to, jrt_reference_take_pending,
+    SOFT_REFERENCE_USED_OFFSET, jrt_reachability_fence, jrt_reference_clear, jrt_reference_get,
+    jrt_reference_init, jrt_reference_refers_to, jrt_reference_take_pending,
 };
 
 use crate::{class_init::ClassInitRecord, platform::has_own_mapping};
@@ -45,6 +45,8 @@ compile_error!(
     "brolga-rt requires `-C force-frame-pointers=yes` (run cargo from the brolgac workspace root so `.cargo/config.toml` applies)"
 );
 
+/// High bit of a nonarray record's `elem_size`; low bits hold its signature record.
+pub const CLASS_SOFT_REFERENCE: u32 = 1 << 31;
 pub const CLASS_FLAG_ARRAY: u32 = 1;
 pub const CLASS_FLAG_REF_ARRAY: u32 = 2;
 pub const CLASS_FLAG_STRING: u32 = 4;
@@ -1769,18 +1771,21 @@ fn alloc_slow(
 
     let counted = counted_size(total_size);
     let bytes_live = JRT_GC_ALLOC.bytes_live.load(Ordering::Relaxed);
-    // A threshold collection also satisfies the one-collection allowance on refusal.
+    // Threshold and stress collections apply the ordinary soft budget.
     let mut collected = stress_triggered || bytes_live + counted > state.gc_threshold;
     if collected {
         collect_locked(state, entry_fp);
     }
     let in_reserve = state.reserve_depth > 0;
 
-    // When the system allocator refuses, the allocation collects once and asks again, which a
-    // slab that the collection found empty can serve. After that the pool goes back to the
-    // system for another try. A reserve scope then draws on the cushion.
+    // Each refusal halves the soft budget; the fourth clears everything before OOM.
     let clear = if zeroed { aligned_payload } else { 0 };
     let mut released_spares = false;
+    let mut pressure = if state.references.clear_soft {
+        references::PRESSURE_STEPS
+    } else {
+        0
+    };
     let (hdr, placement) = loop {
         match place(state, total_size, clear) {
             Ok(placed) => break placed,
@@ -1789,8 +1794,22 @@ fn alloc_slow(
             Err(_) if in_reserve && reserve::has_room(state, total_size) => {
                 break reserve::place(state, total_size, clear).expect("private room is free");
             }
-            Err(_) if !collected => {
-                collect_locked(state, entry_fp);
+            Err(_)
+                if !collected
+                    || (state.references.has_soft && pressure < references::PRESSURE_STEPS) =>
+            {
+                pressure += 1;
+                if pressure == references::PRESSURE_STEPS
+                    || !state.references.has_soft
+                    || state.heap_max == usize::MAX
+                {
+                    pressure = references::PRESSURE_STEPS;
+                    collect_clearing_soft_locked(state, entry_fp);
+                } else {
+                    state.references.pressure = pressure;
+                    collect_locked(state, entry_fp);
+                    state.references.pressure = 0;
+                }
                 collected = true;
             }
             Err(_) if !released_spares => {
@@ -2194,7 +2213,7 @@ pub fn heap_memory() -> HeapMemory {
 /// The machine's physical memory in bytes, or `usize::MAX` when the system does not say. A
 /// container's tighter limit is applied separately.
 #[cfg(not(miri))]
-pub fn physical_memory() -> usize {
+fn system_physical_memory() -> usize {
     static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *BYTES.get_or_init(|| {
         // SAFETY: `sysconf` has no preconditions.
@@ -2214,8 +2233,24 @@ pub fn physical_memory() -> usize {
 
 /// Miri models no machine to ask.
 #[cfg(miri)]
-pub fn physical_memory() -> usize {
+fn system_physical_memory() -> usize {
     usize::MAX
+}
+
+/// Physical memory, cached on the first request; a test can substitute a machine size.
+pub fn physical_memory() -> usize {
+    #[cfg(test)]
+    if let Some(bytes) = TEST_PHYSICAL_MEMORY.get() {
+        TEST_PHYSICAL_MEMORY_READS.set(TEST_PHYSICAL_MEMORY_READS.get() + 1);
+        return bytes;
+    }
+    system_physical_memory()
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_PHYSICAL_MEMORY: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    static TEST_PHYSICAL_MEMORY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A heap size as a Java `long`. A size past `Long.MAX_VALUE` gives `Long.MAX_VALUE`, which
@@ -2272,6 +2307,36 @@ pub const MAX_STRING_LENGTH: usize = i32::MAX as usize;
 #[cold]
 pub fn throw_string_length_overflow() {
     throw_out_of_memory_with("Overflow: String length out of range");
+}
+
+/// Clears soft targets before the runtime raises an `OutOfMemoryError` for something other
+/// than a refused allocation on the managed heap, which has cleared them already.
+pub(crate) fn clear_soft_before_oom() {
+    let entry_fp = current_frame_pointer();
+    with_gc(|state| {
+        if state.references.has_soft {
+            collect_clearing_soft_locked(state, entry_fp);
+        }
+    });
+}
+
+/// A collection that clears every softly reachable target.
+fn collect_clearing_soft() {
+    let entry_fp = current_frame_pointer();
+    with_gc(|state| collect_clearing_soft_locked(state, entry_fp));
+}
+
+/// Throws `OutOfMemoryError("Java heap space")` where a refusal has just run a clearing
+/// collection, and so runs no second one. `alloc_slow` returns null only after it has cleared
+/// every soft reference it could.
+#[cold]
+pub(crate) fn throw_out_of_memory_after_clearing() {
+    let meta = runtime_class_meta(|m| m.oom);
+    crate::raise_vm_error(
+        meta,
+        "java.lang.OutOfMemoryError",
+        Some(format_args!("Java heap space")),
+    );
 }
 
 fn throw_out_of_memory_with(message: &str) {
@@ -2754,6 +2819,14 @@ fn assert_no_lock(word: u32) {
     );
 }
 
+/// One strong-only collection under memory demand, preserving the caller's collection mode.
+fn collect_clearing_soft_locked(state: &mut GcState, entry_fp: usize) {
+    let previous = state.references.clear_soft;
+    state.references.clear_soft = true;
+    collect_locked(state, entry_fp);
+    state.references.clear_soft = previous;
+}
+
 fn collect_locked(state: &mut GcState, entry_fp: usize) {
     let _pause = crate::pauses::measure();
     state.read_default_maximum();
@@ -2832,7 +2905,7 @@ fn mark_and_sweep(state: &mut GcState, entry_fp: usize) {
 
     // Trace transitive object graph.
     let mut peak = worklist.stack.len();
-    worklist.drain(&mut peak);
+    worklist.drain::<false>(&mut peak);
 
     // A held object stays live while its owner can still exit it, even where its code no longer
     // uses it: a loop that never leaves the block, or a poll that runs a hook. The task roots
@@ -2850,12 +2923,12 @@ fn mark_and_sweep(state: &mut GcState, entry_fp: usize) {
             unsafe {
                 if (*slot).state == SLOT_UNMARKED && crate::sched::LockWord::is_lock((*slot).word) {
                     mark_object(header_to_payload(slot), &mut worklist);
-                    worklist.drain(&mut peak);
+                    worklist.drain::<false>(&mut peak);
                 }
             }
         });
     }
-    trace_overflowed(state, &mut worklist, &mut peak);
+    trace_overflowed::<false>(state, &mut worklist, &mut peak);
 
     if let Some(paths) = state.references.paths {
         (paths.process)(state, &mut worklist, &mut peak);
@@ -2965,10 +3038,12 @@ fn finish_mark_stack(state: &mut GcState, worklist: &mut Worklist, peak: usize) 
         return;
     }
     if stack.capacity() > 2 * kept {
+        // Soft references can have made the stack much larger than the room it was checked for,
+        // so a refused smaller one leaves none.
         let mut smaller = Vec::new();
-        if smaller.try_reserve_exact(kept).is_ok() {
-            stack = smaller;
-        }
+        let _ = smaller.try_reserve_exact(kept);
+        state.freed_bytes += heap_limit::kept_bytes(heap_limit::vector_bytes(&stack));
+        stack = smaller;
     }
     state.mark_stack = stack;
 }
@@ -3125,15 +3200,15 @@ fn release_empty_slabs(state: &mut GcState, all: bool) {
 /// but unqueued, so its children may be unmarked; a pass over the marked objects traces them. A
 /// pass that overflows again has marked at least one object the one before had not, so there are
 /// at most as many passes as live objects, and in practice one.
-fn trace_overflowed(state: &GcState, worklist: &mut Worklist, peak: &mut usize) {
+fn trace_overflowed<const SOFT: bool>(state: &GcState, worklist: &mut Worklist, peak: &mut usize) {
     while worklist.overflowed {
         #[cfg(test)]
         TEST_MARK_RESCANS.set(TEST_MARK_RESCANS.get() + 1);
         worklist.overflowed = false;
         for_each_marked_object(state, |obj| {
             // SAFETY: Marked objects are live GC objects with valid records.
-            unsafe { worklist.trace_children(obj) };
-            worklist.drain(peak);
+            unsafe { worklist.trace_children::<SOFT>(obj) };
+            worklist.drain::<SOFT>(peak);
         });
     }
 }
@@ -3152,10 +3227,10 @@ struct Worklist {
 impl Worklist {
     /// Pops and traces objects until the stack is empty, keeping `peak` at the most it held.
     #[inline(always)]
-    fn drain(&mut self, peak: &mut usize) {
+    fn drain<const SOFT: bool>(&mut self, peak: &mut usize) {
         while let Some(obj) = self.stack.pop() {
             // SAFETY: Every pointer on the stack is a live GC object that `mark_object` marked.
-            unsafe { self.trace_children(obj) };
+            unsafe { self.trace_children::<SOFT>(obj) };
             *peak = (*peak).max(self.stack.len());
         }
     }
@@ -3187,12 +3262,18 @@ impl Worklist {
     /// `obj` must be a live GC-allocated object whose `class_meta` describes its exact
     /// reference-field offsets or reference-array layout.
     #[inline(always)]
-    unsafe fn trace_children(&mut self, obj: *mut JrtObjectHeader) {
+    unsafe fn trace_children<const SOFT: bool>(&mut self, obj: *mut JrtObjectHeader) {
         // SAFETY: Caller guarantees a live object with a valid record.
         unsafe {
             let meta = (*obj).class_meta;
             assert!(!meta.is_null(), "GC traced live object with null ClassMeta");
             let flags = (*meta).flags;
+            if SOFT
+                && flags & CLASS_FLAG_ARRAY == 0
+                && (*meta).elem_size & CLASS_SOFT_REFERENCE != 0
+            {
+                mark_object(references::fields(obj).0, self);
+            }
             if (flags & CLASS_FLAG_ARRAY) != 0 {
                 if (flags & CLASS_FLAG_REF_ARRAY) != 0 {
                     let arr = obj as *const JrtArrayHeader;
@@ -3515,7 +3596,7 @@ pub unsafe extern "C" fn jrt_alloc_object(meta: *const ClassMeta) -> *mut JrtObj
         unsafe { (*meta).instance_size as usize }.max(std::mem::size_of::<JrtObjectHeader>());
     let obj = with_gc(|state| alloc_raw(state, size, entry_fp));
     if obj.is_null() {
-        throw_out_of_memory();
+        throw_out_of_memory_after_clearing();
         return obj;
     }
     // SAFETY: `obj` is a freshly allocated header of at least `size_of::<JrtObjectHeader>()`.
@@ -3564,7 +3645,7 @@ pub unsafe extern "C" fn jrt_alloc_array(
         .expect("array payload overflow");
     let obj = with_gc(|state| alloc_raw(state, payload_size, entry_fp));
     if obj.is_null() {
-        throw_out_of_memory();
+        throw_out_of_memory_after_clearing();
         return obj;
     }
     // SAFETY: `obj` is freshly allocated with at least 16 header bytes.
@@ -3658,7 +3739,7 @@ pub(crate) unsafe fn alloc_array_copy(
         poison_unfilled(obj, payload_size);
     }
     if obj.is_null() {
-        throw_out_of_memory();
+        throw_out_of_memory_after_clearing();
         return obj;
     }
     let copied = length.min(src_len - from) as usize * elem_size;
@@ -3703,7 +3784,7 @@ pub fn alloc_string_from_utf16(units: &[u16]) -> *mut JrtObjectHeader {
         obj
     });
     if obj.is_null() {
-        throw_out_of_memory();
+        throw_out_of_memory_after_clearing();
     }
     obj
 }
@@ -3737,7 +3818,7 @@ pub unsafe fn alloc_string_with(
         obj
     });
     if obj.is_null() {
-        throw_out_of_memory();
+        throw_out_of_memory_after_clearing();
         return obj;
     }
     // The string is reachable from nowhere else, so `fill` runs with it rooted: a callback that
@@ -3930,7 +4011,7 @@ unsafe fn alloc_string_from(
         obj
     });
     if obj.is_null() {
-        throw_out_of_memory();
+        throw_out_of_memory_after_clearing();
     }
     obj
 }
@@ -3963,12 +4044,12 @@ pub fn reserve_class_objects(count: usize) {
 }
 
 /// Makes and caches the `Class` object of a record built at run time, before anything can ask
-/// for it, so that asking allocates nothing. False, with the cache as it was, when the table
+/// for it, so that asking allocates nothing. Refused, with the cache as it was, when the table
 /// cannot take another entry or the Java heap the object.
 pub(crate) fn add_class_object(
     class_meta: *const ClassMeta,
     target_meta: *const ClassMeta,
-) -> bool {
+) -> Result<(), Refused> {
     let entry_fp = current_frame_pointer();
     with_gc(|state| {
         let slots = state.class_object_slots + 1;
@@ -3978,13 +4059,13 @@ pub(crate) fn add_class_object(
             .try_reserve(slots.saturating_sub(table.len()).max(1))
             .is_err()
         {
-            return false;
+            return Err(Refused::Host);
         }
         state.table_reservation = Some(heap_limit::TableReservation::ClassObject);
         let obj = alloc_raw(state, size_of::<JrtClassHeader>(), entry_fp);
         state.table_reservation = None;
         if obj.is_null() {
-            return false;
+            return Err(Refused::Heap);
         }
         // SAFETY: `obj` was just allocated, zeroed, with `size_of::<JrtClassHeader>()` bytes.
         let header = unsafe { &mut *obj.cast::<JrtClassHeader>() };
@@ -3994,8 +4075,28 @@ pub(crate) fn add_class_object(
             .get_or_insert_with(HashMap::new)
             .insert(target_meta.addr(), obj);
         state.class_object_slots = slots;
-        true
+        Ok(())
     })
+}
+
+/// What refused the memory an operation needed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Refused {
+    /// The managed heap, after clearing soft references.
+    Heap,
+    /// The runtime's own memory outside it, or another limit.
+    Host,
+}
+
+impl Refused {
+    /// Throws the `OutOfMemoryError` for this refusal.
+    #[cold]
+    pub(crate) fn throw(self) {
+        match self {
+            Refused::Heap => throw_out_of_memory_after_clearing(),
+            Refused::Host => throw_out_of_memory(),
+        }
+    }
 }
 
 /// Writes the fields of a new `Class` object.
@@ -4040,14 +4141,14 @@ pub fn intern_string_utf16(units: &[u16]) -> *mut JrtObjectHeader {
         {
             // A literal needs its string for the whole run, even one `intern` made first.
             existing.pinned = true;
-            return existing.string;
+            return Ok(existing.string);
         }
         let meta = string_meta(state);
         // The entry's key and slot come first, so the insert below cannot fail.
         let table = state.interned_strings.get_or_insert_with(HashMap::new);
         let mut key = Vec::new();
         if key.try_reserve_exact(units.len()).is_err() || table.try_reserve(1).is_err() {
-            return ptr::null_mut();
+            return Err(Refused::Host);
         }
         key.extend_from_slice(units);
         let payload_size = 16 + units.len() * 2;
@@ -4064,7 +4165,7 @@ pub fn intern_string_utf16(units: &[u16]) -> *mut JrtObjectHeader {
             fast
         };
         if obj.is_null() {
-            return obj;
+            return Err(Refused::Heap);
         }
         // SAFETY: `obj` is freshly allocated with 16 header bytes followed by `units.len()` `u16`s.
         unsafe { fill_string(obj, meta, units) };
@@ -4080,12 +4181,12 @@ pub fn intern_string_utf16(units: &[u16]) -> *mut JrtObjectHeader {
                     pinned: true,
                 },
             );
-        obj
+        Ok(obj)
     });
-    if obj.is_null() {
-        throw_out_of_memory();
-    }
-    obj
+    obj.unwrap_or_else(|refused| {
+        refused.throw();
+        ptr::null_mut()
+    })
 }
 
 /// Returns the interned string equal to `string`. When the table has none, `string` itself

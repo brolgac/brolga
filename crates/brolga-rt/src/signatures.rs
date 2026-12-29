@@ -79,7 +79,7 @@ pub unsafe extern "C" fn jrt_signature_record(cls: *const JrtObjectHeader) -> i3
         unsafe { table() }.0
     } else {
         // SAFETY: A `Class` object's target is a static record.
-        unsafe { (*meta).elem_size }
+        unsafe { (*meta).elem_size & !crate::gc::CLASS_SOFT_REFERENCE }
     };
     if record == 0 {
         // SAFETY: The caller's program registered a table.
