@@ -272,6 +272,8 @@ pub(super) struct ModuleCodegenState {
     pub size_class_table_data: DataId,
     pub globals: FxHashMap<String, DataId>,
     pub meta_datas: FxHashMap<String, DataId>,
+    /// The `ClassMeta` symbol of each class without subclasses, by class id.
+    pub leaf_metas: FxHashMap<u32, String>,
     pub string_datas: StringLiteralTable,
     /// The slot of each primitive class literal the code loads, by descriptor letter.
     pub primitive_classes: BTreeMap<char, DataId>,
@@ -2703,7 +2705,6 @@ fn emit_slot_in_table(builder: &mut FunctionBuilder<'_>, len: ClifValue, slot: u
 #[op_interface_impl]
 impl EmitCranelift for JrtCheckReceiverOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
-        let ptr_ty = cx.ptr_ty();
         let obj = cx.operand(self, 0);
         let meta = self.meta(cx.ctx);
         let runtime_check = match self.rule(cx.ctx) {
@@ -2723,8 +2724,7 @@ impl EmitCranelift for JrtCheckReceiverOp {
             else {
                 unreachable!("a receiver check tests only class id ranges inline");
             };
-            let is_instance =
-                emit_euler_interval_check(&mut cx.builder, obj, euler_in, euler_out, ptr_ty);
+            let is_instance = emit_class_test(cx, obj, euler_in, euler_out)?;
             let next_bb = cx.builder.create_block();
             cx.builder
                 .ins()
@@ -2862,7 +2862,6 @@ impl EmitCranelift for JrtInstanceOfClassOp {
             let non_null = cx.builder.ins().icmp_imm_s(IntCC::NotEqual, obj, 0);
             cx.builder.ins().uextend(types::I32, non_null)
         } else {
-            let ptr_ty = cx.ptr_ty();
             let null_bb = cx.builder.create_block();
             let check_bb = cx.builder.create_block();
             let merge_bb = cx.builder.create_block();
@@ -2876,8 +2875,7 @@ impl EmitCranelift for JrtInstanceOfClassOp {
             cx.builder.ins().jump(merge_bb, &[BlockArg::Value(zero)]);
 
             cx.builder.switch_to_block(check_bb);
-            let matches =
-                emit_euler_interval_check(&mut cx.builder, obj, target_in, target_out, ptr_ty);
+            let matches = emit_class_test(cx, obj, target_in, target_out)?;
             let matches_i32 = cx.builder.ins().uextend(types::I32, matches);
             cx.builder
                 .ins()
@@ -2918,8 +2916,7 @@ impl EmitCranelift for JrtCheckCastClassOp {
         cx.builder.ins().brif(is_null, ok_bb, &[], check_bb, &[]);
 
         cx.builder.switch_to_block(check_bb);
-        let matches =
-            emit_euler_interval_check(&mut cx.builder, obj, target_in, target_out, ptr_ty);
+        let matches = emit_class_test(cx, obj, target_in, target_out)?;
         cx.builder.ins().brif(matches, ok_bb, &[], fail_bb, &[]);
 
         cx.builder.switch_to_block(fail_bb);
@@ -2946,6 +2943,31 @@ fn emit_has_meta(cx: &mut CodegenCx<'_, '_>, obj: ClifValue, meta: ClifValue) ->
         OBJECT_CLASS_META_OFFSET,
     );
     cx.builder.ins().icmp(IntCC::Equal, obj_meta, meta)
+}
+
+/// Whether the class id of the non-null `obj` lies in `first..=last`. For a class without
+/// subclasses the class record itself is compared, which saves reading the id from it. An array
+/// type also has one id, and its id is read.
+fn emit_class_test(
+    cx: &mut CodegenCx<'_, '_>,
+    obj: ClifValue,
+    first: u32,
+    last: u32,
+) -> Result<ClifValue, CompilerError> {
+    if first == last
+        && let Some(meta) = cx.state.leaf_metas.get(&first).cloned()
+    {
+        let meta = cx.meta_addr(&meta, "class meta")?;
+        return Ok(emit_has_meta(cx, obj, meta));
+    }
+    let ptr_ty = cx.ptr_ty();
+    Ok(emit_euler_interval_check(
+        &mut cx.builder,
+        obj,
+        first,
+        last,
+        ptr_ty,
+    ))
 }
 
 /// Branches to `yes_bb` when the non-null `obj` has exactly the class record `meta`, and to
@@ -3864,9 +3886,7 @@ fn emit_nonnull_type_test(
             if *euler_in == 0 && *euler_out == u32::MAX {
                 Ok(cx.builder.ins().iconst(types::I32, 1))
             } else {
-                let ptr_ty = cx.ptr_ty();
-                let matches =
-                    emit_euler_interval_check(&mut cx.builder, obj, *euler_in, *euler_out, ptr_ty);
+                let matches = emit_class_test(cx, obj, *euler_in, *euler_out)?;
                 Ok(cx.builder.ins().uextend(types::I32, matches))
             }
         }

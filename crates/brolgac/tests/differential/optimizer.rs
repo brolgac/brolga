@@ -5392,3 +5392,36 @@ fn interface_membership_covers_every_object_kind_and_null() {
 fn runtime_class_membership_works_when_its_default_table_has_other_slots() {
     assert_fixture_parity_all_modes("ClassMembershipOnly", &[]);
 }
+
+#[test]
+fn list_of_boxes_preserves_overlaps_and_free_points() {
+    let (_, opt) = assert_fixture_parity_keeping_every_body("Overlaps");
+    if !optimizer_runs() {
+        return;
+    }
+    let calls = |body: &str, name: &str| {
+        body.lines()
+            .any(|line| line.contains("java.invoke_") && line.contains(&format!("\"{name}\"")))
+    };
+    let main = extract_func_ir(opt.java_ir(), "_main_");
+    assert!(calls(main, "free"), "{main}");
+    let free = extract_func_ir(opt.java_ir(), "_free_");
+    assert!(free.contains("java.array_get"), "{free}");
+    assert!(!calls(free, "get"), "{free}");
+    assert!(!calls(free, "overlaps"), "{free}");
+}
+
+#[test]
+fn loop_load_chains_keep_nullable_dereferences_and_handlers() {
+    assert_fixture_parity_all_modes("LoopLoadChains", &[]);
+}
+
+#[test]
+fn loop_type_guards_keep_narrowed_loads_behind_their_checks() {
+    assert_fixture_parity_all_modes("LoopTypeGuards", &[]);
+}
+
+#[test]
+fn loop_loads_stay_behind_writes_initializers_and_earlier_exceptions() {
+    assert_fixture_parity_all_modes("LoopLoadLimits", &[]);
+}

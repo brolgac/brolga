@@ -740,6 +740,7 @@ fn emit_to_module<M: Module>(
         size_class_table_data,
         globals: FxHashMap::default(),
         meta_datas: FxHashMap::default(),
+        leaf_metas: leaf_metas(layout),
         string_datas: StringLiteralTable::default(),
         primitive_classes: BTreeMap::new(),
         proof_checks,
@@ -2730,6 +2731,20 @@ fn const_int(builder: &FunctionBuilder, v: ClifValue) -> Option<i64> {
     }
 }
 
+/// The record of each class without subclasses, by class id. Interfaces have ids of their own.
+fn leaf_metas(layout: &ProgramLayout) -> FxHashMap<u32, String> {
+    let mut metas = FxHashMap::default();
+    for class in layout.laid_out().filter(|class| !class.is_interface) {
+        if let Some((first, last)) = class.interval
+            && first == last
+        {
+            let other = metas.insert(first, class.meta_symbol.clone());
+            assert!(other.is_none(), "two classes have the id {first}");
+        }
+    }
+    metas
+}
+
 /// The class id of the non-null `obj`, which type tests compare with class intervals.
 fn emit_class_id(builder: &mut FunctionBuilder, obj: ClifValue, ptr_ty: ClifType) -> ClifValue {
     let meta = builder.ins().load(
@@ -3719,6 +3734,7 @@ mod tests {
             size_class_table_data,
             globals: FxHashMap::default(),
             meta_datas,
+            leaf_metas: FxHashMap::default(),
             string_datas: StringLiteralTable::default(),
             primitive_classes: BTreeMap::new(),
             proof_checks: ProofChecks::Trust,
@@ -4105,6 +4121,22 @@ mod tests {
                 );
             }
         }
+
+        // A class without subclasses is compared by its record, and its id isn't read.
+        state.leaf_metas.insert(5, "jmeta_TestObj".to_owned());
+        let fn_ty = FunctionType::get(ctx, vec![ptr_ty], vec![i32_ty]);
+        let func = FuncOp::new(ctx, Identifier::try_from("io_record").unwrap(), fn_ty);
+        let bb = func.get_entry_block(ctx);
+        let arg = bb.deref(ctx).get_argument(0);
+        let io = JrtInstanceOfClassOp::new(ctx, arg, 5, 5);
+        io.get_operation().insert_at_back(bb, ctx);
+        let ret = JrtReturnOp::new(ctx, Some(io.get_result(ctx)));
+        ret.get_operation().insert_at_back(bb, ctx);
+        let (ir, _, _) = compile_jrt_func(ctx, func, &mut module, &mut state);
+        assert!(
+            !ir.contains(&format!("+{CLASS_META_EULER_IN_OFFSET}")),
+            "the class id is read in:\n{ir}"
+        );
 
         // 2. `jrt.checkcast_class` calls `jrt_checkcast_class` only on the cold failure block and
         //    jumps straight to the unwind target without polling `JRT_PENDING_EXCEPTION`.

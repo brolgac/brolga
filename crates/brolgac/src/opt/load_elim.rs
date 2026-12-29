@@ -64,9 +64,9 @@ use brolga_frontend::{
         JavaLocalStoreOp, JavaMonitorEnterOp, JavaMonitorExitOp, JavaMultiNewArrayOp,
         JavaNativeLoadOp, JavaNativeStoreOp, JavaNewArrayOp, JavaNewOp, JavaNonnullFoldCheckOp,
         JavaNonnullReturnCheckOp, JavaNullCheckOp, JavaParamFactCheckOp, JavaPollSignalOp,
-        JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaReturnOp,
-        JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp, JavaViewLoadOp,
-        JavaViewStoreOp, JavaWalkClaimOp,
+        JavaProgramEntryOp, JavaPutFieldOp, JavaPutStaticOp, JavaRefCmpOp, JavaRefType,
+        JavaReturnOp, JavaSwitchOp, JavaThrowOp, JavaUnaryOp, JavaUnwindReturnOp, JavaUpcastOp,
+        JavaViewLoadOp, JavaViewStoreOp, JavaWalkClaimOp,
     },
     shown,
 };
@@ -92,7 +92,10 @@ use crate::{
         OpProvenance,
         decisions::{DecisionLog, LoadKiller, LoadRecord},
         domtree::DomTree,
-        func_has_op, unwrap_upcast,
+        exact_fields::ExactFields,
+        func_has_op,
+        type_check::verifier_trusts,
+        unwrap_upcast,
     },
 };
 
@@ -435,10 +438,15 @@ pub struct LoadElimConfig<'a> {
     pub loop_writes_ignored: &'a [&'a str],
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The module, shared type facts, initialization plan and pass settings are independent inputs."
+)]
 pub fn run_load_elim(
     ctx: &mut Context,
     module: ModuleOp,
     metadata: &ProgramMetadata,
+    exact_fields: &ExactFields<'_>,
     plan: &ClassInitPlan,
     config: LoadElimConfig<'_>,
     provenance: &mut OpProvenance<'_>,
@@ -454,7 +462,7 @@ pub fn run_load_elim(
     };
     let mut stats = LoadElimStats::default();
     for func in functions(ctx, module) {
-        let mut pass = FuncPass::new(ctx, func, metadata, &stable, &init);
+        let mut pass = FuncPass::new(ctx, func, metadata, exact_fields, &stable, &init);
         pass.poll_effect_free = config.poll_effect_free;
         pass.checks_trap = config.checks_trap;
         pass.c_calls_run_java = config.c_calls_run_java;
@@ -487,6 +495,7 @@ struct FuncPass<'a> {
     /// Each load check added, after the load it stands for, which may be erased by now.
     checks: Vec<(Ptr<Operation>, Ptr<Operation>)>,
     init: &'a InitFacts<'a>,
+    exact_fields: &'a ExactFields<'a>,
     /// The lazy classes ready at the end of each block, computed at the first hoisting candidate
     /// that needs them.
     ready: Option<FxHashMap<Ptr<BasicBlock>, FxHashSet<String>>>,
@@ -499,11 +508,79 @@ struct FuncPass<'a> {
     unwind_out: FxHashMap<Ptr<BasicBlock>, State>,
 }
 
+/// Movable upcasts in `blocks`, in definition order. A loop-local type guard is not a proof
+/// at the preheader; only the outside value's verified type or a global field fact is.
+fn upcasts_within(
+    ctx: &Context,
+    op: Ptr<Operation>,
+    blocks: &FxHashSet<Ptr<BasicBlock>>,
+    metadata: &ProgramMetadata,
+    fields: &ExactFields<'_>,
+) -> Option<Vec<Ptr<Operation>>> {
+    let mut found = Vec::new();
+    for operand in op.deref(ctx).operands() {
+        let mut value = operand;
+        while let Some(def) = value.defining_op()
+            && Operation::is_op::<JavaUpcastOp>(def, ctx)
+            && def
+                .deref(ctx)
+                .get_parent_block()
+                .is_some_and(|bb| blocks.contains(&bb))
+        {
+            found.push(def);
+            value = def.deref(ctx).get_operand(0);
+        }
+    }
+    found.reverse();
+    if let Some(&first) = found.first() {
+        let source = first.deref(ctx).get_operand(0);
+        let exact = fields.class_of(ctx, source);
+        for &upcast in &found {
+            let target = reference_class(ctx, upcast.deref(ctx).get_result(0));
+            if !declared_upcast(ctx, metadata, source, &target)
+                && !exact.is_some_and(|class| metadata.is_subtype(class, &target))
+            {
+                return None;
+            }
+        }
+    }
+    Some(found)
+}
+
+fn reference_class(ctx: &Context, value: Value) -> String {
+    value
+        .get_type(ctx)
+        .deref(ctx)
+        .downcast_ref::<JavaRefType>()
+        .expect("an upcast has reference operands and results")
+        .descriptor()
+        .to_owned()
+}
+
+fn declared_upcast(ctx: &Context, metadata: &ProgramMetadata, source: Value, target: &str) -> bool {
+    let class = reference_class(ctx, source);
+    target == "java/lang/Object"
+        || verifier_trusts(metadata, &class) && metadata.is_subtype(&class, target)
+}
+
+/// Whether `op` loads a field that never holds null, as null-check elimination has marked it.
+/// Where proof checks trap, the load itself checks that.
+fn loads_nonnull(ctx: &Context, op: Ptr<Operation>) -> bool {
+    if let Some(get) = Operation::get_op::<JavaGetFieldOp>(op, ctx) {
+        get.is_value_nonnull(ctx)
+    } else if let Some(get) = Operation::get_op::<JavaGetStaticOp>(op, ctx) {
+        get.is_nonnull(ctx)
+    } else {
+        false
+    }
+}
+
 impl<'a> FuncPass<'a> {
     fn new(
         ctx: &Context,
         func: FuncOp,
         metadata: &ProgramMetadata,
+        exact_fields: &'a ExactFields<'a>,
         fields: &'a StableFields,
         init: &'a InitFacts<'a>,
     ) -> Self {
@@ -527,6 +604,7 @@ impl<'a> FuncPass<'a> {
         }
         Self {
             func,
+            exact_fields,
             poll_effect_free: false,
             checks_trap: false,
             c_calls_run_java: true,
@@ -738,7 +816,7 @@ impl<'a> FuncPass<'a> {
             return;
         }
         let in_body: FxHashSet<Ptr<BasicBlock>> = body.iter().copied().collect();
-        let pre_nonnull = self.out[&pre].nonnull.clone();
+        let mut pre_nonnull = self.out[&pre].nonnull.clone();
         for &b in body {
             let ops: Vec<Ptr<Operation>> = b.deref(ctx).iter(ctx).collect();
             for (i, &op) in ops.iter().enumerate() {
@@ -751,20 +829,29 @@ impl<'a> FuncPass<'a> {
                 let Some((key, needs_nonnull)) = self.load_key(ctx, op) else {
                     continue;
                 };
-                // A cast can throw.
-                if matches!(key, Key::Elem { .. } | Key::Cast { .. })
-                    || state.facts.contains_key(&key)
-                {
+                // What is left of the facts holds on every iteration. Replaced now, a load gives
+                // the loads of its object below the value that is known outside the loop.
+                if let Some(&known) = state.facts.get(&key) {
+                    let result = op.deref(ctx).get_result(0);
+                    if known.get_type(ctx) == result.get_type(ctx) {
+                        self.replace_load(ctx, op, key, known, stats);
+                    }
                     continue;
                 }
-                let operands_outside =
-                    op.deref(ctx).operands().all(|v| match v.defining_entity() {
+                // A cast can throw.
+                if matches!(key, Key::Elem { .. } | Key::Cast { .. }) {
+                    continue;
+                }
+                // An upcast changes no value, so it moves along.
+                let operands_outside = op.deref(ctx).operands().all(|v| {
+                    match unwrap_upcast(ctx, v).defining_entity() {
                         DefiningEntity::Op(d) => d
                             .deref(ctx)
                             .get_parent_block()
                             .is_none_or(|db| !in_body.contains(&db)),
                         DefiningEntity::Block(db) => !in_body.contains(&db),
-                    });
+                    }
+                });
                 if !operands_outside {
                     continue;
                 }
@@ -782,14 +869,61 @@ impl<'a> FuncPass<'a> {
                 if written || !self.ready_at_end_of(ctx, pre, op) {
                     continue;
                 }
+                let Some(upcasts) =
+                    upcasts_within(ctx, op, &in_body, self.init.metadata, self.exact_fields)
+                else {
+                    continue;
+                };
                 let result = op.deref(ctx).get_result(0);
                 self.check_load(ctx, op, result);
+                if self.checks_trap
+                    && let Some(&first) = upcasts.first()
+                {
+                    let source = first.deref(ctx).get_operand(0);
+                    for &upcast in &upcasts {
+                        let target = reference_class(ctx, upcast.deref(ctx).get_result(0));
+                        if !declared_upcast(ctx, self.init.metadata, source, &target) {
+                            let check =
+                                JavaCastProofCheckOp::new(ctx, source, target).get_operation();
+                            check.insert_before(ctx, term);
+                            self.checks.push((op, check));
+                        }
+                    }
+                }
+                for upcast in upcasts {
+                    upcast.unlink(ctx);
+                    upcast.insert_before(ctx, term);
+                }
                 op.unlink(ctx);
                 op.insert_before(ctx, term);
+                if loads_nonnull(ctx, op) {
+                    pre_nonnull.insert(result);
+                    state.nonnull.insert(result);
+                }
                 state.facts.insert(key, result);
                 state.killed.remove(&key);
                 stats.loads_hoisted += 1;
             }
+        }
+    }
+
+    /// Replaces the load `op` of `key` by the value `known` to be there.
+    fn replace_load(
+        &mut self,
+        ctx: &mut Context,
+        op: Ptr<Operation>,
+        key: Key,
+        known: Value,
+        stats: &mut LoadElimStats,
+    ) {
+        self.check_load(ctx, op, known);
+        let result = op.deref(ctx).get_result(0);
+        result.replace_all_uses_with(ctx, &known);
+        Operation::erase(op, ctx);
+        if matches!(key, Key::Cast { .. }) {
+            stats.casts_eliminated += 1;
+        } else {
+            stats.loads_eliminated += 1;
         }
     }
 
@@ -951,14 +1085,7 @@ impl<'a> FuncPass<'a> {
                 let result = op.deref(ctx).get_result(0);
                 match state.facts.get(&key) {
                     Some(&known) if !protected && known.get_type(ctx) == result.get_type(ctx) => {
-                        self.check_load(ctx, op, known);
-                        result.replace_all_uses_with(ctx, &known);
-                        Operation::erase(op, ctx);
-                        if matches!(key, Key::Cast { .. }) {
-                            stats.casts_eliminated += 1;
-                        } else {
-                            stats.loads_eliminated += 1;
-                        }
+                        self.replace_load(ctx, op, key, known, stats);
                         continue;
                     }
                     _ => {
@@ -973,6 +1100,9 @@ impl<'a> FuncPass<'a> {
                     }
                 }
                 state.nonnull.extend(deref);
+                if loads_nonnull(ctx, op) {
+                    state.nonnull.insert(result);
+                }
                 continue;
             }
 
@@ -1014,7 +1144,9 @@ impl<'a> FuncPass<'a> {
                 };
                 state.facts.insert(key, value);
                 state.killed.remove(&key);
-            } else if Operation::is_op::<JavaArraySetOp>(op, ctx) {
+            } else if Operation::is_op::<JavaArraySetOp>(op, ctx)
+                || Operation::is_op::<JavaNullCheckOp>(op, ctx) && !protected
+            {
                 state
                     .nonnull
                     .insert(unwrap_upcast(ctx, op.deref(ctx).get_operand(0)));

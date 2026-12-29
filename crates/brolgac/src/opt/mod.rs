@@ -688,6 +688,7 @@ pub fn optimize_java_module(
             ctx,
             module,
             metadata,
+            &exact_fields,
             &reach.class_init,
             load_elim::LoadElimConfig {
                 java_threads: reach.java_threads,
@@ -2457,10 +2458,12 @@ mod tests {
             func_methods: &mut FxHashMap::default(),
             frames: &mut frames,
         };
+        let exact_fields = exact_fields::ExactFields::of(ctx, module, &meta);
         let stats = load_elim::run_load_elim(
             ctx,
             module,
             &meta,
+            &exact_fields,
             &Reachability::default().class_init,
             load_elim::LoadElimConfig {
                 java_threads: JavaThreads::One,
