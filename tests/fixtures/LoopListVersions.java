@@ -143,6 +143,16 @@ public class LoopListVersions {
         }
         return sum;
     }
+    static int nestedSpans(Span a, Span b) {
+        int sum = 0;
+        for (int i = 0; i < a.size(); i++) {
+            for (int k = 0; k < b.size(); k++) {
+                sum += a.get(i) * b.get(k);
+                b.array[k] = sum;
+            }
+        }
+        return sum;
+    }
     static int down(Span a, int start, int step) {
         int ignored = a.size();
         int sum = 0;
@@ -193,7 +203,7 @@ public class LoopListVersions {
                 for (int i = 0; i < length; i++) array[i] = i + 2;
                 Span span = new Span(array, n);
                 Counting counting = new Counting(array, n);
-                for (int form = 0; form < 10; form++) {
+                for (int form = 0; form < 11; form++) {
                     try {
                         System.out.println(switch (form) {
                             case 0 -> handled(span, 3);
@@ -205,6 +215,7 @@ public class LoopListVersions {
                             case 6 -> asks(counting);
                             case 7 -> writes(span, n);
                             case 8 -> nested(new Own(array), new Own(new int[] {1, n}));
+                            case 9 -> nestedSpans(span, new Span(new int[] {1, n}, 1 + (n & 3)));
                             default -> { firstBlock(array, n); yield n; }
                         });
                     } catch (RuntimeException e) {

@@ -6,6 +6,8 @@
 //! reach the access without passing the edge, which dominance rules out. Two loads of one local
 //! slot are different values, since a store between them on any path can change the slot. Load
 //! elimination merges loads of an unmodified slot into one value, so counted loops still match.
+//! A block argument with one predecessor is another name for the value that branch passes, so
+//! tests and accesses are matched after following such names back.
 //!
 //! Slots carry one fact of their own. A slot is non-negative when each of its stores writes a
 //! non-negative constant, `c + 1` for such a constant below the largest `int` (what a peeled
@@ -52,7 +54,9 @@ use pliron::{
 use crate::opt::{
     decisions::{BoundsBlocker, DecisionLog},
     domtree::DomTree,
-    func_has_op, unwrap_upcast,
+    func_has_op,
+    loop_bounds::forwarded,
+    unwrap_upcast,
 };
 
 /// Additional scalar guards retained on a path, and guards examined for one folded comparison.
@@ -338,8 +342,8 @@ fn collect_dom_guards(
 fn extract_cmp_guard(ctx: &Context, cond: Value, taken_true: bool) -> Option<GuardFact> {
     let cond_op = cond.defining_op()?;
     let cmp = Operation::get_op::<JavaICmpOp>(cond_op, ctx)?;
-    let lhs = cond_op.deref(ctx).get_operand(0);
-    let rhs = cond_op.deref(ctx).get_operand(1);
+    let lhs = forwarded(ctx, cond_op.deref(ctx).get_operand(0));
+    let rhs = forwarded(ctx, cond_op.deref(ctx).get_operand(1));
     let eff_pred = if taken_true {
         cmp.pred(ctx)
     } else {
@@ -392,7 +396,8 @@ fn folded_compare(
 ) -> Option<bool> {
     use JavaCmpPred::{Eq, Ge, Gt, Le, Lt, Ne};
     let op = cmp.get_operation().deref(ctx);
-    let (lhs, rhs) = (op.get_operand(0), op.get_operand(1));
+    let lhs = forwarded(ctx, op.get_operand(0));
+    let rhs = forwarded(ctx, op.get_operand(1));
     let pred = cmp.pred(ctx);
     for guard in guards.iter().rev().take(MAX_SCALAR_GUARDS) {
         let GuardFact::Lt { idx_val, bound, .. } = guard else {
@@ -465,6 +470,7 @@ fn inbounds_proof(
     nonneg_slots: &FxHashSet<u16>,
 ) -> Result<(), MissingBound> {
     let arr_u = unwrap_upcast(ctx, arr);
+    let idx = forwarded(ctx, idx);
 
     // Case 1: constant index into a statically sized `newarray` / `anewarray`.
     if let Some(k) = const_i32(ctx, idx)
