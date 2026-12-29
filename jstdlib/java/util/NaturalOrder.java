@@ -19,7 +19,9 @@
  */
 package java.util;
 
-final class NaturalOrder implements Comparator<Object> {
+import java.io.Serializable;
+
+final class NaturalOrder implements Comparator<Object>, Serializable {
     private static final Comparator<Object> INSTANCE = new NaturalOrder();
 
     @Override

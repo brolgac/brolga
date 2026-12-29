@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import java.io.Serializable;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -28,7 +29,7 @@ import java.util.stream.Stream;
  * @author Alexey Andreev
  * @param <E>
  */
-class SetFromMap<E> extends AbstractSet<E> {
+class SetFromMap<E> extends AbstractSet<E> implements Serializable {
     private Map<E, Boolean> map;
 
     SetFromMap(Map<E, Boolean> map) {

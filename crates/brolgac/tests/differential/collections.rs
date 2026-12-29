@@ -2287,3 +2287,18 @@ fn an_array_list_compares_and_searches_as_openjdk_does() {
 fn a_list_changed_by_a_callback_answers_as_on_openjdk() {
     assert_fixture_parity_all_modes("ListCallbackChanges", &[]);
 }
+
+#[test]
+fn library_classes_are_serializable_as_on_openjdk() {
+    assert_fixture_parity_all_modes("SerializableClasses", &[]);
+}
+
+#[test]
+fn values_of_library_factories_are_serializable_as_documented() {
+    assert_fixture_parity_all_modes("SerializableValues", &[]);
+    // OpenJDK prints the opposite of each.
+    assert_eq!(
+        run_fixture_natively("SerializableValues", &[("DIFFERING", "1")], &[]),
+        "a TreeMap entry true\nsingletonMap keySet false\nsingletonMap values false\nsynchronizedSortedSet reversed true\nunmodifiableSortedSet reversed true\npartitioningBy true\n"
+    );
+}

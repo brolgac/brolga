@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import java.io.Serializable;
 import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.RandomAccess;
@@ -49,7 +50,7 @@ public final class TemplateCollections {
     interface ValueBased {
     }
 
-    public static class ImmutableArrayList<T> extends AbstractUnmodifiableList<T> implements RandomAccess, ValueBased {
+    public static class ImmutableArrayList<T> extends AbstractUnmodifiableList<T> implements RandomAccess, ValueBased, Serializable {
         static final ImmutableArrayList<Object> EMPTY = new ImmutableArrayList<>();
 
         private final T[] list;
@@ -96,7 +97,7 @@ public final class TemplateCollections {
         }
     }
 
-    static class SingleElementList<T> extends AbstractImmutableList<T> implements RandomAccess {
+    static class SingleElementList<T> extends AbstractImmutableList<T> implements RandomAccess, Serializable {
         private T value;
 
         SingleElementList(T value) {
@@ -153,7 +154,7 @@ public final class TemplateCollections {
         }
     }
 
-    static class TwoElementsList<T> extends AbstractUnmodifiableList<T> implements RandomAccess, ValueBased {
+    static class TwoElementsList<T> extends AbstractUnmodifiableList<T> implements RandomAccess, ValueBased, Serializable {
         private T first;
         private T second;
 
@@ -184,7 +185,7 @@ public final class TemplateCollections {
         }
     }
 
-    static class SingleElementSet<T> extends AbstractImmutableSet<T> {
+    static class SingleElementSet<T> extends AbstractImmutableSet<T> implements Serializable {
         private T element;
 
         SingleElementSet(T element) {
@@ -258,7 +259,7 @@ public final class TemplateCollections {
         }
     }
 
-    static class TwoElementsSet<T> extends AbstractUnmodifiableSet<T> implements ValueBased {
+    static class TwoElementsSet<T> extends AbstractUnmodifiableSet<T> implements ValueBased, Serializable {
         private T first;
         private T second;
 
@@ -305,7 +306,7 @@ public final class TemplateCollections {
         }
     }
 
-    static class NElementSet<T> extends AbstractUnmodifiableSet<T> implements ValueBased {
+    static class NElementSet<T> extends AbstractUnmodifiableSet<T> implements ValueBased, Serializable {
         static final NElementSet<Object> EMPTY = new NElementSet<>();
 
         private T[] data;
@@ -420,7 +421,7 @@ public final class TemplateCollections {
         }
     }
 
-    static class SingleEntryMap<K, V> extends AbstractImmutableMap<K, V> implements ValueBased {
+    static class SingleEntryMap<K, V> extends AbstractImmutableMap<K, V> implements ValueBased, Serializable {
         private Entry<K, V> entry;
         private AbstractImmutableSet<Entry<K, V>> entrySet;
         private Set<K> keySet;
@@ -483,7 +484,7 @@ public final class TemplateCollections {
         }
     }
 
-    static class TwoEntriesMap<K, V> extends AbstractImmutableMap<K, V> implements ValueBased {
+    static class TwoEntriesMap<K, V> extends AbstractImmutableMap<K, V> implements ValueBased, Serializable {
         private Entry<K, V> first;
         private Entry<K, V> second;
         private Set<Entry<K, V>> entrySet;
@@ -554,7 +555,7 @@ public final class TemplateCollections {
         }
     }
 
-    static class NEtriesMap<K, V> extends AbstractImmutableMap<K, V> implements ValueBased {
+    static class NEtriesMap<K, V> extends AbstractImmutableMap<K, V> implements ValueBased, Serializable {
         static final NEtriesMap<Object, Object> EMPTY = new NEtriesMap<>();
 
         private Entry<K, V>[] data;
@@ -1022,7 +1023,7 @@ public final class TemplateCollections {
      * Stream.toList's result: unmodifiable, but it holds nulls, so it is not value-based and
      * List.copyOf copies it.
      */
-    public static final class ListAllowingNulls<T> extends AbstractUnmodifiableList<T> {
+    public static final class ListAllowingNulls<T> extends AbstractUnmodifiableList<T> implements Serializable {
         private final Object[] elements;
 
         public ListAllowingNulls(Collection<? extends T> collection) {

@@ -1806,7 +1806,7 @@ name = "Java serialization"
 status = "not planned"
 decision = "0003"
 progress = "Java serialization"
-note = "`ObjectInputStream` and `ObjectOutputStream` need deep reflection, and serialization is a known security hazard. The exceptions code names around it, such as `InvalidObjectException` and `InvalidClassException`, exist (fixture `SmallExceptions`)."
+note = "`ObjectInputStream` and `ObjectOutputStream` need deep reflection, and serialization is a known security hazard. The exceptions code names around it, such as `InvalidObjectException` and `InvalidClassException`, exist (fixture `SmallExceptions`). `instanceof Serializable` and casts to it work: the library's public classes have the interface as on OpenJDK, and so do the values that its factories return where the documentation says so, such as `List.of` and `Comparator.naturalOrder` (fixtures `SerializableClasses`, `SerializableValues`)."
 use_instead = { text = "A data format such as JSON.", corpus = "gson/TreeJson" }
 probes = [{ file = "Serialization", finding = { type = "UnresolvedClass", class = "java/io/ObjectOutputStream" } }]
 
@@ -1880,6 +1880,15 @@ note = "Plain array accesses. Atomic because threads switch only in blocking cal
 class = "java.util.concurrent.ConcurrentHashMap"
 feature = "Atomics and `ConcurrentHashMap`"
 note = "A chained table in insertion order. A write waits for another thread's compute of its key, and a lookup answers from what the map holds after its callbacks. Iteration order differs from the JVM's."
+
+[[difference]]
+row = "Java serialization"
+category = "allowed"
+text = "Some values whose documentation doesn't say whether they are `Serializable` answer `instanceof Serializable` the other way than on OpenJDK: an entry of a `TreeMap`'s entry set, the reversed views of `Collections.synchronizedSortedSet` and `unmodifiableSortedSet`, and the map of `Collectors.partitioningBy` are, and the key set and the values of `Collections.singletonMap` aren't."
+decision = "0003"
+quote = "There are no guarantees on the type, mutability, serializability, or thread-safety of the Map returned."
+page = "java.base/java/util/stream/Collectors.html"
+tests = ["crates/brolgac/tests/differential/collections.rs::values_of_library_factories_are_serializable_as_documented"]
 
 [[difference]]
 row = "Security properties"

@@ -19,10 +19,11 @@
  */
 package java.util;
 
+import java.io.Serializable;
 import java.util.stream.Stream;
 import java.util.function.Predicate;
 
-class UnmodifiableCollection<E> extends AbstractCollection<E> {
+class UnmodifiableCollection<E> extends AbstractCollection<E> implements Serializable {
     final Collection<? extends E> underlyingCollection;
 
     UnmodifiableCollection(Collection<? extends E> underlyingCollection) {

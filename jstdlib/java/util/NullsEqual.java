@@ -1,12 +1,13 @@
 package java.util;
 
+import java.io.Serializable;
 import java.util.function.Function;
 import java.util.function.ToDoubleFunction;
 import java.util.function.ToIntFunction;
 import java.util.function.ToLongFunction;
 
 /** A comparator that keeps two nulls equal, whatever is added to it. */
-interface NullsEqual<T> extends Comparator<T> {
+interface NullsEqual<T> extends Comparator<T>, Serializable {
     /** What {@link Collections#reverseOrder} makes of this: an addition to it is asked about two nulls. */
     default Comparator<T> turned() {
         return (TurnedNulls<T>) (a, b) -> compare(b, a);

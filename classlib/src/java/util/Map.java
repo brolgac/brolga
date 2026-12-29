@@ -19,6 +19,7 @@
  */
 package java.util;
 
+import brolga.internal.SerialComparator;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -32,22 +33,22 @@ public interface Map<K, V> {
         V setValue(V value);
 
         static <K extends Comparable<? super K>, V> Comparator<Map.Entry<K, V>> comparingByKey() {
-            return (a, b) -> a.getKey().compareTo(b.getKey());
+            return (SerialComparator<Map.Entry<K, V>>) (a, b) -> a.getKey().compareTo(b.getKey());
         }
 
         static <K, V extends Comparable<? super V>> Comparator<Map.Entry<K, V>> comparingByValue() {
-            return (a, b) -> a.getValue().compareTo(b.getValue());
+            return (SerialComparator<Map.Entry<K, V>>) (a, b) -> a.getValue().compareTo(b.getValue());
         }
 
         // brolgac: both factories that take a comparator refuse a null one at the call.
         static <K, V> Comparator<Map.Entry<K, V>> comparingByKey(Comparator<? super K> comp) {
             Objects.requireNonNull(comp);
-            return (a, b) -> comp.compare(a.getKey(), b.getKey());
+            return (SerialComparator<Map.Entry<K, V>>) (a, b) -> comp.compare(a.getKey(), b.getKey());
         }
 
         static <K, V> Comparator<Map.Entry<K, V>> comparingByValue(Comparator<? super V> comp) {
             Objects.requireNonNull(comp);
-            return (a, b) -> comp.compare(a.getValue(), b.getValue());
+            return (SerialComparator<Map.Entry<K, V>>) (a, b) -> comp.compare(a.getValue(), b.getValue());
         }
 
         @SuppressWarnings("unchecked")

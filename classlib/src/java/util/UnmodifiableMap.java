@@ -19,11 +19,12 @@
  */
 package java.util;
 
+import java.io.Serializable;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
-class UnmodifiableMap<K, V> extends AbstractMap<K, V> {
+class UnmodifiableMap<K, V> extends AbstractMap<K, V> implements Serializable {
     final Map<? extends K, ? extends V> underlyingMap;
     private Set<Entry<K, V>> entrySetCache;
 
