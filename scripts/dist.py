@@ -181,18 +181,20 @@ def lld_arguments(dist_target, host):
 
 
 # llvm-mingw's libunwind names its own sources where llvm-mingw was built, which is a home folder
-# that a GitHub runner has too. It is in a brolgac.exe that llvm-mingw links.
-OTHERS_PATHS = (b"/home/runner/work/llvm-mingw/llvm-mingw/",)
+# that a GitHub runner has too. It is in the brolgac.exe for Windows on aarch64, which llvm-mingw
+# links, and in nothing else.
+LLVM_MINGW_PATH = b"/home/runner/work/llvm-mingw/llvm-mingw/"
 
 
-def host_paths(remaps, files):
+def host_paths(remaps, files, others=None):
     """Each (file, path) where a build path still appears in a built file, as it is or as dlltool
-    writes it in a symbol's name. A path of OTHERS_PATHS is not one of this build."""
+    writes it in a symbol's name. `others` gives, for a file, a path in it that is not one of this
+    build."""
     found = []
     for f in files:
         data = f.read_bytes()
-        for other in OTHERS_PATHS:
-            data = data.replace(other, b"")
+        if others and f in others:
+            data = data.replace(others[f], b"")
         for path in remaps:
             if path.encode() in data or re.sub("[^A-Za-z0-9]", "_", path).encode() in data:
                 found.append((f, path))
@@ -278,7 +280,8 @@ def main():
     compiler = built / ("brolgac.exe" if windows else "brolgac")
     runtime = built / "libbrolga_rt.a"
     # The home folder catches what the remaps do not cover, such as a rustup toolchain.
-    leaks = host_paths([p for p, _ in remaps] + [str(pathlib.Path.home())], [compiler, runtime])
+    leaks = host_paths([p for p, _ in remaps] + [str(pathlib.Path.home())], [compiler, runtime],
+                       {compiler: LLVM_MINGW_PATH} if target == WINDOWS_ARM64 else None)
     if leaks:
         fail("build paths left in the release: " + ", ".join(f"{p} in {f.name}" for f, p in leaks))
 

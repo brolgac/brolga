@@ -422,10 +422,18 @@ fn homogeneous(size: usize, members: &[(usize, Scalar)]) -> Option<(usize, usize
     (count <= MOST_HFA_MEMBERS && size == count * element).then_some((count, element))
 }
 
-/// Whether an aggregate argument travels as the address of a copy.
-pub fn by_address(convention: Convention, size: usize, members: &[(usize, Scalar)]) -> bool {
+/// Whether an aggregate argument travels as the address of a copy. `variable` says that the
+/// function takes variable arguments.
+pub fn by_address(
+    convention: Convention,
+    size: usize,
+    members: &[(usize, Scalar)],
+    variable: bool,
+) -> bool {
     match convention {
         Convention::SystemV => false,
+        // No aggregate is homogeneous there.
+        Convention::WindowsArm64 if variable => size > 16,
         Convention::Aapcs64 | Convention::Apple | Convention::WindowsArm64 => {
             size > 16 && homogeneous(size, members).is_none()
         }

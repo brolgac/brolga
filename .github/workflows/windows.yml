@@ -7,7 +7,7 @@ on:
   schedule:
     - cron: '23 7 * * *'
   push:
-    branches: [windows-mingw, windows-ci, windows-arm64]
+    branches: [windows-mingw, windows-ci]
   workflow_dispatch:
 
 permissions:

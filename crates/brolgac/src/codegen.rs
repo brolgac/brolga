@@ -270,7 +270,7 @@ impl ObjectTarget {
         verify_codegen: VerifyCodegen,
     ) -> Result<Self, CompilerError> {
         if cfg!(all(windows, target_arch = "aarch64")) {
-            return Self::windows_arm64(verify_codegen);
+            return Self::windows_arm64(target_cpu, verify_codegen);
         }
         if cfg!(windows) {
             return Self::windows_x64(target_cpu, verify_codegen);
@@ -289,17 +289,26 @@ impl ObjectTarget {
         match platform::selected() {
             platform::Target::Host => Self::host(target_cpu, verify_codegen),
             platform::Target::WindowsX64 => Self::windows_x64(target_cpu, verify_codegen),
-            platform::Target::WindowsArm64 => Self::windows_arm64(verify_codegen),
+            platform::Target::WindowsArm64 => Self::windows_arm64(target_cpu, verify_codegen),
         }
     }
 
-    /// Windows on aarch64, at the architecture's baseline features whatever the machine the
-    /// compiler runs on has.
-    fn windows_arm64(verify_codegen: VerifyCodegen) -> Result<Self, CompilerError> {
-        let codegen_error = |e| CompilerError::Codegen(format!("{e}"));
-        let builder =
-            cranelift_codegen::isa::lookup_by_name(&platform::Target::WindowsArm64.name())
-                .map_err(codegen_error)?;
+    /// Windows on aarch64. The architecture's baseline features need no setting.
+    ///
+    /// # Panics
+    /// On [`TargetCpu::Native`] when the compiler runs on another system.
+    fn windows_arm64(
+        target_cpu: TargetCpu,
+        verify_codegen: VerifyCodegen,
+    ) -> Result<Self, CompilerError> {
+        let builder = match target_cpu {
+            TargetCpu::Baseline => {
+                cranelift_codegen::isa::lookup_by_name(&platform::Target::WindowsArm64.name())
+                    .map_err(|e| CompilerError::Codegen(e.to_string()))?
+            }
+            TargetCpu::Native if cfg!(windows) => target_cpu.isa_builder()?,
+            TargetCpu::Native => panic!("a build for another machine is a baseline one"),
+        };
         Ok(Self {
             isa: builder
                 .finish(windows_flags(verify_codegen, "false")?)

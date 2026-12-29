@@ -49,6 +49,8 @@ RUST_IN_TREE = {"core", "alloc", "std", "panic_unwind", "panic_abort", "unwind",
 # The runtime and what it depends on, which cargo metadata lists with their licences. Some are in
 # Rust's library too.
 CARGO_CRATES = {"brolga_rt", "libc", "libm", "brolga_winposix", "windows_sys", "windows_link"}
+# Where LLVM writes the members that name what a crate imports.
+WINDOWS_ARM64 = "aarch64-pc-windows-gnullvm"
 RUST_RECORD = "share/doc/rust/COPYRIGHT-library.html"
 # The record for the whole toolchain. A dependency of std that is missing from RUST_RECORD
 # (addr2line in 1.101.0) is taken from here.
@@ -155,14 +157,15 @@ class Missing(Exception):
     pass
 
 
-def archive_crates(members):
-    """Crate names of a Rust staticlib's members. compiler-rt's C objects belong to
-    compiler_builtins. A member that rustc makes for the functions a crate imports from a library
-    of Windows, such as `kernel32.dlls00012.o`, or `kernel32.dll` where LLVM writes it, holds their
-    names and no one's code."""
+def archive_crates(members, target=""):
+    """Crate names of the members of a Rust staticlib for `target`. compiler-rt's C objects belong
+    to compiler_builtins. A member that rustc makes for the functions a crate imports from a library
+    of Windows, such as `kernel32.dlls00012.o`, holds their names and no one's code. For Windows on
+    aarch64 LLVM writes it, and names it `kernel32.dll`."""
+    imports = r"[a-z0-9-]+\.dll" if target == WINDOWS_ARM64 else r"[a-z0-9-]+\.dll(?:[ht]|s\d{5})\.o"
     crates = set()
     for name in members:
-        if name.startswith("__.SYMDEF") or re.fullmatch(r"[a-z0-9-]+\.dll(?:(?:[ht]|s\d{5})\.o)?", name):
+        if name.startswith("__.SYMDEF") or re.fullmatch(imports, name):
             continue
         rust = re.match(r"^([A-Za-z0-9_]+)-[0-9a-f]{16}\.", name)
         if rust:
@@ -211,8 +214,9 @@ def licence_ids(text):
     return ids
 
 
-def rust_library(runtime):
-    """The Rust library section: toolchain, in-tree text, out-of-tree entries, licence texts."""
+def rust_library(runtime, target=""):
+    """The Rust library section: toolchain, in-tree text, out-of-tree entries, licence texts.
+    `runtime` is built for `target`."""
     rustc = lambda *a: subprocess.run(["rustc", *a], cwd=ROOT, check=True, capture_output=True,
                                       text=True).stdout.strip()
     toolchain = rustc("-V")
@@ -226,7 +230,7 @@ def rust_library(runtime):
     record_crates = {**{c: full_crates[c] for c in from_full}, **library_crates}
     members = subprocess.run(["ar", "t", str(runtime)], check=True, capture_output=True,
                              text=True).stdout.split()
-    linked = archive_crates(members)
+    linked = archive_crates(members, target)
     unknown = sorted(c for c in linked if c not in RUST_IN_TREE and c not in record_crates
                      and c not in CARGO_CRATES)
     if unknown:
@@ -292,9 +296,16 @@ def selftest():
     assert matches("Apache-2.0 WITH LLVM-exception", "LICENSE", "Apache License\nVersion 2.0\nLLVM Exceptions")
     assert not matches("Apache-2.0 WITH LLVM-exception", "LICENSE-APACHE", "Apache License Version 2.0")
     assert archive_crates(["std-0123456789abcdef.std.a1-cgu.0.rcgu.o", "0123456789abcdef-udivti3.o",
-                           "__.SYMDEF SORTED", "kernel32.dllt.o", "kernel32.dllh.o", "kernel32.dll",
+                           "__.SYMDEF SORTED", "kernel32.dllt.o", "kernel32.dllh.o",
                            "api-ms-win-core-synch-l1-2-0.dlls00001.o", "gimli-0123456789abcdef.gimli.b2-cgu.0.rcgu.o"]) \
         == {"std", "compiler_builtins", "gimli"}
+    assert archive_crates(["std-0123456789abcdef.std.a1-cgu.0.rcgu.o", "kernel32.dll"], WINDOWS_ARM64) == {"std"}
+    for member, target in (("kernel32.dll", ""), ("kernel32.dllt.o", WINDOWS_ARM64)):
+        try:
+            archive_crates([member], target)
+            raise AssertionError(f"{member} was accepted for {target!r}")
+        except Missing:
+            pass
     try:
         archive_crates(["stray.o"])
         raise AssertionError("an unrecognized member was accepted")
@@ -505,7 +516,7 @@ def main():
         print("cannot classify:", *failures, sep="\n  ", file=sys.stderr)
         sys.exit(1)
     try:
-        rust = rust_library(args.runtime)
+        rust = rust_library(args.runtime, args.target)
     except Missing as e:
         print(f"third_party: {e}", file=sys.stderr)
         sys.exit(1)

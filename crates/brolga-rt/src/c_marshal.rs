@@ -104,10 +104,15 @@ impl Reader<'_> {
 }
 
 /// The slots of one argument: each eight bytes of it counts two, or one when four bytes or fewer
-/// are left. One that C takes by its address counts as an address.
-fn slots(value: &Value) -> u64 {
+/// are left. One that C takes by its address counts as an address. `variable` says that the
+/// function takes variable arguments.
+fn slots(convention: Convention, value: &Value, variable: bool) -> u64 {
     let size = match value {
-        Value::Aggregate { size, members } if c_abi::by_address(HOST, *size, members) => 8,
+        Value::Aggregate { size, members }
+            if c_abi::by_address(convention, *size, members, variable) =>
+        {
+            8
+        }
         &Value::Scalar(Scalar::Integer(size) | Scalar::Float(size)) => u64::from(size),
         Value::Aggregate { size, .. } => *size as u64,
     };
@@ -145,7 +150,10 @@ impl Plan {
             captures,
             variadic.is_some() && HOST == Convention::SystemV,
         ];
-        let slots = arguments.iter().map(slots).sum::<u64>()
+        let slots = arguments
+            .iter()
+            .map(|argument| slots(HOST, argument, variadic.is_some()))
+            .sum::<u64>()
             + 2
             + 2 * hidden.iter().filter(|&&passed| passed).count() as u64;
         Plan {
@@ -618,6 +626,19 @@ mod tests {
         assert_eq!(slots(&[-1, 1, 0, 2, 1, 4, 1, 8]), 7);
         // A mixed sixteen-byte result uses more than one register, or memory.
         assert_eq!(slots(&[-1, 0, 3, 16, 2, 0, 0, 8, 8, 1, 8, 0]), 4);
+    }
+
+    /// `struct { double a, b, c, d; }` travels in four vector registers on Windows on aarch64, and
+    /// as the address of a copy when the function takes variable arguments.
+    #[test]
+    fn windows_on_aarch64_counts_a_struct_of_doubles_in_a_variable_call_as_an_address() {
+        let doubles = Value::Aggregate {
+            size: 32,
+            members: (0..4).map(|n| (8 * n, Scalar::Float(8))).collect(),
+        };
+        assert_eq!(slots(Convention::WindowsArm64, &doubles, false), 8);
+        assert_eq!(slots(Convention::WindowsArm64, &doubles, true), 2);
+        assert_eq!(slots(Convention::Aapcs64, &doubles, true), 8);
     }
 
     /// Four doubles come back in four registers on AArch64. An allocator's segment that holds only
