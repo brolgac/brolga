@@ -16277,24 +16277,24 @@ new = "if (false) {"
 noticed-by = "HttpsVerifiers"
 
 [[mutation]]
-name = "Secure.require tls13-must-be-listed"
+name = "Secure.Versions tls13-must-be-listed"
 file = "jstdlib/brolga/internal/httpclient/Secure.java"
-old = "!\"TLSv1.3\".equals(protocol) && "
+old = "TLS_1_3.equals(negotiated) || "
 new = ""
 noticed-by = "HttpsRequests"
 
 [[mutation]]
-name = "Secure.require tls12-unlisted-taken"
+name = "Secure.Versions tls12-unlisted-taken"
 file = "jstdlib/brolga/internal/httpclient/Secure.java"
-old = "versions.tls12() && \"TLSv1.2\""
-new = "\"TLSv1.2\""
+old = " && tls12();"
+new = ";"
 noticed-by = "HttpsVerifiers"
 
 [[mutation]]
 name = "Secure.require any-protocol"
 file = "jstdlib/brolga/internal/httpclient/Secure.java"
-old = "if (!\"TLSv1.3\".equals(protocol)"
-new = "if (false && !\"TLSv1.3\".equals(protocol)"
+old = "if (!versions.allow(protocol)"
+new = "if (false && !versions.allow(protocol)"
 noticed-by = "HttpsVerifiers"
 
 [[mutation]]
@@ -16309,28 +16309,28 @@ noticed-by = "HttpsRequests"
 [[mutation]]
 name = "Secure.Versions tls12-always"
 file = "jstdlib/brolga/internal/httpclient/Secure.java"
-old = "return names.contains(\"TLSv1.2\");"
+old = "return names.contains(TLS_1_2);"
 new = "return true;"
 noticed-by = "HttpsRequests"
 
 [[mutation]]
 name = "Secure.Versions tls12-never"
 file = "jstdlib/brolga/internal/httpclient/Secure.java"
-old = "return names.contains(\"TLSv1.2\");"
+old = "return names.contains(TLS_1_2);"
 new = "return false;"
 noticed-by = "HttpsRequests"
 
 [[mutation]]
 name = "Secure.Versions tls13-always"
 file = "jstdlib/brolga/internal/httpclient/Secure.java"
-old = "return names.contains(\"TLSv1.3\");"
+old = "return names.contains(TLS_1_3);"
 new = "return true;"
 noticed-by = "HttpsRequests"
 
 [[mutation]]
 name = "Secure.Versions tls13-never"
 file = "jstdlib/brolga/internal/httpclient/Secure.java"
-old = "return names.contains(\"TLSv1.3\");"
+old = "return names.contains(TLS_1_3);"
 new = "return false;"
 noticed-by = "HttpsRequests"
 
