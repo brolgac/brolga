@@ -106,12 +106,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Use runner's Java 25
+      # The runner's image gives no place of a Java 25.
+      - name: Install Java 25
+        env:
+          ARCHIVE: OpenJDK25U-jdk_aarch64_linux_hotspot_25.0.5.1_2.tar.gz
+          SHA256: c37879e0d08eeb1baa69fcbb7758cd455b7b1c0ceab1e2a136ccb1713c530984
         run: |
-          java_home="${JAVA_HOME_25_ARM64:-${JAVA_HOME_25_arm64:-}}"
-          test -n "$java_home"
-          echo "JAVA_HOME=$java_home" >> "$GITHUB_ENV"
-          echo "$java_home/bin" >> "$GITHUB_PATH"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$RUNNER_TEMP/$ARCHIVE" \
+            "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/$ARCHIVE"
+          echo "$SHA256  $RUNNER_TEMP/$ARCHIVE" | sha256sum --check
+          mkdir "$RUNNER_TEMP/jdk"
+          tar -xzf "$RUNNER_TEMP/$ARCHIVE" -C "$RUNNER_TEMP/jdk" --strip-components=1
+          "$RUNNER_TEMP/jdk/bin/javac" -version
+          echo "JAVA_HOME=$RUNNER_TEMP/jdk" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/jdk/bin" >> "$GITHUB_PATH"
       # Ubuntu has no package of a linker for Windows on aarch64.
       - name: Install the Windows target and llvm-mingw
         env:
