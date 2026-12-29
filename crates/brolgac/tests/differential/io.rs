@@ -759,6 +759,30 @@ fn zip_headers_with_two_faults_report_the_same_one_as_openjdk() {
     zip_fixture_matches_openjdk("ZipFaultPairs", &[]);
 }
 
+/// A subclass is asked for the entry once its name is read, also where the header is then refused.
+#[test]
+fn zip_headers_are_refused_after_the_entry_is_made_as_on_openjdk() {
+    zip_fixture_matches_openjdk("ZipHeaderOrder", &[]);
+}
+
+/// The bytes ZipOutputStream writes for each kind of entry, read back by both readers.
+#[test]
+fn zip_archives_are_written_byte_for_byte_as_on_openjdk() {
+    zip_fixture_matches_openjdk("ZipWriteBytes", &[]);
+}
+
+/// Every order of calls on a ZipOutputStream that can go wrong, and an output that fails.
+#[test]
+fn zip_output_stream_calls_match_openjdk() {
+    zip_fixture_matches_openjdk("ZipWriteCalls", &[]);
+}
+
+/// One read of a stored entry that follows a deflated one.
+#[test]
+fn zip_stored_entries_are_read_in_the_same_pieces_as_on_openjdk() {
+    zip_fixture_matches_openjdk("ZipStoredReads", &[]);
+}
+
 /// Every header field zeroed, maxed and cut out, and the archives cut at every length.
 #[test]
 fn damaged_zip_archives_end_as_on_openjdk() {
@@ -799,6 +823,35 @@ fn zip_sizes_and_positions_past_their_types_are_refused() {
         "ZipRefused",
         env,
         Some(limits),
+        |label, run| {
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout),
+                expected,
+                "{label}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+        },
+    );
+}
+
+/// Where a failed call leaves less behind than on the JVM, at each place the output can fail.
+#[test]
+fn zip_archives_hold_nothing_of_a_failed_call() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let folder = fixtures_dir().join("packages/zip");
+    compile_java_stages(
+        &[vec![
+            folder.join("ZipWriteRefused.java"),
+            folder.join("ZipBytes.java"),
+        ]],
+        workdir.path(),
+    );
+    let expected = include_str!("../../../../tests/fixtures/packages/zip/ZipWriteRefused.expected");
+    check_natively_in_all_modes_within(
+        workdir.path(),
+        "ZipWriteRefused",
+        &[],
+        None,
         |label, run| {
             assert_eq!(
                 String::from_utf8_lossy(&run.stdout),

@@ -1,5 +1,10 @@
 package java.util.zip;
 
+import static java.util.zip.ZipFields.ZIP64_END_SIG;
+import static java.util.zip.ZipFields.ZIP64_END_SIZE;
+import static java.util.zip.ZipFields.ZIP64_LOCATOR_SIG;
+import static java.util.zip.ZipFields.ZIP64_LOCATOR_SIZE;
+
 import brolga.internal.NativeFiles;
 import java.io.ByteArrayInputStream;
 import java.io.Closeable;
@@ -34,11 +39,6 @@ public class ZipFile implements ZipConstants, Closeable {
     public static final int OPEN_READ = 1;
     public static final int OPEN_DELETE = 4;
 
-    // Zip64 end of central directory record and locator (APPNOTE.TXT 4.3.14, 4.3.15).
-    private static final long ZIP64_END_SIG = 0x06064b50L;
-    private static final int ZIP64_END_SIZE = 56;
-    private static final long ZIP64_LOCATOR_SIG = 0x07064b50L;
-    private static final int ZIP64_LOCATOR_SIZE = 20;
     // The END record and the longest comment its 2-byte length allows (4.3.16).
     private static final int END_SEARCH = ENDHDR + 0xffff;
 

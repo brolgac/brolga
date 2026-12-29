@@ -286,6 +286,13 @@ public class Deflater implements AutoCloseable {
         end();
     }
 
+    /** Whether end() was called. */
+    boolean ended() {
+        synchronized (lock) {
+            return stream == null;
+        }
+    }
+
     /** A stream over this compressor begins to finish it. A reset undoes that. */
     void streamFinishes() {
         synchronized (lock) {

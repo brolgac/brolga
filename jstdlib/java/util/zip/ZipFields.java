@@ -10,6 +10,13 @@ final class ZipFields {
     static final long IN_ZIP64 = 0xffffffffL;
     /** The Zip64 extended information extra field (4.5.3). */
     static final int ZIP64_TAG = 0x0001;
+    /** The extended timestamp extra field (Info-ZIP extrafld.txt, "UT"). */
+    static final int TIMESTAMP_TAG = 0x5455;
+    /** The Zip64 end of central directory record and its locator (4.3.14, 4.3.15). */
+    static final long ZIP64_END_SIG = 0x06064b50L;
+    static final int ZIP64_END_SIZE = 56;
+    static final long ZIP64_LOCATOR_SIG = 0x07064b50L;
+    static final int ZIP64_LOCATOR_SIZE = 20;
     /** General purpose bit 0: the entry is encrypted (4.4.4). */
     static final int ENCRYPTED = 1;
     /** General purpose bit 3: sizes and CRC follow the data (4.4.4). */
