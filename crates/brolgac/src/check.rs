@@ -1,7 +1,7 @@
 //! Check-only compilation mode: runs the real frontend and lowering across every class and
 //! method, collects structured findings, ranks gaps, and formats text and JSON reports.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -596,6 +596,21 @@ fn check_program(
     }
     all_findings.extend(lowering_findings);
     all_findings.extend(native_dispatch);
+    let mut every_class = lifted.checked_classes.clone();
+    if entry_class.is_none() {
+        let restored = classes_with_lambda_deserializers(&lifted);
+        all_findings.retain(|Finding { location, .. }| {
+            !(is_lambda_deserializer(&location.method_name, &location.method_descriptor)
+                && restored.contains(location.class.as_str()))
+        });
+        for class in &mut every_class {
+            if restored.contains(class.name.as_str()) {
+                class
+                    .methods
+                    .retain(|m| !is_lambda_deserializer(&m.name, &m.descriptor));
+            }
+        }
+    }
     let contracts = (marked > 0).then(|| match marks {
         Some(checked) if all_findings.is_empty() => {
             all_findings.extend(checked.findings);
@@ -615,7 +630,7 @@ fn check_program(
             },
             reachable_classes(&lifted, reach)?,
         ),
-        _ => (CheckScope::WholeInput, lifted.checked_classes.clone()),
+        _ => (CheckScope::WholeInput, every_class),
     };
     list_bodiless_methods(&mut checked_classes, &all_findings);
     let performance = match entry_class.filter(|_| performance) {
@@ -672,6 +687,27 @@ fn check_program(
         report.why = Some(crate::why::chain(graph, &request.names, target, classes));
     }
     Ok(report)
+}
+
+/// Whether a method has the name and types of the one that javac adds to a class with a
+/// serializable lambda. Only `ObjectInputStream` calls that one, which is a finding of its own.
+fn is_lambda_deserializer(name: &str, descriptor: &str) -> bool {
+    name == "$deserializeLambda$"
+        && descriptor == "(Ljava/lang/invoke/SerializedLambda;)Ljava/lang/Object;"
+}
+
+/// The classes in which a compiler generated such a method. Source code can't call it there.
+fn classes_with_lambda_deserializers<'a>(lifted: &'a LiftedProgram<'_>) -> FxHashSet<&'a str> {
+    let classes = lifted.metadata.classes.iter();
+    classes
+        .filter(|class| {
+            class
+                .methods
+                .iter()
+                .any(|m| m.is_synthetic && is_lambda_deserializer(&m.name, &m.descriptor))
+        })
+        .map(|class| class.name.as_str())
+        .collect()
 }
 
 /// Adds each method without bytecode that a finding sits on to its class. The lifter lists only

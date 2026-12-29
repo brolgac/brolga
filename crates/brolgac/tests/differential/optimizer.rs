@@ -28,13 +28,9 @@ fn composed_callbacks_preserve_calls_exceptions_and_class_identity() {
     assert_fixture_parity_all_modes("ComposedCallbacks", &[]);
 }
 
-/// In `gaps/` because javac's `$deserializeLambda$` calls `SerializedLambda`, which only
-/// deserialization reaches.
 #[test]
 fn sorts_with_composed_comparators_are_copied_and_behave_as_on_the_jvm() {
-    let workdir = TempDir::new().expect("failed to create temp dir");
-    compile_java_stages(&[vec![fixture("gaps/ShapeCopies.java")]], workdir.path());
-    let (_, opt) = assert_class_dir_parity_all_modes(workdir.path(), "ShapeCopies", &[], None);
+    let (_, opt) = assert_fixture_parity_all_modes("ShapeCopies", &[]);
     if optimizer_runs() {
         assert_eq!(opt.opt_stats.shape_copies, 4, "{:?}", opt.opt_stats);
     }
@@ -220,7 +216,7 @@ fn a_capture_that_changes_during_a_copied_sort_is_caught_at_a_load_check() {
 #[test]
 fn copies_of_the_sort_leave_the_performance_report_as_it_is() {
     for (source, entry) in [
-        ("gaps/ShapeCopies.java", "ShapeCopies"),
+        ("ShapeCopies.java", "ShapeCopies"),
         ("ShapeCategory.java", "ShapeCategory"),
     ] {
         let (_workdir, binaries) = javac_with_stdlib(&[fixture(source)]);
