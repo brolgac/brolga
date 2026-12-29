@@ -1,0 +1,5 @@
+# For the `https` programs alone, which end with connections in the clients' pools: the engine of
+# a connection that is still open at exit is memory only the Java heap points to. The other TLS
+# tests keep lsan.supp, under which no engine is excluded.
+leak:jm_brolga_internal_tls_TlsRecords
+leak:jm_brolga_internal_tls_OpenSsl__SSL_5fCTX_5fnew

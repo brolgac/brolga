@@ -47,6 +47,9 @@ fn idea_project_matches_the_library_build() {
         .expect("the build patches java.base");
     let mut folders: Vec<&str> = patch.split(':').collect();
     let build_generated = folders.pop().expect("the patch has a generated folder");
+    // The build has compiled its bindings to C into the output folder. IntelliJ reads their sources.
+    let compiled = folders.remove(0);
+    assert_eq!(Path::new(compiled), build_out);
 
     let status = Command::new("python3")
         .arg(workspace.join("scripts/idea.py"))

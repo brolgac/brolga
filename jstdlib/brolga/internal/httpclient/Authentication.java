@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.Callable;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -120,7 +121,8 @@ final class Authentication {
             sends++;
             StringBuilder lines = new StringBuilder();
             sign(server, message, lines);
-            if (message.proxy != null) {
+            // The store may hold a login that a tunnel's proxy took.
+            if (message.proxy != null && !message.secure && !Client.NO_BASIC_TO_PROXY) {
                 sign(proxy, message, lines);
             }
             if (lines.length() == 0) {
@@ -159,12 +161,39 @@ final class Authentication {
             return message.request.headers().firstValue(party.header()).isPresent();
         }
 
+        /** The login that goes with a request for a tunnel, or null. */
+        String tunnelLogin(Message message) {
+            if (!Settings.tunnelAllowsBasic() || own(proxy, message)) {
+                return null;
+            }
+            if (proxy.fresh == null) {
+                proxy.field = known(place(proxy, message));
+            }
+            return proxy.field;
+        }
+
+        /** As {@link #answered}, for what a proxy says to a request for a tunnel. */
+        Callable<Void> tunnelAnswered(Message message, AnswerReader.Head answer)
+                throws IOException {
+            if (answer.status == 407) {
+                return Settings.tunnelAllowsBasic() ? challenged(proxy, message, answer) : null;
+            }
+            if (answer.status < 300) {
+                keep(proxy);
+            }
+            return null;
+        }
+
         /**
          * Takes note of an answer. Null if it is not one to authenticate for, and else what asks
          * the program, after which the request is sent again.
          */
         Callable<Void> answered(Message message, AnswerReader.Head answer) throws IOException {
             int status = answer.status;
+            // Through a tunnel it is the server that answers, which gets no proxy's login.
+            if (status == 407 && message.secure) {
+                return null;
+            }
             if (status != 407) {
                 keep(proxy);
                 if (status != 401) {
@@ -172,7 +201,12 @@ final class Authentication {
                     return null;
                 }
             }
-            Party party = status == 401 ? server : proxy;
+            return challenged(status == 401 ? server : proxy, message, answer);
+        }
+
+        private Callable<Void> challenged(Party party, Message message, AnswerReader.Head answer)
+                throws IOException {
+            int status = answer.status;
             if (own(party, message)) {
                 return null;
             }
@@ -181,7 +215,8 @@ final class Authentication {
             if (challenges.isEmpty()) {
                 throw new IOException(name + " header missing for response code " + status);
             }
-            if (party.proxy && message.proxy != null && Client.NO_BASIC_TO_PROXY) {
+            if (party.proxy && message.proxy != null && !message.secure
+                    && Client.NO_BASIC_TO_PROXY) {
                 return null;
             }
             for (String challenge : challenges) {
@@ -225,7 +260,8 @@ final class Authentication {
             try {
                 answer = authenticator.requestPasswordAuthenticationInstance(
                         through != null ? through.getHostString() : message.host, null,
-                        through != null ? through.getPort() : message.port, "http", realm,
+                        through != null ? through.getPort() : message.port,
+                        party.proxy ? "http" : message.scheme.toLowerCase(Locale.ROOT), realm,
                         "basic", message.uri.toURL(),
                         party.proxy ? Authenticator.RequestorType.PROXY
                                 : Authenticator.RequestorType.SERVER);

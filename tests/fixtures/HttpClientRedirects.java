@@ -93,8 +93,6 @@ public class HttpClientRedirects {
     static void strict() {
         for (var policy : new HttpClient.Redirect[] {HttpClient.Redirect.NORMAL, HttpClient.Redirect.ALWAYS}) {
             status = "302";
-            location = new String[] {"https://127.0.0.1:" + other + "/t"};
-            ask(policy + " to https", client(policy), HttpRequest.newBuilder(uri("/r")).build());
             for (String l : new String[] {"http:/t", "http:t", "http:///t"}) {
                 location = new String[] {l};
                 ask(policy + " loc '" + l + "'", client(policy), HttpRequest.newBuilder(uri("/r")).build());

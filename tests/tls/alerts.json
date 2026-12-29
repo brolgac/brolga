@@ -1,0 +1,210 @@
+{
+ "trusted/1.2": {
+  "got": "accepted",
+  "seen": "handshake done"
+ },
+ "trusted/1.3": {
+  "got": "accepted",
+  "seen": "handshake done"
+ },
+ "unknown-root/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: unable to get local issuer certificate",
+  "seen": "alert_unknown_ca"
+ },
+ "unknown-root/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: unable to get local issuer certificate",
+  "seen": "alert_unknown_ca"
+ },
+ "wrong-name/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: hostname mismatch",
+  "seen": "alert_bad_certificate"
+ },
+ "wrong-name/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: hostname mismatch",
+  "seen": "alert_bad_certificate"
+ },
+ "expired/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: certificate has expired",
+  "seen": "alert_certificate_expired"
+ },
+ "expired/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: certificate has expired",
+  "seen": "alert_certificate_expired"
+ },
+ "not-yet-valid/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: certificate is not yet valid",
+  "seen": "alert_bad_certificate"
+ },
+ "not-yet-valid/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: certificate is not yet valid",
+  "seen": "alert_bad_certificate"
+ },
+ "weak-signature/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: CA signature digest algorithm too weak",
+  "seen": "alert_bad_certificate"
+ },
+ "weak-signature/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: CA signature digest algorithm too weak",
+  "seen": "alert_bad_certificate"
+ },
+ "weak-key/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: EE certificate key too weak",
+  "seen": "alert_bad_certificate"
+ },
+ "weak-key/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000126:SSL routines",
+  "seen": "no_suitable_signature_algorithm"
+ },
+ "self-signed/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: self-signed certificate",
+  "seen": "alert_unknown_ca"
+ },
+ "self-signed/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: self-signed certificate",
+  "seen": "alert_unknown_ca"
+ },
+ "name-before-output/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected host not_a_host: invalid DNS name",
+  "seen": "nothing sent, end"
+ },
+ "name-before-output/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected host not_a_host: invalid DNS name",
+  "seen": "nothing sent, end"
+ },
+ "own-socket/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: certificate has expired",
+  "seen": "alert_certificate_expired"
+ },
+ "own-socket/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: certificate has expired",
+  "seen": "alert_certificate_expired"
+ },
+ "own-socket-fails/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: certificate has expired",
+  "seen": "end"
+ },
+ "own-socket-fails/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000086:SSL routines: certificate: certificate has expired",
+  "seen": "end"
+ },
+ "refused-by-peer/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000410:SSL routines",
+  "seen": "end"
+ },
+ "refused-by-peer/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000410:SSL routines",
+  "seen": "end"
+ },
+ "old-version/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000102:SSL routines",
+  "seen": "protocol_version end"
+ },
+ "cipher-not-offered/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A0000F8:SSL routines",
+  "seen": "illegal_parameter end"
+ },
+ "cipher-not-offered/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A0000F8:SSL routines",
+  "seen": "illegal_parameter end"
+ },
+ "malformed/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A00009F:SSL routines",
+  "seen": "decode_error end"
+ },
+ "malformed/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A00009F:SSL routines",
+  "seen": "decode_error end"
+ },
+ "not-tls/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:<not TLS>:SSL routines",
+  "seen": "end, with or without record_overflow"
+ },
+ "not-tls/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:<not TLS>:SSL routines",
+  "seen": "end, with or without record_overflow"
+ },
+ "junk-signature/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:02000086:rsa routines",
+  "seen": "decrypt_error end"
+ },
+ "ends/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000126:SSL routines",
+  "seen": "decode_error end"
+ },
+ "ends/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A000126:SSL routines",
+  "seen": "decode_error end"
+ },
+ "reply-then-reset/1.2": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A00009F:SSL routines",
+  "seen": "gone"
+ },
+ "reply-then-reset/1.3": {
+  "got": "javax.net.ssl.SSLHandshakeException: TLS expected peer localhost: OpenSSL error 1: error:0A00009F:SSL routines",
+  "seen": "gone"
+ },
+ "time-limit/1.2": {
+  "got": "java.net.SocketTimeoutException: Read timed out then java.net.SocketTimeoutException: Read timed out",
+  "seen": "end"
+ },
+ "time-limit/1.3": {
+  "got": "java.net.SocketTimeoutException: Read timed out then java.net.SocketTimeoutException: Read timed out",
+  "seen": "end"
+ },
+ "close-during/1.2": {
+  "got": "java.net.SocketException",
+  "seen": "end"
+ },
+ "close-during/1.3": {
+  "got": "java.net.SocketException",
+  "seen": "end"
+ },
+ "after-bad-record/1.2": {
+  "got": "read javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:1C800066:Provider routines then write javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:1C800066:Provider routines",
+  "seen": "alert_bad_record_mac"
+ },
+ "after-bad-record/1.3": {
+  "got": "read javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A000119:SSL routines then write javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A000119:SSL routines",
+  "seen": "alert_bad_record_mac"
+ },
+ "after-record-too-long/1.2": {
+  "got": "read javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A0000C6:SSL routines",
+  "seen": "alert_record_overflow"
+ },
+ "after-record-too-long/1.3": {
+  "got": "read javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A0000C6:SSL routines",
+  "seen": "alert_record_overflow"
+ },
+ "after-unexpected-record/1.2": {
+  "got": "read javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:1C800066:Provider routines then write javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:1C800066:Provider routines",
+  "seen": "alert_bad_record_mac"
+ },
+ "after-unexpected-record/1.3": {
+  "got": "read javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A0001BB:SSL routines then write javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A0001BB:SSL routines",
+  "seen": "alert_unexpected_message"
+ },
+ "after-peer-alert/1.2": {
+  "got": "read javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A0003FC:SSL routines then write javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A0003FC:SSL routines",
+  "seen": "0 bytes, end"
+ },
+ "after-peer-alert/1.3": {
+  "got": "read javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A0003FC:SSL routines then write javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A0003FC:SSL routines",
+  "seen": "0 bytes, end"
+ },
+ "after-peer-ends/1.2": {
+  "got": "read javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A000126:SSL routines then write javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A000126:SSL routines",
+  "seen": "end"
+ },
+ "after-peer-ends/1.3": {
+  "got": "read javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A000126:SSL routines then write javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A000126:SSL routines",
+  "seen": "end"
+ },
+ "after-while-writing/1.2": {
+  "got": "read javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:1C800066:Provider routines",
+  "seen": "alert_bad_record_mac"
+ },
+ "after-while-writing/1.3": {
+  "got": "read javax.net.ssl.SSLProtocolException: TLS expected peer localhost: OpenSSL error 1: error:0A000119:SSL routines",
+  "seen": "alert_bad_record_mac"
+ }
+}

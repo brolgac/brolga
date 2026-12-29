@@ -18,7 +18,6 @@ import java.net.MalformedURLException;
 import java.net.ProtocolException;
 import java.net.Proxy;
 import java.net.ProxySelector;
-import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
@@ -38,12 +37,20 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.concurrent.locks.ReentrantLock;
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
 import brolga.internal.http.Grammar;
 import brolga.internal.http.Malformed;
 
 /**
- * The connection of an {@code http} URL: a request, those that redirects and authentication add,
+ * The connection of an {@code http} URL, and behind {@link HttpsUrlConnection} of an {@code https}
+ * one: a request, those that redirects and authentication add,
  * and the answer, on the caller's thread, over the client's connections and reader.
  * {@link #disconnect} may come from any thread.
  */
@@ -145,9 +152,37 @@ public final class UrlHttpConnection extends HttpURLConnection {
     private boolean refused;
     private Map<String, List<String>> responseHeaders;
 
+    /** The connection the program has for an {@code https} URL, or null. */
+    private final HttpsURLConnection secure;
+    /** The session of the connection last used, until its body or the connection is closed. */
+    private volatile SSLSession session;
+    /** The program's login for the proxy of a tunnel, or null. */
+    private String tunnelLogin;
+    /** Set once the TCP connection of the latest attempt was made. */
+    private boolean reached;
+    /**
+     * While a connection with TLS is being made, when a verifier, factory or authenticator of
+     * the program's runs: only {@link #disconnect} may see the connection then.
+     */
+    private boolean making;
+
     public UrlHttpConnection(URL url, Proxy proxy) {
+        this(url, proxy, null);
+    }
+
+    UrlHttpConnection(URL url, Proxy proxy, HttpsURLConnection secure) {
         super(url);
         given = proxy;
+        this.secure = secure;
+    }
+
+    /** The session in use, as {@code HttpsURLConnection} gives it. */
+    SSLSession session() {
+        SSLSession current = session;
+        if (current == null) {
+            throw new IllegalStateException("connection not yet open");
+        }
+        return current;
     }
 
     @Override
@@ -214,6 +249,10 @@ public final class UrlHttpConnection extends HttpURLConnection {
         if (name.equals("connection")) {
             return value != null && value.equalsIgnoreCase("close");
         }
+        if (name.equals("proxy-authorization")) {
+            // Over https it goes with the request for the tunnel and never to the server.
+            return secure == null;
+        }
         // The Sec- names are the browser's own (Fetch, forbidden request-headers).
         return !DROPPED.contains(name) && !name.startsWith("sec-");
     }
@@ -222,6 +261,8 @@ public final class UrlHttpConnection extends HttpURLConnection {
     public void setRequestProperty(String key, String value) {
         if (accepts(key, value)) {
             super.setRequestProperty(key, value);
+        } else if (secure != null && key.equalsIgnoreCase("proxy-authorization")) {
+            tunnelLogin = value;
         }
     }
 
@@ -265,6 +306,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
     public void connect() throws IOException {
         exchange.lock();
         try {
+            refuseWhileMaking();
             if (!connected) {
                 tried = true;
                 open(false);
@@ -275,8 +317,18 @@ public final class UrlHttpConnection extends HttpURLConnection {
         }
     }
 
+    /**
+     * What the program's code gets that asks this object for a request while its connection is
+     * being made. The exchange lock is held by the thread that makes it, so this is that thread.
+     */
+    private void refuseWhileMaking() throws IOException {
+        if (making) {
+            throw new IOException("The connection is still being made");
+        }
+    }
+
     private int port() {
-        int port = url.getPort() < 0 ? 80 : url.getPort();
+        int port = url.getPort() < 0 ? url.getDefaultPort() : url.getPort();
         if (port > 65535) {
             throw new IllegalArgumentException("port out of range:" + port);
         }
@@ -302,10 +354,9 @@ public final class UrlHttpConnection extends HttpURLConnection {
      * selector's proxies are tried in turn.
      */
     private Connection open(boolean fresh) throws IOException {
-        if (!url.getProtocol().equals("http")) {
-            // The one place that knows there is no TLS. Nothing is refused at build time.
-            throw new IOException("https is not supported yet");
-        }
+        int seen = disconnects;
+        // The session is of the connection in use: none until the next one has passed.
+        session = null;
         String host = url.getHost();
         if (host == null || host.isEmpty()) {
             throw new IOException("Failed to select a proxy");
@@ -324,8 +375,18 @@ public final class UrlHttpConnection extends HttpURLConnection {
             InetSocketAddress through = proxy.type() == Proxy.Type.HTTP
                     ? (InetSocketAddress) proxy.address() : null;
             try {
+                reached = false;
                 return open(fresh, host, port, through, socks);
             } catch (IOException failed) {
+                // A disconnect ends the request, not only this way of sending it.
+                if (disconnects != seen) {
+                    throw failed;
+                }
+                // Once a proxy or server was reached over https, its answer is the last word. A
+                // program's own factory may have shaken hands while it made its socket.
+                if (secure != null && (reached || failed instanceof SSLException)) {
+                    throw failed;
+                }
                 if (selector != null && proxy.type() != Proxy.Type.DIRECT) {
                     selector.connectFailed(uri, proxy.address(), failed);
                 }
@@ -337,54 +398,211 @@ public final class UrlHttpConnection extends HttpURLConnection {
 
     private Connection open(boolean fresh, String host, int port, InetSocketAddress through,
             Proxy socks) throws IOException {
-        String key = through != null ? "proxy " + through : host + ":" + port;
-        if (socks != null) {
-            key += " " + socks;
+        SSLSocketFactory factory = null;
+        HostnameVerifier verifier = null;
+        Secure.Versions versions = null;
+        if (secure != null) {
+            versions = listedVersions();
+            factory = secure.getSSLSocketFactory();
+            verifier = secure.getHostnameVerifier();
+            if (verifier instanceof NoVerifier) {
+                verifier = null;
+            }
         }
-        if (own != null) {
-            // Only connections with the same authenticator may share one.
-            key += " authenticator " + known.number;
-        }
-        Connection next = fresh ? null : POOL.take(key);
+        // Over plain http one connection to a proxy serves every host. Only connections with the
+        // same authenticator may share one.
+        boolean anyHost = secure == null && through != null;
+        Pool.Key route = new Pool.Key(secure != null, anyHost ? null : host, anyHost ? 0 : port,
+                through != null ? through.toString() : socks != null ? socks.toString() : null,
+                own != null ? known.number : 0,
+                through != null ? tunnelLogin : null);
+        // What a verifier let through is for those who ask that verifier, and a connection made
+        // under listed versions is for requests under the same list. A socket of the program's
+        // factory is for the request that asked for it.
+        Object key = verifier == null && versions == null
+                ? route : new Checked(route, verifier, versions);
+        boolean programs = factory != null && !Secure.ordinary(factory);
+        Connection next = fresh || programs ? null : POOL.take(key);
         boolean connecting = next == null;
-        if (connecting) {
-            next = socks == null ? new Connection(POOL, key, "url")
-                    : new Connection(POOL, key, "url", new Socket(socks));
-        }
-        link.lock();
-        try {
-            connection = next;
-            via = through;
-            busy = true;
-        } finally {
-            link.unlock();
-        }
-        if (connecting) {
-            String name = through != null ? through.getHostString() : host;
-            if (name.startsWith("[")) {
-                name = name.substring(1, name.length() - 1);
+        for (int logins = 0;; logins++) {
+            if (connecting) {
+                next = socks == null ? new Connection(POOL, key, "url", secure != null)
+                        : new Connection(POOL, key, "url", secure != null, socks);
+                if (programs) {
+                    next.single();
+                }
+            }
+            link.lock();
+            try {
+                connection = next;
+                via = through;
+                busy = true;
+            } finally {
+                link.unlock();
+            }
+            if (!connecting) {
+                break;
             }
             try {
-                int to = through != null ? through.getPort() : port;
-                InetSocketAddress at;
-                try {
-                    at = new InetSocketAddress(through != null && !through.isUnresolved()
-                            ? through.getAddress() : InetAddress.getByName(name), to);
-                } catch (UnknownHostException unknown) {
-                    if (socks == null) {
-                        throw unknown;
-                    }
-                    // The proxy may know the name.
-                    at = InetSocketAddress.createUnresolved(name, to);
+                making = secure != null;
+                if (reach(next, factory, verifier, versions, host, port, through, socks,
+                        logins)) {
+                    break;
                 }
-                next.create();
-                next.open(at, getConnectTimeout());
-            } catch (IOException failed) {
+            } catch (Throwable failed) {
                 drop(next);
                 throw failed;
+            } finally {
+                making = false;
+            }
+            drop(next);
+        }
+        session = next.session();
+        return next;
+    }
+
+    /**
+     * What {@code https.protocols} leaves, and no connection while {@code https.cipherSuites}
+     * names suites, which cannot be chosen here. The names are read as the JVM reads them.
+     */
+    private static Secure.Versions listedVersions() throws SSLException {
+        String suites = System.getProperty("https.cipherSuites");
+        if (suites != null && !suites.isEmpty()) {
+            throw new SSLException("https.cipherSuites is not supported");
+        }
+        String listed = System.getProperty("https.protocols");
+        if (listed == null || listed.isEmpty()) {
+            return null;
+        }
+        try {
+            return Secure.Versions.of(listed.split(","));
+        } catch (IllegalArgumentException unknown) {
+            throw new RuntimeException(unknown);
+        }
+    }
+
+    /** A pool's key for connections that not every request may use. */
+    private record Checked(Pool.Key route, HostnameVerifier verifier, Secure.Versions versions) {
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Checked that && route.equals(that.route)
+                    && verifier == that.verifier && Objects.equals(versions, that.versions);
+        }
+
+        @Override
+        public int hashCode() {
+            return route.hashCode();
+        }
+    }
+
+    /**
+     * Connects {@code next} and makes it ready for a request. False if the proxy of a tunnel
+     * asked for a login, which there now is.
+     */
+    private boolean reach(Connection next, SSLSocketFactory factory, HostnameVerifier verifier,
+            Secure.Versions versions, String host, int port, InetSocketAddress through,
+            Proxy socks, int logins) throws IOException {
+        String name = Secure.bare(through != null ? through.getHostString() : host);
+        int to = through != null ? through.getPort() : port;
+        InetSocketAddress at;
+        try {
+            at = new InetSocketAddress(through != null && !through.isUnresolved()
+                    ? through.getAddress() : InetAddress.getByName(name), to);
+        } catch (UnknownHostException unknown) {
+            if (socks == null) {
+                throw unknown;
+            }
+            // The proxy may know the name.
+            at = InetSocketAddress.createUnresolved(name, to);
+        }
+        next.create();
+        if (factory != null && through == null) {
+            checkHost(host);
+        }
+        // The program's factory makes the socket itself, except where a proxy is on the way: a
+        // socket of its own would go past the proxy.
+        if (factory != null && through == null && socks == null && !Secure.ordinary(factory)) {
+            SSLSocket tls = Secure.connect(next, factory, at.getAddress(), host, port,
+                    getConnectTimeout(), getReadTimeout());
+            reached = true;
+            Secure.checkOwn(next, tls, host, verifier, versions);
+            return true;
+        }
+        next.open(at, getConnectTimeout());
+        if (factory != null) {
+            reached = true;
+            // The read timeout covers the tunnel and the handshake (probe `Probe2`).
+            next.handshakeLimit(getReadTimeout());
+            if (through != null && !tunnel(next, host, port, through, logins)) {
+                return false;
+            }
+            Secure.layer(next, factory, host, port, verifier, versions);
+        }
+        next.start();
+        return true;
+    }
+
+    private static void checkHost(String host) throws IOException {
+        for (int i = 0; i < host.length(); i++) {
+            if (host.charAt(i) <= ' ' || host.charAt(i) == 0x7f) {
+                throw new IOException("Illegal character in URL");
             }
         }
-        return next;
+    }
+
+    /** As {@link #reach}, for the request that asks a proxy for a tunnel. */
+    private boolean tunnel(Connection next, String host, int port, InetSocketAddress through,
+            int logins) throws IOException {
+        checkHost(host);
+        boolean basic = Settings.tunnelAllowsBasic();
+        String to = host + ":" + port;
+        StringBuilder text = new StringBuilder("CONNECT ").append(to)
+                .append(" HTTP/1.1\r\nUser-Agent: ").append(AGENT)
+                .append("\r\nHost: ").append(to)
+                .append("\r\nAccept: */*\r\nProxy-Connection: keep-alive\r\n");
+        route(through);
+        String program = trusted == null ? null : tunnelLogin;
+        String login = program == null ? null : Settings.tunnelSends(program);
+        if (program == null && basic) {
+            known.sendAhead(proxied, UrlCredentials.proxy(through.toString()));
+            login = proxied.field;
+        }
+        if (login != null) {
+            text.append("Proxy-Authorization: ").append(login).append("\r\n");
+        }
+        AnswerReader.Head answer;
+        try {
+            answer = next.tunnel(text.append("\r\n").toString()
+                    .getBytes(StandardCharsets.UTF_8));
+        } catch (EOFException ended) {
+            throw endOfFile();
+        }
+        if (answer.status < 300) {
+            known.accepted(proxied);
+            return true;
+        }
+        if (answer.status != HTTP_PROXY_AUTH) {
+            throw new IOException("Unable to tunnel through proxy. Proxy returns \""
+                    + answer.line + "\"");
+        }
+        String challenge = field(answer, "Proxy-Authenticate");
+        if (basic && program == null && logins < MOST_REQUESTS && challenge != null
+                && Authentication.isBasic(challenge)
+                && known.answer(own, proxied, UrlCredentials.proxy(through.toString()),
+                        challenge, through.getHostString(), through.getPort(), url)) {
+            return false;
+        }
+        throw new Refused(answer);
+    }
+
+    /** A proxy's 407 to a request for a tunnel, which is then the answer. */
+    private static final class Refused extends IOException {
+        final transient AnswerReader.Head answer;
+
+        Refused(AnswerReader.Head answer) {
+            super("Unable to tunnel through proxy. Proxy returns \"" + answer.line + "\"");
+            this.answer = answer;
+        }
     }
 
     /** Closes {@code used} if it is still this object's. */
@@ -427,10 +645,11 @@ public final class UrlHttpConnection extends HttpURLConnection {
         }
     }
 
+    /** The connection that is ready for this object's requests, or null. */
     private Connection held() {
         link.lock();
         try {
-            return busy ? connection : null;
+            return busy && !making ? connection : null;
         } finally {
             link.unlock();
         }
@@ -451,6 +670,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
             }
             connection = null;
             busy = false;
+            session = null;
         } finally {
             link.unlock();
         }
@@ -482,10 +702,11 @@ public final class UrlHttpConnection extends HttpURLConnection {
                 }
             }
         }
-        if (url.getPort() >= 0 && url.getPort() != 80) {
+        if (url.getPort() >= 0 && url.getPort() != url.getDefaultPort()) {
             host = host + ":" + url.getPort();
         }
-        if (via != null) {
+        boolean forwarded = via != null && secure == null;
+        if (forwarded) {
             // The URL's user information is not for a proxy (RFC 9110, 4.2.4).
             target = "http://" + host + file;
         }
@@ -502,7 +723,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
         unless(fields, named, "User-Agent", AGENT);
         add(fields, "Host", host);
         unless(fields, named, "Accept", "*/*");
-        if (via != null) {
+        if (forwarded) {
             unless(fields, named, "Proxy-Connection", "keep-alive");
         } else {
             unless(fields, named, "Connection", KEEP_ALIVE ? "keep-alive" : "close");
@@ -549,10 +770,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
 
     /** Takes the program's proxy login out of a head that may not carry it. */
     private void restrictProxyLogin(List<String> fields) {
-        if (!routed || !isSameProxy(trusted, via)) {
-            trusted = routed ? null : via;
-            routed = true;
-        }
+        route(via);
         for (int i = fields.size() - 2; i >= 0; i -= 2) {
             String value = fields.get(i + 1);
             if (fields.get(i).equalsIgnoreCase("Proxy-Authorization") && (trusted == null
@@ -561,6 +779,14 @@ public final class UrlHttpConnection extends HttpURLConnection {
                 fields.remove(i + 1);
                 fields.remove(i);
             }
+        }
+    }
+
+    /** Notes where a request goes: the program's login is for the first proxy alone. */
+    private void route(InetSocketAddress next) {
+        if (!routed || !isSameProxy(trusted, next)) {
+            trusted = routed ? null : next;
+            routed = true;
         }
     }
 
@@ -678,11 +904,12 @@ public final class UrlHttpConnection extends HttpURLConnection {
                 replace(fields, "Authorization", server.field);
             }
         }
-        if (via == null) {
-            // What was on trial with a proxy is not proven by a direct answer.
+        if (via == null || secure == null && NO_BASIC_TO_PROXY) {
+            // What was on trial with a proxy is not proven by a direct answer. The store may
+            // hold a login that a tunnel's proxy took.
             proxied.field = null;
             proxied.fresh = null;
-        } else {
+        } else if (secure == null) {
             known.sendAhead(proxied, UrlCredentials.proxy(via.toString()));
             if (proxied.field != null) {
                 // The authenticator's login stands in for the program's own.
@@ -729,6 +956,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
     public OutputStream getOutputStream() throws IOException {
         exchange.lock();
         try {
+            refuseWhileMaking();
             tried = true;
             checkOutput();
             if (method.equals("TRACE")) {
@@ -863,6 +1091,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
     private AnswerReader.Head answer() throws IOException {
         exchange.lock();
         try {
+            refuseWhileMaking();
             tried = true;
             if (head != null) {
                 return head;
@@ -883,8 +1112,15 @@ public final class UrlHttpConnection extends HttpURLConnection {
             }
             int seen = disconnects;
             try {
-                connect();
-                exchange(seen);
+                try {
+                    connect();
+                    exchange(seen);
+                } catch (Refused refusal) {
+                    head = refusal.answer;
+                    responseCode = head.status;
+                    responseMessage = message(head.line);
+                    hasBody = false;
+                }
             } catch (IOException failed) {
                 Connection used = held();
                 if (used != null) {
@@ -967,7 +1203,8 @@ public final class UrlHttpConnection extends HttpURLConnection {
 
     /** Whether there are credentials for a Basic challenge of this answer. */
     private boolean authenticates() {
-        boolean proxy = responseCode == HTTP_PROXY_AUTH && via != null;
+        // Through a tunnel it is the server that answers, which gets no proxy's login.
+        boolean proxy = responseCode == HTTP_PROXY_AUTH && via != null && secure == null;
         if (proxy ? NO_BASIC_TO_PROXY : responseCode != HTTP_UNAUTHORIZED) {
             return false;
         }
@@ -1031,7 +1268,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
     }
 
     private static int effectivePort(URL url) {
-        return url.getPort() < 0 ? 80 : url.getPort();
+        return url.getPort() < 0 ? url.getDefaultPort() : url.getPort();
     }
 
     private void send(int seen) throws IOException {
@@ -1095,6 +1332,12 @@ public final class UrlHttpConnection extends HttpURLConnection {
                     }
                 } catch (SocketTimeoutException late) {
                     throw late;
+                } catch (SSLException failed) {
+                    // A failure of TLS is the request's last word.
+                    if (!used.streamEnded()) {
+                        drop(used);
+                        throw failed;
+                    }
                 } catch (IOException ignored) {
                     // As an answer that never began.
                 }
@@ -1212,6 +1455,8 @@ public final class UrlHttpConnection extends HttpURLConnection {
     private static IOException again(IOException first) {
         String text = first.getMessage();
         IOException copy = switch (first) {
+            case SSLHandshakeException handshake -> new SSLHandshakeException(text);
+            case SSLException tls -> new SSLException(text);
             case SocketTimeoutException late -> new SocketTimeoutException(text);
             case ConnectException unreached -> new ConnectException(text);
             case SocketException socket -> new SocketException(text);
@@ -1627,6 +1872,10 @@ public final class UrlHttpConnection extends HttpURLConnection {
                     return;
                 }
                 closed = true;
+                // Only the answer under way has a session to take with it.
+                if (reply == this) {
+                    session = null;
+                }
                 if (ended || broken != null || cut()) {
                     return;
                 }

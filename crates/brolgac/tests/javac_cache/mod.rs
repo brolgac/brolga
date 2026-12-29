@@ -101,10 +101,18 @@ fn run_key(cmd: &Command, cwd: &Path, args: &[OsString]) -> String {
             }
             continue;
         }
-        let parts: Vec<PathBuf> = std::env::split_paths(arg).map(|p| cwd.join(p)).collect();
+        // `--patch-module` takes `MODULE=PATHS`.
+        let paths = match arg.as_bytes().strip_prefix(b"java.base=") {
+            Some(patch) => {
+                field("patch", b"java.base");
+                OsStr::from_bytes(patch)
+            }
+            None => arg.as_os_str(),
+        };
+        let parts: Vec<PathBuf> = std::env::split_paths(paths).map(|p| cwd.join(p)).collect();
         if parts.iter().any(|p| p.exists()) {
             field("paths", b"");
-            for (part, raw) in parts.iter().zip(std::env::split_paths(arg)) {
+            for (part, raw) in parts.iter().zip(std::env::split_paths(paths)) {
                 path_field(&mut field, part, raw.as_os_str().as_bytes());
             }
         } else {

@@ -141,10 +141,12 @@ final class UrlCredentials {
         } catch (UnknownHostException unknown) {
             site = null;
         }
+        // A proxy is spoken to in http, also about an https URL.
+        String protocol = type == Authenticator.RequestorType.PROXY ? "http" : url.getProtocol();
         return own == null
                 ? Authenticator.requestPasswordAuthentication(
-                        host, site, port, "http", realm, "basic", url, type)
+                        host, site, port, protocol, realm, "basic", url, type)
                 : own.requestPasswordAuthenticationInstance(
-                        host, site, port, "http", realm, "basic", url, type);
+                        host, site, port, protocol, realm, "basic", url, type);
     }
 }

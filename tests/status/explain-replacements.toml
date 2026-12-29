@@ -227,3 +227,7 @@ none = "No XML parser."
 [[replacement]]
 page = "Zip"
 none = "No ZIP or GZIP codec in the program."
+
+[[replacement]]
+page = "TLS"
+none = "The default client cannot preserve the behavior of an arbitrary trust manager, server or certificate API."

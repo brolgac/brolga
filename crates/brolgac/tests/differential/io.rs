@@ -40,6 +40,9 @@ mod deadline;
 #[path = "io/relay.rs"]
 mod relay;
 
+#[path = "io/tls.rs"]
+mod tls;
+
 /// The environment for a fixture that counts its open descriptors.
 fn descriptor_environment() -> &'static [(&'static str, &'static str)] {
     if on_linux("needs a macOS port: open descriptors are listed through `/proc/self/fd`") {
@@ -429,14 +432,6 @@ fn http_urls_refuse_ambiguous_answers_and_unsafe_requests() {
     assert_native_output_all_modes(
         "UrlHttpStrict",
         include_str!("../../../../tests/fixtures/UrlHttpStrict.expected"),
-    );
-}
-
-#[test]
-fn an_https_url_connection_fails_when_it_connects() {
-    assert_native_output_all_modes(
-        "UrlHttps",
-        include_str!("../../../../tests/fixtures/UrlHttps.expected"),
     );
 }
 

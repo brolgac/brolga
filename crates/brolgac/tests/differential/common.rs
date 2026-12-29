@@ -916,7 +916,9 @@ pub(crate) fn assert_class_dir_parity_all_modes(
 /// What every run of one differential test hands the program, the JVM's included.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Invocation<'a> {
-    /// JVM options before the class name, such as its collector selection.
+    /// Separate oracle output when a test runs the same library sources on the JVM.
+    pub(crate) jvm_class_dir: Option<&'a Path>,
+    /// JVM options before the class name, such as its collector selection or a trust store.
     pub(crate) jvm_options: &'a [&'a str],
     /// Environment variables to set.
     pub(crate) env: &'a [(&'a str, &'a str)],
@@ -1135,7 +1137,7 @@ fn assert_class_dir_with_exit_in(
                 .args(run.jvm_options)
                 .args(&jvm_limits)
                 .arg("-cp")
-                .arg(class_dir)
+                .arg(run.jvm_class_dir.unwrap_or(class_dir))
                 .arg(entry.replace('/', "."))
                 .args(run.args)
                 .envs(run.env.iter().copied())

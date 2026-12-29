@@ -544,4 +544,23 @@ public class Socket implements java.io.Closeable {
             Socket.this.close();
         }
     }
+
+    /**
+     * For a TLS alert: sends without ever waiting. False for a program's subclass, whose output
+     * is its own and has to be written through its stream.
+     */
+    public boolean __jrtTlsSendNow(byte[] bytes, int length) {
+        // A socket of the library's own has no stream that a program's code could be behind.
+        if (getClass() != Socket.class && !(this instanceof SocksCheck.Direct)) {
+            return false;
+        }
+        socket.writeNow(bytes, length);
+        return true;
+    }
+
+    /** A native-handle cleanup that retains neither the socket nor a subclass of it. */
+    public static AutoCloseable __jrtTlsCleanup(Socket owner) {
+        SocketHandle resource = owner.socket;
+        return resource::close;
+    }
 }

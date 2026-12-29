@@ -20,6 +20,7 @@ import java.util.function.Function;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
+import javax.net.ssl.SSLSession;
 
 import brolga.internal.httpclient.PushPromises;
 import brolga.internal.httpclient.Subscribers;
@@ -247,6 +248,8 @@ public interface HttpResponse<T> {
     HttpRequest request();
 
     Optional<HttpResponse<T>> previousResponse();
+
+    Optional<SSLSession> sslSession();
 
     HttpHeaders headers();
 

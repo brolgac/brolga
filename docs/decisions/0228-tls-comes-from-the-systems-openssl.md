@@ -2,6 +2,7 @@
 
 - Status: adopted by the owner on 2026-12-25
 - Date: 2026-12-25
+- Amended: 2026-12-28, `https` through `URL`; 2026-12-26, the settings that are refused, the least versions and how a connection ends
 - Issue: #798
 
 ## Decision
@@ -14,7 +15,21 @@
 - **3.0 is accepted although its upstream support ended** in September 2026. Keeping an installed copy patched is the distribution's job.
 - **A missing or unusable OpenSSL is an exception** that names the library. Nothing weaker takes its place.
 - **OpenSSL checks the certificate chain and the host name.** Both checks are always on for the default context.
+- **A certificate names its server only in the subject alternative names** (decided by the owner on 2026-12-28). RFC 9525, section 2, and RFC 9110, section 4.3.4, forbid a client to use the common name. So name constraints aren't applied to the common name either.
 - **Trusted roots are OpenSSL's defaults** for the machine, which `SSL_CERT_FILE` and `SSL_CERT_DIR` can change.
+- **TLS 1.2 and security level 2 are the least,** whatever `openssl.cnf` says, and a stricter `openssl.cnf` counts.
+- **A JDK setting that we don't follow is never ignored in silence** (decided by the owner on 2026-12-26). A JSSE or PKI property that could make a connection stricter, choose whom to trust or say who the program is, fails the first use of TLS with an `SSLException` that names it. One that only allows more than we do, or tunes speed, memory or output, is ignored, and the status page lists it. `jdk.tls.client.protocols` is followed for TLS 1.2 and 1.3. Settings are read once, at the first use.
+- **A client checks the identity the program gave.** That is a name an address was made with, and never one that a reverse lookup found.
+- **Only OpenSSL's major version is checked.**
+- **How a connection ends:**
+  - When the TLS client itself reads from the socket or writes to it and that fails, the connection is over. A read that only ran into its time limit doesn't end it.
+  - When the program changes a setting of the socket and that fails, the connection goes on.
+  - A handshake is complete when its last bytes are sent.
+  - A read that has bytes returns them, even when a write after it failed.
+  - After the program has closed its output, nothing more is sent, even if OpenSSL still has something to send.
+  - A socket that the program supplied is closed only by `close()`.
+- **`HttpsURLConnection` has three rules of its own.** It follows `https.protocols` for TLSv1.2 and TLSv1.3. It ends a request with an `SSLException` while `https.cipherSuites` names suites. It asks a program's `HostnameVerifier` only after the certificate chain was accepted.
+- **`close()` does not read,** so where OpenSSL asks for input first it sends no `close_notify`. A second `close()` may cut the first one's notification short. A closed socket's streams refuse, which can differ from a JVM's.
 - **The first version is a client with the default settings:** `https` in `HttpClient` (#797), and the default `SSLSocketFactory`. `SSLContext.init` stays a build error until it works for every trust manager (principle 15). Server-side TLS comes later.
 
 ## Context
@@ -36,12 +51,17 @@ A server can leave TLS to a proxy, but a client can't. The JDK brings its own TL
 - Bouncy Castle's `AESEngine`, which its lightweight TLS code uses, looks up tables at positions that depend on the key. Other code on the same CPU can sometimes recover a key from that.
 - Our optimizer makes no promise that code takes the same time for every secret.
 - `libssl.so.3` and `libcrypto.so.3` take 7.2 MB on Ubuntu x86-64.
-- Nothing was timed, and no binding has been written. The choice between the system's copy and a linked one rests on reasoning about who ships security fixes.
+- When this was decided nothing had been timed and no binding written. The choice between the system's copy and a linked one rests on reasoning about who ships security fixes.
+
+Measured on 2026-12-26 and 27, with the binding written:
+
+- `tests/tls/standin.py` puts a library of our own in OpenSSL's place. It answers each call with any result that OpenSSL's documentation allows and aborts on a call that the documentation forbids. In two runs of 24 hours on four cores it tried 6.2 billion random sequences with 331 billion calls. None failed. The code that sends an alert after a failure was added while it ran, so it is not covered.
 
 ## What is given up
 
 - **One-file deployment.** An empty container image needs the two libraries and a root certificate file.
-- **macOS without an install.** Apple supplies no OpenSSL to link against (not checked against Apple's documentation), so users would install one. Sockets don't work there yet either (decision 0182).
+- **macOS without an install.** Apple supplies no OpenSSL to link against (not checked against Apple's documentation), so users would install one. TLS has not run there.
+- **Settings that deployments use.** A program started with `-Djavax.net.ssl.trustStore=…` in `JAVA_TOOL_OPTIONS`, which is common in containers, fails at its first use of TLS until we follow that setting.
 - **OpenJDK's list of roots.** The machine's list can differ, so a server can be trusted on one and refused on the other. The status page has to list this once the client exists.
 
 ## For a program that must carry its own TLS

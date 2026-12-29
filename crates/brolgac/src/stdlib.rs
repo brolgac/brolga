@@ -367,9 +367,9 @@ fn prepare(workspace: &Path, out: &Path, jvm_flags: &[&str]) -> Result<Command, 
     }
     let generated = out.join(GENERATED_DIR);
     files.push(write_generated(&generated, &version, &runtime_version)?);
-    let patch = SOURCE_ROOTS
-        .iter()
-        .map(|r| workspace.join(r))
+    compile_foreign_bindings(workspace, out, jvm_flags, &mut files)?;
+    let patch = std::iter::once(out.to_owned())
+        .chain(SOURCE_ROOTS.iter().map(|r| workspace.join(r)))
         .chain(std::iter::once(generated))
         .map(|r| r.display().to_string())
         .collect::<Vec<_>>()
@@ -385,6 +385,41 @@ fn prepare(workspace: &Path, out: &Path, jvm_flags: &[&str]) -> Result<Command, 
         .arg(out)
         .args(&files);
     Ok(cmd)
+}
+
+/// The binding calls invokeExact, whose signature-polymorphic declaration javac needs from
+/// the JDK. Our MethodHandle has no declaration: the frontend expands those calls itself.
+/// Compile these classes against the JDK before patching java.base with our own classes.
+fn compile_foreign_bindings(
+    workspace: &Path,
+    out: &Path,
+    jvm_flags: &[&str],
+    files: &mut Vec<PathBuf>,
+) -> Result<(), StdlibError> {
+    let bindings: Vec<_> = ["LibraryChoice.java", "OpenSsl.java"]
+        .iter()
+        .map(|name| workspace.join("jstdlib/brolga/internal/tls").join(name))
+        .filter(|path| path.is_file())
+        .collect();
+    if bindings.is_empty() {
+        return Ok(());
+    }
+    let output = Command::new("javac")
+        .args(jvm_flags)
+        .args(JAVAC_FLAGS)
+        .arg("--release")
+        .arg(LIBRARY_RELEASE.to_string())
+        .arg("-d")
+        .arg(out)
+        .args(&bindings)
+        .output()?;
+    if !output.status.success() {
+        return Err(StdlibError::Javac {
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        });
+    }
+    files.retain(|path| !bindings.contains(path));
+    Ok(())
 }
 
 /// File in a default library folder that records what the library was built from.

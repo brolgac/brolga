@@ -1,0 +1,3 @@
+# The one immutable default SSL_CTX intentionally survives until process exit.
+# No SSL_new, BIO or per-connection allocation is excluded.
+leak:jm_brolga_internal_tls_OpenSsl__SSL_5fCTX_5fnew

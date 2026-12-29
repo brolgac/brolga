@@ -5761,6 +5761,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         rt5("jrt_net_write", net::jrt_net_write, MayThrow::No)
             .switching()
             .never_allocates(),
+        rt4("jrt_net_write_now", net::jrt_net_write_now, MayThrow::No).never_allocates(),
         rt3("jrt_net_urgent", net::jrt_net_urgent, MayThrow::No)
             .switching()
             .never_allocates(),

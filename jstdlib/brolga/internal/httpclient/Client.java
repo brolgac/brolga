@@ -14,21 +14,29 @@ import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLParameters;
 
 /** A client: its settings, its pool and the exchanges under way. */
 final class Client extends HttpClient {
     private final Duration connectTimeout;
+    /** The builder's, or null. */
+    private final SSLParameters parameters;
     private final Executor executor;
     private final HttpClient.Version version;
     private final HttpClient.Redirect redirect;
@@ -54,7 +62,8 @@ final class Client extends HttpClient {
 
     Client(Duration connectTimeout, Executor executor, HttpClient.Version version,
             HttpClient.Redirect redirect, Redirects redirects, ProxySelector named,
-            Cookies cookies, Authentication authentication) {
+            Cookies cookies, Authentication authentication, SSLParameters parameters) {
+        this.parameters = parameters;
         this.authentication = authentication;
         this.cookies = cookies;
         this.named = named;
@@ -64,6 +73,34 @@ final class Client extends HttpClient {
         this.connectTimeout = connectTimeout;
         this.executor = executor;
         this.version = version;
+    }
+
+    /** The default context is the only one there is. */
+    @Override
+    public SSLContext sslContext() {
+        return ordinaryContext();
+    }
+
+    @Override
+    public SSLParameters sslParameters() {
+        if (parameters == null) {
+            return ordinaryContext().getDefaultSSLParameters();
+        }
+        SSLParameters copy = new SSLParameters();
+        copy.setProtocols(parameters.getProtocols());
+        return copy;
+    }
+
+    private static SSLContext ordinaryContext() {
+        try {
+            return SSLContext.getDefault();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError("the default context is always there", impossible);
+        }
+    }
+
+    String[] protocols() {
+        return parameters == null ? null : parameters.getProtocols();
     }
 
     @Override
@@ -158,6 +195,9 @@ final class Client extends HttpClient {
             throw new InterruptedException();
         } catch (ExecutionException failed) {
             throw thrown(failed.getCause());
+        } catch (CancellationException cancelled) {
+            // The body failed with one: {@code get} throws another, which has it as its cause.
+            throw thrown(cancelled.getCause());
         }
     }
 
@@ -198,27 +238,29 @@ final class Client extends HttpClient {
     }
 
     /**
-     * What {@code send} throws for a failure, which happened on another thread: an exception of
-     * the same kind with that one as its cause (probes `HcAnswers` and `HcLifecycle`).
+     * What {@code send} throws for a failure, which happened on another thread: an exception made
+     * here, of the nearest kind that is kept, with the failure's message and, but for a
+     * {@code HttpTimeoutException}, the failure as its cause (fixture
+     * {@code HttpClientSendKinds}).
      */
     private static IOException thrown(Throwable failure) {
-        String message = failure.getMessage();
-        IOException thrown;
-        if (failure instanceof HttpConnectTimeoutException) {
-            thrown = new HttpConnectTimeoutException(message);
-        } else if (failure instanceof HttpTimeoutException timeout) {
-            return timeout;
-        } else if (failure instanceof ConnectException) {
-            thrown = new ConnectException(message);
-        } else if (failure instanceof ProtocolException) {
-            thrown = new ProtocolException(message);
-        } else if (failure instanceof IllegalArgumentException) {
-            throw new IllegalArgumentException(message, failure);
-        } else {
-            return new IOException(message, failure);
+        String text = failure.getMessage();
+        IOException made = switch (failure) {
+            case IllegalArgumentException argument ->
+                    throw new IllegalArgumentException(text, argument);
+            case SecurityException refused -> throw new SecurityException(text, refused);
+            case HttpConnectTimeoutException late -> new HttpConnectTimeoutException(text);
+            case HttpTimeoutException late -> new HttpTimeoutException(text);
+            case ConnectException unreached -> new ConnectException(text);
+            case ProtocolException protocol -> new ProtocolException(text);
+            case SSLHandshakeException handshake -> new SSLHandshakeException(text);
+            case SSLException tls -> new SSLException(text);
+            default -> new IOException(text);
+        };
+        if (made.getClass() != HttpTimeoutException.class) {
+            made.initCause(failure);
         }
-        thrown.initCause(failure);
-        return thrown;
+        return made;
     }
 
     /** An exchange is over: it failed, or it has its response and reads no more. */

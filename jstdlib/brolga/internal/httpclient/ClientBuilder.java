@@ -7,6 +7,8 @@ import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Objects;
 import java.util.concurrent.Executor;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 
 /** The settings of a client to be. */
 public final class ClientBuilder implements HttpClient.Builder {
@@ -17,6 +19,7 @@ public final class ClientBuilder implements HttpClient.Builder {
     private Redirects redirects;
     private ProxySelector proxy;
     private Cookies cookies;
+    private SSLParameters parameters;
     /** The last authenticator given, in a memory that no client uses. */
     private Authentication authentication;
 
@@ -75,11 +78,25 @@ public final class ClientBuilder implements HttpClient.Builder {
         return this;
     }
 
+    /** There is only the default context, which every client uses. */
+    @Override
+    public HttpClient.Builder sslContext(SSLContext sslContext) {
+        Objects.requireNonNull(sslContext);
+        return this;
+    }
+
+    @Override
+    public HttpClient.Builder sslParameters(SSLParameters sslParameters) {
+        parameters = new SSLParameters();
+        parameters.setProtocols(sslParameters.getProtocols());
+        return this;
+    }
+
     @Override
     public HttpClient build() {
         return new Client(connectTimeout, executor, version, redirect, redirects, proxy, cookies,
                 // What a client has had accepted is its own. Asked of the instance, so that
                 // only a program that gives an authenticator links any of this.
-                authentication == null ? null : authentication.anew());
+                authentication == null ? null : authentication.anew(), parameters);
     }
 }
