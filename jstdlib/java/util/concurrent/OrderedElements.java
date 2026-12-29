@@ -25,6 +25,17 @@ import java.util.function.Predicate;
  * element, if it is still there.
  */
 final class OrderedElements<E> {
+    /**
+     * An element that remembers the slot it was last moved to, so that its removal need not look
+     * for it. The slot is a hint: {@code fill} and {@code removeIf} do not tell it. No other
+     * object equals such an element.
+     */
+    interface Placed {
+        int slot();
+
+        void movedTo(int slot);
+    }
+
     /** The place of an element when the queue changed while it was looked for. */
     private static final int CHANGED = -1;
 
@@ -141,6 +152,20 @@ final class OrderedElements<E> {
         }
     }
 
+    /** Tells the elements on the way from a slot up to a higher one where they are. */
+    private void tell(int from, int to) {
+        int at = from;
+        while (true) {
+            if (heap[at] instanceof Placed placed) {
+                placed.movedTo(at);
+            }
+            if (at == to) {
+                return;
+            }
+            at = (at - 1) / 2;
+        }
+    }
+
     /** Makes a heap of the first {@code n}; false when the queue changed meanwhile. */
     private boolean order(Object[] elements, int n) {
         for (int slot = n / 2 - 1; slot >= 0; slot--) {
@@ -168,6 +193,7 @@ final class OrderedElements<E> {
             heap = Arrays.copyOf(heap, (int) Math.min(Integer.MAX_VALUE, slot * 2L + 2));
         }
         raise(heap, slot, place, e);
+        tell(slot, place);
         count++;
         changes++;
         return true;
@@ -188,8 +214,10 @@ final class OrderedElements<E> {
             }
             if (place < slot) {
                 raise(heap, slot, place, e);
+                tell(slot, place);
             } else {
                 sink(heap, slot, place, e);
+                tell(place, slot);
             }
         }
         heap[last] = null;
@@ -220,8 +248,11 @@ final class OrderedElements<E> {
     }
 
     /** Takes out this very element, not an equal one; false when it has gone. */
-    private boolean removeSame(Object e) {
+    boolean removeSame(Object e) {
         int slot = 0;
+        if (e instanceof Placed placed && placed.slot() < count && heap[placed.slot()] == e) {
+            slot = placed.slot();
+        }
         while (slot < count) {
             if (heap[slot] != e) {
                 slot++;
@@ -236,6 +267,9 @@ final class OrderedElements<E> {
 
     /** Takes out an equal element; one that went while it was compared is passed over. */
     boolean remove(Object o) {
+        if (o instanceof Placed) {
+            return removeSame(o);
+        }
         if (o != null) {
             for (Object e : toArray()) {
                 if (o.equals(e) && removeSame(e)) {

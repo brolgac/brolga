@@ -181,6 +181,11 @@ public class DelayQueue<E extends Delayed> extends AbstractQueue<E> implements B
         return elements.remove(o);
     }
 
+    /** Takes out this very element, whatever its {@code equals} says. */
+    boolean removeSame(Object e) {
+        return elements.removeSame(e);
+    }
+
     @Override
     public int drainTo(Collection<? super E> c) {
         return drainTo(c, Integer.MAX_VALUE, elements.size());

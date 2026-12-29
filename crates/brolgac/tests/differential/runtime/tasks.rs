@@ -2179,6 +2179,41 @@ fn a_blocking_queue_that_waits_for_good_is_reported_as_a_deadlock() {
     }
 }
 
+/// A scheduled pool that is never shut down and has no task left ends with the deadlock report. The
+/// JVM waits until a signal, so only the native side runs.
+#[test]
+fn a_scheduled_pool_that_is_never_shut_down_ends_with_the_deadlock_report() {
+    let out = TaskProgram::build("ScheduledPoolForgotten").native(&[], &[]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "ran\n");
+    let lines = deadlock_lines(&out);
+    assert_eq!(lines[0], "  \"pool-1-thread-1\" #2 parked", "{lines:?}");
+}
+
+/// A program that schedules nothing links none of the scheduled pool, also when it uses other pools
+/// and the queue the scheduled pool waits in.
+#[test]
+fn only_a_program_that_schedules_links_the_scheduled_pool() {
+    let kept = OptConfig {
+        symbols: Symbols::Kept,
+        ..test_build(OptConfig::all_enabled())
+    };
+    let linked = |name: &'static str| {
+        TaskProgram::build_with(name, kept.clone())
+            .defined_symbols()
+            .iter()
+            .any(|s| s.contains("concurrent_Scheduled"))
+    };
+    for name in [
+        "UnboundedQueuesWithoutTasks",
+        "PoolWithoutTasks",
+        "PerTaskThreads",
+        "CompletionServiceWithoutTasks",
+    ] {
+        assert!(!linked(name), "{name} links the scheduled pool");
+    }
+    assert!(linked("ScheduledPoolForgotten"));
+}
+
 /// A wait on a queue without a limit that nothing can end gets the deadlock report. The JVM waits
 /// for good, so only the native side runs.
 #[test]
@@ -2764,4 +2799,9 @@ fn only_a_program_that_names_fork_join_links_it() {
     }
     let symbols = TaskProgram::build_with("ForkJoinDeep", kept).defined_symbols();
     assert!(symbols.iter().any(|s| named(s)), "ForkJoinDeep links none");
+    let delays: Vec<&String> = symbols
+        .iter()
+        .filter(|s| s.contains("concurrent_Delay"))
+        .collect();
+    assert!(delays.is_empty(), "ForkJoinDeep links {delays:?}");
 }

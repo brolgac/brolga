@@ -751,6 +751,30 @@ fn unbounded_queues_match_openjdk() {
     assert_fixture_parity_all_modes("UnboundedQueueMethods", &[]);
 }
 
+/// What scheduled tasks and the delayed tasks of a fork/join pool do where it is not what the JVM
+/// does.
+#[test]
+fn scheduled_tasks_differ_from_openjdk_only_where_listed() {
+    let expected = [
+        // The JVM passes the task from before `decorateTask`.
+        "remove gets the wrapped task: true",
+        "left in the queue: 0",
+        // On the JVM it never ends.
+        "no thread for a delayed task: CANCELLED",
+        // The JVM still counts it.
+        "counted after it was completed: 0",
+        // On the JVM it runs three times and then neither runs again nor ends.
+        "a forked periodic task goes on: true",
+        "it ends with the pool: true CANCELLED",
+        // The JVM was seen to lose some of the waits.
+        "waits after three forks: 4, then 0, ends true",
+    ];
+    assert_eq!(
+        run_fixture_natively("ScheduledDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
 /// What this library does where it differs from OpenJDK 25 on the queues without a limit, with
 /// the JVM's outcome beside each.
 #[test]

@@ -74,32 +74,6 @@ public class ExplanationReplacements {
     }
     // END replacement: NioChannels
 
-    // BEGIN replacement: ScheduledExecutors
-    static void exampleScheduledExecutors() throws Exception {
-        Thread.sleep(1);
-        System.out.println("delayed");
-    }
-    // END replacement: ScheduledExecutors
-
-    // BEGIN replacement: ForkJoin
-    static void exampleForkJoin() throws Exception {
-        int[] a = {1, 2, 3, 4};
-        ForkJoinTask<Integer> low = ForkJoinTask.adapt(() -> sum(a, 0, 2));
-        ForkJoinTask<Integer> high = ForkJoinTask.adapt(() -> sum(a, 2, 4));
-        ForkJoinTask.invokeAll(low, high);
-        System.out.println(low.join() + high.join());
-        Thread later = Thread.ofVirtual().start(() -> {
-            try {
-                Thread.sleep(10);
-                System.out.println("later");
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        });
-        later.join();
-    }
-    // END replacement: ForkJoin
-
     // BEGIN replacement: ConcurrencyExtras
     static void exampleConcurrencyExtras() throws Exception {
         CountDownLatch latch = new CountDownLatch(1); latch.countDown(); latch.await();
@@ -159,13 +133,6 @@ public class ExplanationReplacements {
         System.out.println(loaded.getProperty("k"));
     }
     // END replacement: Preferences
-
-    // BEGIN replacement: CompletableFuture
-    static void exampleCompletableFuture() throws Exception {
-        System.out.println(CompletableFuture.completedFuture("done").thenApply(String::length).toCompletableFuture().join());
-        System.out.println(CompletableFuture.<String>failedFuture(new IllegalArgumentException("bad")).handle((value, error) -> error != null).join());
-    }
-    // END replacement: CompletableFuture
 
     // BEGIN replacement: Reflection
     static void exampleReflection() throws Exception {
@@ -346,15 +313,12 @@ public class ExplanationReplacements {
         exampleResourceURLs();
         exampleGenericSignatures();
         exampleNioChannels();
-        exampleScheduledExecutors();
-        exampleForkJoin();
         exampleConcurrencyExtras();
         exampleLoggingConfiguration();
         exampleTextSegmentation();
         exampleFileWatching();
         exampleMethodHandles();
         examplePreferences();
-        exampleCompletableFuture();
         exampleReflection();
         exampleScanner();
         exampleFinalization();

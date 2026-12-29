@@ -1441,11 +1441,6 @@ mod tests {
         let parents = Parents::new();
         for (owner, member, expected) in [
             ("java/lang/Class", "getPackage", "ClassMetadata"),
-            (
-                "java/util/concurrent/CompletableFuture",
-                "delayedExecutor",
-                "CompletableFuture",
-            ),
             ("java/util/logging/Logger", "getResourceBundle", "Logging"),
             ("java/lang/Package", "getName", "ClassMetadata"),
             ("javax/crypto/KEM", "getInstance", "KEM"),
@@ -1702,8 +1697,8 @@ mod tests {
     fn missing_library_answers_match_text_and_json() {
         let cases = [
             (
-                "java/util/concurrent/CompletableFuture",
-                "delayedExecutor",
+                "java/util/concurrent/locks/StampedLock",
+                "readLock",
                 "planned",
                 "Planned",
             ),
@@ -1776,18 +1771,6 @@ mod tests {
                 "getPermission",
                 "URIAndURL",
                 "#942",
-            ),
-            (
-                "java/util/concurrent/Executors",
-                "newSingleThreadScheduledExecutor",
-                "ScheduledExecutors",
-                "#339",
-            ),
-            (
-                "java/util/concurrent/CompletableFuture",
-                "delayedExecutor",
-                "CompletableFuture",
-                "#339",
             ),
             ("java/lang/Class", "getPackage", "ClassMetadata", "#448"),
             (
@@ -1951,7 +1934,6 @@ mod tests {
                 "setURLStreamHandlerFactory",
                 "MissingFromLibrary",
             ),
-            ("java/util/concurrent/ForkJoinPool", "schedule", "ForkJoin"),
         ] {
             let kind = unresolved(owner, member, None);
             assert_eq!(
@@ -1981,13 +1963,11 @@ mod tests {
             security.contains("SecurityManager: left out on purpose. The JDK disabled it too.")
         );
         assert!(!security.contains("0003:"));
-        let fork_join = explain(Some("ForkJoin")).expect("fork/join page exists");
-        assert_eq!(
-            fork_join.matches("Planned: #342.").count(),
-            1,
-            "{fork_join}"
+        let foreign = explain(Some("ForeignMemory")).expect("foreign memory page exists");
+        assert_eq!(foreign.matches("Planned: ").count(), 1, "{foreign}");
+        assert!(
+            foreign.contains("Foreign function and memory API: partly missing. Planned: #379.")
         );
-        assert!(fork_join.contains("Fork/join: partly missing. Planned: #342."));
     }
 
     #[test]
