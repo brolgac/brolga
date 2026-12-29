@@ -1,0 +1,23 @@
+available with a size of 0 -> 0 10 0 7 0 -1 0
+available with a size of 3 -> 3 10 0 7 0 -1 0
+available with a size of 100 -> 100 10 90 7 0 -1 0
+available with a size of 4294967294 -> 2147483647 10 2147483647 7 0 -1 0
+stored, zip64 sizes -1 -1 -> java.util.zip.ZipException: Invalid zip64 extra block size value
+stored, zip64 sizes -1 10 -> java.util.zip.ZipException: Invalid zip64 extra block size value
+stored, zip64 sizes 17 -1 -> java.util.zip.ZipException: Invalid zip64 extra block compressed size value
+stored, zip64 sizes -5 17 -> java.util.zip.ZipException: Invalid zip64 extra block size value
+a directory offset of -1 -> java.util.zip.ZipException: invalid END header (bad central directory offset)
+a directory length of -1 -> java.util.zip.ZipException: invalid END header (bad central directory size)
+a directory offset of -100 -> java.util.zip.ZipException: invalid END header (bad central directory offset)
+a directory length of -100 -> java.util.zip.ZipException: invalid END header (bad central directory size)
+a directory offset of -9223372036854775808 -> java.util.zip.ZipException: invalid END header (bad central directory offset)
+a directory length of -9223372036854775808 -> java.util.zip.ZipException: invalid END header (bad central directory size)
+  read -> java.io.EOFException: null
+  skip -> java.io.EOFException: null
+a local header at 9223372036854775807 and 10 -> 
+  read -> java.io.EOFException: null
+  skip -> java.io.EOFException: null
+a local header at 9223372036854775798 and 10 -> 
+skipped past 2^63 -> 9223372036854775797 -1 0
+the file ends before the entry -> 86 0 -1, on 100 0, back -105 99919 0
+huge extra -> java.lang.IllegalArgumentException: invalid extra field length

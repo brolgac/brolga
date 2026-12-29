@@ -22,16 +22,16 @@ use super::common::{
     assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
     assert_fixture_parity_with_args, assert_fixture_parity_with_stdin,
     assert_native_output_all_modes, assert_same_output, build_fixture_natively,
-    collect_files_with_ext, compile_and_run_classpath, compile_java_stages,
-    compile_program_to_executable_with_opts, fixtures_dir, iso_8859_15_locale_is_installed,
-    java_classpath, javac_with_stdlib, jit_arguments, join_rethrowing, optimizer_runs,
-    run_fixture_natively, run_tool, runtime_staticlib, stdlib_classes, under_asan, under_gc_stress,
-    workspace_root,
+    check_natively_in_all_modes_within, collect_files_with_ext, compile_and_run_classpath,
+    compile_java_stages, compile_program_to_executable_with_opts, fixtures_dir,
+    iso_8859_15_locale_is_installed, java_classpath, javac_with_stdlib, jit_arguments,
+    join_rethrowing, optimizer_runs, run_fixture_natively, run_tool, runtime_staticlib,
+    stdlib_classes, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
     platform::on_linux,
-    test_program::{self, TestProgram},
+    test_program::{self, RunLimits, TestProgram},
 };
 
 #[path = "io/deadline.rs"]
@@ -714,6 +714,100 @@ fn crafted_deflate_streams_decode_as_openjdk_does() {
         workdir.path(),
     );
     assert_class_dir_parity_all_modes(workdir.path(), "InflateStreams", &[], None);
+}
+
+/// One of the zip walks, compiled with the class that writes their archives byte by byte.
+fn zip_fixture_matches_openjdk(class_name: &str, env: &[(&str, &str)]) {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let folder = fixtures_dir().join("packages/zip");
+    compile_java_stages(
+        &[vec![
+            folder.join(format!("{class_name}.java")),
+            folder.join("ZipBytes.java"),
+        ]],
+        workdir.path(),
+    );
+    assert_class_dir_parity_all_modes(workdir.path(), class_name, env, None);
+}
+
+/// Every member of ZipEntry, and the times in headers and extra fields.
+#[test]
+fn zip_entries_match_openjdk() {
+    zip_fixture_matches_openjdk("ZipEntryWalk", &[]);
+}
+
+/// Every method of ZipInputStream on each kind of local header.
+#[test]
+fn zip_input_streams_match_openjdk() {
+    zip_fixture_matches_openjdk("ZipInputStreamWalk", &[]);
+}
+
+/// Every method of ZipFile on each shape of archive, its streams read in turns and from threads.
+#[test]
+fn zip_files_match_openjdk() {
+    let env: &[(&str, &str)] = if under_gc_stress() {
+        &[("ZIP_SMALL", "1")]
+    } else {
+        &[]
+    };
+    zip_fixture_matches_openjdk("ZipFileWalk", env);
+}
+
+/// Two faults in one header, in every combination: the same one is reported.
+#[test]
+fn zip_headers_with_two_faults_report_the_same_one_as_openjdk() {
+    zip_fixture_matches_openjdk("ZipFaultPairs", &[]);
+}
+
+/// Every header field zeroed, maxed and cut out, and the archives cut at every length.
+#[test]
+fn damaged_zip_archives_end_as_on_openjdk() {
+    zip_fixture_matches_openjdk("ZipDamage", &[]);
+}
+
+/// Negative and overflowing sizes, offsets and lengths, which end by ZipFile's, ZipInputStream's
+/// and ZipEntry's own rules.
+#[test]
+fn zip_sizes_and_positions_past_their_types_are_refused() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let folder = fixtures_dir().join("packages/zip");
+    compile_java_stages(
+        &[vec![
+            folder.join("ZipRefused.java"),
+            folder.join("ZipBytes.java"),
+        ]],
+        workdir.path(),
+    );
+    let mut expected = include_str!("../../../../tests/fixtures/packages/zip/ZipRefused.expected");
+    // The extra field that is too long is an array of 2 GiB, which takes address space but, being
+    // all zeros that nothing reads, next to no memory.
+    let limits = RunLimits {
+        address_space_mib: 8192,
+        ..RunLimits::DEFAULT
+    };
+    let mut env: &[(&str, &str)] = &[];
+    // GC stress fills what it frees, so the array would take all of its 2 GiB. It is the last case.
+    if under_gc_stress() {
+        env = &[("ZIP_SMALL", "1")];
+        expected = expected
+            .split_once("huge extra")
+            .expect("the last case is the huge extra field")
+            .0;
+    }
+    check_natively_in_all_modes_within(
+        workdir.path(),
+        "ZipRefused",
+        env,
+        Some(limits),
+        |label, run| {
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout),
+                expected,
+                "{label}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+        },
+    );
 }
 
 #[test]
