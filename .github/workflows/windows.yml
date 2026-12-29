@@ -165,6 +165,9 @@ jobs:
         with:
           name: windows-arm64-programs
           path: pack
+      # The JVM ran in UTC on the Linux runner, and this runner's image is set to Pacific time.
+      - name: Set the time zone to UTC
+        run: tzutil /s UTC
       - name: Run and compare
         run: python experiments/windows-sweep/sweep.py run pack experiments/windows-sweep/known-differences.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
