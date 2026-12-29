@@ -17,7 +17,7 @@ public class InflaterInputStream extends FilterInputStream {
 
     boolean ownsInflater;           // close() ends an inflater that the stream made itself
     private boolean closed;
-    private boolean sawEnd;         // a read or a skip has met -1, which only available() remembers
+    boolean sawEnd;                 // a read or a skip has met -1, which only available() remembers
 
     public InflaterInputStream(InputStream in, Inflater inf, int size) {
         super(in);

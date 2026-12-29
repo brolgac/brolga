@@ -3993,6 +3993,30 @@ fn blocking_queues_serve_waiting_threads_in_order() {
     assert_fixture_parity_all_modes("BlockingQueueThreads", &[]);
 }
 
+/// `ScheduledThreadPoolExecutor`, the factories that make one and `CompletableFuture.delayedExecutor`:
+/// delays, periods, cancellation, the shutdown policies, rejection, the hooks and tasks of the
+/// program's own class.
+#[test]
+fn scheduled_pools_match_openjdk() {
+    assert_fixture_parity_all_modes("ScheduledPools", &[]);
+}
+
+/// `ScheduledThreadPoolExecutor.remove` is called for a cancelled task only while the task waits
+/// in the queue and the pool removes cancelled tasks.
+#[test]
+fn scheduled_pools_remove_cancelled_tasks_only_from_the_queue() {
+    assert_fixture_parity_all_modes("ScheduledRemovals", &[]);
+}
+
+/// Threads wait on a `PriorityBlockingQueue`, a `DelayQueue` and a `LinkedTransferQueue`: takers
+/// are served, run out of time or are interrupted, and hold up none behind them; a taker of a
+/// `DelayQueue` waits for the head and takes an earlier one that comes; and a `transfer` ends when
+/// its element leaves the queue, by whichever method.
+#[test]
+fn unbounded_queues_serve_waiting_threads() {
+    assert_fixture_parity_all_modes("UnboundedQueueThreads", &[]);
+}
+
 /// A producer and a consumer thread pass a million elements through an `ArrayBlockingQueue` and
 /// through a `LinkedBlockingQueue`, in order and with none missing.
 #[test]
@@ -10025,6 +10049,13 @@ fn a_fork_join_pool_shuts_down_and_checks_its_settings_as_openjdk_does() {
 #[test]
 fn fork_join_factories_hooks_and_handlers_are_called_as_openjdk_does() {
     assert_fixture_parity_all_modes("ForkJoinWorkers", &[]);
+}
+
+/// Tasks of a fork/join pool with a delay, a period or a time limit, and what shutting down does
+/// to them.
+#[test]
+fn fork_join_tasks_wait_for_their_time_as_openjdk_does() {
+    assert_fixture_parity_all_modes("ForkJoinDelays", &[]);
 }
 
 /// Overrides on workers, tasks and blockers that throw leave the pool whole.

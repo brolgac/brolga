@@ -10,6 +10,7 @@ A loop such as `for (int i = 0; i < list.size(); i++) list.get(i)` compares the 
 
 1. **A branch answers later comparisons of the same two values.** Behind `if (i < n)`, the comparison `i < n` is true and `i >= n` is false. The compiler uses that wherever the program can only arrive through that branch.
    - The two values have to be the same results of the same reads. When the list's size is read again after a change, or the counter is changed, nothing is assumed.
+   - When the compiler copies a method such as `size()` into a loop, its result gets a second name there. The compiler follows such a name back to the value, so both names count as the same (added 2026-12-29). It does so only where the program can arrive from one place.
    - A comparison with zero is left out when the value is a counter that is never negative: it starts at zero or above, and it only grows by one, behind a test that keeps it below some limit. Until now that limit had to be the length of an array. Any `int` will do, because a number below another `int` can grow by one without overflowing.
    - At most 32 such branches are remembered at a time, so that compiling stays fast.
 2. **Two constant decimal numbers are compared while compiling.** `Math.clamp(x, 0.0, 1.0)` checks that its limits are in order. With fixed limits, the answer is known.
@@ -26,6 +27,13 @@ The game of 0259, 1,300 simulated seconds on one core, medians of five rounds:
 | with change 2 only | not measured | 20.45 s | 317.4 billion |
 | with both | 12.54 s | 20.20 s | 309.8 billion |
 | OpenJDK 25 | 11.62 s | 19.20 s | 197.5 billion |
+
+Following second names was measured on 2026-12-29, together with decision [0263](0263-a-list-loop-inside-inlined-code-gets-its-guarded-copy.md), which had changed the same loops in between. The instructions are from one run on processor 2, the times are medians of three rounds on processor 1:
+
+| | Processor 1 | Instructions, processor 2 |
+| --- | ---: | ---: |
+| with 0263 | 11.57 s | 291.9 billion |
+| and second names followed | 10.95 s | 280.5 billion |
 
 Compiling takes between 0.15% fewer and 0.11% more instructions: hello world 0.13% fewer, exp4j 0.15% fewer, snakeyaml 0.10% more and nbody 0.11% more.
 

@@ -1,7 +1,7 @@
 //! Windows: COFF objects. Another system links them for x86-64 with MinGW-w64's GCC driver and
-//! GNU ld, and for aarch64 with llvm-mingw's Clang driver and LLD. On Windows
-//! the linker is LLD, which comes with brolgac together with the C runtime's objects and
-//! libraries, so that nothing has to be installed.
+//! GNU ld, and for aarch64 with llvm-mingw's Clang driver and LLD. On Windows the linker is LLD.
+//! It comes with brolgac together with the C runtime's objects and libraries, so that nothing has
+//! to be installed. The small archive has no LLD and takes the user's.
 
 use std::{
     collections::BTreeMap,
@@ -30,6 +30,12 @@ const STACK_BYTES: u64 = 16 * 1024 * 1024;
 
 /// The folder of the linker and of what it links in every program, beside the runtime.
 const LINK_FOLDER: &str = "windows-link";
+
+/// The LLD that comes with brolgac, in [`LINK_FOLDER`].
+const OWN_LLD: &str = "rust-lld.exe";
+
+/// The LLD of an LLVM that the user installed, found on `PATH`.
+const USERS_LLD: &str = "ld.lld.exe";
 
 /// The kind of processor a program for Windows runs on.
 #[derive(Clone, Copy)]
@@ -73,15 +79,52 @@ impl Machine {
     }
 }
 
-/// The arguments of the LLD in `folder` for `link` of a program for `machine`. They are what
-/// the GCC driver would give a linker for a static program, with those of
-/// [`Windows::link_arguments`].
+/// Where brolgac keeps [`OWN_LLD`] and what it links in every program.
+fn link_folder() -> Result<PathBuf, CompilerError> {
+    let exe = std::env::current_exe().expect("the running binary has a path");
+    Ok(install::files_dir(&exe)
+        .map_err(|e| CompilerError::Linker(e.to_string()))?
+        .join(LINK_FOLDER))
+}
+
+/// The LLD that links with what is in `folder`: the one there, or the user's.
+fn lld(folder: &Path) -> Command {
+    let own = folder.join(OWN_LLD);
+    if !own.is_file() {
+        return Command::new(USERS_LLD);
+    }
+    let mut command = Command::new(own);
+    // The other one takes its flavor from its name.
+    command.args(["-flavor", "gnu"]);
+    command
+}
+
+/// Why the LLD for `folder` did not start.
+fn lld_not_started(folder: &Path, error: &io::Error) -> CompilerError {
+    let own = folder.join(OWN_LLD);
+    CompilerError::Linker(if own.is_file() {
+        format!(
+            "cannot run the linker that comes with brolgac, {}: {error}. Reinstall brolgac from \
+             its archive",
+            own.display()
+        )
+    } else {
+        format!(
+            "cannot run the linker `{USERS_LLD}`: {error}. There is no {OWN_LLD} in {}, so brolgac \
+             needs LLVM's. Install LLVM and put its `bin` folder on your PATH, or use brolgac's \
+             larger archive for Windows, which has a linker in it",
+            folder.display()
+        )
+    })
+}
+
+/// The arguments of the LLD for `link` of a program for `machine`, with the libraries in
+/// `folder`. They are what the GCC driver would give a linker for a static program, with those
+/// of [`Windows::link_arguments`].
 fn lld_arguments(folder: &Path, link: &Link<'_>, machine: Machine) -> Vec<OsString> {
     let mut search = OsString::from("-L");
     search.push(folder);
     let mut arguments: Vec<OsString> = vec![
-        "-flavor".into(),
-        "gnu".into(),
         "-m".into(),
         machine.emulation().into(),
         "-Bstatic".into(),
@@ -150,11 +193,8 @@ impl Platform for Windows {
             command.args(self.link_arguments(link));
             return Ok(command);
         }
-        let exe = std::env::current_exe().expect("the running binary has a path");
-        let folder = install::files_dir(&exe)
-            .map_err(|e| CompilerError::Linker(e.to_string()))?
-            .join(LINK_FOLDER);
-        let mut command = Command::new(folder.join("rust-lld.exe"));
+        let folder = link_folder()?;
+        let mut command = lld(&folder);
         command.args(lld_arguments(&folder, link, Machine::selected()));
         Ok(command)
     }
@@ -216,10 +256,10 @@ impl Platform for Windows {
 
     fn linker_not_started(&self, error: &io::Error) -> CompilerError {
         if cfg!(windows) {
-            return CompilerError::Linker(format!(
-                "cannot run the linker that comes with brolgac, {LINK_FOLDER}\\rust-lld.exe: \
-                 {error}. Reinstall brolgac from its archive"
-            ));
+            return match link_folder() {
+                Ok(folder) => lld_not_started(&folder, error),
+                Err(no_folder) => no_folder,
+            };
         }
         let install = match super::selected() {
             Target::WindowsArm64 => "it is part of llvm-mingw; put that toolchain's `bin` on PATH",
@@ -277,9 +317,12 @@ fn places_thread_locals(version: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{ffi::OsString, path::Path};
+    use std::{ffi::OsString, fs, io, path::Path};
 
-    use super::{Link, Machine, lld_arguments, places_thread_locals};
+    use super::{
+        Link, Machine, OWN_LLD, USERS_LLD, lld, lld_arguments, lld_not_started,
+        places_thread_locals,
+    };
     use crate::Symbols;
 
     fn lld_arguments_for(machine: Machine) -> Vec<OsString> {
@@ -307,6 +350,25 @@ mod tests {
         assert!(arguments.windows(2).any(|pair| pair == ["-m", "arm64pe"]));
         assert!(!arguments.contains(&"-ladvapi32".into()));
         assert!(arguments.contains(&"-lunwind".into()));
+    }
+
+    #[test]
+    fn the_linker_is_brolgacs_own_or_else_the_users() {
+        let folder = tempfile::tempdir().unwrap();
+        let missing = io::Error::from(io::ErrorKind::NotFound);
+        let command = lld(folder.path());
+        assert_eq!(command.get_program(), USERS_LLD);
+        assert_eq!(command.get_args().count(), 0);
+        let told = lld_not_started(folder.path(), &missing).to_string();
+        assert!(told.contains("Install LLVM"), "{told}");
+
+        let own = folder.path().join(OWN_LLD);
+        fs::write(&own, "").unwrap();
+        let command = lld(folder.path());
+        assert_eq!(command.get_program(), own.as_os_str());
+        assert!(command.get_args().eq(["-flavor", "gnu"]));
+        let told = lld_not_started(folder.path(), &missing).to_string();
+        assert!(told.contains("Reinstall brolgac"), "{told}");
     }
 
     #[test]

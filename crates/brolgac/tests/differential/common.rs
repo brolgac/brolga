@@ -1937,6 +1937,17 @@ pub(crate) fn check_natively_in_all_modes(
     env: &[(&str, &str)],
     accept: impl Fn(&str, &std::process::Output),
 ) {
+    check_natively_in_all_modes_within(folder, class_name, env, None, accept);
+}
+
+/// [`check_natively_in_all_modes`], with limits of the caller's choosing on each run.
+pub(crate) fn check_natively_in_all_modes_within(
+    folder: &Path,
+    class_name: &str,
+    env: &[(&str, &str)],
+    limits: Option<test_program::RunLimits>,
+    accept: impl Fn(&str, &std::process::Output),
+) {
     let mut classes = Vec::new();
     collect_files_with_ext(folder, "class", &mut classes);
     let mut binaries = stdlib_classes().to_vec();
@@ -1947,9 +1958,13 @@ pub(crate) fn check_natively_in_all_modes(
     );
     let jit_inputs = jit_arguments(classes);
     let check = |label: &str, command: &mut Command| {
-        let run = command
-            .envs(env.iter().copied())
-            .test_output(&format!("{class_name} {label}"));
+        command.envs(env.iter().copied());
+        let fixture = format!("{class_name} {label}");
+        let run = match limits {
+            Some(limits) => test_program::run_with_limits(command, &fixture, Stdio::null(), limits)
+                .unwrap_or_else(|limit| panic!("{limit}")),
+            None => command.test_output(&fixture),
+        };
         accept(label, &run);
     };
     for (label, opt) in [

@@ -11,8 +11,9 @@ TARGET is x86_64-pc-windows-gnu, as without it, or aarch64-pc-windows-gnullvm.
 Everything comes from the Rust project's own archives for the pinned toolchain
 (rust-toolchain.toml), at a pinned sha256 each:
 
-  rust-lld.exe       LLD, from the toolchain for MSVC. That one needs only libraries that every
-                     Windows has. The one for MinGW needs two more of GCC's.
+  rust-lld.exe       LLD, from the toolchain for MSVC, which dist.py leaves out of the small
+                     archive. This LLD needs only libraries that every Windows has. The one
+                     for MinGW needs two more of GCC's.
   crt2.o, lib*.a     the MinGW-w64 C runtime and the import libraries of Windows, from the
                      target x86_64-pc-windows-gnu
   libunwind.a        LLVM's, from the target x86_64-pc-windows-gnullvm, in place of GCC's libgcc
@@ -44,6 +45,7 @@ from upstream import Release  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RUST = "1.101.0"
 GNU = "x86_64-pc-windows-gnu"
+LLD = "rust-lld.exe"
 GNULLVM = "x86_64-pc-windows-gnullvm"
 MSVC = "x86_64-pc-windows-msvc"
 ARM64 = "aarch64-pc-windows-gnullvm"
@@ -96,7 +98,10 @@ def members(release, target, folder, names):
     """The contents of the files `names` in `folder` of the component for `target`, by name."""
     if not release.present():
         fail(f"{release.path()} is missing; run scripts/windows_link.py fetch")
-    release.bytes()
+    try:
+        release.bytes()
+    except RuntimeError as changed:
+        fail(f"{changed}")
     inside = f"/lib/rustlib/{target}/{folder}/"
     found = {}
     with tarfile.open(release.path()) as tar:
@@ -122,7 +127,7 @@ def write(out, target=GNU):
     if target == ARM64:
         files = {
             "crt2.o": start.read_bytes(),
-            **members(ARM64_LINKER, ARM64_MSVC, "bin", ["rust-lld.exe"]),
+            **members(ARM64_LINKER, ARM64_MSVC, "bin", [LLD]),
             **members(ARM64_LIBRARIES, ARM64, "lib/self-contained",
                       [f"lib{name}.a" for name in ARM64_LIBRARY_NAMES]),
         }
@@ -132,7 +137,7 @@ def write(out, target=GNU):
     else:
         files = {
             "crt2.o": start.read_bytes(),
-            **members(LINKER, MSVC, "bin", ["rust-lld.exe"]),
+            **members(LINKER, MSVC, "bin", [LLD]),
             **members(LIBRARIES, GNU, "lib/self-contained", [f"lib{name}.a" for name in LIBRARY_NAMES]),
             **members(UNWINDER, GNULLVM, "lib/self-contained", ["libunwind.a"]),
         }

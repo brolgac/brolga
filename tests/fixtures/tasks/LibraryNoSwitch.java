@@ -18,6 +18,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RecursiveTask;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
@@ -497,6 +498,22 @@ public class LibraryNoSwitch {
         System.out.println(ForkJoinPool.commonPool().submit(() -> yielding("common")).get());
     }
 
+    static void delays() throws Exception {
+        ForkJoinPool pool = new ForkJoinPool(1);
+        System.out.println(pool.schedule(() -> yielding(1), 1, TimeUnit.MILLISECONDS).get());
+        System.out.println(pool.submitWithTimeout(() -> yielding(2), 1, TimeUnit.HOURS, t -> yielding(t)).get());
+        pool.scheduleAtFixedRate(() -> yielding(3), 1, 1, TimeUnit.HOURS);
+        pool.shutdown();
+        System.out.println(pool.awaitTermination(1, TimeUnit.HOURS));
+
+        ScheduledThreadPoolExecutor scheduled = new ScheduledThreadPoolExecutor(1);
+        System.out.println(scheduled.schedule(() -> yielding(4), 1, TimeUnit.MILLISECONDS).get());
+        scheduled.scheduleAtFixedRate(() -> yielding(5), 1, 1, TimeUnit.HOURS);
+        scheduled.setRemoveOnCancelPolicy(true);
+        scheduled.shutdown();
+        System.out.println(scheduled.awaitTermination(1, TimeUnit.HOURS));
+    }
+
     public static void main(String[] args) throws Exception {
         Thread other = Thread.ofVirtual().start(() -> {});
         other.join();
@@ -512,5 +529,6 @@ public class LibraryNoSwitch {
         blockingQueues();
         forkJoin();
         counted();
+        delays();
     }
 }

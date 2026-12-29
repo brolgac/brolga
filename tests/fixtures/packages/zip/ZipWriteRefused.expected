@@ -1,0 +1,165 @@
+put a name the charset lacks -> java.lang.IllegalArgumentException: java.nio.charset.UnmappableCharacterException: Input length = 1
+written -> 0
+write -> java.util.zip.ZipException: no current ZIP entry
+the same again -> java.lang.IllegalArgumentException: java.nio.charset.UnmappableCharacterException: Input length = 1
+another, and close -> 118
+finish with a comment the charset lacks -> java.lang.IllegalArgumentException: java.nio.charset.UnmappableCharacterException: Input length = 1
+written -> 98
+finish with a comment the charset lacks -> java.lang.IllegalArgumentException: java.nio.charset.UnmappableCharacterException: Input length = 1
+written -> 98
+finish with another comment -> 218
+finish -> java.io.IOException: sink
+written -> 49
+finish -> java.util.zip.ZipException: the archive could not be written
+written -> 49
+close -> java.util.zip.ZipException: the archive could not be written
+written and closes -> 49 1
+close again -> ok
+header: put -> java.io.IOException: sink
+  size -> 0
+header: write -> ok 0
+  size -> 0
+header: closeEntry -> ok 23
+  size -> 23
+header: finish -> java.util.zip.ZipException: the archive could not be written
+  size -> 23
+header: finish again -> java.util.zip.ZipException: the archive could not be written
+  size -> 23
+header: put another -> ok 54
+  size -> 54
+header: finish after it -> java.util.zip.ZipException: the archive could not be written
+  size -> 54
+header: close -> java.util.zip.ZipException: the archive could not be written
+  size -> 54
+header: closes -> 1
+header: close again -> ok 54
+  size -> 54
+stored data: put -> ok 31
+  size -> 31
+stored data: write -> java.io.IOException: sink
+  size -> 31
+stored data: closeEntry -> java.util.zip.ZipException: invalid entry crc-32 (expected 0x3610a686 but got 0x0)
+  size -> 31
+stored data: finish -> java.util.zip.ZipException: the archive could not be written
+  size -> 31
+stored data: finish again -> java.util.zip.ZipException: the archive could not be written
+  size -> 31
+stored data: put another -> java.util.zip.ZipException: invalid entry crc-32 (expected 0x3610a686 but got 0x0)
+  size -> 31
+stored data: finish after it -> java.util.zip.ZipException: the archive could not be written
+  size -> 31
+stored data: close -> java.util.zip.ZipException: the archive could not be written
+  size -> 31
+stored data: closes -> 1
+stored data: close again -> ok 31
+  size -> 31
+data in write: put -> ok 31
+  size -> 31
+data in write: write -> java.io.IOException: sink
+  size -> 31
+data in write: closeEntry -> ok 99570
+  size -> 99570
+data in write: finish -> java.util.zip.ZipException: the archive could not be written
+  size -> 99570
+data in write: finish again -> java.util.zip.ZipException: the archive could not be written
+  size -> 99570
+data in write: put another -> ok 99601
+  size -> 99601
+data in write: finish after it -> java.util.zip.ZipException: the archive could not be written
+  size -> 99601
+data in write: close -> java.util.zip.ZipException: the archive could not be written
+  size -> 99601
+data in write: closes -> 1
+data in write: close again -> ok 99601
+  size -> 99601
+data in closeEntry: put -> ok 31
+  size -> 31
+data in closeEntry: write -> ok 31
+  size -> 31
+data in closeEntry: closeEntry -> java.io.IOException: sink
+  size -> 31
+data in closeEntry: finish -> java.util.zip.ZipException: the archive could not be written
+  size -> 31
+data in closeEntry: finish again -> java.util.zip.ZipException: the archive could not be written
+  size -> 31
+data in closeEntry: put another -> java.lang.IllegalStateException: Deflater has been closed
+  size -> 31
+data in closeEntry: finish after it -> java.util.zip.ZipException: the archive could not be written
+  size -> 31
+data in closeEntry: close -> java.util.zip.ZipException: the archive could not be written
+  size -> 31
+data in closeEntry: closes -> 1
+data in closeEntry: close again -> ok 31
+  size -> 31
+descriptor: put -> ok 31
+  size -> 31
+descriptor: write -> ok 31
+  size -> 31
+descriptor: closeEntry -> java.io.IOException: sink
+  size -> 38
+descriptor: finish -> java.util.zip.ZipException: the archive could not be written
+  size -> 38
+descriptor: finish again -> java.util.zip.ZipException: the archive could not be written
+  size -> 38
+descriptor: put another -> java.lang.IllegalStateException: Deflater has been closed
+  size -> 38
+descriptor: finish after it -> java.util.zip.ZipException: the archive could not be written
+  size -> 38
+descriptor: close -> java.util.zip.ZipException: the archive could not be written
+  size -> 38
+descriptor: closes -> 1
+descriptor: close again -> ok 38
+  size -> 38
+directory: put -> ok 31
+  size -> 31
+directory: write -> ok 31
+  size -> 31
+directory: closeEntry -> ok 54
+  size -> 54
+directory: finish -> java.io.IOException: sink
+  size -> 54
+directory: finish again -> java.util.zip.ZipException: the archive could not be written
+  size -> 54
+directory: put another -> ok 85
+  size -> 85
+directory: finish after it -> java.util.zip.ZipException: the archive could not be written
+  size -> 85
+directory: close -> java.util.zip.ZipException: the archive could not be written
+  size -> 85
+directory: closes -> 1
+directory: close again -> ok 85
+  size -> 85
+end record: put -> ok 31
+  size -> 31
+end record: write -> ok 31
+  size -> 31
+end record: closeEntry -> ok 54
+  size -> 54
+end record: finish -> java.io.IOException: sink
+  size -> 101
+end record: finish again -> java.util.zip.ZipException: the archive could not be written
+  size -> 101
+end record: put another -> ok 132
+  size -> 132
+end record: finish after it -> java.util.zip.ZipException: the archive could not be written
+  size -> 132
+end record: close -> java.util.zip.ZipException: the archive could not be written
+  size -> 132
+end record: closes -> 1
+end record: close again -> ok 132
+  size -> 132
+finished: finish -> ok 118
+  size -> 118
+finished: put -> java.io.IOException: sink
+  size -> 118
+finished: finish again -> ok 118
+  size -> 118
+finished: close -> ok 118
+  size -> 118
+switched: closeEntry -> ok 82463
+  size -> 82463
+switched: close -> ok 82633
+  size -> 82633
+switched: next entry -> hello
+left over: closeEntry -> java.io.IOException: write beyond end of stream
+  size -> 31

@@ -1,8 +1,8 @@
 name: Windows archive
 
-# Builds brolgac's archive for Windows on Linux, then uses it on Windows with nothing else installed
+# Builds brolgac's archives for Windows on Linux, then uses them on Windows with nothing else installed
 # (scripts/windows_archive_check.py). Started by hand on the commit to try. It publishes nothing: the
-# owner downloads the archive.
+# owner downloads the archives.
 on:
   workflow_dispatch:
 
@@ -44,7 +44,7 @@ jobs:
           retention-days: 14
 
   archive-run:
-    name: use the archive on Windows
+    name: use the archives on Windows
     needs: archive
     runs-on: windows-2025
     timeout-minutes: 30
@@ -58,10 +58,16 @@ jobs:
           path: archive
       - name: Build and run programs with it
         shell: bash
-        run: python scripts/windows_archive_check.py run archive/brolgac-*.zip archive/pack
+        run: |
+          test "$(ls archive/brolgac-*.zip | wc -l)" = 2
+          status=0
+          for archive in archive/brolgac-*.zip; do
+            python scripts/windows_archive_check.py run "$archive" archive/pack || status=1
+          done
+          exit $status
 
   archive-arm64:
-    name: archive for Windows on aarch64
+    name: archives for Windows on aarch64
     if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
@@ -113,7 +119,7 @@ jobs:
           retention-days: 14
 
   archive-arm64-run:
-    name: use the archive on Windows on aarch64
+    name: use the archives on Windows on aarch64
     needs: archive-arm64
     runs-on: windows-11-arm
     timeout-minutes: 30
@@ -130,4 +136,10 @@ jobs:
         run: tzutil /s UTC
       - name: Build and run programs with it
         shell: bash
-        run: python scripts/windows_archive_check.py run archive/brolgac-*.zip archive/pack
+        run: |
+          test "$(ls archive/brolgac-*.zip | wc -l)" = 2
+          status=0
+          for archive in archive/brolgac-*.zip; do
+            python scripts/windows_archive_check.py run "$archive" archive/pack || status=1
+          done
+          exit $status

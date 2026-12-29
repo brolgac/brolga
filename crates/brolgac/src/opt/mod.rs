@@ -132,6 +132,8 @@ impl VerifyCodegen {
 /// whether the link keeps symbols.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OptConfig {
+    /// Project null checking policy, independent of optimization settings.
+    pub null_safety: crate::project::NullSafetyTable,
     /// Keeps the printed `java` and `jrt` IR in `CompileArtifacts`. Printing costs about 5% of
     /// compile time, so only `--dump-ir` and tests that inspect the IR ask for it.
     pub keep_ir_text: bool,
@@ -189,6 +191,7 @@ impl VerifyIr {
 impl OptConfig {
     pub fn all_enabled() -> Self {
         Self {
+            null_safety: crate::project::NullSafetyTable::default(),
             keep_ir_text: false,
             opt_java: true,
             local_promote: true,
@@ -214,6 +217,7 @@ impl OptConfig {
 
     pub fn disabled() -> Self {
         Self {
+            null_safety: crate::project::NullSafetyTable::default(),
             keep_ir_text: false,
             opt_java: false,
             local_promote: false,

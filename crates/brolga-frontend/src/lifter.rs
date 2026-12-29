@@ -4,7 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     borrow::Cow,
     cell::OnceCell,
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
 };
 
 use pliron::{
@@ -31,7 +31,7 @@ use ristretto_classfile::{
 };
 
 use crate::{
-    FrontendError,
+    FrontendError, NullTables,
     access::Access,
     bundles,
     descriptor::{
@@ -75,6 +75,7 @@ use crate::{
     linkage::{EmptySlot, Invoke, Mismatch, emit_empty_slot_stub},
     locking, logging_format, mangle_field_symbol, mangle_method_symbol,
     message_format::{self, MESSAGE_FORMAT, Needs},
+    null_marks,
     null_messages::{self, LocalName, LocalNames, NullAction, NullMessage, Sources},
     regex_calls,
     resolve::package_of,
@@ -200,6 +201,8 @@ enum ClassSlot<'c> {
 struct MethodBodies<'c> {
     /// Library classes first, then program classes, in class path order.
     class_files: Option<Vec<ClassSlot<'c>>>,
+    /// How many of the first class files are inputs; generated ones follow.
+    input_classes: usize,
     /// The original method table length of each input class, excluding appended helpers.
     input_method_counts: Vec<usize>,
     library: Option<&'c LibraryClasses>,
@@ -258,6 +261,309 @@ impl<'c> MethodBodies<'c> {
 }
 
 impl<'c> LiftedProgram<'c> {
+    /// What the null annotations of the program's classes say, for those that the build can
+    /// reach, which are those of `reached` methods, or with `None` all. `own` says whether a
+    /// class is in the project. `None` when the program has no annotation.
+    pub fn null_tables(
+        &self,
+        reached: Option<&dyn Fn(&str) -> bool>,
+        own: &dyn Fn(&str) -> bool,
+    ) -> Result<Option<NullTables>, FrontendError> {
+        let is_library = self.library_classes();
+        let mut files = Vec::new();
+        // The standard library's classes are told by name, so none of its files is parsed here.
+        let names = &self.class_names[..self.bodies.input_classes];
+        for (class, name) in names.iter().enumerate() {
+            if !is_library(name) {
+                files.push(self.bodies.class_file(class)?);
+            }
+        }
+        null_marks::tables(&files, reached, own)
+    }
+
+    /// Checks only reached project methods, using their original bytecode.
+    pub fn null_findings(
+        &self,
+        tables: &NullTables,
+        reached: &dyn Fn(&str) -> bool,
+    ) -> Vec<Finding> {
+        let is_library = self.library_classes();
+        let files: BTreeMap<_, _> = self.class_names[..self.bodies.input_classes]
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| !is_library(name))
+            .map(|(index, name)| {
+                (
+                    name.clone(),
+                    self.bodies
+                        .class_file(index)
+                        .expect("input class remains available"),
+                )
+            })
+            .collect();
+        let mut effective = tables.clone();
+        let failed: FxHashSet<&str> = self
+            .lift_failures
+            .iter()
+            .map(|f| f.symbol.as_str())
+            .collect();
+        for (class, info) in &mut effective.classes {
+            for (key, method) in &mut info.methods {
+                if failed.contains(mangle_method_symbol(class, &key.name, &key.descriptor).as_str())
+                {
+                    method.counted = false;
+                }
+            }
+        }
+
+        let mut bridges = Vec::new();
+        for (class, name) in self.class_names[..self.bodies.input_classes]
+            .iter()
+            .enumerate()
+        {
+            if !tables.classes.contains_key(name)
+                || !self
+                    .metadata
+                    .get(name)
+                    .is_some_and(|c| c.super_name.as_deref() == Some("java/lang/Record"))
+            {
+                continue;
+            }
+            let cf = self
+                .bodies
+                .class_file(class)
+                .expect("input class remains available");
+            for m in &cf.methods {
+                let cp = &cf.constant_pool;
+                if cp
+                    .try_get_utf8(m.name_index)
+                    .expect("method name")
+                    .to_rust_string()
+                    != "equals"
+                {
+                    continue;
+                }
+                let generated = m.attributes.iter().any(|attribute| {
+                    let Attribute::Code { code, .. } = attribute else {
+                        return false;
+                    };
+                    code.iter().any(|instruction| {
+                        let Instruction::Invokedynamic(index) = instruction else {
+                            return false;
+                        };
+                        let Some(Constant::InvokeDynamic {
+                            bootstrap_method_attr_index,
+                            ..
+                        }) = cp.get(*index)
+                        else {
+                            return false;
+                        };
+                        cf.attributes.iter().any(|attribute| {
+                            let Attribute::BootstrapMethods { methods, .. } = attribute else {
+                                return false;
+                            };
+                            let bootstrap = &methods[usize::from(*bootstrap_method_attr_index)];
+                            let (_, index) = cp
+                                .try_get_method_handle(bootstrap.bootstrap_method_ref)
+                                .expect("bootstrap handle");
+                            crate::null_flow::member(cp, *index).0
+                                == "java/lang/runtime/ObjectMethods"
+                        })
+                    })
+                });
+                if generated
+                    && let Some(d) = effective.classes.get_mut(name).and_then(|c| {
+                        c.methods.get_mut(&crate::MethodName {
+                            name: "equals".into(),
+                            descriptor: "(Ljava/lang/Object;)Z".into(),
+                        })
+                    })
+                {
+                    for p in d.parameters.iter_mut().flatten() {
+                        p.levels.fill(crate::Nullness::Unspecified);
+                    }
+                }
+            }
+        }
+
+        for (class, name) in self.class_names[..self.bodies.input_classes]
+            .iter()
+            .enumerate()
+        {
+            if !tables.classes.contains_key(name) {
+                continue;
+            }
+            let cf = self
+                .bodies
+                .class_file(class)
+                .expect("input class remains available");
+            for m in &cf.methods {
+                if !m
+                    .access_flags
+                    .contains(ristretto_classfile::MethodAccessFlags::BRIDGE)
+                {
+                    continue;
+                }
+                let cp = &cf.constant_pool;
+                let key = crate::MethodName {
+                    name: cp
+                        .try_get_utf8(m.name_index)
+                        .expect("bridge name")
+                        .to_rust_string(),
+                    descriptor: cp
+                        .try_get_utf8(m.descriptor_index)
+                        .expect("bridge descriptor")
+                        .to_rust_string(),
+                };
+                for attr in &m.attributes {
+                    if let ristretto_classfile::attributes::Attribute::Code { code, .. } = attr {
+                        for i in code {
+                            if let ristretto_classfile::attributes::Instruction::Invokevirtual(
+                                index,
+                            )
+                            | ristretto_classfile::attributes::Instruction::Invokespecial(
+                                index,
+                            )
+                            | ristretto_classfile::attributes::Instruction::Invokeinterface(
+                                index,
+                                _,
+                            ) = i
+                            {
+                                let (owner, n, d) = crate::null_flow::member(cp, *index);
+                                bridges.push((name.clone(), key.clone(), owner, n, d));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // A bridge chain has at most as many links as there are bridge methods.
+        for _ in 0..bridges.len() {
+            let mut changed = false;
+            for (class, key, owner, n, d) in &bridges {
+                if let Some(target) =
+                    crate::null_flow::method_decl(&effective, &self.metadata, owner, n, d).cloned()
+                    && let Some(bridge) = effective
+                        .classes
+                        .get_mut(class)
+                        .and_then(|c| c.methods.get_mut(key))
+                    && (bridge.parameters != target.parameters || bridge.returns != target.returns)
+                {
+                    bridge.parameters = target.parameters;
+                    bridge.returns = target.returns;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let helpers = crate::null_flow::helpers(&files, &self.metadata, &|owner, name, desc| {
+            let symbol = mangle_method_symbol(owner, name, desc);
+            reached(&symbol) && !failed.contains(symbol.as_str())
+        });
+        let blocked = crate::null_flow::blocked_captures(&files);
+        // Each round carries one level through the acyclic creation graph.
+        // Cyclic capture dependencies remain unspecified.
+        let mut capture_facts = crate::null_flow::CaptureFacts::new();
+        let bound = files.values().map(|cf| cf.methods.len()).sum::<usize>();
+        let mut settled = false;
+        for _ in 0..=bound {
+            let mut found = crate::null_flow::CaptureFacts::new();
+            for (class, name) in self.class_names[..self.bodies.input_classes]
+                .iter()
+                .enumerate()
+            {
+                if !effective.classes.get(name).is_some_and(|c| {
+                    c.methods
+                        .values()
+                        .any(|m| m.counted && m.code == crate::CodeStatus::Checked)
+                }) {
+                    continue;
+                }
+                let cf = self
+                    .bodies
+                    .class_file(class)
+                    .expect("input class available");
+                for method in &cf.methods {
+                    let cp = &cf.constant_pool;
+                    let n = cp
+                        .try_get_utf8(method.name_index)
+                        .expect("method name")
+                        .to_rust_string();
+                    let d = cp
+                        .try_get_utf8(method.descriptor_index)
+                        .expect("method descriptor")
+                        .to_rust_string();
+                    if reached(&mangle_method_symbol(name, &n, &d)) {
+                        crate::null_flow::check(
+                            cf,
+                            method,
+                            &effective,
+                            &self.metadata,
+                            &files,
+                            &capture_facts,
+                            &mut found,
+                            &helpers,
+                        );
+                    }
+                }
+            }
+            found.retain(|key, _| !blocked.contains(key));
+            if found == capture_facts {
+                settled = true;
+                break;
+            }
+            capture_facts = found;
+        }
+        if !settled {
+            // An unrecognized creation pattern supplies no capture facts.
+            capture_facts.clear();
+        }
+        let tables = &effective;
+        let mut findings = Vec::new();
+        for (class, name) in self.class_names[..self.bodies.input_classes]
+            .iter()
+            .enumerate()
+        {
+            let Some(info) = tables.classes.get(name) else {
+                continue;
+            };
+            if !info
+                .methods
+                .values()
+                .any(|m| m.counted && m.code == crate::CodeStatus::Checked)
+            {
+                continue;
+            }
+            let cf = self.bodies.loaded_class_file(class);
+            for method in &cf.methods {
+                let cp = &cf.constant_pool;
+                let n = cp
+                    .try_get_utf8(method.name_index)
+                    .expect("method name")
+                    .to_rust_string();
+                let d = cp
+                    .try_get_utf8(method.descriptor_index)
+                    .expect("method descriptor")
+                    .to_rust_string();
+                if reached(&mangle_method_symbol(name, &n, &d)) {
+                    findings.extend(crate::null_flow::check(
+                        cf,
+                        method,
+                        tables,
+                        &self.metadata,
+                        &files,
+                        &capture_facts,
+                        &mut BTreeMap::new(),
+                        &helpers,
+                    ));
+                }
+            }
+        }
+        findings
+    }
+
     /// Releases parsed input and generated class files after lifting and bytecode inspection are
     /// complete. Metadata, cataloguing, concrete method membership and lifted IR stay available.
     pub fn release_class_files(&mut self) {
@@ -1029,6 +1335,7 @@ fn load_program<'c>(
         program.push(cf);
     }
     let class_files = program;
+    let input_classes = facts.len();
     // Only the program's own files: the library names no lambda class.
     let mut mentioned = FxHashSet::default();
     for cf in replacements.iter().map(|(_, cf)| cf).chain(&class_files) {
@@ -1237,6 +1544,7 @@ fn load_program<'c>(
                     .chain(class_files.into_iter().map(ClassSlot::Parsed))
                     .collect()
             }),
+            input_classes,
             input_method_counts,
             library,
             lambdas,

@@ -5925,13 +5925,11 @@ fn explanation_selectors_cover_missing_calls_beyond_the_status_probes() {
     for cause in [
         "HijrahCalendar",
         "URIAndURL",
-        "ScheduledExecutors",
-        "CompletableFuture",
+        "ConcurrencyExtras",
         "ClassLookup",
         "MethodHandles",
         "RuntimeBytecode",
         "MissingFromLibrary",
-        "ForkJoin",
         "ProcessExecution",
     ] {
         assert!(
@@ -5945,7 +5943,7 @@ fn explanation_selectors_cover_missing_calls_beyond_the_status_probes() {
     );
     let text = report.format_text();
     assert!(text.contains("See #104"), "{text}");
-    assert!(text.contains("Planned: #339"), "{text}");
+    assert!(text.contains("Planned: #352"), "{text}");
     assert!(!text.contains("#501"), "{text}");
 }
 

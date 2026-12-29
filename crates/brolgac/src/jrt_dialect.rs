@@ -2886,14 +2886,16 @@ impl JrtGlobalAddrOp {
 }
 
 /// Interface dispatch through `jrt_itable_lookup(receiver, iface_meta, slot)` + `call_indirect`.
-/// The lookup throws for a receiver that does not implement the interface.
+/// The lookup throws for a receiver that does not implement the interface. A call whose receiver
+/// is proven to implement it, or to be null, reads the receiver's itable without a test.
 #[pliron_op(
     name = "jrt.itable_call",
-    format = "`iface` $jrt_itable_meta `slot` $jrt_itable_slot $jrt_itable_check `(` operands(CharSpace(`,`)) `)`",
+    format = "`iface` $jrt_itable_meta `slot` $jrt_itable_slot $jrt_itable_check $jrt_itable_entry `(` operands(CharSpace(`,`)) `)`",
     attributes = (
         jrt_itable_meta: StringAttr,
         jrt_itable_slot: IntegerAttr,
         jrt_itable_check: StringAttr,
+        jrt_itable_entry: StringAttr,
     ),
     verifier = "succ",
 )]
@@ -2923,7 +2925,18 @@ impl JrtITableCallOp {
             ),
         );
         op.set_attr_jrt_itable_check(ctx, StringAttr::new("checked".to_owned()));
+        op.set_attr_jrt_itable_entry(ctx, StringAttr::new("tested".to_owned()));
         op
+    }
+
+    /// Whether the receiver is proven to implement the interface or to be null.
+    pub fn is_entry_proven(&self, ctx: &Context) -> bool {
+        self.get_attr_jrt_itable_entry(ctx)
+            .is_some_and(|s| s.as_str() == "proven")
+    }
+
+    pub fn set_entry_proven(&self, ctx: &mut Context) {
+        self.set_attr_jrt_itable_entry(ctx, StringAttr::new("proven".to_owned()));
     }
 
     /// The symbol of the interface's `ClassMeta`.

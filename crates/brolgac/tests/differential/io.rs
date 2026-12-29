@@ -22,16 +22,16 @@ use super::common::{
     assert_fixture_parity_all_modes, assert_fixture_parity_keeping_ir,
     assert_fixture_parity_with_args, assert_fixture_parity_with_stdin,
     assert_native_output_all_modes, assert_same_output, build_fixture_natively,
-    collect_files_with_ext, compile_and_run_classpath, compile_java_stages,
-    compile_program_to_executable_with_opts, fixtures_dir, iso_8859_15_locale_is_installed,
-    java_classpath, javac_with_stdlib, jit_arguments, join_rethrowing, optimizer_runs,
-    run_fixture_natively, run_tool, runtime_staticlib, stdlib_classes, under_asan, under_gc_stress,
-    workspace_root,
+    check_natively_in_all_modes_within, collect_files_with_ext, compile_and_run_classpath,
+    compile_java_stages, compile_program_to_executable_with_opts, fixtures_dir,
+    iso_8859_15_locale_is_installed, java_classpath, javac_with_stdlib, jit_arguments,
+    join_rethrowing, optimizer_runs, run_fixture_natively, run_tool, runtime_staticlib,
+    stdlib_classes, under_asan, under_gc_stress, workspace_root,
 };
 use crate::{
     oracle,
     platform::on_linux,
-    test_program::{self, TestProgram},
+    test_program::{self, RunLimits, TestProgram},
 };
 
 #[path = "io/deadline.rs"]
@@ -714,6 +714,153 @@ fn crafted_deflate_streams_decode_as_openjdk_does() {
         workdir.path(),
     );
     assert_class_dir_parity_all_modes(workdir.path(), "InflateStreams", &[], None);
+}
+
+/// One of the zip walks, compiled with the class that writes their archives byte by byte.
+fn zip_fixture_matches_openjdk(class_name: &str, env: &[(&str, &str)]) {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let folder = fixtures_dir().join("packages/zip");
+    compile_java_stages(
+        &[vec![
+            folder.join(format!("{class_name}.java")),
+            folder.join("ZipBytes.java"),
+        ]],
+        workdir.path(),
+    );
+    assert_class_dir_parity_all_modes(workdir.path(), class_name, env, None);
+}
+
+/// Every member of ZipEntry, and the times in headers and extra fields.
+#[test]
+fn zip_entries_match_openjdk() {
+    zip_fixture_matches_openjdk("ZipEntryWalk", &[]);
+}
+
+/// Every method of ZipInputStream on each kind of local header.
+#[test]
+fn zip_input_streams_match_openjdk() {
+    zip_fixture_matches_openjdk("ZipInputStreamWalk", &[]);
+}
+
+/// Every method of ZipFile on each shape of archive, its streams read in turns and from threads.
+#[test]
+fn zip_files_match_openjdk() {
+    let env: &[(&str, &str)] = if under_gc_stress() {
+        &[("ZIP_SMALL", "1")]
+    } else {
+        &[]
+    };
+    zip_fixture_matches_openjdk("ZipFileWalk", env);
+}
+
+/// Two faults in one header, in every combination: the same one is reported.
+#[test]
+fn zip_headers_with_two_faults_report_the_same_one_as_openjdk() {
+    zip_fixture_matches_openjdk("ZipFaultPairs", &[]);
+}
+
+/// A subclass is asked for the entry once its name is read, also where the header is then refused.
+#[test]
+fn zip_headers_are_refused_after_the_entry_is_made_as_on_openjdk() {
+    zip_fixture_matches_openjdk("ZipHeaderOrder", &[]);
+}
+
+/// The bytes ZipOutputStream writes for each kind of entry, read back by both readers.
+#[test]
+fn zip_archives_are_written_byte_for_byte_as_on_openjdk() {
+    zip_fixture_matches_openjdk("ZipWriteBytes", &[]);
+}
+
+/// Every order of calls on a ZipOutputStream that can go wrong, and an output that fails.
+#[test]
+fn zip_output_stream_calls_match_openjdk() {
+    zip_fixture_matches_openjdk("ZipWriteCalls", &[]);
+}
+
+/// One read of a stored entry that follows a deflated one.
+#[test]
+fn zip_stored_entries_are_read_in_the_same_pieces_as_on_openjdk() {
+    zip_fixture_matches_openjdk("ZipStoredReads", &[]);
+}
+
+/// Every header field zeroed, maxed and cut out, and the archives cut at every length.
+#[test]
+fn damaged_zip_archives_end_as_on_openjdk() {
+    zip_fixture_matches_openjdk("ZipDamage", &[]);
+}
+
+/// Negative and overflowing sizes, offsets and lengths, which end by ZipFile's, ZipInputStream's
+/// and ZipEntry's own rules.
+#[test]
+fn zip_sizes_and_positions_past_their_types_are_refused() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let folder = fixtures_dir().join("packages/zip");
+    compile_java_stages(
+        &[vec![
+            folder.join("ZipRefused.java"),
+            folder.join("ZipBytes.java"),
+        ]],
+        workdir.path(),
+    );
+    let mut expected = include_str!("../../../../tests/fixtures/packages/zip/ZipRefused.expected");
+    // The extra field that is too long is an array of 2 GiB, which takes address space but, being
+    // all zeros that nothing reads, next to no memory.
+    let limits = RunLimits {
+        address_space_mib: 8192,
+        ..RunLimits::DEFAULT
+    };
+    let mut env: &[(&str, &str)] = &[];
+    // GC stress fills what it frees, so the array would take all of its 2 GiB. It is the last case.
+    if under_gc_stress() {
+        env = &[("ZIP_SMALL", "1")];
+        expected = expected
+            .split_once("huge extra")
+            .expect("the last case is the huge extra field")
+            .0;
+    }
+    check_natively_in_all_modes_within(
+        workdir.path(),
+        "ZipRefused",
+        env,
+        Some(limits),
+        |label, run| {
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout),
+                expected,
+                "{label}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+        },
+    );
+}
+
+/// Where a failed call leaves less behind than on the JVM, at each place the output can fail.
+#[test]
+fn zip_archives_hold_nothing_of_a_failed_call() {
+    let workdir = TempDir::new().expect("failed to create temp dir");
+    let folder = fixtures_dir().join("packages/zip");
+    compile_java_stages(
+        &[vec![
+            folder.join("ZipWriteRefused.java"),
+            folder.join("ZipBytes.java"),
+        ]],
+        workdir.path(),
+    );
+    let expected = include_str!("../../../../tests/fixtures/packages/zip/ZipWriteRefused.expected");
+    check_natively_in_all_modes_within(
+        workdir.path(),
+        "ZipWriteRefused",
+        &[],
+        None,
+        |label, run| {
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout),
+                expected,
+                "{label}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+        },
+    );
 }
 
 #[test]
@@ -3012,11 +3159,13 @@ fn a_disabled_scheme_is_not_used_with_a_proxy_as_on_openjdk() {
 }
 
 /// Answers each request, and ends or resets a connection a moment after a path ending in `/one`.
-/// `arrivals` hears each request's connection and path.
-fn ending_peer(listener: TcpListener, arrivals: mpsc::Sender<(usize, String)>) {
+/// It then puts a file named after the path's number into `ended`. `arrivals` hears each request's
+/// connection and path.
+fn ending_peer(listener: TcpListener, arrivals: mpsc::Sender<(usize, String)>, ended: &Path) {
     for (connection, socket) in listener.incoming().enumerate() {
         let socket = socket.expect("accept at the peer");
         let arrivals = arrivals.clone();
+        let ended = ended.to_owned();
         thread::spawn(move || {
             let mut from = BufReader::new(socket);
             while let Some(request) = read_request(&mut from) {
@@ -3029,11 +3178,14 @@ fn ending_peer(listener: TcpListener, arrivals: mpsc::Sender<(usize, String)>) {
                 from.get_mut()
                     .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
                     .expect("answer at the peer");
-                if path.ends_with("/one") {
+                if let Some(cell) = path.strip_suffix("/one") {
                     thread::sleep(Duration::from_millis(50));
                     if path.contains("/reset/") {
                         reset_on_close(from.get_ref());
                     }
+                    drop(from);
+                    let number = cell.rsplit('/').next().expect("a path has a number");
+                    fs::write(ended.join(number), "").expect("say that the connection ended");
                     return;
                 }
             }
@@ -3071,18 +3223,22 @@ fn a_kept_connection_that_ended_unread_is_replaced_as_on_openjdk() {
             .port()
             .to_string();
         let (seen, arrivals) = mpsc::channel();
-        thread::spawn(move || ending_peer(listener, seen));
+        let ended = TempDir::new().expect("create a temp dir");
+        let into = ended.path().to_owned();
+        thread::spawn(move || ending_peer(listener, seen, &into));
         let output = if jvm {
             oracle::java()
                 .arg("-cp")
                 .arg(folder.path())
                 .arg("UrlHttpEnded")
                 .arg(&port)
+                .arg(ended.path())
                 .output()
                 .expect("run the fixture on the JVM")
         } else {
             Command::new(&program)
                 .arg(&port)
+                .arg(ended.path())
                 .test_output("UrlHttpEnded")
         };
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();

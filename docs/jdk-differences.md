@@ -44,13 +44,11 @@ A program that uses a missing class or member does not build, and the compiler n
 | Key derivation function API | [#471](https://github.com/brolgac/brolga/issues/471) |
 | KEM and quantum-resistant algorithms | [#471](https://github.com/brolgac/brolga/issues/471) |
 | Module path | [#472](https://github.com/brolgac/brolga/issues/472) |
-| `java.util.zip` archives | [#398](https://github.com/brolgac/brolga/issues/398) |
 | `java.util.jar` | [#423](https://github.com/brolgac/brolga/issues/423) |
 | `Package` | [#448](https://github.com/brolgac/brolga/issues/448) |
 | `java.nio.channels` and direct buffers | [#51](https://github.com/brolgac/brolga/issues/51) |
 | `java.sql` | [#112](https://github.com/brolgac/brolga/issues/112) |
-| Scheduled executors | [#339](https://github.com/brolgac/brolga/issues/339) |
-| `CyclicBarrier`, `Phaser`, `StampedLock` and similar classes | [#350](https://github.com/brolgac/brolga/issues/350), [#351](https://github.com/brolgac/brolga/issues/351), [#352](https://github.com/brolgac/brolga/issues/352) |
+| `CyclicBarrier`, `Phaser`, `StampedLock` and similar classes | [#350](https://github.com/brolgac/brolga/issues/350), [#352](https://github.com/brolgac/brolga/issues/352) |
 | Logging configuration and file handlers | [#180](https://github.com/brolgac/brolga/issues/180) |
 | Starting other programs | [#424](https://github.com/brolgac/brolga/issues/424) |
 | `BreakIterator`, `Collator` and `Normalizer` | [#426](https://github.com/brolgac/brolga/issues/426) |

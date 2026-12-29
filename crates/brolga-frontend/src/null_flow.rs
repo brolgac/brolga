@@ -1,0 +1,2839 @@
+//! Intraprocedural null checking of original bytecode, before any optimization.
+use crate::{
+    Finding, FindingKind, FindingLocation, MethodName, ProgramMetadata,
+    descriptor::{JvmType, parse_method_descriptor},
+    finding::{CodeOffsets, extract_line_table, lookup_source_line},
+    null_marks::{CodeStatus, Declared, NullTables, Nullness},
+};
+use ristretto_classfile::{
+    ClassFile, Constant, ConstantPool, Method, MethodAccessFlags,
+    attributes::{Attribute, Instruction},
+};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Null,
+    NonNull,
+    Maybe,
+    Unknown,
+}
+impl State {
+    fn join(self, other: Self) -> Self {
+        if self == other {
+            self
+        } else if matches!(self, Self::Null | Self::Maybe)
+            || matches!(other, Self::Null | Self::Maybe)
+        {
+            Self::Maybe
+        } else {
+            Self::Unknown
+        }
+    }
+    fn bad(self) -> bool {
+        matches!(self, Self::Null | Self::Maybe)
+    }
+}
+/// How a field's value was last shown not to be null.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Proof {
+    Tested,
+    Set,
+    Either,
+}
+impl Proof {
+    fn join(self, other: Self) -> Self {
+        if self == other { self } else { Self::Either }
+    }
+}
+/// What ended that. Where paths differ, the first in this order is named.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Cause {
+    Call,
+    /// The instruction that may initialize a class.
+    FirstUse(usize),
+    /// The same, for a class whose initialization isn't tracked.
+    Use(usize),
+    Synchronized,
+    Write,
+    Handler,
+}
+/// What a message can say of a field of one object: how it was shown not to be null, and
+/// what has ended that since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct History {
+    ended: Option<Cause>,
+    proof: Proof,
+}
+impl History {
+    /// Where only one path has ended it, that path alone gives the words.
+    fn join(self, other: Self) -> Self {
+        match (self.ended, other.ended) {
+            (Some(_), None) => self,
+            (None, Some(_)) => other,
+            (mine, theirs) => Self {
+                ended: mine.into_iter().chain(theirs).min(),
+                proof: self.proof.join(other.proof),
+            },
+        }
+    }
+}
+/// By receiver identity, which is 0 for a static field, and field.
+type Histories = BTreeMap<(usize, usize), History>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Value {
+    state: State,
+    alias: usize,
+    origin: Option<usize>,
+    levels: Vec<Nullness>,
+    predicate: Option<usize>,
+    predicate_state: Option<State>,
+    pattern_switch: bool,
+    constant: Option<bool>,
+    boolean: bool,
+    /// Only for messages: a test or assignment that still holds, or what ended one.
+    /// At most one of the two is present.
+    proof: Option<Proof>,
+    lapse: Option<(Cause, Proof)>,
+    parameter: Option<usize>,
+    zero: Vec<usize>,
+    nonzero: Vec<usize>,
+}
+impl Value {
+    fn unknown() -> Self {
+        Self {
+            state: State::Unknown,
+            alias: 0,
+            origin: None,
+            levels: vec![],
+            predicate: None,
+            predicate_state: None,
+            pattern_switch: false,
+            constant: None,
+            boolean: false,
+            proof: None,
+            lapse: None,
+            parameter: None,
+            zero: vec![],
+            nonzero: vec![],
+        }
+    }
+}
+type FieldKey = (String, String, String);
+#[derive(Default)]
+struct Fields {
+    captures: BTreeMap<FieldKey, usize>,
+    receiver: Option<usize>,
+    cache: BTreeMap<FieldKey, Vec<usize>>,
+    mutable: Vec<usize>,
+    /// The `volatile` fields, which another thread may change at any time.
+    volatile: BTreeSet<FieldKey>,
+    /// The cache slots of each ordinary field, in the order that histories number them.
+    ordinary: Vec<Vec<usize>>,
+    initialized: BTreeMap<String, usize>,
+    /// The method's class and those superclasses whose use can't run or wait for code.
+    known: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Frame {
+    locals: Vec<Value>,
+    stack: Vec<Value>,
+    histories: Histories,
+}
+impl Value {
+    /// A proof holds where both paths have one. A lost proof comes from the paths that lost
+    /// it, and is dropped where the other path's value may be null for another reason.
+    /// Both values still have their states from before the join.
+    fn join_history(&mut self, other: &Self) {
+        self.lapse = match (self.lapse, other.lapse) {
+            (Some((a, p)), Some((b, q))) => Some((a.min(b), p.join(q))),
+            (Some(lapse), None) if !other.state.bad() => Some(lapse),
+            (None, Some(lapse)) if !self.state.bad() => Some(lapse),
+            _ => None,
+        };
+        self.proof = self.proof.zip(other.proof).map(|(a, b)| a.join(b));
+    }
+    /// `boolean`, `byte`, `char` and `short` returns and fields keep only the low bits
+    /// (JVMS `ireturn`, `putfield`). For a `boolean` that isn't known to be 0 or 1, a result
+    /// of 1 still means that the number wasn't zero; a result of 0 means nothing.
+    fn narrow_to(&mut self, ty: &JvmType) {
+        match ty {
+            JvmType::Boolean if !self.boolean => {
+                self.zero.clear();
+                if self.constant != Some(false) {
+                    self.constant = None;
+                }
+                self.boolean = true;
+                self.alias = 0;
+            }
+            JvmType::Byte | JvmType::Char | JvmType::Short if !self.boolean => {
+                *self = Self::unknown();
+            }
+            _ => {}
+        }
+    }
+    fn rebase(&mut self, offset: usize) {
+        if self.alias != 0 {
+            self.alias += offset;
+        }
+        if let Some(alias) = &mut self.predicate {
+            *alias += offset;
+        }
+        for alias in self.zero.iter_mut().chain(&mut self.nonzero) {
+            *alias += offset;
+        }
+    }
+}
+impl Fields {
+    fn initialize(&self, frame: &mut Frame, owner: &str, pc: usize) {
+        if self.known.contains(owner) {
+            return;
+        }
+        let slot = self.initialized.get(owner).copied();
+        if !slot.is_some_and(|slot| frame.locals[slot].state == State::NonNull) {
+            let cause = if slot.is_some() {
+                Cause::FirstUse(pc)
+            } else {
+                Cause::Use(pc)
+            };
+            self.invalidate(frame, cause);
+            if let Some(slot) = slot {
+                frame.locals[slot].state = State::NonNull;
+            }
+        }
+    }
+    /// Notes what the cache holds: a proof that still stands, or a test that found null.
+    fn record(&self, frame: &mut Frame) {
+        for (field, slots) in self.ordinary.iter().enumerate() {
+            for &slot in slots {
+                let value = &frame.locals[slot + 1];
+                if value.alias == 0 {
+                    continue;
+                }
+                let key = (frame.locals[slot].alias, field);
+                if let Some(proof) = value.proof {
+                    frame.histories.insert(key, History { ended: None, proof });
+                } else if value.state == State::Null {
+                    frame.histories.remove(&key);
+                }
+            }
+        }
+    }
+    /// Forgets every ordinary field.
+    fn invalidate(&self, frame: &mut Frame, cause: Cause) {
+        self.record(frame);
+        for history in frame.histories.values_mut() {
+            history.ended.get_or_insert(cause);
+        }
+        for &slot in &self.mutable {
+            frame.locals[slot] = Value::unknown();
+            frame.locals[slot + 1] = Value::unknown();
+        }
+    }
+    /// A write ends what is known about the field for every receiver.
+    fn store(&self, frame: &mut Frame, key: &FieldKey, receiver: usize, value: Value) {
+        let Some(slots) = self.cache.get(key) else {
+            return;
+        };
+        let field = slots
+            .first()
+            .and_then(|first| self.ordinary.iter().position(|s| s.first() == Some(first)));
+        self.record(frame);
+        if let Some(field) = field {
+            for ((_, of), history) in &mut frame.histories {
+                if *of == field {
+                    history.ended.get_or_insert(Cause::Write);
+                }
+            }
+            if let Some(proof) = value.proof {
+                frame
+                    .histories
+                    .insert((receiver, field), History { ended: None, proof });
+            } else {
+                frame.histories.remove(&(receiver, field));
+            }
+        }
+        for &slot in slots {
+            frame.locals[slot] = Value::unknown();
+            frame.locals[slot + 1] = Value::unknown();
+        }
+        if let Some(&first) = slots.first() {
+            frame.locals[first].alias = receiver;
+            frame.locals[first + 1] = value;
+        }
+    }
+    /// The field's value: the cached one, or else `fresh`, which is then cached.
+    fn load(
+        &self,
+        frame: &mut Frame,
+        key: &FieldKey,
+        receiver: Option<usize>,
+        mut fresh: Value,
+    ) -> Value {
+        let Some(slots) = self.cache.get(key) else {
+            return fresh;
+        };
+        // A static field has no receiver.
+        if let Some(&slot) = slots.iter().find(|&&slot| {
+            frame.locals[slot + 1].alias != 0
+                && receiver.is_none_or(|r| r != 0 && frame.locals[slot].alias == r)
+        }) {
+            return frame.locals[slot + 1].clone();
+        }
+        // Nothing is said of a receiver without an identity.
+        if receiver != Some(0)
+            && let Some(field) = slots
+                .first()
+                .and_then(|first| self.ordinary.iter().position(|s| s.first() == Some(first)))
+        {
+            fresh.lapse = frame
+                .histories
+                .get(&(receiver.unwrap_or(0), field))
+                .and_then(|h| Some((h.ended?, h.proof)));
+        }
+        if let Some(&slot) = slots
+            .iter()
+            .find(|&&slot| frame.locals[slot + 1].alias == 0)
+        {
+            frame.locals[slot] = Value {
+                alias: receiver.unwrap_or(0),
+                ..Value::unknown()
+            };
+            frame.locals[slot + 1] = fresh.clone();
+        }
+        fresh
+    }
+}
+impl Frame {
+    fn values(&mut self) -> impl Iterator<Item = &mut Value> {
+        self.locals.iter_mut().chain(&mut self.stack)
+    }
+    fn fresh(&self, state: State, origin: Option<usize>) -> Value {
+        Value {
+            state,
+            origin,
+            alias: self
+                .locals
+                .iter()
+                .chain(&self.stack)
+                .flat_map(|v| {
+                    std::iter::once(v.alias)
+                        .chain(v.predicate)
+                        .chain(v.zero.iter().copied())
+                        .chain(v.nonzero.iter().copied())
+                })
+                .chain(
+                    self.histories
+                        .keys()
+                        .next_back()
+                        .map(|&(receiver, _)| receiver),
+                )
+                .max()
+                .unwrap_or(0)
+                + 1,
+            ..Value::unknown()
+        }
+    }
+    fn pop(&mut self) -> Value {
+        self.stack
+            .pop()
+            .expect("verified bytecode has its operands")
+    }
+    /// What a test found. A completed use proves as much, but is no test: see `used`.
+    fn narrow(&mut self, alias: usize, state: State) {
+        if alias != 0 {
+            for v in self.values() {
+                if v.alias == alias {
+                    v.state = state;
+                    v.proof = (state == State::NonNull).then_some(Proof::Tested);
+                    v.lapse = None;
+                }
+            }
+        }
+    }
+    fn used(&mut self, alias: usize) {
+        if alias != 0 {
+            for v in self.values().filter(|v| v.alias == alias) {
+                v.state = State::NonNull;
+            }
+        }
+    }
+    fn canonicalize(&mut self) {
+        let mut ids = BTreeMap::new();
+        for v in self.locals.iter().chain(&self.stack) {
+            // A direct instanceof test still needs its consumed reference's identity.
+            for alias in std::iter::once(v.alias)
+                .chain(v.predicate)
+                .chain(v.zero.iter().copied())
+                .chain(v.nonzero.iter().copied())
+                .filter(|a| *a != 0)
+            {
+                let next = ids.len() + 1;
+                ids.entry(alias).or_insert(next);
+            }
+        }
+        for v in self.values() {
+            v.alias = ids.get(&v.alias).copied().unwrap_or(0);
+            v.predicate = v.predicate.and_then(|p| ids.get(&p).copied());
+            for facts in [&mut v.zero, &mut v.nonzero] {
+                *facts = facts.iter().filter_map(|p| ids.get(p).copied()).collect();
+                facts.sort_unstable();
+                facts.dedup();
+            }
+            if v.predicate.is_none() {
+                v.predicate_state = None;
+            }
+        }
+        // A receiver that no value holds any more can't be asked about again.
+        self.histories = std::mem::take(&mut self.histories)
+            .into_iter()
+            .filter_map(|((receiver, field), history)| {
+                let receiver = if receiver == 0 {
+                    0
+                } else {
+                    *ids.get(&receiver)?
+                };
+                Some(((receiver, field), history))
+            })
+            .collect();
+    }
+    fn join(&mut self, other: &Self) -> bool {
+        assert_eq!(
+            self.stack.len(),
+            other.stack.len(),
+            "verified stack heights agree"
+        );
+        let old = self.clone();
+        let left: Vec<_> = self.locals.iter().chain(&self.stack).cloned().collect();
+        let right: Vec<_> = other.locals.iter().chain(&other.stack).cloned().collect();
+        let mut ids = BTreeMap::new();
+        let predicates: Vec<_> = self
+            .locals
+            .iter()
+            .chain(&self.stack)
+            .zip(other.locals.iter().chain(&other.stack))
+            .map(|(v, w)| v.predicate.zip(w.predicate))
+            .collect();
+        for (v, w) in self.values().zip(other.locals.iter().chain(&other.stack)) {
+            let left_bad = v.state.bad();
+            let right_bad = w.state.bad();
+            v.join_history(w);
+            v.state = v.state.join(w.state);
+            v.origin = if left_bad && !right_bad {
+                v.origin
+            } else if right_bad && !left_bad {
+                w.origin
+            } else {
+                match (v.origin, w.origin) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    _ => None,
+                }
+            };
+            if v.levels != w.levels {
+                v.levels.clear();
+            }
+            let pair = (v.alias, w.alias);
+            let next = ids.len() + 1;
+            v.alias = if pair.0 == 0 || pair.1 == 0 {
+                0
+            } else {
+                *ids.entry(pair).or_insert(next)
+            };
+            v.pattern_switch &= w.pattern_switch;
+            v.boolean &= w.boolean;
+            if v.parameter != w.parameter {
+                v.parameter = None;
+            }
+            v.constant = if v.constant == w.constant {
+                v.constant
+            } else {
+                None
+            };
+            // Boolean predicates are consumed directly by the following conditional branch.
+            v.predicate_state = v
+                .predicate_state
+                .zip(w.predicate_state)
+                .map(|(a, b)| a.join(b));
+            v.predicate = None;
+        }
+        for pair in predicates
+            .iter()
+            .flatten()
+            .filter(|(a, b)| *a != 0 && *b != 0)
+        {
+            let next = ids.len() + 1;
+            ids.entry(*pair).or_insert(next);
+        }
+        for (v, p) in self.values().zip(predicates) {
+            v.predicate = p.and_then(|pair| ids.get(&pair).copied());
+        }
+        // A history survives only where both paths have one for the same object.
+        let mine = std::mem::take(&mut self.histories);
+        let receivers = std::iter::once(((0, 0), 0)).chain(ids.iter().map(|(&p, &id)| (p, id)));
+        for ((a, b), joined) in receivers {
+            for (&(_, field), history) in mine.range((a, 0)..=(a, usize::MAX)) {
+                if let Some(theirs) = other.histories.get(&(b, field)) {
+                    self.histories
+                        .insert((joined, field), history.join(*theirs));
+                }
+            }
+        }
+        // At most 32 reference implications per outcome and slot. A constant path
+        // contributes the non-null identities on that path; other paths must already
+        // carry the implication. Joins only intersect these finite sets.
+        let nonnull = |values: &[Value]| {
+            values
+                .iter()
+                .filter(|v| v.state == State::NonNull)
+                .map(|v| v.alias)
+                .collect::<BTreeSet<_>>()
+        };
+        let left_nonnull = nonnull(&left);
+        let right_nonnull = nonnull(&right);
+        let proves = |value: &Value, nonnull: &BTreeSet<usize>, alias, nonzero| {
+            let truth = value.constant.or(match value.state {
+                State::Null => Some(false),
+                State::NonNull => Some(true),
+                _ => None,
+            });
+            truth == Some(!nonzero)
+                || (truth == Some(nonzero) && nonnull.contains(&alias))
+                || (if nonzero { &value.nonzero } else { &value.zero }).contains(&alias)
+        };
+        for (index, v) in self.values().enumerate() {
+            for nonzero in [false, true] {
+                let facts = ids
+                    .iter()
+                    .filter_map(|(&(a, b), &joined)| {
+                        (a != 0
+                            && b != 0
+                            && proves(&left[index], &left_nonnull, a, nonzero)
+                            && proves(&right[index], &right_nonnull, b, nonzero))
+                        .then_some(joined)
+                    })
+                    .take(32)
+                    .collect();
+                if nonzero {
+                    v.nonzero = facts;
+                } else {
+                    v.zero = facts;
+                }
+            }
+        }
+        self.canonicalize();
+        *self != old
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum CaptureKey {
+    Method(String, MethodName),
+    Fields(String),
+}
+pub(crate) type CaptureFacts = BTreeMap<CaptureKey, Frame>;
+
+/// Lambda captures flow through an acyclic method creation graph. Kahn's traversal
+/// leaves cyclic bodies and bodies depending on them unspecified, in linear work.
+pub(crate) fn blocked_captures(
+    files: &BTreeMap<String, &ClassFile>,
+) -> std::collections::BTreeSet<CaptureKey> {
+    use std::collections::BTreeSet;
+    let mut edges: BTreeMap<CaptureKey, BTreeSet<CaptureKey>> = BTreeMap::new();
+    for (owner, cf) in files {
+        for m in &cf.methods {
+            let cp = &cf.constant_pool;
+            let source = CaptureKey::Method(
+                owner.clone(),
+                MethodName {
+                    name: cp
+                        .try_get_utf8(m.name_index)
+                        .expect("method name")
+                        .to_rust_string(),
+                    descriptor: cp
+                        .try_get_utf8(m.descriptor_index)
+                        .expect("descriptor")
+                        .to_rust_string(),
+                },
+            );
+            edges.entry(source.clone()).or_default();
+            for a in &m.attributes {
+                let Attribute::Code { code, .. } = a else {
+                    continue;
+                };
+                for i in code {
+                    let Instruction::Invokedynamic(index) = i else {
+                        continue;
+                    };
+                    let Some(Constant::InvokeDynamic {
+                        bootstrap_method_attr_index,
+                        ..
+                    }) = cp.get(*index)
+                    else {
+                        continue;
+                    };
+                    for a in &cf.attributes {
+                        let Attribute::BootstrapMethods { methods, .. } = a else {
+                            continue;
+                        };
+                        let Some(bootstrap) =
+                            methods.get(usize::from(*bootstrap_method_attr_index))
+                        else {
+                            continue;
+                        };
+                        let Some(implementation) = bootstrap.arguments.get(1) else {
+                            continue;
+                        };
+                        let Some(Constant::MethodHandle {
+                            reference_index, ..
+                        }) = cp.get(*implementation)
+                        else {
+                            continue;
+                        };
+                        let (c, n, d) = member(cp, *reference_index);
+                        if c == *owner && n.starts_with("lambda$") {
+                            edges
+                                .entry(source.clone())
+                                .or_default()
+                                .insert(CaptureKey::Method(
+                                    c,
+                                    MethodName {
+                                        name: n,
+                                        descriptor: d,
+                                    },
+                                ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let targets: Vec<_> = edges.values().flatten().cloned().collect();
+    for target in targets {
+        edges.entry(target).or_default();
+    }
+    let mut degree: BTreeMap<_, usize> = edges.keys().map(|k| (k.clone(), 0)).collect();
+    for target in edges.values().flatten() {
+        *degree.get_mut(target).expect("graph node") += 1;
+    }
+    let mut queue: VecDeque<_> = degree
+        .iter()
+        .filter(|(_, n)| **n == 0)
+        .map(|(k, _)| k.clone())
+        .collect();
+    while let Some(key) = queue.pop_front() {
+        for target in &edges[&key] {
+            let count = degree.get_mut(target).expect("graph target");
+            *count -= 1;
+            if *count == 0 {
+                queue.push_back(target.clone());
+            }
+        }
+        degree.remove(&key);
+    }
+    degree.into_keys().collect()
+}
+
+fn capture(found: &mut CaptureFacts, key: CaptureKey, mut frame: Frame) {
+    // Another method's tests and assignments say nothing about its fields here.
+    for v in frame.values() {
+        v.proof = None;
+        v.lapse = None;
+    }
+    frame.histories.clear();
+    frame.canonicalize();
+    if let Some(old) = found.get_mut(&key) {
+        old.join(&frame);
+    } else {
+        found.insert(key, frame);
+    }
+}
+
+// javac's captured locals have final synthetic val$ fields. A unique direct parameter
+// store in their constructor identifies the capture without guessing a source declaration.
+fn capture_fields(
+    cf: &ClassFile<'_>,
+    frame: &Frame,
+    instruction: &Instruction,
+    files: &BTreeMap<String, &ClassFile>,
+    found: &mut CaptureFacts,
+) {
+    let Instruction::Invokespecial(index) = instruction else {
+        return;
+    };
+    let (owner, name, desc) = member(&cf.constant_pool, *index);
+    if name != "<init>" {
+        return;
+    }
+    let Some(target) = files.get(&owner) else {
+        return;
+    };
+    if !target
+        .attributes
+        .iter()
+        .any(|a| matches!(a, Attribute::EnclosingMethod { .. }))
+    {
+        return;
+    }
+    let cp = &target.constant_pool;
+    let Some(constructor) = target.methods.iter().find(|m| {
+        cp.try_get_utf8(m.name_index)
+            .expect("method name")
+            .to_rust_string()
+            == name
+            && cp
+                .try_get_utf8(m.descriptor_index)
+                .expect("method descriptor")
+                .to_rust_string()
+                == desc
+    }) else {
+        return;
+    };
+    let Some(code) = constructor.attributes.iter().find_map(|a| {
+        if let Attribute::Code { code, .. } = a {
+            Some(code)
+        } else {
+            None
+        }
+    }) else {
+        return;
+    };
+    let sig = parse_method_descriptor(&desc).expect("constructor descriptor");
+    let base = frame.stack.len() - sig.params.iter().map(width).sum::<usize>();
+    let mut values = Vec::new();
+    for field in &target.fields {
+        let n = cp
+            .try_get_utf8(field.name_index)
+            .expect("field name")
+            .to_rust_string();
+        let d = cp
+            .try_get_utf8(field.descriptor_index)
+            .expect("field descriptor")
+            .to_rust_string();
+        if !field.access_flags.contains(
+            ristretto_classfile::FieldAccessFlags::SYNTHETIC
+                | ristretto_classfile::FieldAccessFlags::FINAL,
+        ) || !n.starts_with("val$")
+        {
+            continue;
+        }
+        let mut value = Value::unknown();
+        let stores: Vec<_> = code
+            .iter()
+            .enumerate()
+            .filter_map(|(pc, i)| {
+                if let Instruction::Putfield(index) = i
+                    && member(cp, *index) == (owner.clone(), n.clone(), d.clone())
+                {
+                    Some(pc)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if let [pc] = stores.as_slice() {
+            let ty = crate::descriptor::parse_field_descriptor(&d).expect("field descriptor");
+            let load = pc.checked_sub(1).and_then(|p| code.get(p));
+            let slot = match (&ty, load) {
+                (JvmType::Reference(_), Some(Instruction::Aload(n)))
+                | (JvmType::Boolean, Some(Instruction::Iload(n))) => Some(usize::from(*n)),
+                (JvmType::Reference(_), Some(Instruction::Aload_w(n)))
+                | (JvmType::Boolean, Some(Instruction::Iload_w(n))) => Some(usize::from(*n)),
+                (JvmType::Reference(_), Some(Instruction::Aload_1))
+                | (JvmType::Boolean, Some(Instruction::Iload_1)) => Some(1),
+                (JvmType::Reference(_), Some(Instruction::Aload_2))
+                | (JvmType::Boolean, Some(Instruction::Iload_2)) => Some(2),
+                (JvmType::Reference(_), Some(Instruction::Aload_3))
+                | (JvmType::Boolean, Some(Instruction::Iload_3)) => Some(3),
+                _ => None,
+            };
+            let offsets = CodeOffsets::new(code);
+            let no_entry = code.iter().enumerate().all(|(from, i)| {
+                i.branch_offsets().all(|delta| {
+                    offsets
+                        .branch_target(from, delta)
+                        .is_ok_and(|target| target < pc.saturating_sub(2) || target > *pc)
+                })
+            });
+            let no_handler_entry = constructor.attributes.iter().all(|a| {
+                let Attribute::Code {
+                    exception_table, ..
+                } = a
+                else {
+                    return true;
+                };
+                exception_table.iter().all(|h| {
+                    offsets
+                        .index_at(i64::from(h.handler_pc))
+                        .is_ok_and(|target| target < pc.saturating_sub(2) || target > *pc)
+                })
+            });
+            let receiver = pc
+                .checked_sub(2)
+                .and_then(|p| code.get(p))
+                .is_some_and(|i| matches!(i, Instruction::Aload_0 | Instruction::Aload(0)));
+            let straight = receiver
+                && no_entry
+                && no_handler_entry
+                && code[..*pc].iter().all(|i| {
+                    i.branch_offsets().next().is_none()
+                        && !matches!(i.code(), 54..=78 | 132 | 169 | 172..=177 | 191 | 196)
+                });
+            let mut at = 1;
+            for param in &sig.params {
+                let same_kind = matches!(
+                    (&ty, param),
+                    (JvmType::Reference(_), JvmType::Reference(_))
+                        | (JvmType::Boolean, JvmType::Boolean)
+                );
+                if straight && Some(at) == slot && same_kind {
+                    value = frame.stack[base + at - 1].clone();
+                    value.narrow_to(&ty);
+                    // Code that runs before the store sees the field's default.
+                    let early = code[..*pc]
+                        .iter()
+                        .any(|i| matches!(i.code(), 178..=179 | 182..=187));
+                    if early {
+                        value = Value::unknown();
+                        if matches!(ty, JvmType::Reference(_)) {
+                            value.state = State::Maybe;
+                        }
+                    }
+                }
+                at += width(param);
+            }
+        }
+        value.origin = None;
+        values.push(value);
+    }
+    capture(
+        found,
+        CaptureKey::Fields(owner),
+        Frame {
+            locals: values,
+            stack: vec![],
+            histories: Histories::new(),
+        },
+    );
+}
+
+/// `class` and its superclasses are initialized, or being initialized, when its methods run
+/// (JLS 12.4.2). A superclass may still be in the hands of another thread: its initializer
+/// made an instance of `class` and gave it away. Then a use waits, while that initializer
+/// goes on. An initializer that calls nothing and uses no other class can't have done that.
+/// Interfaces aren't initialized with their implementations (JLS 12.4.1).
+fn initialized_classes(
+    class: &str,
+    metadata: &ProgramMetadata,
+    files: &BTreeMap<String, &ClassFile>,
+) -> BTreeSet<String> {
+    let quiet = |name: &str| {
+        let Some(cf) = files.get(name) else {
+            return crate::is_library_class(name);
+        };
+        cf.methods
+            .iter()
+            .filter(|m| {
+                cf.constant_pool
+                    .try_get_utf8(m.name_index)
+                    .expect("method name")
+                    .to_rust_string()
+                    == "<clinit>"
+            })
+            .flat_map(|m| &m.attributes)
+            .all(|a| {
+                let Attribute::Code { code, .. } = a else {
+                    return true;
+                };
+                code.iter().all(|i| match i {
+                    Instruction::Getstatic(n) | Instruction::Putstatic(n) => {
+                        member(&cf.constant_pool, *n).0 == name
+                    }
+                    _ => !matches!(i.code(), 182..=187),
+                })
+            })
+    };
+    let superclass = |name: &str| metadata.get(name).and_then(|c| c.super_name.clone());
+    std::iter::once(class.to_owned())
+        .chain(
+            std::iter::successors(superclass(class), |name| superclass(name)).filter(|n| quiet(n)),
+        )
+        .collect()
+}
+
+fn state(d: Option<&Declared>) -> State {
+    match d.map(Declared::nullness) {
+        Some(Nullness::NonNull) => State::NonNull,
+        Some(Nullness::Nullable) => State::Maybe,
+        _ => State::Unknown,
+    }
+}
+pub(crate) fn member(cp: &ConstantPool<'_>, index: u16) -> (String, String, String) {
+    let (class, nat) = match cp.get(index).expect("member constant exists") {
+        Constant::MethodRef {
+            class_index,
+            name_and_type_index,
+        }
+        | Constant::InterfaceMethodRef {
+            class_index,
+            name_and_type_index,
+        }
+        | Constant::FieldRef {
+            class_index,
+            name_and_type_index,
+        } => (*class_index, *name_and_type_index),
+        _ => panic!("member reference constant"),
+    };
+    let (n, d) = cp
+        .try_get_name_and_type(nat)
+        .expect("member has a name and descriptor");
+    (
+        cp.try_get_class(class)
+            .expect("member has an owner")
+            .to_rust_string(),
+        cp.try_get_utf8(*n).expect("member name").to_rust_string(),
+        cp.try_get_utf8(*d)
+            .expect("member descriptor")
+            .to_rust_string(),
+    )
+}
+
+/// Nullable JDK results. The documentation quotations are verbatim from nullable-docs.md.
+fn library_result(
+    metadata: &ProgramMetadata,
+    class: &str,
+    name: &str,
+    desc: &str,
+) -> Option<&'static str> {
+    let entries = [
+        (
+            "java/net/URI",
+            "getPath",
+            "()Ljava/lang/String;",
+            "The decoded path component of this URI, or null if the path is undefined",
+        ),
+        (
+            "java/util/Map",
+            "get",
+            "(Ljava/lang/Object;)Ljava/lang/Object;",
+            "Returns the value to which the specified key is mapped, or null if this map contains no mapping for the key.",
+        ),
+        (
+            "java/util/Queue",
+            "poll",
+            "()Ljava/lang/Object;",
+            "Retrieves and removes the head of this queue, or returns null if this queue is empty.",
+        ),
+        (
+            "java/util/Queue",
+            "peek",
+            "()Ljava/lang/Object;",
+            "Retrieves, but does not remove, the head of this queue, or returns null if this queue is empty.",
+        ),
+        (
+            "java/util/Deque",
+            "pollFirst",
+            "()Ljava/lang/Object;",
+            "Retrieves and removes the first element of this deque, or returns null if this deque is empty.",
+        ),
+        (
+            "java/util/Deque",
+            "pollLast",
+            "()Ljava/lang/Object;",
+            "Retrieves and removes the last element of this deque, or returns null if this deque is empty.",
+        ),
+        (
+            "java/util/Deque",
+            "peekFirst",
+            "()Ljava/lang/Object;",
+            "Retrieves, but does not remove, the first element of this deque, or returns null if this deque is empty.",
+        ),
+        (
+            "java/util/Deque",
+            "peekLast",
+            "()Ljava/lang/Object;",
+            "Retrieves, but does not remove, the last element of this deque, or returns null if this deque is empty.",
+        ),
+        (
+            "java/lang/System",
+            "getProperty",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            "the string value of the system property, or null if there is no property with that key.",
+        ),
+        (
+            "java/lang/System",
+            "getenv",
+            "(Ljava/lang/String;)Ljava/lang/String;",
+            "the string value of the variable, or null if the variable is not defined in the system environment",
+        ),
+        (
+            "java/io/BufferedReader",
+            "readLine",
+            "()Ljava/lang/String;",
+            "A String containing the contents of the line, not including any line-termination characters, or null if the end of the stream has been reached without reading any characters",
+        ),
+        (
+            "java/lang/Class",
+            "getResourceAsStream",
+            "(Ljava/lang/String;)Ljava/io/InputStream;",
+            "A InputStream object; null if no resource with this name is found, or the resource is in a package that is not open to at least the caller module.",
+        ),
+        (
+            "java/lang/Throwable",
+            "getMessage",
+            "()Ljava/lang/String;",
+            "the detail message string of this Throwable instance (which may be null).",
+        ),
+        (
+            "java/lang/Throwable",
+            "getCause",
+            "()Ljava/lang/Throwable;",
+            "the cause of this throwable or null if the cause is nonexistent or unknown.",
+        ),
+    ];
+    let resolved;
+    let class = if crate::is_library_class(class) {
+        class
+    } else {
+        resolved = declaring_owner(metadata, class, name, desc, false);
+        let inherited = resolved.as_deref()?;
+        if !crate::is_library_class(inherited) {
+            return None;
+        }
+        inherited
+    };
+    entries.into_iter().find_map(|(owner, n, d, quote)| {
+        if n != name || !metadata.is_subtype(class, owner) {
+            return None;
+        }
+        let signature_matches = d == desc
+            || (d.split_once(')').map(|p| p.0) == desc.split_once(')').map(|p| p.0)
+                && match (
+                    parse_method_descriptor(desc)
+                        .expect("call descriptor")
+                        .return_type,
+                    parse_method_descriptor(d)
+                        .expect("seed descriptor")
+                        .return_type,
+                ) {
+                    (Some(JvmType::Reference(actual)), Some(JvmType::Reference(expected))) => {
+                        metadata.is_subtype(&actual, &expected)
+                    }
+                    _ => false,
+                });
+        signature_matches.then_some(quote)
+    })
+}
+fn declaring_owner(
+    metadata: &ProgramMetadata,
+    class: &str,
+    name: &str,
+    desc: &str,
+    field: bool,
+) -> Option<String> {
+    if field {
+        metadata
+            .resolve_field(class, name, desc)
+            .map(|resolved| resolved.declarer.name.clone())
+    } else {
+        metadata
+            .resolve_method(class, name, desc)
+            .map(|resolved| resolved.declarer.name.clone())
+    }
+}
+
+fn local_arrays(frame: &mut Frame, pc: u32, declarations: &[crate::null_marks::LocalArray]) {
+    for d in declarations {
+        if pc < d.start || pc >= d.end {
+            continue;
+        }
+        let Some(value) = frame.locals.get_mut(d.slot) else {
+            continue;
+        };
+        let Some(levels) = &d.levels else {
+            value.levels.clear();
+            continue;
+        };
+        for (depth, level) in levels.iter().enumerate().skip(1) {
+            if let Some(level) = level {
+                if value.levels.len() <= depth {
+                    value.levels.resize(depth + 1, Nullness::Unspecified);
+                }
+                value.levels[depth] = *level;
+            }
+        }
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "method checking shares immutable program facts and a capture output"
+)]
+pub(crate) fn check(
+    cf: &ClassFile<'_>,
+    method: &Method,
+    tables: &NullTables,
+    metadata: &ProgramMetadata,
+    files: &BTreeMap<String, &ClassFile>,
+    captures: &CaptureFacts,
+    found: &mut CaptureFacts,
+    helpers: &Helpers,
+) -> Vec<Finding> {
+    let cp = &cf.constant_pool;
+    let class = cf.class_name().expect("class name").to_rust_string();
+    let name = cp
+        .try_get_utf8(method.name_index)
+        .expect("method name")
+        .to_rust_string();
+    let desc = cp
+        .try_get_utf8(method.descriptor_index)
+        .expect("method descriptor")
+        .to_rust_string();
+    let Some(decl) = tables.classes.get(&class).and_then(|c| {
+        c.methods.get(&MethodName {
+            name: name.clone(),
+            descriptor: desc.clone(),
+        })
+    }) else {
+        return vec![];
+    };
+    if !decl.counted || decl.code != CodeStatus::Checked {
+        return vec![];
+    }
+    let Some((code, handlers, attrs, max_locals)) = method.attributes.iter().find_map(|a| {
+        if let Attribute::Code {
+            code,
+            exception_table,
+            attributes,
+            max_locals,
+            ..
+        } = a
+        {
+            Some((code, exception_table, attributes, *max_locals))
+        } else {
+            None
+        }
+    }) else {
+        return vec![];
+    };
+    // Bound retained block frames and the quadratic relational join in each frame.
+    // Oversized methods supply neither findings nor capture facts.
+    if code.is_empty() || code.len() > 4096 || max_locals > 128 {
+        return vec![];
+    }
+    let locals = crate::null_marks::local_arrays(cf, attrs, files);
+    let offsets = CodeOffsets::new(code);
+    let lines =
+        extract_line_table(attrs, &method.attributes, &offsets).expect("verified line table");
+    let line = |pc| lookup_source_line(&lines, pc);
+    let mut frame = Frame {
+        locals: vec![Value::unknown(); usize::from(max_locals)],
+        stack: vec![],
+        histories: Histories::new(),
+    };
+    let signature = parse_method_descriptor(&desc).expect("method descriptor parses");
+    let mut slot = 0;
+    if !method.access_flags.contains(MethodAccessFlags::STATIC) {
+        frame.locals[0] = frame.fresh(State::NonNull, None);
+        slot = 1;
+    }
+    let captured = captures.get(&CaptureKey::Method(
+        class.clone(),
+        MethodName {
+            name: name.clone(),
+            descriptor: desc.clone(),
+        },
+    ));
+    for (index, (ty, d)) in signature.params.iter().zip(&decl.parameters).enumerate() {
+        let mut v = frame.fresh(state(d.as_ref()), None);
+        if let Some(d) = d {
+            v.levels = d.levels.clone();
+        }
+        if let Some(c) = captured.and_then(|f| f.locals.get(index)) {
+            v = c.clone();
+            v.origin = None;
+            v.rebase(usize::from(max_locals) + 1);
+        }
+        v.parameter = Some(index);
+        frame.locals[slot] = v;
+        slot += width(ty);
+    }
+    let mut field_slots = Fields {
+        known: initialized_classes(&class, metadata, files),
+        ..Fields::default()
+    };
+    if !method.access_flags.contains(MethodAccessFlags::STATIC)
+        && let Some(fields) = captures.get(&CaptureKey::Fields(class.clone()))
+    {
+        let capture_offset = frame.fresh(State::Unknown, None).alias;
+        let mut values = fields.locals.iter();
+        for field in &cf.fields {
+            let n = cp
+                .try_get_utf8(field.name_index)
+                .expect("field name")
+                .to_rust_string();
+            let d = cp
+                .try_get_utf8(field.descriptor_index)
+                .expect("field descriptor")
+                .to_rust_string();
+            if !field.access_flags.contains(
+                ristretto_classfile::FieldAccessFlags::SYNTHETIC
+                    | ristretto_classfile::FieldAccessFlags::FINAL,
+            ) || !n.starts_with("val$")
+            {
+                continue;
+            }
+            let mut v = values.next().expect("capture fields agree").clone();
+            v.rebase(capture_offset);
+            // A test of the captured variable needs an identity to narrow.
+            if v.alias == 0 && v.state == State::Maybe {
+                v.alias = frame.fresh(State::Unknown, None).alias;
+            }
+            field_slots
+                .captures
+                .insert((class.clone(), n, d), frame.locals.len());
+            frame.locals.push(v);
+        }
+    }
+    if !method.access_flags.contains(MethodAccessFlags::STATIC) {
+        field_slots.receiver = Some(frame.locals.len());
+        frame.locals.push(frame.locals[0].clone());
+    }
+    // A bounded cache per field and entry/local receiver slot. Values and receiver
+    // identities participate in joins exactly like other hidden locals.
+    let receiver_slots = usize::from(max_locals);
+    for i in code {
+        let (Instruction::Getfield(index) | Instruction::Getstatic(index)) = i else {
+            continue;
+        };
+        let (c, n, d) = member(cp, *index);
+        let (is_final, is_volatile) = metadata
+            .resolve_field(&c, &n, &d)
+            .map_or((false, false), |r| (r.field.is_final, r.field.is_volatile));
+        let c = declaring_owner(metadata, &c, &n, &d, true).unwrap_or(c);
+        if is_volatile {
+            field_slots
+                .volatile
+                .insert((c.clone(), n.clone(), d.clone()));
+        }
+        let count = if i.code() == 178 {
+            1
+        } else {
+            receiver_slots.min(4)
+        };
+        let slots = field_slots.cache.entry((c, n, d)).or_default();
+        while slots.len() < count && frame.locals.len() < usize::from(max_locals) + 66 {
+            let slot = frame.locals.len();
+            frame.locals.extend([Value::unknown(), Value::unknown()]);
+            slots.push(slot);
+            if !is_final {
+                field_slots.mutable.push(slot);
+            }
+        }
+    }
+    field_slots.ordinary = field_slots
+        .cache
+        .values()
+        .filter(|slots| {
+            slots
+                .first()
+                .is_some_and(|s| field_slots.mutable.contains(s))
+        })
+        .cloned()
+        .collect();
+
+    for instruction in code {
+        let owner = match instruction {
+            Instruction::Invokestatic(i) => {
+                let (owner, name, desc) = member(cp, *i);
+                Some(declaring_owner(metadata, &owner, &name, &desc, false).unwrap_or(owner))
+            }
+            _ => initialized_owner(instruction, cp, metadata),
+        };
+        if let Some(owner) = owner
+            && !field_slots.known.contains(&owner)
+            && field_slots.initialized.len() < 32
+            && !field_slots.initialized.contains_key(&owner)
+        {
+            field_slots
+                .initialized
+                .insert(owner.clone(), frame.locals.len());
+            frame.locals.push(Value::unknown());
+        }
+    }
+    let mut starts = vec![false; code.len()];
+    starts[0] = true;
+    for (pc, instruction) in code.iter().enumerate() {
+        let branches: Vec<_> = instruction.branch_offsets().collect();
+        for displacement in &branches {
+            starts[offsets
+                .branch_target(pc, *displacement)
+                .expect("verified target")] = true;
+        }
+        if !branches.is_empty() && pc + 1 < code.len() {
+            starts[pc + 1] = true;
+        }
+    }
+    for h in handlers {
+        starts[offsets
+            .index_at(i64::from(h.handler_pc))
+            .expect("handler target")] = true;
+    }
+    let mut before = vec![None; code.len()];
+    before[0] = Some(frame);
+    // The earliest block goes first, so that in code without loops every path into a block
+    // is known before the block is passed on: what a branch proves isn't monotonic.
+    let mut queue = BTreeSet::from([0]);
+    // Each entry has finitely many slots. States ascend at most twice; alias equivalences and
+    // array declarations can only be lost. Constants lose their value once; each outcome
+    // keeps at most 32 implications, intersected at joins (constant paths contribute
+    // implicit implications). Field cache slots use the same lattice as locals.
+    // An origin can rise once when a good state meets
+    // a bad one; before and after that it decreases to the least instruction or None.
+    // A value's proof or lapse only widens, names an earlier cause, or is dropped.
+    // Histories, at most one for each cached field and held receiver, do the same.
+    // Thus at most O(slots² + slots * instructions) strict changes per entry reach a fixed point.
+    while let Some(mut pc) = queue.pop_first() {
+        let mut input = before[pc].as_ref().expect("queued entry exists").clone();
+        loop {
+            local_arrays(&mut input, offsets.byte_offset(pc), &locals);
+            for h in handlers {
+                let off = offsets.byte_offset(pc);
+                if can_throw(&code[pc])
+                    && off >= u32::from(h.range_pc.start)
+                    && off < u32::from(h.range_pc.end)
+                {
+                    let mut caught = input.clone();
+                    field_slots.invalidate(&mut caught, Cause::Handler);
+                    caught.stack.clear();
+                    let v = caught.fresh(State::NonNull, None);
+                    caught.stack.push(v);
+                    propagate(
+                        offsets
+                            .index_at(i64::from(h.handler_pc))
+                            .expect("handler offset"),
+                        caught,
+                        &mut before,
+                        &mut queue,
+                    );
+                }
+            }
+            let mut edges = step(
+                pc,
+                input,
+                code,
+                cp,
+                &offsets,
+                tables,
+                metadata,
+                decl.returns.as_ref(),
+                &field_slots,
+                helpers,
+                &mut |_, _, _| {},
+            );
+            if edges.len() == 1 && edges[0].0 == pc + 1 && !starts[pc + 1] {
+                (pc, input) = edges.pop().expect("single successor");
+                continue;
+            }
+            for (target, mut frame) in edges {
+                field_slots.record(&mut frame);
+                propagate(target, frame, &mut before, &mut queue);
+            }
+            break;
+        }
+    }
+    // Replay one block at a time; no instruction inside a block retains a frame.
+    let offsets_ref = &offsets;
+    let locals_ref = &locals;
+    let starts_ref = &starts;
+    let field_slots_ref = &field_slots;
+    let replay = || {
+        before.iter().enumerate().flat_map(|(start, entry)| {
+            let mut current = entry.clone().map(|frame| (start, frame));
+            std::iter::from_fn(move || {
+                let (pc, mut input) = current.take()?;
+                local_arrays(&mut input, offsets_ref.byte_offset(pc), locals_ref);
+                let mut edges = step(
+                    pc,
+                    input.clone(),
+                    code,
+                    cp,
+                    offsets_ref,
+                    tables,
+                    metadata,
+                    decl.returns.as_ref(),
+                    field_slots_ref,
+                    helpers,
+                    &mut |_, _, _| {},
+                );
+                if edges.len() == 1 && edges[0].0 == pc + 1 && !starts_ref[pc + 1] {
+                    current = edges.pop();
+                }
+                Some((pc, input))
+            })
+        })
+    };
+    for (pc, frame) in replay() {
+        capture_fields(cf, &frame, &code[pc], files, found);
+        let input = Some(&frame);
+        let (Some(frame), Instruction::Invokedynamic(index)) = (input, &code[pc]) else {
+            continue;
+        };
+        let Some(Constant::InvokeDynamic {
+            bootstrap_method_attr_index,
+            name_and_type_index,
+        }) = cp.get(*index)
+        else {
+            continue;
+        };
+        let Some(bootstrap) = cf.attributes.iter().find_map(|a| {
+            if let Attribute::BootstrapMethods { methods, .. } = a {
+                methods.get(usize::from(*bootstrap_method_attr_index))
+            } else {
+                None
+            }
+        }) else {
+            continue;
+        };
+        let Some(&implementation) = bootstrap.arguments.get(1) else {
+            continue;
+        };
+        let Some(Constant::MethodHandle {
+            reference_index, ..
+        }) = cp.get(implementation)
+        else {
+            continue;
+        };
+        let (owner, n, d) = member(cp, *reference_index);
+        if owner != class
+            || !n.starts_with("lambda$")
+            || !cf.methods.iter().any(|m| {
+                m.access_flags.contains(MethodAccessFlags::SYNTHETIC)
+                    && cp
+                        .try_get_utf8(m.name_index)
+                        .expect("method name")
+                        .to_rust_string()
+                        == n
+                    && cp
+                        .try_get_utf8(m.descriptor_index)
+                        .expect("method descriptor")
+                        .to_rust_string()
+                        == d
+            })
+        {
+            continue;
+        }
+        let (_, descriptor) = cp
+            .try_get_name_and_type(*name_and_type_index)
+            .expect("lambda site descriptor");
+        let sig = parse_method_descriptor(
+            &cp.try_get_utf8(*descriptor)
+                .expect("lambda descriptor")
+                .to_rust_string(),
+        )
+        .expect("lambda descriptor parses");
+        let slots: usize = sig.params.iter().map(width).sum();
+        let mut cursor = frame.stack.len() - slots;
+        let mut values = Vec::new();
+        for ty in &sig.params {
+            // The lambda's class keeps it in a field, which narrows it.
+            let mut value = frame.stack[cursor].clone();
+            value.narrow_to(ty);
+            values.push(value);
+            cursor += width(ty);
+        }
+        let is_static = metadata
+            .get(&owner)
+            .and_then(|c| c.methods.iter().find(|m| m.name == n && m.descriptor == d))
+            .is_some_and(|m| m.is_static);
+        if !is_static && !values.is_empty() {
+            values.remove(0);
+        }
+        capture(
+            found,
+            CaptureKey::Method(
+                owner,
+                MethodName {
+                    name: n,
+                    descriptor: d,
+                },
+            ),
+            Frame {
+                locals: values,
+                stack: vec![],
+                histories: Histories::new(),
+            },
+        );
+    }
+    let mut findings = vec![];
+    for (pc, mut input) in replay() {
+        local_arrays(&mut input, offsets.byte_offset(pc), &locals);
+        step(
+            pc,
+            input,
+            code,
+            cp,
+            &offsets,
+            tables,
+            metadata,
+            decl.returns.as_ref(),
+            &field_slots,
+            helpers,
+            &mut |deref, use_, v| {
+                if !v.state.bad() {
+                    return;
+                }
+                let mut origin = match v.origin {
+                    Some(p) => format!(
+                        "{}{}",
+                        origin_text(&code[p], cp, metadata),
+                        line(p).map(|l| format!(" (line {l})")).unwrap_or_default()
+                    ),
+                    None => v
+                        .parameter
+                        .map(|index| {
+                            let named = method
+                                .attributes
+                                .iter()
+                                .find_map(|a| {
+                                    if let Attribute::MethodParameters { parameters, .. } = a {
+                                        parameters
+                                            .get(index)
+                                            .filter(|p| p.name_index != 0)
+                                            .and_then(|p| cp.try_get_utf8(p.name_index).ok())
+                                            .map(|n| n.to_rust_string())
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .or_else(|| {
+                                    let slot = usize::from(
+                                        !method.access_flags.contains(MethodAccessFlags::STATIC),
+                                    ) + signature.params[..index]
+                                        .iter()
+                                        .map(width)
+                                        .sum::<usize>();
+                                    attrs.iter().find_map(|a| {
+                                        if let Attribute::LocalVariableTable { variables, .. } = a {
+                                            variables
+                                                .iter()
+                                                .find(|v| {
+                                                    v.start_pc == 0 && usize::from(v.index) == slot
+                                                })
+                                                .and_then(|v| cp.try_get_utf8(v.name_index).ok())
+                                                .map(|n| n.to_rust_string())
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                });
+                            named
+                                .map(|n| format!("parameter `{n}`"))
+                                .unwrap_or_else(|| format!("parameter {}", index + 1))
+                        })
+                        .unwrap_or_else(|| "a value merged from several paths".to_owned()),
+                };
+                if let Some((cause, proof)) = v.lapse {
+                    origin.push_str(&lapse_text(cause, proof, code, cp, metadata));
+                }
+                let kind = if deref {
+                    FindingKind::NullDereference {
+                        use_site: use_,
+                        origin,
+                    }
+                } else {
+                    FindingKind::NullForNonNull {
+                        use_site: use_,
+                        origin,
+                    }
+                };
+                findings.push(Finding::contract(
+                    kind,
+                    FindingLocation {
+                        class: class.clone(),
+                        method_name: name.clone(),
+                        method_descriptor: desc.clone(),
+                        bytecode_offset: Some(offsets.byte_offset(pc)),
+                        line: line(pc),
+                    },
+                ));
+            },
+        );
+    }
+    findings
+}
+// JVMS 6.5 instruction descriptions: constants without pool resolution, local
+// access, stack manipulation, non-dividing arithmetic, conversions, comparisons,
+// and branches have no run-time exceptions. Pool resolution (JVMS 5.4.3)
+// and every other instruction conservatively contribute their pre-state.
+fn can_throw(i: &Instruction) -> bool {
+    !matches!(i.code(), 0..=17 | 21..=45 | 54..=78 | 87..=107 | 110..=111 | 114..=115 | 116..=171 | 196 | 198..=201)
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Helper {
+    normal: Vec<(usize, bool)>,
+    yes: Vec<(usize, bool)>,
+    no: Vec<(usize, bool)>,
+}
+pub(crate) type Helpers = BTreeMap<(String, String, String), Helper>;
+
+/// One bottom-up pass over direct input calls. Cycles and their dependants have no
+/// summary. Bodies above 256 instructions are omitted, bounding each analysis.
+pub(crate) fn helpers(
+    files: &BTreeMap<String, &ClassFile>,
+    metadata: &ProgramMetadata,
+    checked: &dyn Fn(&str, &str, &str) -> bool,
+) -> Helpers {
+    // Summaries use only bytecode facts, never declarations of called results or fields.
+    let tables = NullTables::default();
+    let mut pending = BTreeMap::new();
+    for (owner, cf) in files {
+        for method in &cf.methods {
+            if !(method.access_flags.intersects(
+                MethodAccessFlags::STATIC | MethodAccessFlags::PRIVATE | MethodAccessFlags::FINAL,
+            ) || metadata.get(owner).is_some_and(|c| c.is_final))
+            {
+                continue;
+            }
+            let cp = &cf.constant_pool;
+            let name = cp
+                .try_get_utf8(method.name_index)
+                .expect("method name")
+                .to_rust_string();
+            let desc = cp
+                .try_get_utf8(method.descriptor_index)
+                .expect("method descriptor")
+                .to_rust_string();
+            if !checked(owner, &name, &desc) {
+                continue;
+            }
+            let Some((code, handlers, max_locals)) = method.attributes.iter().find_map(|a| {
+                if let Attribute::Code {
+                    code,
+                    exception_table,
+                    max_locals,
+                    ..
+                } = a
+                {
+                    Some((code, exception_table, *max_locals))
+                } else {
+                    None
+                }
+            }) else {
+                continue;
+            };
+            if code.is_empty() || code.len() > 256 || max_locals > 64 {
+                continue;
+            }
+            pending.insert(
+                (owner.clone(), name, desc),
+                (*cf, code, handlers, max_locals, method),
+            );
+        }
+    }
+    let keys: std::collections::BTreeSet<_> = pending.keys().cloned().collect();
+    let deps: BTreeMap<_, std::collections::BTreeSet<_>> = pending
+        .iter()
+        .map(|(key, (cf, code, ..))| {
+            let dependencies = code
+                .iter()
+                .filter_map(|i| match i {
+                    Instruction::Invokevirtual(n)
+                    | Instruction::Invokespecial(n)
+                    | Instruction::Invokestatic(n)
+                    | Instruction::Invokeinterface(n, _) => {
+                        let (c, n, d) = member(&cf.constant_pool, *n);
+                        let c = declaring_owner(metadata, &c, &n, &d, false).unwrap_or(c);
+                        let key = (c, n, d);
+                        keys.contains(&key).then_some(key)
+                    }
+                    _ => None,
+                })
+                .collect();
+            (key.clone(), dependencies)
+        })
+        .collect();
+    let mut remaining: BTreeMap<_, usize> =
+        deps.iter().map(|(k, d)| (k.clone(), d.len())).collect();
+    let mut users: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (key, ds) in &deps {
+        for d in ds {
+            users.entry(d.clone()).or_default().push(key.clone());
+        }
+    }
+    let mut queue: VecDeque<_> = remaining
+        .iter()
+        .filter(|(_, n)| **n == 0)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let mut result = Helpers::new();
+    while let Some(key) = queue.pop_front() {
+        let (cf, code, handlers, max_locals, method) = pending.remove(&key).expect("queued method");
+        let sig = parse_method_descriptor(&key.2).expect("descriptor");
+        let mut frame = Frame {
+            locals: vec![Value::unknown(); usize::from(max_locals)],
+            stack: vec![],
+            histories: Histories::new(),
+        };
+        let mut slot = 0;
+        if !method.access_flags.contains(MethodAccessFlags::STATIC) {
+            frame.locals[0] = frame.fresh(State::NonNull, None);
+            slot = 1;
+        }
+        let mut params = vec![];
+        for (index, ty) in sig.params.iter().enumerate() {
+            let reference = matches!(ty, JvmType::Reference(_));
+            let boolean = matches!(ty, JvmType::Boolean);
+            frame.locals[slot] = frame.fresh(
+                if reference {
+                    State::Maybe
+                } else {
+                    State::Unknown
+                },
+                None,
+            );
+            if reference || boolean {
+                params.push((index, slot, boolean));
+            }
+            slot += width(ty);
+        }
+        for (_, slot, _) in &mut params {
+            frame.locals.push(frame.locals[*slot].clone());
+            *slot = frame.locals.len() - 1;
+        }
+        let offsets = CodeOffsets::new(code);
+        let fields = Fields::default();
+        let mut before = vec![None; code.len()];
+        before[0] = Some(frame);
+        let mut work = BTreeSet::from([0]);
+        while let Some(pc) = work.pop_first() {
+            let frame = before[pc].as_ref().expect("queued frame").clone();
+            for h in handlers {
+                let off = offsets.byte_offset(pc);
+                if can_throw(&code[pc])
+                    && off >= u32::from(h.range_pc.start)
+                    && off < u32::from(h.range_pc.end)
+                {
+                    let mut caught = frame.clone();
+                    caught.stack.clear();
+                    let exception = caught.fresh(State::NonNull, None);
+                    caught.stack.push(exception);
+                    propagate(
+                        offsets.index_at(i64::from(h.handler_pc)).expect("handler"),
+                        caught,
+                        &mut before,
+                        &mut work,
+                    );
+                }
+            }
+            for (target, edge) in step(
+                pc,
+                frame,
+                code,
+                &cf.constant_pool,
+                &offsets,
+                &tables,
+                metadata,
+                None,
+                &fields,
+                &result,
+                &mut |_, _, _| {},
+            ) {
+                propagate(target, edge, &mut before, &mut work);
+            }
+        }
+        let mut normal: Option<std::collections::BTreeSet<_>> = None;
+        let mut yes = None;
+        let mut no: Option<std::collections::BTreeSet<(usize, bool)>> = None;
+        for (pc, frame) in before
+            .iter()
+            .enumerate()
+            .filter_map(|(pc, f)| f.as_ref().map(|f| (pc, f)))
+        {
+            if !matches!(code[pc].code(), 172..=177) {
+                continue;
+            }
+            let facts: std::collections::BTreeSet<_> = params
+                .iter()
+                .filter_map(|&(index, slot, boolean)| {
+                    let v = &frame.locals[slot];
+                    (if boolean {
+                        v.constant == Some(true)
+                    } else {
+                        v.state == State::NonNull
+                    })
+                    .then_some((index, boolean))
+                })
+                .collect();
+            let merge = |dst: &mut Option<std::collections::BTreeSet<_>>, extra: bool| {
+                let mut facts = facts.clone();
+                if extra && let Some(v) = frame.stack.last() {
+                    for &(index, slot, boolean) in &params {
+                        if boolean && v.alias != 0 && v.alias == frame.locals[slot].alias {
+                            facts.insert((index, true));
+                        }
+                    }
+                    let implications = if extra { &v.nonzero } else { &v.zero };
+                    for &(index, slot, boolean) in &params {
+                        if !boolean && implications.contains(&frame.locals[slot].alias) {
+                            facts.insert((index, false));
+                        }
+                    }
+                }
+                if let Some(old) = dst {
+                    old.retain(|f| facts.contains(f));
+                } else {
+                    *dst = Some(facts);
+                }
+            };
+            merge(&mut normal, false);
+            if code[pc].code() == 172 {
+                let v = frame.stack.last().expect("return operand");
+                if v.constant != Some(false) {
+                    merge(&mut yes, true);
+                }
+                // Only a number known to be 0 or 1 says anything when the result is false.
+                if !v.boolean || v.constant != Some(true) {
+                    let mut fs = facts.clone();
+                    for &(index, slot, boolean) in &params {
+                        if v.boolean && !boolean && v.zero.contains(&frame.locals[slot].alias) {
+                            fs.insert((index, false));
+                        }
+                    }
+                    if let Some(old) = &mut no {
+                        old.retain(|f| fs.contains(f));
+                    } else {
+                        no = Some(fs);
+                    }
+                }
+            }
+        }
+        result.insert(
+            key.clone(),
+            Helper {
+                normal: normal.unwrap_or_default().into_iter().collect(),
+                yes: yes.unwrap_or_default().into_iter().collect(),
+                no: no.unwrap_or_default().into_iter().collect(),
+            },
+        );
+        if let Some(callers) = users.get(&key) {
+            for caller in callers {
+                let count = remaining.get_mut(caller).expect("known caller");
+                *count -= 1;
+                if *count == 0 {
+                    queue.push_back(caller.clone());
+                }
+            }
+        }
+    }
+    result
+}
+
+fn propagate(
+    pc: usize,
+    mut frame: Frame,
+    before: &mut [Option<Frame>],
+    queue: &mut BTreeSet<usize>,
+) {
+    frame.canonicalize();
+    let changed = match &mut before[pc] {
+        Some(old) => old.join(&frame),
+        entry @ None => {
+            *entry = Some(frame);
+            true
+        }
+    };
+    if changed {
+        queue.insert(pc);
+    }
+}
+fn lapse_text(
+    cause: Cause,
+    proof: Proof,
+    code: &[Instruction],
+    cp: &ConstantPool<'_>,
+    metadata: &ProgramMetadata,
+) -> String {
+    let class = |pc: usize| {
+        initialized_owner(&code[pc], cp, metadata)
+            .expect("the instruction initializes a class")
+            .replace('/', ".")
+    };
+    let cause = match cause {
+        Cause::Call => "a call".into(),
+        Cause::FirstUse(pc) => format!("the first use of class {}", class(pc)),
+        Cause::Use(pc) => format!("a use of class {}", class(pc)),
+        Cause::Synchronized => "a `synchronized` block".into(),
+        Cause::Write => "a write to the field through another reference".into(),
+        Cause::Handler => "the code before a `catch` block".into(),
+    };
+    let proof = match proof {
+        Proof::Tested => "its null test",
+        Proof::Set => "it was set",
+        Proof::Either => "it was tested or set",
+    };
+    format!(" ({cause} may have changed the field after {proof})")
+}
+
+/// The class whose initialization `i` can start, apart from a call's.
+fn initialized_owner(
+    i: &Instruction,
+    cp: &ConstantPool<'_>,
+    metadata: &ProgramMetadata,
+) -> Option<String> {
+    match i {
+        Instruction::Getstatic(i) | Instruction::Putstatic(i) => {
+            let (owner, name, desc) = member(cp, *i);
+            Some(declaring_owner(metadata, &owner, &name, &desc, true).unwrap_or(owner))
+        }
+        Instruction::New(i) => Some(
+            cp.try_get_class(*i)
+                .expect("class constant")
+                .to_rust_string(),
+        ),
+        _ => None,
+    }
+}
+
+fn certainty(v: &Value) -> &'static str {
+    if v.state == State::Null {
+        "is null"
+    } else {
+        "may be null"
+    }
+}
+
+fn width(t: &JvmType) -> usize {
+    if matches!(t, JvmType::Long | JvmType::Double) {
+        2
+    } else {
+        1
+    }
+}
+
+fn method_text(c: &str, n: &str, d: &str) -> String {
+    let shown = crate::shown(c, n, d);
+    let params = crate::descriptor::parse_method_descriptor(&shown.descriptor)
+        .expect("method descriptor parses")
+        .params;
+    let suffix = format!(
+        "({})",
+        params
+            .iter()
+            .map(|t| match t {
+                JvmType::Reference(r) if r.starts_with('[') => crate::null_messages::type_text(r),
+                JvmType::Reference(r) => crate::null_messages::type_text(&format!("L{r};")),
+                other => format!("{other:?}").to_lowercase(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    shown.member(&shown.owner.replace('/', "."), &suffix)
+}
+
+fn origin_text(i: &Instruction, cp: &ConstantPool<'_>, metadata: &ProgramMetadata) -> String {
+    match i {
+        Instruction::Invokevirtual(n)
+        | Instruction::Invokeinterface(n, _)
+        | Instruction::Invokespecial(n)
+        | Instruction::Invokestatic(n) => {
+            let (c, n, d) = member(cp, *n);
+            format!(
+                "the result of {}{}",
+                method_text(&c, &n, &d),
+                library_result(metadata, &c, &n, &d)
+                    .map(|q| format!(", documented as \"{q}\""))
+                    .unwrap_or_default()
+            )
+        }
+        Instruction::Aconst_null => "a null literal".into(),
+        Instruction::Aaload => "an array element declared @Nullable".into(),
+        Instruction::Getfield(n) | Instruction::Getstatic(n) => {
+            let (c, n, _) = member(cp, *n);
+            if let Some(variable) = n.strip_prefix("val$") {
+                format!("captured variable `{variable}`")
+            } else {
+                format!("the nullable field {}.{n}", c.replace('/', "."))
+            }
+        }
+        _ => "a nullable value".into(),
+    }
+}
+pub(crate) fn method_decl<'a>(
+    tables: &'a NullTables,
+    metadata: &ProgramMetadata,
+    class: &str,
+    name: &str,
+    desc: &str,
+) -> Option<&'a crate::null_marks::MethodNullness> {
+    let resolved = metadata.resolve_method(class, name, desc)?;
+    tables
+        .classes
+        .get(&resolved.declarer.name)?
+        .methods
+        .get(&MethodName {
+            name: name.into(),
+            descriptor: desc.into(),
+        })
+}
+#[allow(
+    clippy::too_many_arguments,
+    reason = "bytecode transfer shares one immutable method context"
+)]
+fn step(
+    pc: usize,
+    mut f: Frame,
+    code: &[Instruction],
+    cp: &ConstantPool<'_>,
+    offsets: &CodeOffsets,
+    tables: &NullTables,
+    metadata: &ProgramMetadata,
+    returns: Option<&Declared>,
+    field_slots: &Fields,
+    helpers: &Helpers,
+    sink: &mut impl FnMut(bool, String, &Value),
+) -> Vec<(usize, Frame)> {
+    let i = &code[pc];
+    let op = i.code();
+    let deref =
+        |f: &mut Frame, v: &Value, use_: String, sink: &mut dyn FnMut(bool, String, &Value)| {
+            let description = if op == 191 {
+                format!("The thrown exception {}.", certainty(v))
+            } else {
+                format!("{use_} on a value that {}.", certainty(v))
+            };
+            sink(true, description, v);
+            f.used(v.alias);
+        };
+    let mut branch: Option<(usize, State, State)> = None;
+    let mut tested_state = None;
+    let mut boolean_test = None;
+    match op {
+        0 => {}
+        1 => {
+            let v = f.fresh(State::Null, Some(pc));
+            f.stack.push(v);
+        }
+        2..=8 | 16 | 17 => {
+            let mut v = Value::unknown();
+            v.constant = Some(!matches!(
+                i,
+                Instruction::Iconst_0 | Instruction::Bipush(0) | Instruction::Sipush(0)
+            ));
+            v.boolean = matches!(
+                i,
+                Instruction::Iconst_0
+                    | Instruction::Iconst_1
+                    | Instruction::Bipush(0 | 1)
+                    | Instruction::Sipush(0 | 1)
+            );
+            f.stack.push(v);
+        }
+        18..=20 => {
+            let index = match i {
+                Instruction::Ldc(n) => u16::from(*n),
+                Instruction::Ldc_w(n) | Instruction::Ldc2_w(n) => *n,
+                _ => unreachable!(),
+            };
+            let constant = cp.get(index).expect("constant exists");
+            let s = if matches!(constant, Constant::String(_) | Constant::Class(_)) {
+                State::NonNull
+            } else {
+                State::Unknown
+            };
+            let v = f.fresh(s, Some(pc));
+            f.stack.push(v);
+            if op == 20 {
+                f.stack.push(Value::unknown());
+            }
+        }
+        21..=45 => {
+            let (slot, count) = match i {
+                Instruction::Iload(n) | Instruction::Fload(n) | Instruction::Aload(n) => {
+                    (usize::from(*n), 1)
+                }
+                Instruction::Lload(n) | Instruction::Dload(n) => (usize::from(*n), 2),
+                _ => {
+                    let base = usize::from(op - 26);
+                    (base % 4, if matches!(op,30..=33|38..=41) { 2 } else { 1 })
+                }
+            };
+            for n in slot..slot + count {
+                f.stack.push(f.locals[n].clone());
+            }
+        }
+        46..=53 => {
+            f.pop();
+            let array = f.pop();
+            deref(&mut f, &array, "an array element is read".into(), sink);
+            let mut v = f.fresh(State::Unknown, Some(pc));
+            if op == 50 && array.levels.len() > 1 {
+                v.levels = array.levels[1..].to_vec();
+                v.state = match v.levels[0] {
+                    Nullness::NonNull => State::NonNull,
+                    Nullness::Nullable => State::Maybe,
+                    Nullness::Unspecified => State::Unknown,
+                };
+            }
+            f.stack.push(v);
+            if op == 47 || op == 49 {
+                f.stack.push(Value::unknown());
+            }
+        }
+        54..=78 => {
+            let (slot, count) = match i {
+                Instruction::Istore(n) | Instruction::Fstore(n) | Instruction::Astore(n) => {
+                    (usize::from(*n), 1)
+                }
+                Instruction::Lstore(n) | Instruction::Dstore(n) => (usize::from(*n), 2),
+                _ => {
+                    let base = usize::from(op - 59);
+                    (base % 4, if matches!(op,63..=66|71..=74) { 2 } else { 1 })
+                }
+            };
+            for n in (slot..slot + count).rev() {
+                let v = f.pop();
+                f.locals[n] = v;
+            }
+        }
+        79..=86 => {
+            let count = if op == 80 || op == 82 { 2 } else { 1 };
+            for _ in 0..count {
+                f.pop();
+            }
+            f.pop();
+            let array = f.pop();
+            deref(&mut f, &array, "an array element is stored".into(), sink);
+        }
+        87 => {
+            f.pop();
+        }
+        88 => {
+            f.pop();
+            f.pop();
+        }
+        89..=94 => {
+            let take = if op <= 91 { 1 } else { 2 };
+            let below = match op {
+                89 | 92 => 0,
+                90 | 93 => 1,
+                _ => 2,
+            };
+            let len = f.stack.len();
+            let copied = f.stack[len - take..].to_vec();
+            f.stack
+                .splice(len - take - below..len - take - below, copied);
+        }
+        95 => {
+            let len = f.stack.len();
+            f.stack.swap(len - 1, len - 2);
+        }
+        153..=158 => {
+            let v = f.pop();
+            if matches!(op, 153 | 154) {
+                boolean_test = Some(v.clone());
+            }
+            if let Some(alias) = v.predicate
+                && !v.pattern_switch
+                && matches!(op, 153 | 154)
+            {
+                tested_state = v.predicate_state;
+                branch = Some((
+                    alias,
+                    if op == 154 {
+                        State::NonNull
+                    } else {
+                        State::Unknown
+                    },
+                    if op == 153 {
+                        State::NonNull
+                    } else {
+                        State::Unknown
+                    },
+                ));
+            }
+        }
+        159..=166 => {
+            let b = f.pop();
+            let a = f.pop();
+            if matches!(op, 165 | 166) {
+                let tested = if a.state == State::Null {
+                    Some(b)
+                } else if b.state == State::Null {
+                    Some(a)
+                } else {
+                    None
+                };
+                if let Some(v) = tested {
+                    tested_state = Some(v.state);
+                    branch = Some((
+                        v.alias,
+                        if op == 165 {
+                            State::Null
+                        } else {
+                            State::NonNull
+                        },
+                        if op == 165 {
+                            State::NonNull
+                        } else {
+                            State::Null
+                        },
+                    ));
+                }
+            }
+        }
+        126 | 128 | 130 => {
+            let b = f.pop();
+            let a = f.pop();
+            let mut v = Value::unknown();
+            if a.boolean && b.boolean {
+                v.boolean = true;
+                for outcome in [false, true] {
+                    let mut possible = vec![];
+                    for av in [false, true] {
+                        for bv in [false, true] {
+                            let result = match op {
+                                126 => av & bv,
+                                128 => av | bv,
+                                _ => av ^ bv,
+                            };
+                            if result == outcome
+                                && a.constant.is_none_or(|c| c == av)
+                                && b.constant.is_none_or(|c| c == bv)
+                            {
+                                let mut facts = if av {
+                                    a.nonzero.clone()
+                                } else {
+                                    a.zero.clone()
+                                };
+                                facts.extend(if bv { &b.nonzero } else { &b.zero });
+                                possible.push(facts);
+                            }
+                        }
+                    }
+                    if let Some(first) = possible.first() {
+                        let mut facts: Vec<_> = first
+                            .iter()
+                            .copied()
+                            .filter(|id| possible.iter().all(|p| p.contains(id)))
+                            .collect();
+                        facts.sort_unstable();
+                        facts.dedup();
+                        facts.truncate(32);
+                        if outcome {
+                            v.nonzero = facts;
+                        } else {
+                            v.zero = facts;
+                        }
+                    }
+                }
+                v.constant = a.constant.zip(b.constant).map(|(a, b)| match op {
+                    126 => a & b,
+                    128 => a | b,
+                    _ => a ^ b,
+                });
+            } else if op != 126 && b.constant == Some(false) {
+                v = a;
+            } else if op != 126 && a.constant == Some(false) {
+                v = b;
+            } else if op == 126 {
+                v.nonzero = a.nonzero.iter().chain(&b.nonzero).copied().collect();
+                v.nonzero.sort_unstable();
+                v.nonzero.dedup();
+                v.nonzero.truncate(32);
+            } else if op == 128 {
+                v.zero = a.zero.iter().chain(&b.zero).copied().collect();
+                v.nonzero = a
+                    .nonzero
+                    .iter()
+                    .copied()
+                    .filter(|id| b.nonzero.contains(id))
+                    .collect();
+                v.zero.sort_unstable();
+                v.zero.dedup();
+                v.zero.truncate(32);
+            }
+            f.stack.push(v);
+        }
+        132 => {
+            if let Instruction::Iinc(slot, _) = i {
+                f.locals[usize::from(*slot)] = Value::unknown();
+            }
+        }
+        167 | 200 => {}
+        170 | 171 => {
+            let tested = f.pop();
+            if let Some(alias) = tested.predicate {
+                let (default, cases): (i32, Vec<(i32, i32)>) = match i {
+                    Instruction::Tableswitch(t) => (
+                        t.default,
+                        t.offsets
+                            .iter()
+                            .enumerate()
+                            .map(|(n, d)| (t.low + i32::try_from(n).expect("switch size fits"), *d))
+                            .collect(),
+                    ),
+                    Instruction::Lookupswitch(t) => {
+                        (t.default, t.pairs.iter().map(|(n, d)| (*n, *d)).collect())
+                    }
+                    _ => unreachable!(),
+                };
+                let known = tested.predicate_state;
+                let separate_null = cases.iter().any(|(key, _)| *key == -1);
+                let mut edges = vec![];
+                if !separate_null || known != Some(State::Null) {
+                    let mut edge = f.clone();
+                    if separate_null {
+                        edge.narrow(alias, State::NonNull);
+                    }
+                    edges.push((
+                        offsets.branch_target(pc, default).expect("switch default"),
+                        edge,
+                    ));
+                }
+                for (key, displacement) in cases {
+                    let known = tested.predicate_state.or_else(|| {
+                        f.locals
+                            .iter()
+                            .chain(&f.stack)
+                            .find(|v| v.alias == alias && alias != 0)
+                            .map(|v| v.state)
+                    });
+                    if matches!((known, key), (Some(State::NonNull), -1))
+                        || (known == Some(State::Null) && key != -1)
+                    {
+                        continue;
+                    }
+                    let mut edge = f.clone();
+                    edge.narrow(
+                        alias,
+                        if key == -1 {
+                            State::Null
+                        } else {
+                            State::NonNull
+                        },
+                    );
+                    edges.push((
+                        offsets
+                            .branch_target(pc, displacement)
+                            .expect("switch case"),
+                        edge,
+                    ));
+                }
+                return edges;
+            }
+        }
+        172..=177 => {
+            if op != 177 {
+                let v = f.pop();
+                if op == 176 && state(returns) == State::NonNull {
+                    sink(
+                        false,
+                        format!(
+                            "The return value {}, and the result doesn't accept null.",
+                            certainty(&v)
+                        ),
+                        &v,
+                    );
+                }
+            }
+            return vec![];
+        }
+        178..=181 => {
+            let n = match i {
+                Instruction::Getstatic(n)
+                | Instruction::Putstatic(n)
+                | Instruction::Getfield(n)
+                | Instruction::Putfield(n) => *n,
+                _ => unreachable!(),
+            };
+            let (c, n, d) = member(cp, n);
+            let owner = declaring_owner(metadata, &c, &n, &d, true).unwrap_or_else(|| c.clone());
+            if matches!(op, 178 | 179) {
+                field_slots.initialize(&mut f, &owner, pc);
+            }
+            let declared = tables
+                .classes
+                .get(&owner)
+                .and_then(|c| c.fields.get(&(n.clone(), d.clone())))
+                .and_then(Option::as_ref);
+            let ty = crate::descriptor::parse_field_descriptor(&d).expect("field descriptor");
+            let mut stored = None;
+            if op == 179 || op == 181 {
+                let v = f.pop();
+                if width(&ty) == 2 {
+                    f.pop();
+                }
+                if state(declared) == State::NonNull {
+                    sink(
+                        false,
+                        format!(
+                            "The value assigned to `{}.{n}` {}, and the field doesn't accept null.",
+                            c.replace('/', "."),
+                            certainty(&v)
+                        ),
+                        &v,
+                    );
+                }
+                let mut v = v;
+                v.proof = (v.state == State::NonNull).then_some(Proof::Set);
+                v.lapse = None;
+                v.narrow_to(&ty);
+                if matches!(ty, JvmType::Boolean) && v.alias == 0 {
+                    // A test of the field is remembered through the value's identity, which
+                    // must differ from every one the value's own facts mention.
+                    f.stack.push(v.clone());
+                    v.alias = f.fresh(State::Unknown, None).alias;
+                    f.pop();
+                }
+                if v.state == State::Unknown {
+                    v.state = state(declared);
+                }
+                if let Some(d) = declared {
+                    v.levels = d.levels.clone();
+                }
+                stored = Some(v);
+            }
+            let mut receiver_alias = 0;
+            let mut own_capture = None;
+            if op == 180 || op == 181 {
+                let v = f.pop();
+                receiver_alias = v.alias;
+                if v.alias != 0
+                    && field_slots
+                        .receiver
+                        .is_some_and(|slot| v.alias == f.locals[slot].alias)
+                {
+                    own_capture = field_slots
+                        .captures
+                        .get(&(c.clone(), n.clone(), d.clone()))
+                        .copied();
+                }
+                deref(
+                    &mut f,
+                    &v,
+                    format!("field {}.{n} is accessed", c.replace('/', ".")),
+                    sink,
+                );
+            }
+            let key = (owner.clone(), n.clone(), d.clone());
+            if let Some(v) = stored {
+                field_slots.store(&mut f, &key, receiver_alias, v);
+            }
+            if op == 178 || op == 180 {
+                let mut v = f.fresh(state(declared), Some(pc));
+                if let Some(d) = declared {
+                    v.levels = d.levels.clone();
+                }
+                if let Some(slot) = own_capture {
+                    v = f.locals[slot].clone();
+                    v.origin = Some(pc);
+                }
+                if own_capture.is_none() {
+                    // A field read from the JVM's heap was narrowed when it was written.
+                    v.boolean = matches!(ty, JvmType::Boolean);
+                    v = field_slots.load(&mut f, &key, (op == 180).then_some(receiver_alias), v);
+                    // A `volatile` flag still proves what its value says, but no branch
+                    // on it is taken to be decided: that would hide the code after a
+                    // wait for another thread. A known value also links the outcome it
+                    // rules out to every reference, so those links go with it.
+                    if matches!(ty, JvmType::Boolean)
+                        && field_slots.volatile.contains(&key)
+                        && let Some(known) = v.constant.take()
+                    {
+                        if known {
+                            v.zero.clear();
+                        } else {
+                            v.nonzero.clear();
+                        }
+                    }
+                }
+                f.stack.push(v);
+                if width(&ty) == 2 {
+                    f.stack.push(Value::unknown());
+                }
+            }
+        }
+        182..=186 => {
+            let (c, n, d) = match i {
+                Instruction::Invokevirtual(i)
+                | Instruction::Invokespecial(i)
+                | Instruction::Invokestatic(i)
+                | Instruction::Invokeinterface(i, _) => member(cp, *i),
+                Instruction::Invokedynamic(idx) => {
+                    let Constant::InvokeDynamic {
+                        name_and_type_index,
+                        ..
+                    } = cp.get(*idx).expect("dynamic call")
+                    else {
+                        unreachable!()
+                    };
+                    let (n, d) = cp
+                        .try_get_name_and_type(*name_and_type_index)
+                        .expect("dynamic descriptor");
+                    (
+                        String::new(),
+                        cp.try_get_utf8(*n).expect("dynamic name").to_rust_string(),
+                        cp.try_get_utf8(*d).expect("dynamic type").to_rust_string(),
+                    )
+                }
+                _ => unreachable!(),
+            };
+            let sig = parse_method_descriptor(&d).expect("call descriptor");
+            let declaration = method_decl(tables, metadata, &c, &n, &d);
+            let mut args = vec![];
+            for (index, ty) in sig.params.iter().enumerate().rev() {
+                let v = f.pop();
+                if width(ty) == 2 {
+                    f.pop();
+                }
+                if declaration
+                    .and_then(|d| d.parameters.get(index))
+                    .and_then(Option::as_ref)
+                    .is_some_and(|d| d.nullness() == Nullness::NonNull)
+                {
+                    sink(
+                        false,
+                        format!(
+                            "Argument {} of `{}` {}, and the parameter doesn't accept null.",
+                            index + 1,
+                            method_text(&c, &n, &d),
+                            certainty(&v)
+                        ),
+                        &v,
+                    );
+                }
+                args.push(v);
+            }
+            if op != 184 && op != 186 {
+                let v = f.pop();
+                deref(
+                    &mut f,
+                    &v,
+                    format!("{} is called", method_text(&c, &n, &d)),
+                    sink,
+                );
+            }
+            if !(c == "java/util/Objects"
+                && matches!(n.as_str(), "requireNonNull" | "isNull" | "nonNull")
+                && !d.contains("function/"))
+            {
+                field_slots.invalidate(&mut f, Cause::Call);
+            }
+            let helper_owner =
+                declaring_owner(metadata, &c, &n, &d, false).unwrap_or_else(|| c.clone());
+            if op == 184
+                && let Some(&slot) = field_slots.initialized.get(&helper_owner)
+            {
+                f.locals[slot].state = State::NonNull;
+            }
+            let helper = helpers.get(&(helper_owner, n.clone(), d.clone()));
+            if let Some(h) = helper {
+                for &(index, boolean) in &h.normal {
+                    if let Some(arg) = args.get(args.len() - 1 - index) {
+                        if (boolean && arg.constant == Some(false))
+                            || (!boolean && arg.state == State::Null)
+                        {
+                            return vec![];
+                        }
+                        if boolean {
+                            for &alias in &arg.nonzero {
+                                f.narrow(alias, State::NonNull);
+                            }
+                            if let Some(alias) = arg.predicate {
+                                f.narrow(alias, State::NonNull);
+                            }
+                            for v in f.values().filter(|v| v.alias != 0 && v.alias == arg.alias) {
+                                v.constant = Some(true);
+                            }
+                        } else {
+                            f.narrow(arg.alias, State::NonNull);
+                        }
+                    }
+                }
+            }
+            let required = c == "java/util/Objects" && n == "requireNonNull";
+            if required && let Some(v) = args.last() {
+                f.narrow(v.alias, State::NonNull);
+            }
+            if let Some(ty) = &sig.return_type {
+                let declared = declaration.and_then(|d| d.returns.as_ref());
+                let s = if required || (op == 186 && matches!(ty, JvmType::Reference(_))) {
+                    State::NonNull
+                } else if library_result(metadata, &c, &n, &d).is_some() {
+                    State::Maybe
+                } else if declared
+                    .is_some_and(|d| d.variable && d.levels.len() == 1 && !d.root_explicit)
+                {
+                    State::Unknown
+                } else {
+                    state(declared)
+                };
+                let mut v = if required {
+                    args.last().expect("requireNonNull argument").clone()
+                } else {
+                    f.fresh(s, Some(pc))
+                };
+                v.state = s;
+                // `ireturn` narrows a `boolean` method's result to 0 or 1.
+                v.boolean = matches!(ty, JvmType::Boolean);
+                if op == 186 && matches!(n.as_str(), "typeSwitch" | "enumSwitch") {
+                    v.predicate = args.last().map(|v| v.alias);
+                    v.predicate_state = args.last().map(|v| v.state);
+                    v.pattern_switch = true;
+                }
+                if let Some(d) = declared {
+                    v.levels = d.levels.clone();
+                }
+                if let Some(h) = helper {
+                    for (requirements, nonzero) in [(&h.yes, true), (&h.no, false)] {
+                        for &(index, boolean) in requirements {
+                            if let Some(arg) = args.get(args.len() - 1 - index) {
+                                let facts = if boolean {
+                                    arg.nonzero.clone()
+                                } else {
+                                    vec![arg.alias]
+                                };
+                                if nonzero {
+                                    v.nonzero.extend(facts);
+                                } else {
+                                    v.zero.extend(facts);
+                                }
+                            }
+                        }
+                    }
+                }
+                if op == 184
+                    && c == "java/util/Objects"
+                    && d == "(Ljava/lang/Object;)Z"
+                    && matches!(n.as_str(), "isNull" | "nonNull")
+                    && let Some(arg) = args.last().filter(|a| a.alias != 0)
+                {
+                    if n == "isNull" {
+                        v.zero.push(arg.alias);
+                    } else {
+                        v.nonzero.push(arg.alias);
+                    }
+                }
+                if ((c == "java/lang/Class" && n == "isInstance") || (op != 184 && n == "equals"))
+                    && d == "(Ljava/lang/Object;)Z"
+                    && let Some(arg) = args.last().filter(|a| a.alias != 0)
+                {
+                    v.nonzero.push(arg.alias);
+                }
+                for facts in [&mut v.zero, &mut v.nonzero] {
+                    facts.retain(|a| *a != 0);
+                    facts.sort_unstable();
+                    facts.dedup();
+                    facts.truncate(32);
+                }
+                f.stack.push(v);
+                if width(ty) == 2 {
+                    f.stack.push(Value::unknown());
+                }
+            }
+        }
+        187 => {
+            let Instruction::New(index) = i else {
+                unreachable!()
+            };
+            let owner = cp
+                .try_get_class(*index)
+                .expect("class constant")
+                .to_rust_string();
+            field_slots.initialize(&mut f, &owner, pc);
+            let v = f.fresh(State::NonNull, Some(pc));
+            f.stack.push(v);
+        }
+        188 | 189 | 197 => {
+            let dimensions = if let Instruction::Multianewarray(_, d) = i {
+                usize::from(*d)
+            } else {
+                1
+            };
+            for _ in 0..dimensions {
+                f.pop();
+            }
+            let v = f.fresh(State::NonNull, Some(pc));
+            f.stack.push(v);
+        }
+        190 => {
+            let v = f.pop();
+            deref(&mut f, &v, "array length is read".into(), sink);
+            f.stack.push(Value::unknown());
+        }
+        191 => {
+            let v = f.pop();
+            deref(&mut f, &v, "a value is thrown".into(), sink);
+            return vec![];
+        }
+        192 => {}
+        193 => {
+            let v = f.pop();
+            let mut result = Value::unknown();
+            result.boolean = true;
+            result.nonzero.push(v.alias);
+            result.predicate = Some(v.alias);
+            result.predicate_state = Some(v.state);
+            f.stack.push(result);
+        }
+        194 | 195 => {
+            if op == 194 {
+                field_slots.invalidate(&mut f, Cause::Synchronized);
+            }
+            let v = f.pop();
+            deref(&mut f, &v, "a synchronized lock is used".into(), sink);
+        }
+        198 | 199 => {
+            let v = f.pop();
+            boolean_test = Some(v.clone());
+            tested_state = Some(v.state);
+            branch = Some((
+                v.alias,
+                if op == 198 {
+                    State::Null
+                } else {
+                    State::NonNull
+                },
+                if op == 198 {
+                    State::NonNull
+                } else {
+                    State::Null
+                },
+            ));
+        }
+        196 => match i {
+            Instruction::Aload_w(n) | Instruction::Iload_w(n) | Instruction::Fload_w(n) => {
+                f.stack.push(f.locals[usize::from(*n)].clone())
+            }
+            Instruction::Lload_w(n) | Instruction::Dload_w(n) => {
+                f.stack.push(f.locals[usize::from(*n)].clone());
+                f.stack.push(Value::unknown());
+            }
+            Instruction::Astore_w(n) | Instruction::Istore_w(n) | Instruction::Fstore_w(n) => {
+                let v = f.pop();
+                f.locals[usize::from(*n)] = v;
+            }
+            Instruction::Lstore_w(n) | Instruction::Dstore_w(n) => {
+                f.pop();
+                let v = f.pop();
+                f.locals[usize::from(*n)] = v;
+            }
+            Instruction::Iinc_w(slot, _) => {
+                f.locals[usize::from(*slot)] = Value::unknown();
+            }
+            _ => return vec![],
+        },
+        _ => {
+            let (popped, pushed) = i
+                .stack_effect(cp)
+                .expect("the lifter verified the instruction's stack effect");
+            for _ in 0..popped {
+                f.pop();
+            }
+            f.stack
+                .extend(std::iter::repeat_n(Value::unknown(), usize::from(pushed)));
+        }
+    }
+    let targets: Vec<_> = i
+        .branch_offsets()
+        .map(|d| {
+            offsets
+                .branch_target(pc, d)
+                .expect("verified branch target")
+        })
+        .collect();
+    let mut edges = vec![];
+    let possible = |alias, wanted| {
+        let known = tested_state.or_else(|| {
+            f.locals
+                .iter()
+                .chain(&f.stack)
+                .find(|v| v.alias == alias && alias != 0)
+                .map(|v| v.state)
+        });
+        !matches!(
+            (known, wanted),
+            (Some(State::Null), State::NonNull) | (Some(State::NonNull), State::Null)
+        )
+    };
+    let apply_boolean = |edge: &mut Frame, outcome: bool| {
+        if let Some(v) = &boolean_test {
+            if matches!(op, 153 | 154) {
+                for copy in edge.values().filter(|w| v.alias != 0 && w.alias == v.alias) {
+                    copy.constant = Some(outcome);
+                }
+            }
+            for &alias in if outcome { &v.nonzero } else { &v.zero } {
+                edge.narrow(alias, State::NonNull);
+            }
+        }
+    };
+    let taken = matches!(op, 154 | 199);
+    for target in targets {
+        if boolean_test
+            .as_ref()
+            .and_then(|v| v.constant)
+            .is_some_and(|v| v != taken)
+        {
+            continue;
+        }
+        if let Some((alias, t, _)) = branch
+            && !possible(alias, t)
+        {
+            continue;
+        }
+        let mut edge = f.clone();
+        if let Some((alias, t, _)) = branch
+            && t != State::Unknown
+        {
+            edge.narrow(alias, t);
+        }
+        apply_boolean(&mut edge, taken);
+        edges.push((target, edge));
+    }
+    if !boolean_test
+        .as_ref()
+        .and_then(|v| v.constant)
+        .is_some_and(|v| v == taken)
+        && !matches!(op, 167 | 170 | 171 | 200)
+        && pc + 1 < code.len()
+        && branch.is_none_or(|(alias, _, s)| possible(alias, s))
+    {
+        if let Some((alias, _, s)) = branch
+            && s != State::Unknown
+        {
+            f.narrow(alias, s);
+        }
+        apply_boolean(&mut f, !taken);
+        edges.push((pc + 1, f));
+    }
+    edges
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_fresh_reference_never_reuses_a_consumed_predicates_identity() {
+        let mut frame = super::Frame {
+            locals: vec![],
+            stack: vec![super::Value {
+                predicate: Some(7),
+                predicate_state: Some(super::State::Null),
+                ..super::Value::unknown()
+            }],
+            histories: super::Histories::new(),
+        };
+        frame.canonicalize();
+        let fresh = frame.fresh(super::State::NonNull, None);
+        assert_ne!(Some(fresh.alias), frame.stack[0].predicate);
+    }
+
+    #[test]
+    fn diagnostic_types_keep_leading_letters_and_array_dimensions() {
+        assert_eq!(
+            super::method_text("Owner", "take", "(LLine;[LLine;[[I)V"),
+            "Owner.take(Line, Line[], int[][])"
+        );
+    }
+}

@@ -90,7 +90,10 @@ public class UrlHttpBodies {
                     String data = new String(in.readNBytes(length), StandardCharsets.UTF_8);
                     seen.append(" BODY ").append(shorten(data));
                 }
-                log.add(seen.toString());
+                // The client gives this one up, so how much of it comes and when is open.
+                if (!path.equals("/cut")) {
+                    log.add(seen.toString());
+                }
                 if (path.startsWith("http://")) {
                     path = URI.create(path).getPath();
                 }
@@ -271,44 +274,36 @@ public class UrlHttpBodies {
             say("code", c::getResponseCode);
         });
         step("too many", () -> {
-            var c = post("/a", "POST");
+            var c = post("/cut", "POST");
             c.setFixedLengthStreamingMode(3);
             var out = c.getOutputStream();
             out.write("ab".getBytes());
             say("two more", () -> { out.write("cd".getBytes()); return ""; });
             say("one more", () -> { out.write('c'); return ""; });
             say("code", c::getResponseCode);
-            Thread.sleep(100);
-            log.clear();
         });
         step("too few at close", () -> {
-            var c = post("/a", "POST");
+            var c = post("/cut", "POST");
             c.setFixedLengthStreamingMode(3);
             var out = c.getOutputStream();
             out.write('a');
             say("close", () -> { out.close(); return ""; });
             say("code", c::getResponseCode);
             say("in", c::getInputStream);
-            Thread.sleep(100);
-            log.clear();
         });
         step("too few when asked", () -> {
-            var c = post("/a", "POST");
+            var c = post("/cut", "POST");
             c.setFixedLengthStreamingMode(3);
             var out = c.getOutputStream();
             out.write('a');
             say("code", c::getResponseCode);
             say("write", () -> { out.write("bc".getBytes()); return ""; });
             say("code", c::getResponseCode);
-            Thread.sleep(100);
-            log.clear();
         });
         step("a length and no stream asked for", () -> {
-            var c = post("/a", "POST");
+            var c = post("/cut", "POST");
             c.setFixedLengthStreamingMode(1);
             say("code", c::getResponseCode);
-            Thread.sleep(100);
-            log.clear();
         });
         step("a length on a GET", () -> {
             var c = post("/a", "GET");

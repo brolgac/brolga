@@ -1639,6 +1639,34 @@ fn a_class_initializer_that_stores_a_skewed_value_fails_on_first_use() {
     assert_staged_fixture_parity_all_modes("SkewedInitializer", "SkewedInitializer");
 }
 
+/// A call whose receiver was already asked for the interface reads its method without asking again.
+#[test]
+fn interface_calls_on_proven_receivers_read_the_method_without_a_test() {
+    let (_, opt) = assert_fixture_parity_keeping_every_body("ProvenInterfaceCalls");
+    if !optimizer_runs() {
+        return;
+    }
+    for (method, proven) in [
+        ("_afterCast_", 3),
+        ("_afterTest_", 2),
+        // `volume` has one implementation and is called directly.
+        ("_above_", 1),
+        ("_onePath_", 1),
+    ] {
+        let body = extract_func_ir(opt.jrt_ir(), method);
+        let calls = |entry: &str| {
+            body.lines()
+                .filter(|line| line.contains("jrt.itable_call") && line.contains(entry))
+                .count()
+        };
+        assert_eq!(
+            (calls("\"proven\""), calls("\"tested\"")),
+            (proven, 0),
+            "{method}\n{body}"
+        );
+    }
+}
+
 /// A parameter of interface type that is a call receiver keeps its null check, although every
 /// caller passes a lambda or a method reference. The check is read off the call on `source`
 /// itself, because `lookup` has other checked operations.
@@ -5448,9 +5476,90 @@ fn list_loop_comparisons_keep_overflow_mutation_casts_and_handlers() {
     if optimizer_runs() {
         let unit = extract_func_ir(opt.jrt_ir(), "_unit_");
         assert!(unit.contains("jrt.condition_check"), "{unit}");
+        let loads: Vec<_> = unit
+            .lines()
+            .filter(|line| line.contains("jrt.array_load") && line.contains("\"ref\""))
+            .collect();
+        assert_eq!(loads.len(), 2, "{unit}");
+        assert!(
+            loads.iter().any(|line| line.contains("\"inbounds\"")),
+            "{unit}"
+        );
+        assert!(
+            loads.iter().any(|line| line.contains("\"checked\"")),
+            "{unit}"
+        );
+        let changes = extract_func_ir(opt.jrt_ir(), "_changes_");
+        assert_eq!(
+            changes
+                .lines()
+                .filter(|line| line.contains("jrt.array_load") && line.contains("\"ref\""))
+                .count(),
+            1,
+            "{changes}"
+        );
+        // Each copy of the loop drops `i < 0` and the second `i < size`.
+        let total = extract_func_ir(opt.jrt_ir(), "_total_");
+        assert_eq!(total.matches("jrt.condition_check").count(), 4, "{total}");
+        // Only `i < 0` is known where the size was read again, or is the limit on one path only.
+        for (method, copies) in [("_shrinks_", 1), ("_chosen_", 2)] {
+            let body = extract_func_ir(opt.jrt_ir(), method);
+            assert_eq!(
+                body.matches("jrt.condition_check").count(),
+                copies,
+                "{body}"
+            );
+        }
         for method in ["_wraps_", "_negative_"] {
             let body = extract_func_ir(opt.jrt_ir(), method);
             assert!(!body.contains("jrt.condition_check"), "{body}");
         }
+    }
+}
+
+#[test]
+fn accessor_loop_versions_keep_failed_bounds_and_overflow_on_the_checked_path() {
+    let (_, opt) = assert_fixture_parity_keeping_every_body("LoopListVersions");
+    if optimizer_runs() {
+        for method in [
+            "_scan_",
+            "_stride_",
+            "_selectedBound_",
+            "_paired_",
+            "_inclusive_",
+            "_descending_",
+            "_firstBlock_",
+            "_writes_",
+            "_nestedSpans_",
+        ] {
+            let body = extract_func_ir(opt.jrt_ir(), method);
+            assert!(body.contains("\"inbounds\""), "{body}");
+            assert!(
+                body.lines().any(|line| line.contains("jrt.array_load")
+                    && (line.contains("\"checked\"") || line.contains("\"nonnull\""))),
+                "{body}"
+            );
+        }
+        for method in [
+            "_changes_",
+            "_arrayChanges_",
+            "_boundChanges_",
+            "_mutableBound_",
+            "_earlyRead_",
+            "_offset_",
+            "_counterChanges_",
+            "_downhill_",
+            "_asks_",
+        ] {
+            let changes = extract_func_ir(opt.jrt_ir(), method);
+            assert!(!changes.contains("\"inbounds\""), "{changes}");
+        }
+        // Each limit is the length of the array itself, so these loops need no second copy.
+        let nested = extract_func_ir(opt.jrt_ir(), "_nested_");
+        assert_eq!(nested.matches("jrt.array_load").count(), 2, "{nested}");
+        assert_eq!(nested.matches("\"inbounds\"").count(), 3, "{nested}");
+        // The loop that subtracts `Integer.MIN_VALUE` counts up.
+        let down = extract_func_ir(opt.jrt_ir(), "_down_");
+        assert_eq!(down.matches("\"inbounds\"").count(), 2, "{down}");
     }
 }

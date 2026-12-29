@@ -619,9 +619,9 @@ fn a_relay_with_a_shutdown_hook_ends_its_requests_on_a_stop_signal_as_on_openjdk
 /// and every control character and blank in every part of a request and of a reply.
 #[test]
 fn a_relay_treats_every_case_of_the_table_as_on_openjdk() {
-    // With a collection at every allocation a relay on a small machine takes seconds to read what
-    // upstream has sent.
-    let wait = if under_gc_stress() { "10000" } else { "1500" };
+    // Only the cases whose upstream stays silent wait this long. On a busy machine, or with a
+    // collection at every allocation, a relay takes seconds to read what upstream has sent.
+    let wait = if under_gc_stress() { "10000" } else { "5000" };
     // Each case takes a port, and another for its request to the upstream.
     let table = if platform::PORTS_RUN_OUT {
         "small-table"
