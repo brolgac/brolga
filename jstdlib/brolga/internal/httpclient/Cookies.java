@@ -19,6 +19,10 @@ final class Cookies {
      * that cannot be a field is left out (probes `HcCookie3` and `HcCookie6`).
      */
     byte[] head(Message message) throws IOException {
+        // The handler's cookies are stored credentials (RFC 9110, 9.3.8).
+        if (message.method.equals("TRACE")) {
+            return message.head;
+        }
         Map<String, List<String>> answer =
                 handler.get(message.uri, message.request.headers().map());
         StringBuilder second = new StringBuilder();

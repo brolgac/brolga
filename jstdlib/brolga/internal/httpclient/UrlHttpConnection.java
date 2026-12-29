@@ -86,6 +86,17 @@ public final class UrlHttpConnection extends HttpURLConnection {
         return program == null ? java : program + " " + java;
     }
 
+    /** {@link #AGENT}, unless a setting in it cannot be in a field (RFC 9110, section 5.5). */
+    private static String agentField() throws IOException {
+        for (int i = 0; i < AGENT.length(); i++) {
+            char c = AGENT.charAt(i);
+            if (c < ' ' && c != '\t' || c == 0x7f) {
+                throw new IOException("Illegal character in http.agent or java.version");
+            }
+        }
+        return AGENT;
+    }
+
     /** Set by the program without effect, as on the JVM (probe {@code UcRestricted}). */
     private static final Set<String> DROPPED = Set.of("access-control-request-headers",
             "access-control-request-method", "content-length", "content-transfer-encoding",
@@ -557,7 +568,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
         boolean basic = Settings.tunnelAllowsBasic();
         String to = host + ":" + port;
         StringBuilder text = new StringBuilder("CONNECT ").append(to)
-                .append(" HTTP/1.1\r\nUser-Agent: ").append(AGENT)
+                .append(" HTTP/1.1\r\nUser-Agent: ").append(agentField())
                 .append("\r\nHost: ").append(to)
                 .append("\r\nAccept: */*\r\nProxy-Connection: keep-alive\r\n");
         route(through);
@@ -720,7 +731,9 @@ public final class UrlHttpConnection extends HttpURLConnection {
             unless(fields, named, "Cache-Control", "no-cache");
             unless(fields, named, "Pragma", "no-cache");
         }
-        unless(fields, named, "User-Agent", AGENT);
+        if (!named.contains("user-agent")) {
+            add(fields, "User-Agent", agentField());
+        }
         add(fields, "Host", host);
         unless(fields, named, "Accept", "*/*");
         if (forwarded) {
@@ -740,10 +753,14 @@ public final class UrlHttpConnection extends HttpURLConnection {
                     remove(fields, name);
                 }
             }
-        } else if (cookies != null) {
+        } else if (cookies != null && !method.equals("TRACE")) {
             handlers = cookies(cookies, request, fields);
         }
-        authenticate(fields);
+        if (method.equals("TRACE")) {
+            fields = withoutCredentials(fields);
+        } else {
+            authenticate(fields);
+        }
         if (handlers != null) {
             fields.addAll(handlers);
         }
@@ -766,6 +783,15 @@ public final class UrlHttpConnection extends HttpURLConnection {
             text.append("\r\n");
         }
         return text.append("\r\n").toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** The fields a {@code TRACE} request may carry (RFC 9110, 9.3.8). */
+    private static List<String> withoutCredentials(List<String> fields) {
+        for (String name : new String[] {"Authorization", "Proxy-Authorization", "Cookie",
+                "Cookie2"}) {
+            remove(fields, name);
+        }
+        return fields;
     }
 
     /** Takes the program's proxy login out of a head that may not carry it. */
@@ -1005,6 +1031,11 @@ public final class UrlHttpConnection extends HttpURLConnection {
         try {
             handlers = null;
             byte[] request = requestHead(true, length);
+            // Building it may let another thread run, whose disconnect ends this request.
+            if (disconnects != seen) {
+                failure = new SocketException("Socket closed");
+                throw failure;
+            }
             // A connection that ended while it waited has had nothing of this request.
             if (!used.ask()) {
                 drop(used);
@@ -1203,6 +1234,10 @@ public final class UrlHttpConnection extends HttpURLConnection {
 
     /** Whether there are credentials for a Basic challenge of this answer. */
     private boolean authenticates() {
+        // No login can go with a TRACE request.
+        if (method.equals("TRACE")) {
+            return false;
+        }
         // Through a tunnel it is the server that answers, which gets no proxy's login.
         boolean proxy = responseCode == HTTP_PROXY_AUTH && via != null && secure == null;
         if (proxy ? NO_BASIC_TO_PROXY : responseCode != HTTP_UNAUTHORIZED) {

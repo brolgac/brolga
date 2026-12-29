@@ -37,23 +37,28 @@ final class TunnelRoute extends SocketRoute {
         if (host.indexOf(':') >= 0 && !host.startsWith("[")) {
             host = "[" + host + "]";
         }
-        String agent = "Java/" + System.getProperty("java.version");
-        String program = System.getProperty("http.agent");
-        if (program != null) {
-            agent = program + " " + agent;
-            // A field value holds no control character but a tab (RFC 9110, section 5.5).
-            for (int i = 0; i < program.length(); i++) {
-                char one = program.charAt(i);
-                if (one < ' ' && one != '\t' || one == 0x7f) {
-                    throw new IOException("Illegal character in http.agent");
-                }
-            }
+        String agent = "Java/" + fieldPart("java.version");
+        if (System.getProperty("http.agent") != null) {
+            agent = fieldPart("http.agent") + " " + agent;
         }
         String authority = host + ":" + to.getPort();
         return ("CONNECT " + authority + " HTTP/1.1\r\nUser-Agent: " + agent + "\r\nHost: "
                 + (to.getPort() == 80 ? host : authority)
                 + "\r\nAccept: */*\r\nProxy-Connection: keep-alive\r\n\r\n")
                 .getBytes(StandardCharsets.ISO_8859_1);
+    }
+
+    /** The property's value, which may be part of a field (RFC 9110, section 5.5). */
+    private static String fieldPart(String property) throws IOException {
+        String value = String.valueOf(System.getProperty(property));
+        // A field value holds no control character but a tab.
+        for (int i = 0; i < value.length(); i++) {
+            char one = value.charAt(i);
+            if (one < ' ' && one != '\t' || one == 0x7f) {
+                throw new IOException("Illegal character in " + property);
+            }
+        }
+        return value;
     }
 
     /**

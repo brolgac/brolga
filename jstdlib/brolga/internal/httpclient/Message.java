@@ -102,6 +102,11 @@ final class Message {
                 if (Settings.isRestricted(name)) {
                     throw new IllegalArgumentException("restricted header name: \"" + name + "\"");
                 }
+                // No credential goes in a TRACE request (RFC 9110, 9.3.8). Over a tunnel the
+                // login for the proxy was taken above, for the CONNECT request alone.
+                if (method.equals("TRACE") && isCredential(name)) {
+                    continue;
+                }
                 if (name.equalsIgnoreCase("Host")) {
                     if (ownHost || !Grammar.isHostAndPort(Grammar.trim(value))) {
                         throw new IllegalArgumentException(
@@ -131,6 +136,12 @@ final class Message {
         ownCookie2 = cookie2;
         start = head(uri, fields, ownHost, ownAgent, expectContinue && !ownExpect);
         head = head("", null);
+    }
+
+    private static boolean isCredential(String name) {
+        return name.equalsIgnoreCase("Authorization")
+                || name.equalsIgnoreCase("Proxy-Authorization")
+                || name.equalsIgnoreCase("Cookie") || name.equalsIgnoreCase("Cookie2");
     }
 
     /** Where its connections are kept. */

@@ -21,6 +21,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -51,6 +52,8 @@ public class Https {
             case "Callbacks" -> HttpsCallbacks.main(rest);
             case "Kept" -> HttpsKept.main(rest);
             case "Socks" -> HttpsSocks.main(rest);
+            case "Trace" -> HttpsTrace.main(rest);
+            case "UploadEnded" -> HttpsUploadEnded.main(rest);
             default -> HttpsFloor.main(rest);
         }
     }
@@ -1756,5 +1759,324 @@ class HttpsSocks extends HttpsPeers {
         ProxySelector.setDefault(selecting("socket", socks("socks")));
         show("a socket", socket("good"));
         ProxySelector.setDefault(before);
+    }
+}
+
+/**
+ * No {@code TRACE} request carries a credential (RFC 9110, section 9.3.8). This library's own
+ * rule: compiled runs only.
+ */
+class HttpsTrace extends HttpsPeers {
+    static final String[] FIELDS = {"Authorization", "Proxy-Authorization", "Cookie", "Cookie2"};
+    static int asked;
+
+    static final Authenticator LOGIN = new Authenticator() {
+        @Override
+        protected PasswordAuthentication getPasswordAuthentication() {
+            asked++;
+            return new PasswordAuthentication("user", "secret".toCharArray());
+        }
+    };
+
+    static final CookieHandler JAR = new CookieHandler() {
+        @Override
+        public Map<String, List<String>> get(URI uri, Map<String, List<String>> fields) {
+            return Map.of("Cookie", List.of("stored=1"), "Cookie2", List.of("stored=2"));
+        }
+
+        @Override
+        public void put(URI uri, Map<String, List<String>> fields) {}
+    };
+
+    static String url(boolean secure, String path) {
+        return (secure ? "https://localhost:" + port("good")
+                : "http://localhost:" + port("plain")) + path;
+    }
+
+    /** What the peers got for one request, which must be there. */
+    static void judge(String what, String method, boolean credentials) {
+        String seen = saw();
+        String sent = seen.lines().filter(line -> line.contains(" " + method + " "))
+                .reduce("", (all, line) -> all + line.toLowerCase() + "\n");
+        boolean any = sent.contains("authorization=") || sent.contains("cookie");
+        if (sent.isEmpty() || any != credentials) {
+            throw new AssertionError(what + ":\n" + seen);
+        }
+    }
+
+    static int viaUrl(String method, boolean secure, boolean proxied, String path)
+            throws IOException {
+        var connection = (HttpURLConnection) URI.create(url(secure, path)).toURL()
+                .openConnection(proxied ? proxy("proxy") : Proxy.NO_PROXY);
+        connection.setRequestMethod(method);
+        for (String field : FIELDS) {
+            connection.setRequestProperty(field, "Basic bWluZQ==");
+        }
+        int status = connection.getResponseCode();
+        connection.disconnect();
+        return status;
+    }
+
+    static int viaClient(String method, boolean secure, boolean proxied, String path)
+            throws Exception {
+        var builder = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                .authenticator(LOGIN).cookieHandler(JAR);
+        if (proxied) {
+            builder.proxy(through("proxy"));
+        }
+        var request = request(url(secure, path)).method(method, HttpRequest.BodyPublishers.noBody());
+        for (String field : FIELDS) {
+            // A program's own login leaves the authenticator out, which the 401 is to meet.
+            if (!path.equals("/login")) {
+                request.header(field, "Basic bWluZQ==");
+            }
+        }
+        try (var client = builder.build()) {
+            return client.send(request.build(), HttpResponse.BodyHandlers.discarding())
+                    .statusCode();
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (!COMPILED) {
+            return;
+        }
+        Authenticator.setDefault(LOGIN);
+        CookieHandler.setDefault(JAR);
+        forget();
+        for (boolean secure : new boolean[] {false, true}) {
+            for (boolean proxied : new boolean[] {false, true}) {
+                String way = (secure ? "https" : "http") + (proxied ? " by proxy" : "");
+                // A GET shows that the fields would go, where a TRACE takes them out.
+                for (String method : new String[] {"GET", "TRACE"}) {
+                    viaUrl(method, secure, proxied, "/ok");
+                    judge("URL " + way, method, method.equals("GET"));
+                    viaClient(method, secure, proxied, "/ok");
+                    judge("HttpClient " + way, method, method.equals("GET"));
+                }
+            }
+        }
+        // A request for a login gets none, and is the answer.
+        for (boolean secure : new boolean[] {false, true}) {
+            asked = 0;
+            int url = viaUrl("TRACE", secure, false, "/login");
+            judge("URL 401", "TRACE", false);
+            int client = viaClient("TRACE", secure, false, "/login");
+            judge("HttpClient 401", "TRACE", false);
+            if (url != 401 || client != 401 || asked != 0) {
+                throw new AssertionError(url + " " + client + ", asked " + asked);
+            }
+        }
+    }
+}
+
+/**
+ * A {@code TRACE} request, which gets no login, still counts among an exchange's requests: a
+ * tunnel's login past the limit ends it as it ends a {@code GET}. Compiled runs only.
+ */
+class HttpsTraceCounted extends HttpsPeers {
+    public static void main(String[] args) throws Exception {
+        if (!COMPILED) {
+            return;
+        }
+        System.setProperty("jdk.httpclient.redirects.retrylimit", "1");
+        System.setProperty("jdk.http.auth.tunneling.disabledSchemes", "");
+        var login = new Authenticator() {
+            @Override
+            protected PasswordAuthentication getPasswordAuthentication() {
+                return new PasswordAuthentication("proxy", "pass".toCharArray());
+            }
+        };
+        for (String method : new String[] {"GET", "TRACE"}) {
+            var builder = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+                    .authenticator(login).proxy(through("proxy_login"));
+            var request = request("https://localhost:" + port("good") + "/ok")
+                    .method(method, HttpRequest.BodyPublishers.noBody()).build();
+            try (var client = builder.build()) {
+                var answer = client.send(request, HttpResponse.BodyHandlers.discarding());
+                throw new AssertionError(method + ": " + answer.statusCode());
+            } catch (IOException thrown) {
+                if (!thrown.getMessage().equals("Too many retries")) {
+                    throw new AssertionError(method, thrown);
+                }
+            }
+        }
+    }
+}
+
+/**
+ * A setting with a line break in it is not sent: no request goes out in whose head it would be.
+ * The argument names the setting of the {@code User-Agent} field. Compiled runs only.
+ */
+class HttpsSettings extends HttpsPeers {
+    static void refused(String what, String expected, Callable<?> step) {
+        String told;
+        try {
+            told = "no failure: " + step.call();
+        } catch (Exception thrown) {
+            told = thrown.getMessage();
+        }
+        if (!told.equals(expected)) {
+            throw new AssertionError(what + ": " + told);
+        }
+    }
+
+    static HttpURLConnection open(String url, Proxy through) throws IOException {
+        return (HttpURLConnection) URI.create(url).toURL().openConnection(through);
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (!COMPILED) {
+            return;
+        }
+        String setting = args[0];
+        System.setProperty(setting, "9\r\nInjected: y");
+        String plain = "http://localhost:" + port("plain") + "/ok";
+        String secure = "https://localhost:" + port("good") + "/ok";
+        String either = "Illegal character in http.agent or java.version";
+        forget();
+        refused("URL", either, () -> open(plain, Proxy.NO_PROXY).getResponseCode());
+        refused("URL by proxy", either, () -> open(plain, proxy("proxy")).getResponseCode());
+        refused("URL https", either, () -> open(secure, Proxy.NO_PROXY).getResponseCode());
+        refused("URL tunnel", either, () -> open(secure, proxy("proxy")).getResponseCode());
+        refused("socket tunnel", "Illegal character in " + setting, () -> {
+            try (var socket = new Socket(proxy("proxy"))) {
+                socket.connect(new InetSocketAddress("localhost", port("plain")), 10_000);
+                return "connected";
+            }
+        });
+        // HttpClient's own field has java.version in it, and not http.agent.
+        if (setting.equals("java.version")) {
+            refused("HttpClient", "invalid java.version: \"9\r\nInjected: y\"", () -> {
+                try (var client = HttpClient.newHttpClient()) {
+                    return client.send(request(plain).build(),
+                            HttpResponse.BodyHandlers.discarding()).statusCode();
+                }
+            });
+        }
+        String seen = saw();
+        if (seen.contains(" HTTP/1.1")) {
+            throw new AssertionError("sent:\n" + seen);
+        }
+        // The program's own field stands instead of the setting's.
+        var own = open(plain, Proxy.NO_PROXY);
+        own.setRequestProperty("User-Agent", "mine");
+        if (own.getResponseCode() != 200) {
+            throw new AssertionError("own agent: " + own.getResponseCode());
+        }
+
+        // SOCKS 4 ends the user id with a NUL, so one inside it is not sent either.
+        System.setProperty("socksProxyVersion", "4");
+        System.setProperty("user.name", "u\0rest");
+        refused("SOCKS 4", "SOCKS V4: illegal character in user.name", () -> {
+            var socks = new Proxy(Proxy.Type.SOCKS,
+                    new InetSocketAddress("localhost", port("plain")));
+            try (var socket = new Socket(socks)) {
+                socket.connect(new InetSocketAddress("127.0.0.1", port("plain")), 10_000);
+                return "connected";
+            }
+        });
+    }
+}
+
+/**
+ * A body does not go out after a {@code disconnect} that another thread called while the
+ * request's head was built, streamed or kept. This library's own rule: compiled runs only.
+ */
+class HttpsUploadEnded extends HttpsPeers {
+    static HttpURLConnection upload;
+    static int calls;
+
+    /** Asked while the head is built. */
+    static final CookieHandler DISCONNECTS = new CookieHandler() {
+        @Override
+        public Map<String, List<String>> get(URI uri, Map<String, List<String>> fields) {
+            if (uri.getPath().equals("/echo")) {
+                calls++;
+                Thread other = new Thread(upload::disconnect);
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException thrown) {
+                    throw new AssertionError(thrown);
+                }
+            }
+            return Map.of();
+        }
+
+        @Override
+        public void put(URI uri, Map<String, List<String>> fields) {}
+    };
+
+    static String outcome(Callable<?> step) {
+        try {
+            return "no failure: " + step.call();
+        } catch (Exception thrown) {
+            return thrown.getClass().getName() + " " + thrown.getMessage();
+        }
+    }
+
+    /** A body without a streaming mode, whose head is built when the answer is asked for. */
+    static void whole(String origin, boolean reused) throws IOException {
+        if (reused) {
+            read((HttpURLConnection) URI.create(origin + "/ok").toURL().openConnection());
+        }
+        forget();
+        upload = (HttpURLConnection) URI.create(origin + "/echo").toURL().openConnection();
+        upload.setDoOutput(true);
+        upload.getOutputStream().write(1);
+        String asked = outcome(upload::getResponseCode);
+        String again = outcome(upload::getResponseCode);
+        String output = outcome(upload::getOutputStream);
+        String seen = saw();
+        String closed = "java.net.SocketException Socket closed";
+        if (!asked.equals(closed) || !again.equals(closed) || !output.equals(closed)
+                || seen.contains("/echo")) {
+            throw new AssertionError(origin + " reused " + reused + ": " + asked + "; " + again
+                    + "; " + output + "\n" + seen);
+        }
+    }
+
+    static void one(String origin, boolean kept, boolean chunked) throws IOException {
+        if (kept) {
+            read((HttpURLConnection) URI.create(origin + "/ok").toURL().openConnection());
+        }
+        forget();
+        upload = (HttpURLConnection) URI.create(origin + "/echo").toURL().openConnection();
+        upload.setDoOutput(true);
+        if (chunked) {
+            upload.setChunkedStreamingMode(64);
+        } else {
+            upload.setFixedLengthStreamingMode(6);
+        }
+        String started = outcome(upload::getOutputStream);
+        String later = outcome(upload::getResponseCode);
+        String again = outcome(upload::getOutputStream);
+        String seen = saw();
+        String closed = "java.net.SocketException Socket closed";
+        if (!started.equals(closed) || !later.equals(closed) || !again.equals(closed)
+                || seen.contains("/echo")) {
+            throw new AssertionError(origin + " kept " + kept + " chunked " + chunked + ": "
+                    + started + "; " + later + "; " + again + "\n" + seen);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (!COMPILED) {
+            return;
+        }
+        CookieHandler.setDefault(DISCONNECTS);
+        for (String origin : new String[] {"http://localhost:" + port("plain"),
+                "https://localhost:" + port("good")}) {
+            for (boolean kept : new boolean[] {false, true}) {
+                whole(origin, kept);
+                for (boolean chunked : new boolean[] {false, true}) {
+                    one(origin, kept, chunked);
+                }
+            }
+        }
+        if (calls != 12) {
+            throw new AssertionError("the handler was asked " + calls + " times");
+        }
     }
 }
