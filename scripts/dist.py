@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds a release archive: brolgac-<version>-<target>.tar.gz.
 
-usage: dist.py [--commit ID] [--out DIR] [--test-licences DIR]
+usage: dist.py [--target TRIPLE] [--commit ID] [--out DIR] [--test-licences DIR]
 
 The archive holds one folder, brolgac-<version>-<target>/:
 
@@ -16,6 +16,12 @@ The archive holds one folder, brolgac-<version>-<target>/:
                               licence files, and THIRD-PARTY (scripts/third_party.py), which
                               includes Rust's library from the toolchain's own records;
                               PROGRAM-NOTICES gathers the notices every built program carries
+
+--target x86_64-pc-windows-gnu builds the archive for Windows, on Linux. It is a .zip. The compiler
+is bin/brolgac.exe, and lib/brolgac/windows-link/ holds the linker and the libraries it links into
+every program (scripts/windows_link.py, whose `fetch` has to have run). It has no examples, whose
+scripts need a Unix shell. brolgac.exe is linked by the toolchain's LLD, because an older GNU ld
+makes a program that ends at its start when Windows moves it (platform/windows.rs).
 
 The compiler and runtime are built in their own target folder, <target dir>/dist, with every
 build path remapped (--remap-path-prefix), so neither carries a path of this machine; the build
@@ -33,9 +39,14 @@ the archive's name then ends in -TEST.
 The archive is reproducible: entries sorted, times zero, owner root, modes 0755 or 0644. On macOS
 that needs the same Command Line Tools too, since the linker writes the version of their SDK into the
 compiler."""
-import argparse, gzip, hashlib, io, json, os, pathlib, shutil, subprocess, sys, tarfile
+import argparse, gzip, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, zipfile
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import windows_link  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+WINDOWS = windows_link.GNU
 PROJECT_LICENCES = ("LICENSE-MIT", "LICENSE-APACHE")
 # The notices every built program carries, in share/doc; `brolgac --notices` prints the file.
 PROGRAM_NOTICES = "PROGRAM-NOTICES"
@@ -53,6 +64,11 @@ CARRIED_LICENCES = (
     ("crates/brolga-rt/LICENSE-CORE-MATH", "runtime-LICENSE-CORE-MATH"),
     ("jstdlib/NOTICE", "stdlib-NOTICE"),
     ("jstdlib/LICENSE-UNICODE", "stdlib-LICENSE-UNICODE"),
+)
+# Those of what an archive for Windows also carries, which is in every program for Windows too.
+WINDOWS_LICENCES = (
+    ("crates/brolgac/windows-link/LICENSE-MINGW-W64", "windows-LICENSE-MINGW-W64"),
+    ("crates/brolgac/windows-link/LICENSE-LLVM", "windows-LICENSE-LLVM"),
 )
 
 
@@ -97,13 +113,46 @@ def licence_files(test_dir):
     return [(folder / n, n) for n in PROJECT_LICENCES]
 
 
+# dlltool names the symbols of an import library after the path it writes the library to, and rustc
+# has it write to a folder of the build with a random name. This one stands before it on PATH. It
+# gives dlltool a path without either, which still names the crate, since two crates may import from
+# one DLL.
+DLLTOOL = """#!{python} -I
+import os, pathlib, re, shutil, subprocess, sys, tempfile
+arguments = sys.argv[1:]
+at = arguments.index("-l") + 1
+library = pathlib.Path(arguments[at])
+parts = library.relative_to({build!r}).parts
+arguments[at] = "-".join(p for p in parts if not re.fullmatch("rustc[A-Za-z0-9]{{6}}", p))
+with tempfile.TemporaryDirectory() as folder:
+    done = subprocess.run([{dlltool!r}, *arguments], cwd=folder)
+    if done.returncode == 0:
+        shutil.move(os.path.join(folder, arguments[at]), library)
+sys.exit(done.returncode)
+"""
+
+
+def path_with_dlltool(dist_target):
+    """PATH with DLLTOOL's folder first."""
+    name = "x86_64-w64-mingw32-dlltool"
+    dlltool = shutil.which(name)
+    if dlltool is None:
+        fail(f"{name} is not on PATH; it comes with MinGW-w64")
+    folder = dist_target / "dlltool"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(DLLTOOL.format(python=sys.executable, build=str(dist_target), dlltool=dlltool))
+    (folder / name).chmod(0o755)
+    return f"{folder}{os.pathsep}{os.environ['PATH']}"
+
+
 def host_paths(remaps, files):
-    """Each (file, path) where a build path still appears in a built file."""
+    """Each (file, path) where a build path still appears in a built file, as it is or as dlltool
+    writes it in a symbol's name."""
     found = []
     for f in files:
         data = f.read_bytes()
         for path in remaps:
-            if path.encode() in data:
+            if path.encode() in data or re.sub("[^A-Za-z0-9]", "_", path).encode() in data:
                 found.append((f, path))
     return found
 
@@ -127,8 +176,19 @@ def add_tree(tar, folder, arcroot):
                 tar.addfile(info, f)
 
 
+def zip_tree(folder, archive):
+    """Writes `folder` and what is in it to `archive`, sorted and with one time for every file."""
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
+        for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+            info = zipfile.ZipInfo(path.relative_to(folder.parent).as_posix())
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 0
+            out.writestr(info, path.read_bytes())
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--target", choices=[WINDOWS], help="build for this system (default: this machine's)")
     ap.add_argument("--commit", help="the commit being released, for a checkout without .git")
     ap.add_argument("--out", help="folder for the archive (default <target dir>/dist)")
     ap.add_argument("--test-licences", metavar="DIR",
@@ -139,6 +199,8 @@ def main():
     commit = commit_id(args.commit)
     rustc = dict(l.split(": ", 1) for l in output(["rustc", "-vV"]).splitlines() if ": " in l)
     host = rustc["host"]
+    target = args.target or host
+    windows = target == WINDOWS
     meta = json.loads(output(["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"]))
     version = next(p["version"] for p in meta["packages"] if p["name"] == "brolgac")
     target_dir = pathlib.Path(meta["target_directory"]).resolve()
@@ -154,25 +216,30 @@ def main():
     remaps = sorted({str(ROOT): "/brolgac", str(cargo_home): "/cargo", str(dist_target): "/build",
                      str(std): f"/rustc/{rustc['commit-hash']}"}.items(), key=lambda kv: len(kv[0]))
     flags = [f"--remap-path-prefix={path}={to}" for path, to in remaps]
-    config = f"target.{host}.rustflags={json.dumps(flags)}"
+    if windows:
+        lld = pathlib.Path(output(["rustc", "--print", "sysroot"]).strip()) / f"lib/rustlib/{host}/bin/gcc-ld"
+        flags += [f"-Clink-arg=-B{lld}", "-Clink-arg=-fuse-ld=lld", "-Clink-arg=-Wl,--no-insert-timestamp"]
+    config = f"target.{target}.rustflags={json.dumps(flags)}"
 
-    print(f"dist: brolgac {version}+{commit} for {host}", file=sys.stderr)
+    print(f"dist: brolgac {version}+{commit} for {target}", file=sys.stderr)
     run(["cargo", "build", "--release", "--locked", "-q", "-p", "brolgac", "-p", "brolga-rt",
-         "--features", "brolgac/dist", "--config", config],
+         "--features", "brolgac/dist", "--config", config, *(["--target", target] if windows else [])],
         env={**os.environ, "BROLGAC_COMMIT": commit, "CARGO_TARGET_DIR": str(dist_target),
+             **({"PATH": path_with_dlltool(dist_target)} if windows else {}),
              **({"MACOSX_DEPLOYMENT_TARGET": MACOS} if host.endswith("-apple-darwin") else {})})
     # The development compiler builds the library. Built second and with the same packages as
     # `just verify`'s release part, so beside that part it waits for cargo's lock and then has
     # nothing left to do.
     run(["cargo", "build", "--release", "--locked", "-q", "-p", "brolgac", "-p", "brolga-rt"])
-    compiler = dist_target / "release" / "brolgac"
-    runtime = dist_target / "release" / "libbrolga_rt.a"
+    built = dist_target / target / "release" if windows else dist_target / "release"
+    compiler = built / ("brolgac.exe" if windows else "brolgac")
+    runtime = built / "libbrolga_rt.a"
     # The home folder catches what the remaps do not cover, such as a rustup toolchain.
     leaks = host_paths([p for p, _ in remaps] + [str(pathlib.Path.home())], [compiler, runtime])
     if leaks:
         fail("build paths left in the release: " + ", ".join(f"{p} in {f.name}" for f, p in leaks))
 
-    name = f"brolgac-{version}-{host}"
+    name = f"brolgac-{version}-{target}"
     stage = dist_target / "stage"
     if stage.exists():
         shutil.rmtree(stage)
@@ -181,33 +248,39 @@ def main():
     doc = top / "share" / "doc" / "brolgac"
     for d in (top / "bin", lib, doc):
         d.mkdir(parents=True)
-    shutil.copy(compiler, top / "bin" / "brolgac")
+    shutil.copy(compiler, top / "bin" / compiler.name)
     shutil.copy(runtime, lib / "libbrolga_rt.a")
+    if windows:
+        windows_link.write(lib / "windows-link")
+    carried = CARRIED_LICENCES + (WINDOWS_LICENCES if windows else ())
     run([str(target_dir / "release" / "brolgac"), "--build-stdlib", str(lib / "stdlib")],
         stdout=subprocess.DEVNULL)
     (lib / "release").write_text(f"{version}+{commit}\n")
     (lib / "build-jdk").write_text(javac_version() + "\n")
-    for src, dst in licences + [(ROOT / s, d) for s, d in CARRIED_LICENCES]:
+    for src, dst in licences + [(ROOT / s, d) for s, d in carried]:
         shutil.copy(src, doc / dst)
-    shutil.copy(ROOT / "INSTALL.md", top / "README.md")
-    for src in sorted((ROOT / "examples").rglob("*")):
+    shutil.copy(ROOT / ("docs/windows.md" if windows else "INSTALL.md"), top / "README.md")
+    for src in [] if windows else sorted((ROOT / "examples").rglob("*")):
         if src.is_file() and src.suffix in EXAMPLE_SUFFIXES:
             dst = top / src.relative_to(ROOT)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(src, dst)
-    included = [f"{d}={doc / d}" for d in PROJECT_LICENCES + tuple(d for _, d in CARRIED_LICENCES)]
-    run([sys.executable, str(ROOT / "scripts" / "third_party.py"), "--target", host,
+    included = [f"{d}={doc / d}" for d in PROJECT_LICENCES + tuple(d for _, d in carried)]
+    run([sys.executable, str(ROOT / "scripts" / "third_party.py"), "--target", target,
          "--runtime", str(runtime), "--out", str(doc / "THIRD-PARTY"),
          "--programs-out", str(doc / PROGRAM_NOTICES)]
         + [arg for item in included for arg in ("--include", item)], stdout=subprocess.DEVNULL)
 
     out.mkdir(parents=True, exist_ok=True)
-    archive = out / f"{name}{'-TEST' if args.test_licences else ''}.tar.gz"
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
-        add_tree(tar, top, name)
-    with open(archive, "wb") as f, gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as gz:
-        gz.write(buf.getvalue())
+    archive = out / f"{name}{'-TEST' if args.test_licences else ''}{'.zip' if windows else '.tar.gz'}"
+    if windows:
+        zip_tree(top, archive)
+    else:
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            add_tree(tar, top, name)
+        with open(archive, "wb") as f, gzip.GzipFile(filename="", mode="wb", fileobj=f, mtime=0) as gz:
+            gz.write(buf.getvalue())
     shutil.rmtree(stage)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     print(f"{archive}\nsha256 {digest}")

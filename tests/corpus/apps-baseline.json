@@ -6,33 +6,11 @@
         {
           "category": "Unsupported",
           "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljava/lang/Class;",
             "missing_class": null,
             "name": "forName",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "get",
-            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -100,13 +78,6 @@
             "name": "newInstance",
             "owner": "java/lang/reflect/Constructor",
             "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/lang/ref/SoftReference",
-            "type": "UnresolvedClass"
           }
         }
       ]
@@ -5734,17 +5705,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V",
             "missing_class": "java/beans/PropertyChangeEvent",
             "name": "<init>",
@@ -5877,17 +5837,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "()Ljavax/net/ssl/SSLContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
-            "name": "getDefault",
-            "owner": "javax/net/ssl/SSLContext",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "(Ljava/lang/Class;)Lorg/osgi/framework/Bundle;",
             "missing_class": "org/osgi/framework/FrameworkUtil",
             "name": "getBundle",
@@ -5944,7 +5893,7 @@
           "kind": {
             "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljavax/net/ssl/SSLContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "getInstance",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -6405,17 +6354,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljavax/net/ssl/SSLSocketFactory;",
-            "missing_class": "javax/net/ssl/SSLContext",
-            "name": "getSocketFactory",
-            "owner": "javax/net/ssl/SSLContext",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljavax/security/auth/x500/X500Principal;",
             "missing_class": "java/security/cert/X509Certificate",
             "name": "getIssuerX500Principal",
@@ -6823,28 +6761,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljavax/net/ssl/HostnameVerifier;)V",
-            "missing_class": "javax/net/ssl/HttpsURLConnection",
-            "name": "setHostnameVerifier",
-            "owner": "javax/net/ssl/HttpsURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljavax/net/ssl/SSLSocketFactory;)V",
-            "missing_class": "javax/net/ssl/HttpsURLConnection",
-            "name": "setSSLSocketFactory",
-            "owner": "javax/net/ssl/HttpsURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Z)V",
             "missing_class": "java/lang/reflect/AccessibleObject",
             "name": "setAccessible",
@@ -6934,7 +6850,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "([Ljavax/net/ssl/KeyManager;[Ljavax/net/ssl/TrustManager;Ljava/security/SecureRandom;)V",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "init",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -6965,13 +6881,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/ThreadDeath",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/lang/ref/SoftReference",
             "type": "UnresolvedClass"
           }
         },
@@ -7140,13 +7049,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "javax/naming/ldap/Rdn",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/HttpsURLConnection",
             "type": "UnresolvedClass"
           }
         },
@@ -7868,17 +7770,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/lang/String;)V",
             "missing_class": "java/util/jar/JarFile",
             "name": "<init>",
@@ -8092,17 +7983,6 @@
             "missing_class": null,
             "name": "getParent",
             "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "get",
-            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -8614,13 +8494,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "java/lang/ref/SoftReference",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "java/lang/reflect/Field",
             "type": "UnresolvedClass"
           }
@@ -8986,17 +8859,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/lang/String;)V",
             "missing_class": "java/util/zip/ZipEntry",
             "name": "<init>",
@@ -9221,17 +9083,6 @@
             "missing_class": "java/lang/reflect/Method",
             "name": "getReturnType",
             "owner": "java/lang/reflect/Method",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "get",
-            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -9666,13 +9517,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "java/lang/ref/SoftReference",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "java/lang/reflect/InvocationTargetException",
             "type": "UnresolvedClass"
           }
@@ -10021,28 +9865,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/lang/String;)V",
             "missing_class": "org/xml/sax/InputSource",
             "name": "<init>",
@@ -10355,17 +10177,6 @@
             "missing_class": "org/xml/sax/SAXException",
             "name": "getException",
             "owner": "org/xml/sax/SAXException",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "get",
-            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -11098,13 +10909,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/annotation/Target",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/lang/ref/SoftReference",
             "type": "UnresolvedClass"
           }
         },
@@ -14034,17 +13838,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/lang/String;)V",
             "missing_class": "java/lang/RuntimePermission",
             "name": "<init>",
@@ -14665,17 +14458,6 @@
             "missing_class": null,
             "name": "getParent",
             "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "get",
-            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -15520,13 +15302,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "java/lang/ref/SoftReference",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "java/lang/reflect/InvocationTargetException",
             "type": "UnresolvedClass"
           }
@@ -16231,28 +16006,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/lang/String;)V",
             "missing_class": "javax/management/ObjectName",
             "name": "<init>",
@@ -16488,17 +16241,6 @@
             "missing_class": null,
             "name": "getParent",
             "owner": "java/lang/ClassLoader",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "get",
-            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -16915,13 +16657,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "java/lang/ref/SoftReference",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "java/lang/reflect/Constructor",
             "type": "UnresolvedClass"
           }
@@ -17015,15 +16750,6 @@
           "kind": {
             "class": "javax/management/ObjectName",
             "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "org/springframework/util/ConcurrentReferenceHashMap$SoftEntryReference",
-            "edge": "Superclass",
-            "supertype": "java/lang/ref/SoftReference",
-            "type": "MissingSupertype"
           }
         },
         {
@@ -17402,28 +17128,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/util/List;)V",
             "missing_class": "java/lang/ProcessBuilder",
             "name": "<init>",
@@ -17670,17 +17374,6 @@
             "missing_class": "java/lang/reflect/Method",
             "name": "getReturnType",
             "owner": "java/lang/reflect/Method",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "get",
-            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -18339,13 +18032,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/annotation/Target",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/lang/ref/SoftReference",
             "type": "UnresolvedClass"
           }
         },
@@ -19548,17 +19234,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/lang/Object;Ljava/lang/String;Ljava/lang/Object;Ljava/lang/Object;)V",
             "missing_class": "java/beans/PropertyChangeEvent",
             "name": "<init>",
@@ -19680,17 +19355,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "()Ljavax/net/ssl/SSLContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
-            "name": "getDefault",
-            "owner": "javax/net/ssl/SSLContext",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "()Ljavax/xml/parsers/SAXParserFactory;",
             "missing_class": "javax/xml/parsers/SAXParserFactory",
             "name": "newInstance",
@@ -19758,7 +19422,7 @@
           "kind": {
             "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljavax/net/ssl/SSLContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "getInstance",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -20014,17 +19678,6 @@
             "missing_class": "java/net/JarURLConnection",
             "name": "getJarFile",
             "owner": "java/net/JarURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljavax/net/ssl/SSLSocketFactory;",
-            "missing_class": "javax/net/ssl/SSLContext",
-            "name": "getSocketFactory",
-            "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
           }
         },
@@ -20351,28 +20004,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljavax/net/ssl/HostnameVerifier;)V",
-            "missing_class": "javax/net/ssl/HttpsURLConnection",
-            "name": "setHostnameVerifier",
-            "owner": "javax/net/ssl/HttpsURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljavax/net/ssl/SSLSocketFactory;)V",
-            "missing_class": "javax/net/ssl/HttpsURLConnection",
-            "name": "setSSLSocketFactory",
-            "owner": "javax/net/ssl/HttpsURLConnection",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Z)V",
             "missing_class": "java/lang/reflect/AccessibleObject",
             "name": "setAccessible",
@@ -20473,7 +20104,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "([Ljavax/net/ssl/KeyManager;[Ljavax/net/ssl/TrustManager;Ljava/security/SecureRandom;)V",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "init",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -20497,13 +20128,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/RuntimePermission",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/lang/ref/SoftReference",
             "type": "UnresolvedClass"
           }
         },
@@ -20602,13 +20226,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "javax/naming/NamingException",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/HttpsURLConnection",
             "type": "UnresolvedClass"
           }
         },
@@ -21468,15 +21085,6 @@
           "kind": {
             "class": "java/sql/Timestamp",
             "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "org/mapdb/Caches$WeakSoftRef$CacheSoftItem",
-            "edge": "Superclass",
-            "supertype": "java/lang/ref/SoftReference",
-            "type": "MissingSupertype"
           }
         },
         {
@@ -23358,15 +22966,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "rhino/module/provider/SoftCachingModuleScriptProvider$ScriptReference",
-            "edge": "Superclass",
-            "supertype": "java/lang/ref/SoftReference",
-            "type": "MissingSupertype"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "sun/misc/Unsafe",
             "type": "UnresolvedClass"
           }
@@ -24029,28 +23628,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "call_kind": "static",
             "descriptor": "()Ljavax/xml/parsers/DocumentBuilderFactory;",
             "missing_class": "javax/xml/parsers/DocumentBuilderFactory",
@@ -24221,17 +23798,6 @@
             "missing_class": "java/lang/reflect/Method",
             "name": "getReturnType",
             "owner": "java/lang/reflect/Method",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "get",
-            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -24939,13 +24505,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/annotation/Target",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/lang/ref/SoftReference",
             "type": "UnresolvedClass"
           }
         },
@@ -27567,27 +27126,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/util/zip/ZipInputStream",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/SSLException",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/SSLHandshakeException",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/SSLPeerUnverifiedException",
             "type": "UnresolvedClass"
           }
         },
@@ -30444,30 +29982,8 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
-            "descriptor": "()Ljava/lang/String;",
-            "missing_class": "javax/net/ssl/SSLSession",
-            "name": "getCipherSuite",
-            "owner": "javax/net/ssl/SSLSession",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
-            "descriptor": "()Ljava/lang/String;",
-            "missing_class": "javax/net/ssl/SSLSession",
-            "name": "getProtocol",
-            "owner": "javax/net/ssl/SSLSession",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
             "descriptor": "()Ljava/security/Principal;",
-            "missing_class": "javax/net/ssl/SSLSession",
+            "missing_class": null,
             "name": "getLocalPrincipal",
             "owner": "javax/net/ssl/SSLSession",
             "type": "UnresolvedMethod"
@@ -30511,20 +30027,9 @@
           "kind": {
             "call_kind": "interface",
             "descriptor": "()[Ljava/security/cert/Certificate;",
-            "missing_class": "javax/net/ssl/SSLSession",
+            "missing_class": null,
             "name": "getPeerCertificates",
             "owner": "javax/net/ssl/SSLSession",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
-            "descriptor": "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z",
-            "missing_class": "javax/net/ssl/HostnameVerifier",
-            "name": "verify",
-            "owner": "javax/net/ssl/HostnameVerifier",
             "type": "UnresolvedMethod"
           }
         },
@@ -30576,54 +30081,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/lang/String;)V",
             "missing_class": "java/lang/RuntimePermission",
             "name": "<init>",
             "owner": "java/lang/RuntimePermission",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "javax/net/ssl/SSLException",
-            "name": "<init>",
-            "owner": "javax/net/ssl/SSLException",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "javax/net/ssl/SSLPeerUnverifiedException",
-            "name": "<init>",
-            "owner": "javax/net/ssl/SSLPeerUnverifiedException",
             "type": "UnresolvedMethod"
           }
         },
@@ -30657,17 +30118,6 @@
             "missing_class": null,
             "name": "getSecurityManager",
             "owner": "java/lang/System",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "()Ljavax/net/ssl/SSLContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
-            "name": "getDefault",
-            "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
           }
         },
@@ -30709,7 +30159,7 @@
           "kind": {
             "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljavax/net/ssl/SSLContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "getInstance",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -30851,17 +30301,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()I",
-            "missing_class": "javax/net/ssl/SSLSocket",
-            "name": "getSoTimeout",
-            "owner": "javax/net/ssl/SSLSocket",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()J",
             "missing_class": "java/lang/Process",
             "name": "pid",
@@ -30965,17 +30404,6 @@
             "missing_class": null,
             "name": "getModule",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "get",
-            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -31248,31 +30676,9 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()Ljavax/net/ssl/SSLParameters;",
-            "missing_class": "javax/net/ssl/SSLSocket",
+            "missing_class": null,
             "name": "getSSLParameters",
             "owner": "javax/net/ssl/SSLSocket",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljavax/net/ssl/SSLSession;",
-            "missing_class": "javax/net/ssl/SSLSocket",
-            "name": "getSession",
-            "owner": "javax/net/ssl/SSLSocket",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljavax/net/ssl/SSLSocketFactory;",
-            "missing_class": "javax/net/ssl/SSLContext",
-            "name": "getSocketFactory",
-            "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
           }
         },
@@ -31295,50 +30701,6 @@
             "missing_class": "java/security/cert/X509Certificate",
             "name": "getSubjectX500Principal",
             "owner": "java/security/cert/X509Certificate",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "javax/net/ssl/SSLSocket",
-            "name": "close",
-            "owner": "javax/net/ssl/SSLSocket",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "javax/net/ssl/SSLSocket",
-            "name": "shutdownInput",
-            "owner": "javax/net/ssl/SSLSocket",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "javax/net/ssl/SSLSocket",
-            "name": "shutdownOutput",
-            "owner": "javax/net/ssl/SSLSocket",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "javax/net/ssl/SSLSocket",
-            "name": "startHandshake",
-            "owner": "javax/net/ssl/SSLSocket",
             "type": "UnresolvedMethod"
           }
         },
@@ -31423,28 +30785,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Z",
-            "missing_class": "javax/net/ssl/SSLSocket",
-            "name": "isInputShutdown",
-            "owner": "javax/net/ssl/SSLSocket",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Z",
-            "missing_class": "javax/net/ssl/SSLSocket",
-            "name": "isOutputShutdown",
-            "owner": "javax/net/ssl/SSLSocket",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()[Ljava/lang/Class;",
             "missing_class": "java/lang/reflect/Constructor",
             "name": "getParameterTypes",
@@ -31468,7 +30808,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()[Ljava/lang/String;",
-            "missing_class": "javax/net/ssl/SSLSocket",
+            "missing_class": null,
             "name": "getEnabledCipherSuites",
             "owner": "javax/net/ssl/SSLSocket",
             "type": "UnresolvedMethod"
@@ -31479,7 +30819,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()[Ljava/lang/String;",
-            "missing_class": "javax/net/ssl/SSLSocket",
+            "missing_class": null,
             "name": "getEnabledProtocols",
             "owner": "javax/net/ssl/SSLSocket",
             "type": "UnresolvedMethod"
@@ -31754,7 +31094,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "javax/net/ssl/SSLParameters",
+            "missing_class": null,
             "name": "setEndpointIdentificationAlgorithm",
             "owner": "javax/net/ssl/SSLParameters",
             "type": "UnresolvedMethod"
@@ -31786,17 +31126,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "(Ljava/net/Socket;Ljava/lang/String;IZ)Ljava/net/Socket;",
-            "missing_class": "javax/net/ssl/SSLSocketFactory",
-            "name": "createSocket",
-            "owner": "javax/net/ssl/SSLSocketFactory",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "(Ljava/net/URI;)Ljava/nio/file/Path;",
             "missing_class": null,
             "name": "getPath",
@@ -31809,7 +31138,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "(Ljavax/net/ssl/SSLParameters;)V",
-            "missing_class": "javax/net/ssl/SSLSocket",
+            "missing_class": null,
             "name": "setSSLParameters",
             "owner": "javax/net/ssl/SSLSocket",
             "type": "UnresolvedMethod"
@@ -31908,7 +31237,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "([Ljava/lang/String;)V",
-            "missing_class": "javax/net/ssl/SSLParameters",
+            "missing_class": null,
             "name": "setCipherSuites",
             "owner": "javax/net/ssl/SSLParameters",
             "type": "UnresolvedMethod"
@@ -31918,19 +31247,8 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "([Ljava/lang/String;)V",
-            "missing_class": "javax/net/ssl/SSLParameters",
-            "name": "setProtocols",
-            "owner": "javax/net/ssl/SSLParameters",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "([Ljavax/net/ssl/KeyManager;[Ljavax/net/ssl/TrustManager;Ljava/security/SecureRandom;)V",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "init",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -31982,13 +31300,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/annotation/Target",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/lang/ref/SoftReference",
             "type": "UnresolvedClass"
           }
         },
@@ -32066,41 +31377,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/util/concurrent/ScheduledThreadPoolExecutor",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/SSLContext",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/SSLException",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/SSLPeerUnverifiedException",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/SSLSession",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/SSLSocket",
             "type": "UnresolvedClass"
           }
         },
@@ -35906,28 +35182,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "([Ljava/lang/String;)V",
             "missing_class": "java/lang/ProcessBuilder",
             "name": "<init>",
@@ -36163,17 +35417,6 @@
             "missing_class": "java/lang/reflect/Method",
             "name": "getReturnType",
             "owner": "java/lang/reflect/Method",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "get",
-            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -36835,13 +36078,6 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "java/lang/ref/SoftReference",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
             "class": "java/lang/reflect/AccessibleObject",
             "type": "UnresolvedClass"
           }
@@ -36935,6 +36171,17 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
+            "descriptor": "()Ljava/lang/Object;",
+            "missing_class": "javax/naming/directory/Attribute",
+            "name": "get",
+            "owner": "javax/naming/directory/Attribute",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "interface",
             "descriptor": "()Ljava/lang/String;",
             "missing_class": "java/lang/reflect/Member",
             "name": "getName",
@@ -36946,30 +36193,8 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
-            "descriptor": "()Ljava/lang/String;",
-            "missing_class": "javax/net/ssl/SSLSession",
-            "name": "getCipherSuite",
-            "owner": "javax/net/ssl/SSLSession",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
-            "descriptor": "()Ljava/lang/String;",
-            "missing_class": "javax/net/ssl/SSLSession",
-            "name": "getProtocol",
-            "owner": "javax/net/ssl/SSLSession",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
             "descriptor": "()Ljava/security/Principal;",
-            "missing_class": "javax/net/ssl/SSLSession",
+            "missing_class": null,
             "name": "getLocalPrincipal",
             "owner": "javax/net/ssl/SSLSession",
             "type": "UnresolvedMethod"
@@ -36991,7 +36216,7 @@
           "kind": {
             "call_kind": "interface",
             "descriptor": "()[Ljava/security/cert/Certificate;",
-            "missing_class": "javax/net/ssl/SSLSession",
+            "missing_class": null,
             "name": "getPeerCertificates",
             "owner": "javax/net/ssl/SSLSession",
             "type": "UnresolvedMethod"
@@ -37001,10 +36226,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "interface",
-            "descriptor": "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z",
-            "missing_class": "javax/net/ssl/HostnameVerifier",
-            "name": "verify",
-            "owner": "javax/net/ssl/HostnameVerifier",
+            "descriptor": "(Ljava/lang/String;)Ljavax/naming/directory/Attribute;",
+            "missing_class": "javax/naming/directory/Attributes",
+            "name": "get",
+            "owner": "javax/naming/directory/Attributes",
             "type": "UnresolvedMethod"
           }
         },
@@ -37067,43 +36292,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "javax/net/ssl/SSLHandshakeException",
+            "missing_class": "javax/naming/ldap/LdapName",
             "name": "<init>",
-            "owner": "javax/net/ssl/SSLHandshakeException",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "javax/net/ssl/SSLPeerUnverifiedException",
-            "name": "<init>",
-            "owner": "javax/net/ssl/SSLPeerUnverifiedException",
+            "owner": "javax/naming/ldap/LdapName",
             "type": "UnresolvedMethod"
           }
         },
@@ -37166,39 +36358,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "static",
-            "descriptor": "()Ljavax/net/SocketFactory;",
-            "missing_class": "javax/net/SocketFactory",
-            "name": "getDefault",
-            "owner": "javax/net/SocketFactory",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "()Ljavax/net/SocketFactory;",
-            "missing_class": "javax/net/ssl/SSLSocketFactory",
-            "name": "getDefault",
-            "owner": "javax/net/ssl/SSLSocketFactory",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "()Ljavax/net/ssl/SSLContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
-            "name": "getDefault",
-            "owner": "javax/net/ssl/SSLContext",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
             "descriptor": "()Lorg/ietf/jgss/GSSManager;",
             "missing_class": "org/ietf/jgss/GSSManager",
             "name": "getInstance",
@@ -37233,7 +36392,7 @@
           "kind": {
             "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljavax/net/ssl/SSLContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "getInstance",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -37331,17 +36490,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/io/InputStream;",
-            "missing_class": "javax/net/ssl/SSLSocket",
-            "name": "getInputStream",
-            "owner": "javax/net/ssl/SSLSocket",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/lang/Class;",
             "missing_class": "java/lang/reflect/Constructor",
             "name": "getDeclaringClass",
@@ -37401,17 +36549,6 @@
             "missing_class": "java/io/ObjectInputStream",
             "name": "readObject",
             "owner": "java/io/ObjectInputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "get",
-            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -37551,17 +36688,6 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljava/net/Socket;",
-            "missing_class": "javax/net/SocketFactory",
-            "name": "createSocket",
-            "owner": "javax/net/SocketFactory",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
             "descriptor": "()Ljava/net/URL;",
             "missing_class": "java/security/CodeSource",
             "name": "getLocation",
@@ -37617,10 +36743,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljavax/net/ssl/SSLSession;",
-            "missing_class": "javax/net/ssl/SSLSocket",
-            "name": "getSession",
-            "owner": "javax/net/ssl/SSLSocket",
+            "descriptor": "()Ljava/util/List;",
+            "missing_class": "javax/naming/ldap/LdapName",
+            "name": "getRdns",
+            "owner": "javax/naming/ldap/LdapName",
             "type": "UnresolvedMethod"
           }
         },
@@ -37628,10 +36754,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
-            "descriptor": "()Ljavax/net/ssl/SSLSocketFactory;",
-            "missing_class": "javax/net/ssl/SSLContext",
-            "name": "getSocketFactory",
-            "owner": "javax/net/ssl/SSLContext",
+            "descriptor": "()Ljavax/naming/directory/Attributes;",
+            "missing_class": "javax/naming/ldap/Rdn",
+            "name": "toAttributes",
+            "owner": "javax/naming/ldap/Rdn",
             "type": "UnresolvedMethod"
           }
         },
@@ -37676,28 +36802,6 @@
             "missing_class": "java/io/ObjectOutputStream",
             "name": "close",
             "owner": "java/io/ObjectOutputStream",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "javax/net/ssl/SSLSocket",
-            "name": "close",
-            "owner": "javax/net/ssl/SSLSocket",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()V",
-            "missing_class": "javax/net/ssl/SSLSocket",
-            "name": "startHandshake",
-            "owner": "javax/net/ssl/SSLSocket",
             "type": "UnresolvedMethod"
           }
         },
@@ -37805,7 +36909,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()[Ljava/lang/String;",
-            "missing_class": "javax/net/ssl/SSLSocket",
+            "missing_class": null,
             "name": "getEnabledCipherSuites",
             "owner": "javax/net/ssl/SSLSocket",
             "type": "UnresolvedMethod"
@@ -37816,7 +36920,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()[Ljava/lang/String;",
-            "missing_class": "javax/net/ssl/SSLSocket",
+            "missing_class": null,
             "name": "getEnabledProtocols",
             "owner": "javax/net/ssl/SSLSocket",
             "type": "UnresolvedMethod"
@@ -38156,6 +37260,17 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/String;)Ljava/lang/String;",
+            "missing_class": "javax/security/auth/x500/X500Principal",
+            "name": "getName",
+            "owner": "javax/security/auth/x500/X500Principal",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;Lorg/ietf/jgss/Oid;)Lorg/ietf/jgss/GSSName;",
             "missing_class": "org/ietf/jgss/GSSManager",
             "name": "createName",
@@ -38182,17 +37297,6 @@
             "missing_class": null,
             "name": "getMethod",
             "owner": "java/lang/Class",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/net/Socket;Ljava/lang/String;IZ)Ljava/net/Socket;",
-            "missing_class": "javax/net/ssl/SSLSocketFactory",
-            "name": "createSocket",
-            "owner": "javax/net/ssl/SSLSocketFactory",
             "type": "UnresolvedMethod"
           }
         },
@@ -38289,7 +37393,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "([Ljava/lang/String;)V",
-            "missing_class": "javax/net/ssl/SSLSocket",
+            "missing_class": null,
             "name": "setEnabledCipherSuites",
             "owner": "javax/net/ssl/SSLSocket",
             "type": "UnresolvedMethod"
@@ -38300,7 +37404,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "([Ljava/lang/String;)V",
-            "missing_class": "javax/net/ssl/SSLSocket",
+            "missing_class": null,
             "name": "setEnabledProtocols",
             "owner": "javax/net/ssl/SSLSocket",
             "type": "UnresolvedMethod"
@@ -38311,7 +37415,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "([Ljavax/net/ssl/KeyManager;[Ljavax/net/ssl/TrustManager;Ljava/security/SecureRandom;)V",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "init",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -38349,13 +37453,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/annotation/Target",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/lang/ref/SoftReference",
             "type": "UnresolvedClass"
           }
         },
@@ -38446,42 +37543,28 @@
         {
           "category": "Unsupported",
           "kind": {
-            "class": "javax/net/ssl/SSLContext",
+            "class": "javax/naming/InvalidNameException",
             "type": "UnresolvedClass"
           }
         },
         {
           "category": "Unsupported",
           "kind": {
-            "class": "javax/net/ssl/SSLException",
+            "class": "javax/naming/NamingException",
             "type": "UnresolvedClass"
           }
         },
         {
           "category": "Unsupported",
           "kind": {
-            "class": "javax/net/ssl/SSLHandshakeException",
+            "class": "javax/naming/ldap/LdapName",
             "type": "UnresolvedClass"
           }
         },
         {
           "category": "Unsupported",
           "kind": {
-            "class": "javax/net/ssl/SSLPeerUnverifiedException",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/SSLSocket",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/SSLSocketFactory",
+            "class": "javax/naming/ldap/Rdn",
             "type": "UnresolvedClass"
           }
         },
@@ -39651,17 +38734,6 @@
           "kind": {
             "call_kind": "interface",
             "descriptor": "()I",
-            "missing_class": "javax/net/ssl/SSLSession",
-            "name": "getPacketBufferSize",
-            "owner": "javax/net/ssl/SSLSession",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "interface",
-            "descriptor": "()I",
             "missing_class": "org/w3c/dom/NamedNodeMap",
             "name": "getLength",
             "owner": "org/w3c/dom/NamedNodeMap",
@@ -40519,43 +39591,10 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/Object;Ljava/lang/ref/ReferenceQueue;)V",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "<init>",
-            "owner": "java/lang/ref/SoftReference",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
             "descriptor": "(Ljava/lang/String;)V",
             "missing_class": "java/lang/RuntimePermission",
             "name": "<init>",
             "owner": "java/lang/RuntimePermission",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "special",
-            "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "javax/net/ssl/SSLPeerUnverifiedException",
-            "name": "<init>",
-            "owner": "javax/net/ssl/SSLPeerUnverifiedException",
             "type": "UnresolvedMethod"
           }
         },
@@ -40809,17 +39848,6 @@
             "missing_class": "java/lang/management/ManagementFactory",
             "name": "getPlatformMBeanServer",
             "owner": "java/lang/management/ManagementFactory",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "static",
-            "descriptor": "()Ljavax/net/ssl/SSLContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
-            "name": "getDefault",
-            "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
           }
         },
@@ -41081,7 +40109,7 @@
           "kind": {
             "call_kind": "static",
             "descriptor": "(Ljava/lang/String;)Ljavax/net/ssl/SSLContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "getInstance",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -41180,7 +40208,7 @@
           "kind": {
             "call_kind": "static",
             "descriptor": "(Ljava/lang/String;Ljava/lang/String;)Ljavax/net/ssl/SSLContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "getInstance",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -41634,17 +40662,6 @@
             "missing_class": "java/lang/reflect/Method",
             "name": "getDeclaringClass",
             "owner": "java/lang/reflect/Method",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "()Ljava/lang/Object;",
-            "missing_class": "java/lang/ref/SoftReference",
-            "name": "get",
-            "owner": "java/lang/ref/SoftReference",
             "type": "UnresolvedMethod"
           }
         },
@@ -42302,7 +41319,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()Ljavax/net/ssl/SSLSessionContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "getClientSessionContext",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -42313,7 +41330,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "()Ljavax/net/ssl/SSLSessionContext;",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "getServerSessionContext",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -43226,17 +42243,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;)V",
-            "missing_class": "javax/net/ssl/SSLParameters",
-            "name": "setEndpointIdentificationAlgorithm",
-            "owner": "javax/net/ssl/SSLParameters",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Ljava/lang/String;)V",
             "missing_class": "software/amazon/awssdk/crt/auth/signing/AwsSigningConfig",
             "name": "setRegion",
             "owner": "software/amazon/awssdk/crt/auth/signing/AwsSigningConfig",
@@ -43269,6 +42275,17 @@
           "category": "Unsupported",
           "kind": {
             "call_kind": "virtual",
+            "descriptor": "(Ljava/lang/String;)V",
+            "missing_class": null,
+            "name": "setEndpointIdentificationAlgorithm",
+            "owner": "javax/net/ssl/SSLParameters",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;)[B",
             "missing_class": "java/security/AlgorithmParameters",
             "name": "getEncoded",
@@ -43292,7 +42309,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "(Ljava/lang/String;I)Ljavax/net/ssl/SSLEngine;",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "createSSLEngine",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -43875,17 +42892,6 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "(Z)V",
-            "missing_class": "javax/net/ssl/SSLParameters",
-            "name": "setUseCipherSuitesOrder",
-            "owner": "javax/net/ssl/SSLParameters",
-            "type": "UnresolvedMethod"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "call_kind": "virtual",
-            "descriptor": "(Z)V",
             "missing_class": "javax/xml/parsers/DocumentBuilderFactory",
             "name": "setNamespaceAware",
             "owner": "javax/xml/parsers/DocumentBuilderFactory",
@@ -43911,6 +42917,17 @@
             "missing_class": "software/amazon/awssdk/crt/auth/signing/AwsSigningConfig",
             "name": "setUseDoubleUriEncode",
             "owner": "software/amazon/awssdk/crt/auth/signing/AwsSigningConfig",
+            "type": "UnresolvedMethod"
+          }
+        },
+        {
+          "category": "Unsupported",
+          "kind": {
+            "call_kind": "virtual",
+            "descriptor": "(Z)V",
+            "missing_class": null,
+            "name": "setUseCipherSuitesOrder",
+            "owner": "javax/net/ssl/SSLParameters",
             "type": "UnresolvedMethod"
           }
         },
@@ -44095,7 +43112,7 @@
           "kind": {
             "call_kind": "virtual",
             "descriptor": "([Ljavax/net/ssl/KeyManager;[Ljavax/net/ssl/TrustManager;Ljava/security/SecureRandom;)V",
-            "missing_class": "javax/net/ssl/SSLContext",
+            "missing_class": null,
             "name": "init",
             "owner": "javax/net/ssl/SSLContext",
             "type": "UnresolvedMethod"
@@ -44188,13 +43205,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "java/lang/RuntimePermission",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "java/lang/ref/SoftReference",
             "type": "UnresolvedClass"
           }
         },
@@ -44524,20 +43534,6 @@
           "category": "Unsupported",
           "kind": {
             "class": "javax/net/ssl/SSLEngineResult",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/SSLException",
-            "type": "UnresolvedClass"
-          }
-        },
-        {
-          "category": "Unsupported",
-          "kind": {
-            "class": "javax/net/ssl/SSLPeerUnverifiedException",
             "type": "UnresolvedClass"
           }
         },

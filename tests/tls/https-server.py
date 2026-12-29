@@ -100,7 +100,7 @@ def answer(body, status="200 OK", extra=()):
     return (head + f"Content-Length: {len(body)}\r\n\r\n").encode() + body
 
 
-SHOWN = ("authorization", "cookie", "proxy-authorization", "host")
+SHOWN = ("authorization", "cookie", "cookie2", "proxy-authorization", "host")
 
 
 def serve(conn, name, serial):
@@ -361,7 +361,7 @@ def proxy(name, mode):
             line, fields, _ = request
             count += 1
             login = [f"{n.lower()}={v}" for n, v in fields
-                     if n.lower() in ("proxy-authorization", "authorization", "cookie")]
+                     if n.lower() in ("proxy-authorization", "authorization", "cookie", "cookie2")]
             note(" ".join([name, f"c{serial}.{count}", line, *login]))
             if not line.startswith("CONNECT "):
                 sock.sendall(answer(b"forwarded"))

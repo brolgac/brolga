@@ -39,6 +39,7 @@ const STACK_SIZE: usize = 8 << 20;
 
 /// Whether the process may map only so much memory. A thread maps a stack, and may map an
 /// allocator arena, far larger than what it uses, so those could leave too little to compile.
+#[cfg(unix)]
 fn memory_mapping_is_limited() -> bool {
     [libc::RLIMIT_AS, libc::RLIMIT_DATA]
         .into_iter()
@@ -52,6 +53,12 @@ fn memory_mapping_is_limited() -> bool {
             assert_eq!(status, 0, "a resource limit can be read");
             limit.rlim_cur != libc::RLIM_INFINITY
         })
+}
+
+/// Windows charges a thread's stack as it is touched, and has no such limits.
+#[cfg(windows)]
+fn memory_mapping_is_limited() -> bool {
+    false
 }
 
 /// The threads a build compiles on: `requested`, or one per CPU the process may use, which

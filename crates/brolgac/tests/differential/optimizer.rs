@@ -28,13 +28,9 @@ fn composed_callbacks_preserve_calls_exceptions_and_class_identity() {
     assert_fixture_parity_all_modes("ComposedCallbacks", &[]);
 }
 
-/// In `gaps/` because javac's `$deserializeLambda$` calls `SerializedLambda`, which only
-/// deserialization reaches.
 #[test]
 fn sorts_with_composed_comparators_are_copied_and_behave_as_on_the_jvm() {
-    let workdir = TempDir::new().expect("failed to create temp dir");
-    compile_java_stages(&[vec![fixture("gaps/ShapeCopies.java")]], workdir.path());
-    let (_, opt) = assert_class_dir_parity_all_modes(workdir.path(), "ShapeCopies", &[], None);
+    let (_, opt) = assert_fixture_parity_all_modes("ShapeCopies", &[]);
     if optimizer_runs() {
         assert_eq!(opt.opt_stats.shape_copies, 4, "{:?}", opt.opt_stats);
     }
@@ -220,7 +216,7 @@ fn a_capture_that_changes_during_a_copied_sort_is_caught_at_a_load_check() {
 #[test]
 fn copies_of_the_sort_leave_the_performance_report_as_it_is() {
     for (source, entry) in [
-        ("gaps/ShapeCopies.java", "ShapeCopies"),
+        ("ShapeCopies.java", "ShapeCopies"),
         ("ShapeCategory.java", "ShapeCategory"),
     ] {
         let (_workdir, binaries) = javac_with_stdlib(&[fixture(source)]);
@@ -5452,9 +5448,74 @@ fn list_loop_comparisons_keep_overflow_mutation_casts_and_handlers() {
     if optimizer_runs() {
         let unit = extract_func_ir(opt.jrt_ir(), "_unit_");
         assert!(unit.contains("jrt.condition_check"), "{unit}");
+        let loads: Vec<_> = unit
+            .lines()
+            .filter(|line| line.contains("jrt.array_load") && line.contains("\"ref\""))
+            .collect();
+        assert_eq!(loads.len(), 2, "{unit}");
+        assert!(
+            loads.iter().any(|line| line.contains("\"inbounds\"")),
+            "{unit}"
+        );
+        assert!(
+            loads.iter().any(|line| line.contains("\"checked\"")),
+            "{unit}"
+        );
+        let changes = extract_func_ir(opt.jrt_ir(), "_changes_");
+        assert_eq!(
+            changes
+                .lines()
+                .filter(|line| line.contains("jrt.array_load") && line.contains("\"ref\""))
+                .count(),
+            1,
+            "{changes}"
+        );
         for method in ["_wraps_", "_negative_"] {
             let body = extract_func_ir(opt.jrt_ir(), method);
             assert!(!body.contains("jrt.condition_check"), "{body}");
         }
+    }
+}
+
+#[test]
+fn accessor_loop_versions_keep_failed_bounds_and_overflow_on_the_checked_path() {
+    let (_, opt) = assert_fixture_parity_keeping_every_body("LoopListVersions");
+    if optimizer_runs() {
+        for method in [
+            "_scan_",
+            "_stride_",
+            "_selectedBound_",
+            "_paired_",
+            "_inclusive_",
+            "_descending_",
+            "_firstBlock_",
+            "_writes_",
+            "_nested_",
+        ] {
+            let body = extract_func_ir(opt.jrt_ir(), method);
+            assert!(body.contains("\"inbounds\""), "{body}");
+            assert!(
+                body.lines().any(|line| line.contains("jrt.array_load")
+                    && (line.contains("\"checked\"") || line.contains("\"nonnull\""))),
+                "{body}"
+            );
+        }
+        for method in [
+            "_changes_",
+            "_arrayChanges_",
+            "_boundChanges_",
+            "_mutableBound_",
+            "_earlyRead_",
+            "_offset_",
+            "_counterChanges_",
+            "_downhill_",
+            "_asks_",
+        ] {
+            let changes = extract_func_ir(opt.jrt_ir(), method);
+            assert!(!changes.contains("\"inbounds\""), "{changes}");
+        }
+        // The loop that subtracts `Integer.MIN_VALUE` counts up.
+        let down = extract_func_ir(opt.jrt_ir(), "_down_");
+        assert_eq!(down.matches("\"inbounds\"").count(), 2, "{down}");
     }
 }

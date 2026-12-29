@@ -3012,11 +3012,13 @@ fn a_disabled_scheme_is_not_used_with_a_proxy_as_on_openjdk() {
 }
 
 /// Answers each request, and ends or resets a connection a moment after a path ending in `/one`.
-/// `arrivals` hears each request's connection and path.
-fn ending_peer(listener: TcpListener, arrivals: mpsc::Sender<(usize, String)>) {
+/// It then puts a file named after the path's number into `ended`. `arrivals` hears each request's
+/// connection and path.
+fn ending_peer(listener: TcpListener, arrivals: mpsc::Sender<(usize, String)>, ended: &Path) {
     for (connection, socket) in listener.incoming().enumerate() {
         let socket = socket.expect("accept at the peer");
         let arrivals = arrivals.clone();
+        let ended = ended.to_owned();
         thread::spawn(move || {
             let mut from = BufReader::new(socket);
             while let Some(request) = read_request(&mut from) {
@@ -3029,11 +3031,14 @@ fn ending_peer(listener: TcpListener, arrivals: mpsc::Sender<(usize, String)>) {
                 from.get_mut()
                     .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
                     .expect("answer at the peer");
-                if path.ends_with("/one") {
+                if let Some(cell) = path.strip_suffix("/one") {
                     thread::sleep(Duration::from_millis(50));
                     if path.contains("/reset/") {
                         reset_on_close(from.get_ref());
                     }
+                    drop(from);
+                    let number = cell.rsplit('/').next().expect("a path has a number");
+                    fs::write(ended.join(number), "").expect("say that the connection ended");
                     return;
                 }
             }
@@ -3071,18 +3076,22 @@ fn a_kept_connection_that_ended_unread_is_replaced_as_on_openjdk() {
             .port()
             .to_string();
         let (seen, arrivals) = mpsc::channel();
-        thread::spawn(move || ending_peer(listener, seen));
+        let ended = TempDir::new().expect("create a temp dir");
+        let into = ended.path().to_owned();
+        thread::spawn(move || ending_peer(listener, seen, &into));
         let output = if jvm {
             oracle::java()
                 .arg("-cp")
                 .arg(folder.path())
                 .arg("UrlHttpEnded")
                 .arg(&port)
+                .arg(ended.path())
                 .output()
                 .expect("run the fixture on the JVM")
         } else {
             Command::new(&program)
                 .arg(&port)
+                .arg(ended.path())
                 .test_output("UrlHttpEnded")
         };
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();

@@ -1132,7 +1132,7 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         }
     }
 
-    private final class Values extends AbstractCollection<V> {
+    private final class Values extends AbstractCollection<V> implements java.io.Serializable {
         // Refused even with nothing to add, as a JVM probe shows.
         @Override
         public boolean addAll(Collection<? extends V> c) {
@@ -1165,7 +1165,7 @@ public class ConcurrentHashMap<K, V> extends AbstractMap<K, V> implements Concur
         }
     }
 
-    private final class Entries extends AbstractSet<Map.Entry<K, V>> {
+    private final class Entries extends AbstractSet<Map.Entry<K, V>> implements java.io.Serializable {
         // The sides are chosen as in the key set (EqualsReceiver, RemoveAllNull).
         @Override
         public boolean removeAll(Collection<?> c) {

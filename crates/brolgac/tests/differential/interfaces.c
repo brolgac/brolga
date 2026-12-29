@@ -89,7 +89,7 @@ static struct sockaddr *new4(const char *a){struct sockaddr*s=calloc(1,sizeof(st
 static struct sockaddr *new6(const unsigned char *a,int scope){struct sockaddr_in6*s=calloc(1,sizeof*s);s->sin6_family=AF_INET6;memcpy(&s->sin6_addr,a,16);s->sin6_scope_id=scope;return (void*)s;}
 int getifaddrs(struct ifaddrs **out) {
   struct ifaddrs **tail=out; *out=NULL;
-  for (int i=0;i<N(L);i++) { if(gone(i))continue; struct ifaddrs *n=node(&tail,L[i].name,L[i].flags); struct sockaddr_ll *s=calloc(1,sizeof*s); s->sll_family=AF_PACKET; s->sll_ifindex=L[i].index; s->sll_hatype=L[i].type; s->sll_halen=L[i].type==65534?0:L[i].type==778?4:6; memcpy(s->sll_addr,L[i].mac,s->sll_halen); n->ifa_addr=(void*)s; }
+  for (int i=0;i<N(L);i++) { if(gone(i))continue; struct ifaddrs *n=node(&tail,L[i].name,L[i].flags); if(L[i].type==65534) continue; /* glibc gives no address for a link without a hardware address */ struct sockaddr_ll *s=calloc(1,sizeof*s); s->sll_family=AF_PACKET; s->sll_ifindex=L[i].index; s->sll_hatype=L[i].type; s->sll_halen=L[i].type==778?4:6; memcpy(s->sll_addr,L[i].mac,s->sll_halen); n->ifa_addr=(void*)s; }
   for (int i=0;i<N(A);i++) { int k=A[i].link; if(gone(k))continue; struct ifaddrs *n=node(&tail,A[i].label,L[k].flags); n->ifa_addr=new4(A[i].addr); n->ifa_netmask=new4(A[i].mask); if(A[i].brd) n->ifa_broadaddr=new4(A[i].brd); else if(L[k].flags&(IFF_POINTOPOINT|IFF_LOOPBACK)) n->ifa_dstaddr=new4(A[i].addr); }
   for (int i=N(B)-1;i>=0;i--) { int k=B[i].link; if(gone(k))continue; struct ifaddrs *n=node(&tail,L[k].name,L[k].flags); unsigned char a[16],m[16]={0}; inet_pton(AF_INET6,B[i].addr,a); for(int b=0;b<B[i].prefix;b++)m[b/8]|=0x80>>(b%8); n->ifa_addr=new6(a,B[i].scope==0x20?L[k].index:0); n->ifa_netmask=new6(m,0); }
   return 0;

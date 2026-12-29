@@ -221,7 +221,12 @@ final class SocksRoute extends SocketRoute {
         if (address.length != Inet4Address.BYTES) {
             throw new SocketException("SOCKS V4 requires IPv4 only addresses");
         }
-        byte[] user = System.getProperty("user.name", "").getBytes(StandardCharsets.ISO_8859_1);
+        String name = System.getProperty("user.name", "");
+        // A NUL ends the user id, and what follows it would be read as data for the target.
+        if (name.indexOf(0) >= 0) {
+            throw new SocketException("SOCKS V4: illegal character in user.name");
+        }
+        byte[] user = name.getBytes(StandardCharsets.ISO_8859_1);
         byte[] request = new byte[9 + user.length];
         request[0] = 4;
         request[1] = 1;
