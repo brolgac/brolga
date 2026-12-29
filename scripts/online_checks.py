@@ -12,6 +12,8 @@ compiler, and no step needs credentials. Steps, in order:
                 Character Database files against their sha256
   corpus        scripts/guards/corpus_fetch.py: verification corpus sources and jars at their pins
                 against its sha256, and the jars of tests/status/demand-libraries.toml
+  x509-limbo    tests/tls/limbo.py fetch: the certificate collection of the TLS test against its
+                sha256, into the corpus cache
   image         the container image the corpus runner pins, pulled when it is not present
   quotes        the documentation sentences that the status page's allowed differences quote
   outdated      scripts/outdated.py: the report of direct dependencies behind their latest release
@@ -61,6 +63,8 @@ def steps(corpus_cache):
         "corpus": [PYTHON, str(SCRIPTS / "guards" / "corpus_fetch.py"), "--cache", str(corpus_cache),
                    "--exclude-tier", "apps",
                    "--jars-file", str(DEMAND_LIBRARIES)],
+        "x509-limbo": [PYTHON, str(REPO / "tests" / "tls" / "limbo.py"), "fetch",
+                       "--cache", str(corpus_cache)],
         "image": run_image,
         "quotes": [PYTHON, str(SCRIPTS / "status.py"), "--check-quotes"],
         "outdated": [PYTHON, str(SCRIPTS / "outdated.py")],

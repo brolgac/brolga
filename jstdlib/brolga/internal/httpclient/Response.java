@@ -6,6 +6,7 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.Optional;
+import javax.net.ssl.SSLSession;
 
 /** An answer with the body its subscriber made. */
 final class Response<T> implements HttpResponse<T> {
@@ -14,12 +15,15 @@ final class Response<T> implements HttpResponse<T> {
     private final HttpHeaders headers;
     private final T body;
     private final String label;
+    /** Null without TLS. */
+    private final SSLSession session;
     /** The answer that redirected to this one's request, or null. */
     private final Response<T> previous;
 
     Response(HttpRequest request, int status, HttpHeaders headers, T body, String label,
-            Response<T> previous) {
+            Response<T> previous, SSLSession session) {
         this.previous = previous;
+        this.session = session;
         this.request = request;
         this.status = status;
         this.headers = headers;
@@ -40,6 +44,11 @@ final class Response<T> implements HttpResponse<T> {
     @Override
     public HttpRequest request() {
         return request;
+    }
+
+    @Override
+    public Optional<SSLSession> sslSession() {
+        return Optional.ofNullable(session);
     }
 
     @Override

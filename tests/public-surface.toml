@@ -736,6 +736,12 @@ by = "#797"
 names = ["HttpClient"]
 
 [[approved]]
+sort = "explanation"
+by = "pending"
+names = ["TLS"]
+why = "The `--explain TLS` page: what TLS clients do and what is left out."
+
+[[approved]]
 sort = "option"
 by = "#815"
 names = ["-jar"]

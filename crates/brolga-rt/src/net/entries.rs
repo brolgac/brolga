@@ -395,6 +395,31 @@ pub unsafe extern "C" fn jrt_net_write(
     }
 }
 
+/// Sends as much of `len` bytes as the system takes without waiting, and returns how much.
+///
+/// # Safety
+///
+/// `buf` must be a live `byte[]`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_net_write_now(
+    handle: i64,
+    buf: *mut JrtObjectHeader,
+    off: i32,
+    len: i32,
+) -> i32 {
+    match find(handle) {
+        Ok((on, _)) => {
+            // SAFETY: The caller's array, and no Java code runs while the slice lives.
+            let bytes = unsafe { range(buf, off, len).bytes(0) };
+            match sys::send(on.fd, bytes, libc::MSG_DONTWAIT) {
+                Ok(sent) => i32::try_from(sent).expect("at most len"),
+                Err(error) => -error,
+            }
+        }
+        Err(code) => code,
+    }
+}
+
 /// Sends one byte as TCP urgent data, after what was written before, and returns 0.
 ///
 /// # Safety

@@ -1,7 +1,9 @@
 # 0239: An `https` address fails as the program runs until there is TLS
 
-- Status: adopted
+- Status: superseded by 0228 on 2026-12-28, when `https` came (issue 798)
 - Date: 2026-12-26
+
+**`HttpClient` and `URL` now reach `https` addresses over TLS** (decision 0228), so the exception below no longer happens. Its fixtures and probes gave way to the `Https` fixtures. The rest is the record as it was.
 
 ## Decision
 

@@ -77,7 +77,8 @@ public class InetSocketAddress extends SocketAddress {
         if (address == null) {
             return unresolved;
         }
-        return address.host != null ? address.host : address.getHostAddress();
+        String name = address.knownName();
+        return name != null ? name : address.getHostAddress();
     }
 
     public final boolean isUnresolved() {
@@ -90,7 +91,8 @@ public class InetSocketAddress extends SocketAddress {
         if (address == null) {
             where = unresolved + "/<unresolved>";
         } else if (address instanceof Inet6Address) {
-            where = (address.host == null ? "" : address.host) + "/[" + address.getHostAddress() + "]";
+            String name = address.knownName();
+            where = (name == null ? "" : name) + "/[" + address.getHostAddress() + "]";
         } else {
             where = address.toString();
         }

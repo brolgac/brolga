@@ -19,7 +19,7 @@ final class Pool {
     /** How many of them for one destination. */
     private final long perKey;
     private final ReentrantLock lock = new ReentrantLock();
-    private final Map<String, List<Connection>> idle = new HashMap<>();
+    private final Map<Object, List<Connection>> idle = new HashMap<>();
     /** The same connections, the longest idle first. */
     private final LinkedHashSet<Connection> byAge = new LinkedHashSet<>();
     private boolean closed;
@@ -38,8 +38,17 @@ final class Pool {
         this.perKey = perKey;
     }
 
+    /**
+     * What a connection was made for. {@code proxy} is null for a direct one; over plain http
+     * one to a proxy serves every host, and {@code host} is null. {@code authenticator} is the
+     * number of the one whose logins it may carry, 0 for none. {@code login} is the program's
+     * own for the proxy of a tunnel, which is then under that account, or null.
+     */
+    record Key(boolean secure, String host, int port, String proxy, long authenticator,
+            String login) {}
+
     /** An idle connection for {@code key}, which the caller then owns, or null. */
-    Connection take(String key) {
+    Connection take(Object key) {
         while (true) {
             Connection found;
             lock.lock();

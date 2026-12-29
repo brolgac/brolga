@@ -2,6 +2,7 @@ package java.net;
 
 import java.io.IOException;
 
+import brolga.internal.httpclient.HttpsUrlConnection;
 import brolga.internal.httpclient.UrlHttpConnection;
 
 /** The handlers of the protocols the JVM knows without a factory. */
@@ -14,8 +15,8 @@ final class UrlHandlers {
 
     static URLStreamHandler builtIn(String protocol) {
         return switch (protocol) {
-            case "http" -> new Web(80);
-            case "https" -> new Web(443);
+            case "http" -> new Web();
+            case "https" -> new SecureWeb();
             case "ftp" -> new General(21);
             case "jrt", "jmod" -> new General(-1);
             case "file" -> FILE;
@@ -50,10 +51,9 @@ final class UrlHandlers {
         }
     }
 
-    /** {@code http}, and {@code https}, whose connection fails when it connects. */
     private static final class Web extends General {
-        Web(int defaultPort) {
-            super(defaultPort);
+        Web() {
+            super(80);
         }
 
         @Override
@@ -64,6 +64,22 @@ final class UrlHandlers {
         @Override
         protected URLConnection openConnection(URL u, Proxy p) {
             return new UrlHttpConnection(u, p);
+        }
+    }
+
+    private static final class SecureWeb extends General {
+        SecureWeb() {
+            super(443);
+        }
+
+        @Override
+        protected URLConnection openConnection(URL u) {
+            return new HttpsUrlConnection(u, null);
+        }
+
+        @Override
+        protected URLConnection openConnection(URL u, Proxy p) {
+            return new HttpsUrlConnection(u, p);
         }
     }
 

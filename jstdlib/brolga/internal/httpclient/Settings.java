@@ -23,6 +23,22 @@ final class Settings {
         }
     }
 
+    /** Basic for tunnels is off unless the program's list leaves it out (probe `Probe3`). */
+    static boolean tunnelAllowsBasic() {
+        String listed = System.getProperty("jdk.http.auth.tunneling.disabledSchemes", "Basic");
+        for (String scheme : Grammar.split(listed, ',')) {
+            if (scheme.strip().equalsIgnoreCase("Basic")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The program's own login for a tunnel, or null where its scheme is off (probe `Probe5`). */
+    static String tunnelSends(String own) {
+        return Authentication.isBasic(own.strip()) && !tunnelAllowsBasic() ? null : own;
+    }
+
     /** As {@link #number}, where 0 or less means that there is no limit. */
     static long limit(String name, long ordinary) {
         long value = number(name, ordinary);

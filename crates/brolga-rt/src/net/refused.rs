@@ -40,6 +40,7 @@ refuse! {
     jrt_net_connect(i64, Array, i32, i32, i32, i32) -> i32;
     jrt_net_read(i64, Array, i32, i32, i32, i32) -> i32;
     jrt_net_write(i64, Array, i32, i32, i32) -> i32;
+    jrt_net_write_now(i64, Array, i32, i32) -> i32;
     jrt_net_available(i64) -> i32;
     jrt_net_readable(i64) -> i32;
     jrt_net_close(i64) -> i32;

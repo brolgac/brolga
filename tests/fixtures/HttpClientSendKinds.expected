@@ -1,0 +1,2 @@
+NEXT join CompletionException: java.util.concurrent.CompletionException(java.net.ConnectException: i) <- java.net.ConnectException(i)
+CONSUMED join CompletionException: java.util.concurrent.CompletionException(java.net.ConnectException: i) <- java.net.ConnectException(i)

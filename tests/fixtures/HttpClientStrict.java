@@ -373,8 +373,6 @@ public class HttpClientStrict {
 
         System.out.println("-- what never goes out");
         HttpClient careful = client();
-        send("https", careful,
-                HttpRequest.newBuilder(URI.create("https://127.0.0.1:" + port + "/s")));
         send("chunked alone", careful, request("/t").header("Transfer-Encoding", "Chunked"));
         send("another coding", careful,
                 request("/t").header("Transfer-Encoding", "gzip, chunked"));

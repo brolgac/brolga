@@ -249,6 +249,13 @@ final class SocketHandle {
         }
     }
 
+    /** Sends what the system takes at once, and drops the rest and any failure. */
+    void writeNow(byte[] buffer, int length) {
+        if (handle != NONE) {
+            NativeSockets.writeNow(handle, buffer, 0, length);
+        }
+    }
+
     /** Sends one urgent byte. What the system says of a failure is a plain exception. */
     void urgent(byte data) throws IOException {
         int result = NativeSockets.urgent(handle(), new byte[] {data}, onVirtualThread());

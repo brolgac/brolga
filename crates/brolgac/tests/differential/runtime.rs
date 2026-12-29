@@ -8904,16 +8904,6 @@ fn the_http_client_refuses_ambiguous_answers() {
         include_str!("../../../../tests/fixtures/HttpClientAnswers.expected"),
     );
 }
-
-/// An `https` address builds and fails as the program runs.
-#[test]
-fn the_http_client_fails_an_https_request_as_it_runs() {
-    assert_native_output_all_modes(
-        "HttpClientHttps",
-        include_str!("../../../../tests/fixtures/HttpClientHttps.expected"),
-    );
-}
-
 #[test]
 fn the_http_client_follows_redirects_as_openjdk_does() {
     assert_fixture_parity_all_modes("HttpClientRedirects", &[]);
@@ -8947,6 +8937,24 @@ fn the_http_client_streams_bodies_as_openjdk_does() {
 #[test]
 fn the_http_client_ends_a_failed_body_as_openjdk_does() {
     assert_fixture_parity_all_modes("HttpClientFailures", &[]);
+}
+
+#[test]
+fn the_http_client_throws_for_a_failed_body_what_openjdk_throws() {
+    assert_fixture_parity_all_modes("HttpClientSendKinds", &[]);
+}
+
+/// The lines of that fixture that a JVM does not repeat, against its usual answer.
+#[test]
+fn the_http_client_wraps_anew_what_on_next_threw_and_on_error_passed_on() {
+    let (_folder, program) = build_fixture_natively("HttpClientSendKinds");
+    let run = Command::new(program)
+        .arg("raced")
+        .test_output("the raced lines");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        include_str!("../../../../tests/fixtures/HttpClientSendKinds.expected"),
+    );
 }
 
 /// A `mapping` that reads its stream ends also inside another subscriber.

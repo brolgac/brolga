@@ -28,6 +28,7 @@ pub const RUNTIME_GLUE_PACKAGE: &str = "brolga/internal/";
 /// added.
 pub const LIBRARY_PACKAGES: &[&str] = &[
     "java/",
+    "javax/net/",
     "com/sun/net/httpserver/",
     RUNTIME_GLUE_PACKAGE,
     // A class by itself: a program's other classes of this package stay its own.
@@ -36,6 +37,26 @@ pub const LIBRARY_PACKAGES: &[&str] = &[
 
 /// True if `class` (internal form) is a class of our standard library (see [`LIBRARY_PACKAGES`]).
 pub fn is_library_class(class: &str) -> bool {
+    // A program may define its own classes in javax.net and its subpackages on a JVM.
+    // Only the classes we ship there are library frames and may refer to runtime glue.
+    if class.starts_with("javax/net/") {
+        return matches!(
+            class,
+            "javax/net/SocketFactory"
+                | "javax/net/ssl/SSLSocketFactory"
+                | "javax/net/ssl/SSLSocket"
+                | "javax/net/ssl/SSLSession"
+                | "javax/net/ssl/SSLException"
+                | "javax/net/ssl/SSLHandshakeException"
+                | "javax/net/ssl/SSLProtocolException"
+                | "javax/net/ssl/SSLPeerUnverifiedException"
+                | "javax/net/ssl/SSLKeyException"
+                | "javax/net/ssl/HttpsURLConnection"
+                | "javax/net/ssl/HostnameVerifier"
+                | "javax/net/ssl/SSLContext"
+                | "javax/net/ssl/SSLParameters"
+        );
+    }
     LIBRARY_PACKAGES.iter().any(|entry| {
         if entry.ends_with('/') {
             class.starts_with(entry)
@@ -202,6 +223,12 @@ mod package_tests {
     #[test]
     fn only_the_internal_brolga_package_is_reserved() {
         assert!(is_library_class("brolga/internal/WaitQueue"));
+        assert!(is_library_class("javax/net/ssl/SSLSocket"));
+        assert!(!is_library_class("javax/network/Application"));
+        assert!(!is_library_class("javax/other/Application"));
+        assert!(!is_library_class("javax/net/Application"));
+        assert!(!is_library_class("javax/net/ssl/Application"));
+        assert!(!is_library_class("javax/net/custom/Application"));
         assert!(!is_library_class("brolga/Main"));
         assert!(!is_library_class("brolga/internalx/Main"));
         assert!(!is_library_class(concat!("jdk/internal/", "brolga/Main")));

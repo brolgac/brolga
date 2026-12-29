@@ -5,14 +5,20 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.Socket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
+import java.util.Arrays;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.SSLSocket;
 
 import brolga.internal.ReadWait;
 import brolga.internal.SocksCheck;
 import brolga.internal.http.ByteSource;
+import brolga.internal.tls.TlsControl;
 
 /**
  * One connection. It is owned by the pool or by one exchange, which alone writes to it. A virtual
@@ -22,6 +28,10 @@ import brolga.internal.http.ByteSource;
  * <p>The invariant: while the connection is {@code PARKED}, a byte leaves the socket only under
  * {@code lock}, and whose it is, is decided in the same hold. So whoever holds the lock finds
  * every byte that has arrived either still in the socket or accounted for in {@code state}.
+ *
+ * <p>With TLS, {@code secured} is layered over the socket, which is still what is waited on, and
+ * no request goes out until it has passed its checks. A socket of the program's own factory is
+ * never pooled.
  */
 final class Connection implements Runnable, ByteSource {
     /** The pool's: its thread reads, and what arrives for nobody ends the connection. */
@@ -32,11 +42,21 @@ final class Connection implements Runnable, ByteSource {
     private static final int ENDED = 2;
 
     final Pool pool;
-    final String key;
+    final Object key;
     final String label;
-    private final Socket socket;
+    /** Whether it is meant for TLS, so that a request on the bare socket is a fault here. */
+    private final boolean tlsOnly;
+    /** Whether it takes one request and no more: the socket is of the program's own factory. */
+    private boolean once;
+    private final Channel socket;
     private InputStream input;
     private OutputStream output;
+    /** The socket's own stream, which tells what has arrived. */
+    private InputStream arriving;
+    private SSLSocket secured;
+    /** Whether {@code secured} has passed its checks and carries the requests. */
+    private boolean established;
+    private boolean watched = true;
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition changed = lock.newCondition();
     private final byte[] buffer = new byte[16384];
@@ -55,15 +75,50 @@ final class Connection implements Runnable, ByteSource {
     /** How long it may stay idle in its pool; its owner may set another before release. */
     int idleMillis;
     /** The selector was asked for the request, and is not asked again for its socket. */
-    private static final class Channel extends Socket implements SocksCheck.Direct {}
+    private static final class Channel extends Socket implements SocksCheck.Direct {
+        /** Set by close: what is written from here on, a goodbye, never waits for the peer. */
+        volatile boolean leaving;
 
-    Connection(Pool pool, String key, String label) {
-        this(pool, key, label, new Channel());
+        Channel() {}
+
+        Channel(Proxy socks) {
+            super(socks);
+        }
+
+        @Override
+        public OutputStream getOutputStream() throws IOException {
+            OutputStream own = super.getOutputStream();
+            return new OutputStream() {
+                @Override
+                public void write(int b) throws IOException {
+                    write(new byte[] {(byte) b}, 0, 1);
+                }
+
+                @Override
+                public void write(byte[] b, int off, int len) throws IOException {
+                    if (!leaving) {
+                        own.write(b, off, len);
+                    } else {
+                        // What does not fit at once is dropped with the connection.
+                        __jrtTlsSendNow(off == 0 ? b : Arrays.copyOfRange(b, off, off + len), len);
+                    }
+                }
+            };
+        }
     }
 
-    /** A connection over a socket the caller has made, as one with a proxy of its own. */
-    Connection(Pool pool, String key, String label, Socket socket) {
+    Connection(Pool pool, Object key, String label, boolean tlsOnly) {
+        this(pool, key, label, tlsOnly, new Channel());
+    }
+
+    /** A connection that a SOCKS proxy relays. */
+    Connection(Pool pool, Object key, String label, boolean tlsOnly, Proxy socks) {
+        this(pool, key, label, tlsOnly, new Channel(socks));
+    }
+
+    private Connection(Pool pool, Object key, String label, boolean tlsOnly, Channel socket) {
         this.socket = socket;
+        this.tlsOnly = tlsOnly;
         this.pool = pool;
         this.key = key;
         this.label = label;
@@ -76,19 +131,107 @@ final class Connection implements Runnable, ByteSource {
     }
 
     /**
-     * Connects, after {@link #create}, and starts the reading thread. {@code timeout} is in
-     * milliseconds, 0 for none.
+     * Connects, after {@link #create}. {@code timeout} is in milliseconds, 0 for none.
+     * {@link #start} follows, after a tunnel and TLS where the address asks for them.
      */
     void open(InetAddress address, int port, int timeout) throws IOException {
         open(new InetSocketAddress(address, port), timeout);
     }
 
-    /** As above; only a socket with a proxy takes an unresolved address. */
+    /** As above; only a connection with a SOCKS proxy takes an unresolved address. */
     void open(InetSocketAddress to, int timeout) throws IOException {
         socket.connect(to, timeout);
-        input = socket.getInputStream();
+        input = arriving = socket.getInputStream();
         output = socket.getOutputStream();
-        Thread.ofVirtual().start(this);
+    }
+
+    /** Starts the reading thread of a watched connection; no request may have been written. */
+    void start() {
+        if (watched) {
+            Thread.ofVirtual().start(this);
+        }
+    }
+
+    /** Keeps {@link #release} from giving the connection to the pool. */
+    void single() {
+        once = true;
+    }
+
+    Socket socket() {
+        return socket;
+    }
+
+    /** The time limit of each read while the connection is made, in milliseconds, 0 for none. */
+    void handshakeLimit(int millis) throws IOException {
+        socket.setSoTimeout(millis);
+    }
+
+    /**
+     * Asks a proxy for a tunnel and returns its answer. After any but a 2xx answer the connection
+     * is to be closed.
+     */
+    AnswerReader.Head tunnel(byte[] request) throws IOException {
+        output.write(request);
+        AnswerReader reader = new AnswerReader(this);
+        AnswerReader.Head answer = reader.readHead();
+        while (answer.status < 200) {
+            answer = reader.readHead();
+        }
+        // What the proxy says of its own must not pass for the server's (RFC 9110, 9.3.6).
+        if (answer.status < 300 && (from < to || input.available() > 0)) {
+            throw new IOException("The proxy sent data before the TLS handshake");
+        }
+        from = to = 0;
+        return answer;
+    }
+
+    /**
+     * Takes the TLS socket before its handshake, so that {@link #close} ends it. One that is not
+     * layered over this connection's socket is not watched.
+     */
+    void secure(SSLSocket tls, boolean layered) throws IOException {
+        lock.lock();
+        try {
+            if (!closed) {
+                secured = tls;
+                watched = layered;
+                return;
+            }
+        } finally {
+            lock.unlock();
+        }
+        tls.close();
+        throw new SocketException("Socket closed");
+    }
+
+    /** The handshake and its checks are done: requests and answers go through TLS. */
+    void secured() throws IOException {
+        input = secured.getInputStream();
+        output = secured.getOutputStream();
+        lock.lock();
+        try {
+            established = true;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** The session of a connection with TLS, or null. */
+    SSLSession session() {
+        return established ? secured.getSession() : null;
+    }
+
+    /** Whether the stream under TLS has ended, so that a failure is not one of TLS. */
+    boolean streamEnded() {
+        return secured instanceof TlsControl tls && tls.streamEnded();
+    }
+
+    private Socket top() {
+        return watched ? socket : secured;
+    }
+
+    private boolean holdsInput() throws IOException {
+        return established && secured instanceof TlsControl tls && tls.holdsInput();
     }
 
     @Override
@@ -110,6 +253,7 @@ final class Connection implements Runnable, ByteSource {
 
     /** Watches until an answer begins or the connection is over. */
     private void park() throws IOException {
+        boolean looked = false;
         while (true) {
             lock.lock();
             try {
@@ -121,11 +265,16 @@ final class Connection implements Runnable, ByteSource {
                 lock.unlock();
             }
             boolean idle = false;
-            try {
-                // Takes nothing, so it needs no lock.
-                ((ReadWait) input).awaitReadable();
-            } catch (SocketTimeoutException expired) {
-                idle = true;
+            // TLS may hold what the socket no longer has. It is looked at once, and then the
+            // socket is waited for: a part of a record needs the rest.
+            boolean look = !looked && holdsInput();
+            if (!look) {
+                try {
+                    // Takes nothing, so it needs no lock.
+                    ((ReadWait) arriving).awaitReadable();
+                } catch (SocketTimeoutException expired) {
+                    idle = true;
+                }
             }
             lock.lock();
             try {
@@ -139,6 +288,7 @@ final class Connection implements Runnable, ByteSource {
                     }
                     state = ENDED;
                 } else if (!decide()) {
+                    looked = look;
                     continue;
                 }
                 changed.signalAll();
@@ -198,13 +348,17 @@ final class Connection implements Runnable, ByteSource {
      * {@code HttpClientStray}).
      */
     boolean ask() {
+        requireChecked();
         lock.lock();
         try {
             boolean early = false;
             if (!asked) {
                 try {
                     // Under the lock, by the class's invariant.
-                    early = ((ReadWait) input).readable();
+                    early = established && input.available() > 0;
+                    if (!early && (((ReadWait) arriving).readable() || holdsInput())) {
+                        early = !established || !nothingBeneath();
+                    }
                 } catch (IOException failed) {
                     early = true;
                 }
@@ -220,6 +374,17 @@ final class Connection implements Runnable, ByteSource {
         return false;
     }
 
+    /** Whether what TLS has not given out is its own, as a session ticket is: no data, no end. */
+    private boolean nothingBeneath() throws IOException {
+        socket.setSoTimeout(1);
+        try {
+            input.read(buffer, 0, buffer.length);
+            return false;
+        } catch (SocketTimeoutException nothing) {
+            return true;
+        }
+    }
+
     /** Waits for the first bytes of an answer; false if the stream ends instead. */
     boolean awaitAnswer() throws IOException {
         return awaitAnswer(0);
@@ -227,6 +392,17 @@ final class Connection implements Runnable, ByteSource {
 
     /** As above, waiting at most {@code millis} for the first byte and each read after it. */
     boolean awaitAnswer(int millis) throws IOException {
+        if (!watched) {
+            secured.setSoTimeout(millis);
+            int count = input.read(buffer, 0, buffer.length);
+            if (count < 0) {
+                return false;
+            }
+            from = 0;
+            to = count;
+            state = ANSWERING;
+            return true;
+        }
         boolean interrupted = false;
         lock.lock();
         try {
@@ -265,7 +441,7 @@ final class Connection implements Runnable, ByteSource {
 
     /** The time limit of each read of an answer that has begun, in milliseconds, 0 for none. */
     void readLimit(int millis) throws IOException {
-        socket.setSoTimeout(millis);
+        top().setSoTimeout(millis);
     }
 
     /** How many bytes of an answer that has begun can be read without waiting. */
@@ -278,6 +454,10 @@ final class Connection implements Runnable, ByteSource {
      * past the answer are never the next one's: they end the connection.
      */
     void release() {
+        if (!watched || once) {
+            close();
+            return;
+        }
         allowed = -1;
         boolean extra;
         try {
@@ -322,7 +502,7 @@ final class Connection implements Runnable, ByteSource {
             if (left <= 0 || allowed == 0) {
                 throw new IOException("The rest of the body is too long to read away");
             }
-            socket.setSoTimeout((int) left);
+            top().setSoTimeout((int) left);
         }
         if (from < to) {
             return true;
@@ -362,27 +542,51 @@ final class Connection implements Runnable, ByteSource {
         return count;
     }
 
+    private void requireChecked() {
+        if (tlsOnly && !established) {
+            throw new IllegalStateException("a request on a connection that TLS has not checked");
+        }
+    }
+
     void write(byte[] b, int off, int len) throws IOException {
+        requireChecked();
         output.write(b, off, len);
     }
 
     /** Ends every read and write that waits, from any thread. */
     void close() {
+        SSLSocket tls;
+        boolean done;
         lock.lock();
         try {
             if (closed) {
                 return;
             }
             closed = true;
+            socket.leaving = true;
+            tls = secured;
+            done = established;
             changed.signalAll();
         } finally {
             lock.unlock();
         }
+        // A handshake under way ends with its transport; a finished one says goodbye first, where
+        // that fits at once.
+        if (!done) {
+            shut(socket);
+        }
+        if (tls != null) {
+            shut(tls);
+        }
+        shut(socket);
+        pool.remove(this);
+    }
+
+    private static void shut(Socket socket) {
         try {
             socket.close();
         } catch (IOException ignored) {
             // The connection is over either way.
         }
-        pool.remove(this);
     }
 }

@@ -32,6 +32,10 @@ final class Message {
     final boolean closeAsked;
     /** Null for a request that goes directly. */
     final InetSocketAddress proxy;
+    /** Whether it goes over TLS, through a tunnel where there is a proxy. */
+    final boolean secure;
+    /** The request's own login for the proxy of a tunnel, or null. */
+    private final String tunnelLogin;
     final Duration timeout;
 
     /** Throws {@code IllegalArgumentException} for a request that cannot be written. */
@@ -43,7 +47,8 @@ final class Message {
         scheme = uri.getScheme();
         host = uri.getHost();
         this.uri = uri;
-        port = uri.getPort() < 0 ? 80 : uri.getPort();
+        secure = "https".equalsIgnoreCase(scheme);
+        port = uri.getPort() < 0 ? secure ? 443 : 80 : uri.getPort();
         timeout = request.timeout().orElse(null);
         if (timeout != null && (timeout.isNegative() || timeout.isZero())) {
             throw new IllegalArgumentException("Invalid duration: " + timeout);
@@ -62,6 +67,7 @@ final class Message {
         boolean ownAgent = false;
         boolean ownExpect = false;
         boolean close = false;
+        String login = null;
         for (Map.Entry<String, List<String>> header : request.headers().map().entrySet()) {
             String name = header.getKey();
             for (String value : header.getValue()) {
@@ -80,7 +86,11 @@ final class Message {
                     continue;
                 }
                 // What is meant for a proxy stays with a direct request (probe `HcProxyHeaders`).
-                if (proxy == null && name.regionMatches(true, 0, "Proxy-", 0, 6)) {
+                if ((proxy == null || secure) && name.regionMatches(true, 0, "Proxy-", 0, 6)) {
+                    // Through a tunnel it is for the proxy alone.
+                    if (name.equalsIgnoreCase("Proxy-Authorization")) {
+                        login = value;
+                    }
                     continue;
                 }
                 // A disabled scheme is not sent to a proxy, also in a field of the program's.
@@ -116,10 +126,32 @@ final class Message {
             }
         }
         closeAsked = close;
+        tunnelLogin = login;
         ownCookies = cookies == null ? null : cookies.toString();
         ownCookie2 = cookie2;
         start = head(uri, fields, ownHost, ownAgent, expectContinue && !ownExpect);
         head = head("", null);
+    }
+
+    /** Where its connections are kept. */
+    Pool.Key key() {
+        String through = proxy != null ? proxy.toString() : null;
+        if (!secure && through != null) {
+            return new Pool.Key(false, null, 0, through, 0, null);
+        }
+        return new Pool.Key(secure, host, port, through, 0, proxy != null ? tunnelLogin : null);
+    }
+
+    /** What asks the proxy for a tunnel, with {@code login} unless the request has its own. */
+    byte[] tunnel(String login) {
+        String to = host + ":" + port;
+        StringBuilder text = new StringBuilder("CONNECT ").append(to)
+                .append(" HTTP/1.1\r\nHost: ").append(to).append("\r\n");
+        String sent = tunnelLogin != null ? Settings.tunnelSends(tunnelLogin) : login;
+        if (sent != null) {
+            text.append("Proxy-Authorization: ").append(sent).append("\r\n");
+        }
+        return text.append("\r\n").toString().getBytes(StandardCharsets.US_ASCII);
     }
 
     /**
@@ -151,10 +183,10 @@ final class Message {
         URI ascii = URI.create(uri.toASCIIString());
         String path = ascii.getRawPath();
         String query = ascii.getRawQuery();
-        String authority = ascii.getPort() < 0 || ascii.getPort() == 80
+        String authority = ascii.getPort() < 0 || ascii.getPort() == (secure ? 443 : 80)
                 ? host : host + ":" + port;
         StringBuilder target = new StringBuilder();
-        if (proxy != null) {
+        if (proxy != null && !secure) {
             target.append("http://").append(authority).append(path);
         } else {
             target.append(path.isEmpty() ? "/" : path);

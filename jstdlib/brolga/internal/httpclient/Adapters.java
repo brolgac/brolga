@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
@@ -153,52 +154,70 @@ public final class Adapters {
         }
     }
 
+    /**
+     * The failure of a body whose end threw: a {@code CompletionException}'s cause, where it has
+     * one (fixture {@code HttpClientSendKinds}).
+     */
+    private static Throwable unwrapped(Throwable thrown) {
+        return thrown instanceof CompletionException && thrown.getCause() != null
+                ? thrown.getCause() : thrown;
+    }
+
+    /** The subscriber of {@code BodySubscribers.ofByteArrayConsumer}. */
     public static BodySubscriber<Void> consuming(Consumer<Optional<byte[]>> consumer) {
-        Objects.requireNonNull(consumer);
-        return new BodySubscriber<Void>() {
-            private final CompletableFuture<Void> body = new CompletableFuture<>();
-            private Flow.Subscription from;
+        return new Consuming(Objects.requireNonNull(consumer));
+    }
 
-            @Override
-            public CompletionStage<Void> getBody() {
-                return body;
-            }
+    /**
+     * Hands each buffer to the program's consumer, asking for one item at a time (probe
+     * {@code ConsumerDirect}). What the consumer throws goes to the caller, which ends the
+     * exchange with it, and leaves the body as it is.
+     */
+    private static final class Consuming implements BodySubscriber<Void> {
+        private final Consumer<Optional<byte[]>> consumer;
+        private final CompletableFuture<Void> body = new CompletableFuture<>();
+        private Flow.Subscription from;
 
-            @Override
-            public void onSubscribe(Flow.Subscription subscription) {
-                if (from != null) {
-                    subscription.cancel();
-                    return;
-                }
-                from = subscription;
-                subscription.request(1);
-            }
+        Consuming(Consumer<Optional<byte[]>> consumer) {
+            this.consumer = consumer;
+        }
 
-            @Override
-            public void onNext(List<ByteBuffer> item) {
-                for (ByteBuffer buffer : item) {
-                    byte[] bytes = new byte[buffer.remaining()];
-                    buffer.get(bytes);
-                    consumer.accept(Optional.of(bytes));
-                }
-                from.request(1);
-            }
+        @Override
+        public CompletionStage<Void> getBody() {
+            return body;
+        }
 
-            @Override
-            public void onError(Throwable thrown) {
-                body.completeExceptionally(thrown);
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            Objects.requireNonNull(subscription);
+            if (from != null) {
+                subscription.cancel();
+                return;
             }
+            from = subscription;
+            from.request(1);
+        }
 
-            @Override
-            public void onComplete() {
-                try {
-                    consumer.accept(Optional.empty());
-                    body.complete(null);
-                } catch (Throwable thrown) {
-                    body.completeExceptionally(thrown);
-                }
+        @Override
+        public void onNext(List<ByteBuffer> item) {
+            for (ByteBuffer buffer : item) {
+                byte[] bytes = new byte[buffer.remaining()];
+                buffer.get(bytes);
+                consumer.accept(Optional.of(bytes));
             }
-        };
+            from.request(1);
+        }
+
+        @Override
+        public void onError(Throwable thrown) {
+            body.completeExceptionally(thrown);
+        }
+
+        @Override
+        public void onComplete() {
+            consumer.accept(Optional.empty());
+            body.complete(null);
+        }
     }
 
     public static <T, U> BodySubscriber<U> mapping(BodySubscriber<T> upstream,
@@ -509,7 +528,7 @@ public final class Adapters {
                 body.complete(finisher.apply(to));
             } catch (Throwable thrown) {
                 // The body fails rather than stay pending.
-                body.completeExceptionally(thrown);
+                body.completeExceptionally(unwrapped(thrown));
             }
         }
 

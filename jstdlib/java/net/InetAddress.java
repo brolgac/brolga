@@ -24,8 +24,11 @@ public sealed class InetAddress implements java.io.Serializable permits Inet4Add
     /** Whether the loopback and wildcard addresses are IPv6 ones (probe `Forms`). */
     private static final boolean IPV6_OWN = !IPV4_ONLY && (IPV6_FIRST || SYSTEM_ORDER);
 
-    /** The host name, or null while the address has none. */
-    String host;
+    /** The host name the address was made with, or null. */
+    final String host;
+
+    /** What {@link #getHostName} found for an address made without one. */
+    private String found;
 
     /** What a reverse lookup found, once one was asked for. */
     private String canonical;
@@ -126,10 +129,26 @@ public sealed class InetAddress implements java.io.Serializable permits Inet4Add
 
     /** The name the address was made with, or else its reverse lookup, which it then keeps. */
     public String getHostName() {
-        if (host == null) {
-            host = NameService.nameOf(this);
+        if (host != null) {
+            return host;
         }
-        return host;
+        if (found == null) {
+            found = NameService.nameOf(this);
+        }
+        return found;
+    }
+
+    /** The name the address has, made with or looked up since, or null. No lookup. */
+    String knownName() {
+        return host != null ? host : found;
+    }
+
+    /**
+     * The name the address was made with, or null. A TLS client checks no name that a reverse
+     * lookup found (fixture `TlsIdentities`).
+     */
+    public static String __jrtCreationName(InetAddress address) {
+        return address.host;
     }
 
     public String getCanonicalHostName() {
@@ -254,6 +273,7 @@ public sealed class InetAddress implements java.io.Serializable permits Inet4Add
 
     @Override
     public String toString() {
-        return (host == null ? "" : host) + "/" + getHostAddress();
+        String name = knownName();
+        return (name == null ? "" : name) + "/" + getHostAddress();
     }
 }

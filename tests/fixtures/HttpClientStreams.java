@@ -186,6 +186,30 @@ public class HttpClientStreams {
         send("mapping", i -> BodySubscribers.mapping(BodySubscribers.ofString(StandardCharsets.UTF_8), String::length));
         send("mapping throws", i -> BodySubscribers.mapping(BodySubscribers.ofString(StandardCharsets.UTF_8), s -> { throw new IllegalStateException("m"); }));
 
+        // How much it asks for, a second subscription, empty buffers, and a consumer that throws
+        // at the end, which leaves the body to the caller.
+        for (boolean fails : new boolean[] {false, true}) {
+            var log = new ArrayList<String>();
+            var body = BodySubscribers.ofByteArrayConsumer(o -> {
+                log.add("got " + o.map(Arrays::toString));
+                if (fails && o.isEmpty()) throw new IllegalStateException("end");
+            });
+            for (String name : new String[] {"first", "second"}) {
+                body.onSubscribe(new Flow.Subscription() {
+                    public void request(long n) { log.add(name + " asked " + n); }
+                    public void cancel() { log.add(name + " cancelled"); }
+                });
+            }
+            body.onNext(List.of(padded("ab"), padded(""), padded("c")));
+            body.onNext(List.of());
+            try {
+                body.onComplete();
+            } catch (IllegalStateException e) {
+                log.add("threw " + e.getMessage());
+            }
+            System.out.println(log + " done " + body.getBody().toCompletableFuture().isDone());
+        }
+
         System.out.println("-- publisher");
         try (var c = HttpClient.newHttpClient()) {
             var r = c.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/")).build(), BodyHandlers.ofPublisher());

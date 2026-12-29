@@ -27,7 +27,6 @@ failed with NullPointerException
 get: ok
   handled 1
 -- what never goes out
-https: IOException: https is not supported yet
 chunked alone: ok
 another coding: IllegalArgumentException: restricted header value: "Transfer-Encoding: gzip, chunked"
 a length: restricted header name: "Content-Length"

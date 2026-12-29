@@ -34,6 +34,8 @@ import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLSession;
 
 import brolga.internal.http.Grammar;
 import brolga.internal.http.Malformed;
@@ -119,7 +121,7 @@ final class Exchange<T> implements Runnable {
      * thread (probe `HcCookie3`). What it answers or throws is kept for the exchange.
      */
     void askCookies() {
-        if (client.cookies != null && message.scheme.equalsIgnoreCase("http")) {
+        if (client.cookies != null) {
             long from = System.nanoTime();
             try {
                 asked = client.cookies.head(message);
@@ -268,13 +270,14 @@ final class Exchange<T> implements Runnable {
         } finally {
             lock.unlock();
         }
-        if (held != null) {
-            held.close();
-        }
         if (tell) {
             tellError(thrown);
         }
         settle(null, thrown);
+        // After the response, which nothing done to the connection may hold back.
+        if (held != null) {
+            held.close();
+        }
         response.whenComplete((answer, problem) -> client.over(this));
     }
 
@@ -304,6 +307,15 @@ final class Exchange<T> implements Runnable {
         return late;
     }
 
+    private boolean hasFailed() {
+        lock.lock();
+        try {
+            return failure != null;
+        } finally {
+            lock.unlock();
+        }
+    }
+
     private void check() throws Throwable {
         lock.lock();
         try {
@@ -329,8 +341,93 @@ final class Exchange<T> implements Runnable {
         check();
     }
 
-    private Connection connect(String key) throws Throwable {
-        Connection fresh = new Connection(client.pool, key, client.nextLabel());
+    /** The proxy's 407 to a request for a tunnel, which is then the answer. */
+    private AnswerReader.Head refusal;
+
+    /**
+     * A new connection for {@code current}, checked and ready for a request, or null where the
+     * proxy wants a login that there is none for.
+     */
+    private Connection connect(Message current, Pool.Key key, Authentication.Attempts login)
+            throws Throwable {
+        // The limit covers the tunnel and the handshake too.
+        CompletableFuture<Void> limit = null;
+        Optional<Duration> most = client.connectTimeout();
+        if (current.secure && most.isPresent()) {
+            limit = new CompletableFuture<>();
+            limit.whenComplete((ignored, expired) -> {
+                if (expired != null) {
+                    fail(connectTimedOut());
+                }
+            });
+            limit.orTimeout(nanos(most.get()), TimeUnit.NANOSECONDS);
+        }
+        try {
+            boolean again = false;
+            while (true) {
+                Connection fresh = reach(key, current.secure);
+                if (current.secure && current.proxy != null) {
+                    AnswerReader.Head answer;
+                    try {
+                        answer = fresh.tunnel(current.tunnel(
+                                login == null ? null : login.tunnelLogin(current)));
+                    } catch (EOFException | SocketException unanswered) {
+                        giveUp(fresh);
+                        check();
+                        boolean may = current.method.equals("GET")
+                                || current.method.equals("HEAD");
+                        if (again || !may) {
+                            throw new IOException("HTTP/1.1 header parser received no bytes",
+                                    unanswered);
+                        }
+                        again = true;
+                        continue;
+                    }
+                    Callable<Void> ask =
+                            login == null ? null : login.tunnelAnswered(current, answer);
+                    if (ask != null) {
+                        giveUp(fresh);
+                        call(false, false, ask);
+                        continue;
+                    }
+                    if (answer.status == 407) {
+                        giveUp(fresh);
+                        refusal = answer;
+                        return null;
+                    }
+                    if (answer.status >= 300) {
+                        throw new IOException("Tunnel failed, got: " + answer.status);
+                    }
+                }
+                if (current.secure) {
+                    try {
+                        Secure.layer(fresh, Secure.ORDINARY, current.host, current.port, null,
+                                Secure.Versions.of(client.protocols()));
+                    } catch (IOException failed) {
+                        check();
+                        throw failed;
+                    }
+                }
+                fresh.start();
+                lock.lock();
+                try {
+                    connecting = false;
+                } finally {
+                    lock.unlock();
+                }
+                return fresh;
+            }
+        } finally {
+            if (limit != null) {
+                limit.complete(null);
+            }
+        }
+    }
+
+    /** A connection over TCP to the proxy or the server. */
+    private Connection reach(Pool.Key key, boolean tlsOnly) throws Throwable {
+        Connection fresh = new Connection(client.pool, key, client.nextLabel(),
+                tlsOnly);
         lock.lock();
         try {
             connecting = true;
@@ -371,12 +468,6 @@ final class Exchange<T> implements Runnable {
             failed.initCause(other);
             throw failed;
         }
-        lock.lock();
-        try {
-            connecting = false;
-        } finally {
-            lock.unlock();
-        }
         return fresh;
     }
 
@@ -389,10 +480,6 @@ final class Exchange<T> implements Runnable {
                 ? null : client.authentication.attempts();
         for (int sends = 1, followed = 0;; sends++) {
             Message current = message;
-            if (!current.scheme.equalsIgnoreCase("http")) {
-                // The one place that knows there is no TLS. Nothing is refused at build time.
-                throw new IOException("https is not supported yet");
-            }
             if (current.port > 65535) {
                 throw new IllegalArgumentException("port out of range:" + current.port);
             }
@@ -412,16 +499,19 @@ final class Exchange<T> implements Runnable {
             if (login != null) {
                 head = login.sign(current, head);
             }
-            InetSocketAddress proxy = current.proxy;
-            String key = proxy != null ? "proxy " + proxy
-                    : current.host + ":" + current.port;
+            Pool.Key key = current.key();
             Connection used;
             Upload upload;
             boolean again = false;
             while (true) {
                 used = again ? null : client.pool.take(key);
                 if (used == null) {
-                    used = connect(key);
+                    used = connect(current, key, login);
+                    if (used == null) {
+                        settle(new Response<>(current.request, refusal.status, refusal.headers(),
+                                null, client.nextLabel(), previous, null), null);
+                        return true;
+                    }
                 } else {
                     adopt(used);
                 }
@@ -452,6 +542,10 @@ final class Exchange<T> implements Runnable {
                     break;
                 }
                 check();
+                // A failure of TLS is the request's last word.
+                if (broken instanceof SSLException && !used.streamEnded()) {
+                    throw broken;
+                }
                 // No byte of an answer: a GET or HEAD is sent once more (probe `HcConnections`).
                 boolean may = current.method.equals("GET") || current.method.equals("HEAD")
                         || Boolean.getBoolean("jdk.httpclient.enableAllMethodRetry");
@@ -513,7 +607,7 @@ final class Exchange<T> implements Runnable {
             drain(used, upload, body, keep);
             disarm();
             previous = new Response<>(current.request, answer.status, answer.headers(), null,
-                    used.label, previous);
+                    used.label, previous, used.session());
             message = next;
         }
     }
@@ -666,6 +760,7 @@ final class Exchange<T> implements Runnable {
     private boolean deliver(Connection used, Upload upload, AnswerReader.Head answer,
             AnswerReader.Body body, boolean keep) throws Throwable {
         String label = used.label;
+        SSLSession session = used.session();
         Info info = new Info(answer.status, answer.headers());
         HttpRequest request = message.request;
         Response<T> redirects = previous;
@@ -686,12 +781,9 @@ final class Exchange<T> implements Runnable {
         } finally {
             lock.unlock();
         }
-        call(own, true, () -> {
-            to.onSubscribe(new Demand());
-            return null;
-        });
+        tellSubscriber(own, to, false, () -> to.onSubscribe(new Demand()));
         Callable<Void> take = () -> {
-            takeBody(to, request, info, label, redirects);
+            takeBody(to, request, info, label, redirects, session);
             return null;
         };
         if (own) {
@@ -706,7 +798,7 @@ final class Exchange<T> implements Runnable {
 
     /** Completes the response once the subscriber's body has. */
     private void takeBody(HttpResponse.BodySubscriber<T> to, HttpRequest request, Info info,
-            String label, Response<T> redirects) {
+            String label, Response<T> redirects, SSLSession session) {
         try {
             // A forwarded success waits for onComplete to return, so that one that throws fails
             // the response (fixture {@code HttpClientFailures}).
@@ -715,10 +807,11 @@ final class Exchange<T> implements Runnable {
             Adapters.bodyOf(to, this::execute).whenComplete((value, thrown) -> {
                 if (thrown == null) {
                     returned.thenRun(() -> settle(new Response<>(request, info.status,
-                            info.headers, value, label, redirects), null));
+                            info.headers, value, label, redirects, session), null));
                 } else {
-                    fail(thrown instanceof CompletionException && thrown.getCause() != null
-                            ? thrown.getCause() : thrown, false);
+                    // As it is: {@code join} throws a {@code CompletionException} of the body's
+                    // itself, and {@code get} takes it off (fixture {@code HttpClientSendKinds}).
+                    fail(thrown, false);
                 }
             });
         } catch (Throwable thrown) {
@@ -823,10 +916,7 @@ final class Exchange<T> implements Runnable {
                 } finally {
                     lock.unlock();
                 }
-                call(own, true, () -> {
-                    to.onNext(item);
-                    return null;
-                });
+                tellSubscriber(own, to, true, () -> to.onNext(item));
             }
             check();
             lock.lock();
@@ -839,10 +929,7 @@ final class Exchange<T> implements Runnable {
                 lock.unlock();
             }
             try {
-                call(own, true, () -> {
-                    to.onComplete();
-                    return null;
-                });
+                tellSubscriber(own, to, false, to::onComplete);
             } catch (Throwable thrown) {
                 // A forwarded subscriber whose onComplete threw hears of it (fixture
                 // {@code HttpClientFailures}).
@@ -859,6 +946,37 @@ final class Exchange<T> implements Runnable {
             completeReturned.complete(null);
             return true;
         }
+    }
+
+    /**
+     * Calls {@code onSubscribe}, {@code onNext} or {@code onComplete}. A {@code
+     * CompletionException} with a cause is not what {@code onError} gets: it gets the cause. The
+     * response fails with the cause too, except that after {@code onNext}, and a body that
+     * {@code onError} leaves pending, it fails with what was thrown (fixture
+     * {@code HttpClientSendKinds}).
+     */
+    private void tellSubscriber(boolean own, Flow.Subscriber<?> to, boolean next, Runnable tell)
+            throws Throwable {
+        call(own, true, () -> {
+            try {
+                tell.run();
+            } catch (CompletionException wrapped) {
+                Throwable cause = wrapped.getCause();
+                if (cause != null) {
+                    // An exchange that failed meanwhile tells the subscriber of that instead.
+                    if (!hasFailed()) {
+                        try {
+                            to.onError(cause);
+                        } catch (Throwable ignored) {
+                            // The exchange fails below.
+                        }
+                        fail(next ? wrapped : cause, false);
+                    }
+                }
+                throw wrapped;
+            }
+            return null;
+        });
     }
 
     /** A call of the program's code, which runs once however often the executor runs it. */

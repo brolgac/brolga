@@ -9,6 +9,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 
 import brolga.internal.httpclient.ClientBuilder;
 
@@ -41,6 +43,10 @@ public abstract class HttpClient implements AutoCloseable {
 
         Builder authenticator(Authenticator authenticator);
 
+        Builder sslContext(SSLContext sslContext);
+
+        Builder sslParameters(SSLParameters sslParameters);
+
         HttpClient build();
     }
 
@@ -55,6 +61,10 @@ public abstract class HttpClient implements AutoCloseable {
     }
 
     public abstract Optional<Duration> connectTimeout();
+
+    public abstract SSLContext sslContext();
+
+    public abstract SSLParameters sslParameters();
 
     public abstract Version version();
 

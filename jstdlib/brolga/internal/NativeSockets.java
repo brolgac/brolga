@@ -61,6 +61,9 @@ public final class NativeSockets {
     public static native int write(
             long socket, byte[] buffer, int offset, int length, boolean virtual);
 
+    /** Writes what the system takes without waiting, and returns how many bytes that was. */
+    public static native int writeNow(long socket, byte[] buffer, int offset, int length);
+
     /** Sends the one byte of {@code data} as TCP urgent data and returns 0. */
     public static native int urgent(long socket, byte[] data, boolean virtual);
 
