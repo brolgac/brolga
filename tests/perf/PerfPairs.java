@@ -76,7 +76,7 @@ public class PerfPairs {
     static int dispatchOptimized(Valued[] vs) {
         int t = 0;
         for (Valued v : vs) {
-            t += v.value(); // perf: CallNotInlined
+            t += v.value();
         }
         return t;
     }

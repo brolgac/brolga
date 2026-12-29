@@ -64,6 +64,8 @@ const MAX_OFTEN_LEAF_OPS: usize = 50;
 const MAX_OFTEN_LEAF_BLOCKS: usize = 20;
 const MAX_CHECKED_CALLEE_OPS: usize = 16;
 const MAX_CALLER_OPS: usize = 400;
+/// Copying a loop with calls into a caller not marked as running often stays within this size.
+const MAX_LOOP_CALLER_OPS: usize = MAX_CALLEE_OPS;
 const MAX_INLINES_PER_CALLER: usize = 16;
 /// The size a caller may reach, and the calls it may take, in the round for requested callees.
 const MAX_REQUESTED_CALLER_OPS: usize = 4000;
@@ -83,6 +85,8 @@ pub(super) enum Round {
 pub(super) struct CalleeSummary {
     func: FuncOp,
     op_count: usize,
+    /// The body contains a cycle and a call to another Java method.
+    loop_with_calls: bool,
     /// Small enough to inline even when the receiver check must remain, or asked for.
     inline_with_check: bool,
     /// The same at a site that runs often, where the limits for a method that calls nothing hold.
@@ -258,6 +262,7 @@ pub(super) fn inline_round(
                 caller_sym: &caller_sym,
                 caller_ops,
                 caller_slots,
+                caller_often: sites.runs_often(0),
                 metadata,
                 summaries: &summaries,
                 round,
@@ -336,6 +341,7 @@ pub(super) fn inline_round(
                 caller_sym: &caller_sym,
                 caller_ops,
                 caller_slots,
+                caller_often: sites.runs_often(0),
                 metadata,
                 summaries: &summaries,
                 round,
@@ -393,6 +399,7 @@ struct SiteContext<'a> {
     caller_ops: usize,
     /// One past the caller's highest local slot.
     caller_slots: usize,
+    caller_often: bool,
     metadata: &'a ProgramMetadata,
     summaries: &'a FxHashMap<String, CalleeSummary>,
     round: Round,
@@ -446,11 +453,16 @@ impl SiteContext<'_> {
                     <= usize::from(u16::MAX);
             return fits.then_some(Ok(callee_sym));
         }
-        if self.caller_ops + summary.op_count > MAX_CALLER_OPS {
+        let caller_limit = if summary.loop_with_calls && !self.caller_often {
+            MAX_LOOP_CALLER_OPS
+        } else {
+            MAX_CALLER_OPS
+        };
+        if self.caller_ops + summary.op_count > caller_limit {
             return Some(Err(InlineBlocker::CallerTooLarge {
                 caller_operations: self.caller_ops,
                 callee_operations: summary.op_count,
-                limit: MAX_CALLER_OPS,
+                limit: caller_limit,
             }));
         }
         // The callee's slots move above the caller's, and slot numbers are `u16`.
@@ -615,9 +627,14 @@ pub(super) fn summarize_callee(
         blocker.clone()
     };
 
+    let loop_with_calls = !calls_nothing && blocker.is_none() && {
+        let dom = DomTree::build(ctx, func);
+        dom.rpo.iter().any(|&bb| dom.closes_cycle(bb))
+    };
     CalleeSummary {
         func,
         op_count,
+        loop_with_calls,
         inline_with_check: requested || (checked_leaf && op_count <= MAX_CHECKED_CALLEE_OPS),
         often_with_check: round != Round::Direct && calls_nothing && often_blocker.is_none(),
         requested,
