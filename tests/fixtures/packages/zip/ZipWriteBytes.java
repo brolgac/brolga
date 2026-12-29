@@ -516,7 +516,10 @@ public class ZipWriteBytes extends ZipBytes {
 
     /** More entries than the end record's two bytes count, and the two counts below. */
     static void many() throws Exception {
-        for (int count : new int[] {65534, 65535, 65537}) {
+        // A collection at each allocation takes longer the more entries are kept.
+        int[] counts = System.getenv("JRT_GC_STRESS") == null
+                ? new int[] {65534, 65535, 65537} : new int[] {300};
+        for (int count : counts) {
             byte[] written = archive(StandardCharsets.UTF_8, zip -> {
                 zip.setMethod(ZipOutputStream.STORED);
                 zip.setComment("many");
