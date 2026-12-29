@@ -3993,6 +3993,15 @@ fn blocking_queues_serve_waiting_threads_in_order() {
     assert_fixture_parity_all_modes("BlockingQueueThreads", &[]);
 }
 
+/// Threads wait on a `PriorityBlockingQueue`, a `DelayQueue` and a `LinkedTransferQueue`: takers
+/// are served, run out of time or are interrupted, and hold up none behind them; a taker of a
+/// `DelayQueue` waits for the head and takes an earlier one that comes; and a `transfer` ends when
+/// its element leaves the queue, by whichever method.
+#[test]
+fn unbounded_queues_serve_waiting_threads() {
+    assert_fixture_parity_all_modes("UnboundedQueueThreads", &[]);
+}
+
 /// A producer and a consumer thread pass a million elements through an `ArrayBlockingQueue` and
 /// through a `LinkedBlockingQueue`, in order and with none missing.
 #[test]

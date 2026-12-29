@@ -51,11 +51,11 @@ import brolga.internal.Threads;
  *
  * <p>The elements are in a ring of two arrays, which grows up to the capacity. No element is null.
  */
-final class BlockingElements<E> {
+class BlockingElements<E> {
     static final int CHARACTERISTICS = Spliterator.ORDERED | Spliterator.NONNULL | Spliterator.CONCURRENT;
 
     /** A parked thread, with the element it wants to add or the one it was handed. */
-    private static final class Waiter<E> {
+    static class Waiter<E> {
         final Thread thread;
         final boolean atFront;
         E item;
@@ -72,7 +72,7 @@ final class BlockingElements<E> {
     }
 
     /** Waiters, first come first. */
-    private static final class Line<E> {
+    static final class Line<E> {
         Waiter<E> first;
         Waiter<E> last;
 
@@ -121,7 +121,7 @@ final class BlockingElements<E> {
     /** The number of the next element added in front, and of the next one added at the end. */
     private long front;
     private long back = 1;
-    private final Line<E> takers = new Line<>();
+    final Line<E> takers = new Line<>();
     private final Line<E> adders = new Line<>();
 
     BlockingElements(Object owner, int capacity) {
@@ -180,12 +180,14 @@ final class BlockingElements<E> {
         count++;
     }
 
-    private void insertLast(E e) {
+    /** Adds at the end, for a caller that has seen there is room, and returns the number. */
+    final long insertLast(E e) {
         makeRoom();
         int i = slot(count);
         items[i] = e;
         numbers[i] = back++;
         count++;
+        return numbers[i];
     }
 
     /** Puts an element in at a position, under a number that keeps the numbers rising. */
@@ -222,7 +224,7 @@ final class BlockingElements<E> {
     }
 
     /** Takes out the element at a position, moving the fewer of its neighbours. */
-    private E removeAt(int position) {
+    final E removeAt(int position) {
         E e = itemAt(position);
         // The gap walks to the nearer end, one neighbour at a time.
         int step = position < count / 2 ? -1 : 1;
@@ -283,7 +285,7 @@ final class BlockingElements<E> {
     }
 
     /** The position of the element with this number, or -1 when it has gone. */
-    private int find(long number) {
+    final int find(long number) {
         int position = below(number, -2) + 1;
         return position < count && numberAt(position) == number ? position : -1;
     }
@@ -291,14 +293,14 @@ final class BlockingElements<E> {
     // Adding, taking and the waiters. Only a park switches threads here.
 
     /** Readies a waiter whose element is now in, or who now has one. */
-    private void serve(Line<E> line, Waiter<E> waiter) {
+    static <E> void serve(Line<E> line, Waiter<E> waiter) {
         line.remove(waiter);
         waiter.served = true;
         LockSupport.unpark(waiter.thread);
     }
 
-    /** Hands the element to the first waiting taker, or adds it if there is room. */
-    private boolean insert(E e, boolean atFront) {
+    /** Hands the element to the first waiting taker, if there is one. */
+    static <E> boolean handOver(Line<E> takers, E e) {
         if (Threads.cooperative()) {
             Waiter<E> taker = takers.first;
             if (taker != null) {
@@ -306,6 +308,14 @@ final class BlockingElements<E> {
                 serve(takers, taker);
                 return true;
             }
+        }
+        return false;
+    }
+
+    /** Hands the element to the first waiting taker, or adds it if there is room. */
+    private boolean insert(E e, boolean atFront) {
+        if (handOver(takers, e)) {
+            return true;
         }
         if (count == capacity) {
             return false;
@@ -318,8 +328,12 @@ final class BlockingElements<E> {
         return true;
     }
 
-    /** Adds the elements of the first waiting adders while there is room. */
-    private void admit() {
+    /**
+     * Adds the elements of the first waiting adders while there is room. Every removal ends with
+     * this call in a program that can start a thread. {@code fromFirst} says that no element is
+     * gone from behind one that stayed.
+     */
+    void admit(boolean fromFirst) {
         while (count < capacity) {
             Waiter<E> adder = adders.first;
             if (adder == null) {
@@ -338,7 +352,7 @@ final class BlockingElements<E> {
     private E release(int position) {
         E e = removeAt(position);
         if (Threads.cooperative()) {
-            admit();
+            admit(position == 0);
         }
         return e;
     }
@@ -362,11 +376,20 @@ final class BlockingElements<E> {
         return null;
     }
 
+    /** Parks with no time limit. */
+    static void park(Object owner) {
+        if (Threads.taskPool()) {
+            Completions.park(owner, 0);
+        } else {
+            LockSupport.park(owner);
+        }
+    }
+
     /**
      * Parks in a line until served; false when {@code nanos} pass first, if {@code timed}. A
      * waiter that leaves unserved for any reason is out of the line before this returns.
      */
-    private boolean awaitService(Line<E> line, Waiter<E> waiter, boolean timed, long nanos)
+    static <E> boolean awaitService(Object owner, Line<E> line, Waiter<E> waiter, boolean timed, long nanos)
             throws InterruptedException {
         line.add(waiter);
         try {
@@ -378,10 +401,8 @@ final class BlockingElements<E> {
                         return false;
                     }
                     LockSupport.parkNanos(owner, left);
-                } else if (Threads.taskPool()) {
-                    Completions.park(owner, 0);
                 } else {
-                    LockSupport.park(owner);
+                    park(owner);
                 }
                 if (!waiter.served && Thread.interrupted()) {
                     throw new InterruptedException();
@@ -418,7 +439,7 @@ final class BlockingElements<E> {
             return;
         }
         if (Threads.cooperative()) {
-            awaitService(adders, new Waiter<>(Thread.currentThread(), e, atFront), false, 0);
+            awaitService(owner, adders, new Waiter<>(Thread.currentThread(), e, atFront), false, 0);
             return;
         }
         if (Thread.interrupted()) {
@@ -440,7 +461,7 @@ final class BlockingElements<E> {
             return false;
         }
         if (Threads.cooperative()) {
-            return awaitService(adders, new Waiter<>(Thread.currentThread(), e, atFront), true, nanos);
+            return awaitService(owner, adders, new Waiter<>(Thread.currentThread(), e, atFront), true, nanos);
         }
         OneThreadWaits.pause(nanos);
         return insert(e, atFront);
@@ -461,7 +482,7 @@ final class BlockingElements<E> {
         }
         if (Threads.cooperative()) {
             Waiter<E> waiter = new Waiter<>(Thread.currentThread(), null, atFront);
-            awaitService(takers, waiter, false, 0);
+            awaitService(owner, takers, waiter, false, 0);
             return waiter.item;
         }
         if (Thread.interrupted()) {
@@ -481,7 +502,7 @@ final class BlockingElements<E> {
         }
         if (Threads.cooperative()) {
             Waiter<E> waiter = new Waiter<>(Thread.currentThread(), null, atFront);
-            return awaitService(takers, waiter, true, nanos) ? waiter.item : null;
+            return awaitService(owner, takers, waiter, true, nanos) ? waiter.item : null;
         }
         OneThreadWaits.pause(nanos);
         return extract(atFront);
@@ -514,7 +535,7 @@ final class BlockingElements<E> {
         head = 0;
         count = 0;
         if (Threads.cooperative()) {
-            admit();
+            admit(true);
         }
     }
 
@@ -666,7 +687,7 @@ final class BlockingElements<E> {
         }
         count = kept;
         if (Threads.cooperative()) {
-            admit();
+            admit(false);
         }
         return true;
     }
@@ -749,7 +770,7 @@ final class BlockingElements<E> {
         head = slot(n);
         count -= n;
         if (Threads.cooperative()) {
-            admit();
+            admit(true);
         }
         try {
             while (moved < n) {
@@ -773,15 +794,7 @@ final class BlockingElements<E> {
      * place its number gives it if there is room.
      */
     private void giveBack(E e, long number) {
-        if (Threads.cooperative()) {
-            Waiter<E> taker = takers.first;
-            if (taker != null) {
-                taker.item = e;
-                serve(takers, taker);
-                return;
-            }
-        }
-        if (count < capacity) {
+        if (!handOver(takers, e) && count < capacity) {
             insertAt(above(number, -1), e, number);
         }
     }

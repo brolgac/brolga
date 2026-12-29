@@ -743,6 +743,56 @@ fn blocking_queues_match_openjdk() {
     assert_fixture_parity_all_modes("BlockingQueueMethods", &[]);
 }
 
+/// `PriorityBlockingQueue`, `DelayQueue` and `LinkedTransferQueue` on one thread: every public
+/// method, the documented exceptions, timed waits that run out, an interrupt that is already set,
+/// and a random run beside `PriorityQueue`.
+#[test]
+fn unbounded_queues_match_openjdk() {
+    assert_fixture_parity_all_modes("UnboundedQueueMethods", &[]);
+}
+
+/// What this library does where it differs from OpenJDK 25 on the queues without a limit, with
+/// the JVM's outcome beside each.
+#[test]
+fn unbounded_queues_differ_from_openjdk_only_where_listed() {
+    let expected = [
+        // The JVM loses the 5.
+        "poll while the comparator throws: thrown [1, 3, 8, 5]",
+        // The JVM has removed the 3.
+        "removeIf while the comparator throws: thrown [1, 3, 8, 5]",
+        // The JVM has a null where the 9 was.
+        "remove while the comparator throws: thrown [1, 3, 8, 5, 9]",
+        // The JVM loses the 1.
+        "add while the comparator adds: true [0, 1, 2, 5, 3, 8]",
+        // On the JVM both polls give the 1.
+        "poll while the comparator polls: 3 [5, 8]",
+        // The JVM hands the comparator a null.
+        "add while the comparator clears: true [2]",
+        // On the JVM the other thread waits for the comparison to end, and so both wait for good.
+        "add while the comparator waits for another thread: true [2]",
+        // The JVM loses the 3, which the collection refused.
+        "transfer drainTo a full collection: thrown [1, 2] [3, 4]",
+        // The JVM loses the element, and the sender goes on.
+        "a sender whose element is refused: thrown [a]",
+        "it still waits: true a",
+        // The JVM loses the first, which the collection refused.
+        "senders whose elements came back: thrown [one, false true, two, three]",
+        // The JVM splits off one, and does not know the size of the rest.
+        "transfer split of ten: 5 and 5",
+        // The JVM promises neither: a poll can come before or after the taker that waits.
+        "delay add then poll with a taker waiting: a",
+        "the taker: b",
+        // The JVM waits an hour for the first.
+        "delay take while getDelay adds one that is due: due [later]",
+        "priority add of two, then poll with a taker waiting: 1",
+        "the taker: 7",
+    ];
+    assert_eq!(
+        run_fixture_natively("UnboundedQueueDifferences", &[], &[]).trim_end(),
+        expected.join("\n")
+    );
+}
+
 /// A blocking queue stays whole when an `equals`, a predicate, a consumer or a collection it
 /// calls adds to it, takes from it or throws, in the cases where OpenJDK does too.
 #[test]
