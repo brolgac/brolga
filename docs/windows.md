@@ -89,4 +89,6 @@ brolgac on Linux on aarch64 builds for Windows on aarch64, and not for Windows o
 
 A program for it is built for the baseline CPU level, armv8.0-a, and Windows loads it at an address it picks for each run. No workflow runs these programs: the fixture sweep was run by hand, under WSL 2 on Windows 11 on aarch64. Calls to C work as on Linux on aarch64, where C cannot call back. A C function that takes a variable number of arguments gets them as Windows passes them there, with no floating-point register used. The default lookup searches `msvcrt.dll`, which has `sprintf` there and no `snprintf`.
 
+brolgac also runs on Windows on aarch64 itself, and links there with the LLD and the libraries of its own archive. `python3 scripts/dist.py --target aarch64-pc-windows-gnullvm` builds that archive on Linux on aarch64 (`scripts/windows_link.py fetch aarch64-pc-windows-gnullvm` first, once). No release has one yet. `scripts/windows_archive_check.py` passed on such an archive on 2026-12-29, run by hand.
+
 `experiments/windows-sweep/README.md` has the comparison of the test programs with the JVM, and `docs/research/2026-12-23-windows-mingw-target.md` says how the port works.

@@ -22,11 +22,12 @@ Everything comes from the Rust project's own archives for the pinned toolchain
 
 For aarch64-pc-windows-gnullvm rust-lld.exe is from the toolchain for MSVC on aarch64, and one
 archive has every lib*.a, libunwind.a among them. It has no libadvapi32.a: the runtime imports
-from that library without one. No archive of brolgac carries this folder yet, and its libraries
-are of another MinGW-w64 release than the one whose licence is here.
+from that library without one. Its libraries are of a newer MinGW-w64 release than those for
+x86-64.
 
-A new toolchain needs new pins here. The licences are in crates/brolgac/windows-link, and the
-MinGW-w64 one is of the version that libmingw32.a names.
+A new toolchain needs new pins here. The licences are in crates/brolgac/windows-link. The
+MinGW-w64 one is that of release 14.0.0, which the libmingw32.a for aarch64 names. It is the text
+of release 12.0.0, which the one for x86-64 names, with one more notice.
 """
 
 import hashlib
@@ -46,9 +47,8 @@ GNU = "x86_64-pc-windows-gnu"
 GNULLVM = "x86_64-pc-windows-gnullvm"
 MSVC = "x86_64-pc-windows-msvc"
 ARM64 = "aarch64-pc-windows-gnullvm"
-# The MinGW-w64 release whose licence text this repository carries.
+# The MinGW-w64 releases of the libraries. The licence text this repository carries covers both.
 MINGW_W64 = b"MinGW-W64 Runtime 12.0.0 "
-# The one of the libraries for aarch64.
 ARM64_MINGW_W64 = b"MinGW-W64 Runtime 14.0.0 "
 
 
@@ -127,7 +127,8 @@ def write(out, target=GNU):
                       [f"lib{name}.a" for name in ARM64_LIBRARY_NAMES]),
         }
         if ARM64_MINGW_W64 not in files["libmingw32.a"]:
-            fail("libmingw32.a is not of the MinGW-w64 release this script names for aarch64")
+            fail("libmingw32.a is not of the MinGW-w64 release that crates/brolgac/windows-link/"
+                 "LICENSE-MINGW-W64 is for")
     else:
         files = {
             "crt2.o": start.read_bytes(),
@@ -136,8 +137,8 @@ def write(out, target=GNU):
             **members(UNWINDER, GNULLVM, "lib/self-contained", ["libunwind.a"]),
         }
         if MINGW_W64 not in files["libmingw32.a"]:
-            fail("libmingw32.a is not of the MinGW-w64 release that crates/brolgac/windows-link/"
-                 "LICENSE-MINGW-W64 is for")
+            fail("libmingw32.a is not of a MinGW-w64 release that crates/brolgac/windows-link/"
+                 "LICENSE-MINGW-W64 covers")
     out.mkdir()
     for name, data in files.items():
         (out / name).write_bytes(data)

@@ -158,10 +158,11 @@ class Missing(Exception):
 def archive_crates(members):
     """Crate names of a Rust staticlib's members. compiler-rt's C objects belong to
     compiler_builtins. A member that rustc makes for the functions a crate imports from a library
-    of Windows, such as `kernel32.dlls00012.o`, holds their names and no one's code."""
+    of Windows, such as `kernel32.dlls00012.o`, or `kernel32.dll` where LLVM writes it, holds their
+    names and no one's code."""
     crates = set()
     for name in members:
-        if name.startswith("__.SYMDEF") or re.fullmatch(r"[a-z0-9-]+\.dll(?:[ht]|s\d{5})\.o", name):
+        if name.startswith("__.SYMDEF") or re.fullmatch(r"[a-z0-9-]+\.dll(?:(?:[ht]|s\d{5})\.o)?", name):
             continue
         rust = re.match(r"^([A-Za-z0-9_]+)-[0-9a-f]{16}\.", name)
         if rust:
@@ -291,7 +292,7 @@ def selftest():
     assert matches("Apache-2.0 WITH LLVM-exception", "LICENSE", "Apache License\nVersion 2.0\nLLVM Exceptions")
     assert not matches("Apache-2.0 WITH LLVM-exception", "LICENSE-APACHE", "Apache License Version 2.0")
     assert archive_crates(["std-0123456789abcdef.std.a1-cgu.0.rcgu.o", "0123456789abcdef-udivti3.o",
-                           "__.SYMDEF SORTED", "kernel32.dllt.o", "kernel32.dllh.o",
+                           "__.SYMDEF SORTED", "kernel32.dllt.o", "kernel32.dllh.o", "kernel32.dll",
                            "api-ms-win-core-synch-l1-2-0.dlls00001.o", "gimli-0123456789abcdef.gimli.b2-cgu.0.rcgu.o"]) \
         == {"std", "compiler_builtins", "gimli"}
     try:

@@ -23,6 +23,9 @@ every program (scripts/windows_link.py, whose `fetch` has to have run). It has n
 scripts need a Unix shell. brolgac.exe is linked by the toolchain's LLD, because an older GNU ld
 makes a program that ends at its start when Windows moves it (platform/windows.rs).
 
+--target aarch64-pc-windows-gnullvm does the same for Windows on aarch64, on Linux on aarch64 with
+llvm-mingw on PATH, whose LLD links brolgac.exe.
+
 The compiler and runtime are built in their own target folder, <target dir>/dist, with every
 build path remapped (--remap-path-prefix), so neither carries a path of this machine; the build
 fails if one, or any path under the home folder, remains. The remap goes through `cargo --config`, which adds to the rustflags in
@@ -47,6 +50,7 @@ import windows_link  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WINDOWS = windows_link.GNU
+WINDOWS_ARM64 = windows_link.ARM64
 PROJECT_LICENCES = ("LICENSE-MIT", "LICENSE-APACHE")
 # The notices every built program carries, in share/doc; `brolgac --notices` prints the file.
 PROGRAM_NOTICES = "PROGRAM-NOTICES"
@@ -132,12 +136,12 @@ sys.exit(done.returncode)
 """
 
 
-def path_with_dlltool(dist_target):
+def path_with_dlltool(dist_target, target):
     """PATH with DLLTOOL's folder first."""
-    name = "x86_64-w64-mingw32-dlltool"
+    name = "aarch64-w64-mingw32-dlltool" if target == WINDOWS_ARM64 else "x86_64-w64-mingw32-dlltool"
     dlltool = shutil.which(name)
     if dlltool is None:
-        fail(f"{name} is not on PATH; it comes with MinGW-w64")
+        fail(f"{name} is not on PATH; it comes with {'llvm-mingw' if target == WINDOWS_ARM64 else 'MinGW-w64'}")
     folder = dist_target / "dlltool"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / name).write_text(DLLTOOL.format(python=sys.executable, build=str(dist_target), dlltool=dlltool))
@@ -188,7 +192,7 @@ def zip_tree(folder, archive):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--target", choices=[WINDOWS], help="build for this system (default: this machine's)")
+    ap.add_argument("--target", choices=[WINDOWS, WINDOWS_ARM64], help="build for this system (default: this machine's)")
     ap.add_argument("--commit", help="the commit being released, for a checkout without .git")
     ap.add_argument("--out", help="folder for the archive (default <target dir>/dist)")
     ap.add_argument("--test-licences", metavar="DIR",
@@ -200,7 +204,7 @@ def main():
     rustc = dict(l.split(": ", 1) for l in output(["rustc", "-vV"]).splitlines() if ": " in l)
     host = rustc["host"]
     target = args.target or host
-    windows = target == WINDOWS
+    windows = target in (WINDOWS, WINDOWS_ARM64)
     meta = json.loads(output(["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"]))
     version = next(p["version"] for p in meta["packages"] if p["name"] == "brolgac")
     target_dir = pathlib.Path(meta["target_directory"]).resolve()
@@ -216,16 +220,18 @@ def main():
     remaps = sorted({str(ROOT): "/brolgac", str(cargo_home): "/cargo", str(dist_target): "/build",
                      str(std): f"/rustc/{rustc['commit-hash']}"}.items(), key=lambda kv: len(kv[0]))
     flags = [f"--remap-path-prefix={path}={to}" for path, to in remaps]
-    if windows:
+    if target == WINDOWS:
         lld = pathlib.Path(output(["rustc", "--print", "sysroot"]).strip()) / f"lib/rustlib/{host}/bin/gcc-ld"
-        flags += [f"-Clink-arg=-B{lld}", "-Clink-arg=-fuse-ld=lld", "-Clink-arg=-Wl,--no-insert-timestamp"]
+        flags += [f"-Clink-arg=-B{lld}", "-Clink-arg=-fuse-ld=lld"]
+    if windows:
+        flags += ["-Clink-arg=-Wl,--no-insert-timestamp"]
     config = f"target.{target}.rustflags={json.dumps(flags)}"
 
     print(f"dist: brolgac {version}+{commit} for {target}", file=sys.stderr)
     run(["cargo", "build", "--release", "--locked", "-q", "-p", "brolgac", "-p", "brolga-rt",
          "--features", "brolgac/dist", "--config", config, *(["--target", target] if windows else [])],
         env={**os.environ, "BROLGAC_COMMIT": commit, "CARGO_TARGET_DIR": str(dist_target),
-             **({"PATH": path_with_dlltool(dist_target)} if windows else {}),
+             **({"PATH": path_with_dlltool(dist_target, target)} if windows else {}),
              **({"MACOSX_DEPLOYMENT_TARGET": MACOS} if host.endswith("-apple-darwin") else {})})
     # The development compiler builds the library. Built second and with the same packages as
     # `just verify`'s release part, so beside that part it waits for cargo's lock and then has
@@ -251,7 +257,7 @@ def main():
     shutil.copy(compiler, top / "bin" / compiler.name)
     shutil.copy(runtime, lib / "libbrolga_rt.a")
     if windows:
-        windows_link.write(lib / "windows-link")
+        windows_link.write(lib / "windows-link", target)
     carried = CARRIED_LICENCES + (WINDOWS_LICENCES if windows else ())
     run([str(target_dir / "release" / "brolgac"), "--build-stdlib", str(lib / "stdlib")],
         stdout=subprocess.DEVNULL)

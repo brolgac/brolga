@@ -140,6 +140,10 @@ No program crashed and none computed a wrong value. 24 of the 34 are on
 - `FileAttributes548`, `FileStreamDevices`, `FilesWalkGone`, `RealNames548`,
   `SecureDirectoryCrossDevice466`: not examined.
 
+On 2026-12-29, after Windows on x86-64 got its own way to pass structs and variable arguments
+to C, the same run gave 1016 the same, 35 different and 254 left out, and every one of the 35 is
+on `known-differences.txt`.
+
 The 1011 were then run again with `JRT_GC_STRESS=1`, which collects at every allocation, and
 compared with their own plain runs: 990 printed the same, 18 did not finish in 180 seconds, and
 three differed. The three are expected to: `CoderBlocks` and `CoderStreams` take fewer cases
