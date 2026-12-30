@@ -93,6 +93,7 @@ import io
 import json
 import os
 import pathlib
+import platform
 import re
 import resource
 import shutil
@@ -783,6 +784,10 @@ def asan_runtime(part, test):
 
 
 MIRI_FLAGS = ["-Zmiri-strict-provenance", "-Zmiri-strict-provenance -Zmiri-tree-borrows"]
+# Miri has no CPUID. The checksums use the processor's instructions there only when the target is
+# said to have them.
+if platform.machine() == "x86_64":
+    MIRI_FLAGS = [f"{flags} -Ctarget-feature=+pclmulqdq,+sse4.2" for flags in MIRI_FLAGS]
 
 # Miri interprets on one host thread, so each borrow model's tests are split across this many
 # processes. The build is shared because MIRIFLAGS only reaches the interpreter.

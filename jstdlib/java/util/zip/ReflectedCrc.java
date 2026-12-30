@@ -13,6 +13,9 @@ package java.util.zip;
  * <p>Taking a byte is linear over XOR. The register after a block of bytes is therefore the XOR of
  * one table value for each byte, chosen by how many bytes follow it in the block, once the old
  * register has been XORed into the first four (the "slicing" of Kounavis and Berry, 2008).
+ *
+ * <p>Input of a block or more goes to the runtime first, which uses the processor's instructions
+ * where it has them. The tables take what it leaves.
  */
 final class ReflectedCrc {
     private ReflectedCrc() {}
@@ -52,6 +55,13 @@ final class ReflectedCrc {
         int register = ~crc;
         int next = offset;
         int end = offset + length;
+        // The runtime is faster than the tables from the first block on.
+        if (length >= BLOCK) {
+            // Entry 0x80 is the polynomial itself: that byte's one bit leaves at the eighth step.
+            long folded = fold(register, tables[0x80], bytes, offset, length);
+            register = (int) folded;
+            next += (int) (folded >>> 32);
+        }
         // The masks drop the sign that a byte gets as an int.
         while (end - next >= BLOCK) {
             register = tables[0xf00 + ((register ^ bytes[next]) & 0xff)]
@@ -78,6 +88,12 @@ final class ReflectedCrc {
         }
         return ~register;
     }
+
+    /**
+     * The register after some leading bytes of the range, in the low half, and how many they are,
+     * in the high half. That is none where the processor lacks the instructions.
+     */
+    private static native long fold(int register, int polynomial, byte[] bytes, int offset, int length);
 
     /** The register after one more byte, of which the low eight bits count. */
     private static int advance(int[] tables, int register, int oneByte) {

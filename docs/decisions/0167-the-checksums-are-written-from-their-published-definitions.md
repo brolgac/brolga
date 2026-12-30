@@ -26,3 +26,24 @@ The library starts from TeaVM's classes (decision 0001). TeaVM's `TCRC32` and `T
 ## What would reopen it
 
 Faster Java checksums that come with the compression code, or compiler support for the CRC and carry-less multiply instructions, which would replace the loops.
+
+## Amendment (2026-12-29): long input goes to the processor's instructions
+
+`CRC32` and `CRC32C` stay our own Java. On Linux on x86-64, a runtime function takes input of 16 bytes or more with the processor's instructions, where it has them:
+
+- **Carry-less multiplication** (PCLMULQDQ) for whole 16-byte blocks of both. The method is that of Gopal and others (Intel, 2009), and every constant is computed from the polynomial when the runtime is compiled.
+- **The instruction for CRC32C** (SSE4.2) for its input below 128 bytes and for the end of longer input. `CRC32` has no such instruction.
+
+The tables take what is left, and everything on other processors and systems.
+
+| 1 GB from the processor's cache | Before | Now | OpenJDK 25.0.5.1, warm |
+| --- | ---: | ---: | ---: |
+| `CRC32`, 8 KB at a time | 654 ms | 36 ms | 36 ms |
+| `CRC32C`, 8 KB at a time | 655 ms | 36 ms | 37 ms |
+| `CRC32`, 64 bytes at a time | 728 ms | 204 ms | 462 ms |
+| `CRC32C`, 64 bytes at a time | 728 ms | 155 ms | 106 ms |
+
+Median of seven processes, one performance core of an i9-13900HX, nothing else running. A program that uses one of the two classes has 2 KB more in it. A program without them keeps its size.
+
+- **What is given up:** the two classes can no longer run beside the JDK's in one JVM, as the first review did, because they have a native method.
+- **What would reopen it:** a machine to test on for Windows, where the same code should do, and for ARM64, which has instructions for both CRCs.

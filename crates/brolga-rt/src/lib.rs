@@ -17,6 +17,7 @@ mod cgroup;
 pub mod class_init;
 pub mod class_names;
 pub mod console;
+mod crc;
 mod fdlibm;
 mod float_parse;
 mod fp_control;
@@ -3282,6 +3283,35 @@ pub unsafe extern "C" fn jrt_array_mismatch(
         .map_or(-1, |byte| (byte / size) as i32)
 }
 
+/// Carries the CRC register over leading bytes of the `length` bytes of the `byte[]` `bytes` from
+/// `offset`, for the CRC of `polynomial` (see [`crc::fold`]). How many it took is the upper half of
+/// the result, and the register the lower. `ReflectedCrc` does the rest.
+///
+/// # Safety
+/// `bytes` must be a valid `byte[]` that holds the range, which `ReflectedCrc`'s callers check.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_crc_fold(
+    register: i32,
+    polynomial: i32,
+    bytes: *const JrtObjectHeader,
+    offset: i32,
+    length: i32,
+) -> i64 {
+    // A release build does not check the range again: the panic's text would be in every program.
+    debug_assert!({
+        // SAFETY: `bytes` is a valid array, whose header can be read.
+        let array_length = unsafe { (*(bytes as *const JrtArrayHeader)).length };
+        0 <= length && 0 <= offset && offset <= array_length - length
+    });
+    // SAFETY: The range lies inside the array's payload, which nothing writes during the call.
+    let range = unsafe {
+        let payload = (bytes as *const u8).add(ARRAY_PAYLOAD_OFFSET);
+        slice::from_raw_parts(payload.add(offset as usize), length as usize)
+    };
+    let (register, taken) = crc::fold(register.cast_unsigned(), polynomial.cast_unsigned(), range);
+    (taken as i64) << 32 | i64::from(register)
+}
+
 /// Writes the leading chars of `this` below `limit`, which is 0x80 or 0x100, into the `byte[]`
 /// `out` as one byte each, and returns how many there are. `String` encodes the rest.
 ///
@@ -6306,6 +6336,7 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
         ),
         rt4("jrt_array_fill", jrt_array_fill, MayThrow::No).never_allocates(),
         rt5("jrt_array_mismatch", jrt_array_mismatch, MayThrow::No).never_allocates(),
+        rt5("jrt_crc_fold", jrt_crc_fold, MayThrow::No).never_allocates(),
         rt6(
             "jrt_bytes_widen_prefix",
             jrt_bytes_widen_prefix,

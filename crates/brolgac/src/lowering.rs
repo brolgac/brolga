@@ -2842,6 +2842,12 @@ const INTRINSICS: &[IntrinsicEntry] = &[
         "jrt_utf8_encode_prefix",
     ),
     static_rt(
+        "java/util/zip/ReflectedCrc",
+        "fold",
+        "(II[BII)J",
+        "jrt_crc_fold",
+    ),
+    static_rt(
         "java/util/Arrays",
         "mismatchElements",
         "(Ljava/lang/Object;ILjava/lang/Object;II)I",

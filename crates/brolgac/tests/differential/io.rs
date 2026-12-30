@@ -643,6 +643,14 @@ fn checksum_values_match_openjdk() {
     assert_fixture_parity_all_modes("ChecksumValues", &[]);
 }
 
+/// Long CRC input goes to the runtime where the processor has carry-less multiplication, and
+/// stays with the tables where it has not, which a test build of the runtime can be told.
+#[test]
+fn crcs_match_openjdk_with_and_without_the_processors_instructions() {
+    assert_fixture_parity_all_modes("CrcFolds", &[]);
+    assert_fixture_parity_all_modes("CrcFolds", &[("JRT_NO_CRC_INSTRUCTIONS", "1")]);
+}
+
 /// Heap buffers of each kind, the calls that reach a program's `Checksum` or subclass, and what
 /// wrong arguments throw.
 #[test]
