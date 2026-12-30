@@ -945,7 +945,7 @@ fn prepare<'a>(
                     lifted.library_classes(),
                 )));
             }
-            null_warnings = findings
+            null_warnings = check::in_listing_order(findings, lifted.library_classes())
                 .into_iter()
                 .map(|mut f| {
                     f.category = brolga_frontend::FindingCategory::Ignored;

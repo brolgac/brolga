@@ -67,7 +67,9 @@ pub use lifter::{
 };
 pub use linkage::{EmptySlot, SlotError};
 pub use null_flow::{CallWrites, Change, FieldKey, NonNullStores, StoredValues, Writes};
-pub use null_marks::{ClassNullness, CodeStatus, Declared, MethodNullness, NullTables, Nullness};
+pub use null_marks::{
+    ClassNullness, CodeStatus, Declared, MethodNullness, NullTables, Nullness, marks_module,
+};
 pub use null_messages::{NullAction, NullMessage, NullSource};
 pub use resolve::{ResolvedField, ResolvedMethod};
 pub use shown_names::shown;

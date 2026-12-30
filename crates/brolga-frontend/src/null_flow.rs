@@ -6,7 +6,7 @@ use crate::{
     null_marks::{CodeStatus, Declared, NullTables, Nullness},
 };
 use ristretto_classfile::{
-    ClassFile, Constant, ConstantPool, Method, MethodAccessFlags,
+    ClassFile, Constant, ConstantPool, Field, Method, MethodAccessFlags,
     attributes::{Attribute, Instruction},
 };
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -229,8 +229,99 @@ struct Mutable {
     levels: Vec<Nullness>,
 }
 
+/// The `assert` statements of a method, as `javac` compiles them: it reads a flag of its own,
+/// skips the condition and the `throw` when assertions are off, and goes on. The check takes
+/// an assertion to be on, so that what it says holds after it. By the instruction that reads
+/// the flag, the first one after the statement.
+type Asserts = BTreeMap<usize, usize>;
+
+/// The flag `javac` adds for `assert`: of the class itself, or for an interface of a class it
+/// makes for this.
+fn is_assert_flag(cf: &ClassFile<'_>, field: &Field) -> bool {
+    use ristretto_classfile::FieldAccessFlags as Flags;
+    let text = |index| cf.constant_pool.try_get_utf8(index).ok();
+    text(field.name_index).is_some_and(|name| *name == "$assertionsDisabled")
+        && text(field.descriptor_index).is_some_and(|ty| *ty == "Z")
+        && field
+            .access_flags
+            .contains(Flags::STATIC | Flags::FINAL | Flags::SYNTHETIC)
+}
+
+/// Whether `javac` puts the flag for `cf`'s assertions in the class `owner`: the class itself,
+/// or for an interface a synthetic class of the same top-level class.
+fn holds_assert_flag(cf: &ClassFile<'_>, owner: &str, holder: &ClassFile<'_>) -> bool {
+    use ristretto_classfile::ClassAccessFlags as Flags;
+    let class = cf.class_name().expect("class name").to_rust_string();
+    let outermost = |name: &str| {
+        let simple = name.rfind('/').map_or(0, |slash| slash + 1);
+        name[simple..]
+            .find('$')
+            .map_or(name.len(), |nested| simple + nested)
+    };
+    owner == class
+        || cf.access_flags.contains(Flags::INTERFACE)
+            && holder.access_flags.contains(Flags::SYNTHETIC)
+            && owner[..outermost(owner)] == class[..outermost(&class)]
+}
+
+/// The [`Asserts`] of `code`, a method of `cf`. One that assigns a field, or a local variable
+/// that exists before it, is left as written: what it assigns isn't there when assertions are
+/// off.
+fn asserts(
+    cf: &ClassFile<'_>,
+    code: &[Instruction],
+    offsets: &CodeOffsets,
+    files: &BTreeMap<String, &ClassFile>,
+    parameter_slots: usize,
+) -> Asserts {
+    let mut found = Asserts::new();
+    let cp = &cf.constant_pool;
+    let stored = |i: &Instruction| crate::collection_facts::stored(i).map(|(slot, _)| slot);
+    for (pc, pair) in code.windows(2).enumerate() {
+        let [Instruction::Getstatic(index), skip @ Instruction::Ifne(_)] = pair else {
+            continue;
+        };
+        let (owner, name, descriptor) = member(cp, *index);
+        if name != "$assertionsDisabled" || descriptor != "Z" {
+            continue;
+        }
+        let flag = files.get(&owner).is_some_and(|holder| {
+            holds_assert_flag(cf, &owner, holder)
+                && holder
+                    .fields
+                    .iter()
+                    .any(|field| is_assert_flag(holder, field))
+        });
+        let Some(end) = skip.branch_offsets().next().map(|to| {
+            offsets
+                .branch_target(pc + 1, to)
+                .expect("verified branch target")
+        }) else {
+            continue;
+        };
+        if !flag || end <= pc + 2 {
+            continue;
+        }
+        let existing: BTreeSet<usize> = (0..parameter_slots)
+            .chain(code[..pc].iter().filter_map(stored))
+            .collect();
+        let assigns = code[pc + 2..end].iter().any(|i| {
+            matches!(i, Instruction::Putfield(_) | Instruction::Putstatic(_))
+                || stored(i).is_some_and(|slot| existing.contains(&slot))
+        });
+        if !assigns {
+            found.insert(pc, end);
+        }
+    }
+    found
+}
+
 #[derive(Default)]
 struct Fields<'a> {
+    asserts: Asserts,
+    /// The places in [`Fields::mutable`] of the fields that a call or a first use in an `assert`
+    /// may store to, by the instruction that reads its flag.
+    asserted_stores: BTreeMap<usize, Vec<usize>>,
     /// The calls of `get`, `poll` and `peek` that give a value, by instruction.
     proven: BTreeSet<usize>,
     writes: Option<&'a CallWrites>,
@@ -305,6 +396,40 @@ impl Fields<'_> {
         self.writes
             .map_or(&ANYTHING, |writes| writes.call(&self.method, offset))
     }
+    /// The `assert` that the instruction is in: where its flag is read, and the first
+    /// instruction after it.
+    fn assert_around(&self, pc: usize) -> Option<(usize, usize)> {
+        self.asserts
+            .range(..pc)
+            .next_back()
+            .map(|(&start, &end)| (start, end))
+            .filter(|&(_, end)| pc < end)
+    }
+    /// The instruction is in an `assert`, which may not run.
+    fn asserted(&self, pc: usize) -> bool {
+        self.assert_around(pc).is_some()
+    }
+    /// Forgets, on the way from `pc` out of an `assert` to `target`, the fields that running it
+    /// may have stored to. With assertions off, they still hold what they held before.
+    fn leave_assert(&self, pc: usize, target: usize, frame: &mut Frame) {
+        let Some((start, end)) = self.assert_around(pc) else {
+            return;
+        };
+        if target != end {
+            return;
+        }
+        self.record(frame);
+        for &place in self.asserted_stores.get(&start).into_iter().flatten() {
+            let field = &self.mutable[place];
+            for (&(_, of), history) in &mut frame.histories {
+                if of == field.place {
+                    history.ended.get_or_insert(Cause::Call);
+                }
+            }
+            frame.locals[field.slot] = Value::unknown();
+            frame.locals[field.slot + 1] = Value::unknown();
+        }
+    }
     fn initialize(&self, frame: &mut Frame, owner: &str, pc: usize) {
         if self.known.contains(owner) {
             return;
@@ -320,7 +445,8 @@ impl Fields<'_> {
                 writes.initialization(&self.method, owner)
             });
             self.invalidate(frame, cause, writes);
-            if let Some(slot) = slot {
+            // A first use in an `assert` hasn't happened when assertions are off.
+            if let Some(slot) = slot.filter(|_| !self.asserted(pc)) {
                 frame.locals[slot].state = State::NonNull;
             }
         }
@@ -1626,6 +1752,7 @@ pub(crate) fn check(
             })
             .collect(),
         known: initialized_classes(&class, metadata, files),
+        asserts: asserts(cf, code, &offsets, files, slot),
         ..Fields::default()
     };
     // The reads of a collection that give a value, because the method asked first.
@@ -1637,6 +1764,7 @@ pub(crate) fn check(
             code,
             handlers,
             known: &initialized_classes(&class, metadata, files),
+            asserts: &field_slots.asserts,
         },
         metadata,
         tables,
@@ -1758,6 +1886,30 @@ pub(crate) fn check(
             .expect("a mutable slot belongs to an ordinary field");
     }
     field_slots.mutable = mutable;
+    field_slots.asserted_stores = field_slots
+        .asserts
+        .iter()
+        .map(|(&start, &end)| {
+            let stored: Vec<&Writes> = (start + 2..end)
+                .flat_map(|pc| {
+                    let call = matches!(code[pc].code(), 182..=186)
+                        .then(|| field_slots.call_writes(offsets.byte_offset(pc)));
+                    let first_use = initialized_owner(&code[pc], cp, metadata)
+                        .filter(|owner| !field_slots.known.contains(owner))
+                        .map(|owner| writes.initialization(&field_slots.method, &owner));
+                    call.into_iter().chain(first_use)
+                })
+                .map(|change| &change.stored)
+                .collect();
+            let places = (0..field_slots.mutable.len())
+                .filter(|&place| {
+                    let number = field_slots.mutable[place].number;
+                    stored.iter().any(|writes| writes.may_write(number))
+                })
+                .collect();
+            (start, places)
+        })
+        .collect();
 
     for instruction in code {
         if let Some(owner) = initialized_owner(instruction, cp, metadata)
@@ -2082,6 +2234,10 @@ pub(crate) fn check(
             },
         );
     }
+    // Generated code is read like any other, for what it stores and captures.
+    if decl.generated {
+        findings.clear();
+    }
     findings
 }
 // JVMS 6.5 instruction descriptions: constants without pool resolution, local
@@ -2225,7 +2381,10 @@ pub(crate) fn helpers(
             *slot = frame.locals.len() - 1;
         }
         let offsets = CodeOffsets::new(code);
-        let fields = Fields::default();
+        let fields = Fields {
+            asserts: asserts(cf, code, &offsets, files, slot),
+            ..Fields::default()
+        };
         let mut before = vec![None; code.len()];
         before[0] = Some(frame);
         let mut work = BTreeSet::from([0]);
@@ -2509,6 +2668,41 @@ pub(crate) fn method_decl<'a>(
     reason = "bytecode transfer shares one immutable method context"
 )]
 fn step(
+    pc: usize,
+    f: Frame,
+    code: &[Instruction],
+    cp: &ConstantPool<'_>,
+    offsets: &CodeOffsets,
+    tables: &NullTables,
+    metadata: &ProgramMetadata,
+    returns: Option<&Declared>,
+    field_slots: &Fields<'_>,
+    helpers: &Helpers,
+    sink: &mut impl FnMut(bool, String, &Value),
+) -> Vec<(usize, Frame)> {
+    let mut edges = transfer(
+        pc,
+        f,
+        code,
+        cp,
+        offsets,
+        tables,
+        metadata,
+        returns,
+        field_slots,
+        helpers,
+        sink,
+    );
+    for (target, frame) in &mut edges {
+        field_slots.leave_assert(pc, *target, frame);
+    }
+    edges
+}
+#[allow(
+    clippy::too_many_arguments,
+    reason = "bytecode transfer shares one immutable method context"
+)]
+fn transfer(
     pc: usize,
     mut f: Frame,
     code: &[Instruction],
@@ -2867,6 +3061,13 @@ fn step(
             }
             return vec![];
         }
+        178 if field_slots.asserts.contains_key(&pc) => {
+            // The flag of an `assert`: assertions are on.
+            let mut v = Value::unknown();
+            v.constant = Some(false);
+            v.boolean = true;
+            f.stack.push(v);
+        }
         178..=181 => {
             let n = match i {
                 Instruction::Getstatic(n)
@@ -3020,16 +3221,26 @@ fn step(
             };
             let sig = parse_method_descriptor(&d).expect("call descriptor");
             let declaration = method_decl(tables, metadata, &c, &n, &d);
+            // Guava's tests for null, which are told by name: its classes may not be there.
+            let guava_test = op == 184
+                && matches!(
+                    (c.as_str(), n.as_str()),
+                    ("com/google/common/base/Preconditions", "checkNotNull")
+                        | ("com/google/common/base/Verify", "verifyNotNull")
+                )
+                && d.starts_with("(Ljava/lang/Object;")
+                && d.ends_with(")Ljava/lang/Object;");
             let mut args = vec![];
             for (index, ty) in sig.params.iter().enumerate().rev() {
                 let v = f.pop();
                 if width(ty) == 2 {
                     f.pop();
                 }
-                if declaration
-                    .and_then(|d| d.parameters.get(index))
-                    .and_then(Option::as_ref)
-                    .is_some_and(|d| d.nullness() == Nullness::NonNull)
+                if !(guava_test && index == 0)
+                    && declaration
+                        .and_then(|d| d.parameters.get(index))
+                        .and_then(Option::as_ref)
+                        .is_some_and(|d| d.nullness() == Nullness::NonNull)
                 {
                     sink(
                         false,
@@ -3055,9 +3266,10 @@ fn step(
                     sink,
                 );
             }
-            if !(c == "java/util/Objects"
-                && matches!(n.as_str(), "requireNonNull" | "isNull" | "nonNull")
-                && !d.contains("function/"))
+            if !(guava_test
+                || c == "java/util/Objects"
+                    && matches!(n.as_str(), "requireNonNull" | "isNull" | "nonNull")
+                    && !d.contains("function/"))
             {
                 let writes = field_slots.call_writes(offsets.byte_offset(pc));
                 field_slots.invalidate(&mut f, Cause::Call, writes);
@@ -3101,7 +3313,8 @@ fn step(
                     }
                 }
             }
-            let required = c == "java/util/Objects" && n == "requireNonNull";
+            let required = c == "java/util/Objects" && n == "requireNonNull" || guava_test;
+            // The first argument is the last one popped.
             if required && let Some(v) = args.last() {
                 f.narrow(v.alias, State::NonNull);
             }
@@ -3137,7 +3350,8 @@ fn step(
                     v.predicate_state = args.last().map(|v| v.state);
                     v.pattern_switch = true;
                 }
-                if let Some(d) = declared {
+                // A test gives back its argument, with what is known of an array's elements.
+                if let Some(d) = declared.filter(|_| !guava_test) {
                     v.levels = d.levels.clone();
                 }
                 if let Some(h) = helper {

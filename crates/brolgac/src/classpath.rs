@@ -17,6 +17,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     collections::BTreeMap,
+    collections::BTreeSet,
     fmt, fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -871,6 +872,22 @@ impl Classpath {
             self.unreadable
                 .push((name, source.to_path_buf(), version, detail));
         }
+    }
+
+    /// The classes that a module marks `@NullMarked`: those from the folder or jar that its
+    /// `module-info.class` is from.
+    pub fn module_marked_classes(&self) -> BTreeSet<String> {
+        let marked: FxHashSet<&Path> = self
+            .module_infos
+            .iter()
+            .filter(|info| brolga_frontend::marks_module(&info.bytes))
+            .map(|info| info.source.as_path())
+            .collect();
+        self.classes
+            .iter()
+            .filter(|class| marked.contains(class.source.as_path()))
+            .map(|class| class.name.clone())
+            .collect()
     }
 
     pub(crate) fn take_unreadable(&mut self) -> Unreadable {

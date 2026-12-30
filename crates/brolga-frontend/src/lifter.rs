@@ -138,6 +138,8 @@ pub struct LiftedProgram<'c> {
     class_names: Vec<String>,
     /// How many of the first `class_names` were passed as the standard library.
     pub(crate) passed_library: usize,
+    /// The classes that a `@NullMarked` module marks.
+    module_marked: BTreeSet<String>,
 }
 
 /// One typed `catch` handler declared in a method's JVM `Code` exception table.
@@ -278,7 +280,7 @@ impl<'c> LiftedProgram<'c> {
                 files.push(self.bodies.class_file(class)?);
             }
         }
-        null_marks::tables(&files, reached, own)
+        null_marks::tables(&files, reached, own, &self.module_marked)
     }
 
     /// Checks only reached project methods, using their original bytecode.
@@ -1291,6 +1293,7 @@ pub struct KnownFacts {
     first: usize,
     facts: Vec<ClassFacts>,
     set_aside: FxHashSet<String>,
+    module_marked: BTreeSet<String>,
 }
 
 /// A class file with its facts, when they are known.
@@ -1303,7 +1306,14 @@ impl KnownFacts {
             first,
             facts,
             set_aside: FxHashSet::default(),
+            module_marked: BTreeSet::new(),
         }
+    }
+
+    /// With the classes that a `@NullMarked` module marks: those of its folder or jar.
+    pub fn marked_by_module(mut self, classes: BTreeSet<String>) -> Self {
+        self.module_marked = classes;
+        self
     }
 
     /// With the names of the classes whose files were left out of the program.
@@ -1496,6 +1506,7 @@ fn load_program<'c>(
     let library_len = facts.len();
     let mut known = known;
     let set_aside = std::mem::take(&mut known.set_aside);
+    let module_marked = std::mem::take(&mut known.module_marked);
     let class_files = known.pair_with(class_files)?;
     let class_files = without_contract_copies(&facts, class_files)?;
     let (replacements, class_files) = take_library_replacements(&facts, class_files)?;
@@ -1705,6 +1716,7 @@ fn load_program<'c>(
         lift_failures: Vec::new(),
         checked_classes: Vec::new(),
         lambda_captures,
+        module_marked,
         empty_slot_stubs: BTreeSet::new(),
         bodies: MethodBodies {
             class_files: Some({
