@@ -122,8 +122,10 @@ public class BlockedDescriptor {
                 say("wrote " + System.out.checkError());
             }
             case "stderr-and-stdout" -> {
-                for (int i = 0; i < 20000; i++) {
-                    System.out.println("line " + i);
+                // 150 KB fill a pipe in few lines, which matters where each allocation collects.
+                String line = "line ".repeat(20);
+                for (int i = 0; i < 1500; i++) {
+                    System.out.println(line + i);
                 }
                 say("wrote " + System.out.checkError());
             }
