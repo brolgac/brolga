@@ -10984,3 +10984,39 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
 reason = "OutputStream requires the low byte. Reusing one byte under the writer lock and delegating to bulk write is a standard adapter."
+
+[[verdict]]
+file = "jstdlib/java/nio/file/DescriptorStreams.java"
+method = "DescriptorStreams.Output.write(byte[],int,int)"
+sha256 = "d5a9dbe8de1dfa64e8cd3619c1b74ae385e5f2e714d3ef326c981806c9502911"
+verdict = "common"
+ground = "common"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "Standard slice validation and checked descriptor write. Reported empty-write success after close explains the early return, and monitor use is idiomatic."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/Authentication.java"
+method = "Authentication.Attempts.sign(Message,byte[])"
+sha256 = "c71ff931fcf25aaae538fdf0721111374b055ffdc4ec45d2692459a345a4eb77"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "The two Party calls and search for the last Cookie line fit this client's prebuilt request head. Three copies are a conventional byte insertion."
+
+[[verdict]]
+file = "jstdlib/brolga/internal/httpclient/UrlHttpConnection.java"
+method = "UrlHttpConnection.cookies(CookieHandler,String,List<String>)"
+sha256 = "286bcbc9a7d0e593bfeddaba004aa7836e9ccb563df531106878880ba291f7d4"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "UrlHttpCookies.out shows the request key with [null], handler spelling and order, separators and last matching field merge. The pair-list traversal and moveBehind fit local storage."
+
+[[verdict]]
+file = "jstdlib/com/sun/net/httpserver/HttpHandlers.java"
+method = "HttpHandlers.of(int,Headers,String)"
+sha256 = "3b51a1b983b500a00d0c9abe2d3091b5bc5856f5c402c944a6188e420322c9e5"
+verdict = "forced"
+ground = "documentation"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-29"
+reason = "The API prescribes draining before response setup, UTF-8 byte counts and empty-body handling. Probes explain validation precedence and HEAD lengths. The remaining choices are conventional."
