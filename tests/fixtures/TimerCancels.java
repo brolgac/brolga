@@ -30,8 +30,20 @@ public class TimerCancels {
         Counted task = new Counted();
         timer.schedule(task, 30);
         System.out.println("once cancel " + task.cancel());
-        Thread.sleep(60);
+        passes(timer, 60);
         System.out.println("once runs " + task.runs + ", purge " + timer.purge());
+    }
+
+    /** Waits until the timer has dealt with everything due before {@code delay} from now. */
+    static void passes(Timer timer, long delay) throws InterruptedException {
+        CountDownLatch later = new CountDownLatch(1);
+        timer.schedule(new TimerTask() {
+            @Override
+            public void run() {
+                later.countDown();
+            }
+        }, delay);
+        later.await();
     }
 
     static void betweenRuns(Timer timer, boolean fixedRate) throws InterruptedException {
@@ -51,7 +63,7 @@ public class TimerCancels {
         }
         first.await();
         boolean cancelled = task.cancel();
-        Thread.sleep(150);
+        passes(timer, 150);
         System.out.println("between runs, fixed rate " + fixedRate + ": " + cancelled + " "
                 + task.cancel() + ", runs " + runs[0] + ", purge " + timer.purge());
     }

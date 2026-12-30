@@ -8252,6 +8252,31 @@ mod tests {
         unsafe { jrt_string_literal(units.as_ptr(), units.len()) }
     }
 
+    /// Compiled code links an entry by its name. An alias has none, and only a build for the
+    /// system that uses the alias would show it.
+    #[test]
+    fn no_entry_is_only_an_alias() {
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut files = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    files += 1;
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    assert!(
+                        !text.contains(concat!(" as ", "jrt_")),
+                        "{}",
+                        path.display()
+                    );
+                }
+            }
+        }
+        assert!(files > 40, "{files} files");
+    }
+
     #[test]
     fn a_task_entry_matches_the_entry_it_stands_in_for() {
         for entry in task_entries() {
