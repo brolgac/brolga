@@ -1,8 +1,12 @@
 /*
- * Altered: translated to Java.
+ * Altered: translated to Java. The fast loop reads eight bytes of input at once, and matches are
+ * copied in blocks.
  *
  * inflate.c, inflate.h -- zlib decompression, version 1.3.1
  * Copyright (C) 1995-2022 Mark Adler
+ *
+ * inffast.c -- fast decoding
+ * Copyright (C) 1995-2017 Mark Adler
  *
  * This software is provided 'as-is', without any express or implied
  * warranty.  In no event will the authors be held liable for any damages
@@ -557,8 +561,22 @@ public final class Inflate {
                     mode = LEN;
                     // fall through
                 case LEN:
-                    // Here zlib calls inflate_fast (inffast.c) when there are at least 6 bytes of
-                    // input and 258 of output space. It decodes the same codes in the same order.
+                    if (avail >= 8 && left >= 258) {
+                        nextOut = put;
+                        availOut = left;
+                        nextIn = inPos;
+                        availIn = avail;
+                        this.hold = hold;
+                        this.bits = bits;
+                        inflateFast(out);
+                        put = nextOut;
+                        left = availOut;
+                        inPos = nextIn;
+                        avail = availIn;
+                        hold = this.hold;
+                        bits = this.bits;
+                        break;
+                    }
                     for (;;) {
                         here = lentable[lencode + ((int) hold & ((1 << lenbits) - 1))];
                         if ((here >>> 8 & 0xff) <= bits) {
@@ -718,9 +736,12 @@ public final class Inflate {
                     }
                     left -= copy;
                     length -= copy;
-                    do {
-                        output[put++] = source[at++];
-                    } while (--copy != 0);
+                    if (source == output) {
+                        copyMatch(output, put, offset, copy);
+                    } else {
+                        System.arraycopy(source, at, output, put, copy);
+                    }
+                    put += copy;
                     if (length == 0) {
                         mode = LEN;
                     }
@@ -790,5 +811,163 @@ public final class Inflate {
             ret = Z_BUF_ERROR;
         }
         return ret;
+    }
+
+    /**
+     * inflate_fast (inffast.c). Decodes until less than 8 bytes of input or 258 of output space are
+     * left, a block ends or the data is wrong. {@code start} is the output space that
+     * {@link #inflate} began with, and the mode is LEN. On return it is LEN, TYPE or BAD.
+     *
+     * <p>A length and its distance take at most 48 bits of input and give at most 258 bytes, so
+     * nothing in the loop asks whether there is enough of either. Unlike zlib, which adds two bytes
+     * of input at a time and needs 6, this reads 8 at once.
+     */
+    private void inflateFast(int start) {
+        byte[] input = this.input;
+        byte[] output = this.output;
+        int in = nextIn;
+        int out = nextOut;
+        int last = in + (availIn - 7);              // have enough input while in < last
+        int end = out + (availOut - 257);           // enough space available while out < end
+        int beg = out - (start - availOut);         // inflate's first nextOut
+        long hold = this.hold;
+        int bits = this.bits;
+        int[] lentable = this.lentable;
+        int lencode = this.lencode;
+        int[] disttable = this.disttable;
+        int distcode = this.distcode;
+        int lmask = (1 << lenbits) - 1;
+        int dmask = (1 << distbits) - 1;
+
+        do {
+            if (bits < 48) {
+                // The bits of hold above the count are the input's too, so reading them again
+                // changes nothing. in moves by the whole bytes that fit, and 56 to 63 bits are held.
+                hold |= ByteViews.getLongLittle(input, in) << bits;
+                in += 63 - bits >> 3;
+                bits |= 56;
+            }
+            int here = lentable[lencode + ((int) hold & lmask)];
+            if ((here & 0xf0) == 0 && (here & 0xff) != 0) { // 2nd level length code
+                hold >>>= here >>> 8 & 0xff;
+                bits -= here >>> 8 & 0xff;
+                here = lentable[lencode + (here >>> 16) + ((int) hold & ((1 << (here & 0xff)) - 1))];
+            }
+            hold >>>= here >>> 8 & 0xff;
+            bits -= here >>> 8 & 0xff;
+            if ((here & 0xff) == 0) { // literal
+                output[out++] = (byte) (here >>> 16);
+                continue;
+            }
+            if ((here & 16) == 0) {
+                if ((here & 32) != 0) { // end of block
+                    mode = TYPE;
+                } else {
+                    msg = "invalid literal/length code";
+                    mode = BAD;
+                }
+                break;
+            }
+            int len = here >>> 16;
+            int op = here & 15; // number of extra bits
+            if (op != 0) {
+                len += (int) hold & ((1 << op) - 1);
+                hold >>>= op;
+                bits -= op;
+            }
+            here = disttable[distcode + ((int) hold & dmask)];
+            if ((here & 0xf0) == 0) { // 2nd level distance code
+                hold >>>= here >>> 8 & 0xff;
+                bits -= here >>> 8 & 0xff;
+                here = disttable[distcode + (here >>> 16) + ((int) hold & ((1 << (here & 0xff)) - 1))];
+            }
+            hold >>>= here >>> 8 & 0xff;
+            bits -= here >>> 8 & 0xff;
+            if ((here & 16) == 0) {
+                msg = "invalid distance code";
+                mode = BAD;
+                break;
+            }
+            int dist = here >>> 16;
+            op = here & 15; // number of extra bits
+            dist += (int) hold & ((1 << op) - 1);
+            hold >>>= op;
+            bits -= op;
+            op = dist - (out - beg); // distance back in the window
+            if (op > 0) {
+                if (op > whave) {
+                    msg = "invalid distance too far back";
+                    mode = BAD;
+                    break;
+                }
+                int copied = copyWindow(output, out, op, len);
+                out += copied;
+                len -= copied;
+            }
+            copyMatch(output, out, dist, len);
+            out += len;
+        } while (in < last && out < end);
+
+        // Return unused bytes. The bits held on entry were too few for a code, so the first code used
+        // them all, and what is returned was read here.
+        int unused = bits >> 3;
+        in -= unused;
+        bits -= unused << 3;
+        hold &= (1L << bits) - 1;
+
+        nextIn = in;
+        nextOut = out;
+        availIn = last - in + 7;
+        availOut = end - out + 257;
+        this.hold = hold;
+        this.bits = bits;
+    }
+
+    /**
+     * Copies up to {@code len} of the bytes that begin {@code back} before the end of the window, and
+     * returns how many the window had.
+     */
+    private int copyWindow(byte[] output, int out, int back, int len) {
+        int copied = 0;
+        int at = wnext - back;
+        if (at < 0) { // wraps around the window
+            copied = Math.min(-at, len);
+            System.arraycopy(window, at + wsize, output, out, copied);
+            at = 0;
+        }
+        int rest = Math.min(wnext - at, len - copied);
+        System.arraycopy(window, at, output, out + copied, rest);
+        return copied + rest;
+    }
+
+    /** Writes {@code len} bytes at {@code out}, each the one {@code dist} before it. */
+    private static void copyMatch(byte[] output, int out, int dist, int len) {
+        int from = out - dist;
+        if (len <= 16) {
+            if (dist < len || len < 4) {
+                for (int stop = out + len; out < stop;) {
+                    output[out++] = output[from++];
+                }
+            } else if (len >= 8) {
+                // Two reads and writes that may overlap cover it, both read before either writes.
+                long first = ByteViews.getLongLittle(output, from);
+                long second = ByteViews.getLongLittle(output, from + len - 8);
+                ByteViews.setLongLittle(output, out, first);
+                ByteViews.setLongLittle(output, out + len - 8, second);
+            } else {
+                int first = ByteViews.getIntLittle(output, from);
+                int second = ByteViews.getIntLittle(output, from + len - 4);
+                ByteViews.setIntLittle(output, out, first);
+                ByteViews.setIntLittle(output, out + len - 4, second);
+            }
+            return;
+        }
+        // What has been written repeats every dist bytes, so each round can copy twice as many.
+        while (len > 0) {
+            int copied = Math.min(out - from, len);
+            System.arraycopy(output, from, output, out, copied);
+            out += copied;
+            len -= copied;
+        }
     }
 }

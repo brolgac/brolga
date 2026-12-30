@@ -8,7 +8,7 @@
 
 The engine behind `Inflater` and the readers on top of it is a translation to Java of the decompressor in zlib 1.3.1 (`inflate.c`, `inftrees.c`; commit `51b7f2a`). It lives in `jstdlib/`. JZlib does not come in. The owner agreed on 2026-12-22, on these terms:
 
-1. zlib's separate fast loop (`inffast.c`) is left out until a measurement asks for it.
+1. zlib's separate fast loop (`inffast.c`) is translated too, since #577 measured what it saves. It reads eight bytes of input at once, where zlib adds two at a time.
 2. The translation is compared with the JDK's decompressor on a JVM, and then the compiled program with the same class on a JVM.
 3. The inputs are streams from several compressors, input and output split at every awkward point, damaged streams and long random runs. A nightly run goes on with random ones.
 4. Mistakes planted in the translation make a test fail.
@@ -50,10 +50,13 @@ Measured again on 2026-12-26, after `skip` had changed and the comparison had no
 - **No difference left unexplained.** Two random runs of eight minutes made 923 million calls and found one kind of difference. After damaged data, `InflaterInputStream` and `GZIPInputStream` need not answer as the JVM does when the first failing call was a long `skip`, `readAllBytes` or `readNBytes`. Whether a later call reads the source again depends on the lengths of the arrays those methods inflate into, which no document gives. The first failure is the same, every later one is an `IOException`, and no wrong data is returned.
 - **Term 3 holds from now on.** The random comparison runs every night with a new seed.
 
+With the fast loop, measured on 2026-12-29 for #577: text takes 1.1 times the JDK's time and repetitive data 1.2 times. A file made of tiny blocks takes 1.5 times, and got 4% slower.
+
 ## What is given up
 
 - A translation is ours to keep up to date. A later fix in zlib has to be carried over by hand.
 - The class of a second exception after damaged data, as measured on 2026-12-26. Matching it means copying the array lengths 512 and 16384.
+- The same result as the JDK when a program's output array overlaps input that was not read yet. The fast loop can read a byte again that output has overwritten. All reads and writes stay inside the arrays.
 - A raw stream and an entry read through `ZipFile` have no check of their content, here as in the JDK. A wrong result there would reach the program unnoticed.
 
 ## What would reopen it
