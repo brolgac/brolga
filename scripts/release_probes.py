@@ -1273,8 +1273,7 @@ def probes():
                 native_out=b"frames: false\n", jvm_out=b"frames: true\n"))
     add(Differs("CurrencySymbol", own("CurrencySymbol"), native_status=0, shows=("USD\n",), native_out=b"USD\n"))
     differs("LocaleDisplayName", ("UnsupportedOperationException",), native_status=1)
-    differs("BlockingPipe", ("ready",), ("read 7",), native_status=143, signalled=True, absent=("read 7",),
-            setup=pipe_folder)
+    add(Same("BlockingPipe", own("BlockingPipe"), setup=pipe_folder, jvm_shows=("ready\nread 7",)))
     add(Same("OpenWindow", fixture("OpenWindow"), env={"OPEN_WINDOW_PATH": "pipe"},
              setup=pipe_folder, signalled=True, status=143, jvm_shows=("ready\nhook ran",)))
 
