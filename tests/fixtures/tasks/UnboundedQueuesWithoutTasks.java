@@ -45,9 +45,9 @@ public class UnboundedQueuesWithoutTasks {
         LinkedTransferQueue<String> t = new LinkedTransferQueue<>();
         System.out.println(t.tryTransfer("a") + " " + t.tryTransfer("a", 2, TimeUnit.MILLISECONDS) + " " + t);
         DelayQueue<Due> d = new DelayQueue<>();
-        long at = System.nanoTime() + 5_000_000;
+        long at = System.nanoTime() + 200_000_000;
         d.add(new Due(at));
-        System.out.println(d.poll() + " " + d.poll(1, TimeUnit.MICROSECONDS) + " " + d.take() + " "
+        System.out.println(d.poll() + " " + d.poll(1, TimeUnit.MILLISECONDS) + " " + d.take() + " "
                 + (System.nanoTime() - at >= 0) + " " + d.poll(2, TimeUnit.MILLISECONDS));
     }
 

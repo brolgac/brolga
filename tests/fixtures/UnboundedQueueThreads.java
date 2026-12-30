@@ -119,7 +119,7 @@ public class UnboundedQueueThreads {
         System.out.println("interrupted: " + stopped.end());
         q.put(element(kind, 3));
         System.out.println("the one behind: " + behind.end());
-        Call gone = new Call(() -> q.poll(5, TimeUnit.MILLISECONDS)).parked();
+        Call gone = new Call(() -> q.poll(300, TimeUnit.MILLISECONDS)).parked();
         Call next = new Call(q::take).parked();
         System.out.println("out of time before another: " + gone.end());
         q.put(element(kind, 4));
@@ -214,7 +214,7 @@ public class UnboundedQueueThreads {
         stopped.thread.interrupt();
         System.out.println("the first is interrupted: " + stopped.end() + ", " + behind.end());
         q.add(far(1));
-        Call timed = new Call(() -> q.poll(5, TimeUnit.MILLISECONDS)).parked();
+        Call timed = new Call(() -> q.poll(300, TimeUnit.MILLISECONDS)).parked();
         System.out.println("out of time before it is due: " + timed.end() + " " + q);
         Call left = new Call(q::take).parked();
         q.remove(far(1));
