@@ -5264,6 +5264,7 @@ pub fn reset_runtime() {
     STRING_BUILDERS.with(|pool| pool.borrow_mut().clear());
     fs::reset_directories();
     stdio::reset_system_streams();
+    task_io::reset();
     class_init::reset();
     ASSERTIONS_ENABLED.store(false, Ordering::Relaxed);
     resources::reset();
@@ -7424,7 +7425,7 @@ pub fn for_each_runtime_symbol(mut f: impl FnMut(&'static str, *const u8)) {
         };
         f(spec.name, ptr);
     }
-    for entry in hook_entries() {
+    for entry in hook_entries().iter().chain(task_entries()) {
         f(entry.spec.name, entry.spec.ptr);
     }
 }
@@ -7769,6 +7770,75 @@ unsafe fn concat_pieces<const CAP: usize, const NUMBERS: usize>(
     // SAFETY: This is the active frame, still pinned above.
     unsafe { gc::jrt_gc_pop_frame(&raw mut frame) };
     result
+}
+
+// What only programs with threads link stands after the rest, so that other programs' panic locations
+// keep their lines.
+mod task_io;
+
+/// The entries that compiled code imports in place of others in a program with threads, whose
+/// reads, writes and opens let the other tasks run while they wait. They stand in for the
+/// [`HookEntry`] of the same base too.
+pub fn task_entries() -> &'static [HookEntry] {
+    static ENTRIES: OnceLock<[HookEntry; 6]> = OnceLock::new();
+    ENTRIES.get_or_init(|| {
+        [
+            HookEntry {
+                base: "jrt_fs_open",
+                spec: rt2(
+                    "jrt_fs_open_tasks",
+                    task_io::jrt_fs_open_tasks,
+                    MayThrow::No,
+                )
+                .never_allocates(),
+            },
+            HookEntry {
+                base: "jrt_fs_close",
+                spec: rt1(
+                    "jrt_fs_close_tasks",
+                    task_io::jrt_fs_close_tasks,
+                    MayThrow::No,
+                )
+                .never_allocates(),
+            },
+            HookEntry {
+                base: "jrt_fd_read",
+                spec: rt4(
+                    "jrt_fd_read_tasks",
+                    task_io::jrt_fd_read_tasks,
+                    MayThrow::No,
+                )
+                .never_allocates(),
+            },
+            HookEntry {
+                base: "jrt_fs_read",
+                spec: rt4(
+                    "jrt_fs_read_tasks",
+                    task_io::jrt_fs_read_tasks,
+                    MayThrow::No,
+                )
+                .never_allocates(),
+            },
+            HookEntry {
+                base: "jrt_fd_write",
+                spec: rt4(
+                    "jrt_fd_write_tasks",
+                    task_io::jrt_fd_write_tasks,
+                    MayThrow::Yes,
+                )
+                .allocates_only_to_throw(),
+            },
+            HookEntry {
+                base: "jrt_fs_write",
+                spec: rt4(
+                    "jrt_fs_write_tasks",
+                    task_io::jrt_fs_write_tasks,
+                    MayThrow::Yes,
+                )
+                .allocates_only_to_throw(),
+            },
+        ]
+    })
 }
 
 #[cfg(test)]
@@ -8143,6 +8213,25 @@ mod tests {
         let units: Vec<u16> = s.encode_utf16().collect();
         // SAFETY: `units` holds `units.len()` code units for the duration of the call.
         unsafe { jrt_string_literal(units.as_ptr(), units.len()) }
+    }
+
+    #[test]
+    fn a_task_entry_matches_the_entry_it_stands_in_for() {
+        for entry in task_entries() {
+            let base = lookup_runtime_fn(entry.base).expect("the base is an entry");
+            let alternate = &entry.spec;
+            assert_eq!(
+                (alternate.params, alternate.ret, alternate.heap),
+                (base.params, base.ret, base.heap),
+                "{}",
+                alternate.name
+            );
+            assert_eq!(alternate.may_throw, base.may_throw, "{}", alternate.name);
+            assert_eq!(alternate.throws, RuntimeThrows::NONE);
+            assert_eq!(base.throws, RuntimeThrows::NONE);
+            assert_eq!(alternate.may_switch, base.may_switch);
+            assert!(lookup_runtime_fn(alternate.name).is_none());
+        }
     }
 
     #[test]
@@ -10128,10 +10217,11 @@ mod tests {
 
         let alternates: HashMap<&str, &str> = hook_entries()
             .iter()
+            .chain(task_entries())
             .filter(|e| e.spec.may_throw == MayThrow::Yes)
             .map(|e| (e.spec.name, e.base))
             .collect();
-        assert_eq!(alternates.len(), 2);
+        assert_eq!(alternates.len(), 4);
         for (&name, &base) in &alternates {
             let guard = fn_first_guard.get(name).unwrap_or_else(|| {
                 panic!("alternate `{name}` has no exported extern \"C\" fn definition")

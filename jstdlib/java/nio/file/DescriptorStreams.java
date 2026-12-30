@@ -39,7 +39,7 @@ final class DescriptorStreams {
         }
 
         @Override
-        public int read(byte[] b, int off, int len) throws IOException {
+        public synchronized int read(byte[] b, int off, int len) throws IOException {
             Objects.checkFromIndexSize(off, len, b.length);
             // As on the JVM, a read of nothing answers 0 once the stream is closed too.
             if (len == 0) {
@@ -81,7 +81,7 @@ final class DescriptorStreams {
         }
 
         @Override
-        public void write(byte[] b, int off, int len) throws IOException {
+        public synchronized void write(byte[] b, int off, int len) throws IOException {
             Objects.checkFromIndexSize(off, len, b.length);
             // As on the JVM, a write of nothing passes once the stream is closed too.
             if (len == 0) {

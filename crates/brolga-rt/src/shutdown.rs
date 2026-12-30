@@ -673,7 +673,7 @@ pub(crate) fn close(fd: i32) -> i32 {
     close_now(fd)
 }
 
-fn close_now(fd: i32) -> i32 {
+pub(crate) fn close_now(fd: i32) -> i32 {
     FILES.fetch_and(!file_bit(fd), Ordering::Relaxed);
     if (libc::STDIN_FILENO..=libc::STDERR_FILENO).contains(&fd) {
         return discard(fd);

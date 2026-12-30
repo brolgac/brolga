@@ -100,8 +100,26 @@ impl TaskProgram {
         self.java(args).output().expect("failed to invoke java")
     }
 
+    /// The native build, to be run with `args`.
+    pub(super) fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(&self.exe);
+        command.args(args);
+        command
+    }
+
     fn jvm_command(&self, args: &[&str]) -> Command {
         self.java(args).into_command()
+    }
+
+    /// The JVM with `main` on a platform thread, for a fixture in which a virtual thread may hold
+    /// the only carrier.
+    pub(super) fn jvm_platform_command(&self, args: &[&str]) -> Command {
+        let mut java = oracle::java();
+        java.arg("-cp")
+            .arg(self.classes.path())
+            .arg(self.name)
+            .args(args);
+        java.into_command()
     }
 
     fn java(&self, args: &[&str]) -> oracle::Java {

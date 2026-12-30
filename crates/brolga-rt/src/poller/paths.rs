@@ -19,6 +19,7 @@ use crate::{
     gc::{self, JrtObjectHeader},
     net,
     sched::{Clock as _, IoWait, Nanos, TaskRef, Timeout},
+    shutdown,
     tasks::{self, Monotonic},
 };
 
@@ -182,8 +183,14 @@ fn helper(job: Job<OwnedFd>) -> Result<(), Job<OwnedFd>> {
 }
 
 fn wait(until: Option<Nanos>, ready: &mut dyn FnMut(TaskRef)) -> Option<i32> {
-    with_calls(|calls| calls.wait(until, ready))
-        .expect("a task waits for I/O, so there is a poller")
+    with_calls(|calls| calls.wait(until, ready)).unwrap_or_else(|_| {
+        // Every call that waits has the poller. With none, as when no descriptor is left to make
+        // one, only time is waited for.
+        shutdown::idle_until(
+            until.expect("only I/O is waited for with no deadline"),
+            || Monotonic.now(),
+        )
+    })
 }
 
 fn reset() {
@@ -210,6 +217,14 @@ pub(crate) fn registered() -> Option<&'static IoPaths> {
 pub(crate) fn register(paths: &'static IoPaths) {
     CURRENT.store(ptr::from_ref(paths).cast_mut(), Ordering::Relaxed);
     super::register(&paths.hooks);
+}
+
+/// [`helper`] for the reads, writes and opens of a program with threads ([`crate::task_entries`]),
+/// which name no socket call, so that no program links those for them.
+pub(crate) fn run_on_helper(job: Job<OwnedFd>) -> Result<(), Job<OwnedFd>> {
+    static HOOKS: IoHooks = IoHooks { wait, reset };
+    super::register(&HOOKS);
+    helper(job)
 }
 
 #[cfg(test)]

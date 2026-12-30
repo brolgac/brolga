@@ -47,7 +47,8 @@ public class DataOutputStream extends FilterOutputStream implements DataOutput {
     }
 
     @Override
-    public void write(byte[] buffer, int offset, int count) throws IOException {
+    // brolgac: the two writes hold the lock, as the JVM's second writer shows by blocking.
+    public synchronized void write(byte[] buffer, int offset, int count) throws IOException {
         if (buffer == null) {
             throw new NullPointerException();
         }
@@ -56,7 +57,7 @@ public class DataOutputStream extends FilterOutputStream implements DataOutput {
     }
 
     @Override
-    public void write(int oneByte) throws IOException {
+    public synchronized void write(int oneByte) throws IOException {
         out.write(oneByte);
         written++;
     }

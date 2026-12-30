@@ -9,7 +9,8 @@
 //! A task that `exit` stops never returns from the call it is in, so that is not a switch. A
 //! signal poll is one: in a program that can register a shutdown hook, every function of program
 //! code polls as it begins, so each switches by itself. So does a wait for input, output or time
-//! in such a program, which lets the other tasks run during the shutdown. Polls are placed
+//! in such a program, which lets the other tasks run during the shutdown. A read, write or
+//! open switches when it waits, in a program that can start a task and register no hook. Polls are placed
 //! after inlining, but program code inlined into a library function was a call to program code
 //! before, so the library function switches through that call.
 //!
@@ -172,6 +173,9 @@ struct Analysis<'a> {
     /// Whether the program can register a hook, so its waits for input, output and time switch
     /// ([`brolga_rt::shutdown::SWITCHING_WAITS`]).
     waits_switch: bool,
+    /// Whether the program calls [`brolga_rt::task_entries`], whose reads, writes and opens
+    /// switch when they wait.
+    io_switches: bool,
     reach: &'a Reachability,
     funcs: Vec<FuncOp>,
     sym_to_id: &'a FxHashMap<String, usize>,
@@ -298,6 +302,7 @@ fn with_analysis<R>(
     let removed: FxHashSet<String> = FxHashSet::default();
     let no_methods = FxHashMap::default();
     let waits_switch = defined.contains(crate::shutdown::RUNNER_SYMBOL.as_str());
+    let io_switches = !waits_switch && defined.contains(crate::tasks::RUNNER_SYMBOL.as_str());
     let polling = if waits_switch {
         func_methods
     } else {
@@ -312,6 +317,7 @@ fn with_analysis<R>(
         metadata,
         polling,
         waits_switch,
+        io_switches,
         reach,
         funcs,
         sym_to_id: &sym_to_id,
@@ -483,6 +489,15 @@ impl Analysis<'_> {
             MaySwitch::Yes => self.graph.switches(id),
             MaySwitch::No
                 if self.waits_switch && brolga_rt::shutdown::SWITCHING_WAITS.contains(&symbol) =>
+            {
+                self.graph.switches(id);
+            }
+            MaySwitch::No
+                if self.io_switches
+                    && brolga_rt::task_entries()
+                        .iter()
+                        // A close never waits.
+                        .any(|e| e.base == symbol && e.base != "jrt_fs_close") =>
             {
                 self.graph.switches(id);
             }

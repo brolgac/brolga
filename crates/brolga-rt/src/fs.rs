@@ -517,7 +517,7 @@ pub unsafe extern "C" fn jrt_fs_usable_space(path: *const JrtObjectHeader) -> i6
 ///
 /// # Safety
 /// `path` must be a live `byte[]` whose last element is NUL.
-unsafe fn c_path<'a>(path: *const JrtObjectHeader) -> &'a CStr {
+pub(crate) unsafe fn c_path<'a>(path: *const JrtObjectHeader) -> &'a CStr {
     // SAFETY: The caller guarantees a live array, so the header and payload are readable.
     let bytes = unsafe {
         let len = (*(path as *const JrtArrayHeader)).length as usize;
@@ -2891,6 +2891,64 @@ fn rename_noreplace_between(
         libc::ENOTSUP,
     );
     if rc == 0 { 0 } else { -errno() }
+}
+
+// The two below serve only programs with threads. They stand at the end so that other programs'
+// panic locations keep their lines.
+
+/// The flags of `open(2)` for [`jrt_fs_open`]'s `flags`, for an open made on a helper thread.
+#[cfg(not(windows))]
+pub(crate) fn open_flags(flags: i32) -> i32 {
+    let mut os = match (
+        flags & OPEN_READ != 0,
+        flags & (OPEN_WRITE | OPEN_APPEND) != 0,
+    ) {
+        (true, true) => libc::O_RDWR,
+        (false, true) => libc::O_WRONLY,
+        _ => libc::O_RDONLY,
+    } | libc::O_CLOEXEC;
+    for (bit, os_flag) in [
+        (OPEN_APPEND, libc::O_APPEND),
+        (OPEN_CREATE_NEW, libc::O_CREAT | libc::O_EXCL),
+        (OPEN_CREATE, libc::O_CREAT),
+        (OPEN_TRUNCATE, libc::O_TRUNC),
+        (OPEN_SYNC, libc::O_SYNC),
+        (OPEN_DSYNC, libc::O_DSYNC),
+        (OPEN_NOFOLLOW, libc::O_NOFOLLOW),
+    ] {
+        if flags & bit != 0 {
+            os |= os_flag;
+        }
+    }
+    os
+}
+
+/// What [`jrt_fs_open`] does with the descriptor its `open` gave.
+#[cfg(not(windows))]
+pub(crate) fn finish_open(fd: i32, flags: i32) -> i32 {
+    let fd = above_standard(fd);
+    if fd < 0 || flags & OPEN_REJECT_DIRECTORY == 0 {
+        return fd;
+    }
+    let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: `fd` is open and `st` is writable.
+    let rc = unsafe { libc::fstat(fd, st.as_mut_ptr()) };
+    // SAFETY: `fstat` filled `st` when it returned 0.
+    let failure = if rc < 0 {
+        Some(errno())
+    } else if unsafe { st.assume_init() }.st_mode & libc::S_IFMT == libc::S_IFDIR {
+        Some(libc::EISDIR)
+    } else {
+        None
+    };
+    match failure {
+        Some(error) => {
+            // SAFETY: `fd` is open and owned here.
+            unsafe { libc::close(fd) };
+            -error
+        }
+        None => fd,
+    }
 }
 
 #[cfg(test)]
