@@ -18,6 +18,9 @@ fn unported(helper: &str) -> ! {
 /// No result depends on this. It keeps an interrupted test run from leaving programs behind.
 pub fn end_with_starting_thread(_cmd: &mut Command) {}
 
+/// As [`end_with_starting_thread`].
+pub fn end_session_with_test(_cmd: &mut Command) {}
+
 pub fn kill_group(_leader: &Child) -> io::Result<()> {
     unported("kill_group")
 }

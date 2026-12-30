@@ -549,6 +549,11 @@ pub fn end_with_starting_thread(cmd: &mut Command) {
     watch(cmd, None);
 }
 
+/// Nothing to add for a program that starts a session on a terminal of the test's: the terminal
+/// closes with the test, which hangs up on the session. [`end_with_starting_thread`] would have the
+/// program lead a process group, and such a program can't start a session.
+pub fn end_session_with_test(_cmd: &mut Command) {}
+
 /// The launcher sets no address-space limit, because macOS refuses one below what a process
 /// already maps.
 pub fn address_space_limit(_mib: u64) -> Option<u64> {
