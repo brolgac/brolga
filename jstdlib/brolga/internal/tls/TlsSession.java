@@ -10,7 +10,7 @@ final class TlsSession implements SSLSession {
     private final String protocol;
     private final String host;
     private final int port;
-    private boolean valid;
+    private volatile boolean valid;
 
     TlsSession(byte[] id, long created, String cipher, String protocol, String host, int port,
             boolean valid) {
@@ -30,8 +30,9 @@ final class TlsSession implements SSLSession {
     @Override public byte[] getId() { return id.clone(); }
     @Override public long getCreationTime() { return created; }
     @Override public long getLastAccessedTime() { return created; }
-    @Override public synchronized void invalidate() { valid = false; }
-    @Override public synchronized boolean isValid() { return valid; }
+    // Without the session's monitor, which is the program's and is not waited for.
+    @Override public void invalidate() { valid = false; }
+    @Override public boolean isValid() { return valid; }
     @Override public String getCipherSuite() { return cipher; }
     @Override public String getProtocol() { return protocol; }
     @Override public String getPeerHost() { return host; }

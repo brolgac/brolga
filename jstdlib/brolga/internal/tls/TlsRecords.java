@@ -32,9 +32,14 @@ public final class TlsRecords implements AutoCloseable {
     private final String expected;
     private final String asked;
     private final byte[] literal;
+    private final boolean identified;
     private MemorySegment ssl = MemorySegment.NULL;
     private MemorySegment network = MemorySegment.NULL;
     private boolean authenticated;
+    /** This side accepts the handshake, which it can't finish: it has no certificate. */
+    private boolean server;
+    /** A certificate arrived and was refused, so the server's extensions had been read. */
+    private volatile boolean refusedCertificate;
     private boolean receivedClose;
     private boolean sentClose;
     /** SSL_shutdown has been called, whether or not it has finished: nothing more is written. */
@@ -62,6 +67,7 @@ public final class TlsRecords implements AutoCloseable {
     private TlsRecords(String host, byte[] address, boolean identified) throws SSLException {
         asked = host;
         literal = address;
+        this.identified = identified;
         // Validation precedes library initialization and, critically, any transport output.
         expected = peer(host, address);
         api = OpenSsl.load();
@@ -72,7 +78,7 @@ public final class TlsRecords implements AutoCloseable {
             scratch = arena.allocate(OUTGOING_RECORD, 8);
             writing = arena.allocate(RECORD, 8);
             size = arena.allocate(JAVA_LONG);
-            setup(address, identified);
+            setup(address);
             cleanup = TlsReaper.register(this, resources);
             kept = true;
         } finally {
@@ -132,12 +138,8 @@ public final class TlsRecords implements AutoCloseable {
         return new SSLHandshakeException("TLS expected host " + host + ": invalid DNS name");
     }
 
-    private void setup(byte[] address, boolean identified) throws SSLException {
-        MemorySegment context = TlsContext.get(api);
-        api.ERR_clear_error();
-        ssl = api.SSL_new(context);
-        resources.ssl = ssl;
-        require(ssl.address() != 0, "creating a connection");
+    private void setup(byte[] address) throws SSLException {
+        connection(TlsContext.get(api));
         MemorySegment parameters = api.SSL_get0_param(ssl);
         require(api.X509_VERIFY_PARAM_clear_flags(parameters, NO_CHECK_TIME | USE_CHECK_TIME) == 1,
                 "enabling current certificate validity checks");
@@ -157,6 +159,17 @@ public final class TlsRecords implements AutoCloseable {
                         "configuring the expected IP address");
             }
         }
+        records();
+    }
+
+    private void connection(MemorySegment context) throws SSLException {
+        api.ERR_clear_error();
+        ssl = api.SSL_new(context);
+        resources.ssl = ssl;
+        require(ssl.address() != 0, "creating a connection");
+    }
+
+    private void records() throws SSLException {
         MemorySegment internalSlot = arena.allocate(ADDRESS);
         MemorySegment networkSlot = arena.allocate(ADDRESS);
         require(api.BIO_new_bio_pair(internalSlot, OUTGOING_RECORD, networkSlot, RECORD) == 1,
@@ -173,6 +186,30 @@ public final class TlsRecords implements AutoCloseable {
         try {
             live();
             return new TlsRecords(asked, literal, false);
+        } finally {
+            Reference.reachabilityFence(this);
+        }
+    }
+
+    /**
+     * Before the handshake: takes the server's side, without a certificate. The certificates are
+     * cleared for a library that takes one from the system's configuration.
+     */
+    synchronized void serve() throws SSLException {
+        try {
+            live();
+            // First, so that no way of failing below leaves an engine that accepts a peer.
+            server = true;
+            MemorySegment context = TlsContext.serving(api);
+            api.SSL_free(ssl);
+            ssl = MemorySegment.NULL;
+            resources.ssl = ssl;
+            api.BIO_free(network);
+            network = MemorySegment.NULL;
+            resources.network = network;
+            connection(context);
+            api.SSL_certs_clear(ssl);
+            records();
         } finally {
             Reference.reachabilityFence(this);
         }
@@ -207,30 +244,36 @@ public final class TlsRecords implements AutoCloseable {
             if (!authenticated) {
                 throw new IllegalStateException("a name is checked after the handshake");
             }
-            MemorySegment certificate = api.SSL_get0_peer_certificate(ssl);
             byte[] address = null;
             try {
                 address = InetAddress.ofLiteral(host).getAddress();
             } catch (IllegalArgumentException dns) {
                 // A DNS name.
             }
-            try (Arena temporary = Arena.ofConfined()) {
-                if (address != null) {
-                    MemorySegment bytes = temporary.allocate(address.length);
-                    MemorySegment.copy(address, 0, bytes, JAVA_BYTE, 0, address.length);
-                    return api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1;
-                }
-                String name;
+            String name = null;
+            if (address == null) {
                 try {
                     name = peer(host, null);
                 } catch (SSLHandshakeException unusable) {
                     return false;
                 }
-                return api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
-                        HOST_FLAGS, MemorySegment.NULL) == 1;
             }
+            return certificateNames(api.SSL_get0_peer_certificate(ssl), name, address);
         } finally {
             Reference.reachabilityFence(this);
+        }
+    }
+
+    /** Whether the certificate is for the address, or for the name where the address is null. */
+    private boolean certificateNames(MemorySegment certificate, String name, byte[] address) {
+        try (Arena temporary = Arena.ofConfined()) {
+            if (address != null) {
+                MemorySegment bytes = temporary.allocate(address.length);
+                MemorySegment.copy(address, 0, bytes, JAVA_BYTE, 0, address.length);
+                return api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1;
+            }
+            return api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
+                    HOST_FLAGS, MemorySegment.NULL) == 1;
         }
     }
 
@@ -264,12 +307,21 @@ public final class TlsRecords implements AutoCloseable {
                 handshakeTime = System.currentTimeMillis();
             }
             api.ERR_clear_error();
-            int result = api.SSL_connect(ssl);
+            int result = server ? api.SSL_accept(ssl) : api.SSL_connect(ssl);
             if (result != 1) {
                 return outcome(result, true);
             }
-            require(api.SSL_get0_peer_certificate(ssl).address() != 0, "requiring a peer certificate");
+            require(!server, "accepting a connection");
+            MemorySegment certificate = api.SSL_get0_peer_certificate(ssl);
+            require(certificate.address() != 0, "requiring a peer certificate");
             require(api.SSL_get_verify_result(ssl) == VERIFIED, "verifying the peer");
+            // The library compares the name too. This comparison stands on its own.
+            if (identified && !certificateNames(certificate, expected, literal)) {
+                // What the check queued is no reason to report.
+                api.ERR_clear_error();
+                throw failed(true, "verifying the peer",
+                        literal == null ? HOSTNAME_MISMATCH : IP_ADDRESS_MISMATCH);
+            }
             authenticated = true;
             return 0;
         } finally {
@@ -464,6 +516,10 @@ public final class TlsRecords implements AutoCloseable {
         throw failed(handshaking, "OpenSSL error " + error);
     }
 
+    boolean refusedCertificate() {
+        return refusedCertificate;
+    }
+
     private void require(boolean satisfied, String operation) throws SSLException {
         if (!satisfied) {
             throw failed(!authenticated, operation);
@@ -471,12 +527,20 @@ public final class TlsRecords implements AutoCloseable {
     }
 
     private SSLException failed(boolean handshaking, String operation) {
+        return failed(handshaking, operation, VERIFIED);
+    }
+
+    /** {@code refusal} is what a check of ours found wrong with a certificate the library took. */
+    private SSLException failed(boolean handshaking, String operation, long refusal) {
         broken = true;
         if (session != null) {
             session.invalidate();
         }
         // Only library reason strings enter the diagnostic; never received protocol bytes.
         long verification = ssl.address() != 0 ? api.SSL_get_verify_result(ssl) : VERIFIED;
+        if (verification == VERIFIED) {
+            verification = refusal;
+        }
         // The earliest entry is the cause. A refused chain is the exception: looking for its
         // root can queue unrelated entries first, and the latest one is the refusal.
         long code = verification == VERIFIED ? api.ERR_peek_error() : api.ERR_peek_last_error();
@@ -488,6 +552,7 @@ public final class TlsRecords implements AutoCloseable {
         // No error of this connection stays for another one on the thread.
         api.ERR_clear_error();
         if (verification != VERIFIED) {
+            refusedCertificate = true;
             reason += ": certificate: " + api.text(api.X509_verify_cert_error_string(verification));
         }
         String message = "TLS expected peer " + expected + ": " + operation + reason;
@@ -605,10 +670,10 @@ public final class TlsRecords implements AutoCloseable {
         }
     }
 
-    synchronized void transportFailed(Throwable cause) {
+    synchronized void transportFailed(Throwable cause, boolean endsSession) {
         if (!broken) {
             broken = true;
-            if (session != null) {
+            if (endsSession && session != null) {
                 session.invalidate();
             }
             failure = cause instanceof SSLException tls ? tls : new SSLException("TLS transport failed", cause);

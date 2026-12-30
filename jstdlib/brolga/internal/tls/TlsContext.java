@@ -12,7 +12,12 @@ import static brolga.internal.tls.TlsConstants.*;
  */
 final class TlsContext {
     private static MemorySegment context;
+    /** For a socket in server mode, made at the first use of one. */
+    private static MemorySegment serving;
+    private static TlsSettings.Versions versions;
+    /** Why each side has no context; one that could not be made says nothing about the other. */
     private static SSLException failure;
+    private static SSLException servingFailure;
 
     private TlsContext() {}
 
@@ -23,15 +28,51 @@ final class TlsContext {
         if (context != null) {
             return context;
         }
-        TlsSettings.Versions versions;
         try {
-            versions = TlsSettings.read(System::getProperty, TlsSettings::security);
+            // Read in full, for what it refuses, also where the list is fixed already.
+            TlsSettings.Versions read =
+                    TlsSettings.read(System::getProperty, TlsSettings::security);
+            if (versions == null) {
+                versions = read;
+            }
+            context = make(api, api.TLS_client_method());
         } catch (SSLException refused) {
             failure = refused;
             throw refused;
         }
+        return context;
+    }
+
+    /**
+     * The versions of the context, fixed by whichever comes first of it and a program that asks
+     * for the list (fixture `TlsLateChoices`).
+     */
+    static synchronized TlsSettings.Versions versions() throws SSLException {
+        if (versions == null) {
+            versions = TlsSettings.read(System::getProperty, TlsSettings::security);
+        }
+        return versions;
+    }
+
+    /** The same settings and checks for the server's side; {@link #get} has been called. */
+    static synchronized MemorySegment serving(OpenSsl api) throws SSLException {
+        if (servingFailure != null) {
+            throw new SSLException(servingFailure.getMessage(), servingFailure);
+        }
+        if (serving == null) {
+            try {
+                serving = make(api, api.TLS_server_method());
+            } catch (SSLException refused) {
+                servingFailure = refused;
+                throw refused;
+            }
+        }
+        return serving;
+    }
+
+    private static MemorySegment make(OpenSsl api, MemorySegment method) throws SSLException {
         api.ERR_clear_error();
-        MemorySegment made = api.SSL_CTX_new(api.TLS_client_method());
+        MemorySegment made = api.SSL_CTX_new(method);
         boolean kept = false;
         try {
             check(api, made.address() != 0, "creating the default context");
@@ -49,12 +90,8 @@ final class TlsContext {
             api.SSL_CTX_clear_options(made, IGNORE_UNEXPECTED_EOF | LEGACY_SERVER_CONNECT
                     | UNSAFE_RENEGOTIATION | ENABLE_KTLS);
             api.SSL_CTX_set_options(made, NO_RENEGOTIATION | NO_COMPRESSION);
-            context = made;
             kept = true;
             return made;
-        } catch (SSLException failed) {
-            failure = failed;
-            throw failed;
         } finally {
             if (!kept && made.address() != 0) {
                 api.SSL_CTX_free(made);

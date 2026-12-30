@@ -11,10 +11,13 @@ import java.net.SocketAddress;
 import java.net.SocketException;
 import java.net.SocketOption;
 import java.net.SocketTimeoutException;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiFunction;
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLHandshakeException;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
 
@@ -24,17 +27,21 @@ final class TlsSocket extends SSLSocket implements TlsControl {
     private final boolean autoClose;
     /** Whether this socket made the transport, and so closes it when it is dropped unclosed. */
     private final boolean owned;
-    /** Under this monitor: a close is sending close_notify, and another close ended it. */
+    /** Guards {@link #closed} and {@link #notifying}. Not the socket, whose monitor is the program's. */
+    private final Object ending = new Object();
+    /** Under {@link #ending}: a close has not yet sent close_notify or given it up. */
     private boolean notifying;
-    private boolean notifyAborted;
-    /** The transport's close threw, so another close asks it again. */
-    private volatile boolean transportCloseFailed;
     /** Under {@link #draining}: the transport's output is shut, so nothing more can follow. */
     private boolean transportOutputShut;
+    /** The output was shut before the handshake was done: none is made, and nothing more is sent. */
+    private volatile boolean abandoned;
+    /** Under TLS 1.2 the peer's close_notify has ended this side's output too. */
+    private volatile boolean peerEnded;
     private final ReentrantLock connecting = new ReentrantLock();
     private final ReentrantLock handshaking = new ReentrantLock();
     private final ReentrantLock reading = new ReentrantLock();
-    private final ReentrantLock writing = new ReentrantLock();
+    /** Fair, so that shutdownOutput gets its turn beside a thread that never stops writing. */
+    private final ReentrantLock writing = new ReentrantLock(true);
     private final ReentrantLock feeding = new ReentrantLock();
     private final ReentrantLock draining = new ReentrantLock();
     private final Input input = new Input();
@@ -54,6 +61,7 @@ final class TlsSocket extends SSLSocket implements TlsControl {
     private volatile boolean inputShutdown;
     private volatile boolean outputShutdown;
     private volatile TlsSession session;
+    private volatile BiFunction<SSLSocket, List<String>, String> selector;
 
     TlsSocket() {
         transport = new Socket();
@@ -127,11 +135,14 @@ final class TlsSocket extends SSLSocket implements TlsControl {
                 transport.connect(endpoint, timeout);
                 ensureOpen();
                 install(engine);
+                // A close() before the engine was there left it open. No turn passes to another
+                // thread in between today; threads that run in parallel would.
+                ensureOpen();
             } catch (Throwable failed) {
                 engine.close();
                 closed = true;
                 try {
-                    closeTransport();
+                    transport.close();
                 } catch (Throwable also) {
                     if (also != failed) {
                         failed.addSuppressed(also);
@@ -147,13 +158,32 @@ final class TlsSocket extends SSLSocket implements TlsControl {
     @Override
     public void leaveNameUnchecked() throws IOException {
         connected();
-        TlsRecords named = records;
-        TlsRecords unnamed = named.unidentified();
-        records = unnamed;
-        if (owned) {
-            unnamed.transportCleanup(Socket.__jrtTlsCleanup(transport));
+        // Once a ClientHello may be on the wire, a new engine would send a second one and would
+        // not have the settings. Who holds the lock is sending one.
+        if (!handshaking.tryLock()) {
+            throw tooLate();
         }
-        named.close();
+        try {
+            synchronized (choosing) {
+                if (began) {
+                    throw tooLate();
+                }
+            }
+            TlsRecords named = records;
+            TlsRecords unnamed = named.unidentified();
+            records = unnamed;
+            if (owned) {
+                unnamed.transportCleanup(Socket.__jrtTlsCleanup(transport));
+            }
+            named.close();
+        } finally {
+            handshaking.unlock();
+        }
+    }
+
+    private static SSLException tooLate() {
+        return new SSLException("A HostnameVerifier cannot be used with a socket that the factory"
+                + " has already begun to shake hands on");
     }
 
     @Override
@@ -164,7 +194,13 @@ final class TlsSocket extends SSLSocket implements TlsControl {
     @Override
     public void offerVersions(boolean tls12, boolean tls13) throws IOException {
         connected();
-        records.offer(tls12, tls13);
+        // A handshake that has begun cannot be restricted any more; the caller looks at what was
+        // negotiated. Nothing is waited for: its startHandshake returns with the one under way.
+        synchronized (choosing) {
+            if (!began) {
+                records.offer(tls12, tls13);
+            }
+        }
     }
 
     @Override
@@ -193,22 +229,30 @@ final class TlsSocket extends SSLSocket implements TlsControl {
     }
 
     private void handshake(boolean explicit) throws IOException {
+        // A startHandshake that overlaps the first handshake returns with it; a later one is a
+        // second handshake.
+        boolean again = explicit && session != null;
         handshaking.lock();
         try {
             connected();
             // Complete once its last output is sent, which is when the session is made.
             if (session != null) {
-                if (explicit) {
+                if (again) {
                     throw new SSLException("This connection does not support another TLS handshake");
                 }
                 return;
             }
+            if (abandoned) {
+                throw new SocketException("Socket output is shutdown");
+            }
             try {
+                begin();
                 int action;
                 do {
                     long observed;
                     synchronized (records) {
                         ensureOpen();
+                        ensureNotAbandoned();
                         action = records.handshake();
                         observed = ++revision;
                     }
@@ -216,16 +260,36 @@ final class TlsSocket extends SSLSocket implements TlsControl {
                 } while (action != 0);
                 synchronized (records) {
                     ensureOpen();
+                    ensureNotAbandoned();
                     session = records.session(peerHost, peerPort);
                 }
             } catch (Throwable failed) {
                 sendAlert();
                 transportFailure(failed, false);
+                // A failed handshake closes the socket. A read limit that ran out does not.
+                if (failed instanceof SocketTimeoutException) {
+                    throw failed;
+                }
+                try {
+                    shut();
+                } catch (Throwable also) {
+                    // One object that the transport throws twice cannot suppress itself.
+                    if (also != failed) {
+                        failed.addSuppressed(also);
+                    }
+                }
                 throw failed;
             }
         } finally {
             handshaking.unlock();
             Reference.reachabilityFence(records);
+        }
+    }
+
+    /** Ends a handshake under way when another thread shuts the output. */
+    private void ensureNotAbandoned() throws SSLHandshakeException {
+        if (abandoned) {
+            throw new SSLHandshakeException("Socket output was shutdown during the handshake");
         }
     }
 
@@ -244,7 +308,8 @@ final class TlsSocket extends SSLSocket implements TlsControl {
             synchronized (records) {
                 count = records.alert(outgoing, 0, outgoing.length);
             }
-            if (count > 0 && !transportOutputShut && !transport.__jrtTlsSendNow(outgoing, count)) {
+            if (count > 0 && !transportOutputShut && !abandoned
+                    && !transport.__jrtTlsSendNow(outgoing, count)) {
                 sending.write(outgoing, 0, count);
                 sending.flush();
             }
@@ -276,11 +341,11 @@ final class TlsSocket extends SSLSocket implements TlsControl {
                     break;
                 }
                 // After a half close, what the library has to say is dropped and reading goes on.
-                if (!transportOutputShut) {
+                if (!transportOutputShut && !abandoned) {
                     sending.write(outgoing, 0, count);
                 }
             }
-            if (!transportOutputShut) {
+            if (!transportOutputShut && !abandoned) {
                 sending.flush();
             }
         } catch (Throwable failed) {
@@ -302,7 +367,7 @@ final class TlsSocket extends SSLSocket implements TlsControl {
         } else if (action == TlsRecords.OUTPUT) {
             // A writer owns the pending retry/output. Wait for its progress without spinning.
             writing.lock();
-            writing.unlock();
+            letGo();
         }
         if (action != TlsRecords.INPUT) {
             return;
@@ -361,16 +426,6 @@ final class TlsSocket extends SSLSocket implements TlsControl {
         }
     }
 
-    private void closeTransport() throws IOException {
-        try {
-            transport.close();
-            transportCloseFailed = false;
-        } catch (Throwable failed) {
-            transportCloseFailed = true;
-            throw failed;
-        }
-    }
-
     private void ensureOpen() throws SocketException {
         if (closed) {
             throw new SocketException("Socket is closed");
@@ -402,8 +457,13 @@ final class TlsSocket extends SSLSocket implements TlsControl {
     }
 
     private void transportFailure(Throwable failure, boolean writingData) {
-        if (records != null && !closed && (writingData || !(failure instanceof SocketTimeoutException))) {
-            records.transportFailed(failure);
+        // After a shutdownOutput before the handshake, a call that wants one is refused, which is
+        // no failure of the connection.
+        // Lost data counts also beside a close: a writer must not take its record for sent.
+        if (records != null
+                && (writingData || !closed && !abandoned && !(failure instanceof SocketTimeoutException))) {
+            // A close_notify that could not be sent leaves the session as it was.
+            records.transportFailed(failure, !closed);
         }
     }
 
@@ -416,9 +476,139 @@ final class TlsSocket extends SSLSocket implements TlsControl {
         try {
             handshake(false);
             return session;
+        } catch (SocketTimeoutException limit) {
+            // Unlike the other ways into a handshake, this one cannot report the limit, and
+            // closes.
+            TlsSocket socket = this;
+            try (socket) {
+                throw limit;
+            } catch (IOException | IllegalArgumentException reported) {
+                // The socket is closed, and the invalid session is all this call can say.
+            }
+            return TlsSession.invalid(peerHost, peerPort);
         } catch (IOException | RuntimeException failed) {
             return TlsSession.invalid(peerHost, peerPort);
         }
+    }
+
+    /**
+     * No protocol is offered, so the answer is empty once it is settled. The JVM settles it when it
+     * reads the server's extensions, also in a handshake that then fails on the certificate
+     * (fixture `TlsApplicationProtocol`).
+     */
+    @Override
+    public String getApplicationProtocol() {
+        return session != null || records != null && records.refusedCertificate() ? "" : null;
+    }
+
+    /** Null before and after a handshake, as on the JVM; also during one, where the JVM may not be. */
+    @Override
+    public String getHandshakeApplicationProtocol() {
+        return null;
+    }
+
+    /** Kept and never called: only a server selects a protocol. */
+    @Override
+    public void setHandshakeApplicationProtocolSelector(
+            BiFunction<SSLSocket, List<String>, String> selector) {
+        this.selector = selector;
+    }
+
+    @Override
+    public BiFunction<SSLSocket, List<String>, String> getHandshakeApplicationProtocolSelector() {
+        return selector;
+    }
+
+    // The mode and the versions that a program sets, which take effect as the first handshake begins.
+
+    private boolean clientMode = true;
+    /** Null while the program has named none. */
+    private volatile String[] enabled;
+    private boolean began;
+    /** Whether all that the program chose is in place. */
+    private boolean settled;
+    /** Guards the two above. Not the socket, whose monitor is the program's to hold. */
+    private final Object choosing = new Object();
+
+    private void begin() throws SSLException {
+        boolean serve;
+        synchronized (choosing) {
+            if (began) {
+                // An error may have ended the first attempt with nothing marked as failed.
+                if (!settled) {
+                    throw new SSLException("The settings of this connection were not applied");
+                }
+                return;
+            }
+            began = true;
+            serve = !clientMode;
+        }
+        if (serve) {
+            records.serve();
+        }
+        String[] listed = enabled;
+        if (listed != null) {
+            boolean tls12 = false;
+            boolean tls13 = false;
+            for (String name : listed) {
+                tls12 |= name.equals("TLSv1.2");
+                tls13 |= name.equals("TLSv1.3");
+            }
+            records.offer(tls12, tls13);
+        }
+        synchronized (choosing) {
+            settled = true;
+        }
+    }
+
+    /** A handshake that failed has not fixed the mode; one that is still waiting has. */
+    @Override
+    public void setUseClientMode(boolean mode) {
+        synchronized (choosing) {
+            if (session != null || began && !records.isFailed()) {
+                throw new IllegalArgumentException(
+                        "Cannot change mode after SSL traffic has started");
+            }
+            clientMode = mode;
+        }
+    }
+
+    @Override
+    public boolean getUseClientMode() {
+        synchronized (choosing) {
+            return clientMode;
+        }
+    }
+
+    /** OpenJDK's list. Only TLSv1.2 and TLSv1.3 are ever offered. */
+    @Override
+    public String[] getSupportedProtocols() {
+        return new String[] {"TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1", "SSLv3", "SSLv2Hello"};
+    }
+
+    @Override
+    public String[] getEnabledProtocols() {
+        String[] listed = enabled;
+        return listed == null ? TlsDefaults.protocols() : listed.clone();
+    }
+
+    @Override
+    public void setEnabledProtocols(String[] protocols) {
+        if (protocols == null) {
+            throw new IllegalArgumentException("Protocols cannot be null");
+        }
+        String[] copy = protocols.clone();
+        for (String name : copy) {
+            // What OpenJDK takes in a list, more than it says it supports (fixture `TlsModes`).
+            boolean known = "TLSv1.3".equals(name) || "TLSv1.2".equals(name)
+                    || "TLSv1.1".equals(name) || "TLSv1".equals(name) || "SSLv3".equals(name)
+                    || "SSLv2Hello".equals(name) || "DTLSv1.2".equals(name)
+                    || "DTLSv1.0".equals(name) || "NONE".equals(name);
+            if (!known) {
+                throw new IllegalArgumentException("Unsupported protocol: " + name);
+            }
+        }
+        enabled = copy;
     }
 
     @Override
@@ -442,44 +632,113 @@ final class TlsSocket extends SSLSocket implements TlsControl {
     @Override
     public void shutdownOutput() throws IOException {
         connected();
+        if (abandonHandshake()) {
+            return;
+        }
         writing.lock();
         try {
             ensureOpen();
+            if (!outputShutdown) {
+                endOutput();
+                outputShutdown = true;
+            }
+        } finally {
+            letGo();
+            Reference.reachabilityFence(records);
+        }
+    }
+
+    /**
+     * Before the handshake is done the output is shut without it, and nothing is sent over TLS.
+     * This takes no lock that a handshake holds, so it does not wait for one under way.
+     */
+    private boolean abandonHandshake() throws IOException {
+        synchronized (records) {
+            if (session != null) {
+                return false;
+            }
+            ensureEngine();
+            // A half close of the transport that failed goes on refusing.
+            records.ensureUsable();
             if (outputShutdown) {
+                return true;
+            }
+            abandoned = true;
+        }
+        if (autoClose) {
+            shutTransportOutput();
+        }
+        outputShutdown = true;
+        return true;
+    }
+
+    /** Sends close_notify and half closes the transport; the caller holds {@link #writing}. */
+    private void endOutput() throws IOException {
+        try {
+            int action;
+            do {
+                long observed;
+                synchronized (records) {
+                    ensureOpen();
+                    action = records.shutdown();
+                    observed = ++revision;
+                }
+                move(action, observed);
+            } while (action != 0);
+        } catch (Throwable failed) {
+            sendAlert();
+            transportFailure(failed, false);
+            throw failed;
+        }
+        if (autoClose) {
+            shutTransportOutput();
+        }
+    }
+
+    private void shutTransportOutput() throws IOException {
+        // A reader may be sending: it finishes first and sends nothing afterwards.
+        draining.lock();
+        try {
+            // A close that came first, such as a failed handshake's, closes the transport.
+            if (closed) {
                 return;
             }
-            handshake(false);
-            try {
-                int action;
-                do {
-                    long observed;
-                    synchronized (records) {
-                        ensureOpen();
-                        action = records.shutdown();
-                        observed = ++revision;
-                    }
-                    move(action, observed);
-                } while (action != 0);
-            } catch (Throwable failed) {
-                sendAlert();
-                transportFailure(failed, false);
-                throw failed;
+            // Two calls before the handshake can both come here. One that failed goes on refusing.
+            if (transportOutputShut) {
+                records.ensureUsable();
+                return;
             }
-            if (autoClose) {
-                // A reader may be sending: it finishes first and sends nothing afterwards.
-                draining.lock();
-                try {
-                    transportOutputShut = true;
-                    transport.shutdownOutput();
-                } catch (Throwable failed) {
-                    // Marked failed, so that asking again throws.
-                    transportFailure(failed, true);
-                    throw failed;
-                } finally {
-                    draining.unlock();
-                }
+            transportOutputShut = true;
+            transport.shutdownOutput();
+        } catch (Throwable failed) {
+            // Marked failed, so that asking again throws.
+            transportFailure(failed, true);
+            throw failed;
+        } finally {
+            draining.unlock();
+        }
+    }
+
+    /** Whoever lets go of {@link #writing} gives the answer that a reader could not. */
+    private void letGo() {
+        writing.unlock();
+        answerClose();
+    }
+
+    /**
+     * Answers a TLS 1.2 peer's close_notify, which ends both directions (RFC 5246, 7.2.1). A
+     * thread that holds the write lock is not waited for: it answers when it lets go.
+     */
+    private void answerClose() {
+        if (!peerEnded || !writing.tryLock()) {
+            return;
+        }
+        try {
+            if (!closed && !records.isFailed() && !records.isClosingOutput()) {
+                endOutput();
             }
-            outputShutdown = true;
+        } catch (IOException unanswered) {
+            // The peer's end is what the program is told; the failed connection reports itself.
         } finally {
             writing.unlock();
             Reference.reachabilityFence(records);
@@ -507,41 +766,53 @@ final class TlsSocket extends SSLSocket implements TlsControl {
                 throw failed;
             }
         }
-        if (!records.hasReceivedClose()) {
+        // Without a handshake there is no close_notify to wait for.
+        if (!abandoned && !records.hasReceivedClose()) {
             throw new SSLException("Cannot shut down TLS input before receiving close_notify");
         }
     }
 
     @Override
     public void close() throws IOException {
-        boolean again;
-        synchronized (this) {
+        try {
+            shut();
+        } catch (IOException unreported) {
+            // A JVM's close() reports none, of the notification or of the transport, and does not
+            // ask the transport again (probe `CloseKinds`).
+        }
+    }
+
+    /** {@link #close} with its IOException, which a failed handshake attaches to its own. */
+    private void shut() throws IOException {
+        boolean abort;
+        TlsRecords engine;
+        synchronized (ending) {
             // A close waiting to write its close_notify ends when the transport closes. A
-            // caller's socket with autoClose false is not ours to close. A transport whose close
-            // threw is asked again, so that no close succeeds only because one failed before it.
-            boolean abort = closed && notifying && autoClose;
-            again = abort || closed && transportCloseFailed;
-            if (closed && !again) {
+            // caller's socket with autoClose false is not ours to close.
+            abort = closed && notifying && autoClose;
+            if (closed && !abort) {
                 return;
             }
             closed = true;
-            notifyAborted |= abort;
+            engine = records;
+            // An unconnected socket has none to send.
+            notifying = engine != null;
         }
-        if (again) {
-            closeTransport();
+        if (abort) {
+            transport.close();
             return;
         }
-        TlsRecords engine = records;
         if (engine == null) {
             if (autoClose) {
-                closeTransport();
+                transport.close();
             }
             return;
         }
         boolean writeLock = writing.tryLock();
         boolean drainLock = false;
+        boolean notified = false;
         try {
-            if (engine.isAuthenticated() && !engine.isFailed()) {
+            if (engine.isAuthenticated() && !engine.isFailed() && !abandoned) {
                 if (writeLock) {
                     drainLock = draining.tryLock();
                     if (drainLock) {
@@ -549,45 +820,44 @@ final class TlsSocket extends SSLSocket implements TlsControl {
                     }
                 }
             }
+            notified = true;
         } finally {
+            synchronized (ending) {
+                notifying = false;
+            }
             try {
                 if (autoClose) {
-                    closeTransport();
+                    try {
+                        transport.close();
+                    } catch (IOException also) {
+                        // Where the notification threw, that is what goes on.
+                        if (notified) {
+                            throw also;
+                        }
+                    }
                 }
             } finally {
-                engine.close();
-                if (drainLock) {
-                    draining.unlock();
+                try {
+                    engine.close();
+                } finally {
+                    if (drainLock) {
+                        draining.unlock();
+                    }
+                    if (writeLock) {
+                        writing.unlock();
+                    }
+                    Reference.reachabilityFence(engine);
                 }
-                if (writeLock) {
-                    writing.unlock();
-                }
-                Reference.reachabilityFence(engine);
             }
         }
     }
 
     private void notifyPeer(TlsRecords engine) throws IOException {
-        synchronized (this) {
-            notifying = true;
-        }
-        try {
-            int action;
-            do {
-                action = engine.shutdown();
-                drain();
-            } while (action == TlsRecords.OUTPUT);
-        } catch (IOException failed) {
-            synchronized (this) {
-                if (!notifyAborted) {
-                    throw failed;
-                }
-            }
-        } finally {
-            synchronized (this) {
-                notifying = false;
-            }
-        }
+        int action;
+        do {
+            action = engine.shutdown();
+            drain();
+        } while (action == TlsRecords.OUTPUT);
     }
 
     @Override public void bind(SocketAddress address) throws IOException { ensureOpen(); transport.bind(address); }
@@ -682,6 +952,11 @@ final class TlsSocket extends SSLSocket implements TlsControl {
                         }
                     } while (action == TlsRecords.INPUT || action == TlsRecords.OUTPUT);
                     ended = action == TlsRecords.END;
+                    if (ended && !"TLSv1.3".equals(session.getProtocol())) {
+                        peerEnded = true;
+                        outputShutdown = true;
+                        answerClose();
+                    }
                     return action;
                 } catch (Throwable failed) {
                     sendAlert();
@@ -717,7 +992,7 @@ final class TlsSocket extends SSLSocket implements TlsControl {
                 one[0] = (byte) value;
                 write(one, 0, 1);
             } finally {
-                writing.unlock();
+                letGo();
             }
         }
 
@@ -732,14 +1007,17 @@ final class TlsSocket extends SSLSocket implements TlsControl {
             try {
                 connected();
                 // Also after a shutdownOutput that failed half way, which may be tried again.
-                if (records.isClosingOutput()) {
+                if (records.isClosingOutput() || abandoned || peerEnded) {
                     throw new SocketException("Socket output is shutdown");
                 }
                 boolean started = false;
                 try {
                     handshake(false);
                     started = true;
-                    while (length != 0) {
+                    // Once a TLS 1.2 peer has ended, what is left is discarded, but only between
+                    // records: the library has to finish the one it has started.
+                    boolean between = true;
+                    while (length != 0 && !(between && peerEnded)) {
                         int count;
                         long observed;
                         synchronized (records) {
@@ -748,6 +1026,7 @@ final class TlsSocket extends SSLSocket implements TlsControl {
                             observed = ++revision;
                         }
                         move(count, observed);
+                        between = count > 0;
                         if (count == TlsRecords.END) {
                             throw new SSLException("The TLS peer has closed the connection");
                         }
@@ -761,19 +1040,26 @@ final class TlsSocket extends SSLSocket implements TlsControl {
                     transportFailure(failed, started);
                     throw failed;
                 }
+                if (length != 0) {
+                    throw new SocketException("Socket output is shutdown");
+                }
             } finally {
-                writing.unlock();
+                letGo();
                 Reference.reachabilityFence(records);
             }
         }
 
         @Override public void flush() throws IOException {
+            // As on a plain socket, so that closing a wrapper after the socket does not fail.
+            if (closed) {
+                return;
+            }
             writing.lock();
             try {
                 connected();
                 drain();
             } finally {
-                writing.unlock();
+                letGo();
                 Reference.reachabilityFence(records);
             }
         }

@@ -468,6 +468,33 @@ fn members_left_out_of_the_reflect_type_interfaces_are_findings() {
     );
 }
 
+/// The class library has no TLS server, so everything that would make one is a finding.
+#[test]
+fn making_a_tls_server_is_a_finding() {
+    let source = workspace_root().join("tests/fixtures/findings/HttpsServerCreation.java");
+    let (_dir, paths) = compile_java_sources(&[source], &[]);
+    let report = check_program_bytes_with_stdlib(&read_classes(&paths), stdlib_classes())
+        .expect("the check runs");
+    let mut found: Vec<String> = all_program_findings(&report)
+        .iter()
+        .map(|finding| match &finding.kind {
+            FindingKind::UnresolvedMethod { owner, name, .. } => format!("{owner}.{name}"),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "com/sun/net/httpserver/HttpsServer.create",
+            "com/sun/net/httpserver/HttpsServer.create",
+            "com/sun/net/httpserver/HttpsServer.create",
+            "com/sun/net/httpserver/spi/HttpServerProvider.createHttpsServer",
+            "javax/net/ssl/SSLContext.getServerSocketFactory",
+        ]
+    );
+}
+
 /// A helper that a handle, a method reference or a lambda can also call has callers that name
 /// any class, so its lookup names none.
 #[test]

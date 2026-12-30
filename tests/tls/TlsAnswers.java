@@ -176,6 +176,20 @@ public class TlsAnswers {
             fail("");
             check(alive() == 0);
         }
+        // The library took the certificate, and the second look at its name says no.
+        for (boolean literal : new boolean[] {false, true}) {
+            try (TlsRecords records =
+                    new TlsRecords(literal ? null : "good", literal ? four : null)) {
+                fail(literal ? "check_ip" : "check_host");
+                SSLException said = refused(records::handshake, "verifying the peer");
+                check(said instanceof SSLHandshakeException && said.getMessage().equals(
+                        "TLS expected peer " + (literal ? "127.0.0.1" : "good")
+                        + ": verifying the peer: certificate: scripted "
+                        + (literal ? "address" : "name") + " mismatch"));
+                check(records.isFailed() && records.refusedCertificate() && count(QUEUED) == 0);
+                fail("");
+            }
+        }
         try (TlsRecords records = new TlsRecords("connect-write", null)) {
             check(records.handshake() == TlsRecords.OUTPUT);
             fail("bio_read");
@@ -234,7 +248,7 @@ public class TlsAnswers {
         }
         try (TlsRecords records = new TlsRecords("good", null)) {
             records.handshake();
-            records.transportFailed(new AssertionError("scripted"));
+            records.transportFailed(new AssertionError("scripted"), true);
             int calls = count(CALLS);
             refused(records::handshake, "TLS transport failed");
             check(refused(records::shutdown, "TLS transport failed").getClass() == SSLException.class);

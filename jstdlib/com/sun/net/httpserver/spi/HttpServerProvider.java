@@ -9,7 +9,7 @@ import com.sun.net.httpserver.HttpServer;
 import brolga.internal.ClassPathProviders;
 import brolga.internal.httpserver.Provider;
 
-/** There is no TLS, so no {@code createHttpsServer}. */
+/** There is no TLS server, so no {@code createHttpsServer}. */
 public abstract class HttpServerProvider {
     private static final String PROPERTY = "com.sun.net.httpserver.HttpServerProvider";
 

@@ -1,3 +1,10 @@
+import javax.net.ssl.HandshakeCompletedListener;
+import javax.net.ssl.SSLSocket;
+import java.net.SocketException;
+import java.io.OutputStream;
+import java.io.InputStream;
+import java.util.concurrent.CountDownLatch;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.net.Authenticator;
 import java.net.CookieHandler;
@@ -122,7 +129,9 @@ class HttpsPeers {
     }
 
     static HttpRequest.Builder request(String url) {
-        return HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(60));
+        // Room for many requests at once while every allocation collects.
+        return HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(System.getenv("JRT_GC_STRESS") == null ? 60 : 300));
     }
 
     static String send(HttpClient client, HttpRequest request) {
@@ -591,6 +600,8 @@ class HttpsVerifiers extends HttpsPeers {
         final String kind;
         Runnable hook = () -> { };
         boolean quiet;
+        /** Counted down as a handshake begins to read, for the kind that hands one out under way. */
+        private final CountDownLatch reading = new CountDownLatch(1);
 
         Wrapping(String kind) {
             this.kind = kind;
@@ -613,6 +624,18 @@ class HttpsVerifiers extends HttpsPeers {
             }
             return switch (kind) {
                 case "plain", "shaken" -> new Socket();
+                case "begun" -> new Socket() {
+                    @Override
+                    public InputStream getInputStream() throws IOException {
+                        return new FilterInputStream(super.getInputStream()) {
+                            @Override
+                            public int read(byte[] bytes, int offset, int length) throws IOException {
+                                reading.countDown();
+                                return super.read(bytes, offset, length);
+                            }
+                        };
+                    }
+                };
                 case "throws" -> throw new IOException("mine");
                 default -> real.createSocket();
             };
@@ -631,6 +654,20 @@ class HttpsVerifiers extends HttpsPeers {
             Socket made = real.createSocket(socket, checked, port, autoClose);
             if (kind.equals("shaken")) {
                 ((javax.net.ssl.SSLSocket) made).startHandshake();
+            }
+            if (kind.equals("begun")) {
+                Thread.ofPlatform().daemon().start(() -> {
+                    try {
+                        ((javax.net.ssl.SSLSocket) made).startHandshake();
+                    } catch (IOException reportedToTheCaller) {
+                        // The client's own call on this handshake fails too.
+                    }
+                });
+                try {
+                    reading.await();
+                } catch (InterruptedException impossible) {
+                    throw new AssertionError(impossible);
+                }
             }
             return made;
         }
@@ -667,6 +704,454 @@ class HttpsVerifiers extends HttpsPeers {
             connection.setHostnameVerifier(verifier);
         }
         return read(connection);
+    }
+
+    /**
+     * What {@code https.protocols} does to a factory's socket that has not begun its handshake, has
+     * one under way, or has done it, with a server of one version. For a socket that has begun, with
+     * a TLS 1.2 server, a JVM's outcome depends on the server's settings. So those rows are compared
+     * only where the list leaves TLS 1.2 out, and then only as refused.
+     */
+    static void versions() throws IOException {
+        for (String server : new String[] {"tls12", "tls13"}) {
+            for (String listed : new String[] {null, "TLSv1.2", "TLSv1.3", "TLSv1.1"}) {
+                for (String kind : new String[] {"plain", "begun", "shaken"}) {
+                    if (listed == null) {
+                        System.clearProperty("https.protocols");
+                    } else {
+                        System.setProperty("https.protocols", listed);
+                    }
+                    forget();
+                    Wrapping factory = new Wrapping(kind);
+                    factory.quiet = true;
+                    HttpsURLConnection connection = open(url(server, "/once"));
+                    connection.setSSLSocketFactory(factory);
+                    String outcome = read(connection);
+                    boolean answered = outcome.startsWith("200");
+                    boolean sent = saw().contains("GET");
+                    String row = server + " " + listed + " " + kind + ": ";
+                    boolean renegotiates = server.equals("tls12") && !kind.equals("plain");
+                    if (renegotiates && (listed == null || listed.equals("TLSv1.2"))) {
+                        if (COMPILED && !answered) {
+                            throw new AssertionError(row + outcome);
+                        }
+                        continue;
+                    }
+                    if (COMPILED && !answered && !outcome.equals("SSLHandshakeException")) {
+                        throw new AssertionError(row + outcome);
+                    }
+                    // Refused means that no request has left either.
+                    if (COMPILED && !answered && sent) {
+                        throw new AssertionError(row + "refused after a request was sent");
+                    }
+                    System.out.println(row + (answered ? outcome : "refused"));
+                }
+            }
+        }
+        System.clearProperty("https.protocols");
+        forget();
+    }
+
+    /**
+     * A socket that its factory has restricted to TLS 1.3, under a list naming both. This library
+     * keeps the restriction on a socket of its own. A program's own socket is given the list.
+     */
+    static void narrowed(boolean wrapped) throws IOException {
+        System.setProperty("https.protocols", "TLSv1.2,TLSv1.3");
+        forget();
+        Wrapping factory = new Wrapping("plain") {
+            @Override
+            public Socket createSocket(Socket socket, String host, int port, boolean autoClose)
+                    throws IOException {
+                SSLSocket made = (SSLSocket) super.createSocket(socket, host, port, autoClose);
+                made.setEnabledProtocols(new String[] {"TLSv1.3"});
+                return wrapped ? new Own(made, "passes") : made;
+            }
+        };
+        factory.quiet = true;
+        HttpsURLConnection connection = open(url("tls12", "/once"));
+        connection.setSSLSocketFactory(factory);
+        if (wrapped) {
+            connection.setHostnameVerifier((host, session) -> true);
+        }
+        String outcome = read(connection);
+        if (wrapped) {
+            System.out.println("narrowed, own: " + outcome);
+        } else if (COMPILED && !outcome.equals("SSLHandshakeException")) {
+            throw new AssertionError("narrowed: " + outcome);
+        }
+    }
+
+    /**
+     * A program's own socket around a real one. {@code says} is what it does with a list of
+     * protocols, or what its session says.
+     */
+    static final class Own extends SSLSocket {
+        final SSLSocket real;
+        final String says;
+        final StringBuilder calls = new StringBuilder();
+
+        Own(SSLSocket real, String says) {
+            this.real = real;
+            this.says = says;
+        }
+
+        @Override
+        public void setEnabledProtocols(String[] names) {
+            calls.append(" set['").append(String.join("','", names)).append("']");
+            switch (says) {
+                case "iae" -> throw new IllegalArgumentException("mine");
+                case "ise" -> throw new IllegalStateException("mine");
+                case "uoe" -> throw new UnsupportedOperationException("mine");
+                case "error" -> throw new AssertionError("mine");
+                case "ignores" -> { }
+                default -> real.setEnabledProtocols(names);
+            }
+        }
+
+        @Override
+        public void startHandshake() throws IOException {
+            calls.append(" start");
+            real.startHandshake();
+        }
+
+        @Override
+        public SSLSession getSession() {
+            SSLSession session = real.getSession();
+            if (says.equals("no session")) {
+                return null;
+            }
+            if (!says.startsWith("protocol ")) {
+                return session;
+            }
+            return new Saying(session, says.equals("protocol null") ? null : says.substring(9));
+        }
+
+        @Override
+        public String[] getSupportedCipherSuites() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public String[] getEnabledCipherSuites() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public String[] getSupportedProtocols() {
+            return real.getSupportedProtocols();
+        }
+
+        @Override
+        public String[] getEnabledProtocols() {
+            return real.getEnabledProtocols();
+        }
+
+        @Override
+        public boolean getUseClientMode() {
+            return real.getUseClientMode();
+        }
+
+        @Override
+        public boolean getNeedClientAuth() {
+            return real.getNeedClientAuth();
+        }
+
+        @Override
+        public boolean getWantClientAuth() {
+            return real.getWantClientAuth();
+        }
+
+        @Override
+        public boolean getEnableSessionCreation() {
+            return real.getEnableSessionCreation();
+        }
+
+        @Override
+        public SSLParameters getSSLParameters() {
+            return real.getSSLParameters();
+        }
+
+        @Override
+        public boolean isClosed() {
+            return real.isClosed();
+        }
+
+        @Override
+        public boolean isInputShutdown() {
+            return real.isInputShutdown();
+        }
+
+        @Override
+        public boolean isOutputShutdown() {
+            return real.isOutputShutdown();
+        }
+
+        @Override
+        public boolean isConnected() {
+            return real.isConnected();
+        }
+
+        @Override
+        public InetAddress getInetAddress() {
+            return real.getInetAddress();
+        }
+
+        @Override
+        public int getPort() {
+            return real.getPort();
+        }
+
+        @Override
+        public void setEnabledCipherSuites(String[] value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void addHandshakeCompletedListener(HandshakeCompletedListener value) {
+            // OpenJDK's client adds one. No answer depends on it, so nothing is passed on.
+        }
+
+        @Override
+        public void removeHandshakeCompletedListener(HandshakeCompletedListener value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void setUseClientMode(boolean value) {
+            real.setUseClientMode(value);
+        }
+
+        @Override
+        public void setNeedClientAuth(boolean value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void setWantClientAuth(boolean value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void setEnableSessionCreation(boolean value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void setSSLParameters(SSLParameters value) {
+            real.setSSLParameters(value);
+        }
+
+        @Override
+        public InputStream getInputStream() throws IOException {
+            return real.getInputStream();
+        }
+
+        @Override
+        public OutputStream getOutputStream() throws IOException {
+            return real.getOutputStream();
+        }
+
+        @Override
+        public int getSoTimeout() throws SocketException {
+            return real.getSoTimeout();
+        }
+
+        @Override
+        public void close() throws IOException {
+            real.close();
+        }
+
+        @Override
+        public void shutdownInput() throws IOException {
+            real.shutdownInput();
+        }
+
+        @Override
+        public void shutdownOutput() throws IOException {
+            real.shutdownOutput();
+        }
+
+        @Override
+        public void setSoTimeout(int value) throws SocketException {
+            real.setSoTimeout(value);
+        }
+
+        @Override
+        public void setTcpNoDelay(boolean value) throws SocketException {
+            real.setTcpNoDelay(value);
+        }
+    }
+
+    /** A session that says another protocol than the connection's. */
+    static final class Saying implements SSLSession {
+        final SSLSession real;
+        final String protocol;
+
+        Saying(SSLSession real, String protocol) {
+            this.real = real;
+            this.protocol = protocol;
+        }
+
+        @Override
+        public byte[] getId() {
+            return real.getId();
+        }
+        @Override
+        public long getCreationTime() {
+            return real.getCreationTime();
+        }
+        @Override
+        public long getLastAccessedTime() {
+            return real.getLastAccessedTime();
+        }
+        @Override
+        public void invalidate() {
+            real.invalidate();
+        }
+        @Override
+        public boolean isValid() {
+            return real.isValid();
+        }
+        @Override
+        public String getCipherSuite() {
+            return real.getCipherSuite();
+        }
+        @Override
+        public String getProtocol() {
+            return protocol;
+        }
+        @Override
+        public String getPeerHost() {
+            return real.getPeerHost();
+        }
+        @Override
+        public int getPeerPort() {
+            return real.getPeerPort();
+        }
+        @Override
+        public int getPacketBufferSize() {
+            return real.getPacketBufferSize();
+        }
+        @Override
+        public int getApplicationBufferSize() {
+            return real.getApplicationBufferSize();
+        }
+        @Override
+        public javax.net.ssl.SSLSessionContext getSessionContext() {
+            throw new UnsupportedOperationException();
+        }
+        @Override
+        public void putValue(String name, Object value) {
+            throw new UnsupportedOperationException();
+        }
+        @Override
+        public Object getValue(String name) {
+            throw new UnsupportedOperationException();
+        }
+        @Override
+        public void removeValue(String name) {
+            throw new UnsupportedOperationException();
+        }
+        @Override
+        public String[] getValueNames() {
+            throw new UnsupportedOperationException();
+        }
+        @Override
+        public java.security.cert.Certificate[] getPeerCertificates() {
+            throw new UnsupportedOperationException();
+        }
+        @Override
+        public java.security.cert.Certificate[] getLocalCertificates() {
+            throw new UnsupportedOperationException();
+        }
+        @Override
+        public java.security.Principal getPeerPrincipal() {
+            throw new UnsupportedOperationException();
+        }
+        @Override
+        public java.security.Principal getLocalPrincipal() {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    /** One request through a program's own socket, and what was asked of it. */
+    static void own(String server, String listed, String says, boolean shaken)
+            throws IOException {
+        own(server, listed, says, shaken, null);
+    }
+
+    /** A row with an answer of this library's own is checked against it and not printed. */
+    static void own(String server, String listed, String says, boolean shaken, String ours)
+            throws IOException {
+        if (listed == null) {
+            System.clearProperty("https.protocols");
+        } else {
+            System.setProperty("https.protocols", listed);
+        }
+        Own[] made = new Own[1];
+        Wrapping factory = new Wrapping(shaken ? "shaken" : "plain") {
+            @Override
+            public Socket createSocket(Socket socket, String host, int port, boolean autoClose)
+                    throws IOException {
+                made[0] = new Own(
+                        (SSLSocket) super.createSocket(socket, host, port, autoClose), says);
+                return made[0];
+            }
+        };
+        factory.quiet = true;
+        HttpsURLConnection connection = open(url(server, "/once"));
+        connection.setSSLSocketFactory(factory);
+        connection.setHostnameVerifier((host, session) -> true);
+        String outcome;
+        try {
+            outcome = read(connection);
+        } catch (RuntimeException thrown) {
+            outcome = kind(thrown) + " of " + kind(thrown.getCause()) + " "
+                    + thrown.getCause().getMessage();
+        } catch (AssertionError thrown) {
+            outcome = "error " + thrown.getMessage();
+        }
+        String row = "own " + server + " '" + listed + "' " + says + (shaken ? " shaken" : "");
+        if (ours == null) {
+            System.out.println(row + ": " + outcome + (made[0] == null ? "" : made[0].calls));
+        } else if (COMPILED && !outcome.equals(ours)) {
+            throw new AssertionError(row + ": " + outcome);
+        }
+    }
+
+    /**
+     * What a program's own socket is told of {@code https.protocols}. The rows with an answer of
+     * their own are this library's: TLS 1.2 only where listed, and no other name than these two.
+     * With no list, nobody asks the session for its protocol.
+     */
+    static void ownSockets() throws IOException {
+        for (String listed : new String[] {null, "TLSv1.2", "TLSv1.3", "TLSv1.2,TLSv1.3",
+                "TLSv1.3,TLSv1.2", "TLSv1.2, TLSv1.3", " TLSv1.2", "TLSv1.2,", ",TLSv1.2",
+                "TLSv1.2,,TLSv1.3", ",", "", "bogus", "TLSv1.1", "TLSv1.1,TLSv1.3"}) {
+            own("good", listed, "passes", false);
+            own("tls13", listed, "ignores", false);
+        }
+        for (String says : new String[] {"iae", "ise", "uoe", "error"}) {
+            own("good", "TLSv1.3", says, false);
+        }
+        own("tls12", "TLSv1.2", "ignores", false);
+        own("tls12", null, "ignores", false);
+        own("good", null, "protocol NONE", false, "200 ok good");
+        // A socket that had finished is refused a second handshake, and one with no session
+        // cannot show its protocol.
+        own("good", "TLSv1.3", "passes", true, "SSLException");
+        own("good", "TLSv1.3", "no session", false, "SSLException");
+        own("tls12", "TLSv1.3", "ignores", false, "SSLHandshakeException");
+        own("tls12", "TLSv1.1", "ignores", false, "SSLHandshakeException");
+        for (String says : new String[] {"protocol TLSv1.2", "protocol TLSv1.1", "protocol NONE",
+                "protocol null", "protocol other"}) {
+            own("good", "TLSv1.3", says, false, "SSLHandshakeException");
+        }
+        narrowed(false);
+        narrowed(true);
+        System.clearProperty("https.protocols");
+        forget();
     }
 
     /** The properties that limit what {@code HttpsURLConnection} offers. */
@@ -751,6 +1236,8 @@ class HttpsVerifiers extends HttpsPeers {
         HttpsURLConnection.setDefaultSSLSocketFactory(
                 (SSLSocketFactory) SSLSocketFactory.getDefault());
         settings();
+        versions();
+        ownSockets();
         for (Runnable missing : new Runnable[] {
                 () -> connection.setSSLSocketFactory(null),
                 () -> connection.setHostnameVerifier(null),

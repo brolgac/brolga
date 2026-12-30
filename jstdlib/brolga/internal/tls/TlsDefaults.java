@@ -11,7 +11,7 @@ public final class TlsDefaults {
     public static String[] protocols() {
         TlsSettings.Versions versions;
         try {
-            versions = TlsSettings.read(System::getProperty, TlsSettings::security);
+            versions = TlsContext.versions();
         } catch (SSLException refused) {
             // The first connection reports it.
             versions = new TlsSettings.Versions(TLS_1_2, TLS_1_3);

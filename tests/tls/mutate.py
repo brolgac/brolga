@@ -176,15 +176,18 @@ class Build:
         for name, sources in {
                 **{n: [FIXTURES / "Https.java"] for n in https},
                 "TlsStandIn": [HERE / "TlsStandIn.java"], "TlsSignal": [HERE / "TlsSignal.java"],
+                "TlsSequences": [HERE / "TlsSequences.java"],
                 "TlsClient": [FIXTURES / "TlsClient.java", HERE / "TlsOracleFactory.java"],
                 "TlsAlerts": [HERE / "TlsAlerts.java", HERE / "TlsOracleFactory.java"],
                 "TlsSockets": [FIXTURES / "TlsSockets.java", HERE / "TlsOracleFactory.java"],
                 **{n: [FIXTURES / f"{n}.java"] for n in
                    ("TlsLoader", "TlsCommonName", "TlsIdentities", "TlsFailures", "TlsStreams", "TlsBytes", "TlsSurface",
-                    "TlsSettings", "TlsProtocols", "TlsFloor")}}.items():
+                    "TlsSettings", "TlsProtocols", "TlsFloor", "TlsApplicationProtocol", "TlsModes",
+                    "TlsLateChoices")}}.items():
             self.classes[name] = folder / "classes" / name
             run(["javac", "-proc:none", "-nowarn", "-d", self.classes[name], *sources])
-        for name in ("TlsBytes", "TlsClient", "TlsFailures", "TlsIdentities", "TlsSurface"):
+        for name in ("TlsBytes", "TlsClient", "TlsFailures", "TlsIdentities", "TlsLateChoices",
+                     "TlsSurface"):
             self.classes[f"{name}Rules"] = self.classes[name]
         package = ROOT / "jstdlib/brolga/internal/tls"
         run(["javac", "-proc:none", "-nowarn", "-d", folder / "names-all",
@@ -429,6 +432,9 @@ class Worker:
     # ---- the tests, as io/tls.rs runs them ----
 
     def test_standin(self):
+        for failing in ("SSL_accept", "SSL_CTX_new", "SSL_new", "BIO_new_bio_pair"):
+            self.execute(f"stand-in serving {failing}", [self.program("TlsStandIn"), "serving", failing],
+                         {"LD_LIBRARY_PATH": str(self.build.folder / "sim")})
         self.execute("stand-in", [self.program("TlsStandIn"), "fixed"],
                      {"LD_LIBRARY_PATH": str(self.build.folder / "sim")})
 
@@ -524,9 +530,37 @@ class Worker:
         self.execute("TlsAlerts", [sys.executable, "-B", HERE / "alerts.py", "--program",
                                    self.program("TlsAlerts")], {})
 
+    def test_sequences(self):
+        peers = self.peer("sequences.py")
+        self.execute("TlsSequences", [self.program("TlsSequences"), "1", "160"], {
+            "TLS_CONTROL_PORT": str(peers.ports["control"]),
+            "SSL_CERT_FILE": str(peers.certs / "root.pem")})
+
     def test_surface(self):
         self.against("TlsSurface", "failure-server.py")
         self.against("TlsSurfaceRules", "failure-server.py")
+
+    def test_application_protocol(self):
+        self.against("TlsApplicationProtocol", "failure-server.py")
+
+    def test_modes(self):
+        self.against("TlsModes", "failure-server.py")
+
+    def test_late_choices(self):
+        self.against("TlsLateChoices", "failure-server.py")
+        peers = self.peers["failure-server.py"]
+        environment = {f"TLS_{n.upper()}_PORT": str(p) for n, p in peers.ports.items()}
+        environment["SSL_CERT_FILE"] = str(peers.certs / "root.pem")
+        self.execute("TlsLateChoices first", [self.program("TlsLateChoices"), "first"], environment)
+        self.execute("TlsLateChoices preset", [self.program("TlsLateChoicesRules"), "preset"], environment)
+        configuration = self.folder / "anonymous.cnf"
+        configuration.write_text("openssl_conf = init\n[init]\nssl_conf = ssl\n[ssl]\n"
+                                 "system_default = system\n[system]\nCipherString = ALL:@SECLEVEL=0\n")
+        verdicts = peers.certs / "anonymous"
+        verdicts.unlink(missing_ok=True)
+        self.against("TlsLateChoicesRules", "failure-server.py", OPENSSL_CONF=str(configuration))
+        if set(verdicts.read_text().split()) != {"refused"}:
+            raise Noticed("TlsLateChoicesRules (an anonymous client was answered)")
 
     def test_https(self):
         for name in ("HttpsRefusals", "HttpsRequests", "HttpsRules", "HttpsVerifiers",
@@ -618,8 +652,9 @@ class Worker:
     # The identity walk makes thousands of connections, so only what the others pass reaches it.
     # The first CHEAP tests run one program a few times; an entry with a reason stops after them.
     TESTS = (test_standin, test_answers, test_names, test_loader, test_streams, test_failures,
-             test_surface, test_common_name, test_https, test_alerts, test_bytes, test_sockets, test_client, test_signals, test_protocols,
-             test_floor, test_settings, test_identities)
+             test_surface, test_application_protocol, test_modes,
+             test_late_choices, test_common_name, test_https, test_alerts, test_bytes, test_sockets, test_client, test_signals, test_protocols,
+             test_floor, test_settings, test_identities, test_sequences)
     CHEAP = 3
 
     def judge(self, entry):

@@ -15,7 +15,9 @@ tests/tls/standin.py --shrink SEED
 ```
 
 The differential test `tls_sockets_keep_their_rules_against_every_answer_of_the_stand_in` runs
-the `fixed` set: one case for each fault found, `--each`, and seeds 1 to 5000.
+the `fixed` set: one case for each fault found, `--each`, and seeds 1 to 5000. It also runs
+`serving`, a socket in server mode, once with an `SSL_accept` that answers 1 and once with each
+of `SSL_CTX_new`, `SSL_new` and `BIO_new_bio_pair` failing where the server's side calls it.
 
 ## Source of the table
 
@@ -53,6 +55,7 @@ A "fatal" error is `SSL_ERROR_SSL` or `SSL_ERROR_SYSCALL`. After one, no further
 | `set_default_verify_paths`, min and max version, `clear_flags`, `set1_host`, `set1_ip`, SNI | 1 | 0 | |
 | `SSL_get0_peer_certificate` | a handle | null | |
 | `SSL_get_verify_result` | 0 | 20 | |
+| `X509_check_host`, `X509_check_ip` | 1 | 0 or -1 | |
 | `SSL_CIPHER_standard_name` | a name | null, then `SSL_CIPHER_get_name` | |
 | `SSL_get_version` | `TLSv1.3`, `TLSv1.2`, `unknown` | | |
 | `SSL_SESSION_get_id` | 0 to 32 bytes | | |
@@ -84,8 +87,8 @@ is only ever called on the library's own socket, which the fixture `TlsFailures`
 
 The stand-in aborts on:
 
-- a handle used after it was freed, freed twice, or not freed at exit (the one cached context
-  excepted);
+- a handle used after it was freed, freed twice, or not freed at exit (the one cached context of
+  each side excepted);
 - a call on a handle while another thread is in one;
 - any call between a failed I/O call and its `SSL_get_error`;
 - an I/O call without an empty error queue cleared for it;
@@ -93,16 +96,27 @@ The stand-in aborts on:
 - `SSL_write_ex` repeated with other arguments, made after `SSL_shutdown`, or made again after it
   answered `ZERO_RETURN`;
 - another I/O call while a write waits on `WANT_WRITE`;
-- data read or written before the certificate and the verify result were asked for;
+- data read or written before the certificate, the verify result and the name were asked for;
 - settings of the context or the connection that do not check the peer;
+- `SSL_accept` on a client's context or before `SSL_certs_clear`, and `SSL_connect` on a
+  server's;
 - 200,000 calls in one sequence, or 20 s in one sequence.
 
 The driver's model adds:
 
 - only `IOException`s reach the program, and the unchecked exceptions its transport threw;
 - `getSession` never returns null, and never throws;
-- after `close` the socket and its streams refuse everything but `getSession` and `close`;
-- no `close` returns while the library's own `autoClose` transport is still open;
+- after `close` the socket and its streams refuse everything but `getSession`, `close` and `flush`,
+  which returns as on a plain socket, so that a wrapper can be closed after its socket;
+- a socket closes itself only when a handshake fails, and then frees what `close` frees;
+- `shutdownOutput` before a handshake sends no close_notify, calls nothing of the library's, and
+  leaves no handshake to be made;
+- `close` throws no IOException, of close_notify or of the transport, and what is unchecked as it is,
+  as a JVM's does; none returns without having asked the library's own `autoClose` transport to close;
+- in the fixed cases, each method beside each one that can wait in the transport, before and after the
+  handshake, under TLS 1.3 and an older protocol, with the socket's monitor free or held: both return,
+  `close` without the transport being let go, and only a shut direction or socket, or a refused second
+  handshake, makes one throw;
 - an operation that threw is tried again at once (fail-once), and the same rules judge it;
 - a failure of the library leaves its error queue empty;
 - bytes read are the peer's bytes, in order; a failed read leaves the array alone;
@@ -114,7 +128,8 @@ The driver's model adds:
 - no operation fails without a cause;
 - input is not awaited while the library's output is unsent, nor while the library already holds
   what the waiting thread needs;
-- `close` and `shutdownOutput` send `close_notify` on a healthy connection, except `close` when
+- under TLS 1.2 the peer's close_notify ends the output, so a later write is refused;
+- `close` and `shutdownOutput` send `close_notify` on a healthy connection after a handshake, except `close` when
   `SSL_shutdown` asks for input, which it does not read;
 - a `close` in another thread ends an operation with `SocketException`;
 - after `close` no handle is left, and a dropped socket gives its handles back.
@@ -226,8 +241,10 @@ server then sends a record that no key made, one too long or of an unknown type,
 ends its stream; the client reads and writes, or a read fails while a writer waits. `alerts.json` holds what the program got and what
 its peer saw; `alerts.py --record` writes it, with OpenSSL 3.5.5. `alerts.py --classes DIR --jvm
 OUT.json` also asks the JVM and writes its answers to that file, which stays out of the
-repository. The program also runs with `alerts-full.c` preloaded, a socket that never has room for an alert: it
-must get the same exceptions and not wait. A peer that has sent a fatal alert or ended its stream
+repository. An alert never makes a call wait, so one that finds no room is dropped, and how soon
+a peer makes room is its own matter: the run that is compared has `alerts-full.c` preloaded with
+`-DROOM`, where an alert always finds room. The program also runs with it as a socket that never has
+room for an alert: it must get the same exceptions and not wait. A peer that has sent a fatal alert or ended its stream
 must get nothing more. The differential test
 `tls_peers_get_the_alert_of_every_handshake_this_side_refuses` runs it.
 
@@ -243,3 +260,130 @@ the first positions, those around each record's edge and every 61st; every posit
 ```sh
 TLS_BYTES=all cargo test -p brolgac --test differential -- io::tls::tls_keeps
 ```
+
+## No memory for OpenSSL
+
+`TlsLowMemory.java` connects to the peers of `servers.py` while one allocation of OpenSSL fails, or
+every one from there on. `low-memory.c` makes them fail through `CRYPTO_set_mem_functions`. The
+connection must give the whole answer or an exception, a peer that is refused must stay refused, and
+the next connection must work. The library's own set-up is not part of it. Compiled only.
+
+## Seeded real-socket sequences
+
+`TlsSequences.java` drives one client socket, and `sequences.py` is its peer on the same machine,
+TLS 1.2 and 1.3, bound and connected to 127.0.0.1. Over a plain control connection the client
+sends the peer one command a line (listen, handshake, send, send a part of a record, receive,
+close_notify, read to the end, drop, reset), so the order of the two sides is the plan's. The peer
+keeps the protocol: it sends no malformed record, and it reports every `ssl.SSLError` of its own
+as a failure, a missing close_notify excepted.
+
+```sh
+python3 -B tests/tls/sequences.py --seed 1 --count 400
+python3 -B tests/tls/sequences.py --minutes 20 --jobs 6
+python3 -B tests/tls/sequences.py --survey jvm --count 4200 --jobs 6
+python3 -B tests/tls/sequences.py --replay 42
+python3 -B tests/tls/sequences.py --shrink 42
+```
+
+`--out DIR` keeps the compiled driver, classes and certificates; `--stdlib DIR` uses a library
+already built. `--classes DIR --program COMMAND ...` compares a built program with the JVM.
+
+A seed's remainder by 20 picks the family. The seed also picks the TLS version, how the socket is
+made (two `createSocket` forms, layered with either `autoClose` where nothing has to be woken,
+`connect` with and without a limit), sizes, the number of writes and of threads.
+
+| Remainder | Family | What happens |
+| --- | --- | --- |
+| 0 | `ordered` | The handshake started by `startHandshake`, `getSession`, a read or a write; reads and writes at an offset, `flush`; then output shut first, or the peer's end first, or `shutdownInput` before close_notify. Or `shutdownOutput` as the first call, and every call after it, with nothing sent |
+| 1 | `mid-data-limit` | A read's time limit runs out with part of a record there; the rest follows |
+| 2 | `close-readers` | One to four blocked readers, and `close` |
+| 3 | `close-handshake` | A handshake started by one of four calls, the peer silent, and `close` |
+| 4 | `close-writers` | One to four writers against full buffers, and `close` with zero linger |
+| 5 | `peer-ends-first` | The peer sends close_notify; the client writes on under TLS 1.3 and is refused under 1.2 |
+| 6 | `read-beside-write` | A writer beside a blocked reader, or a reader beside a blocked writer; every byte checked both ways |
+| 7 | `two-readers` | Their reads, merged, are the peer's bytes, each once |
+| 8 | `two-writers` | Each writer's bytes arrive in order, each `write` in one piece |
+| 9 | `two-closes` | Two threads close, idle or beside a blocked reader or writer |
+| 10 | `shutout-beside-write` | `shutdownOutput` beside one large write, or a writer that goes on for 64 MiB |
+| 11 | `shutout-beside-close` | `shutdownOutput` and `close`, idle or behind a blocked writer |
+| 12 | `shutin-beside-read` | `shutdownInput` beside a blocked read |
+| 13 | `shutin-beside-close` | `shutdownInput` and `close`, with or without a blocked reader |
+| 14 | `two-handshakes` | Two calls start the handshake while the peer waits, and it finishes or fails; or `shutdownOutput` beside one |
+| 15 | `peer-drops` | The peer closes or resets without close_notify, also within a record, under a read or before writes |
+| 16 | `handshake-fails` | A time limit runs out while the peer is silent, or the peer closes, resets or sends an alert; then whether the socket is closed |
+| 17 | `after-close` | Every call on the socket and its streams after `close` |
+| 18 | `connect-limit` | `connect` to a listener whose queue is full |
+| 19 | `available` | `available` after one byte of a record, and after the rest |
+
+`connect-limit` does not rest on chance on Linux, which drops a SYN for a full queue. The peer
+first proves it with a connection of its own, and fails the plan on a machine that lets it in.
+
+### What is compared, and what is allowed
+
+Each seed prints one line, and the two runtimes' lines are compared pair by pair, so the first seed
+that differs is the one replayed and shrunk. Where the schedule may choose a result, the line does
+not have it, and the result has to be in a set. `--survey jvm` runs the JVM alone with every result
+allowed and counts them. Over seeds 1 to 4200 and 5000 to 9199 it gave:
+
+| Call | The JVM gave | Allowed |
+| --- | --- | --- |
+| A blocked read at a local `close`, alone or beside a second one | `SocketException`; -1 for 10 of about 1,170 on a loaded machine | `SocketException`, `SSLException`; -1 for the JVM's run alone |
+| A write at a local `close` | `SocketException` | that and `SSLException` |
+| A handshake, read or write that has to make the handshake, at a local `close` | `SocketException`, `SSLException` | those |
+| `getSession` at a `close` during its handshake | the invalid session | that |
+| A read beside `shutdownInput` | -1 | -1 |
+| `shutdownInput` beside that read | `SSLException` | `SSLException` |
+| `shutdownInput` beside `close` | `SSLException`, `SocketException`, a return | those |
+| The read beside them | -1, `SocketException` | those |
+| `shutdownOutput` beside `close` | a return | a return, `SocketException` |
+| `shutdownOutput` beside a write | a return | a return |
+| One large write beside it | all written | all written |
+| A writer that goes on beside it | `SocketException`; all written for the JVM's run alone on a loaded machine | `SocketException`, and all written for the JVM's run alone |
+| The second of two readers after the peer's close_notify | -1, `SocketException` | those |
+| A write after the peer dropped | `SocketException` | `SocketException` |
+| A read at a reset | `SocketException` | `SocketException` |
+| A read at a close without close_notify, also within a record | -1 | -1, `SSLException` (the status page's refusal of a truncated stream) |
+
+So no write returns because of a local `close`, and no read of ours returns -1 because of one,
+except where `shutdownInput` ran beside it. The JVM's run gets `-Dtls.oracle=true`; ours never gave
+-1 there, and allowing it would pass a `read` that ends quietly on `close`. A handshake with a silent peer never returns normally. After a write beside
+`shutdownOutput` returned, the peer has every byte and the close_notify.
+
+A JVM's writer lock is not fair, and its `shutdownOutput` can wait for the whole of a writer's
+64 MiB, so its run alone may give that. The peer refuses more than 256 MiB from a client, so that
+a writer that is never stopped cannot take the machine's memory.
+
+A thread that is to be woken is blocked first. A writer is, once its count of writes has stood
+still while the peer does not read; a handshake's ClientHello has reached the peer. For a read
+nothing outside can tell, so the client pauses, waits until the call's thread is `WAITING` or
+`TIMED_WAITING`, and counts how often the call had begun and not ended; a run of 20 or more such
+calls with none fails. With the pause alone, a loaded machine ran a JVM's read after the `close`
+now and then, and that read returns -1.
+
+### What the plans do not compare
+
+| Where the library and the JVM differ | What the plans do |
+| --- | --- |
+| After the peer's close_notify the JVM can report `isInputShutdown()`, and after a failure of a layered socket with `autoClose` false both flags; ours stay false | Do not ask |
+| After `close`, `read`, `available`, `shutdownInput` and `shutdownOutput` mostly answer on the JVM; ours throw `SocketException` | Allow either |
+| A `startHandshake` that begins after the handshake is done returns on the JVM; ours throws `SSLException` | Never make one, except beside the first |
+| A read after a failed handshake throws `SSLException` on the JVM, `SocketException` on ours | Do not read then |
+| Under TLS 1.2 a JVM can take a `startHandshake` that comes second beside the first for a renegotiation | Do not make it second there, unless the handshake fails |
+
+### Limits, shrinking and faults
+
+Every wait has a limit of 60 s, and a plan 120 s, so only a hang reaches one. A failed plan closes
+its socket, which wakes its threads, and joins them. Native handle leaks are checked by the TLS
+LSan configuration in sanitizer runs.
+
+Shrinking keeps the failure's signature while it leaves writes out and reduces size, writes and
+threads. It prints the replay arguments; `--drop MASK --size N --turns N --threads N` apply them.
+
+`sequence-faults.py --built DIR --release DIR --results FILE` changes `TlsSocket.java` in a copy of
+the library, one fault at a time, searches 200 seeds and confirms the failing one twice. `DIR` of
+`--built` is an `--out` folder. A fault that survives is a gap, and the run fails. Set
+`TLS_PATIENCE=10000` (milliseconds) so that a fault that hangs is found sooner.
+
+The differential test `tls_seeded_socket_sequences_match_the_jvm` runs seeds 1 to 160 in all three
+kinds of build, and 40 under GC stress or AddressSanitizer. These are families of sequences:
+arbitrary interleavings and arbitrary lists of operations are not searched.

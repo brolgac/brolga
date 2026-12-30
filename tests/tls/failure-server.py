@@ -22,6 +22,8 @@ trusted = context("good")
 refused = context("self-signed", "self-signed")
 trusted12 = context("good")
 trusted12.maximum_version = ssl.TLSVersion.TLSv1_2
+trusted13 = context("good")
+trusted13.minimum_version = ssl.TLSVersion.TLSv1_3
 
 
 def echo(raw):
@@ -101,6 +103,31 @@ def ended12(raw):
     ending(raw, True, trusted12)
 
 
+def only13(raw):
+    ending(raw, True, trusted13)
+
+
+def anonymous(raw):
+    """A client that offers anonymous suites only. Writes down whether the program's server answered
+    it with a handshake record or with an alert."""
+    offering = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    offering.check_hostname = False
+    offering.verify_mode = ssl.CERT_NONE
+    offering.maximum_version = ssl.TLSVersion.TLSv1_2
+    offering.set_ciphers("aNULL:@SECLEVEL=0")
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    tls = offering.wrap_bio(incoming, outgoing)
+    try:
+        tls.do_handshake()
+    except ssl.SSLWantReadError:
+        pass
+    raw.sendall(outgoing.read())
+    first = raw.recv(16384)
+    if first:
+        with (folder / "anonymous").open("a") as verdicts:
+            verdicts.write("answered\n" if first[0] == 22 else "refused\n")
+
+
 def listen(serve):
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
@@ -127,5 +154,6 @@ def listen(serve):
 print(json.dumps({name: listen(serve) for name, serve in
                   [("echo", echo), ("distrusted", distrusted), ("truncate", truncate),
                    ("closing", closing), ("open", open_ended), ("ended", ended),
-                   ("ended12", ended12)]}), flush=True)
+                   ("ended12", ended12), ("only13", only13),
+                   ("anonymous", anonymous)]}), flush=True)
 sys.stdin.buffer.read()
