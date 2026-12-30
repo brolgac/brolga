@@ -14,7 +14,7 @@ use std::{
 };
 
 use brolga_frontend::{
-    LoadFailure, MethodName, ProgramMetadata, SIGNATURES_HELPER,
+    LoadFailure, MethodInfo, MethodName, ProgramMetadata, SIGNATURES_HELPER, Visibility,
     descriptor::{JvmType, MethodSignature, element_class, parse_method_descriptor},
     generic_signature::{
         ClassSignature, ClassType, ReferenceType, Refusal, TypeArgument, TypeParameter,
@@ -30,6 +30,9 @@ use crate::CompilerError;
 const REFUSED: u8 = 0;
 const READABLE: u8 = 1;
 const TOO_DEEP_TO_READ: u8 = 2;
+// A record of the variables of a method or constructor, in a program that asks what declares one.
+const METHOD: u8 = 3;
+const CONSTRUCTOR: u8 = 4;
 
 // How a part ends.
 const TYPES: u8 = 0;
@@ -97,6 +100,15 @@ pub(crate) fn asked(symbol_exists: impl Fn(&str) -> bool) -> bool {
     })
 }
 
+/// Whether `symbol_exists` finds the helper's method behind `getGenericDeclaration`.
+pub(crate) fn declarations_asked(symbol_exists: impl Fn(&str) -> bool) -> bool {
+    symbol_exists(&mangle_method_symbol(
+        SIGNATURES_HELPER,
+        "declaration",
+        "(I)Ljava/lang/reflect/GenericDeclaration;",
+    ))
+}
+
 /// What a program that asks for generic types carries.
 #[derive(Debug, Default, Clone)]
 pub struct SignatureTable {
@@ -122,12 +134,17 @@ impl SignatureTable {
 /// descriptor, can have a `Class` object. It adds their supertypes and every class their
 /// records name, and those of these. A class that only declares a variable gets a record of
 /// its parameters and no answer of its own.
+///
+/// With `declarations`, a program can ask a variable what declares it. Every class that declares
+/// one then has an answer, and each record with variables names its class, method or constructor.
 pub(crate) fn plan(
     metadata: &ProgramMetadata,
     seeds: BTreeSet<String>,
+    declarations: bool,
 ) -> Result<SignatureTable, CompilerError> {
     let mut planner = Planner {
         metadata,
+        declarations,
         parsed: FxHashMap::default(),
         parsed_methods: FxHashMap::default(),
         unloadable_members: FxHashMap::default(),
@@ -240,6 +257,7 @@ type Parsed<T> = Result<Rc<T>, Refusal>;
 
 struct Planner<'a> {
     metadata: &'a ProgramMetadata,
+    declarations: bool,
     parsed: FxHashMap<String, Parsed<ClassSignature>>,
     parsed_methods: FxHashMap<(String, MethodName), Parsed<Vec<TypeParameter>>>,
     /// The first class that a class's constructors, or its other methods, name and that cannot
@@ -271,7 +289,7 @@ impl Planner<'_> {
         method: &MethodName,
     ) -> Option<Parsed<Vec<TypeParameter>>> {
         let key = (class.to_owned(), method.clone());
-        let text = self.metadata.generic_methods.get(&key)?;
+        let text = &self.metadata.generic_methods.get(&key)?.signature;
         Some(
             self.parsed_methods
                 .entry(key)
@@ -328,8 +346,9 @@ impl Planner<'_> {
     }
 
     /// What the JVM does to find the method of `class` that encloses a class: it loads that
-    /// descriptor's types, then those of every method beside it, or of every constructor for a
-    /// constructor. A constructor is found by its parameters alone, so this returns the method
+    /// descriptor's types, then those that every method beside it names in its descriptor or
+    /// `throws` clause, or every constructor for a constructor. A constructor is found by its
+    /// parameters alone, so this returns the method
     /// found.
     fn find_enclosing(&mut self, class: &str, method: &MethodName) -> Result<MethodName, Fault> {
         // A field's descriptor, which the class file may hold.
@@ -373,6 +392,7 @@ impl Planner<'_> {
                 .flat_map(|m| {
                     let signature = parse_method_descriptor(&m.descriptor);
                     Self::named_by(signature.expect("a method descriptor parses"))
+                        .chain(m.declared_exceptions.iter().cloned())
                 })
                 .find_map(|named| self.load_linked(&named).err());
             self.unloadable_members.insert(key.clone(), fault);
@@ -578,6 +598,12 @@ impl Planner<'_> {
                 self.encode_type(record, element);
             }
             Node::Variable(scope, position) => {
+                // The class needs a `Class` object, which listing it gives it.
+                if self.declarations
+                    && let Scope::Class(class) = scope
+                {
+                    self.index_of(class);
+                }
                 record.bytes.push(VARIABLE);
                 self.scopes.push(scope.clone());
                 record.fixups.push((record.bytes.len(), scope.clone()));
@@ -689,6 +715,10 @@ impl Planner<'_> {
                     .map(|interface| self.class_type(&scope, interface))
                     .collect::<Result<Vec<_>, _>>();
                 self.part(&mut record, interfaces.as_deref());
+                if self.declarations && record.declares_variables {
+                    let index = self.index_of(class);
+                    number(&mut record.bytes, index);
+                }
             }
             None => {
                 // No type parameters, and an empty superclass: `getSuperclass` answers.
@@ -728,9 +758,37 @@ impl Planner<'_> {
                     .and_then(Result::ok)
                     .expect("a variable was found among these parameters");
                 self.parameters(&mut record, scope, &parameters);
+                if self.declarations {
+                    self.executable(&mut record, class, method);
+                }
             }
         }
         record
+    }
+
+    /// Makes `record`, the parameters of `method`, one that says what the method is.
+    fn executable(&mut self, record: &mut Record, class: &str, method: &MethodName) {
+        let metadata = self.metadata;
+        let info = metadata
+            .get(class)
+            .expect("a method with variables has a class");
+        let found = info
+            .methods
+            .iter()
+            .find(|m| m.name == method.name && m.descriptor == method.descriptor)
+            .expect("the scope names a method of its class");
+        let strict = metadata.generic_methods[&(class.to_owned(), method.clone())].strict;
+        let constructor = method.name == "<init>";
+        record.bytes[0] = if constructor { CONSTRUCTOR } else { METHOD };
+        let index = self.index_of(class);
+        number(&mut record.bytes, index);
+        if !constructor {
+            string(&mut record.bytes, &method.name);
+        }
+        string(
+            &mut record.bytes,
+            &describe(class, info.is_interface, found, strict),
+        );
     }
 
     /// Places the records of `classes`, then those of the other scopes, equal ones once unless
@@ -792,6 +850,96 @@ impl Planner<'_> {
     }
 }
 
+/// What `toString` of the method or constructor `method` of `class` gives, in the form its
+/// documentation describes: the modifiers in the order of the Java Language Specification, the
+/// return type of a method, the name, the parameter types and the `throws` clause.
+fn describe(class: &str, in_interface: bool, method: &MethodInfo, strict: bool) -> String {
+    let constructor = method.name == "<init>";
+    let public = method.visibility == Visibility::Public;
+    let mut text = String::new();
+    match method.visibility {
+        Visibility::Public => text.push_str("public "),
+        Visibility::Protected => text.push_str("protected "),
+        Visibility::Private => text.push_str("private "),
+        Visibility::Package => {}
+    }
+    // A constructor has an access modifier at most.
+    if !constructor {
+        let default = in_interface && public && !method.is_abstract && !method.is_static;
+        for (is, modifier) in [
+            (method.is_abstract, "abstract "),
+            (default, "default "),
+            (method.is_static, "static "),
+            (method.is_final, "final "),
+            (method.is_synchronized, "synchronized "),
+            (method.is_native, "native "),
+            (strict, "strictfp "),
+        ] {
+            if is {
+                text.push_str(modifier);
+            }
+        }
+    }
+    let signature = parse_method_descriptor(&method.descriptor).expect("a descriptor parses");
+    let owner = class.replace('/', ".");
+    if constructor {
+        text.push_str(&owner);
+    } else {
+        let returned = signature.return_type.as_ref();
+        let returned = returned.map_or_else(|| "void".to_owned(), type_name);
+        text.push_str(&format!("{returned} {owner}.{}", method.name));
+    }
+    let parameters: Vec<String> = signature.params.iter().map(type_name).collect();
+    text.push_str(&format!("({})", parameters.join(",")));
+    if !method.declared_exceptions.is_empty() {
+        let thrown: Vec<String> = method
+            .declared_exceptions
+            .iter()
+            .map(|name| name.replace('/', "."))
+            .collect();
+        text.push_str(&format!(" throws {}", thrown.join(",")));
+    }
+    text
+}
+
+/// What `Class.getTypeName` gives for `ty`.
+fn type_name(ty: &JvmType) -> String {
+    let primitive = |descriptor: &str| {
+        match descriptor {
+            "Z" => "boolean",
+            "B" => "byte",
+            "C" => "char",
+            "S" => "short",
+            "I" => "int",
+            "J" => "long",
+            "F" => "float",
+            "D" => "double",
+            _ => panic!("{descriptor} is no primitive type"),
+        }
+        .to_owned()
+    };
+    match ty {
+        JvmType::Boolean => primitive("Z"),
+        JvmType::Byte => primitive("B"),
+        JvmType::Char => primitive("C"),
+        JvmType::Short => primitive("S"),
+        JvmType::Int => primitive("I"),
+        JvmType::Long => primitive("J"),
+        JvmType::Float => primitive("F"),
+        JvmType::Double => primitive("D"),
+        JvmType::Reference(name) => {
+            let element = name.trim_start_matches('[');
+            let dimensions = name.len() - element.len();
+            let element = match element.strip_prefix('L').filter(|_| dimensions > 0) {
+                Some(class) => class.trim_end_matches(';').replace('/', "."),
+                None if dimensions > 0 => primitive(element),
+                None => element.replace('/', "."),
+            };
+            format!("{element}{}", "[]".repeat(dimensions))
+        }
+    }
+}
+
 /// Appends `value` in groups of seven bits, the low ones first.
 fn number(out: &mut Vec<u8>, mut value: usize) {
     loop {
@@ -814,7 +962,78 @@ fn string(out: &mut Vec<u8>, text: &str) {
 
 #[cfg(test)]
 mod tests {
+    use brolga_frontend::{
+        Enclosing, GenericMethod, MethodInfo, hierarchy::build_program_metadata,
+    };
+
     use super::*;
+
+    /// `Box<B>`, `Owner` with a generic method `make`, and a local class of that method whose
+    /// superclass is `Box` of the method's variable.
+    fn generic_classes() -> ProgramMetadata {
+        let mut metadata =
+            build_program_metadata(Vec::new(), &[], None).expect("the builtins link");
+        let object = metadata.get("java/lang/Object").expect("a builtin").clone();
+        for name in ["Box", "Owner", "Owner$1L"] {
+            let mut class = object.clone();
+            class.name = name.to_owned();
+            class.super_name = Some("java/lang/Object".to_owned());
+            class.methods = vec![MethodInfo::runtime("make", "()V", "make")];
+            metadata
+                .class_index
+                .insert(class.name.clone(), metadata.classes.len());
+            metadata.classes.push(class);
+        }
+        let make = MethodName {
+            name: "make".to_owned(),
+            descriptor: "()V".to_owned(),
+        };
+        metadata.signatures.insert(
+            "Box".to_owned(),
+            "<B:Ljava/lang/Object;>Ljava/lang/Object;".to_owned(),
+        );
+        metadata
+            .signatures
+            .insert("Owner$1L".to_owned(), "LBox<TM;>;".to_owned());
+        metadata.generic_methods.insert(
+            ("Owner".to_owned(), make.clone()),
+            GenericMethod {
+                signature: "<M:Ljava/lang/Object;>()V".to_owned(),
+                strict: false,
+            },
+        );
+        metadata.enclosing_classes.insert(
+            "Owner$1L".to_owned(),
+            Enclosing {
+                class: "Owner".to_owned(),
+                method: Some(make),
+            },
+        );
+        metadata
+    }
+
+    #[test]
+    fn what_names_a_declaration_is_left_out_unless_declarations_are_asked() {
+        let metadata = generic_classes();
+        let table = |seed: &str, declarations| {
+            plan(&metadata, BTreeSet::from([seed.to_owned()]), declarations)
+                .expect("the table is small")
+        };
+        // A class's record ends with its own position, one byte here, only when asked.
+        let (without, with) = (table("Box", false), table("Box", true));
+        assert!(with.records.starts_with(&without.records));
+        assert_eq!(with.records.len(), without.records.len() + 1);
+
+        let holds = |table: &SignatureTable, text: &[u8]| {
+            table.records.windows(text.len()).any(|part| part == text)
+        };
+        let (without, with) = (table("Owner$1L", false), table("Owner$1L", true));
+        assert!(!holds(&without, b"void Owner.make()"));
+        assert!(holds(&with, b"void Owner.make()"));
+        // The method's class needs no `Class` object for its variable alone.
+        assert!(!without.classes.contains_key("Owner"));
+        assert!(with.classes.contains_key("Owner"));
+    }
 
     #[test]
     fn the_table_stays_within_what_an_int_reaches() {

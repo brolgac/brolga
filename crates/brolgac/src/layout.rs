@@ -6,7 +6,8 @@ use std::{cell::OnceCell, collections::BTreeSet, mem::size_of, ops::Deref};
 
 use crate::lowering::CLS_REFERENCE;
 use brolga_frontend::{
-    CLASS_REFLECT_INTERFACES, ClassInfo, ClassOrigin, EmptySlot, ProgramMetadata, Visibility,
+    CLASS_REFLECT_INTERFACES, ClassInfo, ClassOrigin, EmptySlot, LATE_CLASS, ProgramMetadata,
+    Visibility,
     descriptor::{ArrayComponent, array_component, parse_field_descriptor},
     hierarchy::{ARRAY_INTERFACES, SERIALIZABLE, SERIALIZABLE_INTERFACE_ID},
     java_dialect::{
@@ -34,6 +35,10 @@ use pliron::{
 };
 
 const OBJECT_HEADER_SIZE: u32 = offset_u32(size_of::<JrtObjectHeader>());
+
+/// Where [`LATE_CLASS`] and its subclasses are numbered: above what class and array ids, which
+/// count up from the low end, can reach, and below the ids of arrays built at run time.
+pub(crate) const LATE_CLASS_ID: u32 = 1 << 30;
 
 /// An offset or size of generated data, in the width data relocations take. A runtime constant
 /// is checked when the compiler is built.
@@ -466,8 +471,12 @@ impl ProgramLayout {
         }
 
         if let Some(root_kids) = children.get("java/lang/Object") {
-            for kid in root_kids {
+            for kid in root_kids.iter().filter(|kid| *kid != LATE_CLASS) {
                 dfs_euler(kid, &children, &mut timer, &mut euler_intervals);
+            }
+            if root_kids.iter().any(|kid| kid == LATE_CLASS) {
+                let mut late = LATE_CLASS_ID;
+                dfs_euler(LATE_CLASS, &children, &mut late, &mut euler_intervals);
             }
         }
 

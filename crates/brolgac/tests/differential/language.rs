@@ -16,11 +16,12 @@ use super::common::{
     assert_class_dir_parity_in, assert_differential_parity, assert_fixture_parity_all_modes,
     assert_fixture_parity_keeping_every_body, assert_fixture_parity_keeping_ir,
     assert_fixture_parity_with_stdin, assert_reachability_fixture, assert_same_output,
-    collect_files_with_ext, compile_java_stages, compile_program_to_executable_with_opts,
-    extract_func_ir, fixture, fixtures_dir, iso_8859_15_locale_is_installed, javac_class_dir,
-    javac_sources_dir, javac_with_stdlib, jit_repeats_plain_run, join_rethrowing, method_code,
-    optimizer_runs, replace_first_instruction, run_fixture_natively, run_tool, runtime_staticlib,
-    spawn_in_test, stdlib_classes, stdlib_dir, workspace_root,
+    collect_files_with_ext, compile_java_stages, compile_java_stages_for,
+    compile_program_to_executable_with_opts, extract_func_ir, fixture, fixtures_dir,
+    iso_8859_15_locale_is_installed, javac_class_dir, javac_sources_dir, javac_with_stdlib,
+    jit_repeats_plain_run, join_rethrowing, method_code, optimizer_runs, replace_first_instruction,
+    run_fixture_natively, run_tool, runtime_staticlib, spawn_in_test, stdlib_classes, stdlib_dir,
+    workspace_root,
 };
 use crate::{oracle, test_program::TestProgram};
 
@@ -2525,7 +2526,9 @@ public class GenericFaults {{
         if (type instanceof WildcardType w) {{
             return "W(" + bound(w, true) + "/" + bound(w, false) + ")";
         }}
-        return type == null ? "null" : "V(" + ((TypeVariable<?>) type).getName() + ")";
+        if (type == null) return "null";
+        TypeVariable<?> v = (TypeVariable<?>) type;
+        return "V(" + v.getName() + " of " + v.getGenericDeclaration() + ")";
     }}
     static String bound(WildcardType w, boolean upper) {{
         try {{ return all(upper ? w.getUpperBounds() : w.getLowerBounds()); }}
@@ -2671,6 +2674,14 @@ class Taken { <M> void get(Lost a) { class L extends Box<M> {} } }
 class Arrayed<U> { <M> void get(Lost[][] a) { class L extends Box<U> {} } }
 class Unlinked { <M> void get(Unloadable a) { class L extends Box<M> {} } }
 class Thrown { <M> void get() throws Exception { class L extends Box<M> {} } }
+class LostE extends Exception {}
+class LostBaseE extends Exception {}
+class UnloadableE extends LostBaseE {}
+class Raises { <M> void get() throws LostE { class L extends Box<M> {} } }
+class RaisesUnlinked { <M> void get() throws UnloadableE { class L extends Box<M> {} } }
+class SiblingRaises<U> { <M> void get() { class L extends Box<M> {} } void other() throws LostE {} }
+class BuiltRaises<U> { BuiltRaises() { class L extends Box<U> {} } BuiltRaises(int a) throws LostE {} }
+class Unasked<U> { <M> void get() { class L extends Box<M> {} } Unasked() throws LostE {} }
 class Built<U> { Built(Lost a) { class L extends Box<U> {} } }
 class Sibling<U> { <M> void get() { class L extends Box<M> {} } void other(Lost a) {} }
 class Initialized<U> { Object o = new Box<U>() {}; void other(Lost a) {} }
@@ -2710,6 +2721,11 @@ const SCOPE_NAMES: &[&str] = &[
     "Unlinked$1L",
     "Thrown$1L",
     "Built$1L",
+    "Raises$1L",
+    "RaisesUnlinked$1L",
+    "SiblingRaises$1L",
+    "BuiltRaises$1L",
+    "Unasked$1L",
     "Sibling$1L",
     "Initialized$1",
     "Renamed$1L",
@@ -2761,6 +2777,7 @@ public class GenericScopeFaults {{
         }}
         if (type instanceof GenericArrayType a) return "A(" + describe(a.getGenericComponentType()) + ")";
         if (type instanceof WildcardType w) return "W(" + bound(w) + ")";
+        if (type instanceof TypeVariable<?> v) return v + " of " + v.getGenericDeclaration();
         return type == null ? "null" : type.getTypeName();
     }}
     static String bound(WildcardType w) {{
@@ -2788,7 +2805,7 @@ public class GenericScopeFaults {{
         catch (Throwable e) {{ fault(e); }}
         try {{
             for (TypeVariable<?> v : c.getTypeParameters()) {{
-                System.out.println("T " + v);
+                System.out.println("T " + v + " of " + v.getGenericDeclaration());
                 try {{ System.out.println("B " + all(v.getBounds())); }}
                 catch (Throwable e) {{ fault(e); }}
             }}
@@ -2815,7 +2832,15 @@ public class GenericScopeFaults {{
     }
     replace_utf8(&class("Renamed$1L"), "getx", "gety");
     replace_utf8(&class("Recast$1L"), "(I)V", "(J)V");
-    for name in ["Lost", "LostI", "Lost2", "Gone", "Decl"] {
+    for name in [
+        "Lost",
+        "LostI",
+        "Lost2",
+        "LostE",
+        "LostBaseE",
+        "Gone",
+        "Decl",
+    ] {
         fs::remove_file(class(name)).expect("delete the class");
     }
     assert_class_dir_parity_all_modes(dir.path(), "GenericScopeFaults", &[], None);
@@ -3281,6 +3306,7 @@ public class Asker {{
             for (Type argument : p.getActualTypeArguments()) out += "," + describe(argument);
             return out + ")";
         }}
+        if (type instanceof TypeVariable<?> v) return v + " of " + v.getGenericDeclaration();
         return type == null ? "null" : type.getTypeName();
     }}
     static void fault(String question, Throwable e) {{
@@ -3296,7 +3322,7 @@ public class Asker {{
         catch (Throwable e) {{ fault("I", e); }}
         try {{
             String out = "T";
-            for (TypeVariable<?> variable : c.getTypeParameters()) out += " " + variable;
+            for (TypeVariable<?> variable : c.getTypeParameters()) out += " " + describe(variable);
             System.out.println(out);
         }} catch (Throwable e) {{ fault("T", e); }}
     }}
@@ -4044,6 +4070,221 @@ fn only_programs_that_ask_for_generic_types_carry_the_table() {
         "AsksVariables",
         "((Class<?>) type).getTypeParameters().length"
     )));
+}
+
+#[test]
+fn only_programs_that_ask_for_declarations_carry_method_descriptions() {
+    // `toString` of the method, as the table holds it: the units of each character.
+    let entry = b"java.lang.Object Zqzq.make()";
+    let build = |main: &str, body: &str| {
+        let source = format!(
+            "class Zqzq {{ static <T> Object make() {{ class Box<U> {{}} \
+             class Held extends Box<T> {{}} return new Held(); }} }}\n\
+             public class {main} {{ public static void main(String[] a) {{ \
+             var type = (java.lang.reflect.ParameterizedType) \
+             Zqzq.make().getClass().getGenericSuperclass(); \
+             var variable = (java.lang.reflect.TypeVariable<?>) type.getActualTypeArguments()[0]; \
+             System.out.println({body}); }} }}\n"
+        );
+        let dir = javac_sources_dir(&[(&format!("{main}.java"), &source)]);
+        let mut paths = Vec::new();
+        collect_files_with_ext(dir.path(), "class", &mut paths);
+        paths.sort();
+        let mut classes: Vec<Vec<u8>> = stdlib_classes().to_vec();
+        classes.extend(
+            paths
+                .iter()
+                .map(|path| fs::read(path).expect("read a class")),
+        );
+        let exe = dir.path().join("program");
+        compile_program_to_executable_with_opts(
+            &classes,
+            main,
+            runtime_staticlib(),
+            &exe,
+            OptConfig::all_enabled(),
+        )
+        .expect("brolgac compilation failed");
+        fs::read(&exe).expect("read the program")
+    };
+    let holds = |bytes: &[u8]| bytes.windows(entry.len()).any(|window| window == entry);
+    assert!(!holds(&build("AsksName", "variable.getName()")));
+    assert!(holds(&build(
+        "AsksDeclaration",
+        "variable.getGenericDeclaration()"
+    )));
+}
+
+#[test]
+fn a_type_variable_is_one_object_wherever_it_is_met() {
+    assert_fixture_parity_all_modes("TypeVariableIdentity", &[]);
+}
+
+#[test]
+fn a_type_variable_gives_what_declares_it() {
+    assert_fixture_parity_all_modes("GenericDeclarations", &[]);
+}
+
+/// `Method` and `Constructor` have class ids above those of arrays, which the ranges of ids that a
+/// receiver check compares with must leave out.
+#[test]
+fn arrays_implement_none_of_the_interfaces_of_the_classes_numbered_around_them() {
+    use ristretto_classfile::{
+        ClassFile,
+        attributes::Instruction::{Checkcast, Nop},
+    };
+
+    let dir = javac_class_dir(&[fixture("ArraysBesideLateClasses.java")]);
+    let class = fs::read(dir.path().join("ArraysBesideLateClasses.class")).expect("read the class");
+    let mut class = ClassFile::from_bytes(&class).expect("parse the class");
+    let (code, _) = method_code(&mut class, "name", "(Ljava/lang/Object;)Ljava/lang/String;");
+    let cast = code
+        .iter()
+        .find(|i| matches!(i, Checkcast(_)))
+        .expect("a cast to the interface")
+        .clone();
+    replace_first_instruction(
+        dir.path(),
+        "ArraysBesideLateClasses",
+        "name",
+        "(Ljava/lang/Object;)Ljava/lang/String;",
+        cast,
+        &[Nop, Nop, Nop],
+    );
+    assert_class_dir_parity_all_modes(dir.path(), "ArraysBesideLateClasses", &[], None);
+}
+
+/// The JVM reads nothing of an `InnerClasses` table that lists a class twice, whether or not it
+/// is the class's own, and still reads `EnclosingMethod`.
+#[test]
+fn a_class_listed_twice_in_inner_classes_answers_as_on_the_jvm() {
+    use ristretto_classfile::attributes::NestedClassAccessFlags;
+    let source = r#"import java.lang.reflect.*;
+class Box<T> {}
+class A {
+    static <V> Object local() { class L extends Box<V> {} return new L(); }
+    static <W> Object unnamed() { return new Box<W>() {}; }
+    static class M { class K {} class J {} }
+}
+class Z0 {}
+class Z1 {}
+public class Twice {
+    static void ask(Class<?> c) {
+        System.out.println(c.getName() + " '" + c.getSimpleName() + "' " + c.getCanonicalName()
+                + " " + c.getModifiers() + " " + c.getDeclaringClass() + " " + c.getEnclosingClass()
+                + " " + c.isLocalClass() + c.isAnonymousClass() + c.isMemberClass());
+        try {
+            var type = c.getGenericSuperclass();
+            System.out.println(type instanceof ParameterizedType p
+                    ? "" + p.getActualTypeArguments()[0] : "" + type);
+        } catch (TypeNotPresentException e) {
+            System.out.println(e.typeName() + " is not present");
+        }
+    }
+    public static void main(String[] args) {
+        ask(Z0.class);
+        ask(Z1.class);
+        ask(A.M.K.class);
+        ask(A.M.J.class);
+    }
+}
+"#;
+    let dir = javac_sources_dir(&[("Twice.java", source)]);
+    let class = |name: &str| dir.path().join(format!("{name}.class"));
+    for (placeholder, name) in [("Z0", "A$1L"), ("Z1", "A$1")] {
+        replace_utf8(&class("Twice"), placeholder, name);
+        fs::remove_file(class(placeholder)).expect("delete the placeholder");
+    }
+    // Each class file, with the class whose entry it gets twice, the second with other flags:
+    // the class's own, or in `A$M$J` the entry of the class it is declared in.
+    for (file, listed) in [
+        ("A$1L", "A$1L"),
+        ("A$1", "A$1"),
+        ("A$M$K", "A$M$K"),
+        ("A$M$J", "A$M"),
+    ] {
+        list_twice(&class(file), listed, NestedClassAccessFlags::PUBLIC);
+    }
+    assert_class_dir_parity_all_modes(dir.path(), "Twice", &[], None);
+
+    // Two equal entries, which the JVM refuses to load, build.
+    list_twice(&class("A$M"), "A$M", NestedClassAccessFlags::empty());
+    let mut paths = Vec::new();
+    collect_files_with_ext(dir.path(), "class", &mut paths);
+    paths.sort();
+    let program: Vec<Vec<u8>> = paths
+        .iter()
+        .map(|path| fs::read(path).expect("read a class"))
+        .collect();
+    let report =
+        brolgac::check_reachable_program_bytes_with_stdlib(&program, stdlib_classes(), "Twice")
+            .expect("the check runs");
+    assert!(!report.refuses_build(), "{report:?}");
+}
+
+/// Adds to the `InnerClasses` table of the class file at `path` a second entry for `listed`,
+/// with the flags of `flipped` turned over.
+fn list_twice(
+    path: &Path,
+    listed: &str,
+    flipped: ristretto_classfile::attributes::NestedClassAccessFlags,
+) {
+    use ristretto_classfile::{ClassFile, attributes::Attribute};
+    let bytes = fs::read(path).expect("read the class");
+    let mut class = ClassFile::from_bytes(&bytes).expect("parse");
+    let pool = class.constant_pool.clone();
+    let entries = class
+        .attributes
+        .iter_mut()
+        .find_map(|attribute| match attribute {
+            Attribute::InnerClasses { classes, .. } => Some(classes),
+            _ => None,
+        })
+        .expect("javac wrote the table");
+    let mut again = entries
+        .iter()
+        .find(|entry| {
+            pool.try_get_class(entry.class_info_index)
+                .expect("a class constant")
+                .to_rust_string()
+                == listed
+        })
+        .expect("the class is listed")
+        .clone();
+    again.access_flags ^= flipped;
+    entries.push(again);
+    let mut bytes = Vec::new();
+    class.to_bytes(&mut bytes).expect("serialize the class");
+    fs::write(path, bytes).expect("write the class");
+}
+
+/// Only class files of versions 46 to 60 say that a method is `strictfp`.
+#[test]
+fn a_strictfp_method_of_an_old_class_file_says_so() {
+    let source = r#"import java.lang.reflect.*;
+public class Strict {
+    static abstract class Token<T> {}
+    public strictfp synchronized <T> Object method() { return new Token<T>() {}; }
+    strictfp static <T> Object other() { return new Token<T>() {}; }
+    static void show(Object token) {
+        var type = (ParameterizedType) token.getClass().getGenericSuperclass();
+        var variable = (TypeVariable<?>) type.getActualTypeArguments()[0];
+        System.out.println(variable.getGenericDeclaration());
+    }
+    public static void main(String[] args) {
+        show(new Strict().method());
+        show(other());
+    }
+}
+"#;
+    let sources = TempDir::new().expect("temp dir");
+    let file = sources.path().join("Strict.java");
+    fs::write(&file, source).expect("write source");
+    for release in [16, 17] {
+        let classes = TempDir::new().expect("temp dir");
+        compile_java_stages_for(&[vec![file.clone()]], classes.path(), Some(release));
+        assert_class_dir_parity_all_modes(classes.path(), "Strict", &[], None);
+    }
 }
 
 /// No call reaches `Type`'s default method here, so `Class`'s table is installed without it.

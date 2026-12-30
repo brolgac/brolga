@@ -16,7 +16,6 @@ public class ReflectTypeMembers {
     }
 
     static void variables(TypeVariable<?> variable) {
-        System.out.println(variable.getGenericDeclaration());
         System.out.println(variable.getAnnotatedBounds().length);
     }
 

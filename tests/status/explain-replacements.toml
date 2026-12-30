@@ -10,10 +10,6 @@ page = "ResourceURLs"
 code = true
 
 [[replacement]]
-page = "GenericSignatures"
-code = true
-
-[[replacement]]
 page = "NioChannels"
 code = true
 

@@ -75,13 +75,6 @@ members = ["defineClass", "defineHiddenClass", "defineHiddenClassWithClassData"]
 
 [[rule]]
 bucket = "not_planned"
-reason = "the declaration of a type variable"
-record = "decision 0229"
-classes = ["java.lang.reflect.TypeVariable"]
-members = ["getGenericDeclaration"]
-
-[[rule]]
-bucket = "not_planned"
 reason = "Hijrah calendar"
 record = "PROGRESS.md, Not Planned table (decision 0163)"
 classes = [

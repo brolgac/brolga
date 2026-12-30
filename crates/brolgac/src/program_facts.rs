@@ -295,10 +295,10 @@ pub(crate) fn leads_to_fork_join(
             // A method's type variables are seen from the classes declared in it. A
             // signature that cannot be read names nothing: the JVM throws for it.
             if let Some(method) = &enclosing.method
-                && let Some(text) = metadata
+                && let Some(generic) = metadata
                     .generic_methods
                     .get(&(enclosing.class.clone(), method.clone()))
-                && let Ok(parameters) = method_type_parameters(text)
+                && let Ok(parameters) = method_type_parameters(&generic.signature)
             {
                 bound_classes(&parameters, &mut pending);
             }

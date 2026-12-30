@@ -1,4 +1,3 @@
-import java.lang.reflect.TypeVariable;
 import java.io.InputStream;
 import java.text.DateFormat;
 import java.nio.ByteBuffer;
@@ -35,14 +34,6 @@ public class ExplanationReplacements {
         System.out.println(type.getPackageName());
     }
     // END replacement: ClassMetadata
-
-    // BEGIN replacement: GenericSignatures
-    static void exampleGenericSignatures() throws Exception {
-        Class<?> declaring = ArrayList.class;
-        TypeVariable<?> element = declaring.getTypeParameters()[0];
-        System.out.println(element.getName() + " is declared by " + declaring.getSimpleName());
-    }
-    // END replacement: GenericSignatures
 
     // BEGIN replacement: ResourceURLs
     static void exampleResourceURLs() throws Exception {
@@ -275,7 +266,6 @@ public class ExplanationReplacements {
     public static void main(String[] args) throws Exception {
         exampleClassMetadata();
         exampleResourceURLs();
-        exampleGenericSignatures();
         exampleNioChannels();
         exampleConcurrencyExtras();
         exampleLoggingConfiguration();

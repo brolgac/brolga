@@ -6,7 +6,7 @@
 
 ## Decision
 
-`Class.getGenericSuperclass`, `getGenericInterfaces` and `getTypeParameters` are supported for every class. A program that reaches one of them carries, for each class, its signature's types or the exception the JVM throws for them. A program that reaches none carries no table. `TypeVariable.getGenericDeclaration` is not planned; the replacement is to start from the class whose `getTypeParameters` lists the variable.
+`Class.getGenericSuperclass`, `getGenericInterfaces` and `getTypeParameters` are supported for every class. A program that reaches one of them carries, for each class, its signature's types or the exception the JVM throws for them. A program that reaches none carries no table. [0271](0271-a-type-variable-names-what-declares-it.md) adds `TypeVariable.getGenericDeclaration`, which this decision left out.
 
 ## Context
 
@@ -18,8 +18,8 @@ Release builds. A program that asks pays about 200 KB once, then 51 B a class fo
 
 ## Consequences
 
-The cost grows with the program, which principle 15 would otherwise refuse. The owner accepted it (2026-12-25) because it is data only and costs no optimization. Generic types of members stay out with 0154. A library that calls `getGenericDeclaration` does not build. Library supertypes show in answers, so their differences are listed on the status page. Type arguments and member suffixes are read at most 100 deep, so that the compiler's walks fit a 2 MiB stack. An interface's `getGenericSuperclass` is null as documented, also where OpenJDK throws for its signature. A type variable's hash code isn't the JVM's, because its documentation gives no formula. Some damaged class files that the JVM refuses build, and `InnerClasses` entries are not checked against the outer class's.
+The cost grows with the program, which principle 15 would otherwise refuse. The owner accepted it (2026-12-25) because it is data only and costs no optimization. Generic types of members stay out with 0154. Library supertypes show in answers, so their differences are listed on the status page. Type arguments and member suffixes are read at most 100 deep, so that the compiler's walks fit a 2 MiB stack. An interface's `getGenericSuperclass` is null as documented, also where OpenJDK throws for its signature. A type variable's hash code isn't the JVM's, because its documentation gives no formula. Some damaged class files that the JVM refuses build, and `InnerClasses` entries are not checked against the outer class's.
 
 ## What would reopen it
 
-A program where the table is a material share of the binary: then a bound declared in the project file, or entries for constant classes only. A library that needs `getGenericDeclaration`.
+A program where the table is a material share of the binary: then a bound declared in the project file, or entries for constant classes only.

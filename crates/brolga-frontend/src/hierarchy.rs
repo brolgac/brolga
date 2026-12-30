@@ -11,7 +11,7 @@ use ristretto_classfile::{
 };
 
 use crate::{
-    Enclosing, FrontendError, MethodName,
+    Enclosing, FrontendError, GenericMethod, MethodName,
     descriptor::{ArrayComponent, JvmType, array_component, element_class},
     enum_shape::StoreElsewhere,
     facts::{ClassFacts, is_package_info},
@@ -412,9 +412,9 @@ pub struct ProgramMetadata {
     pub declaring_classes: FxHashMap<String, String>,
     /// Where each local and anonymous class is declared.
     pub enclosing_classes: FxHashMap<String, Enclosing>,
-    /// The signature of each method that declares type parameters, by class and by name
-    /// followed by descriptor.
-    pub generic_methods: FxHashMap<(String, MethodName), String>,
+    /// Each method that declares type parameters, or whose signature cannot be read, by class
+    /// and by name followed by descriptor.
+    pub generic_methods: FxHashMap<(String, MethodName), GenericMethod>,
     /// The classes whose `<clinit>` only stores a new instance of the class itself, which no code
     /// can observe. The lambda classes that capture nothing are these.
     unobservable_initializers: FxHashSet<String>,
@@ -469,7 +469,13 @@ const LATE_INTERFACES: &[&str] = &[
     "java/lang/reflect/Type",
     "java/lang/reflect/TypeVariable",
     "java/lang/reflect/WildcardType",
+    "java/lang/reflect/Member",
 ];
+
+/// The library class that takes its subtype ids, with its subclasses, apart from every other
+/// class's, so that a program that names none of them numbers its classes and arrays as if the
+/// library lacked them.
+pub const LATE_CLASS: &str = "java/lang/reflect/AccessibleObject";
 
 /// The interfaces every array type implements (JLS 10.8).
 pub const ARRAY_INTERFACES: &[&str] = &["java/lang/Cloneable", "java/io/Serializable"];

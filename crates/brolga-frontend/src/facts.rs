@@ -3,8 +3,10 @@
 
 use ristretto_classfile::{
     ClassAccessFlags, ClassFile, Constant, ConstantPool, FieldAccessFlags, Method,
-    MethodAccessFlags, attributes::Attribute,
+    MethodAccessFlags, attributes::Attribute, attributes::InnerClass,
 };
+
+use rustc_hash::FxHashSet;
 
 use crate::{
     FrontendError,
@@ -37,8 +39,8 @@ pub struct ClassFacts {
     pub declaring_class: Option<String>,
     /// The `EnclosingMethod` attribute of a local or anonymous class.
     pub enclosing: Option<Enclosing>,
-    /// The methods whose `Signature` declares type parameters or cannot be read, with it.
-    pub generic_methods: Vec<(MethodName, String)>,
+    /// The methods whose `Signature` declares type parameters or cannot be read.
+    pub generic_methods: Vec<(MethodName, GenericMethod)>,
     /// The other classes that `<clinit>` and the static methods name in `getstatic`,
     /// `putstatic`, `invokestatic` and `new`, sorted and without duplicates.
     pub clinit_refs: Vec<String>,
@@ -104,6 +106,14 @@ pub struct Enclosing {
     pub class: String,
     /// The enclosing method, where one is named.
     pub method: Option<MethodName>,
+}
+
+/// What a program may be told about a method with a generic signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenericMethod {
+    pub signature: String,
+    /// `ACC_STRICT`, which `toString` of a `Method` shows.
+    pub strict: bool,
 }
 
 /// A method's name and descriptor. A name may hold `(`, so the two are never joined.
@@ -279,6 +289,7 @@ impl ClassFacts {
                     signature_index, ..
                 } = attr
                 {
+                    let flags = method.access_flags;
                     let signature = cp.try_get_utf8(*signature_index)?.to_rust_string();
                     // One that declares no type parameters matters only if it cannot be read.
                     if signature.starts_with('<') || method_type_parameters(&signature).is_err() {
@@ -286,7 +297,10 @@ impl ClassFacts {
                             name: cp.try_get_utf8(method.name_index)?.to_rust_string(),
                             descriptor: cp.try_get_utf8(method.descriptor_index)?.to_rust_string(),
                         };
-                        generic_methods.push((method, signature));
+                        // Only class files of versions 46 to 60 have `ACC_STRICT` (JVMS 4.6).
+                        let strict = (46..=60).contains(&cf.version.major())
+                            && flags.contains(MethodAccessFlags::STRICT);
+                        generic_methods.push((method, GenericMethod { signature, strict }));
                     }
                 }
             }
@@ -329,22 +343,21 @@ impl ClassFacts {
                 Attribute::Signature {
                     signature_index, ..
                 } => signature = Some(cp.try_get_utf8(*signature_index)?.to_rust_string()),
-                Attribute::InnerClasses { classes, .. } => {
-                    for inner in classes {
-                        if inner.outer_class_info_index != 0
-                            && cp.try_get_class(inner.class_info_index)?.to_rust_string() == name
-                        {
-                            let outer = cp.try_get_class(inner.outer_class_info_index)?;
-                            declaring_class = Some(outer.to_rust_string());
-                        }
-                    }
-                }
                 _ => {}
             }
         }
+        let inner_classes = inner_classes(cf)?;
+        for inner in inner_classes.entries {
+            if inner.outer_class_info_index != 0
+                && cp.try_get_class(inner.class_info_index)?.to_rust_string() == name
+            {
+                let outer = cp.try_get_class(inner.outer_class_info_index)?;
+                declaring_class = Some(outer.to_rust_string());
+            }
+        }
         let clinit_refs = clinit_refs(cf, &name);
-        let modifiers = modifiers(cf, &name)?;
-        let declared_names = declared_names(cf, &name)?;
+        let modifiers = modifiers(cf, &inner_classes, &name)?;
+        let declared_names = declared_names(cf, &inner_classes, &name)?;
         let (nest_host, nest_members) = nest_of(cf)?;
         Ok(Self {
             info: ClassInfo {
@@ -437,22 +450,55 @@ fn check_descriptors(cf: &ClassFile, class: &str) -> Result<(), FrontendError> {
     Ok(())
 }
 
+/// The `InnerClasses` entries of a class file that the JVM reads.
+struct InnerClasses<'a> {
+    entries: &'a [InnerClass],
+    /// The table lists some class twice, and the JVM then reads none of it, though it still
+    /// reads `EnclosingMethod` (test `a_class_listed_twice_in_inner_classes_answers_as_on_the_jvm`).
+    ignored: bool,
+}
+
+fn inner_classes<'a>(cf: &'a ClassFile<'_>) -> Result<InnerClasses<'a>, FrontendError> {
+    for attr in &cf.attributes {
+        if let Attribute::InnerClasses { classes, .. } = attr {
+            let mut listed = FxHashSet::default();
+            for inner in classes {
+                let class = cf.constant_pool.try_get_class(inner.class_info_index)?;
+                if !listed.insert(class.to_rust_string()) {
+                    return Ok(InnerClasses {
+                        entries: &[],
+                        ignored: true,
+                    });
+                }
+            }
+            return Ok(InnerClasses {
+                entries: classes,
+                ignored: false,
+            });
+        }
+    }
+    Ok(InnerClasses {
+        entries: &[],
+        ignored: false,
+    })
+}
+
 /// What `Class.getModifiers()` reports for the class `name` that `cf` defines. A nested class's
 /// own `InnerClasses` entry holds its declared modifiers, such as `private` and `static`, which
 /// its access flags cannot express (JVMS 4.7.6).
-fn modifiers(cf: &ClassFile, name: &str) -> Result<u16, FrontendError> {
-    for attr in &cf.attributes {
-        if let Attribute::InnerClasses { classes, .. } = attr {
-            for inner in classes {
-                if cf
-                    .constant_pool
-                    .try_get_class(inner.class_info_index)?
-                    .to_rust_string()
-                    == name
-                {
-                    return Ok(inner.access_flags.bits());
-                }
-            }
+fn modifiers(
+    cf: &ClassFile,
+    inner_classes: &InnerClasses,
+    name: &str,
+) -> Result<u16, FrontendError> {
+    for inner in inner_classes.entries {
+        if cf
+            .constant_pool
+            .try_get_class(inner.class_info_index)?
+            .to_rust_string()
+            == name
+        {
+            return Ok(inner.access_flags.bits());
         }
     }
     Ok((cf.access_flags - ClassAccessFlags::SUPER).bits())
@@ -463,7 +509,11 @@ fn modifiers(cf: &ClassFile, name: &str) -> Result<u16, FrontendError> {
 /// its own is top-level. An entry with no outer class is local or anonymous, and a member of
 /// such a class has no canonical name either. javac lists every enclosing class of a nested
 /// class in that class's own attribute, so no other class file is read.
-fn declared_names(cf: &ClassFile, name: &str) -> Result<DeclaredNames, FrontendError> {
+fn declared_names(
+    cf: &ClassFile,
+    inner_classes: &InnerClasses,
+    name: &str,
+) -> Result<DeclaredNames, FrontendError> {
     struct Nested {
         class: String,
         outer: Option<String>,
@@ -471,21 +521,29 @@ fn declared_names(cf: &ClassFile, name: &str) -> Result<DeclaredNames, FrontendE
     }
     let cp = &cf.constant_pool;
     let mut entries = Vec::new();
-    for attr in &cf.attributes {
-        if let Attribute::InnerClasses { classes, .. } = attr {
-            for inner in classes {
-                entries.push(Nested {
-                    class: cp.try_get_class(inner.class_info_index)?.to_rust_string(),
-                    outer: match inner.outer_class_info_index {
-                        0 => None,
-                        index => Some(cp.try_get_class(index)?.to_rust_string()),
-                    },
-                    simple: match inner.name_index {
-                        0 => None,
-                        index => Some(cp.try_get_utf8(index)?.to_rust_string()),
-                    },
-                });
-            }
+    for inner in inner_classes.entries {
+        entries.push(Nested {
+            class: cp.try_get_class(inner.class_info_index)?.to_rust_string(),
+            outer: match inner.outer_class_info_index {
+                0 => None,
+                index => Some(cp.try_get_class(index)?.to_rust_string()),
+            },
+            simple: match inner.name_index {
+                0 => None,
+                index => Some(cp.try_get_utf8(index)?.to_rust_string()),
+            },
+        });
+    }
+    if inner_classes.ignored {
+        // With an `EnclosingMethod`, the class is anonymous to the JVM.
+        let (nesting, enclosing) = nesting(cf, false, None)?;
+        if enclosing.is_some() {
+            return Ok(DeclaredNames {
+                simple: String::new(),
+                canonical: None,
+                nesting,
+                enclosing,
+            });
         }
     }
     let Some(own) = entries.iter().find(|entry| entry.class == name) else {
