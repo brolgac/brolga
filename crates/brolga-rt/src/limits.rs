@@ -568,7 +568,11 @@ mod high_water {
             limit + MARGIN <= sp,
             "{VAR} needs a limit at least {MARGIN} bytes below the arming frame"
         );
-        let start = low + 4096;
+        // SAFETY: `sysconf` has no preconditions.
+        let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
+            .expect("the page size is positive");
+        // The lowest page can be a guard page.
+        let start = low + page;
         for addr in (start..limit).step_by(size_of::<usize>()) {
             // SAFETY: The range lies in this thread's stack, more than `MARGIN` below the
             // current frame, so no live frame uses it; the kernel maps the pages on first touch.

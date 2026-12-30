@@ -4300,31 +4300,18 @@ public final class DateTimeFormatterBuilder {
 
         @Override
         public String toString() {
-            StringBuilder sb = new StringBuilder(30);
-            sb.append("Localized(");
-            if (letter == 'Y') {
-                if (count == 1) {
-                    sb.append("WeekBasedYear");
-                } else if (count == 2) {
-                    sb.append("ReducedValue(WeekBasedYear,2,2,2000-01-01)");
-                } else {
-                    sb.append("WeekBasedYear,").append(count).append(",")
-                            .append(19).append(",")
-                            .append((count < 4) ? SignStyle.NORMAL : SignStyle.EXCEEDS_PAD);
-                }
-            } else {
-                if (letter == 'c' || letter == 'e') {
-                    sb.append("DayOfWeek");
-                } else if (letter == 'w') {
-                    sb.append("WeekOfWeekBasedYear");
-                } else if (letter == 'W') {
-                    sb.append("WeekOfMonth");
-                }
-                sb.append(",");
-                sb.append(count);
-            }
-            sb.append(")");
-            return sb.toString();
+            var field = switch (letter) {
+                case 'Y' -> switch (count) {
+                    case 1 -> "WeekBasedYear";
+                    case 2 -> "ReducedValue(WeekBasedYear,2,2,2000-01-01)";
+                    default -> "WeekBasedYear," + count + ",19," + (count < 4 ? SignStyle.NORMAL : SignStyle.EXCEEDS_PAD);
+                };
+                case 'c', 'e' -> "DayOfWeek," + count;
+                case 'w' -> "WeekOfWeekBasedYear," + count;
+                case 'W' -> "WeekOfMonth," + count;
+                default -> "," + count;
+            };
+            return "Localized(" + field + ")";
         }
     }
 

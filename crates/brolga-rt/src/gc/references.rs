@@ -504,7 +504,9 @@ pub unsafe extern "C" fn jrt_reference_init(
         if !reserve() {
             let mut reserved = false;
             for pressure in 1..=PRESSURE_STEPS {
-                let clearing = pressure == PRESSURE_STEPS || with_gc(|s| s.heap_max == usize::MAX);
+                // Without a soft reference the smaller steps free nothing more.
+                let clearing = pressure == PRESSURE_STEPS
+                    || with_gc(|s| s.heap_max == usize::MAX || !s.references.has_soft);
                 if clearing {
                     collect_clearing_soft();
                 } else {

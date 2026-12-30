@@ -1,17 +1,16 @@
-//! Reads the JSpecify null annotations from class files: which code is marked, and what each
-//! field, parameter and return is declared as. Nothing here refuses a program. An annotation
-//! that fits nowhere, by its index, its type path or its bound, is counted and ignored, and what
-//! it may have meant is unspecified. The checker reads these; the optimizer never trusts them.
-//!
-//! A mark on a module has no effect, as for a class path on a JVM.
+//! Reads the null annotations from class files: which code is marked, and what each field,
+//! parameter and return is declared as. Marks and `@NonNull` are JSpecify's; `@Nullable` is any
+//! annotation of that simple name. Nothing here refuses a program. An annotation that fits
+//! nowhere, by its index, its type path or its bound, is counted and ignored, and what it may
+//! have meant is unspecified. The checker reads these; the optimizer never trusts them.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ristretto_classfile::{
     ClassAccessFlags, ClassFile, Constant, FieldAccessFlags, Method, MethodAccessFlags,
     attributes::{
-        Attribute, MethodParameterAccessFlags, NestedClassAccessFlags, TargetPath, TargetType,
-        TypeAnnotation,
+        Annotation, Attribute, Instruction, MethodParameterAccessFlags, NestedClassAccessFlags,
+        TargetPath, TargetType, TypeAnnotation,
     },
 };
 
@@ -29,7 +28,6 @@ use crate::{
 const PACKAGE: &str = "Lorg/jspecify/annotations/";
 const NULL_MARKED: &str = "Lorg/jspecify/annotations/NullMarked;";
 const NULL_UNMARKED: &str = "Lorg/jspecify/annotations/NullUnmarked;";
-const NULLABLE: &str = "Lorg/jspecify/annotations/Nullable;";
 const NON_NULL: &str = "Lorg/jspecify/annotations/NonNull;";
 
 /// The kinds of step in the path of a type annotation (JVMS 4.7.20.2).
@@ -85,6 +83,8 @@ pub struct MethodNullness {
     /// Whether the method has code that somebody wrote or `javac` wrote for a declaration or a
     /// lambda, and the build can reach it.
     pub counted: bool,
+    /// Whether it is in generated code, where nothing is reported.
+    pub generated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -105,6 +105,53 @@ pub struct ClassNullness {
 pub struct NullTables {
     /// By internal name.
     pub classes: BTreeMap<String, ClassNullness>,
+}
+
+/// Whether `descriptor`, an annotation's, names one with the simple name `wanted`, at the top
+/// level or nested in a class.
+fn is_named(descriptor: &[u8], wanted: &str) -> bool {
+    descriptor
+        .strip_prefix(b"L")
+        .and_then(|name| name.strip_suffix(b";"))
+        .and_then(|name| name.strip_suffix(wanted.as_bytes()))
+        .is_some_and(|before| matches!(before.last(), None | Some(b'/' | b'$')))
+}
+
+/// Whether `annotation` of `cf` has the simple name `wanted`.
+fn annotation_is(cf: &ClassFile, annotation: &Annotation, wanted: &str) -> bool {
+    cf.constant_pool
+        .try_get_utf8(annotation.type_index)
+        .is_ok_and(|kind| is_named(kind.as_bytes(), wanted))
+}
+
+/// The annotations on a declaration, the ones kept for run time and the ones that aren't.
+fn declaration_annotations(attributes: &[Attribute]) -> impl Iterator<Item = &Annotation> {
+    attributes
+        .iter()
+        .filter_map(|attribute| match attribute {
+            Attribute::RuntimeVisibleAnnotations { annotations, .. }
+            | Attribute::RuntimeInvisibleAnnotations { annotations, .. } => Some(annotations),
+            _ => None,
+        })
+        .flatten()
+}
+
+/// The types of the annotations named `Nullable` among `annotations`.
+fn nullables<'a>(
+    cf: &'a ClassFile,
+    annotations: impl Iterator<Item = &'a Annotation>,
+) -> Vec<&'a [u8]> {
+    annotations
+        .filter_map(|annotation| {
+            let kind = cf.constant_pool.try_get_utf8(annotation.type_index).ok()?;
+            is_named(kind.as_bytes(), "Nullable").then_some(kind.as_bytes())
+        })
+        .collect()
+}
+
+/// Whether the declaration says that its code was generated.
+fn is_generated(cf: &ClassFile, attributes: &[Attribute]) -> bool {
+    declaration_annotations(attributes).any(|annotation| annotation_is(cf, annotation, "Generated"))
 }
 
 /// Class files by the name of their class.
@@ -134,6 +181,8 @@ struct Written {
 struct Note<'a> {
     /// Whether it is `@Nullable` and not `@NonNull`; `None` where its type cannot be read.
     nullable: Option<bool>,
+    /// The annotation's type, where it can be read.
+    kind: Option<&'a [u8]>,
     target: &'a TargetType,
     path: &'a [TargetPath],
 }
@@ -158,12 +207,15 @@ struct Member {
     synthetic: bool,
     lambda: bool,
     has_code: bool,
+    /// Whether it is annotated `Generated`, or is a lambda's body in a method that is.
+    generated: bool,
 }
 
 #[derive(Debug)]
 struct Class {
     name: String,
     mark: Option<bool>,
+    generated: bool,
     outer: Option<String>,
     enclosing: Option<(String, Option<MethodName>)>,
     synthetic: bool,
@@ -195,14 +247,17 @@ fn mark(cf: &ClassFile, attributes: &[Attribute], ignored: &mut usize) -> Option
     (marked != unmarked).then_some(marked)
 }
 
-fn notes<'a>(cf: &ClassFile, attributes: &'a [Attribute]) -> Vec<Note<'a>> {
+fn notes<'a>(cf: &'a ClassFile, attributes: &'a [Attribute]) -> Vec<Note<'a>> {
     let mut notes = Vec::new();
     for attribute in attributes {
-        let Attribute::RuntimeVisibleTypeAnnotations {
-            type_annotations, ..
-        } = attribute
-        else {
-            continue;
+        let (type_annotations, visible) = match attribute {
+            Attribute::RuntimeVisibleTypeAnnotations {
+                type_annotations, ..
+            } => (type_annotations, true),
+            Attribute::RuntimeInvisibleTypeAnnotations {
+                type_annotations, ..
+            } => (type_annotations, false),
+            _ => continue,
         };
         for TypeAnnotation {
             target_type,
@@ -211,14 +266,17 @@ fn notes<'a>(cf: &ClassFile, attributes: &'a [Attribute]) -> Vec<Note<'a>> {
             ..
         } in type_annotations
         {
-            let nullable = match cf.constant_pool.try_get_utf8(*type_index) {
-                Ok(kind) if *kind == NULLABLE => Some(true),
-                Ok(kind) if *kind == NON_NULL => Some(false),
+            let (nullable, kind) = match cf.constant_pool.try_get_utf8(*type_index) {
+                Ok(kind) if is_named(kind.as_bytes(), "Nullable") => {
+                    (Some(true), Some(kind.as_bytes()))
+                }
+                Ok(kind) if visible && *kind == NON_NULL => (Some(false), Some(kind.as_bytes())),
                 Ok(_) => continue,
-                Err(_) => None,
+                Err(_) => (None, None),
             };
             notes.push(Note {
                 nullable,
+                kind,
                 target: target_type,
                 path: type_path,
             });
@@ -371,11 +429,13 @@ impl Walk<'_> {
         }
     }
 
-    /// What `notes` say of `ty`, `None` for a primitive.
+    /// What `notes`, the type annotations, and `declared`, the types of the `Nullable`
+    /// annotations on the declaration, say of `ty`. `None` for a primitive.
     fn written<'n>(
         &self,
         ty: &ReferenceType,
         notes: impl Iterator<Item = &'n Note<'n>>,
+        declared: &[&[u8]],
         ignored: &mut usize,
     ) -> Option<Written> {
         let (levels, variable) = match ty {
@@ -393,9 +453,14 @@ impl Walk<'_> {
         };
         let mut found = vec![(false, false); levels];
         let mut unspecified = false;
+        // Where each `@Nullable` of the type landed.
+        let mut landed = Vec::new();
         for note in notes {
             match (note.nullable, self.level(ty, note.path)) {
                 (Some(nullable), Ok(level)) => {
+                    if let (true, Some(kind), Some(level)) = (nullable, note.kind, level) {
+                        landed.push((kind, level));
+                    }
                     // An annotation on a primitive says nothing.
                     if let Some((is_nullable, is_non_null)) =
                         level.and_then(|level| found.get_mut(level))
@@ -408,6 +473,22 @@ impl Walk<'_> {
                     *ignored += 1;
                     unspecified = true;
                 }
+            }
+        }
+        // A declaration's annotation is about the declared reference. `javac` writes one that
+        // may stand on a type too to both places, and on an array type it then stands on the
+        // element. Which of the two was meant can't be told, so neither is said anything of.
+        for &kind in declared {
+            let on_type = || landed.iter().filter(move |(of, _)| *of == kind);
+            let elsewhere = on_type().next().is_some() && on_type().all(|&(_, level)| level > 0);
+            if elsewhere {
+                for level in std::iter::once(0).chain(on_type().map(|&(_, level)| level)) {
+                    if let Some(said) = found.get_mut(level) {
+                        *said = (true, true);
+                    }
+                }
+            } else if let Some(said) = found.first_mut() {
+                said.0 = true;
             }
         }
         (levels > 0).then_some(Written {
@@ -479,7 +560,7 @@ pub(crate) fn local_arrays(
                             local: &local,
                             generic: false,
                         };
-                        walk.written(&erased(&ty), notes.into_iter(), &mut 0)
+                        walk.written(&erased(&ty), notes.into_iter(), &[], &mut 0)
                             .and_then(|written| {
                                 (!written.unspecified).then(|| {
                                     written
@@ -606,7 +687,7 @@ fn variables(
                     && usize::from(*type_parameter_index) == index
                     && slot(parameter, *bound_index) == Some(position))
             });
-            bounds.extend(walk.written(bound, on_bound, ignored));
+            bounds.extend(walk.written(bound, on_bound, &[], ignored));
         }
         out.push(Variable {
             name: parameter.name.clone(),
@@ -894,7 +975,8 @@ impl Class {
             let on_field = found
                 .iter()
                 .filter(|n| matches!(n.target, TargetType::Empty { target_type: 0x13 }));
-            let mut written = walk.written(&ty, on_field, &mut ignored);
+            let declared = nullables(cf, declaration_annotations(&field.attributes));
+            let mut written = walk.written(&ty, on_field, &declared, &mut ignored);
             if let Some(written) = &mut written {
                 written.unspecified |= strays > 0;
             }
@@ -960,7 +1042,7 @@ impl Class {
                         local,
                         generic: false,
                     };
-                    let mut written = walk.written(&erased(ty), std::iter::empty(), &mut 0)?;
+                    let mut written = walk.written(&erased(ty), std::iter::empty(), &[], &mut 0)?;
                     written.unspecified = true;
                     Some(written)
                 };
@@ -973,6 +1055,7 @@ impl Class {
                     synthetic,
                     lambda,
                     has_code,
+                    generated: false,
                 });
                 continue;
             }
@@ -1044,6 +1127,44 @@ impl Class {
                 &mut ignored,
             );
 
+            // The declaration annotations of the parameters. A table has an entry for each
+            // parameter of the descriptor, or, as `javac` writes it, for each that the
+            // source declares, which the `Signature` counts where nothing else does. One of
+            // another length says nothing of where its entries go.
+            let tables: Vec<_> = method
+                .attributes
+                .iter()
+                .filter_map(|attribute| match attribute {
+                    Attribute::RuntimeVisibleParameterAnnotations {
+                        parameter_annotations,
+                        ..
+                    }
+                    | Attribute::RuntimeInvisibleParameterAnnotations {
+                        parameter_annotations,
+                        ..
+                    } => Some(parameter_annotations),
+                    _ => None,
+                })
+                .collect();
+            let written = signature.as_ref().map(|s| s.parameters.len());
+            // Where an entry of a table of `length` stands for the parameter at `position` of
+            // the descriptor, the `index`th that the source declares.
+            let entry = |length: usize, position: usize, index: Option<usize>| {
+                if length == declared.len() {
+                    index
+                } else if length == count {
+                    Some(position)
+                } else {
+                    index.filter(|&i| Some(length) == written && i < length)
+                }
+            };
+            let lost = tables.iter().any(|table| {
+                table.len() != declared.len()
+                    && Some(table.len()) != written
+                    && table.len() != count
+                    && !nullables(cf, table.iter().flat_map(|entry| &entry.annotations)).is_empty()
+            });
+
             let mut parameters = vec![None; count];
             for (position, ty) in erasure.params.iter().enumerate() {
                 let index = declared.iter().position(|&p| p == position);
@@ -1071,14 +1192,26 @@ impl Class {
                 if captured {
                     ignored += on_parameter.clone().count();
                 }
+                let annotated: Vec<&[u8]> = tables
+                    .iter()
+                    .filter_map(|table| {
+                        let at = entry(table.len(), position, index)?;
+                        Some(nullables(cf, table[at].annotations.iter()))
+                    })
+                    .flatten()
+                    .collect();
                 let written = if captured {
-                    walk.written(ty, std::iter::empty(), &mut ignored)
+                    walk.written(ty, std::iter::empty(), &[], &mut ignored)
                 } else {
-                    walk.written(ty, on_parameter, &mut ignored)
+                    walk.written(ty, on_parameter, &annotated, &mut ignored)
                 };
                 parameters[position] = written.map(|mut written| {
-                    written.unspecified |=
-                        index.is_none() || captured || unknown_captures || past > 0 || strays > 0;
+                    written.unspecified |= index.is_none()
+                        || captured
+                        || unknown_captures
+                        || past > 0
+                        || strays > 0
+                        || lost;
                     written
                 });
             }
@@ -1100,7 +1233,8 @@ impl Class {
                     let ty = generic
                         .filter(|generic| same_kind(generic, ty))
                         .unwrap_or(&fallback);
-                    let written = walk.written(ty, on_return, &mut ignored);
+                    let declared = nullables(cf, declaration_annotations(&method.attributes));
+                    let written = walk.written(ty, on_return, &declared, &mut ignored);
                     written.map(|mut written| {
                         written.unspecified |= strays > 0;
                         written
@@ -1117,12 +1251,15 @@ impl Class {
                 synthetic,
                 lambda,
                 has_code,
+                generated: is_generated(cf, &method.attributes),
             });
         }
+        spread_generated(cf, &name, &mut methods)?;
 
         Ok(Self {
             mark: mark(cf, &cf.attributes, &mut ignored),
             synthetic: cf.access_flags.contains(ClassAccessFlags::SYNTHETIC),
+            generated: is_generated(cf, &cf.attributes),
             name,
             outer,
             enclosing,
@@ -1137,6 +1274,83 @@ impl Class {
     fn method(&self, name: &MethodName) -> Option<&Member> {
         self.methods.iter().find(|m| m.name == *name)
     }
+}
+
+/// Marks the bodies of the lambdas that the generated `methods` of the class `class` make, and
+/// of the lambdas in those: the ones whose method handle such a method's code names.
+fn spread_generated(
+    cf: &ClassFile,
+    class: &str,
+    methods: &mut [Member],
+) -> Result<(), FrontendError> {
+    let mut pending: Vec<usize> = (0..methods.len())
+        .filter(|&at| methods[at].generated)
+        .collect();
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let cp = &cf.constant_pool;
+    let Some(bootstraps) = cf.attributes.iter().find_map(|a| match a {
+        Attribute::BootstrapMethods { methods, .. } => Some(methods),
+        _ => None,
+    }) else {
+        return Ok(());
+    };
+    // `methods` has one entry for each of the class file's, in order.
+    while let Some(at) = pending.pop() {
+        let code = cf.methods[at].attributes.iter().find_map(|a| match a {
+            Attribute::Code { code, .. } => Some(code),
+            _ => None,
+        });
+        for instruction in code.into_iter().flatten() {
+            let Instruction::Invokedynamic(index) = instruction else {
+                continue;
+            };
+            let Some(Constant::InvokeDynamic {
+                bootstrap_method_attr_index,
+                ..
+            }) = cp.get(*index)
+            else {
+                continue;
+            };
+            let Some(bootstrap) = bootstraps.get(usize::from(*bootstrap_method_attr_index)) else {
+                continue;
+            };
+            for &argument in &bootstrap.arguments {
+                let Some(&Constant::MethodHandle {
+                    reference_index, ..
+                }) = cp.get(argument)
+                else {
+                    continue;
+                };
+                let (owner, name_and_type) = match cp.get(reference_index) {
+                    Some(&Constant::MethodRef {
+                        class_index,
+                        name_and_type_index,
+                    })
+                    | Some(&Constant::InterfaceMethodRef {
+                        class_index,
+                        name_and_type_index,
+                    }) => (class_index, name_and_type_index),
+                    _ => continue,
+                };
+                if cp.try_get_class(owner)?.to_rust_string() != class {
+                    continue;
+                }
+                let (name, descriptor) = cp.try_get_name_and_type(name_and_type)?;
+                let name = cp.try_get_utf8(*name)?.to_rust_string();
+                let descriptor = cp.try_get_utf8(*descriptor)?.to_rust_string();
+                if let Some(body) = methods.iter().position(|m| {
+                    m.lambda && m.name.name == name && m.name.descriptor == descriptor
+                }) && !methods[body].generated
+                {
+                    methods[body].generated = true;
+                    pending.push(body);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The name of the method that the lambda body `name` is written in: `lambda$m$0` is in `m`, and
@@ -1166,6 +1380,8 @@ fn lambda_hosts<'c>(class: &'c Class, name: &str) -> impl Iterator<Item = &'c Me
 /// The marks and type variables of a program's classes, and what encloses each.
 struct Program<'a> {
     classes: &'a BTreeMap<String, Class>,
+    /// The classes of a folder or jar whose `module-info.class` is marked.
+    module_marked: &'a BTreeSet<String>,
 }
 
 impl<'a> Program<'a> {
@@ -1202,7 +1418,15 @@ impl<'a> Program<'a> {
         self.classes
             .get(&package)
             .and_then(|info| info.mark)
-            .unwrap_or(false)
+            .unwrap_or_else(|| self.module_marked.contains(&class.name))
+    }
+
+    /// Whether `method` of `class` is generated code, or written inside some.
+    fn generated(&self, class: &'a Class, method: &'a Member) -> bool {
+        method.generated
+            || self
+                .scopes(class)
+                .any(|(scope, between)| scope.generated || between.is_some_and(|m| m.generated))
     }
 
     fn method_marked(&self, class: &'a Class, method: &'a Member) -> bool {
@@ -1302,6 +1526,15 @@ impl<'a> Program<'a> {
     }
 }
 
+/// Whether the `module-info.class` in `bytes` is marked `@NullMarked`. One that cannot be read
+/// marks nothing, and neither does an ordinary class under that name.
+pub fn marks_module(bytes: &[u8]) -> bool {
+    ClassFile::from_slice(bytes).is_ok_and(|cf| {
+        cf.access_flags.contains(ClassAccessFlags::MODULE)
+            && mark(&cf, &cf.attributes, &mut 0) == Some(true)
+    })
+}
+
 /// The tables of a program: `files` are its class files, the standard library's left out.
 /// `reached` holds the symbols of the methods the build can reach, or is `None` for all of them.
 /// `own` says whether a class is in the project. `None` when no class has an annotation.
@@ -1309,8 +1542,9 @@ pub(crate) fn tables(
     files: &[&ClassFile],
     reached: Option<&dyn Fn(&str) -> bool>,
     own: &dyn Fn(&str) -> bool,
+    module_marked: &BTreeSet<String>,
 ) -> Result<Option<NullTables>, FrontendError> {
-    if !files.iter().any(|cf| names_annotations(cf)) {
+    if module_marked.is_empty() && !files.iter().any(|cf| names_annotations(cf)) {
         return Ok(None);
     }
     let mut by_name = BTreeMap::new();
@@ -1323,7 +1557,7 @@ pub(crate) fn tables(
     for (name, cf) in &by_name {
         classes.insert(name.clone(), Class::read(cf, &by_name)?);
     }
-    if !classes.values().any(has_annotation) {
+    if module_marked.is_empty() && !classes.values().any(has_annotation) {
         return Ok(None);
     }
 
@@ -1338,7 +1572,10 @@ pub(crate) fn tables(
     };
     let wanted = reachable_classes(&by_name, &classes, &reaches, reached.is_none())?;
 
-    let program = Program { classes: &classes };
+    let program = Program {
+        classes: &classes,
+        module_marked,
+    };
     let mut tables = NullTables::default();
     for name in &wanted {
         let class = &classes[name];
@@ -1381,6 +1618,7 @@ pub(crate) fn tables(
                         .collect(),
                     returns: method.returns.as_ref().map(declare),
                     counted: judged && method.has_code && reaches(name, &method.name),
+                    generated: program.generated(class, method),
                 },
             );
         }

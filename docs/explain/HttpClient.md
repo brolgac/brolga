@@ -1,8 +1,8 @@
 # HttpClient
 
-`HttpClient.send` and `sendAsync` work for `http` addresses, but `WebSocket` does not exist yet. `https` is not supported yet either: the program builds, and `send` and `sendAsync` fail with an `IOException`.
+`HttpClient` works for `http` addresses, and on Linux for `https` ones too. `WebSocket` and `HttpClient.Builder.localAddress` do not exist yet.
 
-For an `https` address, send to a proxy on the loopback address that adds TLS.
+For `https`, the machine that runs the program needs OpenSSL 3 or 4. See `brolgac --explain TLS`. On macOS, send to a proxy on the loopback address that adds TLS.
 
 ```java
 static void exampleHttpClient() throws Exception {

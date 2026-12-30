@@ -751,6 +751,12 @@ fn unbounded_queues_match_openjdk() {
     assert_fixture_parity_all_modes("UnboundedQueueMethods", &[]);
 }
 
+/// Eleven queues and ten ways out: what was taken out can be collected.
+#[test]
+fn queues_hold_no_element_that_was_taken_out() {
+    assert_fixture_parity_all_modes("QueueReleases", &[]);
+}
+
 /// What scheduled tasks and the delayed tasks of a fork/join pool do where it is not what the JVM
 /// does.
 #[test]

@@ -8,8 +8,8 @@ use std::{
     process::Command,
 };
 
-use brolga_frontend::{CodeStatus, Declared, NullTables, Nullness};
-use brolgac::{CheckReport, CompilerError};
+use brolga_frontend::{CodeStatus, Declared, KnownFacts, NullTables, Nullness};
+use brolgac::{CheckReport, CheckSections, CompilerError, project::NullSafetyLevel};
 use ristretto_classfile::{ClassFile, attributes::Attribute};
 use tempfile::TempDir;
 
@@ -20,6 +20,9 @@ use super::common::{
 
 #[path = "null_places.rs"]
 mod places;
+
+#[path = "null_rules.rs"]
+mod rules;
 
 // ---- class files -------------------------------------------------------------------------
 
@@ -71,9 +74,46 @@ fn binaries(dir: &Path) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// The whole-input check with `level = "error"`, so that what it reports refuses the program.
+fn check_strict(
+    classes: &[Vec<u8>],
+    stdlib: &[Vec<u8>],
+    packages: Option<&[String]>,
+) -> Result<CheckReport, CompilerError> {
+    brolgac::check::check_whole_program_with_null_safety(
+        classes,
+        KnownFacts::default(),
+        stdlib,
+        packages,
+        NullSafetyLevel::Error,
+    )
+}
+
+/// The same for what `entry`'s `main` reaches.
+fn check_from_main(
+    classes: &[Vec<u8>],
+    stdlib: &[Vec<u8>],
+    entry: &str,
+) -> Result<CheckReport, CompilerError> {
+    check_from_main_knowing(classes, KnownFacts::default(), stdlib, entry)
+}
+
+fn check_from_main_knowing(
+    classes: &[Vec<u8>],
+    known: KnownFacts,
+    stdlib: &[Vec<u8>],
+    entry: &str,
+) -> Result<CheckReport, CompilerError> {
+    let sections = CheckSections {
+        null_safety_level: NullSafetyLevel::Error,
+        ..CheckSections::default()
+    };
+    brolgac::check_reachable_program_with_sections(classes, known, stdlib, entry, sections)
+}
+
 fn check_whole(classes: &[Vec<u8>], packages: &[&str]) -> Result<CheckReport, CompilerError> {
     let packages: Vec<String> = packages.iter().map(|&p| p.to_owned()).collect();
-    brolgac::check_whole_program_with_packages(classes, &[], Some(&packages))
+    check_strict(classes, &[], Some(&packages))
 }
 
 fn tables_of(classes: &[Vec<u8>]) -> NullTables {
@@ -767,6 +807,8 @@ impl Oracle<'_> {
                         parameters,
                         returns,
                         counted: judged && member.has_code,
+                        // No fixture here is annotated `Generated`.
+                        generated: false,
                     },
                 );
             }
@@ -1166,25 +1208,6 @@ fn an_annotation_that_fits_nowhere_builds_and_leaves_its_place_unspecified() {
 
 // ---- what a user sees --------------------------------------------------------------------
 
-fn run_check(dir: &Path, arguments: &[&str]) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_brolgac"))
-        .current_dir(dir)
-        .args(arguments)
-        .arg("--check")
-        .arg("--stdlib")
-        .arg(stdlib_dir())
-        .arg("--runtime")
-        .arg(runtime_staticlib())
-        .output()
-        .expect("brolgac runs");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).expect("UTF-8")
-}
-
 /// A marked main package with a lambda, an unmarked package below it, a marked library and an
 /// unmarked method nobody calls.
 fn counted_program() -> TempDir {
@@ -1280,64 +1303,11 @@ fn a_program_without_annotations_has_no_null_safety_block() {
     )
     .expect("writes");
     let out = compile(&[source], &[]);
-    let report = brolgac::check_reachable_program_bytes_with_stdlib(
-        &binaries(out.path()),
-        stdlib_classes(),
-        "Main",
-    )
-    .expect("the check runs");
+    let report =
+        check_from_main(&binaries(out.path()), stdlib_classes(), "Main").expect("the check runs");
     assert_eq!(report.null_tables, None);
     assert!(!report.format_json().contains("null_safety"));
     assert!(!report.format_text().contains("Null safety"));
-}
-
-#[test]
-fn a_mark_on_a_module_in_a_jar_marks_nothing() {
-    let dir = TempDir::new().expect("a temporary folder");
-    let mut sources = Vec::new();
-    collect_files_with_ext(
-        &workspace_root().join("tests/annotations"),
-        "java",
-        &mut sources,
-    );
-    for (name, text) in [
-        (
-            "module-info.java",
-            "@org.jspecify.annotations.NullMarked module m { }",
-        ),
-        (
-            "app/Main.java",
-            "package app; public class Main {
-                 static @org.jspecify.annotations.Nullable String held;
-                 public static void main(String[] args) { held.length(); } }",
-        ),
-    ] {
-        let path = dir.path().join("src").join(name);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
-        fs::write(&path, text).expect("writes");
-        sources.push(path);
-    }
-    let classes = dir.path().join("classes");
-    let javac = javac_command()
-        .arg("-d")
-        .arg(&classes)
-        .args(&sources)
-        .cached_output()
-        .expect("javac runs");
-    assert!(
-        javac.status.success(),
-        "{}",
-        String::from_utf8_lossy(&javac.stderr)
-    );
-    assert!(classes.join("module-info.class").is_file());
-    let jar = Command::new("jar")
-        .current_dir(dir.path())
-        .args(["--create", "--file", "m.jar", "-C", "classes", "."])
-        .status()
-        .expect("jar runs");
-    assert!(jar.success());
-    let report = run_check(dir.path(), &["-cp", "m.jar", "--main", "app.Main"]);
-    assert!(!report.contains("Null safety"), "{report}");
 }
 
 #[test]
@@ -1351,12 +1321,8 @@ fn flow_checks_each_condition_and_each_sink_on_original_bytecode() {
         &["-g"],
     );
     let packages = [String::new()];
-    let report = brolgac::check_whole_program_with_packages(
-        &binaries(out.path()),
-        stdlib_classes(),
-        Some(&packages),
-    )
-    .expect("check runs");
+    let report =
+        check_strict(&binaries(out.path()), stdlib_classes(), Some(&packages)).expect("check runs");
     for class in &report.program_classes {
         for method in &class.methods {
             let nulls: Vec<_> = method
@@ -1601,6 +1567,29 @@ fn mark_capture_field_synthetic(dir: &Path) -> usize {
     count
 }
 
+/// The stand-ins for Guava's classes, written under `dir`.
+fn support_sources(dir: &Path) -> Vec<PathBuf> {
+    brolga_fuzz::nullflow::SUPPORT
+        .iter()
+        .map(|(name, text)| {
+            let path = dir.join(name);
+            fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
+            fs::write(&path, text).expect("source writes");
+            path
+        })
+        .collect()
+}
+
+fn class_names(classes: &[Vec<u8>]) -> BTreeSet<String> {
+    classes
+        .iter()
+        .map(|bytes| {
+            let cf = ClassFile::from_slice(bytes).expect("a class file");
+            cf.class_name().expect("a name").to_rust_string()
+        })
+        .collect()
+}
+
 #[test]
 fn flow_acceptance_oracle_runs_marked_random_programs_on_the_jvm() {
     let mut accepted = 0;
@@ -1608,8 +1597,11 @@ fn flow_acceptance_oracle_runs_marked_random_programs_on_the_jvm() {
     for seed in 0..brolga_fuzz::nullflow::SEEDS {
         let dir = TempDir::new().expect("temporary folder");
         let source = dir.path().join("Main.java");
-        fs::write(&source, brolga_fuzz::nullflow::generate(seed)).expect("source writes");
-        let out = compile(&[source], &[]);
+        let text = brolga_fuzz::nullflow::generate(seed);
+        fs::write(&source, &text).expect("source writes");
+        let mut sources = support_sources(dir.path());
+        sources.push(source.clone());
+        let out = compile(&sources, &[]);
         if seed == 97 {
             let before = crate::oracle::java()
                 .arg("-cp")
@@ -1666,14 +1658,39 @@ fn flow_acceptance_oracle_runs_marked_random_programs_on_the_jvm() {
             );
             equivalent_variants += 1;
         }
-        let report = brolgac::check_reachable_program_bytes_with_stdlib(
-            &binaries(out.path()),
-            stdlib_classes(),
-            "Main",
-        )
-        .expect("check runs");
+        let report =
+            check_from_main(&binaries(out.path()), stdlib_classes(), "Main").expect("check runs");
+        // A module's mark is the class's own, so it gives the same verdict.
+        if seed >= 183 {
+            fs::write(
+                &source,
+                text.replace("@NullMarked public class", "public class"),
+            )
+            .expect("source writes");
+            let unmarked = compile(&sources, &[]);
+            let classes = binaries(unmarked.path());
+            let names = class_names(&classes)
+                .into_iter()
+                .filter(|name| !name.starts_with("com/google/"))
+                .collect();
+            let by_module = check_from_main_knowing(
+                &classes,
+                KnownFacts::default().marked_by_module(names),
+                stdlib_classes(),
+                "Main",
+            )
+            .expect("check runs");
+            assert_eq!(
+                by_module.refuses_build(),
+                report.refuses_build(),
+                "seed {seed} under a module's mark"
+            );
+        }
         // These are about calls: each is refused, and each does throw.
-        if seed >= 117 {
+        let wrong_assert = brolga_fuzz::nullflow::WRONG_ASSERTS.contains(&seed);
+        if wrong_assert {
+            assert!(!report.refuses_build(), "seed {seed} is refused");
+        } else if seed >= 117 {
             assert!(report.refuses_build(), "seed {seed} is accepted");
             let run = crate::oracle::java()
                 .arg("-cp")
@@ -1689,18 +1706,33 @@ fn flow_acceptance_oracle_runs_marked_random_programs_on_the_jvm() {
         }
         if !report.refuses_build() {
             accepted += 1;
-            let run = crate::oracle::java()
-                .arg("-cp")
-                .arg(out.path())
-                .arg("Main")
-                .output()
-                .expect("JVM runs");
-            assert!(
-                !String::from_utf8_lossy(&run.stderr).contains("NullPointerException"),
-                "accepted seed {seed} throws NPE: {}\n{}",
-                String::from_utf8_lossy(&run.stderr),
-                brolga_fuzz::nullflow::generate(seed)
-            );
+            let run = |options: &[&str]| {
+                let run = crate::oracle::java()
+                    .args(options)
+                    .arg("-cp")
+                    .arg(out.path())
+                    .arg("Main")
+                    .output()
+                    .expect("JVM runs");
+                String::from_utf8_lossy(&run.stderr).into_owned()
+            };
+            let stderr = run(&[]);
+            if wrong_assert {
+                assert!(
+                    stderr.contains("NullPointerException"),
+                    "seed {seed} doesn't throw: {stderr}"
+                );
+                let asserting = run(&["-ea"]);
+                assert!(
+                    asserting.contains("java.lang.AssertionError"),
+                    "seed {seed} with -ea: {asserting}"
+                );
+            } else {
+                assert!(
+                    !stderr.contains("NullPointerException"),
+                    "accepted seed {seed} throws NPE: {stderr}\n{text}"
+                );
+            }
         }
     }
     eprintln!(
@@ -1736,12 +1768,8 @@ fn flow_reports_exactly_the_three_documented_example_uses() {
         let source = dir.path().join(format!("{name}.java"));
         fs::write(&source, text).expect("source writes");
         let out = compile(&[source], &[]);
-        let report = brolgac::check_reachable_program_bytes_with_stdlib(
-            &binaries(out.path()),
-            stdlib_classes(),
-            name,
-        )
-        .expect("check runs");
+        let report =
+            check_from_main(&binaries(out.path()), stdlib_classes(), name).expect("check runs");
         let nulls: Vec<_> = report
             .program_classes
             .iter()
@@ -1867,12 +1895,8 @@ fn flow_follows_visibility_bridge_declarations() {
         &[root.join("base/Shown.java"), root.join("app/Main.java")],
         &[],
     );
-    let report = brolgac::check_reachable_program_bytes_with_stdlib(
-        &binaries(out.path()),
-        stdlib_classes(),
-        "app/Main",
-    )
-    .expect("check runs");
+    let report =
+        check_from_main(&binaries(out.path()), stdlib_classes(), "app/Main").expect("check runs");
     let nulls: Vec<_> = report
         .program_classes
         .iter()
@@ -1985,11 +2009,36 @@ fn flow_accepts_three_thousand_guarded_random_programs() {
             .collect::<String>();
         fs::write(&runner, format!("public class GuardedBatch {{ public static void main(String[] args) {{ {calls} }} }}")).expect("runner writes");
         sources.push(runner);
+        sources.extend(support_sources(dir.path()));
+        // Every tenth batch is marked by a module in place of its classes' own marks.
+        let by_module = batch % 10 == 9;
+        if by_module {
+            for seed in batch * 100..(batch + 1) * 100 {
+                let path = dir.path().join(format!("Safe{seed}.java"));
+                let text = fs::read_to_string(&path).expect("source reads");
+                fs::write(
+                    &path,
+                    text.replace("@NullMarked public class", "public class"),
+                )
+                .expect("source writes");
+            }
+        }
         let out = compile(&sources, &[]);
-        let report = brolgac::check_whole_program_with_packages(
-            &binaries(out.path()),
+        let classes = binaries(out.path());
+        let marked = if by_module {
+            class_names(&classes)
+                .into_iter()
+                .filter(|name| !name.starts_with("com/google/"))
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        let report = brolgac::check::check_whole_program_with_null_safety(
+            &classes,
+            KnownFacts::default().marked_by_module(marked),
             stdlib_classes(),
             Some(&[String::new()]),
+            NullSafetyLevel::Error,
         )
         .expect("check runs");
         assert!(
@@ -2205,7 +2254,7 @@ fn a_boolean_assertion_after_a_switch_preserves_its_argument() {
     )
     .unwrap();
     let out = compile(&[source], &["-g"]);
-    let report = brolgac::check_whole_program_with_packages(
+    let report = check_strict(
         &binaries(out.path()),
         stdlib_classes(),
         Some(&[String::new()]),
@@ -2291,7 +2340,7 @@ fn cyclic_capture_targets_stay_unspecified() {
             "{}",
             String::from_utf8_lossy(&run.stderr)
         );
-        let report = brolgac::check_whole_program_with_packages(
+        let report = check_strict(
             &binaries(out.path()),
             stdlib_classes(),
             Some(&[String::new()]),
@@ -2318,7 +2367,7 @@ fn recursive_local_classes_keep_their_nullable_capture() {
         .output()
         .unwrap();
     assert!(String::from_utf8_lossy(&run.stderr).contains("NullPointerException"));
-    let report = brolgac::check_whole_program_with_packages(
+    let report = check_strict(
         &binaries(out.path()),
         stdlib_classes(),
         Some(&[String::new()]),
@@ -2529,12 +2578,8 @@ import org.jspecify.annotations.*;
 }
 "#).expect("source writes");
     let out = compile(&[source], &["-g"]);
-    let report = brolgac::check_reachable_program_bytes_with_stdlib(
-        &binaries(out.path()),
-        stdlib_classes(),
-        "Main",
-    )
-    .expect("check runs");
+    let report =
+        check_from_main(&binaries(out.path()), stdlib_classes(), "Main").expect("check runs");
     let methods = report
         .program_classes
         .iter()
@@ -2639,14 +2684,10 @@ import org.jspecify.annotations.*;
     .expect("source writes");
     let out = compile(&[source], &[]);
     let refused = || {
-        brolgac::check_reachable_program_bytes_with_stdlib(
-            &binaries(out.path()),
-            stdlib_classes(),
-            "Main",
-        )
-        .expect("check runs")
-        .format_text()
-        .contains("NullDereference")
+        check_from_main(&binaries(out.path()), stdlib_classes(), "Main")
+            .expect("check runs")
+            .format_text()
+            .contains("NullDereference")
     };
     assert!(!refused(), "the new object is stored");
     // The null stays on the stack, and the constructor takes the only reference to the object.
@@ -2780,12 +2821,8 @@ fn a_program_that_loads_a_dynamic_constant_is_refused() {
         let mut changed = Vec::new();
         class.to_bytes(&mut changed).expect("class writes");
         fs::write(&file, changed).expect("class replaces");
-        let report = brolgac::check_reachable_program_bytes_with_stdlib(
-            &binaries(out.path()),
-            stdlib_classes(),
-            "Main",
-        )
-        .expect("check runs");
+        let report =
+            check_from_main(&binaries(out.path()), stdlib_classes(), "Main").expect("check runs");
         assert!(report.refuses_build());
         let text = report.format_text();
         assert!(
@@ -2962,7 +2999,6 @@ fn a_finding_says_what_ended_what_was_known_about_the_field() {
 /// Every other method is accepted.
 const REFUSED_IDIOMS: &[(&str, &str)] = &[
     // The value can be null.
-    ("assertion", "only an `assert` tests the parameter"),
     ("exceptionMessage", "`getMessage()` may give null"),
     ("property", "`System.getProperty` may give null"),
     ("resource", "`getResourceAsStream` may give null"),
@@ -3002,18 +3038,14 @@ fn the_everyday_idioms_in_a_program_with_a_thread_are_accepted_or_refused_as_lis
 
 fn refused_idioms_are(source: &Path, listed: &[(&str, &str)]) {
     let out = compile(&[source.to_owned()], &[]);
-    let whole = brolgac::check_whole_program_with_packages(
+    let whole = check_strict(
         &binaries(out.path()),
         stdlib_classes(),
         Some(&[String::new()]),
     )
     .expect("check runs");
-    let reachable = brolgac::check_reachable_program_bytes_with_stdlib(
-        &binaries(out.path()),
-        stdlib_classes(),
-        "NullIdioms",
-    )
-    .expect("check runs");
+    let reachable =
+        check_from_main(&binaries(out.path()), stdlib_classes(), "NullIdioms").expect("check runs");
     let expected: BTreeSet<String> = listed.iter().map(|r| r.0.to_owned()).collect();
     for (mode, report) in [("whole", whole), ("reachable", reachable)] {
         let refused: BTreeSet<String> = report
@@ -3059,7 +3091,7 @@ fn refused_after_calls(rest: &str, calls: &[(&str, &str)]) -> BTreeSet<String> {
     )
     .expect("source writes");
     let out = compile(&[source], &[]);
-    let report = brolgac::check_whole_program_with_packages(
+    let report = check_strict(
         &binaries(out.path()),
         stdlib_classes(),
         Some(&[String::new()]),
@@ -3178,13 +3210,9 @@ fn refuses_as(name: &str, text: &str, from_main: bool) -> bool {
         .expect("source writes");
     let out = compile(&[source], &[]);
     let report = if from_main {
-        brolgac::check_reachable_program_bytes_with_stdlib(
-            &binaries(out.path()),
-            stdlib_classes(),
-            name,
-        )
+        check_from_main(&binaries(out.path()), stdlib_classes(), name)
     } else {
-        brolgac::check_whole_program_with_packages(
+        check_strict(
             &binaries(out.path()),
             stdlib_classes(),
             Some(&[String::new()]),
@@ -3369,7 +3397,7 @@ fn refused_reads(extra: &str) -> BTreeSet<String> {
     )
     .expect("source writes");
     let out = compile(&[source], &[]);
-    let report = brolgac::check_whole_program_with_packages(
+    let report = check_strict(
         &binaries(out.path()),
         stdlib_classes(),
         Some(&[String::new()]),
@@ -3451,18 +3479,14 @@ fn a_method_that_fails_to_lift_behind_a_dispatch_is_a_call_of_which_nothing_is_k
     let mut changed = Vec::new();
     class.to_bytes(&mut changed).expect("class writes");
     fs::write(&file, changed).expect("class replaces");
-    let whole = brolgac::check_whole_program_with_packages(
+    let whole = check_strict(
         &binaries(out.path()),
         stdlib_classes(),
         Some(&[String::new()]),
     )
     .expect("check runs");
-    let reachable = brolgac::check_reachable_program_bytes_with_stdlib(
-        &binaries(out.path()),
-        stdlib_classes(),
-        "Main",
-    )
-    .expect("check runs");
+    let reachable =
+        check_from_main(&binaries(out.path()), stdlib_classes(), "Main").expect("check runs");
     for report in [whole, reachable] {
         let text = report.format_text();
         assert!(
@@ -3526,7 +3550,10 @@ import org.jspecify.annotations.*;
     static class B extends A {
         @Nullable String b;
         public @Nullable String text() { return b; }
+        boolean fill() { b="set"; return true; }
     }
+    void asserted(A x) { assert x.text()!=null; x.text().length(); }
+    void conditionalStore(A x, B y) { assert y.fill() && x.text()!=null; x.text().length(); }
     void both(A x) { if (x.text()!=null) x.text().length(); }
     void viaInterface(View x) { if (x.text()!=null) x.text().length(); }
     void first(A x) { if (x.text()!=null) { x.reset(); x.text().length(); } }
@@ -3539,7 +3566,7 @@ import org.jspecify.annotations.*;
     )
     .expect("source writes");
     let out = compile(&[source], &[]);
-    let report = brolgac::check_whole_program_with_packages(
+    let report = check_strict(
         &binaries(out.path()),
         stdlib_classes(),
         Some(&[String::new()]),
@@ -3556,6 +3583,7 @@ import org.jspecify.annotations.*;
         refused,
         names(&[
             "setter",
+            "conditionalStore",
             "stillNullable",
             "element",
             "transitive",

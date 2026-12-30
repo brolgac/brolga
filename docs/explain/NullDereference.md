@@ -2,6 +2,10 @@
 
 Code in one of your project's `@NullMarked` packages or classes uses a value that may be null. It calls a method on the value, reads a field or an array element through it, or unboxes it. The compiler message names the use and tells you where the value came from.
 
+The check is off unless `brolga.toml` [turns it on](#configuration). With `level = "warn"` under `[null-safety]`, the build goes on, and the program throws a `NullPointerException` there if the value is null. With `level = "error"`, the build stops.
+
+Expect reports about code that is safe. [When the check forgets a field test](#when-the-check-forgets-a-field-test) lists common reasons. `@NullUnmarked` on a method or class leaves it out.
+
 Test the value against `null` first, or pass it to `Objects.requireNonNull`. The check then knows the value is not null:
 
 ```java
@@ -22,6 +26,25 @@ if (s != null) {
 ```
 
 ## Common patterns
+
+### An `assert`, or a test from Guava
+
+An `assert` counts, and so do Guava's `Preconditions.checkNotNull` and `Verify.verifyNotNull`, whose result isn't null either:
+
+```java
+// Works
+assert user != null;
+greet(user.name());
+
+// Works
+checkNotNull(this.session).close();
+
+// Works
+verifyNotNull(config);
+config.reload();
+```
+
+Asserts are off in a build unless you turn them on. The check believes one all the same, so a wrong `assert` shows up as a `NullPointerException` where the value is used.
 
 ### A field with a call in between
 
@@ -139,7 +162,7 @@ if (next != null) {
 
 ### A helper method that sets or checks a field
 
-The check tracks values one method at a time, plus a few small helper methods that only test their parameter. It does not see that a helper method such as `ensureLoaded()` has set a field, that a call such as `checkNotNull(this.session)` has tested a field, that a stream's filter kept only non-null results of a getter, or that a record's constructor replaced a null. If you know that the helper has set the field, say so with `Objects.requireNonNull`. Otherwise test the field through a local variable:
+The check tracks values one method at a time, plus a few small helper methods that only test their parameter. It does not see that a helper method such as `ensureLoaded()` has set a field, that a stream's filter kept only non-null results of a getter, or that a record's constructor replaced a null. If you know that the helper has set the field, say so with `Objects.requireNonNull`. Otherwise test the field through a local variable:
 
 ```java
 // Refused
@@ -152,6 +175,24 @@ Objects.requireNonNull(this.config).reload();
 ```
 
 ## Exact rules and limits
+
+### Which code is checked
+
+`@NullMarked` from JSpecify marks a method, a class or a package, and `@NullUnmarked` takes the mark off again. The nearest one counts. A mark on a module, in `module-info.java`, marks every class from the same folder or jar as its `module-info.class`, unless something nearer says otherwise. A jar that has the file only under `META-INF/versions/` counts in a multi-release jar, as `java` reads it there, and not in any other jar. A `module-info.class` that can't be read has no effect.
+
+Nothing is reported in a method, constructor or class with an annotation named `Generated`, such as `lombok.Generated`, or in the classes and lambdas written inside one. What such code declares still counts for the code that calls it, and so does what it stores in your fields. An annotation that the compiler doesn't keep in the class file, such as `javax.annotation.processing.Generated`, can't be seen.
+
+### Which annotations count
+
+An annotation named `Nullable` counts, from JSpecify or any other library, whether the class file keeps it for run time or not. It counts in unmarked code too. Other names, such as `NotNull` or `CheckForNull`, mean nothing to the check, and `NonNull` counts only from JSpecify.
+
+On an array, JSpecify's `@Nullable String[]` says that the elements may be null, and `String @Nullable []` that the array may. An annotation that isn't written for types, such as `@Nullable String[]` with JSR-305's, says that the array may be null. Some annotations can stand on a declaration and on a type, and then `javac` records both readings. The check can't tell which you meant, so it says nothing of either the array or the element.
+
+### What an `assert` and Guava's tests say
+
+The check takes every `assert` to be on: what it says holds after it, such as both sides of `assert a != null && b != null`, the type in `assert x instanceof User`, and that `assert map.containsKey(key)` was true. An `assert` that assigns a field, or a variable declared before it, is left as written, since the assignment doesn't happen when asserts are off. So is what `putIfAbsent` puts inside one. A test inside an `assert` doesn't count for a field or a collection that a call in the same `assert` may have changed, such as `assert load() && this.user != null` where `load()` sets `user`.
+
+`com.google.common.base.Preconditions.checkNotNull` and `com.google.common.base.Verify.verifyNotNull`, with any arguments, test their first argument and nothing else. They are told by these names, whether Guava is on the class path or not.
 
 ### When the check forgets a field test
 
@@ -221,7 +262,7 @@ The compiled program behaves the same as on a JVM in every case. An annotation n
 
 In `brolga.toml`, `[null-safety]` controls the check:
 
-- `level = "error"` is the default and fails the build.
-- `level = "warn"` reports these uses and builds anyway.
-- `level = "off"` skips the check.
+- `level = "off"` is the default and skips the check.
+- `level = "warn"` reports these uses and builds anyway. A build prints the first ten in full and says how many more there are; `--check` in place of `-o` lists them all, and so does the JSON report.
+- `level = "error"` fails the build and lists every one.
 - `packages` lists the packages to check. Without `packages`, a build checks the main class's package and the packages below it. Running `--check` without `--main` and without `packages` checks every class you give it.

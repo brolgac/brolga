@@ -18,6 +18,7 @@ How a version of `brolgac` is cut. Each step names who does it; "owner" steps pu
 | --- | --- | --- |
 | Milestone is empty | the tracker's milestone page | no open issue except the release issue |
 | Release audit for compiler, runtime or library changes | the four parts under "The release audit" | all four reports complete before cutting the release base, with the initial fault counts and the results of retests |
+| Bug bash | "The bug bash" below | every find reproduced by somebody other than its finder, and fixed, filed or listed in `docs/known-issues.md` |
 | Version | `brolgac --version`, `[workspace.package]` in `Cargo.toml` | the version being released |
 | Light tier | `just online-checks --fresh` | pass (advisories, licences, every pinned input downloaded again) |
 | Heavy tier | `just verify` on the release commit, without `--base` or `--changed` | every part PASS, no `PASS*` |
@@ -55,6 +56,17 @@ Record the number caught and the total before adding tests. If more than a fifth
 Keep a program that exposes a real defect as a fixture or probe. File each defect and apply decision 0106. Tests and fixes follow the usual review and verification rules in `AGENTS.md`. Decision 0108 applies only to qualifying merges of records. The release commit still gets full verification.
 
 Before cutting the release base, wait for all reviews in flight and all four reports. Merge the required tests and fixes first. Compare the proposed base with the reviewed commit and have each affected reviewer update their report for any intervening changes, including audit fixes. If product code changes after that, reopen the affected parts and repeat these checks before cutting a new base.
+
+## The bug bash
+
+Before every release, at least two models from different companies look for bugs in it. The audit above reads the changes; the bug bash uses the product. It starts once the features of the release are on `main`, early enough that a find can still be fixed.
+
+- **One hunter writes and runs programs**, as users would write them, on a release build and on the JVM. It starts with what is new since the last release and with the places where new parts meet.
+- **One hunter reads the optimizer's changes** and writes programs that should break them. They run on the JVM and here, with the optimizer and without it. `--opt-stats` shows whether a program set off the optimization it attacks. One that didn't proves nothing.
+- Both get the known issues, the open issues and the report of the last bug bash, so that nothing is found twice.
+- A brief sets a number of programs for each area and no rule for stopping early.
+- A security defect that turns up goes to the owner privately, and the search stops there.
+- Somebody else reproduces each find before it is filed. Its smallest program becomes a test.
 
 ## The probes
 
