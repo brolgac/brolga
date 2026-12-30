@@ -42,6 +42,8 @@ public class ZipEntry implements ZipConstants, Cloneable {
     /** No MS-DOS time. Its low 32 bits are all ones, which is no date (fixture ZipEntryWalk). */
     static final long NO_TIME = -1;
 
+    static final byte[] EMPTY = new byte[0];
+
     final String name;
     /**
      * The MS-DOS date and time of a header (APPNOTE.TXT 4.4.6), date in the high half, as it
@@ -179,6 +181,9 @@ public class ZipEntry implements ZipConstants, Cloneable {
      * both headers (APPNOTE.TXT 4.5.5).
      */
     byte[] timeField(boolean central) {
+        if (modified == null && accessed == null && created == null) {
+            return EMPTY;
+        }
         FileTime[] times = {modified, accessed, created};
         int flags = 0;
         boolean late = false;
@@ -187,9 +192,6 @@ public class ZipEntry implements ZipConstants, Cloneable {
                 flags |= 1 << which;
                 late |= times[which].to(TimeUnit.SECONDS) > Integer.MAX_VALUE;
             }
-        }
-        if (flags == 0) {
-            return new byte[0];
         }
         if (late) {
             ByteBuffer b = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN);
@@ -231,13 +233,9 @@ public class ZipEntry implements ZipConstants, Cloneable {
 
     /** The MS-DOS number of a time; a year past the width of its field loses its high bits. */
     private static int pack(LocalDateTime at) {
-        int[] values = {at.getYear() - FIRST_YEAR, at.getMonthValue(), at.getDayOfMonth(),
-            at.getHour(), at.getMinute(), at.getSecond() / 2};
-        int number = 0;
-        for (int i = 0; i < DOS_WIDTHS.length; i++) {
-            number = number << DOS_WIDTHS[i] | values[i];
-        }
-        return number;
+        int date = (at.getYear() - FIRST_YEAR) << 9 | at.getMonthValue() << 5 | at.getDayOfMonth();
+        int time = at.getHour() << 11 | at.getMinute() << 5 | at.getSecond() / 2;
+        return date << 16 | time;
     }
 
     /** The year, month, day, hour, minute and second that an MS-DOS number holds. */
