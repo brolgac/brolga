@@ -526,6 +526,8 @@ struct Tasks {
     dead: Option<Stack>,
     runner: unsafe extern "C" fn(*mut JrtObjectHeader),
     thread_fields: ThreadFields,
+    /// The kinds of lock whose holder the deadlock report names.
+    locks: Vec<LockClass>,
     /// The deepest stack compiled code uses below a stack check that passed.
     below_check: usize,
     shape: Option<Shape>,
@@ -586,6 +588,7 @@ pub unsafe extern "C" fn jrt_set_task_runner(
             name: name_offset,
             tid: tid_offset,
         },
+        locks: Vec::new(),
         below_check,
         shape: None,
         page: page_size(),
@@ -602,6 +605,28 @@ pub unsafe extern "C" fn jrt_set_task_runner(
     assert!(slot.is_none(), "the task runner is registered once");
     *slot = Some(tasks);
     COOPERATIVE.store(paths.cast_mut(), Ordering::Relaxed);
+}
+
+/// Has the deadlock report name a lock of the class `meta`, or of a subclass, that a thread parks
+/// for, and the thread that holds it. The synthesized `main` calls this after
+/// [`jrt_set_task_runner`], once for each such class the program has.
+///
+/// # Safety
+/// `meta` must be the static record of a class whose instances hold a `Thread` or null at
+/// `owner_offset`, and `blocker_offset` the offset of `Thread.parkBlocker`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jrt_name_lock_holders(
+    meta: *const gc::ClassMeta,
+    owner_offset: usize,
+    blocker_offset: usize,
+) {
+    with_tasks(|t| {
+        t.locks.push(LockClass {
+            meta,
+            owner: owner_offset,
+            blocker: blocker_offset,
+        });
+    });
 }
 
 /// Starts a task that runs `thread`, at the tail of the ready queue, and returns its handle
@@ -1178,6 +1203,16 @@ struct ThreadFields {
     tid: usize,
 }
 
+/// A class of locks that know their holder, from the compiler's layout.
+#[derive(Clone, Copy)]
+struct LockClass {
+    meta: *const gc::ClassMeta,
+    /// Where a lock keeps the thread that holds it.
+    owner: usize,
+    /// Where a `Thread` keeps what it parks for.
+    blocker: usize,
+}
+
 /// Every live task waits, and none can wake another. The JVM hangs here; this prints what each
 /// task waits for and where, naming each thread as a thread dump does. The caller then ends the
 /// process with [`DEADLOCK_STATUS`] and runs no hook, unless a hook is registered and the
@@ -1213,7 +1248,20 @@ fn report_deadlock(t: &Tasks, waits: &[(TaskRef, Waiting)]) {
                 let joined = unsafe { t.describe_thread(thread) };
                 writeln!(err, "  {who} waiting to join {joined}")
             }
-            Waiting::Park => writeln!(err, "  {who} parked"),
+            Waiting::Park => match t.lock_parked_for(task) {
+                Some((lock, holder)) => {
+                    // SAFETY: The parked `Thread` keeps its lock reachable, and the lock keeps
+                    // the `Thread` of its holder, ended or not.
+                    let (lock, holder) = unsafe {
+                        (
+                            crate::BinaryName::of((*lock).class_meta),
+                            t.describe_thread(holder),
+                        )
+                    };
+                    writeln!(err, "  {who} parked to wait for {lock} (held by {holder})")
+                }
+                None => writeln!(err, "  {who} parked"),
+            },
             Waiting::Queue => writeln!(err, "  {who} waiting in ReferenceQueue.remove"),
             Waiting::Sleep => {
                 unreachable!("a sleep holds a live timer, so the scheduler idles until it")
@@ -1368,6 +1416,53 @@ impl Tasks {
         } else {
             format!("\"{}\" #{tid}", String::from_utf16_lossy(name))
         }
+    }
+
+    /// The lock the parked task `task` waits for and the `Thread` that holds it, if it parks for a
+    /// [`LockClass`] that a thread holds. No Java runs meanwhile, so it reads both from the
+    /// objects themselves.
+    fn lock_parked_for(
+        &self,
+        task: TaskRef,
+    ) -> Option<(*const JrtObjectHeader, *const JrtObjectHeader)> {
+        /// The reference at `offset` of `object`, unless it is null.
+        ///
+        /// # Safety
+        /// `object` must point to a live object with a reference field at `offset`.
+        unsafe fn reference(
+            object: *const JrtObjectHeader,
+            offset: usize,
+        ) -> Option<*const JrtObjectHeader> {
+            // SAFETY: The caller's.
+            let value = unsafe {
+                *object
+                    .cast::<u8>()
+                    .add(offset)
+                    .cast::<*const JrtObjectHeader>()
+            };
+            (!value.is_null()).then_some(value)
+        }
+
+        let thread = self.thread_of(task);
+        if thread.is_null() {
+            return None;
+        }
+        self.locks.iter().find_map(|class| {
+            // SAFETY: A live task's record roots its `Thread`, which roots what it parks for. The
+            // compiler gave the offsets, and each class record is static and leads to its
+            // superclass's.
+            unsafe {
+                let lock = reference(thread, class.blocker)?;
+                let mut meta = (*lock).class_meta;
+                while meta != class.meta {
+                    if meta.is_null() {
+                        return None;
+                    }
+                    meta = (*meta).super_meta;
+                }
+                Some((lock, reference(lock, class.owner)?))
+            }
+        })
     }
 
     /// Where the blocked task `task` waits, from the frames of its stack.
