@@ -5436,6 +5436,26 @@ fn list_of_boxes_preserves_overlaps_and_free_points() {
     assert!(!calls(free, "overlaps"), "{free}");
 }
 
+/// A caller that is too large for a small method with a loop takes it when it makes an object for
+/// each call, because that object then needs no memory.
+#[test]
+fn a_loop_over_an_object_the_caller_made_leaves_that_object_off_the_heap() {
+    let (_, opt) = assert_fixture_parity_keeping_every_body("FreshReceiverLoop");
+    if !optimizer_runs() {
+        return;
+    }
+    let made = extract_func_ir(opt.java_ir(), "_made_");
+    assert!(!made.contains("FreshReceiverLoop$Range"), "{made}");
+    for name in ["_given_", "_madeOnce_"] {
+        let body = extract_func_ir(opt.java_ir(), name);
+        assert!(
+            body.lines()
+                .any(|line| line.contains("java.invoke_") && line.contains("\"each\"")),
+            "{body}"
+        );
+    }
+}
+
 #[test]
 fn loop_load_chains_keep_nullable_dereferences_and_handlers() {
     assert_fixture_parity_all_modes("LoopLoadChains", &[]);

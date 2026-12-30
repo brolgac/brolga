@@ -1,6 +1,6 @@
 # 0259: What a battle royale game changed in the optimizer, and what was dropped
 
-- Status: adopted
+- Status: adopted, amended 2026-12-30
 - Date: 2026-12-28
 - Issue: #1075, extends 0116 and 0213
 
@@ -19,6 +19,8 @@ The simulation of a real game ran slower here than on OpenJDK. Its profile led t
 
 One rule became stricter. **A small method that has a loop with calls in it is inlined less often.** A caller that isn't known to run often takes it only while the caller stays under 45 operations. The reason is that every method has a limit on how much can be inlined into it. The loop used up that limit, so the calls inside the loop, which run most often, could no longer be inlined.
 
+**The stricter rule has one exception since 2026-12-30.** It doesn't apply when the caller makes a new object for each call and calls the method on it, as in `new Range(1, 9).forEach(action)`. With the method's body in the caller, the compiler can see that nothing else holds the object, and then the object needs no memory. An object that is made once before a loop and used in every round doesn't count, because inlining saves nothing there.
+
 ## Measured
 
 The game simulates 1,300 seconds without graphics, on one core. Its result equals OpenJDK's after every change.
@@ -32,11 +34,22 @@ The game simulates 1,300 seconds without graphics, on one core. Its result equal
 - A loop over a list of boxes (`tests/benchmarks/Overlaps.java`) takes 65% fewer instructions for each box, from 87.8 to 30.5 with 1,000 boxes. That comes from the stricter rule for methods with a loop.
 - Compiling takes 0.4% to 1.0% fewer instructions: hello world 1.0%, snakeyaml 0.4%, exp4j 0.5% and nbody 1.0%. The stricter rule for methods with a loop saves more work than the other changes add.
 
+The exception was measured against the stricter rule without it, on one core of an i9-13900HX:
+
+| Program | Instructions | Cycles |
+| --- | ---: | ---: |
+| Havlak, which makes a short list in a method that runs often | 16.5% fewer | 22% fewer |
+| nine other programs of `PERFORMANCE.md` | the same (at most 0.03% apart) | |
+| the loop over a list of boxes, and the game | the same | |
+
+Compiling takes 0.6% to 0.9% more instructions with it, and 1.6% more for Storage.
+
 ## Dropped
 
 | Variant | Result |
 | --- | --- |
 | the limit of 45 operations for every caller of a small method with a loop, also for callers that run often | the game takes 1.4% more instructions |
+| the exception for every object that the caller makes, also one made before a loop | the loop over boxes takes 4.2 times the instructions |
 | a limit of 200 operations instead of 45 | the calls in the loop over boxes still aren't inlined |
 | the inliner also looks at the calls inside a method before it decides | no effect on the game or the loop over boxes |
 | the compiler skips a branch whose result is already known from the branch before it | the game takes 0.1% fewer instructions, and hello world takes 0.6% more to compile |
