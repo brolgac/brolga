@@ -896,6 +896,30 @@ public class DeflaterCalls {
         randomCalls(600);
         more();
         dictionaryBuffers();
+        repeatedResets();
+    }
+
+    /** Reset after short chains, a full table, dictionaries and flushed pieces. */
+    static void repeatedResets() {
+        System.out.println("== repeated resets");
+        for (int level : new int[] {0, 1, 6, 9}) {
+            Deflater d = new Deflater(level, true);
+            for (int size : new int[] {0, 1, 2, 3, 100, 258, 259, 1024, 70000, 100}) {
+                for (int kind = 0; kind < 3; kind++) {
+                    byte[] data = noise(size);
+                    d.reset();
+                    if (kind == 1) {
+                        d.setDictionary(noise(size));
+                    }
+                    System.out.print(level + " " + size + " " + kind);
+                    byte[] compressed = compress(d, true, data, 31, 37, kind == 2 ? 3 : 0);
+                    CRC32 crc = new CRC32();
+                    crc.update(compressed);
+                    System.out.println(" " + crc.getValue());
+                }
+            }
+            d.end();
+        }
     }
 
     /** A dictionary buffer is used up when it is taken and stays as it was when it is refused. */

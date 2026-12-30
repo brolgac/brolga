@@ -119,6 +119,9 @@ public final class Deflate extends DeflateTrees {
     private final byte[] window = new byte[window_size];
     private final char[] prev = new char[w_size];
     private final char[] head = new char[hash_size];
+    // Keep the first few hash writes so a short stream need not clear the whole table.
+    private final char[] touched = new char[256];
+    private int touchedCount;
     private int ins_h;
     private int block_start;        // negative once the block's start has left the window
     private int match_length;
@@ -206,7 +209,14 @@ public final class Deflate extends DeflateTrees {
     }
 
     private void CLEAR_HASH() {
-        Arrays.fill(head, (char) 0);
+        if (touchedCount <= touched.length) {
+            for (int i = 0; i < touchedCount; i++) {
+                head[touched[i]] = 0;
+            }
+        } else {
+            Arrays.fill(head, (char) 0);
+        }
+        touchedCount = 0;
     }
 
     private int UPDATE_HASH(int h, byte c) {
@@ -217,8 +227,18 @@ public final class Deflate extends DeflateTrees {
     private int INSERT_STRING(int str) {
         ins_h = UPDATE_HASH(ins_h, window[str + (MIN_MATCH - 1)]);
         int match_head = prev[str & w_mask] = head[ins_h];
-        head[ins_h] = (char) str;
+        setHead(str);
         return match_head;
+    }
+
+    private void setHead(int str) {
+        if (touchedCount <= touched.length) {
+            if (touchedCount < touched.length) {
+                touched[touchedCount] = (char) ins_h;
+            }
+            touchedCount++;
+        }
+        head[ins_h] = (char) str;
     }
 
     private void slide_hash() {
@@ -304,7 +324,7 @@ public final class Deflate extends DeflateTrees {
                 while (insert != 0) {
                     ins_h = UPDATE_HASH(ins_h, window[str + MIN_MATCH - 1]);
                     prev[str & w_mask] = head[ins_h];
-                    head[ins_h] = (char) str;
+                    setHead(str);
                     str++;
                     insert--;
                     if (lookahead + insert < MIN_MATCH) {
@@ -384,7 +404,7 @@ public final class Deflate extends DeflateTrees {
             do {
                 ins_h = UPDATE_HASH(ins_h, window[str + MIN_MATCH - 1]);
                 prev[str & w_mask] = head[ins_h];
-                head[ins_h] = (char) str;
+                setHead(str);
                 str++;
             } while (--n != 0);
             strstart = str;

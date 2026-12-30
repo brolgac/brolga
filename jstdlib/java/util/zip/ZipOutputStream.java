@@ -497,6 +497,20 @@ public class ZipOutputStream extends DeflaterOutputStream implements ZipConstant
 
     /** The bytes of a name or comment; IllegalArgumentException when the charset lacks them. */
     private byte[] encode(String text) {
+        if (charset == StandardCharsets.UTF_8) {
+            int length = text.length();
+            int at = 0;
+            while (at < length && text.charAt(at) < 0x80) {
+                at++;
+            }
+            if (at == length) {
+                byte[] bytes = new byte[length];
+                for (int i = 0; i < length; i++) {
+                    bytes[i] = (byte) text.charAt(i);
+                }
+                return bytes;
+            }
+        }
         try {
             ByteBuffer encoded = charset.newEncoder().encode(CharBuffer.wrap(text));
             var bytes = new byte[encoded.remaining()];
