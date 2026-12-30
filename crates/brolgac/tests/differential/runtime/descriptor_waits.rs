@@ -536,19 +536,12 @@ fn second_users_of_a_waiting_stream_block_or_wait_as_on_openjdk() {
 }
 
 #[test]
-fn closes_interrupts_and_second_readers_of_a_waiting_read_do_as_on_openjdk() {
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS expectation: the JVM's close there ends a read of standard input, and waits for one of a FIFO"
+)]
+fn a_close_under_a_waiting_read_does_as_on_openjdk() {
     assert_cases(&[
-        case(
-            "two-system-in",
-            &[
-                Line("states RUNNABLE BLOCKED"),
-                Ticks,
-                Send("x"),
-                Line("first read x"),
-                Send("y"),
-                CloseStdin,
-            ],
-        ),
         case(
             "close-system-in",
             &[Line("closed RUNNABLE"), Ticks, Send("x")],
@@ -571,6 +564,23 @@ fn closes_interrupts_and_second_readers_of_a_waiting_read_do_as_on_openjdk() {
                 Line("closed RUNNABLE"),
                 Ticks,
                 FifoWrite("x"),
+            ],
+        ),
+    ]);
+}
+
+#[test]
+fn interrupts_and_second_readers_of_a_waiting_read_do_as_on_openjdk() {
+    assert_cases(&[
+        case(
+            "two-system-in",
+            &[
+                Line("states RUNNABLE BLOCKED"),
+                Ticks,
+                Send("x"),
+                Line("first read x"),
+                Send("y"),
+                CloseStdin,
             ],
         ),
         case(
@@ -678,6 +688,10 @@ fn datagrams(mut command: Command, what: &str) -> Vec<Vec<u8>> {
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "Linux only: elsewhere a full datagram socket refuses a write, and `PIPE_BUF` is smaller"
+)]
 fn a_datagram_and_a_write_of_up_to_pipe_buf_stay_whole_as_on_openjdk() {
     let builds = [
         TaskProgram::build_with("BlockedDescriptor", test_build(OptConfig::all_enabled())),
@@ -829,9 +843,15 @@ int ppoll(struct pollfd *fds, nfds_t n, const struct timespec *limit, const sigs
 /// A callback from C keeps the thread: nothing else runs while it reads, opens or writes, and each
 /// call still completes.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "needs a macOS port: C code can't call back into Java there"
+)]
 fn a_call_that_waits_inside_a_callback_from_c_holds_every_thread() {
-    let program =
-        TaskProgram::build_with("BlockedDescriptor", test_build(OptConfig::all_enabled()));
+    let program = TaskProgram::build_with(
+        "BlockedDescriptorCallback",
+        test_build(OptConfig::all_enabled()),
+    );
     let run = run(
         program.command(&["callback"]),
         "callback",
@@ -901,10 +921,6 @@ fn in_the_background(command: &mut Command) {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "linux"),
-    ignore = "needs a macOS port: the background job has not run there"
-)]
 fn a_background_job_that_reads_its_terminal_stops_as_on_openjdk() {
     let program =
         TaskProgram::build_with("BlockedDescriptor", test_build(OptConfig::all_enabled()));
@@ -913,7 +929,8 @@ fn a_background_job_that_reads_its_terminal_stops_as_on_openjdk() {
         command.arg(folder.path().join("unused"));
         let (mut master, terminal) = terminal();
         // In this order: the tie to the test is the session leader's, made before the fork.
-        in_the_background(dies_with_test(&mut command));
+        crate::platform::end_session_with_test(&mut command);
+        in_the_background(&mut command);
         let mut child = command
             .stdin(terminal)
             .stdout(Stdio::null())
@@ -941,8 +958,12 @@ fn a_background_job_that_reads_its_terminal_stops_as_on_openjdk() {
         for _ in 0..5 {
             while harness.line() != "tick" {}
         }
-        master.write_all(b"abc\n\x04").expect("type");
+        master.write_all(b"abc\n").expect("type");
         harness.until = Instant::now() + PATIENCE;
+        while !harness.said.iter().any(|said| said == "read abc") {
+            harness.line();
+        }
+        master.write_all(b"\x04").expect("end the input");
         harness.finish();
         let status = harness.child.wait().expect("reap the program").code();
         (harness.said, status)
@@ -966,6 +987,10 @@ fn terminal() -> (File, OwnedFd) {
         )
     };
     assert_eq!(made, 0, "a pty");
+    // A program that held the test's end would keep the terminal open after the test.
+    // SAFETY: An open descriptor.
+    let set = unsafe { libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC) };
+    assert_eq!(set, 0, "close the test's end on exec");
     // SAFETY: Both are new and owned here.
     unsafe { (File::from_raw_fd(master), OwnedFd::from_raw_fd(side)) }
 }
@@ -976,7 +1001,9 @@ fn flags(fd: &OwnedFd) -> (i32, bool) {
     unsafe {
         assert_eq!(libc::tcgetattr(fd.as_raw_fd(), settings.as_mut_ptr()), 0);
         let echo = settings.assume_init().c_lflag & libc::ECHO != 0;
-        (libc::fcntl(fd.as_raw_fd(), libc::F_GETFL), echo)
+        // macOS adds a flag of its own to a descriptor that has been written to.
+        let kept = libc::O_ACCMODE | libc::O_NONBLOCK | libc::O_APPEND | libc::O_ASYNC;
+        (libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) & kept, echo)
     }
 }
 
@@ -1041,7 +1068,17 @@ fn on_a_terminal(
         while harness.line() != "tick" {}
     }
     match typed {
-        Some(text) => master.write_all(text.as_bytes()).expect("type"),
+        Some(text) => {
+            // macOS loses an end of input typed together with the line before it.
+            let line = text.trim_end_matches('\u{4}');
+            master.write_all(line.as_bytes()).expect("type");
+            if line != text {
+                while !harness.said.iter().any(|said| said == "read abc") {
+                    harness.line();
+                }
+                master.write_all(b"\x04").expect("end the input");
+            }
+        }
         None => OpenOptions::new()
             .write(true)
             .open(&fifo)

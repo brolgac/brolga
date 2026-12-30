@@ -43,6 +43,11 @@ pub fn end_with_starting_thread(cmd: &mut Command) {
     };
 }
 
+/// [`end_with_starting_thread`] for a program that starts a session on a terminal of the test's.
+pub fn end_session_with_test(cmd: &mut Command) {
+    end_with_starting_thread(cmd);
+}
+
 /// Sends SIGKILL to the group that `leader`, an unreaped child, leads.
 pub fn kill_group(leader: &Child) -> io::Result<()> {
     let group = libc::pid_t::try_from(leader.id()).expect("a pid fits in pid_t");
