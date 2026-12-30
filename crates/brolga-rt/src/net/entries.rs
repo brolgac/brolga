@@ -413,7 +413,7 @@ pub unsafe extern "C" fn jrt_net_write_now(
             let bytes = unsafe { range(buf, off, len).bytes(0) };
             match sys::send(on.fd, bytes, libc::MSG_DONTWAIT) {
                 Ok(sent) => i32::try_from(sent).expect("at most len"),
-                Err(error) => -error,
+                Err(error) => failed(error),
             }
         }
         Err(code) => code,
