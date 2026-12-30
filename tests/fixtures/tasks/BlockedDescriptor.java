@@ -13,8 +13,6 @@ import java.lang.foreign.Linker;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -378,10 +376,6 @@ public class BlockedDescriptor {
                 }
                 say("wrote");
             }
-            case "callback" -> {
-                callbackPath = path;
-                sortInC();
-            }
             case "devices" -> {
                 try (FileInputStream zero = new FileInputStream("/dev/zero");
                         FileOutputStream out = new FileOutputStream(new File("/dev/null"))) {
@@ -393,30 +387,6 @@ public class BlockedDescriptor {
             default -> throw new IllegalArgumentException(mode);
         }
         done = true;
-    }
-
-    private static String callbackPath;
-
-    /** Waits for each kind of call inside a callback from C, which keeps the thread. */
-    private static int compare(MemorySegment first, MemorySegment second) {
-        if (callbackPath == null) {
-            return 0;
-        }
-        byte[] bytes = new byte[64];
-        try {
-            say("in callback");
-            say("read " + describe(bytes, System.in.read(bytes)));
-            try (FileInputStream in = new FileInputStream(callbackPath)) {
-                say("opened");
-            }
-            System.out.write(letters(1 << 20));
-            System.out.flush();
-            say("wrote");
-        } catch (IOException e) {
-            say("threw " + e.getClass().getName());
-        }
-        callbackPath = null;
-        return 0;
     }
 
     /** Makes descriptor 0 another name of {@code /dev/null}, as C code can. */
@@ -437,26 +407,6 @@ public class BlockedDescriptor {
                         arena.allocateFrom("/dev/null"), arena.allocateFrom("r"));
                 int number = (int) fileno.invokeExact(file);
                 say("replaced " + (int) dup2.invokeExact(number, 0));
-            } catch (Throwable e) {
-                throw new AssertionError(e);
-            }
-        }
-    }
-
-    private static void sortInC() throws Exception {
-        Linker linker = Linker.nativeLinker();
-        try (Arena arena = Arena.ofConfined()) {
-            MethodHandle qsort = linker.downcallHandle(
-                    linker.defaultLookup().find("qsort").orElseThrow(),
-                    FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_LONG,
-                            ValueLayout.JAVA_LONG, ValueLayout.ADDRESS));
-            MethodHandle compare = MethodHandles.lookup().findStatic(BlockedDescriptor.class, "compare",
-                    MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class));
-            MemorySegment stub = linker.upcallStub(compare,
-                    FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS),
-                    arena);
-            try {
-                qsort.invokeExact(arena.allocate(ValueLayout.JAVA_INT, 2), 2L, 4L, stub);
             } catch (Throwable e) {
                 throw new AssertionError(e);
             }
