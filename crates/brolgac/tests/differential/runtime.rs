@@ -9988,7 +9988,7 @@ fn struct_callbacks_are_refused_before_a_stub_is_made() {
     );
 }
 
-/// A boolean call argument can hold any int; C sees its low carrier byte.
+/// A boolean call argument can hold any int; compare register and stack carriers.
 #[test]
 fn a_routed_native_call_keeps_the_bits_of_a_boolean_argument() {
     use super::common::replace_first_instruction;
@@ -9998,7 +9998,14 @@ fn a_routed_native_call_keeps_the_bits_of_a_boolean_argument() {
     let c = source.path().join("carrier.c");
     fs::write(
         &c,
-        "#include <stdint.h>\nint carrier(uint8_t value) { return value; }\n",
+        r#"
+#include <stdint.h>
+int carrier(uint8_t value) { return value; }
+int ten(uint8_t stack, uint8_t b, uint8_t c, uint8_t d, uint8_t e,
+        uint8_t f, uint8_t g, uint8_t eighth, uint8_t i, uint8_t tenth) {
+    return stack ? tenth : eighth;
+}
+"#,
     )
     .unwrap();
     let library = compile_c_library(&c, "booleancarrier");
@@ -10009,17 +10016,29 @@ import java.lang.foreign.*;
 import java.lang.invoke.*;
 
 public class BooleanCarrier {
-    static MethodHandle handle;
-    static int use(boolean value) throws Throwable { return (int) handle.invokeExact(value); }
-    static int argument() throws Throwable { return use(false); }
+    static MethodHandle handle, ten;
+    static int read(boolean stack, boolean value) throws Throwable {
+        return (int) ten.invokeExact(stack, false, false, false, false, false, false, value, false, value);
+    }
+    static void use(boolean value) throws Throwable {
+        System.out.println((int) handle.invokeExact(value));
+        System.out.println(read(false, value));
+        System.out.println(read(true, value));
+    }
+    static void argument() throws Throwable { use(false); }
     public static void main(String[] args) throws Throwable {
         Linker linker = Linker.nativeLinker();
-        MemorySegment function = SymbolLookup.libraryLookup(System.getenv("FOREIGN_LIB"), Arena.global()).findOrThrow("carrier");
+        SymbolLookup library = SymbolLookup.libraryLookup(System.getenv("FOREIGN_LIB"), Arena.global());
+        MemorySegment function = library.findOrThrow("carrier");
+        MemorySegment many = library.findOrThrow("ten");
+        ValueLayout z = ValueLayout.JAVA_BOOLEAN;
+        FunctionDescriptor tenArgs = FunctionDescriptor.of(ValueLayout.JAVA_INT, z, z, z, z, z, z, z, z, z, z);
         FunctionDescriptor descriptor = FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.JAVA_BOOLEAN);
         Linker.Option[][] options = { {}, { Linker.Option.critical(false) } };
         for (Linker.Option[] chosen : options) {
             handle = linker.downcallHandle(function, descriptor, chosen);
-            System.out.println(argument());
+            ten = linker.downcallHandle(many, tenArgs, chosen);
+            argument();
         }
     }
 }
@@ -10033,7 +10052,7 @@ public class BooleanCarrier {
             classes.path(),
             "BooleanCarrier",
             "argument",
-            "()I",
+            "()V",
             Iconst_0,
             &[Sipush(value)],
         );
