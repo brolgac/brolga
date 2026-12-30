@@ -22,6 +22,11 @@ public class AbsentTypeTests {
         System.out.println(Calls.goneCast(o));
         System.out.println(Calls.goneSwitchLabel(o));
         System.out.println(Calls.goneCatching(args.length));
+        System.out.println(Calls.classTest(o));
+        System.out.println(Calls.goneClassTest(o));
+        System.out.println(Calls.goneClassFirst(o));
+        System.out.println(Calls.goneArrayClassTest(o));
+        System.out.println(Calls.goneClassPassed(o));
     }
 }
 
@@ -119,6 +124,31 @@ class Calls {
             case Gone g -> 1;
             default -> 0;
         };
+    }
+
+    // A comparison of an object's class with a class literal reads no `Class` object.
+    static boolean classTest(Object o) {
+        return o.getClass() == ActionListener.class;
+    }
+
+    static boolean goneClassTest(Object o) {
+        return o.getClass() == Gone.class;
+    }
+
+    static boolean goneClassFirst(Object o) {
+        return Gone.class != o.getClass();
+    }
+
+    static boolean goneArrayClassTest(Object o) {
+        return o.getClass() == Gone[].class;
+    }
+
+    static boolean isExactly(Object o, Class<?> type) {
+        return o.getClass() == type;
+    }
+
+    static boolean goneClassPassed(Object o) {
+        return isExactly(o, Gone.class);
     }
 
     static void check(int n) {

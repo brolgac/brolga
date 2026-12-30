@@ -266,6 +266,12 @@ impl<'a> LowerCx<'a> {
             return;
         }
         let orig_res = src_op.deref(self.ctx).get_result(0);
+        // The comparison that reads a class word expects one on both sides.
+        if self.class_words.ops.contains(&src_op) {
+            let dummy = JrtClassWordOp::new(self.ctx, None);
+            self.emit_and_bind(orig_res, dummy);
+            return;
+        }
         let ty = lower_type(self.ctx, orig_res.get_type(self.ctx));
         let is_ptr = ty.deref(self.ctx).is::<JrtPtrType>();
         let int_width = ty
