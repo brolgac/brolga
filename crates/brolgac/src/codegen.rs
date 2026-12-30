@@ -913,6 +913,19 @@ fn emit_to_module<M: Module>(
         .internal_funcs
         .contains_key(crate::upcalls::RUN_SYMBOL.as_str());
 
+    // In a program that can start a task, a read, write or open that waits lets the others run.
+    // Not in one with the hooks' runner: what a signal does there is built around the waits of its
+    // own entries, which hold every task until the shutdown begins.
+    if state
+        .internal_funcs
+        .contains_key(crate::tasks::RUNNER_SYMBOL.as_str())
+        && !state
+            .internal_funcs
+            .contains_key(crate::shutdown::RUNNER_SYMBOL.as_str())
+    {
+        import_entries(module, &mut state.runtime_funcs, brolga_rt::task_entries())?;
+    }
+
     // A program with the hooks' runner polls for signals.
     if state
         .internal_funcs
@@ -922,7 +935,7 @@ fn emit_to_module<M: Module>(
             .declare_data("JRT_POLL_REQUESTED", Linkage::Import, true, false)
             .map_err(|e| CompilerError::Codegen(e.to_string()))?;
         state.poll_requested_data = Some(data);
-        import_hook_entries(module, &mut state.runtime_funcs)?;
+        import_entries(module, &mut state.runtime_funcs, brolga_rt::hook_entries())?;
         state.watches_c_calls = state.calls_c;
     }
 
@@ -2555,9 +2568,10 @@ fn lower_function_body<M: Module>(
         let name_of = |id| {
             let decl = module.declarations().get_function_decl(id);
             let name = decl.name.clone().expect("called functions are named");
-            // A hook entry is checked as the entry it stands in for.
+            // A hook or task entry is checked as the entry it stands in for.
             brolga_rt::hook_entries()
                 .iter()
+                .chain(brolga_rt::task_entries())
                 .find(|entry| entry.spec.name == name)
                 .map_or(name, |entry| entry.base.to_owned())
         };
@@ -3335,14 +3349,15 @@ fn pliron_to_clif_type(
     }
 }
 
-/// Imports each [`brolga_rt::HookEntry`] under its base name, so that every later call of the
-/// base reaches it. A program that can register a hook does this before its first runtime call.
-fn import_hook_entries<M: ModuleEmitter + ?Sized>(
+/// Imports each of `entries` under its base name, so that every later call of the base reaches
+/// it. A program does this before its first runtime call.
+fn import_entries<M: ModuleEmitter + ?Sized>(
     module: &mut M,
     cache: &mut FxHashMap<String, FuncId>,
+    entries: &[brolga_rt::HookEntry],
 ) -> Result<(), CompilerError> {
     let ptr_ty = module.pointer_type();
-    for entry in brolga_rt::hook_entries() {
+    for entry in entries {
         let mut sig = module.make_signature();
         for &ty in entry.spec.params {
             sig.params

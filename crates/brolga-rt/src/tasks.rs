@@ -2903,7 +2903,7 @@ struct InUse {
 static IN_USE: Mutex<Vec<InUse>> = Mutex::new(Vec::new());
 
 /// Counts a transfer, or a close that may wait for one ([`TransferStep`]).
-fn count_transfer(step: TransferStep) -> bool {
+pub(crate) fn count_transfer(step: TransferStep) -> bool {
     let mut in_use = IN_USE.lock().expect("counting a transfer does not panic");
     let at = |fd| in_use.iter().position(|u| u.fd == fd);
     match step {
@@ -2952,7 +2952,7 @@ fn hooks_go_first(root: *mut gc::JrtObjectHeader) {
 }
 
 /// Whether a transfer on `fd` fails where it would have to wait.
-fn does_not_block(fd: i32) -> bool {
+pub(crate) fn does_not_block(fd: i32) -> bool {
     // SAFETY: `F_GETFL` only reads.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     flags >= 0 && flags & libc::O_NONBLOCK != 0

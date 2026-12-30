@@ -34,6 +34,8 @@ use crate::{
 
 #[path = "runtime/c_shapes.rs"]
 mod c_shapes;
+#[path = "runtime/descriptor_waits.rs"]
+mod descriptor_waits;
 #[path = "runtime/library_no_switch.rs"]
 mod library_no_switch;
 #[path = "runtime/may_switch.rs"]

@@ -1,6 +1,6 @@
 # 0135: At a signal the program's threads keep running beside the hooks
 
-- Status: adopted; stages 1 (issue 325) and 2 (issue 326) built, and issue 279's pre-write signal window closed; issue 163's descriptor waits remain open
+- Status: adopted; stages 1 (issue 325) and 2 (issue 326) built, and issue 279's pre-write signal window closed; waits for the console, a pipe or a FIFO amended on 2026-12-29 (issue 163), and open for programs with a shutdown hook (issue 1130)
 - Date: 2026-12-14
 
 ## Decision
@@ -114,3 +114,24 @@ Before the change, a hook that sorted and then called `Thread.yield` used up a w
 
 A flag that renewed the slice only for waits was declined, because it gives a task that resumes at a poll no time.
 
+## Amendment, 2026-12-29 (issue 163)
+
+A thread that waits to read, write or open the console, a pipe or a FIFO now stops only itself. Before, it stopped every thread. The call runs on a helper thread, and the Java thread that made it is set aside until the call returns.
+
+This holds for a program that has threads and can't register a shutdown hook. A program that can, through its own code or a library's, or that calls `File.deleteOnExit`, keeps the earlier behaviour: such a wait stops every thread until a shutdown begins (issue 1130).
+
+**Why programs with a hook are left out.** A first version covered them too, and 29 tests of what happens at a signal failed. One failure was wrong output. While a write waits during a shutdown, a hook runs, and it may change the array that is being written. The rest of the write then came from the changed array. With the earlier behaviour kept for these programs, all 29 pass.
+
+**What it costs.**
+
+| | Before | After |
+| --- | ---: | ---: |
+| Size of a program with threads and no hook, median of 317 | | 36,896 bytes more |
+| Reading 16 MB from a pipe, 64 bytes a call | 54.1 ms | 70.8 ms |
+| Reading 256 MB from a pipe, 8,192 bytes a call | 159.9 ms | 160.9 ms |
+| Printing 200,000 lines to a file | 104.6 ms | 105.8 ms |
+| Printing the same to `/dev/null` | 59.8 ms | 62.9 ms |
+
+Printing to a terminal costs about 0.2 µs more for each print, which is 19% in a program that does nothing else.
+
+A program without threads makes the same calls as before, and its functions are the same.

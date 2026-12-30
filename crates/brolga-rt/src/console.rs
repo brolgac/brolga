@@ -1,7 +1,8 @@
 //! The terminal behind `java.io.Console`.
 //!
 //! Reading a password turns the terminal's echo off. The settings from before are put back when
-//! the read ends, and by the signal handler when a signal stops the program during the read.
+//! the read ends, by the signal handler when a signal stops the program during the read, and at
+//! the exit of a program that another thread ends then.
 
 use std::{
     cell::UnsafeCell,
@@ -47,6 +48,8 @@ pub extern "C" fn jrt_console_echo_off() -> i32 {
     // SAFETY: The flag is false, so nothing else reads or writes the settings.
     unsafe { (*SAVED.0.get()).write(settings) };
     settings.c_lflag &= !libc::ECHO;
+    #[cfg(not(windows))]
+    restore_echo_at_exit();
     // A signal between the flag and the terminal would restore echo before it is off, so the
     // signals wait until both are done.
     shutdown::with_signals_held(|| {
@@ -83,4 +86,17 @@ fn host_errno() -> i32 {
 #[inline]
 fn errno() -> i32 {
     crate::platform::translate_errno(host_errno())
+}
+
+/// Puts echo back when the program ends while echo is off, as another thread can end it then.
+#[cfg(not(windows))]
+fn restore_echo_at_exit() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| {
+        extern "C" fn restore() {
+            jrt_console_echo_restore();
+        }
+        // SAFETY: `restore` only calls what a signal handler may call.
+        unsafe { libc::atexit(restore) };
+    });
 }
