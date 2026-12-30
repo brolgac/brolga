@@ -3463,6 +3463,22 @@ fn widens_c_arguments(isa: &dyn TargetIsa) -> bool {
         && isa.default_call_conv() != CallConv::AppleAarch64
 }
 
+/// On Apple silicon the JVM passes a boolean's whole Java int in a general register.
+/// Stack arguments stay packed, so a boolean there still takes one byte.
+fn adjust_c_argument_types(params: &mut [CType], convention: CallConv) {
+    if convention == CallConv::AppleAarch64 {
+        for ty in params
+            .iter_mut()
+            .filter(|ty| !matches!(ty, CType::F32 | CType::F64))
+            .take(8)
+        {
+            if *ty == CType::Bool {
+                *ty = CType::I32;
+            }
+        }
+    }
+}
+
 /// The type of an argument of type `ty` in the signature of a call to C.
 fn c_argument_param(ty: CType, widen: bool) -> AbiParam {
     match ty {
@@ -3509,7 +3525,7 @@ fn c_result(builder: &mut FunctionBuilder, ty: CType, raw: ClifValue) -> ClifVal
 #[op_interface_impl]
 impl EmitCranelift for JrtCCallOp {
     fn emit(&self, cx: &mut CodegenCx<'_, '_>) -> Result<(), CompilerError> {
-        let signature = self.signature(cx.ctx);
+        let mut signature = self.signature(cx.ctx);
         let operands = cx.operands(self);
         let (&address, values) = operands
             .split_first()
@@ -3518,6 +3534,7 @@ impl EmitCranelift for JrtCCallOp {
         // The signature takes the module's default convention, which is the platform's C one.
         let widen = widens_c_arguments(cx.module.target_isa());
         let mut sig = cx.module.make_signature();
+        adjust_c_argument_types(&mut signature.params, sig.call_conv);
         sig.params = signature
             .params
             .iter()
@@ -4249,6 +4266,8 @@ mod tests {
 
         let widen = widens_c_arguments(&*isa);
         let mut signature = Signature::new(convention);
+        let mut params = params.to_vec();
+        adjust_c_argument_types(&mut params, convention);
         signature.params = params
             .iter()
             .map(|&ty| c_argument_param(ty, widen))
@@ -4286,6 +4305,18 @@ mod tests {
                 "no `{line}` in:\n{code}"
             );
         }
+    }
+
+    #[test]
+    fn apple_keeps_boolean_register_arguments_intact_and_packs_stack_arguments() {
+        use CType::{Bool, I32};
+        let triple = "aarch64-apple-darwin";
+        let code = c_call_code(triple, &[Bool], I32);
+        let stacked = c_call_code(triple, &[Bool; 10], I32);
+        assert_has(&code, &["mov x0, x1"]);
+        assert_has(&stacked, &["strb w11, [sp]", "strb w13, [sp, #1]"]);
+        assert!(!stacked.contains("uxtb"), "{stacked}");
+        assert!(!code.contains("uxtb"), "{code}");
     }
 
     #[test]
