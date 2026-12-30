@@ -702,7 +702,12 @@ pub(super) fn adapter(
     let receivers = coordinates.len();
     let value = target.value();
     let core_result = kind.result(value);
-    let name = kind.method_name().to_owned();
+    // A plain access of a heap buffer succeeds where every other mode of its kind is refused, so
+    // the two never share a method.
+    let name = match target {
+        Target::BufferView(_) if !is_plain(mode) => core_name(mode, target),
+        _ => kind.method_name().to_owned(),
+    };
     if !serves(classes, target, mode, site) {
         builder.method_type(&mut code, &access)?;
         builder.method_type(&mut code, site)?;
