@@ -13022,14 +13022,14 @@ name = "TlsSocketFactory.engine no-return 1"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "        return new TlsRecords(name, address);"
 new = "        return null;"
-noticed-by = "stand-in"
+noticed-by = "stand-in serving SSL_accept"
 
 [[mutation]]
 name = "TlsSocketFactory.port always 1"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "        if (port < 0 || port > 65535) {"
 new = "        if ((port < 0 || port > 65535) | true) {"
-noticed-by = "stand-in"
+noticed-by = "stand-in serving SSL_accept"
 
 [[mutation]]
 name = "TlsSocketFactory.port never 1"
@@ -13043,7 +13043,7 @@ name = "TlsSocketFactory.port always 2"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "        if (port < 0 || port > 65535) {"
 new = "        if ((port < 0) | true || port > 65535) {"
-noticed-by = "stand-in"
+noticed-by = "stand-in serving SSL_accept"
 
 [[mutation]]
 name = "TlsSocketFactory.port never 2"
@@ -13064,7 +13064,7 @@ name = "TlsSocketFactory.port always 3"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "        if (port < 0 || port > 65535) {"
 new = "        if (port < 0 || (port > 65535) | true) {"
-noticed-by = "stand-in"
+noticed-by = "stand-in serving SSL_accept"
 
 [[mutation]]
 name = "TlsSocketFactory.port never 3"
@@ -13090,24 +13090,9 @@ noticed-by = "TlsSurface"
 [[mutation]]
 name = "TlsSocketFactory.createSocket no-return 2"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = "        return createSocket(host, port, null, 0);"
+old = "        return connect(host, port, null, 0, false);"
 new = "        return null;"
 noticed-by = "stand-in (no end)"
-
-[[mutation]]
-name = "TlsSocketFactory.createSocket removed 1"
-file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = '''
-    public Socket createSocket(String host, int port, InetAddress local, int localPort)
-            throws IOException {
-        port(port);
-        port(localPort);'''
-new = '''
-    public Socket createSocket(String host, int port, InetAddress local, int localPort)
-            throws IOException {
-        ;
-        port(localPort);'''
-noticed-by = "TlsSurface"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket removed 2"
@@ -13139,81 +13124,30 @@ noticed-by = "TlsClient"
 [[mutation]]
 name = "TlsSocketFactory.createSocket flipped 1"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = "            return new TlsSocket(records, new Socket(host, port, local, localPort), true, true, name,"
-new = "            return new TlsSocket(records, new Socket(host, port, local, localPort), false, true, name,"
-noticed-by = "TlsSurface (no end)"
+old = "        return connect(host, port, null, 0, false);"
+new = "        return connect(host, port, null, 0, true);"
+noticed-by = "TlsLocalPort"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket flipped 2"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = "            return new TlsSocket(records, new Socket(host, port, local, localPort), true, true, name,"
-new = "            return new TlsSocket(records, new Socket(host, port, local, localPort), true, false, name,"
-noticed-by = "stand-in (no end)"
+old = "        return connect(host, port, local, localPort, true);"
+new = "        return connect(host, port, local, localPort, false);"
+noticed-by = "TlsLocalPort"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket no-return 3"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = '''
-            return new TlsSocket(records, new Socket(host, port, local, localPort), true, true, name,
-                    port);'''
-new = "            return null;"
-noticed-by = "stand-in (no end)"
-
-[[mutation]]
-name = "TlsSocketFactory.createSocket removed 3"
-file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = '''
-                    port);
-        } catch (Throwable failed) {
-            records.close();
-            throw failed;'''
-new = '''
-                    port);
-        } catch (Throwable failed) {
-            ;
-            throw failed;'''
-noticed-by = "TlsAnswers"
-
-[[mutation]]
-name = "TlsSocketFactory.createSocket no-throw 1"
-file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = '''
-                    port);
-        } catch (Throwable failed) {
-            records.close();
-            throw failed;
-        }
-    }'''
-new = '''
-                    port);
-        } catch (Throwable failed) {
-            records.close();
-            return null;
-        }
-    }'''
-noticed-by = "TlsAnswers"
+old = "        return connect(host, port, local, localPort, true);"
+new = "        return null;"
+noticed-by = "TlsFailures"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket no-return 4"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = "        return createSocket(address, port, null, 0);"
+old = "        return connect(address, port, null, 0, false);"
 new = "        return null;"
 noticed-by = "TlsAnswers"
-
-[[mutation]]
-name = "TlsSocketFactory.createSocket removed 4"
-file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = '''
-    public Socket createSocket(InetAddress address, int port, InetAddress local, int localPort)
-            throws IOException {
-        port(port);
-        port(localPort);'''
-new = '''
-    public Socket createSocket(InetAddress address, int port, InetAddress local, int localPort)
-            throws IOException {
-        ;
-        port(localPort);'''
-noticed-by = "TlsSurface"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket removed 5"
@@ -13231,59 +13165,23 @@ noticed-by = "TlsSurface"
 [[mutation]]
 name = "TlsSocketFactory.createSocket flipped 3"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = "            return new TlsSocket(records, new Socket(address, port, local, localPort), true, true,"
-new = "            return new TlsSocket(records, new Socket(address, port, local, localPort), false, true,"
-noticed-by = "TlsSurface (no end)"
+old = "        return connect(address, port, null, 0, false);"
+new = "        return connect(address, port, null, 0, true);"
+noticed-by = "TlsLocalPort"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket flipped 4"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = "            return new TlsSocket(records, new Socket(address, port, local, localPort), true, true,"
-new = "            return new TlsSocket(records, new Socket(address, port, local, localPort), true, false,"
-noticed-by = "TlsSurface (no end)"
+old = "        return connect(address, port, local, localPort, true);"
+new = "        return connect(address, port, local, localPort, false);"
+noticed-by = "TlsLocalPort"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket no-return 5"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = '''
-            return new TlsSocket(records, new Socket(address, port, local, localPort), true, true,
-                    address.getHostAddress(), port);'''
-new = "            return null;"
-noticed-by = "TlsAnswers"
-
-[[mutation]]
-name = "TlsSocketFactory.createSocket removed 6"
-file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = '''
-                    address.getHostAddress(), port);
-        } catch (Throwable failed) {
-            records.close();
-            throw failed;'''
-new = '''
-                    address.getHostAddress(), port);
-        } catch (Throwable failed) {
-            ;
-            throw failed;'''
-noticed-by = "TlsAnswers"
-
-[[mutation]]
-name = "TlsSocketFactory.createSocket no-throw 2"
-file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
-old = '''
-                    address.getHostAddress(), port);
-        } catch (Throwable failed) {
-            records.close();
-            throw failed;
-        }
-    }'''
-new = '''
-                    address.getHostAddress(), port);
-        } catch (Throwable failed) {
-            records.close();
-            return null;
-        }
-    }'''
-noticed-by = "TlsAnswers"
+old = "        return connect(address, port, local, localPort, true);"
+new = "        return null;"
+noticed-by = "TlsFailures"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket removed 7"
@@ -13308,49 +13206,49 @@ name = "TlsSocketFactory.createSocket always 2"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "        if (!socket.isConnected() || socket.isClosed()) {"
 new = "        if ((!socket.isConnected() || socket.isClosed()) | true) {"
-noticed-by = "stand-in"
+noticed-by = "stand-in serving SSL_accept"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket never 2"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "        if (!socket.isConnected() || socket.isClosed()) {"
 new = "        if ((!socket.isConnected() || socket.isClosed()) & false) {"
-noticed-by = "TlsSurface"
+noticed-by = "TlsSurfaceRules"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket always 3"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "        if (!socket.isConnected() || socket.isClosed()) {"
 new = "        if ((!socket.isConnected()) | true || socket.isClosed()) {"
-noticed-by = "stand-in"
+noticed-by = "stand-in serving SSL_accept"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket never 3"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "        if (!socket.isConnected() || socket.isClosed()) {"
 new = "        if ((!socket.isConnected()) & false || socket.isClosed()) {"
-noticed-by = "TlsSurface"
+noticed-by = "TlsSurfaceRules"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket always 4"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "        if (!socket.isConnected() || socket.isClosed()) {"
 new = "        if (!socket.isConnected() || (socket.isClosed()) | true) {"
-noticed-by = "stand-in"
+noticed-by = "stand-in serving SSL_accept"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket never 4"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "        if (!socket.isConnected() || socket.isClosed()) {"
 new = "        if (!socket.isConnected() || (socket.isClosed()) & false) {"
-noticed-by = "TlsSurface"
+noticed-by = "TlsSurfaceRules"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket no-throw 3"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "            throw new java.net.SocketException(\"The underlying socket must be connected and open\");"
 new = "            ;"
-noticed-by = "TlsSurface"
+noticed-by = "TlsSurfaceRules"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket always 5"
@@ -13378,14 +13276,14 @@ name = "TlsSocketFactory.createSocket never 6"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "            if (socket.getInetAddress() == null) {"
 new = "            if ((socket.getInetAddress() == null) & false) {"
-noticed-by = "TlsSurface"
+noticed-by = "TlsSurfaceRules"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket no-throw 4"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "                throw new javax.net.ssl.SSLHandshakeException(\"TLS expected a peer identity\");"
 new = "                ;"
-noticed-by = "TlsSurface"
+noticed-by = "TlsSurfaceRules"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket removed 9"
@@ -13406,7 +13304,7 @@ name = "TlsSocketFactory.createSocket no-return 6"
 file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
 old = "            return new TlsSocket(records, socket, autoClose, false, name, socket.getPort());"
 new = "            return null;"
-noticed-by = "stand-in"
+noticed-by = "stand-in serving SSL_accept"
 
 [[mutation]]
 name = "TlsSocketFactory.createSocket removed 10"
@@ -13441,6 +13339,174 @@ new = '''
         }
     }'''
 noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsSocketFactory.connect removed 1"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = '''
+    private static Socket connect(String host, int port, InetAddress local, int localPort, boolean bind)
+            throws IOException {
+        port(port);
+        port(localPort);'''
+new = '''
+    private static Socket connect(String host, int port, InetAddress local, int localPort, boolean bind)
+            throws IOException {
+        ;
+        port(localPort);'''
+noticed-by = "TlsSurface"
+
+[[mutation]]
+name = "TlsSocketFactory.connect always 2"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = "            Socket socket = bind ? new Socket(host, port, local, localPort) : new Socket(host, port);"
+new = "            Socket socket = (bind) | true ? new Socket(host, port, local, localPort) : new Socket(host, port);"
+noticed-by = "TlsLocalPort"
+
+[[mutation]]
+name = "TlsSocketFactory.connect never 2"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = "            Socket socket = bind ? new Socket(host, port, local, localPort) : new Socket(host, port);"
+new = "            Socket socket = (bind) & false ? new Socket(host, port, local, localPort) : new Socket(host, port);"
+noticed-by = "TlsLocalPort"
+
+[[mutation]]
+name = "TlsSocketFactory.connect flipped 1"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = "            return new TlsSocket(records, socket, true, true, name, port);"
+new = "            return new TlsSocket(records, socket, false, true, name, port);"
+noticed-by = "TlsSurface (no end)"
+
+[[mutation]]
+name = "TlsSocketFactory.connect flipped 2"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = "            return new TlsSocket(records, socket, true, true, name, port);"
+new = "            return new TlsSocket(records, socket, true, false, name, port);"
+noticed-by = "stand-in (no end)"
+
+[[mutation]]
+name = "TlsSocketFactory.connect no-return 1"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = "            return new TlsSocket(records, socket, true, true, name, port);"
+new = "            return null;"
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsSocketFactory.connect removed 3"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = '''
+            return new TlsSocket(records, socket, true, true, name, port);
+        } catch (Throwable failed) {
+            records.close();
+            throw failed;'''
+new = '''
+            return new TlsSocket(records, socket, true, true, name, port);
+        } catch (Throwable failed) {
+            ;
+            throw failed;'''
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsSocketFactory.connect no-throw 1"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = '''
+            return new TlsSocket(records, socket, true, true, name, port);
+        } catch (Throwable failed) {
+            records.close();
+            throw failed;
+        }
+    }'''
+new = '''
+            return new TlsSocket(records, socket, true, true, name, port);
+        } catch (Throwable failed) {
+            records.close();
+            return null;
+        }
+    }'''
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsSocketFactory.connect removed 4"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = '''
+    private static Socket connect(InetAddress address, int port, InetAddress local, int localPort, boolean bind)
+            throws IOException {
+        port(port);
+        port(localPort);'''
+new = '''
+    private static Socket connect(InetAddress address, int port, InetAddress local, int localPort, boolean bind)
+            throws IOException {
+        ;
+        port(localPort);'''
+noticed-by = "TlsSurface"
+
+[[mutation]]
+name = "TlsSocketFactory.connect always 3"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = "            Socket socket = bind ? new Socket(address, port, local, localPort) : new Socket(address, port);"
+new = "            Socket socket = (bind) | true ? new Socket(address, port, local, localPort) : new Socket(address, port);"
+noticed-by = "TlsLocalPort"
+
+[[mutation]]
+name = "TlsSocketFactory.connect never 3"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = "            Socket socket = bind ? new Socket(address, port, local, localPort) : new Socket(address, port);"
+new = "            Socket socket = (bind) & false ? new Socket(address, port, local, localPort) : new Socket(address, port);"
+noticed-by = "TlsLocalPort"
+
+[[mutation]]
+name = "TlsSocketFactory.connect flipped 3"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = "            return new TlsSocket(records, socket, true, true, address.getHostAddress(), port);"
+new = "            return new TlsSocket(records, socket, false, true, address.getHostAddress(), port);"
+noticed-by = "TlsSurface (no end)"
+
+[[mutation]]
+name = "TlsSocketFactory.connect flipped 4"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = "            return new TlsSocket(records, socket, true, true, address.getHostAddress(), port);"
+new = "            return new TlsSocket(records, socket, true, false, address.getHostAddress(), port);"
+noticed-by = "TlsSurface (no end)"
+
+[[mutation]]
+name = "TlsSocketFactory.connect no-return 2"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = "            return new TlsSocket(records, socket, true, true, address.getHostAddress(), port);"
+new = "            return null;"
+noticed-by = "TlsFailures"
+
+[[mutation]]
+name = "TlsSocketFactory.connect removed 6"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = '''
+            return new TlsSocket(records, socket, true, true, address.getHostAddress(), port);
+        } catch (Throwable failed) {
+            records.close();
+            throw failed;'''
+new = '''
+            return new TlsSocket(records, socket, true, true, address.getHostAddress(), port);
+        } catch (Throwable failed) {
+            ;
+            throw failed;'''
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsSocketFactory.connect no-throw 2"
+file = "jstdlib/brolga/internal/tls/TlsSocketFactory.java"
+old = '''
+            return new TlsSocket(records, socket, true, true, address.getHostAddress(), port);
+        } catch (Throwable failed) {
+            records.close();
+            throw failed;
+        }
+    }'''
+new = '''
+            return new TlsSocket(records, socket, true, true, address.getHostAddress(), port);
+        } catch (Throwable failed) {
+            records.close();
+            return null;
+        }
+    }'''
+noticed-by = "TlsAnswers"
 
 [[mutation]]
 name = "SSLSocket.SSLSocket removed 1"

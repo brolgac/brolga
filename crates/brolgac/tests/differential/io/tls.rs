@@ -354,6 +354,20 @@ fn https_fails_and_http_works_where_the_tls_library_cannot_be_loaded() {
 }
 
 #[test]
+fn tls_only_binds_before_connect_when_given_a_local_endpoint() {
+    if on_linux("needs a macOS port: connect is observed with LD_PRELOAD") {
+        let suppression = tls_lsan_options("lsan.supp");
+        super::assert_preload_parity(
+            "TlsLocalPort",
+            include_str!("../../../../../tests/tls/socketio.c"),
+            &[&[]],
+            &[("TLS_LOCAL_PORT", "1"), ("LSAN_OPTIONS", &suppression)],
+            |_| {},
+        );
+    }
+}
+
+#[test]
 fn tls_sockets_answer_every_method_in_every_state_as_their_transport_does() {
     against_peers("TlsSurface", "failure-server.py");
     against_peers("TlsSurfaceRules", "failure-server.py");

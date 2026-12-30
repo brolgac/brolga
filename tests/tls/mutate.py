@@ -182,7 +182,7 @@ class Build:
                 "TlsSockets": [FIXTURES / "TlsSockets.java", HERE / "TlsOracleFactory.java"],
                 **{n: [FIXTURES / f"{n}.java"] for n in
                    ("TlsLoader", "TlsCommonName", "TlsIdentities", "TlsFailures", "TlsStreams", "TlsBytes", "TlsSurface",
-                    "TlsSettings", "TlsProtocols", "TlsFloor", "TlsApplicationProtocol", "TlsModes",
+                    "TlsLocalPort", "TlsSettings", "TlsProtocols", "TlsFloor", "TlsApplicationProtocol", "TlsModes",
                     "TlsLateChoices")}}.items():
             self.classes[name] = folder / "classes" / name
             run(["javac", "-proc:none", "-nowarn", "-d", self.classes[name], *sources])
@@ -537,6 +537,8 @@ class Worker:
             "SSL_CERT_FILE": str(peers.certs / "root.pem")})
 
     def test_surface(self):
+        self.execute("TlsLocalPort", [self.program("TlsLocalPort")], {
+            "LD_PRELOAD": str(self.build.folder / "socketio.so"), "TLS_LOCAL_PORT": "1"})
         self.against("TlsSurface", "failure-server.py")
         self.against("TlsSurfaceRules", "failure-server.py")
 
