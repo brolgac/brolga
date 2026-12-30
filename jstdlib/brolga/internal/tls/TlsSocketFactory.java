@@ -31,19 +31,24 @@ public final class TlsSocketFactory extends SSLSocketFactory {
 
     @Override
     public Socket createSocket(String host, int port) throws IOException {
-        return createSocket(host, port, null, 0);
+        return connect(host, port, null, 0, false);
     }
 
     @Override
     public Socket createSocket(String host, int port, InetAddress local, int localPort)
+            throws IOException {
+        return connect(host, port, local, localPort, true);
+    }
+
+    private static Socket connect(String host, int port, InetAddress local, int localPort, boolean bind)
             throws IOException {
         port(port);
         port(localPort);
         String name = host == null ? "localhost" : host;
         TlsRecords records = engine(name);
         try {
-            return new TlsSocket(records, new Socket(host, port, local, localPort), true, true, name,
-                    port);
+            Socket socket = bind ? new Socket(host, port, local, localPort) : new Socket(host, port);
+            return new TlsSocket(records, socket, true, true, name, port);
         } catch (Throwable failed) {
             records.close();
             throw failed;
@@ -52,11 +57,16 @@ public final class TlsSocketFactory extends SSLSocketFactory {
 
     @Override
     public Socket createSocket(InetAddress address, int port) throws IOException {
-        return createSocket(address, port, null, 0);
+        return connect(address, port, null, 0, false);
     }
 
     @Override
     public Socket createSocket(InetAddress address, int port, InetAddress local, int localPort)
+            throws IOException {
+        return connect(address, port, local, localPort, true);
+    }
+
+    private static Socket connect(InetAddress address, int port, InetAddress local, int localPort, boolean bind)
             throws IOException {
         port(port);
         port(localPort);
@@ -64,8 +74,8 @@ public final class TlsSocketFactory extends SSLSocketFactory {
         TlsRecords records = new TlsRecords(
                 InetAddress.__jrtCreationName(Objects.requireNonNull(address)), address.getAddress());
         try {
-            return new TlsSocket(records, new Socket(address, port, local, localPort), true, true,
-                    address.getHostAddress(), port);
+            Socket socket = bind ? new Socket(address, port, local, localPort) : new Socket(address, port);
+            return new TlsSocket(records, socket, true, true, address.getHostAddress(), port);
         } catch (Throwable failed) {
             records.close();
             throw failed;

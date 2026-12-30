@@ -1,4 +1,6 @@
-/* Stands between a program and its socket calls, for TlsBytes.
+/* Stands between a program and its socket calls, for TlsBytes and TlsLocalPort.
+
+   TLS_LOCAL_PORT=1  report whether a TCP socket has a local port before connect
 
    TLS_SHORT=N       every receive and send on a socket moves at most N bytes
    TLS_SIGNALS=1     SIGUSR1, with a handler and without SA_RESTART, arrives before each socket call
@@ -12,6 +14,7 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -106,6 +109,20 @@ static void interrupt(enum call call) {
 int connect(int fd, const struct sockaddr *address, socklen_t length) {
     REAL(connect);
     if (address->sa_family == AF_INET || address->sa_family == AF_INET6) {
+        if (getenv("TLS_LOCAL_PORT")) {
+            int type;
+            socklen_t size = sizeof type;
+            if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) == 0 && type == SOCK_STREAM) {
+                struct sockaddr_storage local;
+                size = sizeof local;
+                if (getsockname(fd, (struct sockaddr *)&local, &size) != 0) {
+                    abort();
+                }
+                int port = local.ss_family == AF_INET ? ((struct sockaddr_in *)&local)->sin_port
+                                                     : ((struct sockaddr_in6 *)&local)->sin6_port;
+                dprintf(STDOUT_FILENO, "%s\n", port ? "bound" : "unbound");
+            }
+        }
         interrupt(CONNECT);
         stop("connect");
     }
