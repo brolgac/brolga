@@ -56,31 +56,14 @@ public class BufferedWriter extends Writer {
                 return;
             }
 
-            Throwable thrown = null;
-            try {
+            // brolgac: by probe what was thrown comes out as it is, and a failure of the close
+            // after a failed flush is suppressed on the flush's.
+            var sink = out;
+            try (sink) {
                 flushInternal();
-            } catch (Throwable e) {
-                thrown = e;
-            }
-            buf = null;
-
-            try {
-                out.close();
-            } catch (Throwable e) {
-                if (thrown == null) {
-                    thrown = e;
-                }
-            }
-            out = null;
-
-            if (thrown != null) {
-                if (thrown instanceof IOException) {
-                    throw (IOException) thrown;
-                } else if (thrown instanceof RuntimeException) {
-                    throw (RuntimeException) thrown;
-                } else {
-                    throw new IOException(thrown);
-                }
+            } finally {
+                buf = null;
+                out = null;
             }
         }
     }

@@ -3865,6 +3865,80 @@ fn completable_future_async_stages_match_openjdk() {
     assert_fixture_parity_all_modes("CompletableAsync", &[]);
 }
 
+/// A stage that one source decides leaves no other source keeping it: `anyOf` and every
+/// `Either` method, raced against a future that never completes on a heap that could not hold the
+/// losers, with the number of dependents before, during and after.
+#[test]
+fn completable_future_races_leave_nothing_on_the_loser() {
+    let settings = ProgramSettings {
+        limits: Limits {
+            max_heap: Some(32 << 20),
+            stack_size: None,
+        },
+        ..Default::default()
+    };
+    assert_fixture_parity_with_settings("CompletableRaces", settings);
+}
+
+/// Taking a stage out of a list, also the one being worked through, leaves the run order as it was.
+#[test]
+fn completable_future_races_keep_the_run_order() {
+    assert_fixture_parity_all_modes("CompletionRemovalOrder", &[]);
+}
+
+/// The JVM keeps the other sources of an `anyOf` result that the program settled, and runs out of
+/// memory here; a built program must not.
+#[test]
+fn completable_future_any_of_settled_by_the_program_keeps_no_other_source() {
+    let env = [("BROLGA_MAX_HEAP", "32m")];
+    let output = run_fixture_natively("CompletableAbandonedRaces", &env, &[]);
+    assert_eq!(output.trim_end(), "256");
+}
+
+/// A time limit of zero or less returns at once from every timed wait of a pool and its tasks.
+#[test]
+fn a_time_limit_below_zero_does_not_wait_on_a_pool() {
+    assert_fixture_parity_all_modes("ForkJoinNegativeWaits", &[]);
+}
+
+/// `anyOf` with null, finished, repeated and later overwritten arguments: which one answers, what
+/// it throws, and the dependents it leaves.
+#[test]
+fn completable_future_any_of_takes_its_arguments_left_to_right() {
+    assert_fixture_parity_all_modes("AnyOfArguments", &[]);
+}
+
+#[test]
+fn a_pool_worker_waiting_in_on_start_is_stood_in_for() {
+    assert_fixture_parity_all_modes("ForkJoinWorkerStartWait", &[]);
+}
+
+#[test]
+fn a_pool_workers_failure_reaches_the_handler_it_does_on_the_jvm() {
+    assert_fixture_parity_all_modes("ForkJoinWorkerEnd", &[]);
+}
+
+#[test]
+fn closing_a_wrapper_throws_what_was_thrown_under_it() {
+    assert_fixture_parity_all_modes("StreamCloseFailures", &[]);
+}
+
+#[test]
+fn closing_a_buffered_writer_throws_what_its_writer_threw() {
+    assert_fixture_parity_all_modes("BufferedWriterFailures", &[]);
+}
+
+#[test]
+fn a_data_output_streams_counter_stops_at_the_largest_int() {
+    assert_fixture_parity_all_modes("DataOutputCounter", &[]);
+}
+
+/// The counter passes the largest `int` by writing alone.
+#[test]
+fn four_gigabytes_written_leave_the_data_counter_at_the_largest_int() {
+    assert_fixture_parity_with_settings("DataOutputPastIntMax", ProgramSettings::default());
+}
+
 #[test]
 fn a_futures_dependents_run_in_openjdks_order() {
     assert_fixture_parity_all_modes("CompletionOrder", &[("CHAIN_LENGTH", chain_length())]);

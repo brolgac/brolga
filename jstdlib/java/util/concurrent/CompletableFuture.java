@@ -30,6 +30,12 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     private Object outcome;
     /** Made by the first stage or waiting thread. */
     private Completions completions;
+    /**
+     * Of a pending {@code anyOf} result: its stages on the sources, all taken out when one source
+     * settles it. Anything else that settles it forgets them, so that a source then keeps the
+     * result and not, through them, the other sources. By probe the registrations stay in that case.
+     */
+    private Stage[] rivals;
 
     /** What a stage does once its source is done: the outcome of its future. */
     private interface Step {
@@ -41,8 +47,18 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
         private final CompletableFuture<?> target;
         private final Executor executor;
         private final Step step;
+        /**
+         * Of an {@code Either} stage, the stages its result has on both sources, so that neither
+         * source keeps the result once one has decided it; else null.
+         */
+        private final Stage[] pair;
 
         Stage(CompletableFuture<?> target, Executor executor, Step step) {
+            this(target, executor, step, null);
+        }
+
+        Stage(CompletableFuture<?> target, Executor executor, Step step, Stage[] pair) {
+            this.pair = pair;
             this.target = target;
             this.executor = executor;
             this.step = step;
@@ -51,6 +67,7 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
         @Override
         Completions fire() {
             if (target.outcome != null) {
+                drop(pair, false);
                 return null;
             }
             if (executor == null) {
@@ -64,13 +81,14 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
                     }
                 });
             } catch (Throwable thrown) {
-                return target.settle(wrapped(thrown));
+                return decide(wrapped(thrown));
             }
             return null;
         }
 
         private Completions run() {
             if (target.outcome != null) {
+                drop(pair, false);
                 return null;
             }
             Object result;
@@ -79,7 +97,31 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
             } catch (Throwable thrown) {
                 result = wrapped(thrown);
             }
-            return result == null ? null : target.settle(result);
+            if (result != null) {
+                return decide(result);
+            }
+            // The step may have had the future settled, by a direct executor or by its own code.
+            if (target.outcome != null) {
+                drop(pair, false);
+            }
+            return null;
+        }
+
+        /** Settles the future, and takes out the rival stages before the future's own run. */
+        private Completions decide(Object result) {
+            Stage[] stages = pair != null ? pair : target.rivals;
+            Completions then = target.settle(result);
+            // By probe, anyOf also takes its stages from completed sources, and Either does not.
+            drop(stages, pair == null);
+            return then;
+        }
+
+        private static void drop(Stage[] stages, boolean evenFired) {
+            if (stages != null) {
+                for (Stage stage : stages) {
+                    Completions.drop(stage, evenFired);
+                }
+            }
         }
     }
 
@@ -218,19 +260,23 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
 
     public static CompletableFuture<Object> anyOf(CompletableFuture<?>... cfs) {
         CompletableFuture<Object> any = new CompletableFuture<>();
-        CompletableFuture<?>[] sources = cfs.clone();
-        // A source that is done settles the result at once, and nothing is registered.
-        for (CompletableFuture<?> source : sources) {
+        // No stage is made until every source has been seen to be open, so that a done source or a
+        // null, whichever is further left, leaves none. The copy is safe from the program's writes.
+        CompletableFuture<?>[] sources = new CompletableFuture<?>[cfs.length];
+        for (int i = 0; i < sources.length; i++) {
+            CompletableFuture<?> source = Objects.requireNonNull(cfs[i]);
             if (source.outcome != null) {
                 any.outcome = propagated(source.outcome);
                 return any;
             }
+            sources[i] = source;
         }
-        for (CompletableFuture<?> source : sources) {
-            Objects.requireNonNull(source);
-        }
-        for (CompletableFuture<?> source : sources) {
-            source.then(new Stage(any, null, () -> propagated(source.outcome)));
+        Stage[] stages = new Stage[sources.length];
+        any.rivals = stages;
+        for (int i = 0; i < sources.length; i++) {
+            CompletableFuture<?> source = sources[i];
+            stages[i] = new Stage(any, null, () -> propagated(source.outcome));
+            source.then(stages[i]);
         }
         return any;
     }
@@ -278,11 +324,13 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
 
     public void obtrudeValue(T value) {
         outcome = encode(value);
+        rivals = null;
         fire(completions);
     }
 
     public void obtrudeException(Throwable ex) {
         outcome = new Failure(Objects.requireNonNull(ex));
+        rivals = null;
         fire(completions);
     }
 
@@ -642,6 +690,7 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
             return null;
         }
         outcome = result;
+        rivals = null;
         return completions;
     }
 
@@ -675,10 +724,15 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
     /** Runs {@code step} for {@code target} on {@code executor}, or here when it is null. */
     private static Object handOn(CompletableFuture<?> target, Executor executor, Step step)
             throws Throwable {
+        return handOn(target, executor, step, null);
+    }
+
+    private static Object handOn(CompletableFuture<?> target, Executor executor, Step step,
+            Stage[] pair) throws Throwable {
         if (executor == null) {
             return step.run();
         }
-        fire(new Stage(target, executor, step).fire());
+        fire(new Stage(target, executor, step, pair).fire());
         return null;
     }
 
@@ -725,6 +779,7 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
             ValueStep<T> step) {
         CompletableFuture<U> target = newIncompleteFuture();
         boolean[] taken = new boolean[1];
+        Stage[] pair = new Stage[2];
         Step either = () -> {
             if (taken[0]) {
                 return null;
@@ -734,10 +789,17 @@ public class CompletableFuture<T> implements Future<T>, CompletionStage<T> {
             if (result instanceof Failure) {
                 return propagated(result);
             }
-            return handOn(target, executor, () -> step.run(decode(result)));
+            return handOn(target, executor, () -> step.run(decode(result)), pair);
         };
-        then(new Stage(target, null, either));
-        other.then(new Stage(target, null, either));
+        pair[0] = new Stage(target, null, either, pair);
+        pair[1] = new Stage(target, null, either, pair);
+        // By probe, a source that is done leaves nothing registered on the other.
+        if (outcome != null || other.outcome != null) {
+            fire(pair[0].fire());
+        } else {
+            completions().add(pair[0]);
+            other.completions().add(pair[1]);
+        }
         return target;
     }
 

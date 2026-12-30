@@ -4,6 +4,8 @@ package java.util.concurrent;
 abstract class Completion {
     Completion prev;
     Completion next;
+    /** The list this stands in, or null. */
+    Completions list;
 
     /** Returns the completions of another future that this one completed, or null. */
     abstract Completions fire();

@@ -17,6 +17,7 @@ public class ForkJoinWorkerThread extends Thread {
     boolean quieting;
     final PoolEngine.Worker state;
     private boolean ran;
+    boolean handlerSet;
 
     @SuppressWarnings("this-escape") // The daemon and priority setters are final.
     protected ForkJoinWorkerThread(ThreadGroup group, ForkJoinPool pool,
@@ -51,6 +52,20 @@ public class ForkJoinWorkerThread extends Thread {
         return queue.size;
     }
 
+    // By probe, a worker answers with the pool's handler until one is set on the thread.
+    @Override
+    public UncaughtExceptionHandler getUncaughtExceptionHandler() {
+        var own = super.getUncaughtExceptionHandler();
+        // The field: by probe the pool's getter, which a program may override, is not asked.
+        return handlerSet || own == null || pool.handler == null ? own : pool.handler;
+    }
+
+    @Override
+    public void setUncaughtExceptionHandler(UncaughtExceptionHandler ueh) {
+        handlerSet = true;
+        super.setUncaughtExceptionHandler(ueh);
+    }
+
     protected void onStart() {
     }
 
@@ -59,14 +74,15 @@ public class ForkJoinWorkerThread extends Thread {
 
     @Override
     public void run() {
-        // A thread the pool did not start, or one run a second time, has no place in it.
         if (!listed || ran) {
             return;
         }
         ran = true;
-        Completions.poolThread.set(state);
+        // Each step catches all it throws, so the pool always hears that the thread is gone. Of the
+        // first two steps, the first failure is the one handed on.
         Throwable failure = null;
         try {
+            Completions.poolThread.set(state);
             onStart();
             pool.runWorker(state);
         } catch (Throwable thrown) {
@@ -74,11 +90,17 @@ public class ForkJoinWorkerThread extends Thread {
         }
         try {
             onTermination(failure);
-        } finally {
+        } catch (Throwable thrown) {
+            failure = failure != null ? failure : thrown;
+        }
+        try {
             pool.leave(this);
+        } catch (Throwable thrown) {
+            // By probe, what the factory throws for the next worker is reported in place of it.
+            failure = thrown;
         }
         if (failure != null) {
-            pool.report(state, failure);
+            pool.hand(this, failure, true);
         }
     }
 }
