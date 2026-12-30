@@ -54,7 +54,10 @@ use crate::{
         JrtGlobalOp, JrtInitClassOp, JrtMainArgsOp, JrtNonnullParamCheckOp, JrtPtrType,
         JrtRegisterGlobalRootOp, JrtRemovedMethodOp, JrtReturnOp, JrtUncalledMethodOp,
     },
-    layout::{ClassLayout, Layouts, ProgramLayout, UNINSTANTIATED_DISPATCH, unused_native_symbol},
+    layout::{
+        ClassLayout, LATE_CLASS_ID, Layouts, ProgramLayout, UNINSTANTIATED_DISPATCH,
+        unused_native_symbol,
+    },
     reach::Reachability,
     shutdown,
     stack_check::{self, StackChecks},
@@ -1006,6 +1009,8 @@ pub(crate) type InterfaceClasses = FxHashMap<u32, Vec<(u32, u32)>>;
 
 /// Lists the instantiated classes in subtype id order, so each run of consecutive implementers
 /// is one range. Every object's class is instantiated, so an id in a range names an implementer.
+/// Arrays have the ids between the other classes and those from [`LATE_CLASS_ID`] on, so no range
+/// crosses that id.
 fn implementer_classes(layout: Layouts<'_>, instantiated: &FxHashSet<String>) -> InterfaceClasses {
     let mut classes: Vec<_> = instantiated
         .iter()
@@ -1021,9 +1026,11 @@ fn implementer_classes(layout: Layouts<'_>, instantiated: &FxHashSet<String>) ->
         for table in &class.itables {
             let ranges = found.entry(table.interface_id).or_default();
             let continues = previous.is_some_and(|p: &ClassLayout| {
-                p.itables
-                    .iter()
-                    .any(|t| t.interface_id == table.interface_id)
+                let same_side = (p.subtype_interval().0 < LATE_CLASS_ID) == (id < LATE_CLASS_ID);
+                same_side
+                    && p.itables
+                        .iter()
+                        .any(|t| t.interface_id == table.interface_id)
             });
             match ranges.last_mut() {
                 Some((_, end)) if continues => *end = id,

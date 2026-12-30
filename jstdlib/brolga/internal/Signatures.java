@@ -1,10 +1,13 @@
 package brolga.internal;
 
 import java.io.Serializable;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Executable;
 import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.GenericDeclaration;
 import java.lang.reflect.GenericSignatureFormatError;
 import java.lang.reflect.MalformedParameterizedTypeException;
+import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
@@ -16,14 +19,22 @@ import java.util.Objects;
 /**
  * {@code Class.getGenericSuperclass}, {@code getGenericInterfaces} and {@code getTypeParameters},
  * read from the table the compiler builds (its {@code signatures.rs}, which these constants
- * repeat). A program carries the table only when it compiles one of the three.
+ * repeat). A program carries the table only when it compiles one of the three, and what names
+ * each variable's declaration only when it also compiles {@code getGenericDeclaration}.
  *
  * <p>Each answer is kept, so asking again gives the same objects in a new array (fixture
- * {@code GenericTypes}). A part that throws is read again each time.
+ * {@code GenericTypes}). A type variable is one object wherever it is met: the one in its
+ * declaration's list (fixture {@code GenericDeclarations}). A part that throws is read again each
+ * time.
  */
 public final class Signatures {
     private static final int REFUSED = 0;
+    private static final int READABLE = 1;
     private static final int TOO_DEEP_TO_READ = 2;
+    // What a record of a method's or constructor's variables starts with, when they can be asked
+    // for their declaration.
+    private static final int METHOD = 3;
+    private static final int CONSTRUCTOR = 4;
 
     private static final int TYPES = 0;
     private static final int TYPE_NOT_PRESENT = 1;
@@ -50,11 +61,16 @@ public final class Signatures {
 
     private static final HashMap<Class<?>, Declared> DECLARED = new HashMap<>();
 
+    /** Each method and constructor handed out, by its record. Null until the first is. */
+    private static HashMap<Integer, Executable> executables;
+
+    /** The variables of each declaration met so far, by its record. */
+    private static final HashMap<Integer, TypeVariable<?>[]> VARIABLES = new HashMap<>();
+
     /** What has been read of one class. */
     private static final class Declared {
         Type superclass;
         Type[] interfaces;
-        TypeVariable<?>[] parameters;
     }
 
     private static native int record(Class<?> cls);
@@ -130,23 +146,61 @@ public final class Signatures {
         if (fixed(cls)) {
             return new TypeVariable<?>[0];
         }
-        Declared declared = declared(cls);
-        if (declared.parameters == null) {
-            int at = record(cls);
-            if (at < 0) {
-                declared.parameters = new TypeVariable<?>[0];
-            } else {
-                Reader in = new Reader(at);
-                in.checkFormat();
-                TypeVariable<?>[] parameters = new TypeVariable<?>[in.number()];
-                for (int i = 0; i < parameters.length; i++) {
-                    parameters[i] = new Variable(at, in.string(), in.at);
-                    in.skipPart();
-                }
-                declared.parameters = parameters;
-            }
+        int at = record(cls);
+        if (at < 0) {
+            return new TypeVariable<?>[0];
         }
-        return declared.parameters.clone();
+        new Reader(at).checkFormat();
+        return variables(at).clone();
+    }
+
+    /**
+     * The variables of the readable record at {@code scope}, made together when first met. Their
+     * bounds are not read. No task switch can come between the look and the store.
+     */
+    private static TypeVariable<?>[] variables(int scope) {
+        TypeVariable<?>[] found = VARIABLES.get(scope);
+        if (found == null) {
+            // Past the record's kind.
+            Reader in = new Reader(scope + 1);
+            found = new TypeVariable<?>[in.number()];
+            for (int i = 0; i < found.length; i++) {
+                found[i] = new Variable(scope, in.string(), in.at);
+                in.skipPart();
+            }
+            VARIABLES.put(scope, found);
+        }
+        return found;
+    }
+
+    /**
+     * What declares the variables of the record at {@code scope}: a class, whose position follows
+     * the record's three parts, or a method or constructor, which follows the parameters.
+     */
+    private static GenericDeclaration declaration(int scope) {
+        Reader in = new Reader(scope);
+        int kind = in.next();
+        in.skipParameters();
+        if (kind == READABLE) {
+            in.skipPart();
+            in.skipPart();
+            return classAt(in.number());
+        }
+        if (executables == null) {
+            executables = new HashMap<>();
+        }
+        Executable found = executables.get(scope);
+        if (found == null) {
+            TypeVariable<?>[] parameters = variables(scope);
+            Class<?> declaring = classAt(in.number());
+            found = switch (kind) {
+                case METHOD -> Method.__jrtOf(declaring, in.string(), in.string(), parameters);
+                case CONSTRUCTOR -> Constructor.__jrtOf(declaring, in.string(), parameters);
+                default -> throw new AssertionError(kind);
+            };
+            executables.put(scope, found);
+        }
+        return found;
     }
 
     /** Reads the records from a position. */
@@ -287,14 +341,7 @@ public final class Signatures {
             if (kind == VARIABLE) {
                 int scope = next() | next() << 8 | next() << 16 | next() << 24;
                 int position = number();
-                // Past the record's kind and its parameter count.
-                Reader in = new Reader(scope + 1);
-                in.number();
-                for (int i = 0; i < position; i++) {
-                    in.string();
-                    in.skipPart();
-                }
-                return new Variable(scope, in.string(), in.at);
+                return variables(scope)[position];
             }
             if (kind == UNBOUNDED) {
                 return new Wildcard(-1, -1);
@@ -492,6 +539,11 @@ public final class Signatures {
                 bounds = new Reader(boundsAt).part();
             }
             return bounds.clone();
+        }
+
+        @Override
+        public GenericDeclaration getGenericDeclaration() {
+            return declaration(scope);
         }
 
         @Override

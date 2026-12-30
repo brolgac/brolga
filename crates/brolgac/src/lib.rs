@@ -744,6 +744,7 @@ fn prune_to_reachable(
         signatures::plan(
             &lifted.metadata,
             class_object_classes(ctx, lifted, &reach, &array_types),
+            signatures::declarations_asked(|symbol| reach.methods.contains(symbol)),
         )
     });
     let signature_table = signature_table.transpose()?;

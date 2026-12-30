@@ -463,7 +463,6 @@ fn members_left_out_of_the_reflect_type_interfaces_are_findings() {
             element("getDeclaredAnnotationsByType"),
             element("isAnnotationPresent"),
             "java/lang/reflect/TypeVariable.getAnnotatedBounds".to_owned(),
-            "java/lang/reflect/TypeVariable.getGenericDeclaration".to_owned(),
         ]
     );
 }

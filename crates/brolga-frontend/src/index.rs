@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     descriptor::{JvmType, MethodSignature},
     enum_shape::StoreElsewhere,
-    facts::{ClassFacts, Enclosing, MethodName, StaticValue},
+    facts::{ClassFacts, Enclosing, GenericMethod, MethodName, StaticValue},
     finding::{BytecodeSite, EnumLabelDefect, MethodId},
     hierarchy::{
         ClassInfo, ClassOrigin, DeclaredNames, EnumInfo, FieldInfo, MethodInfo, Nesting, Visibility,
@@ -485,9 +485,10 @@ impl Encoder {
             }
         }
         self.len(generic_methods.len());
-        for (method, signature) in generic_methods {
+        for (method, generic) in generic_methods {
             self.method_name(method);
-            self.str(signature);
+            self.str(&generic.signature);
+            self.bool(generic.strict);
         }
         self.strs(clinit_refs);
         self.strs(varargs);
@@ -894,7 +895,12 @@ impl Decoder<'_> {
                     method: d.opt(Self::method_name)?,
                 })
             })?,
-            generic_methods: self.list(|d| Ok((d.method_name()?, d.str()?)))?,
+            generic_methods: self.list(|d| {
+                let method = d.method_name()?;
+                let signature = d.str()?;
+                let strict = d.bool()?;
+                Ok((method, GenericMethod { signature, strict }))
+            })?,
             clinit_refs: self.strs()?,
             varargs: self.strs()?,
             marked: self.strs()?,

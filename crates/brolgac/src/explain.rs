@@ -41,7 +41,7 @@ const MULTI_CAUSE_KINDS: &[&str] = &[
 ];
 
 /// The pages whose own text says what to use, so the feature's line is not added to them.
-const PAGES_WITH_OWN_ADVICE: &[&str] = &["Desktop", "GenericSignatures"];
+const PAGES_WITH_OWN_ADVICE: &[&str] = &["Desktop"];
 
 pub fn explain(name: Option<&str>) -> Result<String, String> {
     let Some(name) = name else {
