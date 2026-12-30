@@ -541,7 +541,7 @@ probes = [{ file = "SecurityProviders", finding = { type = "UnresolvedMethod", o
 name = "`java.util.zip` checksums"
 status = "supported"
 note = "`Checksum`, `CRC32`, `CRC32C`, `Adler32`, `CheckedInputStream` and `CheckedOutputStream`, over arrays and heap buffers, with the JVM's values, exceptions and calls into a program's own `Checksum` or subclass."
-fixtures = ["ChecksumValues", "ChecksumBuffers", "CheckedStreams"]
+fixtures = ["ChecksumValues", "ChecksumBuffers", "CheckedStreams", "CrcFolds"]
 
 [[runtime]]
 name = "`java.util.zip` decompression"

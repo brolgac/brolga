@@ -175,6 +175,14 @@ names = [
 
 [[approved]]
 sort = "environment"
+by = "#1122"
+why = "Only the runtime of a test build reads it. It tests CRC32 and CRC32C as on a processor without instructions for them."
+names = [
+    "JRT_NO_CRC_INSTRUCTIONS",
+]
+
+[[approved]]
+sort = "environment"
 by = "#378"
 why = "A built program writes how often its collections ran and how long they paused it to the file it names."
 names = [
