@@ -404,42 +404,30 @@ public final class ZoneOffsetTransitionRule implements Serializable {
      */
     @Override
     public String toString() {
-        StringBuilder buf = new StringBuilder();
-        buf.append("TransitionRule[")
-            .append(offsetBefore.compareTo(offsetAfter) > 0 ? "Gap " : "Overlap ")
-            .append(offsetBefore).append(" to ").append(offsetAfter).append(", ");
-        if (dow != null) {
-            if (dom == -1) {
-                buf.append(dow.name()).append(" on or before last day of ").append(month.name());
-            } else if (dom < 0) {
-                buf.append(dow.name()).append(" on or before last day minus ").append(-dom - 1)
-                        .append(" of ").append(month.name());
-            } else {
-                buf.append(dow.name()).append(" on or after ").append(month.name()).append(' ').append(dom);
-            }
+        var gap = offsetBefore.compareTo(offsetAfter) > 0 ? "Gap " : "Overlap ";
+        String day;
+        if (dow == null) {
+            day = month.name() + " " + dom;
+        } else if (dom == -1) {
+            day = dow.name() + " on or before last day of " + month.name();
+        } else if (dom < 0) {
+            day = dow.name() + " on or before last day minus " + (-dom - 1) + " of " + month.name();
         } else {
-            buf.append(month.name()).append(' ').append(dom);
+            day = dow.name() + " on or after " + month.name() + " " + dom;
         }
-        buf.append(" at ");
+        String at;
         if (adjustDays == 0) {
-            buf.append(time);
+            at = String.valueOf(time);
         } else {
             long timeOfDaysMins = time.toSecondOfDay() / 60 + adjustDays * 24 * 60;
-            appendZeroPad(buf, Math.floorDiv(timeOfDaysMins, 60));
-            buf.append(':');
-            appendZeroPad(buf, Math.floorMod(timeOfDaysMins, 60));
+            at = zeroPadded(Math.floorDiv(timeOfDaysMins, 60)) + ":" + zeroPadded(Math.floorMod(timeOfDaysMins, 60));
         }
-        buf.append(" ").append(timeDefinition)
-            .append(", standard offset ").append(standardOffset)
-            .append(']');
-        return buf.toString();
+        return "TransitionRule[" + gap + offsetBefore + " to " + offsetAfter + ", " + day + " at " + at
+                + " " + timeDefinition + ", standard offset " + standardOffset + "]";
     }
 
-    private void appendZeroPad(StringBuilder sb, long number) {
-        if (number < 10) {
-            sb.append(0);
-        }
-        sb.append(number);
+    private static String zeroPadded(long number) {
+        return number < 10 ? "0" + number : String.valueOf(number);
     }
 
     //-----------------------------------------------------------------------

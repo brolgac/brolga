@@ -3048,7 +3048,7 @@ upstream_sha256 = "b31e11d018396ccc96bc5149c67e8be7f321ff0e6925d4f121b0bac984555
 import_sha256 = "d7c7d0cfc7e4a2e1b108d4b46ee27651ee2ad33fac9fd81cf7a77526cefac18a"
 header_sha256 = "82d9c0e9bf7a080e2b5f7ebbe3173b8932d1eb4ba1bf27e477821ad695a59a5d"
 licences = ["Apache-2.0", "BSD-3-Clause"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.time.zone.ZoneOffsetTransitionRule"
@@ -3058,7 +3058,7 @@ upstream_sha256 = "51f59349666aaba4c86984cff36b1e18ee736b73b92e1fecc712651ad8506
 import_sha256 = "9a291a466330f3f6a3ed8443dc7b84f7a534fa9af06dd9b8fb9bb47368622234"
 header_sha256 = "82d9c0e9bf7a080e2b5f7ebbe3173b8932d1eb4ba1bf27e477821ad695a59a5d"
 licences = ["Apache-2.0", "BSD-3-Clause"]
-edited = false
+edited = true
 
 [[file]]
 class = "java.time.zone.ZoneRules"
