@@ -141,7 +141,7 @@ pub fn run_cha_devirt(
                 if args.is_empty() {
                     continue;
                 }
-                let recv = unwrap_upcast(ctx, args[0]);
+                let recv = receiver_origin(ctx, args[0]);
 
                 let exact_cls = recv.defining_op().and_then(|def_op| {
                     if let Some(new) = Operation::get_op::<JavaNewOp>(def_op, ctx) {
@@ -472,4 +472,95 @@ fn selected_owner(
                 && (kind == DispatchKind::Virtual || s.method.visibility == Visibility::Public)
         })
         .map(|s| s.declarer.name.clone())
+}
+
+/// Follows at most 32 aliases, each an upcast or an unconditional single-predecessor argument.
+/// Blocks with more than 32 arguments are left alone, bounding argument-index searches too.
+fn receiver_origin(ctx: &Context, mut value: Value) -> Value {
+    use brolga_frontend::java_dialect::{JavaBrOp, JavaUpcastOp};
+    use pliron::value::DefiningEntity;
+    for _ in 0..32 {
+        match value.defining_entity() {
+            DefiningEntity::Op(op) if Operation::is_op::<JavaUpcastOp>(op, ctx) => {
+                value = op.deref(ctx).get_operand(0);
+            }
+            DefiningEntity::Block(block) => {
+                if block.num_preds(ctx) != 1 || block.deref(ctx).get_num_arguments() > 32 {
+                    break;
+                }
+                let pred = block.get_pred(ctx, 0);
+                let Some(term) = pred.deref(ctx).get_terminator(ctx) else {
+                    break;
+                };
+                if !Operation::is_op::<JavaBrOp>(term, ctx) {
+                    break;
+                }
+                value = term.deref(ctx).get_operand(value.find_index(ctx));
+            }
+            _ => break,
+        }
+    }
+    value
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use super::*;
+    use brolga_frontend::java_dialect::{JavaBrOp, JavaCondBrOp, JavaRefType};
+    use pliron::{
+        basic_block::BasicBlock,
+        builtin::{
+            op_interfaces::OneResultInterface,
+            types::{FunctionType, IntegerType, Signedness},
+        },
+    };
+
+    #[test]
+    fn an_unconditional_argument_exposes_its_allocation() {
+        let ctx = &mut Context::new();
+        let reference = JavaRefType::get(ctx, "java/lang/Object".to_owned()).into();
+        let ty = FunctionType::get(ctx, vec![], vec![]);
+        let f = FuncOp::new(ctx, "f".try_into().unwrap(), ty);
+        let entry = f.get_entry_block(ctx);
+        let next = BasicBlock::new(ctx, None, vec![reference]);
+        next.insert_at_back(f.get_region(ctx), ctx);
+        let new = JavaNewOp::new(ctx, "java/lang/Object");
+        new.get_operation().insert_at_back(entry, ctx);
+        JavaBrOp::new(ctx, next, vec![new.get_result(ctx)])
+            .get_operation()
+            .insert_at_back(entry, ctx);
+        assert_eq!(
+            receiver_origin(ctx, next.deref(ctx).get_argument(0)),
+            new.get_result(ctx)
+        );
+    }
+
+    #[test]
+    fn two_arguments_on_conditional_edges_do_not_expose_an_allocation() {
+        let ctx = &mut Context::new();
+        let reference = JavaRefType::get(ctx, "java/lang/Object".to_owned()).into();
+        let int = IntegerType::get(ctx, 32, Signedness::Signed).into();
+        let ty = FunctionType::get(ctx, vec![int], vec![]);
+        let f = FuncOp::new(ctx, "f".try_into().unwrap(), ty);
+        let entry = f.get_entry_block(ctx);
+        let next = BasicBlock::new(ctx, None, vec![reference]);
+        next.insert_at_back(f.get_region(ctx), ctx);
+        let a = JavaNewOp::new(ctx, "java/lang/Object");
+        let b = JavaNewOp::new(ctx, "java/lang/Object");
+        a.get_operation().insert_at_back(entry, ctx);
+        b.get_operation().insert_at_back(entry, ctx);
+        let cond = entry.deref(ctx).get_argument(0);
+        JavaCondBrOp::new(
+            ctx,
+            cond,
+            next,
+            vec![a.get_result(ctx)],
+            next,
+            vec![b.get_result(ctx)],
+        )
+        .get_operation()
+        .insert_at_back(entry, ctx);
+        let argument = next.deref(ctx).get_argument(0);
+        assert_eq!(receiver_origin(ctx, argument), argument);
+    }
 }
