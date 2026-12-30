@@ -126,6 +126,33 @@ fn a_pending_exception_that_points_into_a_stack_is_refused() {
     });
 }
 
+#[test]
+#[should_panic(expected = "held by the referent of a Reference")]
+fn a_referent_on_a_stack_is_refused() {
+    // The referent at offset 8 isn't a traced field, so only the list of references leads to it.
+    static REFERENCE_NAME: &[u8] = b"java/lang/ref/Reference";
+    static REFERENCE: ClassMeta = ClassMeta {
+        name_ptr: REFERENCE_NAME.as_ptr(),
+        name_len: REFERENCE_NAME.len(),
+        ..meta(0, 24, 0)
+    };
+    stressed(|| {
+        let mut object = FrameObject::new();
+        // SAFETY: The record is valid and has room for a referent and a queue.
+        let reference = unsafe { jrt_alloc_object(&REFERENCE) };
+        // SAFETY: A new `Reference`, a live referent and the static table.
+        unsafe {
+            references::jrt_reference_init(
+                reference,
+                object.reference(),
+                &references::JRT_REFERENCE_PATHS,
+            );
+        };
+        with_gc_roots([reference], |_| collect_now());
+        black_box(object.value);
+    });
+}
+
 #[inline(never)]
 fn returns_its_frame_object() -> usize {
     let mut object = FrameObject::new();

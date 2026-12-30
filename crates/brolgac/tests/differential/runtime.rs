@@ -10219,6 +10219,12 @@ fn an_array_of_a_fork_join_class_chooses_the_common_pool_as_openjdk_does() {
     assert_fixture_parity_all_modes("ForkJoinNewArray", &[]);
 }
 
+/// A factory that waits while a worker is about to park takes no wake-up meant for that park.
+#[test]
+fn a_factory_that_waits_loses_no_wake_up_of_its_worker() {
+    assert_fixture_parity_all_modes("ForkJoinFactoryWakeUp", &[]);
+}
+
 #[test]
 fn fork_join_threads_that_fail_to_start_leave_the_counts_right() {
     assert_fixture_parity_all_modes("ForkJoinStarting", &[]);
