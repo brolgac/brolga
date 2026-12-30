@@ -1,8 +1,8 @@
 # URIAndURL
 
-`URL.openConnection`, `openStream` and `getContent` work for `file` and `http` addresses. `JarURLConnection`, `HttpsURLConnection`, `ResponseCache` and `URLConnection.getPermission` do not exist. `https` is not supported yet either: the program builds, and connecting fails with an `IOException`.
+`URL.openConnection`, `openStream` and `getContent` work for `file` and `http` addresses, and on Linux for `https` ones too. `JarURLConnection`, `ResponseCache` and `URLConnection.getPermission` do not exist.
 
-Use a connection as a `URLConnection` or a `HttpURLConnection`. For an `https` address, send to a proxy on the loopback address that adds TLS.
+Use a connection as a `URLConnection`, a `HttpURLConnection` or a `HttpsURLConnection`. For `https`, the machine that runs the program needs OpenSSL 3 or 4. See `brolgac --explain TLS`. On macOS, send to a proxy on the loopback address that adds TLS.
 
 ```java
 static void exampleURIAndURL() throws Exception {
