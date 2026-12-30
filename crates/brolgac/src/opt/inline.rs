@@ -55,6 +55,7 @@ use crate::opt::{
     field_facts::FieldFacts,
     func_has_op,
     often::{Often, Sites},
+    unwrap_upcast,
 };
 
 const MAX_CALLEE_OPS: usize = 45;
@@ -64,7 +65,8 @@ const MAX_OFTEN_LEAF_OPS: usize = 50;
 const MAX_OFTEN_LEAF_BLOCKS: usize = 20;
 const MAX_CHECKED_CALLEE_OPS: usize = 16;
 const MAX_CALLER_OPS: usize = 400;
-/// Copying a loop with calls into a caller not marked as running often stays within this size.
+/// Copying a loop with calls into a caller not marked as running often stays within this size,
+/// unless the caller makes an object for each call.
 const MAX_LOOP_CALLER_OPS: usize = MAX_CALLEE_OPS;
 const MAX_INLINES_PER_CALLER: usize = 16;
 /// The size a caller may reach, and the calls it may take, in the round for requested callees.
@@ -263,6 +265,7 @@ pub(super) fn inline_round(
                 caller_ops,
                 caller_slots,
                 caller_often: sites.runs_often(0),
+                depths: depths.as_ref(),
                 metadata,
                 summaries: &summaries,
                 round,
@@ -342,6 +345,7 @@ pub(super) fn inline_round(
                 caller_ops,
                 caller_slots,
                 caller_often: sites.runs_often(0),
+                depths: depths.as_ref(),
                 metadata,
                 summaries: &summaries,
                 round,
@@ -400,12 +404,30 @@ struct SiteContext<'a> {
     /// One past the caller's highest local slot.
     caller_slots: usize,
     caller_often: bool,
+    /// `None` until the caller has an inlinable call: every block counts as depth 0 till then.
+    depths: Option<&'a Depths>,
     metadata: &'a ProgramMetadata,
     summaries: &'a FxHashMap<String, CalleeSummary>,
     round: Round,
 }
 
 impl SiteContext<'_> {
+    /// Whether the caller makes an object for every call `op`, as far as loops tell. With the
+    /// callee's body in the caller, that object may need no memory. An object made once before a
+    /// loop of calls gains nothing.
+    fn receiver_is_new(&self, ctx: &Context, op: Ptr<Operation>) -> bool {
+        if Operation::is_op::<JavaInvokeStaticOp>(op, ctx) {
+            return false;
+        }
+        let depth = |op: Ptr<Operation>| {
+            let bb = op.deref(ctx).get_parent_block().expect("an op in a block");
+            self.depths.map_or(0, |depths| depths.of[&bb])
+        };
+        unwrap_upcast(ctx, op.deref(ctx).get_operand(0))
+            .defining_op()
+            .is_some_and(|def| Operation::is_op::<JavaNewOp>(def, ctx) && depth(def) >= depth(op))
+    }
+
     /// The callee to inline at `op`, why it cannot be inlined, or `None` when the op is
     /// not a call to a compiled method. `often` says that the site runs often.
     fn decide(
@@ -453,11 +475,12 @@ impl SiteContext<'_> {
                     <= usize::from(u16::MAX);
             return fits.then_some(Ok(callee_sym));
         }
-        let caller_limit = if summary.loop_with_calls && !self.caller_often {
-            MAX_LOOP_CALLER_OPS
-        } else {
-            MAX_CALLER_OPS
-        };
+        let caller_limit =
+            if summary.loop_with_calls && !self.caller_often && !self.receiver_is_new(ctx, op) {
+                MAX_LOOP_CALLER_OPS
+            } else {
+                MAX_CALLER_OPS
+            };
         if self.caller_ops + summary.op_count > caller_limit {
             return Some(Err(InlineBlocker::CallerTooLarge {
                 caller_operations: self.caller_ops,
