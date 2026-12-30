@@ -208,7 +208,7 @@ public class ZipOutputStream extends DeflaterOutputStream implements ZipConstant
     private Data current;                // of the open entry, or null
     private long position;              // bytes of the archive so far
     private int method = DEFLATED;
-    private byte[] comment = new byte[0];
+    private byte[] comment = ZipEntry.EMPTY;
     private boolean finished;
     private boolean broken;             // the output failed under a part of the archive
     private boolean closed;
@@ -224,7 +224,7 @@ public class ZipOutputStream extends DeflaterOutputStream implements ZipConstant
     }
 
     public void setComment(String comment) {
-        byte[] bytes = comment == null ? new byte[0] : encode(comment);
+        byte[] bytes = comment == null ? ZipEntry.EMPTY : encode(comment);
         if (bytes.length > 0xffff) {
             throw new IllegalArgumentException("ZIP file comment too long");
         }
@@ -294,23 +294,28 @@ public class ZipOutputStream extends DeflaterOutputStream implements ZipConstant
         ZipEntry e = written.entry;
         boolean described = (written.flags & ZipFields.DESCRIPTOR) != 0;
         boolean wide = !described && (isWide(e.size) || isWide(e.compressedSize));
-        byte[] zip64 = wide ? zip64(e.size, e.compressedSize) : new byte[0];
+        byte[] zip64 = wide ? zip64(e.size, e.compressedSize) : ZipEntry.EMPTY;
         byte[] times = e.timeField(false);
         byte[] others = otherFields(e.extra);
         int extraLength = zip64.length + times.length + others.length;
-        ByteBuffer b = record(LOCHDR + name.length + extraLength);
-        b.putInt((int) LOCSIG);
-        b.putShort((short) version(wide, e.method));
-        b.putShort((short) written.flags);
-        b.putShort((short) e.method);
-        b.putInt(e.dosNumber());
-        b.putInt(described ? 0 : (int) e.crc);
-        b.putInt(described ? 0 : narrow(wide ? ZipFields.IN_ZIP64 : e.compressedSize));
-        b.putInt(described ? 0 : narrow(wide ? ZipFields.IN_ZIP64 : e.size));
-        b.putShort((short) name.length);
-        b.putShort((short) extraLength);
-        b.put(name).put(zip64).put(times).put(others);
-        return b.array();
+        byte[] b = new byte[LOCHDR + name.length + extraLength];
+        put32(b, 0, (int) LOCSIG);
+        put16(b, LOCVER, version(wide, e.method));
+        put16(b, LOCFLG, written.flags);
+        put16(b, LOCHOW, e.method);
+        put32(b, LOCTIM, e.dosNumber());
+        if (!described) {
+            put32(b, LOCCRC, (int) e.crc);
+            put32(b, LOCSIZ, narrow(wide ? ZipFields.IN_ZIP64 : e.compressedSize));
+            put32(b, LOCLEN, narrow(wide ? ZipFields.IN_ZIP64 : e.size));
+        }
+        put16(b, LOCNAM, name.length);
+        put16(b, LOCEXT, extraLength);
+        int at = putField(b, LOCHDR, name);
+        at = putField(b, at, zip64);
+        at = putField(b, at, times);
+        putField(b, at, others);
+        return b;
     }
 
     @Override
@@ -390,42 +395,53 @@ public class ZipOutputStream extends DeflaterOutputStream implements ZipConstant
     private byte[] centralHeader(Written written) throws ZipException {
         ZipEntry e = written.entry;
         byte[] name = encode(e.name);
-        byte[] text = e.comment == null ? new byte[0] : encode(e.comment);
+        byte[] text = e.comment == null ? ZipEntry.EMPTY : encode(e.comment);
         byte[] others = otherFields(e.extra);
         byte[] times = e.timeField(true);
-        long[] wideValues = new long[3];
-        int count = 0;
-        for (long value : new long[] {e.size, e.compressedSize, written.offset}) {
-            if (isWide(value)) {
-                wideValues[count++] = value;
-            }
-        }
-        byte[] zip64 = count == 0 ? new byte[0] : zip64(Arrays.copyOf(wideValues, count));
+        byte[] zip64 = centralZip64(e, written.offset);
         int extraLength = zip64.length + times.length + others.length;
         // The documentation of finish leaves the fields that are made here out of the 65,535
         // bytes; the extra field's own length must still fit (APPNOTE.TXT 4.4.11).
         if (CENHDR + name.length + others.length + text.length > 0xffff || extraLength > 0xffff) {
             throw new ZipException("invalid CEN header (bad header size)");
         }
-        int version = version(count > 0, e.method);
-        ByteBuffer b = record(CENHDR + name.length + extraLength + text.length);
-        b.putInt((int) CENSIG);
-        b.putShort((short) version);
-        b.putShort((short) version);
-        b.putShort((short) written.flags);
-        b.putShort((short) e.method);
-        b.putInt(e.dosNumber());
-        b.putInt((int) e.crc);
-        b.putInt(narrow(e.compressedSize));
-        b.putInt(narrow(e.size));
-        b.putShort((short) name.length);
-        b.putShort((short) extraLength);
-        b.putShort((short) text.length);
-        // Disk number, internal and external attributes.
-        b.putShort((short) 0).putShort((short) 0).putInt(0);
-        b.putInt(narrow(written.offset));
-        b.put(name).put(zip64).put(times).put(others).put(text);
-        return b.array();
+        int version = version(zip64.length != 0, e.method);
+        byte[] b = new byte[CENHDR + name.length + extraLength + text.length];
+        put32(b, 0, (int) CENSIG);
+        put16(b, CENVEM, version);
+        put16(b, CENVER, version);
+        put16(b, CENFLG, written.flags);
+        put16(b, CENHOW, e.method);
+        put32(b, CENTIM, e.dosNumber());
+        put32(b, CENCRC, (int) e.crc);
+        put32(b, CENSIZ, narrow(e.compressedSize));
+        put32(b, CENLEN, narrow(e.size));
+        put16(b, CENNAM, name.length);
+        put16(b, CENEXT, extraLength);
+        put16(b, CENCOM, text.length);
+        // Disk number and attributes stay zero.
+        put32(b, CENOFF, narrow(written.offset));
+        int at = putField(b, CENHDR, name);
+        at = putField(b, at, zip64);
+        at = putField(b, at, times);
+        at = putField(b, at, others);
+        putField(b, at, text);
+        return b;
+    }
+
+    private static int putField(byte[] b, int at, byte[] field) {
+        System.arraycopy(field, 0, b, at, field.length);
+        return at + field.length;
+    }
+
+    private static void put16(byte[] b, int at, int value) {
+        b[at] = (byte) value;
+        b[at + 1] = (byte) (value >>> 8);
+    }
+
+    private static void put32(byte[] b, int at, int value) {
+        put16(b, at, value);
+        put16(b, at + 2, value >>> 16);
     }
 
     // The end of central directory record (APPNOTE.TXT 4.3.16), after the Zip64 end record and its
@@ -540,6 +556,24 @@ public class ZipOutputStream extends DeflaterOutputStream implements ZipConstant
         return ByteBuffer.allocate(length).order(ByteOrder.LITTLE_ENDIAN);
     }
 
+    private static byte[] centralZip64(ZipEntry e, long offset) {
+        if (!isWide(e.size) && !isWide(e.compressedSize) && !isWide(offset)) {
+            return ZipEntry.EMPTY;
+        }
+        long[] values = new long[3];
+        int count = 0;
+        if (isWide(e.size)) {
+            values[count++] = e.size;
+        }
+        if (isWide(e.compressedSize)) {
+            values[count++] = e.compressedSize;
+        }
+        if (isWide(offset)) {
+            values[count++] = offset;
+        }
+        return zip64(Arrays.copyOf(values, count));
+    }
+
     private static byte[] zip64(long... values) {
         ByteBuffer b = record(4 + 8 * values.length);
         b.putShort((short) ZipFields.ZIP64_TAG).putShort((short) (8 * values.length));
@@ -555,7 +589,7 @@ public class ZipOutputStream extends DeflaterOutputStream implements ZipConstant
      */
     private static byte[] otherFields(byte[] extra) {
         if (extra == null) {
-            return new byte[0];
+            return ZipEntry.EMPTY;
         }
         var kept = record(extra.length);
         int at = 0;
