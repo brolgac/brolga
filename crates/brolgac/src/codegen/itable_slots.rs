@@ -267,6 +267,17 @@ mod tests {
         assert_eq!((used.first_open, used.end), (0, 1001));
     }
 
+    /// Words fill in any order, and a search starts past every full one.
+    #[test]
+    fn the_first_open_word_passes_all_full_words() {
+        let mut used = UsedSlots::default();
+        (64..192).for_each(|slot| used.take(slot));
+        assert_eq!(used.first_open, 0);
+        (0..64).for_each(|slot| used.take(slot));
+        assert_eq!(used.first_open, 3);
+        assert_eq!(free_slot(&[used], &[0]), (192, 1));
+    }
+
     #[test]
     fn an_absent_interface_has_no_slot() {
         let (slots, _) = slots_of(&[vec![1]]);

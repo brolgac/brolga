@@ -538,6 +538,27 @@ mod tests {
         reset_runtime();
     }
 
+    /// The same for the regions that small objects live in.
+    #[test]
+    fn freed_blocks_go_back_when_small_objects_need_their_room() {
+        static COUNTS: HeapCounts = HeapCounts::new();
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_runtime();
+        set_stress_interval(0);
+        set_heap_max(16 << 20);
+        with_gc(|s| s.counts = &COUNTS);
+        with_gc(|s| s.gc_threshold = s.heap_max);
+        (0..100).for_each(|_| assert!(!allocate(100 << 10).is_null()));
+        with_gc(|s| collect_locked(s, 0));
+        LIBRARY_FREE.set(Some(10 << 20));
+        with_gc(|s| s.gc_threshold = s.heap_max);
+        (0..(10 << 20) / 64).for_each(|_| assert!(!allocate(40).is_null()));
+        assert_eq!(COUNTS.heap_trims.load(Ordering::Relaxed), 1);
+        assert_eq!(with_gc(|s| s.freed_bytes), 0);
+        LIBRARY_FREE.set(None);
+        reset_runtime();
+    }
+
     /// A block of its own mapping leaves with its memory, so nothing of it counts as freed. It still
     /// counts while it lives, and a refused mapping is a refused block.
     #[test]

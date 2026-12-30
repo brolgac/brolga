@@ -474,6 +474,42 @@ fn soft_closure_keeps_subclasses_nested_references_and_shared_weak_targets() {
     }
 }
 
+/// What a softly held array holds lives as long as the array, elements of an inner array included.
+#[test]
+fn a_softly_held_array_keeps_its_elements() {
+    static ARRAY: ClassMeta = ClassMeta {
+        flags: CLASS_FLAG_ARRAY | CLASS_FLAG_REF_ARRAY,
+        elem_size: 8,
+        ..meta("[LNode;", 0, &[], ptr::null())
+    };
+    // SAFETY: The record is an array of references, and the length is small.
+    let array = || unsafe { jrt_alloc_array(&raw const ARRAY, 3) }.cast::<JrtObjectHeader>();
+    let element = |i: usize| ARRAY_PAYLOAD_OFFSET + 8 * i;
+    for stress in [0, 1] {
+        let _heap = Heap::new(stress);
+        let roots = Roots::<3>::new();
+        let outer = array();
+        roots.set(0, outer);
+        let first = alloc(&NODE);
+        store(outer, element(0), first);
+        let inner = array();
+        store(outer, element(2), inner);
+        let last = alloc(&NODE);
+        store(inner, element(2), last);
+        roots.set(1, alloc(&SOFT));
+        init(roots.get(1), outer);
+        roots.set(0, ptr::null_mut());
+        collect_now();
+        assert_eq!(get(roots.get(1)), outer);
+        for kept in [outer, first, inner, last] {
+            assert_ne!(slot_state(kept), SLOT_FREE);
+        }
+        with_gc(|s| s.references.clear_soft = true);
+        collect_now();
+        assert!(get(roots.get(1)).is_null());
+    }
+}
+
 /// "All soft references to softly-reachable objects are guaranteed to have been cleared before
 /// the virtual machine throws an OutOfMemoryError."
 #[test]
