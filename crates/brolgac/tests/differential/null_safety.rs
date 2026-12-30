@@ -3620,3 +3620,149 @@ fn getter_checks_from_main_consider_only_instantiated_receivers() {
         )), refused, "{created}");
     }
 }
+
+#[test]
+fn a_constructor_store_ends_a_test_even_for_a_final_alternative() {
+    assert!(refuses_from_main(
+        "FinalStale",
+        r#"
+        @NullMarked public class FinalStale {
+            static class A {
+                final @Nullable String s;
+                A() {
+                    if (text() == null) {
+                        s = "x";
+                        @Nullable String n = null;
+                        if (text() != null) n.length();
+                    } else {
+                        s = "y";
+                    }
+                }
+                @Nullable String text() { return s; }
+            }
+            static class B extends A {
+                @Nullable String t;
+                @Override @Nullable String text() { return t; }
+            }
+            public static void main(String[] args) { new B(); new A(); }
+        }"#
+    ));
+}
+
+#[test]
+fn getter_checks_distinguish_super_from_dispatch_and_cover_generated_receivers() {
+    assert!(!refuses(
+        "Main",
+        r#"
+        @NullMarked class Parent {
+            @Nullable String value;
+            @Nullable String get() { return value; }
+        }
+        @NullMarked public class Main extends Parent {
+            @Override @Nullable String get() { return value == null ? "x" : value; }
+            void read() { if (super.get()!=null) super.get().length(); }
+        }"#
+    ));
+    for receiver in [
+        "() -> calls++ == 0 ? \"x\" : null",
+        "new View() { public @Nullable String get() { return calls++ == 0 ? \"x\" : null; } }",
+        "Choice.SPECIAL",
+    ] {
+        assert!(
+            refuses_from_main(
+                "Main",
+                &format!(
+                    r#"
+            @NullMarked public class Main {{
+                static int calls;
+                interface View {{ @Nullable String get(); }}
+                static class Plain implements View {{
+                    @Nullable String s;
+                    public @Nullable String get() {{return s;}}
+                }}
+                enum Choice implements View {{
+                    SPECIAL {{ public @Nullable String get() {{return calls++ == 0 ? "x" : null;}} }},
+                    PLAIN;
+                    @Nullable String value;
+                    public @Nullable String get() {{return value;}}
+                }}
+                static void read(View x) {{ if(x.get()!=null) x.get().length(); }}
+                public static void main(String[] args) {{ read(new Plain()); read({receiver}); }}
+            }}"#
+                )
+            ),
+            "{receiver}"
+        );
+    }
+}
+
+#[test]
+fn getter_checks_track_a_mutable_field_beside_a_final_one() {
+    for (write, refused) in [("quiet();", false), ("y.value=null;", true)] {
+        assert_eq!(
+            refuses(
+                "Main",
+                &format!(
+                    r#"
+            @NullMarked public class Main {{
+                static class Fixed {{
+                    final @Nullable String value;
+                    Fixed() {{ value = "x"; }}
+                    @Nullable String get() {{ return value; }}
+                }}
+                static class Mutable extends Fixed {{
+                    @Nullable String value;
+                    @Override @Nullable String get() {{ return value; }}
+                }}
+                static void quiet() {{}}
+                void test(Fixed x, Mutable y) {{ if (x.get()!=null) {{ {write} x.get().length(); }} }}
+            }}"#
+                )
+            ),
+            refused,
+            "{write}"
+        );
+    }
+}
+
+#[test]
+fn getter_checks_end_when_another_thread_can_clear_the_field() {
+    assert!(refuses_from_main(
+        "Main",
+        r#"
+        @NullMarked public class Main {
+            @Nullable String value = "x";
+            @Nullable String get() { return value; }
+            public static void main(String[] args) throws Exception {
+                Main m = new Main();
+                Thread t = new Thread(() -> m.value=null);
+                if (m.get()!=null) { t.start(); t.join(); m.get().length(); }
+            }
+        }"#
+    ));
+}
+
+#[test]
+fn getter_checks_bound_distinct_fields_instead_of_receiver_classes() {
+    for (count, refused) in [(16, false), (17, true)] {
+        let classes: String = (0..count).map(|i| format!(
+            "static class C{i} implements View {{ @Nullable String s; public @Nullable String get() {{return s;}} }}"
+        )).collect();
+        assert_eq!(
+            refuses(
+                "Main",
+                &format!(
+                    r#"
+            @NullMarked public class Main {{
+                interface View {{ @Nullable String get(); }}
+                {classes}
+                static class Also extends C0 {{}}
+                void read(View v) {{ if (v.get()!=null) v.get().length(); }}
+            }}"#
+                )
+            ),
+            refused,
+            "{count}"
+        );
+    }
+}

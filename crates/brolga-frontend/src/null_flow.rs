@@ -328,7 +328,7 @@ struct Fields<'a> {
     method: String,
     /// The calls that only read a field, by instruction.
     accessors: BTreeMap<usize, FieldKey>,
-    /// Mutable fields read by a dispatch whose targets return different fields.
+    /// All fields read by a dispatch, including final fields assigned in constructors.
     alternatives: BTreeMap<FieldKey, BTreeSet<FieldKey>>,
     captures: BTreeMap<FieldKey, usize>,
     receiver: Option<usize>,
@@ -1208,8 +1208,13 @@ pub(crate) fn initialized_classes(
         .collect()
 }
 
-/// A method that only returns a non-volatile field of its receiver.
-pub(crate) type Accessors = FxHashMap<FieldKey, FieldKey>;
+/// Shared for all methods and capture passes of one analysis. Cache failures too,
+/// so a large receiver hierarchy is walked at most once per method reference.
+#[derive(Default)]
+pub(crate) struct Accessors {
+    plain: FxHashMap<FieldKey, FieldKey>,
+    dispatch: FxHashMap<FieldKey, Option<BTreeSet<FieldKey>>>,
+}
 
 /// The accessors of the program's classes, by class, name and descriptor, found in one pass.
 /// A record's accessor is one.
@@ -1217,7 +1222,7 @@ pub(crate) fn accessors(
     metadata: &ProgramMetadata,
     files: &BTreeMap<String, &ClassFile>,
 ) -> Accessors {
-    let mut found = FxHashMap::default();
+    let mut found = Accessors::default();
     for (owner, cf) in files {
         let cp = &cf.constant_pool;
         let text = |index| {
@@ -1257,7 +1262,7 @@ pub(crate) fn accessors(
                 continue;
             };
             if !field.field.is_volatile {
-                found.insert(
+                found.plain.insert(
                     (owner.clone(), text(method.name_index), desc),
                     (field.declarer.name.clone(), n, d),
                 );
@@ -1451,57 +1456,70 @@ fn code_of(method: &Method) -> impl Iterator<Item = &Instruction> {
 /// and expire the result on a write to any field that an implementation reads.
 fn accessed_field(
     metadata: &ProgramMetadata,
-    accessors: &Accessors,
+    accessors: &mut Accessors,
     writes: &CallWrites,
     alternatives: &mut BTreeMap<FieldKey, BTreeSet<FieldKey>>,
-    (class, name, desc): FieldKey,
+    key: FieldKey,
     special: bool,
 ) -> Option<FieldKey> {
+    let (class, name, desc) = &key;
     if !desc.starts_with("()") {
         return None;
     }
     let field = |owner: &str| {
         accessors
+            .plain
             .get(&(owner.to_owned(), name.clone(), desc.clone()))
             .cloned()
     };
+    // A super call selects a single method even when a virtual call would not.
     if special {
         return field(
             &metadata
-                .special_call_target(&class, &name, &desc)?
+                .special_call_target(class, name, desc)?
                 .declarer
                 .name,
         );
     }
-    let resolved = metadata.resolve_method(&class, &name, &desc)?;
-    let owner = &resolved.declarer.name;
-    if resolved.method.is_final || !resolved.method.is_virtual() || metadata.get(&class)?.is_final {
-        return field(owner);
-    }
-    let mut fields = BTreeSet::new();
-    for receiver in metadata.concrete_subtypes(&class) {
-        if writes
-            .instantiated
-            .as_ref()
-            .is_some_and(|set| !set.contains(&receiver.name))
-        {
-            continue;
-        }
-        let target = metadata.select_override(&receiver.name, owner, &name, &desc)?;
-        fields.insert(field(&target.declarer.name)?);
-    }
+    let fields = accessors
+        .dispatch
+        .entry(key.clone())
+        .or_insert_with(|| {
+            let resolved = metadata.resolve_method(class, name, desc)?;
+            let owner = &resolved.declarer.name;
+            if resolved.method.is_final
+                || !resolved.method.is_virtual()
+                || metadata.get(class)?.is_final
+            {
+                return Some(BTreeSet::from([field(owner)?]));
+            }
+            // Bound the work at each subsequent call or store. Beyond this many
+            // distinct fields the result is fresh, like any other method's.
+            const MAX_FIELDS: usize = 16;
+            let mut fields = BTreeSet::new();
+            for receiver in metadata.concrete_subtypes(class) {
+                if writes
+                    .instantiated
+                    .as_ref()
+                    .is_some_and(|set| !set.contains(&receiver.name))
+                {
+                    continue;
+                }
+                let target = metadata.select_override(&receiver.name, owner, name, desc)?;
+                fields.insert(field(&target.declarer.name)?);
+                if fields.len() > MAX_FIELDS {
+                    return None;
+                }
+            }
+            Some(fields)
+        })
+        .as_ref()?;
     if fields.len() <= 1 {
-        return fields.pop_first();
+        return fields.first().cloned();
     }
-    fields.retain(|(c, n, d)| {
-        !metadata
-            .resolve_field(c, n, d)
-            .expect("resolved accessor field")
-            .field
-            .is_final
-    });
-    let key = (class, name, desc);
-    alternatives.insert(key.clone(), fields);
+    alternatives
+        .entry(key.clone())
+        .or_insert_with(|| fields.clone());
     Some(key)
 }
 
@@ -1724,7 +1742,7 @@ pub(crate) fn check(
     helpers: &Helpers,
     writes: &CallWrites,
     collections: &crate::collection_facts::Collections,
-    accessors: &Accessors,
+    accessors: &mut Accessors,
     mut nonnull_stores: Option<&mut FxHashSet<u32>>,
 ) -> Vec<Finding> {
     let cp = &cf.constant_pool;
@@ -1929,8 +1947,17 @@ pub(crate) fn check(
             field_slots.volatile.insert(key.clone());
         }
         let numbers = match field_slots.alternatives.get(&key) {
+            // A constructor's direct store can change a final field, but a
+            // later call cannot. Only ordinary fields need write numbers.
             Some(fields) => fields
                 .iter()
+                .filter(|(c, n, d)| {
+                    !metadata
+                        .resolve_field(c, n, d)
+                        .expect("resolved accessor field")
+                        .field
+                        .is_final
+                })
                 .map(|k| writes.fields.get(k).copied())
                 .collect::<Vec<_>>(),
             None if is_final => Vec::new(),

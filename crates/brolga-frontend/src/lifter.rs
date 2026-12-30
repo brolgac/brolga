@@ -458,7 +458,7 @@ impl<'c> LiftedProgram<'c> {
             .collect();
         let collections =
             crate::collection_facts::collections(&self.metadata, &files, &generated, writes.shared);
-        let accessors = crate::null_flow::accessors(&self.metadata, &files);
+        let mut accessors = crate::null_flow::accessors(&self.metadata, &files);
         let mut effective = tables.clone();
         let failed: FxHashSet<&str> = self
             .lift_failures
@@ -667,7 +667,7 @@ impl<'c> LiftedProgram<'c> {
                             &helpers,
                             writes,
                             &collections,
-                            &accessors,
+                            &mut accessors,
                             None,
                         );
                     }
@@ -729,7 +729,7 @@ impl<'c> LiftedProgram<'c> {
                         &helpers,
                         writes,
                         &collections,
-                        &accessors,
+                        &mut accessors,
                         nonnull_stores.is_some().then_some(&mut stores),
                     ));
                     if let Some(found) = nonnull_stores.as_deref_mut()

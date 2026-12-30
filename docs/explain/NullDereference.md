@@ -97,7 +97,9 @@ if (this.cache == null) {
 this.cache.clear();
 ```
 
-A getter that only returns a field follows the same rules as a direct read, even if the field can change. Every implementation the call can reach must be such a getter. A method that computes a result, reads a `volatile` field or has side effects gives a fresh value each time. In a chain such as `order.customer().mail()`, replacing the customer also ends the test of the old customer's mail.
+A no-argument getter counts as a field read when it simply returns a non-volatile field of its receiver. The field can be mutable. Every implementation the call can reach must qualify, and the check tracks up to 16 distinct fields per call. A synchronized getter, a method that computes a result or has side effects, and a call through a compiler-generated bridge method for a generic type each give a fresh result.
+
+In a chain such as `order.customer().mail()`, replacing the customer ends the test of the old customer's mail.
 
 ```java
 // Works
@@ -243,9 +245,10 @@ When you check classes without a `main` method, the compiler knows only the clas
 
 - A field that nothing ever sets to null keeps its test everywhere only when the field is `private` and you pass its class together with every class nested in the same outermost class.
 - The check assumes a map passed in by a caller is an ordinary map, even though the caller could pass a `ConcurrentHashMap` that another thread modifies.
+- The check cannot see a caller's subclass that overrides a plain getter with a method that returns a different value each time.
 - The check misses a callback that reaches the library inside another object, such as a `List<Listener>`.
 
-Checking the whole program catches both of those caller cases.
+Checking the whole program lets the compiler see those callers.
 
 ### What the check does not catch
 
