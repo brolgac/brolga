@@ -22,7 +22,7 @@ import javax.net.ssl.SSLSocketFactory;
  */
 @SuppressWarnings("restricted")
 public class TlsLowMemory {
-    static final MethodHandle FAIL_AT, ALLOCATIONS;
+    static final MethodHandle FAIL_AT, ALLOCATIONS, VERSION;
 
     static {
         Linker linker = Linker.nativeLinker();
@@ -31,10 +31,18 @@ public class TlsLowMemory {
                 FunctionDescriptor.ofVoid(ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT));
         ALLOCATIONS = linker.downcallHandle(library.findOrThrow("tls_allocations"),
                 FunctionDescriptor.of(ValueLayout.JAVA_LONG));
+        VERSION = linker.downcallHandle(library.findOrThrow("tls_version"),
+                FunctionDescriptor.of(ValueLayout.JAVA_LONG));
     }
+
+    /** What the last attempt that failed threw. */
+    static Throwable last;
 
     /** The allocation that fails, or 0. */
     static long failing;
+
+    /** The reason for a chain whose root is unknown. OpenSSL 3.5 and later are asked about it. */
+    static final String NO_ROOT = "issuer certificate";
 
     static final byte[] SENT = new byte[16384], ANSWER = new byte[16384];
 
@@ -59,6 +67,7 @@ public class TlsLowMemory {
             }
             return "whole";
         } catch (IOException | OutOfMemoryError failure) {
+            last = failure;
             String said = failure.getClass().getName();
             // Any other failure, such as no server, is no refusal of the peer.
             return reason != null && failure instanceof SSLHandshakeException
@@ -78,9 +87,13 @@ public class TlsLowMemory {
         int port = Integer.parseInt(args[1]);
         int step = Integer.parseInt(args[2]);
         String reason = args.length > 3 ? args[3] : null;
+        if (NO_ROOT.equals(reason) && (long) VERSION.invokeExact() < 0x30500000L) {
+            System.out.println("from one on: not asked of OpenSSL before 3.5");
+            return;
+        }
         String normal = attempt(host, port, reason);
         if (!normal.equals(reason == null ? "whole" : "refused")) {
-            throw new AssertionError("without a failure: " + normal);
+            throw new AssertionError("without a failure: " + normal, last);
         }
         // The first connection set the library up, so this one's count is a connection's own.
         stop();
@@ -104,7 +117,7 @@ public class TlsLowMemory {
                 tried++;
                 outcomes.merge(outcome, 1, Integer::sum);
                 if (tried % 20 == 0 && !attempt(host, port, reason).equals(normal)) {
-                    throw new AssertionError("the connection after allocation " + at + " failed");
+                    throw new AssertionError("the connection after allocation " + at + " failed", last);
                 }
             }
         }

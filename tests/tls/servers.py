@@ -141,7 +141,7 @@ def listen(folder, name, certificate="good", key="leaf", protocol=None, request_
     first = pem[:pem.index("-----END CERTIFICATE-----") + len("-----END CERTIFICATE-----")]
     certificate_bytes = ssl.PEM_cert_to_DER_cert(first)
     evidence = folder / (name + ".evidence")
-    # mutate.py asks for this: a reset after the client's end leaves no socket in TIME_WAIT.
+    # mutate.py and the test without memory ask for this: a reset after the client's end leaves no socket in TIME_WAIT.
     abort = "TLS_PEER_ABORT" in os.environ
 
     def serve_one(sock):
