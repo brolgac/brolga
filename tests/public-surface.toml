@@ -735,7 +735,7 @@ names = ["HttpClient"]
 
 [[approved]]
 sort = "explanation"
-by = "pending"
+by = "0228"
 names = ["TLS"]
 why = "The `--explain TLS` page: what TLS clients do and what is left out."
 
@@ -746,8 +746,8 @@ names = ["-jar"]
 
 [[approved]]
 sort = "json"
-by = "pending"
-why = "The findings, verdicts and report section of @NoAllocation (#380). The finding and kind names are provisional."
+by = "0252"
+why = "The findings, verdicts and report section of @NoAllocation (#380)."
 names = [
     "FindingKind.Allocation", "FindingKind.Allocation.what", "FindingKind.Allocation.chain",
     "FindingKind.MarkWithoutBody", "FindingKind.MarkWithoutBody.class", "FindingKind.MarkWithoutBody.name",
@@ -767,8 +767,8 @@ names = [
 
 [[approved]]
 sort = "explanation"
-by = "pending"
-why = "The pages for the findings of @NoAllocation (#380); the names are provisional."
+by = "0252"
+why = "The pages for the findings of @NoAllocation (#380)."
 names = [
     "AllocationArray", "AllocationBoxing", "AllocationCaughtException", "AllocationClassInitialization",
     "AllocationLambda", "AllocationNewObject", "AllocationRuntime", "AllocationString", "AllocationVarargs",
@@ -784,8 +784,8 @@ names = [
 
 [[approved]]
 sort = "json"
-by = "pending"
-why = "Nullable uses in checked project code (#41, record 0255); names proposed in the nullflow report."
+by = "0255"
+why = "Nullable uses in checked project code (#41)."
 names = [
     "CheckReport.null_safety_warnings", "ThrowsQueryReport.null_safety_warnings",
     "FindingKind.NullDereference", "FindingKind.NullDereference.use_site", "FindingKind.NullDereference.origin",
@@ -794,6 +794,6 @@ names = [
 
 [[approved]]
 sort = "explanation"
-by = "pending"
-why = "Explanations for nullable uses (#41, record 0255); names are provisional."
+by = "0255"
+why = "Explanations for nullable uses (#41)."
 names = ["NullDereference", "NullForNonNull"]
