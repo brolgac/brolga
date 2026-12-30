@@ -74,7 +74,7 @@ if (this.cache == null) {
 this.cache.clear();
 ```
 
-Two calls to a getter return the same value when the method only returns a `final` field and cannot be overridden, such as a record's generated component method unless you wrote your own that does more. Testing the first call lets the check trust the second:
+A getter that only returns a field follows the same rules as a direct read, even if the field can change. Every implementation the call can reach must be such a getter. A method that computes a result, reads a `volatile` field or has side effects gives a fresh value each time. In a chain such as `order.customer().mail()`, replacing the customer also ends the test of the old customer's mail.
 
 ```java
 // Works

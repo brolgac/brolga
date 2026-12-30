@@ -3471,3 +3471,124 @@ fn a_method_that_fails_to_lift_behind_a_dispatch_is_a_call_of_which_nothing_is_k
         );
     }
 }
+
+#[test]
+fn getter_checks_follow_the_fields_of_every_target_and_step() {
+    let dir = TempDir::new().expect("source folder");
+    let source = dir.path().join("Main.java");
+    fs::write(
+        &source,
+        r#"
+import org.jspecify.annotations.*;
+@NullMarked public class Main {
+    @Nullable String value;
+    volatile @Nullable String changing;
+    @Nullable String get() { return value; }
+    @Nullable String read() { return changing; }
+    @Nullable String computed() { return value == null ? "x" : value; }
+    synchronized @Nullable String locked() { return value; }
+    @Nullable String effect() { changing = null; return value; }
+    void clear() { value = null; }
+    void indirect() { clear(); }
+    @NullUnmarked String unmarked() { return value; }
+    @Nullable String[] entries = new String[1];
+    @NullUnmarked String[] raw() { return entries; }
+    @Nullable String[] items() { return entries; }
+    void element() { raw(); items()[0].length(); }
+    void stillNullable() { unmarked(); get().length(); }
+    void plain() { if (get()!=null) get().length(); }
+    void mixed() { if (value!=null) get().length(); if (get()!=null) value.length(); }
+    void unrelated() { if (get()!=null) { changing=null; get().length(); } }
+    void setter() { if (get()!=null) { clear(); get().length(); } }
+    void transitive() { if (get()!=null) { indirect(); get().length(); } }
+    void alias(Main m) { if (get()!=null) { m.value=null; get().length(); } }
+    void other(Main m) { if (get()!=null) m.get().length(); }
+    void monitor() { if (get()!=null) { synchronized(this) {} get().length(); } }
+    void start() { new Thread(this::clear).start(); }
+    synchronized void pause() throws Exception { if (get()!=null) { wait(); get().length(); } }
+    void unstable() { if (read()!=null) read().length(); }
+    void calculation() { if (computed()!=null) computed().length(); }
+    void locking() { if (locked()!=null) locked().length(); }
+    void sideEffect() { if (effect()!=null) effect().length(); }
+
+    Main next = this;
+    Main child() { return next; }
+    void chain() { if (child().get()!=null) child().get().length(); }
+    void head(Main m) { if (child().get()!=null) { next=m; child().get().length(); } }
+    void tail() { if (child().get()!=null) { child().clear(); child().get().length(); } }
+
+    interface View { @Nullable String text(); }
+    static class A implements View {
+        @Nullable String a;
+        public @Nullable String text() { return a; }
+        void reset() { a=null; }
+    }
+    static class B extends A {
+        @Nullable String b;
+        public @Nullable String text() { return b; }
+    }
+    void both(A x) { if (x.text()!=null) x.text().length(); }
+    void viaInterface(View x) { if (x.text()!=null) x.text().length(); }
+    void first(A x) { if (x.text()!=null) { x.reset(); x.text().length(); } }
+    void second(A x, B y) { if (x.text()!=null) { y.b=null; x.text().length(); } }
+    static class Base { @Nullable String s; @Nullable String note(){ return s; } }
+    static class Bad extends Base { @Nullable String note(){ s=null; return s; } }
+    void override(Base x) { if (x.note()!=null) x.note().length(); }
+}
+"#,
+    )
+    .expect("source writes");
+    let out = compile(&[source], &[]);
+    let report = brolgac::check_whole_program_with_packages(
+        &binaries(out.path()),
+        stdlib_classes(),
+        Some(&[String::new()]),
+    )
+    .expect("check runs");
+    let refused: BTreeSet<_> = report
+        .program_classes
+        .iter()
+        .flat_map(|c| &c.methods)
+        .filter(|m| !m.findings.is_empty())
+        .map(|m| m.name.clone())
+        .collect();
+    assert_eq!(
+        refused,
+        names(&[
+            "setter",
+            "stillNullable",
+            "element",
+            "transitive",
+            "alias",
+            "other",
+            "monitor",
+            "pause",
+            "unstable",
+            "calculation",
+            "locking",
+            "sideEffect",
+            "head",
+            "tail",
+            "first",
+            "second",
+            "override"
+        ]),
+        "{}",
+        report.format_text()
+    );
+}
+
+#[test]
+fn getter_checks_from_main_consider_only_instantiated_receivers() {
+    for (created, refused) in [("Main", false), ("Bad", true)] {
+        assert_eq!(refuses_from_main("Main", &format!(
+            "@NullMarked public class Main {{
+                @Nullable String value;
+                @Nullable String get() {{return value;}}
+                static class Bad extends Main {{ @Override @Nullable String get() {{value=null; return value;}} }}
+                static void use(Main x) {{if(x.get()!=null)x.get().length();}}
+                public static void main(String[] args) {{use(new {created}());}}
+            }}"
+        )), refused, "{created}");
+    }
+}
