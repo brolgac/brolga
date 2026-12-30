@@ -1,8 +1,8 @@
 # Decompression against the JDK
 
-The engine in `jstdlib/brolga/internal/Inflate*.java` uses nothing a JVM lacks. These programs run it and the classes on top of it on a JVM beside the JDK's `java.util.zip`, make the same calls on both, and compare the results after every call.
+The engine in `jstdlib/brolga/internal/Inflate*.java` uses nothing a JVM lacks. These programs run it and the classes on top of it on a JVM beside the JDK's `java.util.zip`, make the same calls on both, and compare the results after every call. `ByteViews.java` here stands in for the library's class of that name, because only brolga's compiler can make its reads and writes.
 
-Run them on a build host.
+Run them on a build host with Linux. The JDK on macOS uses Apple's zlib, which reports some errors differently.
 
 ```
 bash tests/inflate-compare/run.sh WORKDIR MODE [ARGS]

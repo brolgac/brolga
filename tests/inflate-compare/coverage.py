@@ -33,6 +33,17 @@ BRANCHES = [
      "codes: second level length table"),
     ("Inflate", "here = disttable[distcode + (parent >>> 16) + (((int) hold & mask) >>> parentBits)];",
      "codes: second level distance table"),
+    ("Inflate", "output[out++] = (byte) (here >>> 16);", "fast: literal"),
+    ("Inflate", "{ // 2nd level length code", "fast: second level length table"),
+    ("Inflate", "{ // 2nd level distance code", "fast: second level distance table"),
+    ("Inflate", "if (op != 0) {", "fast: length with extra bits"),
+    ("Inflate", "if ((here & 32) != 0) { // end of block\n                    mode = TYPE;", "fast: end of block"),
+    ("Inflate", "if (op > 0) {", "fast: match from the window"),
+    ("Inflate", "if (at < 0) { // wraps around the window", "fast: match from the end of the window"),
+    ("Inflate", "if (dist < len || len < 4) {", "copy: byte by byte"),
+    ("Inflate", "} else if (len >= 8) {", "copy: two longs"),
+    ("Inflate", "int first = ByteViews.getIntLittle(output, from);", "copy: two ints"),
+    ("Inflate", "while (len > 0) {", "copy: in blocks"),
     ("InflateTables", "if (root > max) {", "tables: root above the longest code"),
     ("InflateTables", "if (max == 0) {", "tables: no symbols"),
     ("InflateTables", "if (root < min) {", "tables: root below the shortest code"),
@@ -53,7 +64,8 @@ def instrument(name: str, text: str, probes: list[str]) -> str:
     for file, anchor, label in BRANCHES:
         if file == name:
             assert text.count(anchor) == 1, f"{file}: {anchor!r} occurs {text.count(anchor)} times"
-            at = text.index(anchor) + anchor.index("\n") if "\n" in anchor else text.index(anchor) + len(anchor)
+            # after the line's code, so before a comment that ends it
+            at = text.index(anchor) + len(re.split(r" //|\n", anchor)[0])
             text = text[:at] + " " + probe(label) + text[at:]
     if name != "Inflate":
         return text
@@ -90,6 +102,9 @@ def main() -> int:
         out = sources / f"ours/{name}.java"
         out.write_text(text.replace("package java.util.zip;", "package ours; import java.util.zip.*;"))
         files.append(out)
+
+    files.append(REPO / "jstdlib/brolga/internal/Streams.java")
+    files.append(REPO / "tests/inflate-compare/ByteViews.java")
 
     cover = sources / "brolga/internal/Cover.java"
     cover.write_text(f"""package brolga.internal;
