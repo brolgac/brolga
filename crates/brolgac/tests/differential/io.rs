@@ -5,7 +5,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    os::{fd::AsRawFd, unix::ffi::OsStringExt},
+    os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
@@ -3166,100 +3166,61 @@ fn a_disabled_scheme_is_not_used_with_a_proxy_as_on_openjdk() {
     );
 }
 
-/// Answers each request, and ends or resets a connection a moment after a path ending in `/one`.
-/// It then puts a file named after the path's number into `ended`. `arrivals` hears each request's
-/// connection and path.
-fn ending_peer(listener: TcpListener, arrivals: mpsc::Sender<(usize, String)>, ended: &Path) {
-    for (connection, socket) in listener.incoming().enumerate() {
-        let socket = socket.expect("accept at the peer");
-        let arrivals = arrivals.clone();
-        let ended = ended.to_owned();
-        thread::spawn(move || {
-            let mut from = BufReader::new(socket);
-            while let Some(request) = read_request(&mut from) {
-                let path = request
-                    .split(' ')
-                    .nth(1)
-                    .expect("a request line has a target");
-                // A run that has ended no longer listens.
-                let _ = arrivals.send((connection, path.to_owned()));
-                from.get_mut()
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-                    .expect("answer at the peer");
-                if let Some(cell) = path.strip_suffix("/one") {
-                    thread::sleep(Duration::from_millis(50));
-                    if path.contains("/reset/") {
-                        reset_on_close(from.get_ref());
-                    }
-                    drop(from);
-                    let number = cell.rsplit('/').next().expect("a path has a number");
-                    fs::write(ended.join(number), "").expect("say that the connection ended");
-                    return;
-                }
-            }
-        });
-    }
-}
-
-fn reset_on_close(socket: &TcpStream) {
-    let linger = libc::linger {
-        l_onoff: 1,
-        l_linger: 0,
-    };
-    // SAFETY: The option's value is one live `linger`, of the length given.
-    let set = unsafe {
-        libc::setsockopt(
-            socket.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_LINGER,
-            (&raw const linger).cast(),
-            size_of_val(&linger) as libc::socklen_t,
-        )
-    };
-    assert_eq!(set, 0, "set SO_LINGER");
-}
-
-/// The peer is here because its end has to arrive while no thread of the program's runs.
+/// The peer is a process of its own because its end has to arrive while no thread of the program's
+/// runs, and because this process has copies of its own sockets in each program it starts.
 #[test]
 fn a_kept_connection_that_ended_unread_is_replaced_as_on_openjdk() {
     let (folder, program) = build_fixture_natively("UrlHttpEnded");
     let run = |jvm: bool| {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("listen on the loopback");
-        let port = listener
-            .local_addr()
-            .expect("a bound address")
-            .port()
-            .to_string();
-        let (seen, arrivals) = mpsc::channel();
         let ended = TempDir::new().expect("create a temp dir");
-        let into = ended.path().to_owned();
-        thread::spawn(move || ending_peer(listener, seen, &into));
+        let mut peer = Command::new("python3")
+            .arg(fixtures_dir().join("ending_peer.py"))
+            .arg(ended.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("python3 starts");
+        let mut said = BufReader::new(peer.stdout.take().expect("the output is piped"));
+        let mut port = String::new();
+        said.read_line(&mut port).expect("the peer says its port");
+        let port = port.trim_end();
         let output = if jvm {
             oracle::java()
                 .arg("-cp")
                 .arg(folder.path())
                 .arg("UrlHttpEnded")
-                .arg(&port)
+                .arg(port)
                 .arg(ended.path())
                 .output()
                 .expect("run the fixture on the JVM")
         } else {
             Command::new(&program)
-                .arg(&port)
+                .arg(port)
                 .arg(ended.path())
                 .test_output("UrlHttpEnded")
         };
+        // The peer ends with its input.
+        drop(peer.stdin.take());
+        assert!(peer.wait().expect("the peer ends").success());
+        let arrived: Vec<(usize, String)> = said
+            .lines()
+            .map(|line| {
+                let line = line.expect("read what arrived");
+                let (connection, path) = line.split_once(' ').expect("a connection and a path");
+                (connection.parse().expect("a number"), path.to_owned())
+            })
+            .collect();
+        let side = if jvm { "the JVM" } else { "the program" };
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         // Every request arrives once, and a second one not where the first was.
-        let arrived: Vec<(usize, String)> = arrivals.try_iter().collect();
         for (cell, line) in stdout.lines().enumerate() {
             let at = |which: &str| {
                 let end = format!("/{cell}/{which}");
                 let found: Vec<_> = arrived.iter().filter(|(_, p)| p.ends_with(&end)).collect();
-                assert_eq!(found.len(), 1, "{line}: {end} arrived {found:?}");
+                assert_eq!(found.len(), 1, "{side}: {line}: {end} arrived {found:?}");
                 found[0].0
             };
-            assert_ne!(at("one"), at("two"), "{line}");
+            assert_ne!(at("one"), at("two"), "{side}: {line}");
         }
         stdout
     };
