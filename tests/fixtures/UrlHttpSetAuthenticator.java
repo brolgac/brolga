@@ -182,10 +182,13 @@ public class UrlHttpSetAuthenticator {
     /**
      * A port that refuses for as long as {@code held} is open, and that no other program can take.
      * One that is bound and never listens does so on Linux, but macOS doesn't answer there.
+     * It is bound before it connects. Otherwise the system may also choose it as the port of a
+     * socket that connects to it, and that socket is then connected to itself.
      */
     static int refusingPort() throws IOException {
         holding = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
         held = new Socket(Proxy.NO_PROXY);
+        held.bind(new InetSocketAddress("127.0.0.1", 0));
         held.connect(holding.getLocalSocketAddress());
         return held.getLocalPort();
     }
