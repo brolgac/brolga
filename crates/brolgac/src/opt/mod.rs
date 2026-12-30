@@ -33,6 +33,7 @@ mod receiver_check;
 mod referent_check;
 mod shapes;
 pub mod singleton_fields;
+mod slot_webs;
 mod sole_caller;
 pub mod type_check;
 mod view_check;
@@ -467,6 +468,15 @@ pub fn optimize_java_module(
         field_facts::FieldFacts::new(metadata, planted.ignored_premises, reach.java_threads);
 
     if config.local_promote {
+        let funcs: Vec<_> = module
+            .get_body(ctx, 0)
+            .deref(ctx)
+            .iter(ctx)
+            .filter_map(|op| Operation::get_op::<FuncOp>(op, ctx))
+            .collect();
+        for func in funcs {
+            let _ = slot_webs::split(ctx, func);
+        }
         stats.locals_promoted += run_local_promote_all(ctx, module, metadata);
         verify_pass(ctx, module, config, Pass::LocalPromote)?;
     }

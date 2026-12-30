@@ -5563,3 +5563,47 @@ fn accessor_loop_versions_keep_failed_bounds_and_overflow_on_the_checked_path() 
         assert_eq!(down.matches("\"inbounds\"").count(), 2, "{down}");
     }
 }
+
+#[test]
+fn reused_slots_preserve_values_on_branches_loops_and_handlers() {
+    let (_, opt) = assert_fixture_parity_keeping_every_body("SlotWebPaths");
+    if optimizer_runs() {
+        let body = extract_func_ir(opt.java_ir(), "_reused_");
+        assert!(!body.contains("java.invoke_interface"), "{body}");
+        assert!(
+            !body.contains("java.new builtin.string \"java/util/ArrayList$Cursor\""),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn reused_slots_keep_both_iterator_implementations_at_a_join() {
+    assert_fixture_parity_all_modes("SlotWebJoins", &[]);
+}
+
+#[test]
+fn reused_interface_slots_keep_the_receiver_check_when_the_verifier_accepts_object() {
+    use ristretto_classfile::{ClassFile, attributes::Instruction};
+    let dir = javac_class_dir(&[fixture("SlotWebUnusual.java")]);
+    let path = dir.path().join("SlotWebUnusual.class");
+    let mut class =
+        ClassFile::from_bytes(&fs::read(&path).expect("read class")).expect("parse class");
+    let object = class
+        .constant_pool
+        .add_class("java/lang/Object")
+        .expect("add Object");
+    let (code, _) = method_code(&mut class, "read", "(Ljava/lang/Object;)I");
+    let cast = code
+        .iter_mut()
+        .find_map(|i| match i {
+            Instruction::Checkcast(index) => Some(index),
+            _ => None,
+        })
+        .expect("the source casts to Getter");
+    *cast = object;
+    let mut bytes = Vec::new();
+    class.to_bytes(&mut bytes).expect("write class");
+    fs::write(path, bytes).expect("save class");
+    assert_class_dir_parity_all_modes(dir.path(), "SlotWebUnusual", &[], None);
+}

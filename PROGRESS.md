@@ -63,7 +63,7 @@ This file is reference material: what has merged, the ABI and runtime invariants
   - `java_dialect.rs`: high-level `java` dialect types and ops (including `nonnull`, `inbounds`, and `check_receiver_null` optimization flags).
   - `lifter.rs`: bytecode-to-SSA CFG lifter with block-argument stack merges, `Constant::Class` lifting, exception dispatch chains, and static `invokedynamic` lowering.
 - `crates/brolgac/`: optimizes `java` IR, lowers to `jrt` IR, and either emits native `.o` files linked with `libbrolga_rt.a` (AOT) or executes in-memory via `cranelift-jit` (`--run`).
-  - `opt/`: `java` dialect optimization passes (`domtree.rs`, `local_promote.rs`, `cha.rs`, `inline.rs` with parameter-widening `JavaUpcastOp`, `escape.rs`, `null_check.rs` with JVM-invariant + RPO block-argument phi join propagation, `type_check.rs`, `bounds_check.rs`, `mod.rs`).
+  - `opt/`: `java` dialect optimization passes (`domtree.rs`, `slot_webs.rs`, `local_promote.rs`, `cha.rs`, `inline.rs` with parameter-widening `JavaUpcastOp`, `escape.rs`, `null_check.rs` with JVM-invariant + RPO block-argument phi join propagation, `type_check.rs`, `bounds_check.rs`, `mod.rs`).
   - `layout.rs`: field offsets, GC reference-offset tables, vtables, compressed itables, and Euler-tour `[euler_in, euler_out]` intervals.
   - `jrt_dialect.rs`: runtime-layout `jrt` dialect with visible check modes (`"checked"`, `"nonnull"`, `"inbounds"`).
   - `lowering.rs` + `lowering/ops.rs`: RPO-ordered `java` -> `jrt` lowering dispatched via the `LowerToJrt` `pliron` op interface and `LowerCx`, single declarative `INTRINSICS` table (validated against `brolga-rt` ABI specs in unit tests), nestmate private-method direct calls, and C-ABI `main() -> i32` startup wrapper.
