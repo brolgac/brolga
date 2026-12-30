@@ -331,6 +331,31 @@ fn grow_stack(lowest: usize) {
     }
 }
 
+/// As on x86-64: touches every page of the thread's stack down to `lowest`, in order.
+#[cfg(all(not(miri), windows, target_arch = "aarch64"))]
+fn grow_stack(lowest: usize) {
+    // SAFETY: The loop reads one byte of each page from this frame's down to `lowest`, which
+    // lies above the thread's lowest stack address by the floor. Nothing lives below the stack
+    // pointer, and each read reaches at most the current guard page.
+    unsafe {
+        std::arch::asm!(
+            "mov {page}, sp",
+            "and {page}, {page}, #-4096",
+            "2:",
+            "sub {page}, {page}, #4096",
+            "cmp {page}, {lowest}",
+            "b.lo 3f",
+            "ldrb {byte:w}, [{page}]",
+            "b 2b",
+            "3:",
+            page = out(reg) _,
+            byte = out(reg) _,
+            lowest = in(reg) lowest,
+            options(nostack),
+        );
+    }
+}
+
 /// Whether `bytes` of virtual address space fit under the current limit now, tested by a
 /// temporary mapping. This does not establish that the stack's particular address can grow.
 #[cfg(all(not(miri), target_os = "linux"))]

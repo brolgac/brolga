@@ -1,11 +1,12 @@
 # Building a Windows program
 
-Experimental. There are two ways to build a program that runs on Windows on x86-64 ([#486](https://github.com/brolgac/brolga/issues/486)):
+Experimental. These are the ways to build a program that runs on Windows ([#486](https://github.com/brolgac/brolga/issues/486)):
 
 - **On Windows**, with brolgac's archive for Windows. You need a JDK for `javac`. You don't need WSL 2, Visual Studio or MinGW-w64.
 - **On Linux** on x86-64, linked with MinGW-w64.
+- **On Linux** on aarch64, for Windows on aarch64, linked with llvm-mingw ([below](#windows-on-aarch64)).
 
-Either way the program needs nothing installed on the machine it runs on.
+Each way the program needs nothing installed on the machine it runs on.
 
 ## On Windows
 
@@ -85,6 +86,16 @@ A program for Windows is built for the baseline CPU level, x86-64-v2. `--target-
 - **C's `long` has 32 bits.** `Linker.canonicalLayouts` gives `long` and `unsigned long` four bytes and `wchar_t` two, as Windows has them.
 - **Ctrl+C can wait for a write.** A program with a shutdown hook whose main thread waits in a write, to a full pipe for one, does not run the hook until the write returns. On Linux the write is interrupted.
 - **The load address depends on your linker.** With GNU ld 2.44 or newer, Windows loads the program at an address it picks for each run. With an older GNU ld, as in Ubuntu 24.04, the program loads at one fixed address. It runs either way.
-- **Only x86-64.** There is no build for Windows on aarch64.
+
+## Windows on aarch64
+
+brolgac on Linux on aarch64 builds for Windows on aarch64, and not for Windows on x86-64: a compiler builds for the kind of processor it runs on. The steps are the ones above with other names:
+
+- The linker is llvm-mingw's `aarch64-w64-mingw32-clang`, on the `PATH`. Debian and Ubuntu have no package of it; [llvm-mingw's releases](https://github.com/mstorsjo/llvm-mingw/releases) have a build for Linux on aarch64.
+- Rust's target is `aarch64-pc-windows-gnullvm`, which is also the name `--target` takes and the folder under `target/` that holds the runtime.
+
+A program for it is built for the baseline CPU level, armv8.0-a, and Windows loads it at an address it picks for each run. The workflow that runs the top-level fixtures on Windows once a day runs them on a Windows machine on aarch64 too, built on Linux on aarch64. Calls to C work as on Linux on aarch64, where C cannot call back. A C function that takes a variable number of arguments gets them as Windows passes them there, with no floating-point register used. The default lookup searches `msvcrt.dll`, which has `sprintf` there and no `snprintf`.
+
+brolgac also runs on Windows on aarch64 itself, and links there with the LLD and the libraries of its own archive. `python3 scripts/dist.py --target aarch64-pc-windows-gnullvm` builds that archive on Linux on aarch64 (`scripts/windows_link.py fetch aarch64-pc-windows-gnullvm` first, once). No release has one yet. The workflow that tries the archives for Windows, started by hand, builds these and uses them on a Windows machine on aarch64. There `--target-cpu=native` builds for the CPU of that machine, as on x86-64.
 
 `experiments/windows-sweep/README.md` has the comparison of the test programs with the JVM, and `docs/research/2026-12-23-windows-mingw-target.md` says how the port works.

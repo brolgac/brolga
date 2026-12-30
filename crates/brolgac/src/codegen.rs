@@ -9,6 +9,7 @@ mod float_ops;
 mod frame_table;
 mod itable_slots;
 mod jit_module;
+mod object_module;
 mod pending_check;
 mod removed_entries;
 
@@ -52,6 +53,7 @@ use cranelift_module::{
     DataDescription, DataId, FuncId, Linkage, Module, ModuleError, ModuleReloc,
 };
 use cranelift_object::{ObjectBuilder, ObjectModule};
+use object_module::ObjectFile;
 use pliron::{
     basic_block::BasicBlock,
     builtin::{
@@ -267,6 +269,9 @@ impl ObjectTarget {
         target_cpu: TargetCpu,
         verify_codegen: VerifyCodegen,
     ) -> Result<Self, CompilerError> {
+        if cfg!(all(windows, target_arch = "aarch64")) {
+            return Self::windows_arm64(target_cpu, verify_codegen);
+        }
         if cfg!(windows) {
             return Self::windows_x64(target_cpu, verify_codegen);
         }
@@ -281,11 +286,35 @@ impl ObjectTarget {
         target_cpu: TargetCpu,
         verify_codegen: VerifyCodegen,
     ) -> Result<Self, CompilerError> {
-        if platform::targets_windows() {
-            Self::windows_x64(target_cpu, verify_codegen)
-        } else {
-            Self::host(target_cpu, verify_codegen)
+        match platform::selected() {
+            platform::Target::Host => Self::host(target_cpu, verify_codegen),
+            platform::Target::WindowsX64 => Self::windows_x64(target_cpu, verify_codegen),
+            platform::Target::WindowsArm64 => Self::windows_arm64(target_cpu, verify_codegen),
         }
+    }
+
+    /// Windows on aarch64. The architecture's baseline features need no setting.
+    ///
+    /// # Panics
+    /// On [`TargetCpu::Native`] when the compiler runs on another system.
+    fn windows_arm64(
+        target_cpu: TargetCpu,
+        verify_codegen: VerifyCodegen,
+    ) -> Result<Self, CompilerError> {
+        let builder = match target_cpu {
+            TargetCpu::Baseline => {
+                cranelift_codegen::isa::lookup_by_name(&platform::Target::WindowsArm64.name())
+                    .map_err(|e| CompilerError::Codegen(e.to_string()))?
+            }
+            TargetCpu::Native if cfg!(windows) => target_cpu.isa_builder()?,
+            TargetCpu::Native => panic!("a build for another machine is a baseline one"),
+        };
+        Ok(Self {
+            isa: builder
+                .finish(windows_flags(verify_codegen, "false")?)
+                .map_err(|e| CompilerError::Codegen(e.to_string()))?,
+            platform: &platform::Windows,
+        })
     }
 
     /// Windows on x86-64.
@@ -311,7 +340,7 @@ impl ObjectTarget {
         };
         Ok(Self {
             isa: builder
-                .finish(windows_flags(verify_codegen)?)
+                .finish(windows_flags(verify_codegen, "true")?)
                 .map_err(|e| CompilerError::Codegen(e.to_string()))?,
             platform: &platform::Windows,
         })
@@ -346,10 +375,18 @@ fn build_object_isa(
 /// The flags of an object for Windows, where a stack gets its memory one page at a time, as
 /// each page is touched below the last. A frame larger than a page therefore touches each of
 /// its pages in order before it uses them.
-fn windows_flags(verify_codegen: VerifyCodegen) -> Result<settings::Flags, CompilerError> {
+///
+/// A COFF object has no table of addresses for position-independent aarch64 code to load from,
+/// so that code is not position-independent: it reaches its own object's symbols relative to
+/// the instruction, and holds the address of each other symbol in a word that the loader moves
+/// with the program.
+fn windows_flags(
+    verify_codegen: VerifyCodegen,
+    is_pic: &str,
+) -> Result<settings::Flags, CompilerError> {
     let mut flag_builder = build_base_flag_builder(verify_codegen)?;
     flag_builder
-        .set("is_pic", "true")
+        .set("is_pic", is_pic)
         .map_err(|e| CompilerError::Codegen(e.to_string()))?;
     probe_stack(&mut flag_builder)?;
     Ok(settings::Flags::new(flag_builder))
@@ -506,7 +543,7 @@ pub(crate) fn emit_object_file(
         .per_function_section(true)
         .per_data_object_section(!coff);
 
-    let mut module = ObjectModule::new(obj_builder);
+    let mut module = ObjectFile::new(ObjectModule::new(obj_builder));
     emit_to_module(
         ctx,
         jrt_module,
@@ -539,7 +576,7 @@ pub(crate) fn emit_object_file(
 /// Places the project settings record in its own section, which `brolgac --settings` reads.
 /// Nothing references it, so the platform says how the link keeps it.
 fn emit_settings_record(
-    module: &mut ObjectModule,
+    module: &mut ObjectFile,
     record: &[u8],
     platform: &dyn Platform,
 ) -> Result<(), CompilerError> {

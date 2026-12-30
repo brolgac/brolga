@@ -1450,10 +1450,14 @@ fn check_mode_cli_text_and_json_layout() {
 
 /// A check's JSON report and text list the same findings in the same order, with the same name and
 /// place.
-/// The target exists only in a compiler for x86-64.
-#[cfg(target_arch = "x86_64")]
+/// A compiler has the target for Windows on the kind of processor it runs on.
 #[test]
 fn a_build_for_windows_refuses_sockets_and_the_list_of_network_interfaces() {
+    let target = if cfg!(target_arch = "x86_64") {
+        "--target=x86_64-pc-windows-gnu"
+    } else {
+        "--target=aarch64-pc-windows-gnullvm"
+    };
     for (name, body, refused) in [
         ("Connects", "new java.net.Socket(\"192.0.2.1\", 9);", true),
         (
@@ -1476,7 +1480,7 @@ fn a_build_for_windows_refuses_sockets_and_the_list_of_network_interfaces() {
         .expect("a source file");
         let (classes, _paths) = compile_java_sources(&[source], &[]);
         let check = Command::new(env!("CARGO_BIN_EXE_brolgac"))
-            .args(["--no-project", "--check", "--target=x86_64-pc-windows-gnu"])
+            .args(["--no-project", "--check", target])
             .arg("--stdlib")
             .arg(stdlib_classes_dir())
             .arg(format!("--main={name}"))

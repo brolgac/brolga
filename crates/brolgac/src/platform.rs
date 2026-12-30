@@ -42,14 +42,19 @@ pub enum Target {
     Host,
     /// Windows on x86-64, linked with MinGW-w64.
     WindowsX64,
+    /// Windows on aarch64, linked with llvm-mingw.
+    WindowsArm64,
 }
 
 impl Target {
     /// Every target of this compiler. The code generator has the machine it runs on and no
-    /// other, so only a compiler on x86-64 builds for Windows. On Windows that is the host.
+    /// other, so a compiler builds for Windows on the kind of processor it runs on. On Windows
+    /// that is the host.
     pub fn all() -> &'static [Target] {
         if cfg!(all(target_arch = "x86_64", not(windows))) {
             &[Target::Host, Target::WindowsX64]
+        } else if cfg!(all(target_arch = "aarch64", not(windows))) {
+            &[Target::Host, Target::WindowsArm64]
         } else {
             &[Target::Host]
         }
@@ -60,6 +65,7 @@ impl Target {
         match self {
             Target::Host => target_lexicon::HOST.to_string(),
             Target::WindowsX64 => "x86_64-pc-windows-gnu".to_owned(),
+            Target::WindowsArm64 => "aarch64-pc-windows-gnullvm".to_owned(),
         }
     }
 
@@ -88,7 +94,7 @@ pub fn selected() -> Target {
 
 /// Whether the build is for Windows.
 pub(crate) fn targets_windows() -> bool {
-    cfg!(windows) || selected() == Target::WindowsX64
+    cfg!(windows) || matches!(selected(), Target::WindowsX64 | Target::WindowsArm64)
 }
 
 /// The system the build is for.

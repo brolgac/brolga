@@ -147,7 +147,10 @@ pub unsafe fn fsetxattr(
     fail(crate::ENOTSUP)
 }
 
-#[link(name = "advapi32")]
+// Rust's libraries for Windows on aarch64 have no import library of advapi32, so there the
+// compiler makes the import itself.
+#[cfg_attr(target_arch = "aarch64", link(name = "advapi32", kind = "raw-dylib"))]
+#[cfg_attr(not(target_arch = "aarch64"), link(name = "advapi32"))]
 unsafe extern "system" {
     /// `RtlGenRandom`.
     fn SystemFunction036(buffer: *mut c_void, length: u32) -> u8;

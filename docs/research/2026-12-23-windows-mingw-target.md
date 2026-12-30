@@ -137,7 +137,7 @@ Also run by hand, and the same as the JVM: collection with a cycle forced on eve
 ## 9. What is not done
 
 - **The JIT.** Only objects were built.
-- **Windows on ARM.** Rust's `aarch64-pc-windows-gnullvm` keeps the frame record, so the chain walk may work there unchanged. Not tried.
+- **Windows on ARM.** Done since, on 2026-12-28: `docs/windows.md` has the steps and `experiments/windows-sweep/README.md` the results. Rust's `aarch64-pc-windows-gnullvm` keeps the frame record, so a walk by the chain alone may work there. It was not tried: the walk is the one of section 2.
 - **Sockets.** The runtime has them on Linux since 0.2. A build for Windows reports a program that uses them as unsupported, through the hook that exists for a system without them.
 - **A JVM on Windows as the oracle.** Line endings are the known case: `println` writes `\n` here and `\r\n` there.
 - **The default locale from Windows's own setting**, and the console's code page: the codeset is fixed at UTF-8.

@@ -1,6 +1,7 @@
-//! Windows on x86-64: COFF objects. Another system links them with MinGW-w64's GCC driver and GNU
-//! ld. On Windows the linker is LLD. It comes with brolgac together with the C runtime's objects and
-//! libraries, so that nothing has to be installed. The small archive has no LLD and takes the user's.
+//! Windows: COFF objects. Another system links them for x86-64 with MinGW-w64's GCC driver and
+//! GNU ld, and for aarch64 with llvm-mingw's Clang driver and LLD. On Windows the linker is LLD.
+//! It comes with brolgac together with the C runtime's objects and libraries, so that nothing has
+//! to be installed. The small archive has no LLD and takes the user's.
 
 use std::{
     collections::BTreeMap,
@@ -13,7 +14,7 @@ use std::{
 use cranelift_module::DataDescription;
 use cranelift_object::object::{self, BinaryFormat};
 
-use super::{Link, Platform};
+use super::{Link, Platform, Target};
 use crate::{CompilerError, Symbols, install, project};
 
 pub(crate) struct Windows;
@@ -36,12 +37,47 @@ const OWN_LLD: &str = "rust-lld.exe";
 /// The LLD of an LLVM that the user installed, found on `PATH`.
 const USERS_LLD: &str = "ld.lld.exe";
 
-/// The libraries of the C runtime and of Windows that Rust's standard library and the runtime
-/// call. LLD reads each once and finds what one needs of another whatever their order.
-/// `scripts/windows_link.py` puts them in the folder.
-const LIBRARIES: [&str; 9] = [
-    "unwind", "mingw32", "mingwex", "msvcrt", "kernel32", "advapi32", "ntdll", "ws2_32", "userenv",
-];
+/// The kind of processor a program for Windows runs on.
+#[derive(Clone, Copy)]
+enum Machine {
+    X64,
+    Arm64,
+}
+
+impl Machine {
+    /// That of the build.
+    fn selected() -> Self {
+        match super::selected() {
+            Target::WindowsArm64 => Machine::Arm64,
+            Target::Host if cfg!(target_arch = "aarch64") => Machine::Arm64,
+            Target::WindowsX64 | Target::Host => Machine::X64,
+        }
+    }
+
+    /// LLD's name for a program of this machine.
+    fn emulation(self) -> &'static str {
+        match self {
+            Machine::X64 => "i386pep",
+            Machine::Arm64 => "arm64pe",
+        }
+    }
+
+    /// The libraries of the C runtime and of Windows that Rust's standard library and the
+    /// runtime call. LLD reads each once and finds what one needs of another whatever their
+    /// order. `scripts/windows_link.py` puts them in the folder. On aarch64 the runtime carries
+    /// its own import of advapi32.
+    fn libraries(self) -> &'static [&'static str] {
+        match self {
+            Machine::X64 => &[
+                "unwind", "mingw32", "mingwex", "msvcrt", "kernel32", "advapi32", "ntdll",
+                "ws2_32", "userenv",
+            ],
+            Machine::Arm64 => &[
+                "unwind", "mingw32", "mingwex", "msvcrt", "kernel32", "ntdll", "ws2_32", "userenv",
+            ],
+        }
+    }
+}
 
 /// Where brolgac keeps [`OWN_LLD`] and what it links in every program.
 fn link_folder() -> Result<PathBuf, CompilerError> {
@@ -82,14 +118,15 @@ fn lld_not_started(folder: &Path, error: &io::Error) -> CompilerError {
     })
 }
 
-/// The arguments of the LLD for `link`, with the libraries in `folder`. They are what the GCC driver would give a
-/// linker for a static program, with those of [`Windows::link_arguments`].
-fn lld_arguments(folder: &Path, link: &Link<'_>) -> Vec<OsString> {
+/// The arguments of the LLD for `link` of a program for `machine`, with the libraries in
+/// `folder`. They are what the GCC driver would give a linker for a static program, with those
+/// of [`Windows::link_arguments`].
+fn lld_arguments(folder: &Path, link: &Link<'_>, machine: Machine) -> Vec<OsString> {
     let mut search = OsString::from("-L");
     search.push(folder);
     let mut arguments: Vec<OsString> = vec![
         "-m".into(),
-        "i386pep".into(),
+        machine.emulation().into(),
         "-Bstatic".into(),
         folder.join("crt2.o").into(),
         search,
@@ -107,7 +144,12 @@ fn lld_arguments(folder: &Path, link: &Link<'_>) -> Vec<OsString> {
         Symbols::Stripped => arguments.push("--strip-all".into()),
         Symbols::Kept => {}
     }
-    arguments.extend(LIBRARIES.map(|library| format!("-l{library}").into()));
+    arguments.extend(
+        machine
+            .libraries()
+            .iter()
+            .map(|library| format!("-l{library}").into()),
+    );
     arguments
 }
 
@@ -139,7 +181,10 @@ impl Platform for Windows {
     fn finish_object(&self, _object: &mut object::write::Object<'static>) {}
 
     fn linker(&self) -> &'static str {
-        "x86_64-w64-mingw32-gcc"
+        match super::selected() {
+            Target::WindowsArm64 => "aarch64-w64-mingw32-clang",
+            Target::WindowsX64 | Target::Host => "x86_64-w64-mingw32-gcc",
+        }
     }
 
     fn link_command(&self, link: &Link<'_>) -> Result<Command, CompilerError> {
@@ -150,7 +195,7 @@ impl Platform for Windows {
         }
         let folder = link_folder()?;
         let mut command = lld(&folder);
-        command.args(lld_arguments(&folder, link));
+        command.args(lld_arguments(&folder, link, Machine::selected()));
         Ok(command)
     }
 
@@ -216,9 +261,14 @@ impl Platform for Windows {
                 Err(no_folder) => no_folder,
             };
         }
+        let install = match super::selected() {
+            Target::WindowsArm64 => "it is part of llvm-mingw; put that toolchain's `bin` on PATH",
+            Target::WindowsX64 | Target::Host => {
+                "on Debian or Ubuntu, install the package mingw-w64"
+            }
+        };
         CompilerError::Linker(format!(
-            "cannot run the C compiler `{}`: {error}. brolgac links with it; on Debian or \
-             Ubuntu, install the package mingw-w64",
+            "cannot run the C compiler `{}`: {error}. brolgac links with it; {install}",
             self.linker()
         ))
     }
@@ -267,9 +317,40 @@ fn places_thread_locals(version: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, io};
+    use std::{ffi::OsString, fs, io, path::Path};
 
-    use super::{OWN_LLD, USERS_LLD, lld, lld_not_started, places_thread_locals};
+    use super::{
+        Link, Machine, OWN_LLD, USERS_LLD, lld, lld_arguments, lld_not_started,
+        places_thread_locals,
+    };
+    use crate::Symbols;
+
+    fn lld_arguments_for(machine: Machine) -> Vec<OsString> {
+        let link = Link {
+            object: Path::new("program.o"),
+            runtime: Path::new("libbrolga_rt.a"),
+            output: Path::new("program.exe"),
+            symbols: Symbols::Stripped,
+            listing: None,
+            address_sanitizer: false,
+        };
+        lld_arguments(Path::new("windows-link"), &link, machine)
+    }
+
+    #[test]
+    fn lld_links_for_x86_64_with_the_import_library_of_advapi32() {
+        let arguments = lld_arguments_for(Machine::X64);
+        assert!(arguments.windows(2).any(|pair| pair == ["-m", "i386pep"]));
+        assert!(arguments.contains(&"-ladvapi32".into()));
+    }
+
+    #[test]
+    fn lld_links_for_aarch64_without_an_import_library_of_advapi32() {
+        let arguments = lld_arguments_for(Machine::Arm64);
+        assert!(arguments.windows(2).any(|pair| pair == ["-m", "arm64pe"]));
+        assert!(!arguments.contains(&"-ladvapi32".into()));
+        assert!(arguments.contains(&"-lunwind".into()));
+    }
 
     #[test]
     fn the_linker_is_brolgacs_own_or_else_the_users() {

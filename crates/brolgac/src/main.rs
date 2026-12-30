@@ -217,9 +217,11 @@ Code generation:
   --opt-java=on|off    the Java-level optimizer (default on).
   --target=<target>    the machine and system the program is built for (default the ones
                        brolgac runs on). x86_64-pc-windows-gnu builds a Windows program on
-                       Linux on x86-64, linked with MinGW-w64, and needs --runtime to name a
-                       runtime built for Windows. Such a build is at the baseline CPU level,
-                       and takes no --target-cpu=native. --settings shows the target.
+                       Linux on x86-64, linked with MinGW-w64, and aarch64-pc-windows-gnullvm
+                       builds one on Linux on aarch64, linked with llvm-mingw. Either needs
+                       --runtime to name a runtime built for that target. Such a build is at
+                       the baseline CPU level, and takes no --target-cpu=native. --settings
+                       shows the target.
   --target-cpu=baseline|native
                        the CPU features the binary may use. baseline (the default) is
                        x86-64-v2 on x86-64, so the binary runs on any x86-64 CPU since about

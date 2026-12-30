@@ -21,8 +21,9 @@ Usage:
                                     (`fixed`), or at an address Windows picks for each run
                                     (`random`)
 
-Building needs JDK 25 and `x86_64-w64-mingw32-gcc` on PATH, the release build of `brolgac` and
-both runtime archives.
+Building needs JDK 25 and the linker for Windows on PATH (`x86_64-w64-mingw32-gcc` on x86-64,
+`aarch64-w64-mingw32-clang` on aarch64), the release build of `brolgac` and both runtime
+archives.
 """
 
 import base64
@@ -30,6 +31,7 @@ import concurrent.futures
 import json
 import os
 import pathlib
+import platform
 import shutil
 import struct
 import subprocess
@@ -39,8 +41,9 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests" / "fixtures"
 BROLGAC = ROOT / "target" / "release" / "brolgac"
-WINDOWS_RUNTIME = ROOT / "target" / "x86_64-pc-windows-gnu" / "release" / "libbrolga_rt.a"
-TARGET = "x86_64-pc-windows-gnu"
+# A compiler builds for Windows on the kind of processor it runs on.
+TARGET = "aarch64-pc-windows-gnullvm" if platform.machine() in ("aarch64", "arm64") else "x86_64-pc-windows-gnu"
+WINDOWS_RUNTIME = ROOT / "target" / TARGET / "release" / "libbrolga_rt.a"
 LIMIT = 60
 # Every run gets this much heap. Without it a fixture that allocates until refused takes the
 # machine's memory three times over: on the JVM, as a Linux program and as a Windows one.
