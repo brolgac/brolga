@@ -275,13 +275,18 @@ fn encode_symbol_part(input: &str) -> String {
 }
 
 /// Appends `input` to `out`, keeping ASCII letters and digits, writing `/` as `_` and every other
-/// byte as `_` and two lowercase hex digits.
+/// byte as `_` and two lowercase hex digits. A `/` before two such digits is written `_2f`, so that
+/// no two inputs share an encoding: `p/c3/a9` would otherwise be the `pé` whose bytes are `c3 a9`.
 fn push_symbol_part(out: &mut String, input: &str) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    for b in input.bytes() {
+    let bytes = input.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
         match b {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => out.push(char::from(b)),
-            b'/' => out.push('_'),
+            b'/' if !matches!(bytes[i + 1..], [x, y, ..] if HEX.contains(&x) && HEX.contains(&y)) =>
+            {
+                out.push('_');
+            }
             _ => {
                 out.push('_');
                 out.push(char::from(HEX[usize::from(b >> 4)]));
@@ -317,6 +322,64 @@ mod tests {
                 reference_encoding(&input),
                 "{c:?}"
             );
+        }
+    }
+
+    /// The input that `encoded` was made from.
+    fn decoded(encoded: &str) -> String {
+        let (mut out, mut rest) = (Vec::new(), encoded.as_bytes());
+        while let [first, after @ ..] = rest {
+            let escaped = match after {
+                [
+                    x @ (b'0'..=b'9' | b'a'..=b'f'),
+                    y @ (b'0'..=b'9' | b'a'..=b'f'),
+                    ..,
+                ] => {
+                    let digits = [*x, *y];
+                    let digits = std::str::from_utf8(&digits).expect("digits are ASCII");
+                    Some(u8::from_str_radix(digits, 16).expect("two hex digits"))
+                }
+                _ => None,
+            };
+            (rest, _) = match (first, escaped) {
+                (b'_', Some(byte)) => (&after[2..], out.push(byte)),
+                (b'_', None) => (after, out.push(b'/')),
+                (byte, _) => (after, out.push(*byte)),
+            };
+        }
+        String::from_utf8(out).expect("an encoding holds whole characters")
+    }
+
+    #[test]
+    fn a_symbol_part_reads_back_for_every_char() {
+        for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+            let input = format!("a{c}/{c}");
+            let encoded = encode_symbol_part(&input);
+            assert!(
+                encoded
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            );
+            assert_eq!(decoded(&encoded), input, "{c:?}");
+        }
+    }
+
+    /// Package names can look like the digits of an escaped byte.
+    #[test]
+    fn no_two_symbol_parts_share_an_encoding() {
+        assert_eq!(
+            encode_symbol_part("p/é/c3/a9/g0/f"),
+            "p__c3_a9_2fc3_2fa9_g0_f"
+        );
+        let mut inputs = vec![String::new()];
+        for _ in 0..5 {
+            inputs = inputs
+                .iter()
+                .flat_map(|input| "/_c3a9gé".chars().map(move |c| format!("{input}{c}")))
+                .collect();
+            for input in &inputs {
+                assert_eq!(decoded(&encode_symbol_part(input)), *input);
+            }
         }
     }
 
