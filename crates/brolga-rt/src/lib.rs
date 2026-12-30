@@ -5831,6 +5831,12 @@ pub fn runtime_fn_specs() -> &'static [RuntimeFnSpec] {
             MayThrow::No,
         )
         .never_allocates(),
+        rt3(
+            "jrt_name_lock_holders",
+            tasks::jrt_name_lock_holders,
+            MayThrow::No,
+        )
+        .never_allocates(),
         rt3("jrt_thread_start", tasks::jrt_thread_start, MayThrow::Yes)
             .with_throws(RuntimeThrows::exact(&["java/lang/OutOfMemoryError"]))
             .allocates_only_to_throw(),

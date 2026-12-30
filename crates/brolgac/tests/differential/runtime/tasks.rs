@@ -1296,7 +1296,7 @@ fn deadlock_lines(out: &Output) -> Vec<String> {
 
 /// The deadlock report names each thread as a thread dump does, says what it waits for and who
 /// holds a lock it wants, and gives the innermost frame of the program's where it waits. A thread
-/// waiting for a `ReentrantLock` shows as parked. The JVM waits for good, so only the native side
+/// that parks for a `ReentrantLock` gets the same. The JVM waits for good, so only the native side
 /// runs, plain and collecting on every allocation.
 #[test]
 fn the_deadlock_report_names_each_thread_and_what_it_waits_for() {
@@ -1368,9 +1368,9 @@ fn the_deadlock_report_names_each_thread_and_what_it_waits_for() {
             &[
                 "  \"main\" #1 waiting to join \"a\" #2",
                 "      at DeadlockReport.main(DeadlockReport.java:109)",
-                "  \"a\" #2 parked",
+                "  \"a\" #2 parked to wait for java.util.concurrent.locks.ReentrantLock (held by \"b\" #3)",
                 "      at DeadlockReport.lockBoth(DeadlockReport.java:198)",
-                "  \"b\" #3 parked",
+                "  \"b\" #3 parked to wait for java.util.concurrent.locks.ReentrantLock (held by \"a\" #2)",
                 "      at DeadlockReport.lockBoth(DeadlockReport.java:198)",
             ],
         ),
@@ -1394,6 +1394,61 @@ fn the_deadlock_report_names_each_thread_and_what_it_waits_for() {
                 "      at java.base/java.util.concurrent.locks.LockSupport.",
             ],
         );
+    }
+}
+
+/// The deadlock report names what a thread parks for when that is a lock with a holder: a read or
+/// write lock that a thread has for writing, a program's own synchronizer or subclass, and a lock
+/// whose holder has ended. Without a known holder the thread is only parked. The JVM waits for
+/// good, so only the native side runs, plain and collecting on every allocation.
+#[test]
+fn the_deadlock_report_names_the_lock_a_thread_parks_for_and_its_holder() {
+    const BOTH: &str = "java.util.concurrent.locks.ReentrantReadWriteLock";
+
+    let program = TaskProgram::build("DeadlockLocks");
+    let by_main = |thread: &str, lock: &str| {
+        format!("  {thread} parked to wait for {lock} (held by \"main\" #1)")
+    };
+    let parked = |thread: &str| format!("  {thread} parked");
+    let main = parked("\"main\" #1");
+    let cases = [
+        (
+            "write",
+            vec![
+                main.clone(),
+                by_main("\"reader\" #2", BOTH),
+                by_main("\"writer\" #3", BOTH),
+            ],
+        ),
+        ("read", vec![main.clone(), parked("\"writer\" #2")]),
+        ("condition", vec![main.clone(), parked("\"waiter\" #2")]),
+        ("semaphore", vec![main.clone(), parked("\"taker\" #2")]),
+        (
+            "own",
+            vec![
+                main,
+                by_main("\"parker\" #2", "DeadlockLocks$Gate"),
+                by_main("\"locker\" #3", "DeadlockLocks$NamedLock"),
+            ],
+        ),
+        (
+            "ended",
+            vec![
+                "  \"main\" #1 parked to wait for java.util.concurrent.locks.ReentrantLock \
+                 (held by \"brief\" #2)"
+                    .to_owned(),
+            ],
+        ),
+    ];
+    for stress in ["0", "1"] {
+        for (mode, expected) in &cases {
+            let out = program.native(&[mode], &[("JRT_GC_STRESS", stress)]);
+            let threads: Vec<_> = deadlock_lines(&out)
+                .into_iter()
+                .filter(|line| !line.starts_with("      at "))
+                .collect();
+            assert_eq!(&threads, expected, "{mode}, stress {stress}");
+        }
     }
 }
 
@@ -1445,7 +1500,7 @@ fn a_hook_waiting_for_a_lock_main_returned_holding_is_a_deadlock() {
         assert_locations_start(
             &deadlock_lines(&out),
             &[
-                "  \"hook\" #2 parked",
+                "  \"hook\" #2 parked to wait for java.util.concurrent.locks.ReentrantLock (held by \"main\" #1)",
                 "      at HookLocksHeldByMain.lambda$main$0(HookLocksHeldByMain.java:",
             ],
         );

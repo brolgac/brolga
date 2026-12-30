@@ -21,7 +21,7 @@ This supersedes decision 0096 for programs that can start a thread. For a progra
 - Where a page leaves the order open, this build does what suits its scheduler, and the status page says so (owner's rule, 2026-12-13: an unspecified, non-deterministic JVM order is not copied):
   - a nonfair lock goes to its first waiter unless a running thread takes it first;
   - a reader waits behind a queued writer on a nonfair lock too, so writers do not starve.
-- A lock-order deadlock gets the scheduler's deadlock report, in which each waiter shows as parked.
+- A lock-order deadlock gets the scheduler's deadlock report, which names the lock each waiter wants and the thread that holds it (#285).
 - In a program that can start no thread, decision 0096 still holds: a call that only another thread could end throws an `Error` naming the call.
 
 ## Evidence
@@ -36,7 +36,7 @@ This supersedes decision 0096 for programs that can start a thread. For a progra
 ## What is given up
 
 - A lock waiter's blocker (`LockSupport.getBlocker`) is the lock or the `Condition` itself. On the JVM it is an internal synchronizer object, which a one-off probe printed as `ReentrantLock$NonfairSync` or `AbstractQueuedSynchronizer$ConditionObject`. This is listed on the status page.
-- The deadlock report names neither the lock nor its holder for a lock waiter, unlike a monitor waiter.
+- The deadlock report names no lock and no holder for a thread that waits for a condition, a semaphore or a lock held for reading.
 - A thread that ends holding a lock leaves it held, as on the JVM, so waiters wait for good and get the report.
 - `StampedLock`, `AbstractQueuedSynchronizer` and the queue-inspection members are still not provided (probe `StampedLockUse`).
 
