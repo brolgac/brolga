@@ -55,6 +55,7 @@ A "fatal" error is `SSL_ERROR_SSL` or `SSL_ERROR_SYSCALL`. After one, no further
 | `set_default_verify_paths`, min and max version, `clear_flags`, `set1_host`, `set1_ip`, SNI | 1 | 0 | |
 | `SSL_get0_peer_certificate` | a handle | null | |
 | `SSL_get_verify_result` | 0 | 20 | |
+| `X509_check_host`, `X509_check_ip` | 1 | 0 or -1 | |
 | `SSL_CIPHER_standard_name` | a name | null, then `SSL_CIPHER_get_name` | |
 | `SSL_get_version` | `TLSv1.3`, `TLSv1.2`, `unknown` | | |
 | `SSL_SESSION_get_id` | 0 to 32 bytes | | |
@@ -95,7 +96,7 @@ The stand-in aborts on:
 - `SSL_write_ex` repeated with other arguments, made after `SSL_shutdown`, or made again after it
   answered `ZERO_RETURN`;
 - another I/O call while a write waits on `WANT_WRITE`;
-- data read or written before the certificate and the verify result were asked for;
+- data read or written before the certificate, the verify result and the name were asked for;
 - settings of the context or the connection that do not check the peer;
 - `SSL_accept` on a client's context or before `SSL_certs_clear`, and `SSL_connect` on a
   server's;
@@ -259,6 +260,13 @@ the first positions, those around each record's edge and every 61st; every posit
 ```sh
 TLS_BYTES=all cargo test -p brolgac --test differential -- io::tls::tls_keeps
 ```
+
+## No memory for OpenSSL
+
+`TlsLowMemory.java` connects to the peers of `servers.py` while one allocation of OpenSSL fails, or
+every one from there on. `low-memory.c` makes them fail through `CRYPTO_set_mem_functions`. The
+connection must give the whole answer or an exception, a peer that is refused must stay refused, and
+the next connection must work. The library's own set-up is not part of it. Compiled only.
 
 ## Seeded real-socket sequences
 

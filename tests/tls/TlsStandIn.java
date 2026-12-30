@@ -1360,7 +1360,7 @@ public class TlsStandIn {
     static final String[] FUNCTIONS = {"SSL_CTX_new", "set_default_verify_paths", "set_min_version",
         "set_max_version", "SSL_new", "clear_flags", "set1_host", "set1_ip", "SNI", "BIO_new_bio_pair",
         "BIO_write_ex", "BIO_read_ex", "BIO_shutdown_wr", "SSL_connect", "SSL_read_ex", "SSL_write_ex",
-        "SSL_shutdown", "get0_peer_certificate", "get_verify_result", "CIPHER_standard_name",
+        "SSL_shutdown", "get0_peer_certificate", "get_verify_result", "check_name", "CIPHER_standard_name",
         "get_version", "SESSION_get_id", "SSL_pending"};
     static final int FIRST_CONNECTION_FUNCTION = 4, CONNECT = 13, READ_EX = 14, WRITE_EX = 15, SHUTDOWN_EX = 16;
     static final String[] WAYS = {"", "SSL", "SYSCALL", "ZERO_RETURN", "WANT_READ", "WANT_WRITE",
@@ -1729,7 +1729,7 @@ public class TlsStandIn {
         violation = null;
         begin(0, 0);
         // F_VERSION: the session reports a protocol other than TLSv1.3.
-        plan(20, 1, 1);
+        plan(21, 1, 1);
         Wire wire = new Wire(new Random(0), false, false);
         try (SSLSocket socket = layered(wire, "host.example", true)) {
             socket.startHandshake();
@@ -2269,7 +2269,7 @@ public class TlsStandIn {
         begin(0, 0);
         if (older) {
             // F_VERSION
-            plan(20, 1, 1);
+            plan(21, 1, 1);
         }
         Wire wire = new Wire(new Random(0), false, false);
         try {

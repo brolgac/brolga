@@ -74,8 +74,8 @@ int X509_VERIFY_PARAM_clear_flags(Connection *s,unsigned long flags) { entered()
 void X509_VERIFY_PARAM_set_hostflags(Connection *s,unsigned int flags) { entered(); s->flags=flags; }
 int X509_VERIFY_PARAM_set1_host(Connection *s,const char *host,size_t length) { entered(); if(fails("set1_host")) return 0; assert(length<sizeof(s->host)); memcpy(s->host,host,length); return 1; }
 /* The real library looks at no common name for an address, so only these tell which flags came. */
-int X509_check_host(void *c,const char *n,size_t l,unsigned int f,char **p) { entered(); assert(c && n && l==strlen(n) && f==HOST_FLAGS && !p); return 1; }
-int X509_check_ip(void *c,const unsigned char *ip,size_t l,unsigned int f) { entered(); assert(c && ip && (l==4||l==16) && f==HOST_FLAGS); return 1; }
+int X509_check_host(void *c,const char *n,size_t l,unsigned int f,char **p) { entered(); assert(c && n && l==strlen(n) && f==HOST_FLAGS && !p); return fails("check_host")?-1:1; }
+int X509_check_ip(void *c,const unsigned char *ip,size_t l,unsigned int f) { entered(); assert(c && ip && (l==4||l==16) && f==HOST_FLAGS); return fails("check_ip")?0:1; }
 int X509_VERIFY_PARAM_set1_ip(Connection *s,const unsigned char *ip,size_t length) { entered(); assert(ip && (length==4||length==16)); if(fails("set1_ip")) return 0; s->ip=1; strcpy(s->host,"good"); return 1; }
 long SSL_ctrl(Connection *s,int op,long type,void *name) { entered(); assert(op==55 && type==0 && !strcmp(name,s->host)); if(fails("sni")) return 0; s->sni=1; return 1; }
 int BIO_new_bio_pair(Bio **a,size_t na,Bio **b,size_t nb) { entered(); assert(na==16645 && nb==16384); if(fails("bio_pair")) return 0;
@@ -124,7 +124,7 @@ unsigned long ERR_get_error(void) { entered(); if(!queued) { assert(++empty_read
 unsigned long ERR_peek_error(void) { entered(); return queued ? queue[0] : 0; }
 unsigned long ERR_peek_last_error(void) { entered(); return queued ? queue[queued-1] : 0; }
 void ERR_error_string_n(unsigned long code,char *buffer,size_t length) { entered(); snprintf(buffer,length,"scripted reason %lu",code); }
-const char *X509_verify_cert_error_string(long code) { entered(); if(code==99) return NULL; assert(code==20||code==68); return code==68?"CA signature digest algorithm too weak":"scripted issuer answer"; }
+const char *X509_verify_cert_error_string(long code) { entered(); if(code==99) return NULL; if(code==62) return "scripted name mismatch"; if(code==64) return "scripted address mismatch"; assert(code==20||code==68); return code==68?"CA signature digest algorithm too weak":"scripted issuer answer"; }
 void *SSL_get_current_cipher(Connection *s) { entered(); return !strcmp(s->host,"custom-cipher")?(void *)2:(void *)1; }
 const char *SSL_CIPHER_standard_name(const void *cipher) { entered(); assert(cipher); return cipher==(void *)2?NULL:"TLS_AES_128_GCM_SHA256"; }
 const char *SSL_get_version(Connection *s) { entered(); (void)s; return "TLSv1.3"; }

@@ -20,7 +20,7 @@ enum fn {
     F_NEW, F_CLEAR_FLAGS, F_SET_HOST, F_SET_IP, F_SNI, F_BIO_PAIR,
     F_BIO_WRITE, F_BIO_READ, F_BIO_SHUTDOWN,
     F_CONNECT, F_READ, F_WRITE, F_SHUTDOWN,
-    F_PEER_CERT, F_VERIFY, F_STANDARD_NAME, F_VERSION, F_SESSION_ID, F_PENDING, F_COUNT
+    F_PEER_CERT, F_VERIFY, F_CHECK_NAME, F_STANDARD_NAME, F_VERSION, F_SESSION_ID, F_PENDING, F_COUNT
 };
 /* Ways of failing. An I/O call takes the first six, and W_ALERT only when planned; the others have
  * the one way, W_FAIL. */
@@ -96,6 +96,9 @@ typedef struct Connection {
     Context *ctx;
     Bio *bio;
     char host[256];
+    unsigned char address[16];
+    size_t address_length;
+    int name_asked;
     int ip, sni, flags_set, cleared_time, certs_cleared;
     int error, awaiting_ret;
     int fatal, connected, sent_flight, got_flight, got_close, sent_close;
@@ -414,18 +417,10 @@ int X509_VERIFY_PARAM_set1_ip(Connection *s, const unsigned char *ip, size_t len
     enter_on(s, K_SSL, "X509_VERIFY_PARAM_set1_ip");
     REQUIRE(ip && (length == 4 || length == 16), "set1_ip of another length");
     if (refuses(F_SET_IP)) return 0;
+    memcpy(s->address, ip, length);
+    s->address_length = length;
     s->ip = 1;
     return 1;
-}
-/* Only the HTTP clients call these, which this driver does not run. */
-int X509_check_host(void *certificate, const char *name, size_t length, unsigned int flags,
-        char **peer) {
-    (void)certificate, (void)name, (void)length, (void)flags, (void)peer;
-    BROKEN("X509_check_host");
-}
-int X509_check_ip(void *certificate, const unsigned char *ip, size_t length, unsigned int flags) {
-    (void)certificate, (void)ip, (void)length, (void)flags;
-    BROKEN("X509_check_ip");
 }
 long SSL_ctrl(Connection *s, int op, long type, void *name) {
     enter_on(s, K_SSL, "SSL_ctrl");
@@ -668,7 +663,8 @@ static int fatal_alert(Connection *s, int ret) {
 int SSL_read_ex(Connection *s, void *output, size_t length, size_t *read_out) {
     start_io(s, "SSL_read_ex");
     REQUIRE(s->connected, "SSL_read_ex before the handshake ended");
-    REQUIRE(s->verify_asked && s->certificate_asked, "SSL_read_ex before the peer was checked");
+    REQUIRE(s->verify_asked && s->certificate_asked && s->name_asked,
+            "SSL_read_ex before the peer was checked");
     REQUIRE(length > 0 && length <= 16384 && output && read_out, "SSL_read_ex without room");
     REQUIRE(!(s->write_pending && s->write_wants_write),
             "SSL_read_ex while a write waits for SSL_ERROR_WANT_WRITE to be retried");
@@ -729,7 +725,8 @@ int SSL_read_ex(Connection *s, void *output, size_t length, size_t *read_out) {
 int SSL_write_ex(Connection *s, const void *input, size_t length, size_t *written) {
     start_io(s, "SSL_write_ex");
     REQUIRE(s->connected, "SSL_write_ex before the handshake ended");
-    REQUIRE(s->verify_asked && s->certificate_asked, "SSL_write_ex before the peer was checked");
+    REQUIRE(s->verify_asked && s->certificate_asked && s->name_asked,
+            "SSL_write_ex before the peer was checked");
     REQUIRE(!s->sent_close, "SSL_write_ex after SSL_shutdown");
     REQUIRE(!s->write_refused, "SSL_write_ex again after it answered ZERO_RETURN");
     REQUIRE(length > 0 && length <= 16384 && input && written, "SSL_write_ex of no or too many bytes");
@@ -849,9 +846,33 @@ void *SSL_get0_peer_certificate(Connection *s) {
     }
     return s;
 }
+/* The second look at the name, which gets the connection as its certificate. */
+static int check_name(Connection *s, const char *call) {
+    enter_on(s, K_SSL, call);
+    REQUIRE(s->connected && s->certificate_asked, "%s without a certificate to look at", call);
+    s->name_asked = 1;
+    if (refuses(F_CHECK_NAME)) {
+        s->bio->peer_refused = 1;
+        /* No match, or no answer. */
+        return next_random() % 2 ? 0 : -1;
+    }
+    return 1;
+}
+int X509_check_host(Connection *s, const char *name, size_t length, unsigned int flags,
+        char **peer) {
+    REQUIRE(flags == (0x4 | 0x20) && !peer && !s->ip && length == strlen(name)
+                    && !strcmp(name, s->host), "X509_check_host for another name or with other flags");
+    return check_name(s, "X509_check_host");
+}
+int X509_check_ip(Connection *s, const unsigned char *ip, size_t length, unsigned int flags) {
+    REQUIRE(flags == (0x4 | 0x20) && s->ip && length == s->address_length
+                    && !memcmp(ip, s->address, length),
+            "X509_check_ip for another address or with other flags");
+    return check_name(s, "X509_check_ip");
+}
 const char *X509_verify_cert_error_string(long code) {
     entered("X509_verify_cert_error_string");
-    REQUIRE(code == 20, "a verify result nobody gave");
+    REQUIRE(code == 20 || code == 62 || code == 64, "a verify result nobody gave");
     return "stand-in issuer answer";
 }
 static const char cipher_standard, cipher_custom;

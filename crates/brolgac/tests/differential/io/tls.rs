@@ -1721,6 +1721,92 @@ fn tls_floor_holds_under_a_lax_openssl_configuration_and_a_strict_one_counts() {
     }
 }
 
+/// OpenSSL gets no memory at one allocation of a connection, or from there on: the connection works
+/// or fails with an exception, and a peer that is refused stays refused. `TLS_BYTES=all` takes
+/// every allocation.
+#[test]
+fn tls_without_memory_fails_a_connection_and_never_skips_a_check() {
+    if !on_linux("needs a macOS port: TLS has not run there") {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let library = dir.path().join("low-memory.so");
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror"])
+        .arg(workspace_root().join("tests/tls/low-memory.c"))
+        .args(["-ldl", "-o"])
+        .arg(&library)
+        .output()
+        .expect("cc starts");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let source = workspace_root().join("tests/tls/TlsLowMemory.java");
+    let (_classes, binaries) = javac_with_stdlib(&[source]);
+    let exe = dir.path().join("low-memory");
+    let options = Default::default();
+    compile_program_to_executable_with_opts(
+        &binaries,
+        "TlsLowMemory",
+        runtime_staticlib(),
+        &exe,
+        options,
+    )
+    .expect("the program compiles");
+    let certs = dir.path().join("peers");
+    let (_server, ports) = peers("servers.py", &certs);
+    let every = std::env::var("TLS_BYTES").is_ok_and(|value| value == "all");
+    let (name, address) = ("localhost", "127.0.0.1");
+    std::thread::scope(|scope| {
+        for (peer, host, reason) in [
+            ("tls13", name, None),
+            ("tls12", name, None),
+            ("ip-good", address, None),
+            ("wrong-name", name, Some("hostname mismatch")),
+            ("wrong-name-13", name, Some("hostname mismatch")),
+            ("nul-name", name, Some("hostname mismatch")),
+            ("nul-name-13", name, Some("hostname mismatch")),
+            ("ip-no-ip-san", address, Some("IP address mismatch")),
+            ("ip-no-ip-san-13", address, Some("IP address mismatch")),
+            ("unknown-root", name, Some("issuer certificate")),
+            ("unknown-root-13", name, Some("issuer certificate")),
+            ("expired", name, Some("expired")),
+            ("expired-13", name, Some("expired")),
+            ("client-auth-only", name, Some("purpose")),
+            ("client-auth-only-13", name, Some("purpose")),
+            ("weak-key", name, Some("too weak")),
+            ("weak-signature", name, Some("too weak")),
+            ("weak-signature-13", name, Some("too weak")),
+        ] {
+            let mut command = Command::new(&exe);
+            // A peer to refuse gets every allocation each time.
+            let step = if every || reason.is_some() { "1" } else { "7" };
+            command
+                .args([host, &ports[peer].to_string(), step])
+                .args(reason)
+                .env("LD_PRELOAD", &library)
+                .env("SSL_CERT_FILE", certs.join("root.pem"));
+            if super::super::common::under_asan() {
+                let options = std::env::var("ASAN_OPTIONS").unwrap_or_default();
+                command.env("ASAN_OPTIONS", options + ":verify_asan_link_order=0");
+                command.env("LSAN_OPTIONS", tls_lsan_options("lsan.supp"));
+            }
+            scope.spawn(move || {
+                let output = command.output().expect("the program starts");
+                let said = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    output.status.success() && said.contains("from one on: "),
+                    "{peer} {host}: {}\n{said}{}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            });
+        }
+    });
+}
+
 // LSan runs after the runtime drops its Java roots; the process-lifetime context then looks lost.
 // Keep connection/BIO leaks detectable, and preserve any owner-provided sanitizer options.
 fn tls_lsan_options(file: &str) -> String {

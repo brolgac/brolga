@@ -744,6 +744,20 @@ new = "static final int SHUTDOWN_WRITE = (142) + 1;"
 noticed-by = "stand-in"
 
 [[mutation]]
+name = "TlsConstants.HOSTNAME_MISMATCH off by one"
+file = "jstdlib/brolga/internal/tls/TlsConstants.java"
+old = "    static final long HOSTNAME_MISMATCH = 62;"
+new = "    static final long HOSTNAME_MISMATCH = 63;"
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsConstants.IP_ADDRESS_MISMATCH off by one"
+file = "jstdlib/brolga/internal/tls/TlsConstants.java"
+old = "    static final long IP_ADDRESS_MISMATCH = 64;"
+new = "    static final long IP_ADDRESS_MISMATCH = 65;"
+noticed-by = "stand-in"
+
+[[mutation]]
 name = "TlsContext.get unsynchronized 1"
 file = "jstdlib/brolga/internal/tls/TlsContext.java"
 old = "    static synchronized MemorySegment get(OpenSsl api) throws SSLException {"
@@ -2464,20 +2478,6 @@ new = "        ;"
 noticed-by = "stand-in"
 
 [[mutation]]
-name = "TlsRecords.setup always 3"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "            if (address == null) {"
-new = "            if ((address == null) | true) {"
-noticed-by = "stand-in"
-
-[[mutation]]
-name = "TlsRecords.setup never 3"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "            if (address == null) {"
-new = "            if ((address == null) & false) {"
-noticed-by = "stand-in"
-
-[[mutation]]
 name = "TlsRecords.setup always 4"
 file = "jstdlib/brolga/internal/tls/TlsRecords.java"
 old = "                require(api.X509_VERIFY_PARAM_set1_host(parameters, name, expected.length()) == 1,"
@@ -2650,27 +2650,6 @@ name = "TlsRecords.handshake no-return 2"
 file = "jstdlib/brolga/internal/tls/TlsRecords.java"
 old = "                return outcome(result, true);"
 new = "                ;"
-noticed-by = "stand-in"
-
-[[mutation]]
-name = "TlsRecords.handshake removed 4"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "            require(api.SSL_get0_peer_certificate(ssl).address() != 0, \"requiring a peer certificate\");"
-new = "            ;"
-noticed-by = "stand-in"
-
-[[mutation]]
-name = "TlsRecords.handshake always 4"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "            require(api.SSL_get0_peer_certificate(ssl).address() != 0, \"requiring a peer certificate\");"
-new = "            require(((api.SSL_get0_peer_certificate(ssl).address() != 0) | true), \"requiring a peer certificate\");"
-noticed-by = "stand-in"
-
-[[mutation]]
-name = "TlsRecords.handshake never 4"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "            require(api.SSL_get0_peer_certificate(ssl).address() != 0, \"requiring a peer certificate\");"
-new = "            require(((api.SSL_get0_peer_certificate(ssl).address() != 0) & false), \"requiring a peer certificate\");"
 noticed-by = "stand-in"
 
 [[mutation]]
@@ -3132,19 +3111,15 @@ noticed-by = "TlsAnswers"
 name = "TlsRecords.endOfInput removed 4"
 file = "jstdlib/brolga/internal/tls/TlsRecords.java"
 old = '''
-                transportEnded = true;
             }
         } finally {
             Reference.reachabilityFence(this);
-        }
-    }'''
+        }'''
 new = '''
-                transportEnded = true;
             }
         } finally {
             ;
-        }
-    }'''
+        }'''
 reason = "The fence only delays collection of the engine or socket. Its handles are freed by the cleanup thread, which runs only after a blocking call, and nothing between the last use of a handle and the end of this method blocks while a handle is still to be used."
 
 [[mutation]]
@@ -4074,28 +4049,6 @@ file = "jstdlib/brolga/internal/tls/TlsRecords.java"
 old = "            throw failed(!authenticated, operation);"
 new = "            ;"
 noticed-by = "stand-in"
-
-[[mutation]]
-name = "TlsRecords.failed removed 1"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = '''
-    private SSLException failed(boolean handshaking, String operation) {
-        broken = true;'''
-new = '''
-    private SSLException failed(boolean handshaking, String operation) {
-        ;'''
-noticed-by = "TlsAnswers"
-
-[[mutation]]
-name = "TlsRecords.failed flipped 1"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = '''
-    private SSLException failed(boolean handshaking, String operation) {
-        broken = true;'''
-new = '''
-    private SSLException failed(boolean handshaking, String operation) {
-        broken = false;'''
-noticed-by = "TlsAnswers"
 
 [[mutation]]
 name = "TlsRecords.failed always 1"
@@ -5265,13 +5218,6 @@ new = "            if ((api.BIO_read_ex(network, scratch, count, size) != 1) & f
 reason = "The library documents no failure of a read while output is queued; only the stand-in gives one, and it judges no alert."
 
 [[mutation]]
-name = "TlsRecords.alert removed 1"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "                api.ERR_clear_error();"
-new = "                ;"
-reason = "The library documents no failure of a read while output is queued, so no error is ever left here."
-
-[[mutation]]
 name = "TlsRecords.alert no-return 3"
 file = "jstdlib/brolga/internal/tls/TlsRecords.java"
 old = '''
@@ -5390,6 +5336,17 @@ new = '''
 
     /** Transport EOF is input to OpenSSL, never an assertion of an authenticated TLS end. */'''
 reason = "The fence only delays collection of the engine or socket. Its handles are freed by the cleanup thread, which runs only after a blocking call, and nothing between the last use of a handle and the end of this method blocks while a handle is still to be used."
+
+[[mutation]]
+name = "TlsRecords.alert removed 1"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+            if (api.BIO_read_ex(network, scratch, count, size) != 1) {
+                api.ERR_clear_error();'''
+new = '''
+            if (api.BIO_read_ex(network, scratch, count, size) != 1) {
+                ;'''
+reason = "The library documents no failure of a read while output is queued, so no error is ever left here."
 
 [[mutation]]
 name = "TlsRecords.handshake removed 3.2"
@@ -5651,11 +5608,18 @@ new = "        literal = null;"
 reason = "The HTTP clients layer TLS with a host text, never an address object, so the field is null where `unidentified` reads it."
 
 [[mutation]]
-name = "TlsRecords.TlsRecords removed 11.3"
+name = "TlsRecords.TlsRecords removed 4.2"
 file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "            setup(address, identified);"
+old = "        this.identified = identified;"
+new = "        this.identified = false;"
+noticed-by = "stand-in serving SSL_accept"
+
+[[mutation]]
+name = "TlsRecords.TlsRecords removed 12"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            setup(address);"
 new = "            ;"
-noticed-by = "stand-in"
+noticed-by = "stand-in serving SSL_accept"
 
 [[mutation]]
 name = "TlsRecords.peer always 4"
@@ -5990,48 +5954,6 @@ new = "                ;"
 noticed-by = "HttpsVerifiers"
 
 [[mutation]]
-name = "TlsRecords.isFor always 2"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "                if (address != null) {"
-new = "                if ((address != null) | true) {"
-noticed-by = "HttpsVerifiers"
-
-[[mutation]]
-name = "TlsRecords.isFor never 2"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "                if (address != null) {"
-new = "                if ((address != null) & false) {"
-noticed-by = "HttpsVerifiers"
-
-[[mutation]]
-name = "TlsRecords.isFor removed 3"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "                    MemorySegment.copy(address, 0, bytes, JAVA_BYTE, 0, address.length);"
-new = "                    ;"
-noticed-by = "HttpsVerifiers"
-
-[[mutation]]
-name = "TlsRecords.isFor always 3"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "                    return api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1;"
-new = "                    return ((api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1) | true);"
-noticed-by = "HttpsVerifiers"
-
-[[mutation]]
-name = "TlsRecords.isFor never 3"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "                    return api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1;"
-new = "                    return ((api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1) & false);"
-noticed-by = "HttpsVerifiers"
-
-[[mutation]]
-name = "TlsRecords.isFor no-return 1"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = "                    return api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1;"
-new = "                    ;"
-noticed-by = "HttpsVerifiers"
-
-[[mutation]]
 name = "TlsRecords.isFor removed 4"
 file = "jstdlib/brolga/internal/tls/TlsRecords.java"
 old = "                    name = peer(host, null);"
@@ -6051,56 +5973,6 @@ file = "jstdlib/brolga/internal/tls/TlsRecords.java"
 old = "                    return false;"
 new = "                    ;"
 reason = "javac refuses it, so there is no such program"
-
-[[mutation]]
-name = "TlsRecords.isFor always 4"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = '''
-                return api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
-                        HOST_FLAGS, MemorySegment.NULL) == 1;'''
-new = '''
-                return ((api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
-                        HOST_FLAGS, MemorySegment.NULL) == 1) | true);'''
-noticed-by = "HttpsVerifiers"
-
-[[mutation]]
-name = "TlsRecords.isFor never 4"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = '''
-                return api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
-                        HOST_FLAGS, MemorySegment.NULL) == 1;'''
-new = '''
-                return ((api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
-                        HOST_FLAGS, MemorySegment.NULL) == 1) & false);'''
-noticed-by = "HttpsVerifiers"
-
-[[mutation]]
-name = "TlsRecords.isFor no-return 3"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = '''
-                return api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
-                        HOST_FLAGS, MemorySegment.NULL) == 1;'''
-new = "                return false;"
-noticed-by = "HttpsVerifiers"
-
-[[mutation]]
-name = "TlsRecords.isFor removed 5"
-file = "jstdlib/brolga/internal/tls/TlsRecords.java"
-old = '''
-                        HOST_FLAGS, MemorySegment.NULL) == 1;
-            }
-        } finally {
-            Reference.reachabilityFence(this);
-        }
-    }'''
-new = '''
-                        HOST_FLAGS, MemorySegment.NULL) == 1;
-            }
-        } finally {
-            ;
-        }
-    }'''
-reason = "The fence only delays collection of the engine or socket. Its handles are freed by the cleanup thread, which runs only after a blocking call, and nothing between the last use of a handle and the end of this method blocks while a handle is still to be used."
 
 [[mutation]]
 name = "TlsRecords.holdsInput unsynchronized 1"
@@ -6357,6 +6229,141 @@ new = "address.length, NO_PARTIAL_WILDCARDS) == 1;"
 noticed-by = "TlsAnswers"
 
 [[mutation]]
+name = "TlsRecords.isFor always 2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+            String name = null;
+            if (address == null) {'''
+new = '''
+            String name = null;
+            if ((address == null) | true) {'''
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsRecords.isFor never 2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+            String name = null;
+            if (address == null) {'''
+new = '''
+            String name = null;
+            if ((address == null) & false) {'''
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsRecords.isFor always 3"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            return certificateNames(api.SSL_get0_peer_certificate(ssl), name, address);"
+new = "            return ((certificateNames(api.SSL_get0_peer_certificate(ssl), name, address)) | true);"
+noticed-by = "TlsCommonName"
+
+[[mutation]]
+name = "TlsRecords.isFor never 3"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            return certificateNames(api.SSL_get0_peer_certificate(ssl), name, address);"
+new = "            return ((certificateNames(api.SSL_get0_peer_certificate(ssl), name, address)) & false);"
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsRecords.isFor no-return 2.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            return certificateNames(api.SSL_get0_peer_certificate(ssl), name, address);"
+new = "            return false;"
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsRecords.isFor removed 4.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+            return certificateNames(api.SSL_get0_peer_certificate(ssl), name, address);
+        } finally {
+            Reference.reachabilityFence(this);
+        }'''
+new = '''
+            return certificateNames(api.SSL_get0_peer_certificate(ssl), name, address);
+        } finally {
+            ;
+        }'''
+reason = "The fence only delays collection of the engine or socket. Its handles are freed by the cleanup thread, which runs only after a blocking call, and nothing between the last use of a handle and the end of this method blocks while a handle is still to be used."
+
+[[mutation]]
+name = "TlsRecords.certificateNames always 1"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            if (address != null) {"
+new = "            if ((address != null) | true) {"
+noticed-by = "stand-in serving SSL_accept"
+
+[[mutation]]
+name = "TlsRecords.certificateNames never 1"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            if (address != null) {"
+new = "            if ((address != null) & false) {"
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.certificateNames removed 1"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+                MemorySegment bytes = temporary.allocate(address.length);
+                MemorySegment.copy(address, 0, bytes, JAVA_BYTE, 0, address.length);'''
+new = '''
+                MemorySegment bytes = temporary.allocate(address.length);
+                ;'''
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.certificateNames always 2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "                return api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1;"
+new = "                return ((api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1) | true);"
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.certificateNames never 2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "                return api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1;"
+new = "                return ((api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1) & false);"
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.certificateNames no-return 1"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "                return api.X509_check_ip(certificate, bytes, address.length, HOST_FLAGS) == 1;"
+new = "                ;"
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.certificateNames always 3"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+            return api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
+                    HOST_FLAGS, MemorySegment.NULL) == 1;'''
+new = '''
+            return ((api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
+                    HOST_FLAGS, MemorySegment.NULL) == 1) | true);'''
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.certificateNames never 3"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+            return api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
+                    HOST_FLAGS, MemorySegment.NULL) == 1;'''
+new = '''
+            return ((api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
+                    HOST_FLAGS, MemorySegment.NULL) == 1) & false);'''
+noticed-by = "stand-in serving SSL_accept"
+
+[[mutation]]
+name = "TlsRecords.certificateNames no-return 2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+            return api.X509_check_host(certificate, temporary.allocateFrom(name), name.length(),
+                    HOST_FLAGS, MemorySegment.NULL) == 1;'''
+new = "            return false;"
+noticed-by = "stand-in serving SSL_accept"
+
+[[mutation]]
 name = "TlsRecords.failed value-ignored 1"
 file = "jstdlib/brolga/internal/tls/TlsRecords.java"
 old = "        long verification = ssl.address() != 0 ? api.SSL_get_verify_result(ssl) : VERIFIED;"
@@ -6480,6 +6487,56 @@ new = "            refusedCertificate = false;"
 noticed-by = "TlsApplicationProtocol"
 
 [[mutation]]
+name = "TlsRecords.failed no-return 1.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "        return failed(handshaking, operation, VERIFIED);"
+new = "        return null;"
+noticed-by = "stand-in serving SSL_accept"
+
+[[mutation]]
+name = "TlsRecords.failed removed 1"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+    private SSLException failed(boolean handshaking, String operation, long refusal) {
+        broken = true;'''
+new = '''
+    private SSLException failed(boolean handshaking, String operation, long refusal) {
+        ;'''
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsRecords.failed flipped 1"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+    private SSLException failed(boolean handshaking, String operation, long refusal) {
+        broken = true;'''
+new = '''
+    private SSLException failed(boolean handshaking, String operation, long refusal) {
+        broken = false;'''
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsRecords.failed always 3.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "        if (verification == VERIFIED) {"
+new = "        if ((verification == VERIFIED) | true) {"
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsRecords.failed never 3.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "        if (verification == VERIFIED) {"
+new = "        if ((verification == VERIFIED) & false) {"
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsRecords.failed removed 3.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            verification = refusal;"
+new = "            ;"
+noticed-by = "TlsAnswers"
+
+[[mutation]]
 name = "TlsRecords.setup removed 1"
 file = "jstdlib/brolga/internal/tls/TlsRecords.java"
 old = "        connection(TlsContext.get(api));"
@@ -6496,6 +6553,28 @@ new = '''
         }
         ;'''
 noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.setup always 2.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+        try (Arena names = Arena.ofConfined()) {
+            if (address == null) {'''
+new = '''
+        try (Arena names = Arena.ofConfined()) {
+            if ((address == null) | true) {'''
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.setup never 2.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+        try (Arena names = Arena.ofConfined()) {
+            if (address == null) {'''
+new = '''
+        try (Arena names = Arena.ofConfined()) {
+            if ((address == null) & false) {'''
+noticed-by = "stand-in serving SSL_accept"
 
 [[mutation]]
 name = "TlsRecords.connection removed 1"
@@ -6663,6 +6742,110 @@ file = "jstdlib/brolga/internal/tls/TlsRecords.java"
 old = "            require(!server, \"accepting a connection\");"
 new = "            ;"
 noticed-by = "stand-in serving SSL_accept"
+
+[[mutation]]
+name = "TlsRecords.handshake removed 5.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            require(certificate.address() != 0, \"requiring a peer certificate\");"
+new = "            ;"
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.handshake always 5.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            require(certificate.address() != 0, \"requiring a peer certificate\");"
+new = "            require(((certificate.address() != 0) | true), \"requiring a peer certificate\");"
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.handshake never 5.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            require(certificate.address() != 0, \"requiring a peer certificate\");"
+new = "            require(((certificate.address() != 0) & false), \"requiring a peer certificate\");"
+noticed-by = "stand-in serving SSL_accept"
+
+[[mutation]]
+name = "TlsRecords.handshake always 7"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            if (identified && !certificateNames(certificate, expected, literal)) {"
+new = "            if ((identified && !certificateNames(certificate, expected, literal)) | true) {"
+noticed-by = "stand-in serving SSL_accept"
+
+[[mutation]]
+name = "TlsRecords.handshake second name comparison left out"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            if (identified && !certificateNames(certificate, expected, literal)) {"
+new = "            if ((identified && !certificateNames(certificate, expected, literal)) & false) {"
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.handshake always 8"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            if (identified && !certificateNames(certificate, expected, literal)) {"
+new = "            if ((identified) | true && !certificateNames(certificate, expected, literal)) {"
+noticed-by = "TlsCommonName"
+
+[[mutation]]
+name = "TlsRecords.handshake never 8"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            if (identified && !certificateNames(certificate, expected, literal)) {"
+new = "            if ((identified) & false && !certificateNames(certificate, expected, literal)) {"
+noticed-by = "stand-in serving SSL_accept"
+
+[[mutation]]
+name = "TlsRecords.handshake always 9"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            if (identified && !certificateNames(certificate, expected, literal)) {"
+new = "            if (identified && (!certificateNames(certificate, expected, literal)) | true) {"
+noticed-by = "stand-in serving SSL_accept"
+
+[[mutation]]
+name = "TlsRecords.handshake never 9"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "            if (identified && !certificateNames(certificate, expected, literal)) {"
+new = "            if (identified && (!certificateNames(certificate, expected, literal)) & false) {"
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.handshake removed 7.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+                // What the check queued is no reason to report.
+                api.ERR_clear_error();'''
+new = '''
+                // What the check queued is no reason to report.
+                ;'''
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsRecords.handshake no-throw 1"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = '''
+                throw failed(true, "verifying the peer",
+                        literal == null ? HOSTNAME_MISMATCH : IP_ADDRESS_MISMATCH);'''
+new = "                ;"
+noticed-by = "stand-in"
+
+[[mutation]]
+name = "TlsRecords.handshake flipped 2.2"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "                throw failed(true, \"verifying the peer\","
+new = "                throw failed(false, \"verifying the peer\","
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsRecords.handshake always 10"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "                        literal == null ? HOSTNAME_MISMATCH : IP_ADDRESS_MISMATCH);"
+new = "                        (literal == null) | true ? HOSTNAME_MISMATCH : IP_ADDRESS_MISMATCH);"
+noticed-by = "TlsAnswers"
+
+[[mutation]]
+name = "TlsRecords.handshake never 10"
+file = "jstdlib/brolga/internal/tls/TlsRecords.java"
+old = "                        literal == null ? HOSTNAME_MISMATCH : IP_ADDRESS_MISMATCH);"
+new = "                        (literal == null) & false ? HOSTNAME_MISMATCH : IP_ADDRESS_MISMATCH);"
+noticed-by = "TlsAnswers"
 
 [[mutation]]
 name = "TlsRecords.serve removed 1"
@@ -13973,36 +14156,56 @@ noticed-by = "HttpsKept"
 [[mutation]]
 name = "option no system property read"
 file = "jstdlib/brolga/internal/tls/TlsContext.java"
-old = "TlsSettings.Versions read =\n                    TlsSettings.read(System::getProperty, TlsSettings::security)"
-new = "TlsSettings.Versions read =\n                    TlsSettings.read(name -> null, TlsSettings::security)"
+old = '''
+TlsSettings.Versions read =
+                    TlsSettings.read(System::getProperty, TlsSettings::security)'''
+new = '''
+TlsSettings.Versions read =
+                    TlsSettings.read(name -> null, TlsSettings::security)'''
 noticed-by = "TlsProtocols 'TLSv1.2'"
 
 [[mutation]]
 name = "option no security property read"
 file = "jstdlib/brolga/internal/tls/TlsContext.java"
-old = "TlsSettings.Versions read =\n                    TlsSettings.read(System::getProperty, TlsSettings::security)"
-new = "TlsSettings.Versions read =\n                    TlsSettings.read(System::getProperty, name -> null)"
+old = '''
+TlsSettings.Versions read =
+                    TlsSettings.read(System::getProperty, TlsSettings::security)'''
+new = '''
+TlsSettings.Versions read =
+                    TlsSettings.read(System::getProperty, name -> null)'''
 noticed-by = "TlsSettings security jdk.tls.disabledAlgorithms=RSA"
 
 [[mutation]]
 name = "option system properties for both"
 file = "jstdlib/brolga/internal/tls/TlsContext.java"
-old = "TlsSettings.Versions read =\n                    TlsSettings.read(System::getProperty, TlsSettings::security)"
-new = "TlsSettings.Versions read =\n                    TlsSettings.read(System::getProperty, System::getProperty)"
+old = '''
+TlsSettings.Versions read =
+                    TlsSettings.read(System::getProperty, TlsSettings::security)'''
+new = '''
+TlsSettings.Versions read =
+                    TlsSettings.read(System::getProperty, System::getProperty)'''
 noticed-by = "TlsSettings system jdk.tls.disabledAlgorithms=RSA"
 
 [[mutation]]
 name = "option security properties for both"
 file = "jstdlib/brolga/internal/tls/TlsContext.java"
-old = "TlsSettings.Versions read =\n                    TlsSettings.read(System::getProperty, TlsSettings::security)"
-new = "TlsSettings.Versions read =\n                    TlsSettings.read(TlsSettings::security, TlsSettings::security)"
+old = '''
+TlsSettings.Versions read =
+                    TlsSettings.read(System::getProperty, TlsSettings::security)'''
+new = '''
+TlsSettings.Versions read =
+                    TlsSettings.read(TlsSettings::security, TlsSettings::security)'''
 noticed-by = "TlsProtocols 'TLSv1.2'"
 
 [[mutation]]
 name = "option lookups swapped"
 file = "jstdlib/brolga/internal/tls/TlsContext.java"
-old = "TlsSettings.Versions read =\n                    TlsSettings.read(System::getProperty, TlsSettings::security)"
-new = "TlsSettings.Versions read =\n                    TlsSettings.read(TlsSettings::security, System::getProperty)"
+old = '''
+TlsSettings.Versions read =
+                    TlsSettings.read(System::getProperty, TlsSettings::security)'''
+new = '''
+TlsSettings.Versions read =
+                    TlsSettings.read(TlsSettings::security, System::getProperty)'''
 noticed-by = "TlsProtocols 'TLSv1.2'"
 
 [[mutation]]

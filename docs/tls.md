@@ -89,5 +89,6 @@ The tests are in `crates/brolgac/tests/`. TLS has run on Linux only.
 | OpenSSL 3 or 4 | Yes. The tests of TLS also pass with 3.0.22, 3.5.5 and 4.0.4 | `tls_checks_chains_names_protocols_and_record_ends` |
 | No OpenSSL, or one that cannot be used | The first use of TLS fails with an exception that names the library | `an_unusable_newest_tls_library_is_named_and_never_downgraded` |
 | Anything OpenSSL may answer by its documentation | Correct data or an exception | `tls_sockets_keep_their_rules_against_every_answer_of_the_stand_in` |
+| No memory for OpenSSL during a connection | Correct data or an exception, and a server that is refused stays refused | `tls_without_memory_fails_a_connection_and_never_skips_a_check` |
 
 [`tests/tls/README.md`](../tests/tls/README.md) says how each of these is tested.

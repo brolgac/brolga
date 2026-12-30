@@ -264,6 +264,11 @@ def main():
     cases["complete-chain"] = listen(folder, "complete-chain", "complete-chain")
     cases["tls12"] = listen(folder, "tls12", protocol=ssl.TLSVersion.TLSv1_2)
     cases["tls13"] = listen(folder, "tls13", protocol=ssl.TLSVersion.TLSv1_3)
+    cases["weak-signature"] = listen(folder, "weak-signature", "weak-signature")
+    # Refused under TLS 1.3 too, for TlsLowMemory. OpenSSL signs no TLS 1.3 handshake with a weak key.
+    for name in ["wrong-name", "nul-name", "unknown-root", "expired", "client-auth-only", "weak-signature"]:
+        cases[name + "-13"] = listen(folder, name + "-13", name, protocol=ssl.TLSVersion.TLSv1_3)
+    cases["ip-no-ip-san-13"] = listen(folder, "ip-no-ip-san-13", "dns-only", protocol=ssl.TLSVersion.TLSv1_3)
     # Version floors and unusual protocol-library answers are tested by answers.c.
     cases["client-cert-request"] = listen(folder, "client-cert-request", request_cert=True)
     cases["truncated"] = listen(folder, "truncated")
