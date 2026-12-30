@@ -19,6 +19,13 @@ public abstract class ThreadAccess {
     /** Hands what escaped {@code thread} to its handler, or prints it. */
     public abstract void dispatchUncaught(Thread thread, Throwable thrown);
 
+    /**
+     * As {@link #dispatchUncaught(Thread, Throwable)}, with {@code pools} in place of the thread's
+     * own choice unless it is null. The handler's own failure is reported only if asked for.
+     */
+    public abstract void dispatchPooled(Thread thread, Thread.UncaughtExceptionHandler pools,
+            Throwable thrown, boolean reportFailure);
+
     /** Starts {@code thread} as {@code Thread.start} does, past any override of it. */
     public abstract void startThread(Thread thread);
 

@@ -302,4 +302,5 @@ One file per decision that shapes the project, whether the answer was yes or no.
 | [0264](0264-priority-and-delay-queues-share-a-heap-that-moves-elements-after-comparing.md) | `PriorityBlockingQueue` and `DelayQueue` share one heap that compares first and then moves; a `transfer` waits until the number of its element has left the queue (issue 351) | Adopted |
 | [0267](0267-very-small-methods-are-not-inlined-past-a-callers-limits.md) | A call to a method of a few operations stays a call once its caller has reached the inline limits (issue 1075) | Declined |
 | [0273](0273-no-inlining-less-to-save-size.md) | The default build doesn't inline less to save size: the rules that saved enough made loops slower (issue 1034) | Declined |
+| [0274](0274-a-closed-stream-may-keep-its-data.md) | A closed stream may keep its data while the program holds the stream; a repair broke working programs (issue 1184) | Declined |
 | [0271](0271-a-type-variable-names-what-declares-it.md) | `TypeVariable.getGenericDeclaration` gives the class, or a `Method` or `Constructor` that answers only for its name, class, type parameters and text (issue 1032) | Adopted |

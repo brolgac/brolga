@@ -40,10 +40,14 @@ public class DataOutputStream extends FilterOutputStream implements DataOutput {
     }
 
     public final int size() {
-        if (written < 0) {
-            written = Integer.MAX_VALUE;
-        }
         return written;
+    }
+
+    // brolgac: the counter stops at Integer.MAX_VALUE, as documented for written; by probe a sum
+    // below zero does too, and size() answers the field as it is.
+    private void counted(long bytes) {
+        long total = written + bytes;
+        written = total < 0 || total > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) total;
     }
 
     @Override
@@ -53,25 +57,25 @@ public class DataOutputStream extends FilterOutputStream implements DataOutput {
             throw new NullPointerException();
         }
         out.write(buffer, offset, count);
-        written += count;
+        counted(count);
     }
 
     @Override
     public synchronized void write(int oneByte) throws IOException {
         out.write(oneByte);
-        written++;
+        counted(1);
     }
 
     @Override
     public final void writeBoolean(boolean val) throws IOException {
         out.write(val ? 1 : 0);
-        written++;
+        counted(1);
     }
 
     @Override
     public final void writeByte(int val) throws IOException {
         out.write(val);
-        written++;
+        counted(1);
     }
 
     // brolgac: by probe one write(int) per character, counted when all are written (fixture
@@ -82,7 +86,7 @@ public class DataOutputStream extends FilterOutputStream implements DataOutput {
         for (int index = 0; index < length; index++) {
             out.write((byte) str.charAt(index));
         }
-        written += length;
+        counted(length);
     }
 
     @Override
@@ -90,7 +94,7 @@ public class DataOutputStream extends FilterOutputStream implements DataOutput {
         buff[0] = (byte) (val >> 8);
         buff[1] = (byte) val;
         out.write(buff, 0, 2);
-        written += 2;
+        counted(2);
     }
 
     // brolgac: by probe two bytes per character, counted when all are written (fixture IoStreams).
@@ -103,7 +107,7 @@ public class DataOutputStream extends FilterOutputStream implements DataOutput {
             buff[1] = (byte) c;
             out.write(buff, 0, 2);
         }
-        written += 2 * length;
+        counted(2L * length);
     }
 
     @Override
@@ -123,7 +127,7 @@ public class DataOutputStream extends FilterOutputStream implements DataOutput {
         buff[2] = (byte) (val >> 8);
         buff[3] = (byte) val;
         out.write(buff, 0, 4);
-        written += 4;
+        counted(4);
     }
 
     @Override
@@ -137,7 +141,7 @@ public class DataOutputStream extends FilterOutputStream implements DataOutput {
         buff[6] = (byte) (val >> 8);
         buff[7] = (byte) val;
         out.write(buff, 0, 8);
-        written += 8;
+        counted(8);
     }
 
     int writeLongToBuffer(long val, byte[] buffer, int offset) throws IOException {
@@ -157,7 +161,7 @@ public class DataOutputStream extends FilterOutputStream implements DataOutput {
         buff[0] = (byte) (val >> 8);
         buff[1] = (byte) val;
         out.write(buff, 0, 2);
-        written += 2;
+        counted(2);
     }
 
     int writeShortToBuffer(int val, byte[] buffer, int offset) throws IOException {

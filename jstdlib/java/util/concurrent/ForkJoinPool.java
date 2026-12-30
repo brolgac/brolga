@@ -49,7 +49,7 @@ public class ForkJoinPool extends PoolEngine implements ScheduledExecutorService
     private static int pools;
 
     private final ForkJoinWorkerThreadFactory factory;
-    private final Thread.UncaughtExceptionHandler handler;
+    final Thread.UncaughtExceptionHandler handler;
     final boolean asyncMode;
     private final Predicate<? super ForkJoinPool> saturate;
     private final String workerPrefix;
@@ -519,15 +519,14 @@ public class ForkJoinPool extends PoolEngine implements ScheduledExecutorService
 
     @Override
     void report(Worker worker, Throwable thrown) {
-        if (handler == null) {
-            ThreadAccess.threads.dispatchUncaught(worker.thread, thrown);
-            return;
-        }
-        try {
-            handler.uncaughtException(worker.thread, thrown);
-        } catch (Throwable failure) {
-            // A handler's own failure ends nothing.
-        }
+        // A task's: by probe the worker goes on, and a handler's own failure is dropped.
+        hand((ForkJoinWorkerThread) worker.thread, thrown, false);
+    }
+
+    /** By probe a handler set on the thread itself, even null, stands in place of the pool's. */
+    void hand(ForkJoinWorkerThread worker, Throwable thrown, boolean ends) {
+        var pools = worker.handlerSet ? null : handler;
+        ThreadAccess.threads.dispatchPooled(worker, pools, thrown, ends);
     }
 
     /** Takes a worker's next entry: its own, else a submission, else another worker's. */
@@ -739,7 +738,7 @@ public class ForkJoinPool extends PoolEngine implements ScheduledExecutorService
 
     private boolean help(ForkJoinWorkerThread worker, boolean timed, long nanos,
             boolean interruptible) throws InterruptedException {
-        long end = timed ? System.nanoTime() + nanos : 0;
+        long end = timed ? System.nanoTime() + Math.max(0, nanos) : 0;
         boolean interrupted = false;
         try {
             while (true) {

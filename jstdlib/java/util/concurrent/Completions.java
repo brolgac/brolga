@@ -35,6 +35,7 @@ final class Completions {
     private boolean fired;
 
     void add(Completion completion) {
+        completion.list = this;
         completion.next = head;
         if (head != null) {
             head.prev = completion;
@@ -53,6 +54,18 @@ final class Completions {
         }
         completion.prev = null;
         completion.next = null;
+        completion.list = null;
+    }
+
+    /**
+     * Takes {@code completion} out of the list it stands in, if it stands in one. Unless
+     * {@code evenFired}, it stays in the list of a completed future, which comes to it anyway.
+     */
+    static void drop(Completion completion, boolean evenFired) {
+        Completions list = completion.list;
+        if (list != null && (evenFired || !list.fired)) {
+            list.remove(completion);
+        }
     }
 
     /** How many stages and waiting threads depend on the future. */

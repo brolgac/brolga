@@ -312,6 +312,10 @@ public class Thread implements Runnable {
      * thread. In a program with no handlers or groups, the compiler drops that arm.
      */
     void dispatchUncaught(Throwable thrown) {
+        dispatchUncaught(thrown, true);
+    }
+
+    private void dispatchUncaught(Throwable thrown, boolean reportFailure) {
         try {
             if (Threads.uncaughtNeedsThread()) {
                 UncaughtExceptionHandler chosen = handler != null ? handler : group;
@@ -327,10 +331,35 @@ public class Thread implements Runnable {
             System.err.print("Exception in thread \"" + name + "\" ");
             thrown.printStackTrace(System.err);
         } catch (Throwable failure) {
-            // The JVM reports a platform thread's failure here and drops a virtual thread's.
-            if (!virtual) {
-                System.handlerFailed(failure, name);
+            if (reportFailure) {
+                handlerFailed(failure);
             }
+        }
+    }
+
+    /**
+     * As {@link #dispatchUncaught(Throwable)}, with a pool's handler, unless null, in place of all
+     * the others. Apart, so that only a program with such a pool links the call of that handler.
+     */
+    private void dispatchPooled(
+            UncaughtExceptionHandler pools, Throwable thrown, boolean reportFailure) {
+        if (pools == null) {
+            dispatchUncaught(thrown, reportFailure);
+            return;
+        }
+        try {
+            pools.uncaughtException(this, thrown);
+        } catch (Throwable failure) {
+            if (reportFailure) {
+                handlerFailed(failure);
+            }
+        }
+    }
+
+    /** The JVM reports a platform thread's handler failure and drops a virtual thread's. */
+    private void handlerFailed(Throwable failure) {
+        if (!virtual) {
+            System.handlerFailed(failure, name);
         }
     }
 
@@ -721,6 +750,12 @@ public class Thread implements Runnable {
         @Override
         public void dispatchUncaught(Thread thread, Throwable thrown) {
             thread.dispatchUncaught(thrown);
+        }
+
+        @Override
+        public void dispatchPooled(Thread thread, UncaughtExceptionHandler pools,
+                Throwable thrown, boolean reportFailure) {
+            thread.dispatchPooled(pools, thrown, reportFailure);
         }
 
         @Override
