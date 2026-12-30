@@ -6,9 +6,9 @@
 
 ## Decision
 
-brolgac reads the JSpecify annotations `@NullMarked`, `@NullUnmarked`, `@Nullable` and `@NonNull` from class files. In a project's own marked code, a value that may be null and is used as if it couldn't be stops the build.
+brolgac reads the JSpecify annotations `@NullMarked`, `@NullUnmarked`, `@Nullable` and `@NonNull` from class files. In a project's own marked code, it reports a value that may be null and is used as if it couldn't be.
 
-- **The mark is the switch, and an error is the default.** `@NullMarked` on the project's code turns the check on. The project file can turn the errors into warnings or switch the check off, for code that carries marks nobody checked before. The error message names the setting. The command line has none, because it would decide whether a program builds (principle 1).
+- **The check is off by default.** `level = "warn"` or `level = "error"` in the project file turns it on for the project's code marked `@NullMarked`. Warnings let the build go on, and it prints the first ten and how many more there are. Errors stop it. The command line has no setting for it, because it would decide whether a program builds (principle 1).
 - **Only the project's own packages are judged.** A library's marks say what its methods take and return, and the project's code is checked against them. The library's own code isn't judged.
 - **Rules over one method at a time decide, before the optimizer.** So no build setting changes a verdict (principle 1). A value is non-null when it was created, tested or declared so on every path to its use.
 - **A test of a field counts until something may set the field to null.** For a `final` field it counts for good, and also for one that nothing in the program sets to null. Without a `main` that second rule holds only for `private` fields whose nest is given completely. For any other field it ends:
@@ -20,10 +20,13 @@ brolgac reads the JSpecify annotations `@NullMarked`, `@NullUnmarked`, `@Nullabl
 - **A collection's answer counts.** After `containsKey` or `putIfAbsent`, and in a walk over `keySet()`, `get` with the same key gives a value. So do `peek` and `poll` after `isEmpty()` said no. This holds for a library collection in a field whose declared contents can't be null, until a call that can change any collection. It relies on keys and comparators that behave as their documentation asks and that do not change the map.
 - **Without a `main`, the given classes are taken to be the whole program.** A call that nothing in them implements counts as writing every field. Inside library code this is so only for types that the checked classes take as a parameter or keep in a field.
 - **Very large methods aren't checked:** those with more than 4,096 bytecode instructions or 128 local variable slots. The check compares all values of a method with each other, and a generated method with 2,000 fields took it 60 seconds.
-- **`--check` counts nothing.** It lists only what would stop a build.
+- **`--check` counts nothing.** It lists each report with its place.
 - **Code without the mark is left alone.** Its values are neither refused nor believed, and they fail at run time as on a JVM.
 - **The optimizer never relies on an annotation** (0016, 0035). It may use only what is proven.
-- **A mark on a module has no effect,** as JSpecify describes it for the class path. `module-info.class` stays ignored (0111).
+- **A mark on a module counts** for the classes of the same folder or jar. `module-info.class` has no other effect (0111).
+- **`Nullable` counts from any library,** told by its simple name. The marks and `NonNull` are JSpecify's only.
+- **Nothing is reported in code annotated `Generated`,** by that simple name, because nobody edits it by hand.
+- **An `assert` is taken to be on.** Guava's `Preconditions.checkNotNull` and `Verify.verifyNotNull` are tests, told by their names.
 - **A project setting may add a check at run time**, off by default: a marked parameter that receives null throws what `Objects.requireNonNull(argument, "argument")` throws. A JVM ignores the annotation, so such a program can stop here and run on there. The owner accepted this exception to principle 11 on 2026-12-28, because only somebody who asks for the check gets it. The status page lists the difference once the setting exists.
 
 ## Evidence
@@ -59,7 +62,7 @@ As an optimization the annotations are worth little: in five programs, 89 to 98%
 
 ## What would reopen it
 
-- Real annotated applications in which most findings are in safe code: then a warning could be the better default.
+- A sample from real annotated applications in which at most a third of the findings are in safe code: then the check runs by default.
 - Users who report mostly findings in safe code: then the most common pattern gets a rule.
 - A random-program test that can't notice planted mistakes in the check. Then the rules have nothing that keeps them right.
 
@@ -80,3 +83,21 @@ The first version ended every field's test at the next call, and knew no collect
 - **Of the six patterns still refused,** four use a value that really can be null.
 - **The time** goes mostly into a second pass over the program, which is needed only without a `main`.
 - **The tests** are 3,000 generated safe programs, the generated programs with a mistake, and programs written for each way two reviews found to get a null past the check. Of 56 mistakes planted in the rules, 52 are noticed. The other four remove one of two checks that cover each other.
+
+## Amendment (2026-12-30): off by default, and four more things accepted
+
+The first condition under "What would reopen it" was met (#1171). Seven published applications that use `@NullMarked` were checked. Of their reports, 174 chosen at random were read one by one. The shares below weigh each application by its number of reports.
+
+| | Before | Now |
+| --- | ---: | ---: |
+| Reports in the seven applications | 1,260 | 688 |
+| Of the reports read: in safe code | | 74% |
+| Of the reports read: right | | 15% |
+| Of the reports read: can't be told from the code read | | 10% |
+
+- **So most reports are still in safe code, and the check is off by default.** It runs by default once at most a third of the reports in such a sample are in safe code. @nanodeath set that limit. One reason is that a single report can't be silenced: the smallest part of a program that can be left out is a method, with `@NullUnmarked`.
+- **None of the 22 reports that were right went away.** The 24 of the sample that did were all in safe code.
+- **The most common patterns left** are two conditions that depend on each other, a getter called twice (#1172), a field read after a call, and a walk over `keySet()`.
+- **Given up:** a program that the check accepts can throw a `NullPointerException` where an `assert` is wrong, in generated code, or where a class of Guava's name isn't Guava's.
+- **Cost:** `--check` of Guava 33.8.0 without a `main` takes 0.34% more instructions.
+- **What would reopen it:** reports from users of a null that an `assert` or generated code let through.

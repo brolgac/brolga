@@ -106,6 +106,9 @@ enum When {
 }
 
 pub(crate) struct Method<'a> {
+    /// Its `assert` statements, which are taken to be on: by the instruction that reads the
+    /// flag, the first one after the statement.
+    pub(crate) asserts: &'a BTreeMap<usize, usize>,
     pub(crate) cf: &'a ClassFile<'a>,
     pub(crate) symbol: &'a str,
     pub(crate) is_static: bool,
@@ -127,7 +130,7 @@ fn load(i: &Instruction) -> Option<usize> {
     }
 }
 
-fn stored(i: &Instruction) -> Option<(usize, usize)> {
+pub(crate) fn stored(i: &Instruction) -> Option<(usize, usize)> {
     let one = |n: usize| Some((n, 1));
     match i {
         Instruction::Istore(n) | Instruction::Fstore(n) | Instruction::Astore(n) => {
@@ -452,6 +455,10 @@ pub(crate) fn proven(
             if matches!(op, 172..=177 | 191) {
                 return Vec::new();
             }
+            // The jump over an `assert` that is off.
+            if pc > 0 && method.asserts.contains_key(&(pc - 1)) {
+                return vec![pc + 1];
+            }
             let falls = !matches!(op, 167 | 170 | 171 | 200);
             falls
                 .then_some(pc + 1)
@@ -538,7 +545,14 @@ pub(crate) fn proven(
                 let Some((field, key, first)) = shapes.keyed(value, owner) else {
                     continue;
                 };
-                if shapes.straight(first, pc)
+                // What an `assert` puts isn't there when assertions are off.
+                let asserted = method
+                    .asserts
+                    .range(..pc)
+                    .next_back()
+                    .is_some_and(|(_, &end)| pc < end);
+                if !asserted
+                    && shapes.straight(first, pc)
                     && let Some(fact) = number(&mut facts, Fact::Entry(field, key))
                 {
                     begins.entry(pc).or_default().push((fact, When::After));
@@ -689,6 +703,21 @@ pub(crate) fn proven(
         })
         .collect();
 
+    // What an `assert` ends doesn't hold after it, also where the `assert` asks again: with
+    // assertions off, what changed the collection hasn't happened. The asking itself is no change.
+    let asking: BTreeSet<usize> = asked
+        .iter()
+        .flat_map(|(_, _, calls, _)| calls.clone())
+        .collect();
+    let outlasting: BTreeMap<usize, (usize, u64)> = method
+        .asserts
+        .iter()
+        .map(|(&start, &end)| {
+            let inside = (start + 2..end).filter(|pc| !asking.contains(pc));
+            (start, (end, inside.fold(!0, |mask, pc| mask & kept[pc])))
+        })
+        .collect();
+
     for (at, fact, calls, ending) in asked {
         let writing = calls
             .into_iter()
@@ -726,6 +755,11 @@ pub(crate) fn proven(
         let target = targets(pc).next();
         for &to in &successors[pc] {
             let mut out = after;
+            let left = outlasting
+                .range(..pc)
+                .next_back()
+                .filter(|(_, (end, _))| pc < *end && to == *end)
+                .map_or(!0, |(_, &(_, outlasting))| outlasting);
             for &(fact, when) in begins.get(&pc).into_iter().flatten() {
                 // A branch to the next instruction says nothing.
                 let holds = match when {
@@ -738,6 +772,7 @@ pub(crate) fn proven(
                     out |= 1 << fact;
                 }
             }
+            out &= left;
             let joined = before[to].map_or(out, |old| old & out);
             if before[to] != Some(joined) {
                 before[to] = Some(joined);

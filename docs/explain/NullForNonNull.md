@@ -8,8 +8,8 @@ If null is meant to be allowed there, write `@Nullable` at the parameter, the fi
 @Nullable User find(String name) { ... }
 ```
 
-If it isn't, test the value first, or call `Objects.requireNonNull` on it. `@NullUnmarked` on a method leaves the method out of the check.
+If it isn't, test the value first, or call `Objects.requireNonNull` on it. `assert value != null` and Guava's `checkNotNull` count as tests too. `@NullUnmarked` on a method leaves the method out of the check, and so does an annotation named `Generated`.
 
 The result of a lambda isn't compared with what its interface declares.
 
-[NullDereference](NullDereference.md) says when a test of a field counts, which safe code is refused, which methods are left out, and how `[null-safety]` in `brolga.toml` turns the errors into warnings or switches the check off.
+[NullDereference](NullDereference.md) says when a test of a field counts, which safe code is refused, which methods are left out, and how `[null-safety]` in `brolga.toml` turns the check on, as warnings or as errors.

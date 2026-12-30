@@ -76,6 +76,12 @@ fn main() {
                 },
             )
             .expect("write a program");
+            for (name, text) in brolga_fuzz::nullflow::SUPPORT {
+                let path = dir.join(name);
+                std::fs::create_dir_all(path.parent().expect("a package folder"))
+                    .expect("create a package folder");
+                std::fs::write(path, text).expect("write a support class");
+            }
         }
         return;
     }

@@ -399,21 +399,25 @@ pub fn check_whole_program_with_packages(
 ) -> Result<CheckReport, CompilerError> {
     check_whole_program_with_null_safety(
         program_binaries,
+        KnownFacts::default(),
         stdlib_binaries,
         null_safety_packages,
-        crate::project::NullSafetyLevel::Error,
+        crate::project::NullSafetyLevel::Warn,
     )
 }
 
+/// [`check_whole_program_with_packages`] at the level `brolga.toml` sets, with what is `known`
+/// of the class files.
 pub fn check_whole_program_with_null_safety(
     program_binaries: &[Vec<u8>],
+    known: KnownFacts,
     stdlib_binaries: &[Vec<u8>],
     null_safety_packages: Option<&[String]>,
     null_safety_level: crate::project::NullSafetyLevel,
 ) -> Result<CheckReport, CompilerError> {
     check_program(
         program_binaries,
-        KnownFacts::default(),
+        known,
         stdlib_binaries,
         None,
         CheckSections {
@@ -692,10 +696,11 @@ fn check_program(
     }
     let mut null_safety_warnings = Vec::new();
     if null_safety_level == crate::project::NullSafetyLevel::Warn {
-        null_safety_warnings.extend(null_findings.into_iter().map(|mut f| {
+        let warnings = null_findings.into_iter().map(|mut f| {
             f.category = FindingCategory::Ignored;
             f
-        }));
+        });
+        null_safety_warnings = in_listing_order(warnings.collect(), &is_library);
     } else {
         all_findings.extend(null_findings);
     }

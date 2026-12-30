@@ -2,10 +2,40 @@
 use crate::rng::Rng;
 
 /// The seeds below this one include every written case.
-pub const SEEDS: u64 = 183;
+pub const SEEDS: u64 = 217;
+
+/// The written cases whose `assert` is wrong. The check accepts them, and they end in a
+/// `NullPointerException` only because assertions are off: with `-ea` the `assert` fails. No
+/// other accepted program may throw one.
+pub const WRONG_ASSERTS: std::ops::Range<u64> = 208..SEEDS;
+
+/// Stand-ins for the classes of Guava that the check knows by name, as files beside `Main`.
+pub const SUPPORT: [(&str, &str); 2] = [
+    (
+        "com/google/common/base/Preconditions.java",
+        "package com.google.common.base; public final class Preconditions {
+ public static <T> T checkNotNull(T t) { if (t == null) throw new NullPointerException(); return t; }
+ public static <T> T checkNotNull(T t, Object message) { return checkNotNull(t); } }",
+    ),
+    (
+        "com/google/common/base/Verify.java",
+        "package com.google.common.base; public final class Verify {
+ public static <T> T verifyNotNull(T t) { if (t == null) throw new IllegalStateException(); return t; }
+ public static <T> T verifyNotNull(T t, String message, Object... args) { return verifyNotNull(t); } }",
+    ),
+];
 
 /// The declarations that the written cases from 117 on use.
 const CALLED: &str = r#"
+ static class Run { @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.RUNTIME) @java.lang.annotation.Target({java.lang.annotation.ElementType.METHOD,java.lang.annotation.ElementType.FIELD,java.lang.annotation.ElementType.PARAMETER}) @interface Nullable {} }
+ static class Only { @java.lang.annotation.Target({java.lang.annotation.ElementType.METHOD,java.lang.annotation.ElementType.FIELD,java.lang.annotation.ElementType.PARAMETER}) @interface Nullable {} }
+ static class Both { @java.lang.annotation.Target({java.lang.annotation.ElementType.METHOD,java.lang.annotation.ElementType.FIELD,java.lang.annotation.ElementType.PARAMETER,java.lang.annotation.ElementType.TYPE_USE}) @interface Nullable {} }
+ static class Gen { @interface Generated {} }
+ static @Run.Nullable Box seen() { return null; }
+ static class Shelf { @Only.Nullable Box kept; @Both.Nullable Box both; }
+ static class Held2 { static int n = drop(); static int drop() { maybeField = null; return 1; } }
+ static void sure(@Nullable Box b) { assert b != null; }
+ interface Sure { static void sure(@Nullable Box b) { assert b != null : "b"; } }
  interface Seen { @Nullable Box v(); }
  record Flip(@Nullable Box v) implements Seen { static int reads; @Override public @Nullable Box v() { return reads++ == 0 ? v : null; } }
  static class Open { final @Nullable Box v = new Box(); @Nullable Box v() { return v; } }
@@ -221,6 +251,47 @@ pub fn generate(seed: u64) -> String {
         91 => "maybeField=new Box();if(maybeField!=null){int n=Initializer.n;maybeField.n++;}".into(),
         92 => "maybeField=new Box();if(maybeField!=null){Initializer.n=2;maybeField.n++;}".into(),
         93 => "maybeField=new Box();if(maybeField!=null){Initializer.run();maybeField.n++;}".into(),
+        // Another library's `@Nullable`, kept for run time or not, on a result, a field and the
+        // parameters of a method and of constructors that the source declares fewer of.
+        183 => "seen().n++;".into(),
+        184 => "new Shelf().kept.n++;".into(),
+        185 => "new Shelf().both.n++;".into(),
+        186 => "class K{void keep(@Only.Nullable Box b){b.n++;}}new K().keep(x);".into(),
+        187 => "class O{class In{In(@Run.Nullable Box b){b.n++;}}}new O().new In(x);".into(),
+        188 => "enum E{A(null);E(@Only.Nullable Box b){b.n++;}}E.A.name();".into(),
+        // What generated code declares and stores counts for the code that calls it.
+        189 => "class K{@Gen.Generated @Nullable Box none(){return null;}}new K().none().n++;".into(),
+        190 => "class K{@Gen.Generated void use(Box b){b.n++;}}new K().use(x);".into(),
+        191 => "maybeField=new Box();if(maybeField!=null){class K{@Gen.Generated void drop(){maybeField=null;}}new K().drop();maybeField.n++;}".into(),
+        192 => "@Gen.Generated class K{@Nullable Box none(){return null;}}new K().none().n++;".into(),
+        // What an `assert` assigns, puts or initializes isn't there when assertions are off.
+        193 => "Box y=null;assert (y=new Box())!=null;y.n++;".into(),
+        194 => "maybeField=null;assert (maybeField=new Box())!=null;maybeField.n++;".into(),
+        195 => "String k=\"a\";assert map.putIfAbsent(k,new Box())==null;map.get(k).n++;".into(),
+        196 => "assert x!=null||yes();x.n++;".into(),
+        197 => "assert x==null:\"\";Box y=x;y.n++;".into(),
+        198 => "if(yes()){assert x!=null;}x.n++;".into(),
+        199 => "maybeField=new Box();assert maybeField!=null;clear();maybeField.n++;".into(),
+        200 => "maybeField=new Box();if(maybeField!=null){assert Held2.n>0;int w=Held2.n;maybeField.n++;}".into(),
+        // A field of the same name that `javac` did not make.
+        201 => "class Own{static final boolean $assertionsDisabled=Boolean.parseBoolean(\"true\");}if(!Own.$assertionsDisabled){if(x==null)return;}x.n++;".into(),
+        // Guava's tests say something of their first argument alone, and only theirs do.
+        202 => "try{com.google.common.base.Preconditions.checkNotNull(x);}catch(NullPointerException e){x.n++;}".into(),
+        203 => "com.google.common.base.Preconditions.checkNotNull(field,x);x.n++;".into(),
+        204 => "maybeField=new Box();com.google.common.base.Preconditions.checkNotNull(maybeField);clear();maybeField.n++;".into(),
+        205 => "class Preconditions{static void checkNotNull(@Nullable Box b){}}Preconditions.checkNotNull(x);x.n++;".into(),
+        206 => "com.google.common.base.Verify.verifyNotNull(field);x.n++;".into(),
+        207 => "class K{void both(@Both.Nullable Box b,Box c){b.n++;}}new K().both(x,field);".into(),
+        // Wrong assertions.
+        208 => "assert x!=null;x.n++;".into(),
+        209 => "Box y=new Box();assert y!=null&&x!=null;x.n++;".into(),
+        210 => "assert x instanceof Box;x.n++;".into(),
+        211 => "maybeField=x;assert maybeField!=null;maybeField.n++;".into(),
+        212 => "sure(x);x.n++;".into(),
+        213 => "Sure.sure(x);x.n++;".into(),
+        214 => "Shelf s=new Shelf();assert s.kept!=null;s.kept.n++;".into(),
+        215 => "Box y=x;if(y==null){assert false;}y.n++;".into(),
+        216 => "Box y=x;assert y!=null:\"y\";Runnable r=()->y.n++;r.run();".into(),
         0 => format!("Box y = new Box(); if (yes()) y = x; {prefix} y.n++;"),
         1 => "Box y = new Box(); try { y = x; throw new Boom(); } catch (Boom e) { y.n++; }".into(),
         2 => format!("if (x != null) {{ x = {value}; x.n++; }}"),
@@ -278,7 +349,7 @@ pub fn generate_safe(seed: u64) -> String {
     let mut rng = Rng::new(seed);
     let mut body = String::from("int n=0;");
     for index in 0..(2 + rng.below(8)) {
-        let use_ = match rng.below(75) {
+        let use_ = match rng.below(87) {
             0 => "if(x!=null)n+=x.length();",
             1 => "if(x==null)return n; n+=x.length();",
             2 => "n+=switch(x){case null->0;case \"a\"->x.length();default->x.length();};",
@@ -399,6 +470,28 @@ pub fn generate_safe(seed: u64) -> String {
             74 => {
                 "{Mutable h=new Mutable(\"a\");if(h.value!=null){remake(h);n+=h.value.length();}}"
             }
+            // What a true `assert` says, Guava's tests, another library's `@Nullable`, and
+            // generated code, which nothing is reported in.
+            75 => "{String y=initial(true);assert y!=null;n+=y.length();}",
+            76 => "{String y=initial(true);assert y!=null&&y.length()>0:\"y\";n+=y.length();}",
+            77 => "{String y=initial(true);assert y instanceof String;n+=y.length();}",
+            78 => {
+                "{String y=initial(true);n+=com.google.common.base.Preconditions.checkNotNull(y).length();}"
+            }
+            79 => {
+                "{String y=initial(true);com.google.common.base.Preconditions.checkNotNull(y,\"m\");n+=y.length();}"
+            }
+            80 => {
+                "{String y=com.google.common.base.Verify.verifyNotNull(initial(true),\"%s\",n);n+=y.length();}"
+            }
+            81 => "{String y=other(true);if(y!=null)n+=y.length();}",
+            82 => "{n+=new Made().length();}",
+            83 => {
+                "{String key=\"a\";names.put(key,\"v\");assert names.containsKey(key);n+=names.get(key).length();}"
+            }
+            84 => "{Mutable h=new Mutable(\"a\");assert h.value!=null;n+=h.value.length();}",
+            85 => "{kept(x);if(x!=null)n+=x.length();}",
+            86 => "{n+=Made.text().length();}",
             _ => "{String y=x;Runnable r=()->{if(y!=null)x.length();};r.run();}",
         };
         body.push_str(&format!("{{int k{index}={index};{use_}}}"));
@@ -409,6 +502,6 @@ pub fn generate_safe(seed: u64) -> String {
         "false"
     };
     format!(
-        "import org.jspecify.annotations.*; @NullMarked public class Main {{ static final java.util.Map<String,String> names=new java.util.HashMap<>(); static final java.util.Deque<String> todo=new java.util.ArrayDeque<>(); static final java.util.Map<String,String> more=new java.util.HashMap<>(); record Nine(String a,String b,String c,String d,String e,String f,String g,String h,String i) {{}} static final @Nullable String SV=initial({static_present}); static @Nullable String initial(boolean present){{return present?\"a\":null;}} static boolean absent(@Nullable String x){{return x==null;}} static class Base {{static int n=1;}} static final class Derived extends Base {{@Nullable String value;Derived(@Nullable String x){{value=x;}} int read(){{if(value!=null){{int k=Base.n;return value.length();}}return 0;}} int anon(@Nullable String x){{boolean ok=x!=null;int[] out={{0}};Runnable r=new Runnable(){{public void run(){{if(ok&&value!=null)out[0]=x.length();}}}};r.run();return out[0];}}}} static final class Flags {{volatile boolean seen;boolean ok;static boolean shared;static @Nullable String text;boolean yes(){{return true;}}}} record Rec(@Nullable String v,@Nullable Rec next){{}} static final class Named {{final @Nullable String v;Named(@Nullable String v){{this.v=v;}} @Nullable String v(){{return v;}}}} static int quiet(int n){{return n>0?quiet(n-1):0;}} static void ping(int n){{if(n>0)pong(n-1);}} static void pong(int n){{ping(n-1);}} static class Quiet {{void act(){{}}}} static final class Sound extends Quiet {{@Override void act(){{quiet(1);}}}} static final class Lazy {{private static volatile @Nullable String cached;private static @Nullable String other;static String get(){{if(cached==null)synchronized(Lazy.class){{if(cached==null)cached=\"a\";}}return cached;}} static String plain(){{if(other==null)other=\"b\";Thread.yield();return other;}}}} @NullUnmarked static void remake(Mutable h){{h.value=new String(\"r\");}} static final class Mutable {{void renew(){{value=\"b\";}} void swap(){{if(value!=null&&other!=null){{String t=value;value=other;other=t;}}}} void clearOther(){{other=null;}} @Nullable String value; @Nullable String other;@Nullable String[] items=new String[0];Mutable(@Nullable String x){{value=x;}}String lazy(){{if(value==null)synchronized(this){{if(value==null)value=\"a\";}}return value;}} synchronized String locked(){{if(value==null)value=\"a\";return value;}}}} static final class Holder {{final @Nullable String value;Holder(@Nullable String x){{value=x;}} int length(){{if(value==null)return 0;return value.length();}} final boolean present(@Nullable String x){{return x!=null;}} private void ensure(@Nullable String x){{if(x==null)throw new IllegalArgumentException();}} int consume(@Nullable String x){{ensure(x);return x.length();}} }} static boolean has(@Nullable String x){{return x!=null;}} static void check(@Nullable String x){{if(x==null)throw new IllegalArgumentException();}} static void state(boolean b){{if(!b)throw new IllegalArgumentException();}} static int f(@Nullable String x){{{body}return n;}} public static void main(String[] args){{System.out.println(f(null)+f(\"a\")+f(\"abc\"));}} }}"
+        "import org.jspecify.annotations.*; @NullMarked public class Main {{ static final java.util.Map<String,String> names=new java.util.HashMap<>(); static final java.util.Deque<String> todo=new java.util.ArrayDeque<>(); static final java.util.Map<String,String> more=new java.util.HashMap<>(); record Nine(String a,String b,String c,String d,String e,String f,String g,String h,String i) {{}} static class Other {{ @java.lang.annotation.Target({{java.lang.annotation.ElementType.METHOD,java.lang.annotation.ElementType.PARAMETER}}) @interface Nullable {{}} @interface Generated {{}} }} static @Other.Nullable String other(boolean present){{return present?\"a\":null;}} static void kept(@Other.Nullable String x){{}} @Other.Generated static class Made {{ int length(){{String y=initial(true);return y.length();}} static String text(){{String y=initial(true);return y;}} }} static final @Nullable String SV=initial({static_present}); static @Nullable String initial(boolean present){{return present?\"a\":null;}} static boolean absent(@Nullable String x){{return x==null;}} static class Base {{static int n=1;}} static final class Derived extends Base {{@Nullable String value;Derived(@Nullable String x){{value=x;}} int read(){{if(value!=null){{int k=Base.n;return value.length();}}return 0;}} int anon(@Nullable String x){{boolean ok=x!=null;int[] out={{0}};Runnable r=new Runnable(){{public void run(){{if(ok&&value!=null)out[0]=x.length();}}}};r.run();return out[0];}}}} static final class Flags {{volatile boolean seen;boolean ok;static boolean shared;static @Nullable String text;boolean yes(){{return true;}}}} record Rec(@Nullable String v,@Nullable Rec next){{}} static final class Named {{final @Nullable String v;Named(@Nullable String v){{this.v=v;}} @Nullable String v(){{return v;}}}} static int quiet(int n){{return n>0?quiet(n-1):0;}} static void ping(int n){{if(n>0)pong(n-1);}} static void pong(int n){{ping(n-1);}} static class Quiet {{void act(){{}}}} static final class Sound extends Quiet {{@Override void act(){{quiet(1);}}}} static final class Lazy {{private static volatile @Nullable String cached;private static @Nullable String other;static String get(){{if(cached==null)synchronized(Lazy.class){{if(cached==null)cached=\"a\";}}return cached;}} static String plain(){{if(other==null)other=\"b\";Thread.yield();return other;}}}} @NullUnmarked static void remake(Mutable h){{h.value=new String(\"r\");}} static final class Mutable {{void renew(){{value=\"b\";}} void swap(){{if(value!=null&&other!=null){{String t=value;value=other;other=t;}}}} void clearOther(){{other=null;}} @Nullable String value; @Nullable String other;@Nullable String[] items=new String[0];Mutable(@Nullable String x){{value=x;}}String lazy(){{if(value==null)synchronized(this){{if(value==null)value=\"a\";}}return value;}} synchronized String locked(){{if(value==null)value=\"a\";return value;}}}} static final class Holder {{final @Nullable String value;Holder(@Nullable String x){{value=x;}} int length(){{if(value==null)return 0;return value.length();}} final boolean present(@Nullable String x){{return x!=null;}} private void ensure(@Nullable String x){{if(x==null)throw new IllegalArgumentException();}} int consume(@Nullable String x){{ensure(x);return x.length();}} }} static boolean has(@Nullable String x){{return x!=null;}} static void check(@Nullable String x){{if(x==null)throw new IllegalArgumentException();}} static void state(boolean b){{if(!b)throw new IllegalArgumentException();}} static int f(@Nullable String x){{{body}return n;}} public static void main(String[] args){{System.out.println(f(null)+f(\"a\")+f(\"abc\"));}} }}"
     )
 }

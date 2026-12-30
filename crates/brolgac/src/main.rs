@@ -19,7 +19,7 @@ use std::{
 mod cli;
 mod jar_option;
 
-use brolga_frontend::{ClassFacts, IndexedLibrary, KnownFacts, LibraryClasses};
+use brolga_frontend::{ClassFacts, FindingKind, IndexedLibrary, KnownFacts, LibraryClasses};
 use brolgac::unloadable::Unloadable;
 use brolgac::{
     BuildOutcome, BuildReport, CHECK_JSON_SCHEMA_VERSION, CheckOutputFormat, CheckSections,
@@ -369,6 +369,45 @@ fn print_warnings(findings: &[brolga_frontend::Finding]) {
         note!(
             "{}",
             brolgac::explain::format_finding(finding, &brolgac::explain::Parents::new())
+        );
+    }
+}
+
+/// How many null safety warnings a build prints in full.
+const NULL_WARNINGS_SHOWN: usize = 10;
+
+/// Reports what a build warns of. As text, only the first [`NULL_WARNINGS_SHOWN`] null safety
+/// warnings are printed, with a line for how many are left; a JSON report holds all. `replaced`
+/// is the option that `--check` takes the place of to list them.
+fn report_warnings(
+    findings: &mut FindingOutput,
+    warnings: &[brolga_frontend::Finding],
+    replaced: &str,
+) {
+    let mut null_warnings = 0;
+    for finding in warnings {
+        if matches!(
+            finding.kind,
+            FindingKind::NullDereference { .. } | FindingKind::NullForNonNull { .. }
+        ) {
+            null_warnings += 1;
+            if null_warnings > NULL_WARNINGS_SHOWN && !findings.is_json() {
+                continue;
+            }
+        }
+        findings.report(finding, || {
+            brolgac::explain::format_finding(finding, &brolgac::explain::Parents::new())
+        });
+    }
+    let left = null_warnings.saturating_sub(NULL_WARNINGS_SHOWN);
+    if left > 0 && !findings.is_json() {
+        let (noun, them) = if left == 1 {
+            ("warning", "it too")
+        } else {
+            ("warnings", "them all")
+        };
+        note!(
+            "brolgac: {left} more null safety {noun}: --check in place of {replaced} lists {them}"
         );
     }
 }
@@ -1119,6 +1158,11 @@ fn main() {
         );
         process::exit(2);
     }
+    let module_marked = loaded
+        .as_ref()
+        .map(|cp| cp.module_marked_classes())
+        .unwrap_or_default();
+    let marks_a_module = !module_marked.is_empty();
     let known = match &mut loaded {
         Some(cp) => {
             let (unloadable, facts) = Unloadable::take_from(cp);
@@ -1127,7 +1171,8 @@ fn main() {
             KnownFacts::new(0, facts).without(set_aside)
         }
         None => KnownFacts::default(),
-    };
+    }
+    .marked_by_module(module_marked.clone());
     let classpath_binaries: Vec<Vec<u8>> = loaded
         .as_ref()
         .map(|cp| cp.classes.iter().map(|c| c.bytes.clone()).collect())
@@ -1253,6 +1298,7 @@ fn main() {
             }
             None => brolgac::check::check_whole_program_with_null_safety(
                 &program_binaries,
+                KnownFacts::default().marked_by_module(module_marked),
                 &stdlib_binaries,
                 project.null_safety.packages.as_deref(),
                 project.null_safety.level,
@@ -1341,6 +1387,7 @@ fn main() {
         // The test cache takes programs named without an option, which is how the tests give
         // them theirs.
         let cacheable = named_only
+            && !marks_a_module
             && resources.is_none()
             && findings.unloadable.is_empty()
             && !dump_ir
@@ -1369,11 +1416,7 @@ fn main() {
 
         match result {
             Ok((exit_code, artifacts)) => {
-                for finding in &artifacts.warnings {
-                    findings.report(finding, || {
-                        brolgac::explain::format_finding(finding, &brolgac::explain::Parents::new())
-                    });
-                }
+                report_warnings(&mut findings, &artifacts.warnings, "--run");
                 print_resource_plan(&artifacts.resources);
                 if print_stats {
                     note!("{:#?}", artifacts.opt_stats);
@@ -1422,11 +1465,7 @@ fn main() {
 
     match result {
         Ok((artifacts, retained)) => {
-            for finding in &artifacts.warnings {
-                findings.report(finding, || {
-                    brolgac::explain::format_finding(finding, &brolgac::explain::Parents::new())
-                });
-            }
+            report_warnings(&mut findings, &artifacts.warnings, "-o");
             print_resource_plan(&artifacts.resources);
             if print_stats {
                 note!("{:#?}", artifacts.opt_stats);

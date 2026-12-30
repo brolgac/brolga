@@ -47,9 +47,9 @@ pub struct ProgramTable {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NullSafetyLevel {
-    #[default]
     Error,
     Warn,
+    #[default]
     Off,
 }
 

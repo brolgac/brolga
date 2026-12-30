@@ -24,7 +24,7 @@ public class Flow {
     static void badCopy(@Nullable String x) { String y = "x"; x = y; x = null; if (y != null) x.length(); }
     static void badHandler() { String x = "x"; try { x = null; throw new RuntimeException(); } catch (RuntimeException e) { x.length(); } }
     static void badJoin(boolean b) { String x = "x"; if (b) x = null; x.length(); }
-    static void badAssert(@Nullable String x) { assert x != null; x.length(); }
+    static void safeAssert(@Nullable String x) { assert x != null; x.length(); }
     static void safeBoolean(@Nullable String x) { boolean b = x != null; if (b) x.length(); }
     static void badLoop() { String x = "x"; for (int i=0;i<2;i++) { x.length(); x=null; } }
     static void safeDirectNonNullCondition() { if(new Object()==null) field.length(); }
