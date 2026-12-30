@@ -32,6 +32,12 @@ const NULL_UNMARKED: &str = "Lorg/jspecify/annotations/NullUnmarked;";
 const NULLABLE: &str = "Lorg/jspecify/annotations/Nullable;";
 const NON_NULL: &str = "Lorg/jspecify/annotations/NonNull;";
 
+/// The kinds of step in the path of a type annotation (JVMS 4.7.20.2).
+const ARRAY: u8 = 0;
+const INNER_TYPE: u8 = 1;
+const WILDCARD: u8 = 2;
+const TYPE_ARGUMENT: u8 = 3;
+
 /// What a declaration says of one reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Nullness {
@@ -85,6 +91,10 @@ pub struct MethodNullness {
 pub struct ClassNullness {
     /// By name and descriptor, without synthetic fields. `None` for a primitive.
     pub fields: BTreeMap<(String, String), Option<Declared>>,
+    /// The generic fields of a marked class whose declaration says that what they hold isn't
+    /// null: the last type argument, a map's value or a queue's element, is a class or an array
+    /// without `@Nullable`.
+    pub contents_not_null: BTreeSet<(String, String)>,
     pub methods: BTreeMap<MethodName, MethodNullness>,
     /// The annotations that fit nowhere. Synthetic methods other than lambdas are not read.
     pub ignored: usize,
@@ -159,6 +169,8 @@ struct Class {
     synthetic: bool,
     variables: Vec<Variable>,
     fields: Vec<((String, String), Option<Written>)>,
+    /// The fields of [`ClassNullness::contents_not_null`], if the class is marked.
+    contents: Vec<(String, String)>,
     methods: Vec<Member>,
     ignored: usize,
 }
@@ -213,6 +225,28 @@ fn notes<'a>(cf: &ClassFile, attributes: &'a [Attribute]) -> Vec<Note<'a>> {
         }
     }
     notes
+}
+
+/// Whether a field's type `ty`, with the annotations `notes` on the field, names a last type
+/// argument that isn't declared `@Nullable`.
+fn contents_not_null(ty: &ReferenceType, notes: &[Note<'_>]) -> bool {
+    let ReferenceType::Class(class) = ty else {
+        return false;
+    };
+    let arguments = arguments_at(class, 0);
+    matches!(
+        arguments.last(),
+        Some(TypeArgument::Exact(
+            ReferenceType::Class(_) | ReferenceType::Array { .. }
+        ))
+    ) && !notes.iter().any(|note| {
+        matches!(note.target, TargetType::Empty { target_type: 0x13 })
+            && note.nullable != Some(false)
+            // A type that is nested in an instance has a step into each enclosing one.
+            && matches!(note.path, [step, inner @ ..] if step.type_path_kind == TYPE_ARGUMENT
+                && usize::from(step.type_argument_index) + 1 == arguments.len()
+                && inner.iter().all(|step| step.type_path_kind == INNER_TYPE))
+    })
 }
 
 /// How many enclosing instances' types `name` is nested in, which is how many `INNER_TYPE` steps
@@ -271,10 +305,6 @@ impl Walk<'_> {
     /// The array level of `ty` that `path` annotates, `None` where it annotates something within
     /// a type argument or an enclosing type. `Err` where the path does not fit the type.
     fn level(&self, ty: &ReferenceType, path: &[TargetPath]) -> Result<Option<usize>, ()> {
-        const ARRAY: u8 = 0;
-        const INNER_TYPE: u8 = 1;
-        const WILDCARD: u8 = 2;
-        const TYPE_ARGUMENT: u8 = 3;
         let mut rest = path;
         let (dimensions, element) = match ty {
             ReferenceType::Array {
@@ -840,6 +870,7 @@ impl Class {
         );
 
         let mut fields = Vec::with_capacity(cf.fields.len());
+        let mut contents = Vec::new();
         for field in &cf.fields {
             if field.access_flags.contains(FieldAccessFlags::SYNTHETIC) {
                 continue;
@@ -866,6 +897,12 @@ impl Class {
             let mut written = walk.written(&ty, on_field, &mut ignored);
             if let Some(written) = &mut written {
                 written.unspecified |= strays > 0;
+            }
+            let holds = signature_of(cf, &field.attributes)?
+                .and_then(|s| field_signature(&s).ok())
+                .is_some_and(|ty| contents_not_null(&ty, &found));
+            if holds {
+                contents.push((field_name.clone(), descriptor.clone()));
             }
             fields.push(((field_name, descriptor), written));
         }
@@ -1091,6 +1128,7 @@ impl Class {
             enclosing,
             variables: class_variables,
             fields,
+            contents,
             methods,
             ignored,
         })
@@ -1317,6 +1355,9 @@ pub(crate) fn tables(
                 .as_ref()
                 .map(|w| program.declared(w, class_marked, class, None));
             table.fields.insert(field.clone(), declared);
+        }
+        if class_marked {
+            table.contents_not_null = class.contents.iter().cloned().collect();
         }
         for method in &class.methods {
             let marked = program.method_marked(class, method);

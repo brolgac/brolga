@@ -1,8 +1,8 @@
 # NullDereference
 
-Code in one of the project's `@NullMarked` packages or classes uses a value that may be null: it calls a method on it, reads a field or an array element through it, or unboxes it. The message names the use and where the value came from.
+Code in one of your project's `@NullMarked` packages or classes uses a value that may be null. It calls a method on the value, reads a field or an array element through it, or unboxes it. The compiler message names the use and tells you where the value came from.
 
-Test the value first, or call `Objects.requireNonNull` on it. Then the check knows that it isn't null:
+Test the value against `null` first, or pass it to `Objects.requireNonNull`. The check then knows the value is not null:
 
 ```java
 @Nullable String name = find(id);
@@ -11,22 +11,217 @@ if (name != null) {
 }
 ```
 
-**A field can change between the test and the use.** A test of a `final` field counts for good. A test of any other field counts until the next call, because the called method may set the field to null. If the message says that something may have changed the field after it was tested or set, it names what: a call, the first use of a class, a `synchronized` block, a `catch` block or a write to the field through another reference. Copy the field into a local variable:
+When the value comes from a field and the message says something may have changed it after you tested or set it, copy the field into a local variable first. Another method or thread cannot change a local variable, so this fix always works:
 
 ```java
 @Nullable Session s = this.session;
 if (s != null) {
-    log("closing");
+    reconnect(); // may set `this.session` to null
     s.close();
 }
 ```
 
-A write to the same field, the start of a `synchronized` block or of a `catch` block, and the first use of a class end a field's test in the same way. A superclass of the method's own class is in use already, so using it ends nothing, unless its static initializer calls a method or touches another class's static field. The end of a `synchronized` block doesn't. A test that another method makes of a field, such as `checkNotNull(this.session)`, doesn't count, because the call ends it.
+## Common patterns
 
-**Some safe code is refused.** The check looks at one method at a time, and at a few small helper methods that only test their parameter. It doesn't know that a queue has an element after `isEmpty()` said no, or that a record's constructor replaced a null.
+### A field with a call in between
 
-**Some unsafe code isn't found.** Nothing is reported in a method with more than 4,096 bytecode instructions or 128 local variable slots, nor for a value that comes from code without annotations. `x::length` and a `switch` over a pattern without `case null` count as a test, because `javac` puts one there. They can still throw a `NullPointerException`.
+After you test a `final` field, the check remembers that it is non-null for the rest of the method. For any other field, the check inspects the whole program to see whether a call between the test and the use can set that field to null, directly or through anything it calls. A call that only reads, prints, or computes keeps the test valid, while a call that can store null makes the check forget it:
 
-The program behaves as on a JVM in any case: an annotation never removes a check at run time.
+```java
+// Refused if `reconnect` can set `this.session` to null
+if (this.session != null) {
+    reconnect();
+    this.session.close();
+}
 
-In `brolga.toml`, `level = "warn"` under `[null-safety]` reports these uses and builds anyway, and `"off"` skips the check. The default is `"error"`. A build checks the main class's package and those below it, or the ones that `packages` lists. `--check` without `--main` and without `packages` checks every class it's given.
+// Works if `log` cannot set `this.session` to null
+if (this.session != null) {
+    log("closing");
+    this.session.close();
+}
+```
+
+When the call between the test and the use can set the field to null, copy the field into a local variable before testing it, as shown at the top of this page.
+
+In the same method, storing a possibly null value into the field also makes the check forget the test. The check also forgets the test at the start of a `synchronized` block or a `catch` block if anything in the program can set the field to null.
+
+### A `volatile` field or code with threads
+
+When a program uses threads or a shutdown hook, another thread's write counts for any field that another thread can set to null. If the field itself is `volatile` and another thread can set it to null, reading the field a second time can return null. Reading an unrelated `volatile` field also makes the check forget the test of such a field, because the other thread may use that flag to signal that it finished. Read the field into a local variable once:
+
+```java
+// Refused if `this.session` is `volatile` and another thread can set it to null
+if (this.session != null) {
+    this.session.close();
+}
+
+// Works
+@Nullable Session s = this.session;
+if (s != null) {
+    s.close();
+}
+```
+
+### A lazily set field, a getter, or a library result
+
+Storing a value that cannot be null never makes the check forget a field test. Values that cannot be null are a `new` object, a constant, or a value your code declares non-null. Because of that, a field initialized on its first use works right after the test, and a field that nothing in the program ever sets to null keeps its test everywhere:
+
+```java
+// Works
+if (this.cache == null) {
+    this.cache = new Cache();
+}
+this.cache.clear();
+```
+
+Two calls to a getter return the same value when the method only returns a `final` field and cannot be overridden, such as a record's generated component method unless you wrote your own that does more. Testing the first call lets the check trust the second:
+
+```java
+// Works
+if (user.mail() != null) {
+    send(user.mail());
+}
+```
+
+When you store a library method's result in a field and use that field right away, the check treats the field the same way it treats a local variable holding that result. The check allows it unless the library method is one it knows may return null, such as `Map.get`.
+
+### A map after `containsKey`, `putIfAbsent`, or a `keySet()` loop
+
+The check trusts `get` on a map to return a non-null value when the method just asked `containsKey` for the same key, just called `putIfAbsent` with a `new` object or a constant, or is looping over `keySet()` and reading the key from the loop:
+
+```java
+// Works when `this.cities` is a field like `Map<String, City>`
+if (this.cities.containsKey(name)) {
+    print(this.cities.get(name));
+}
+```
+
+The check refuses this pattern when the map is in a local variable or parameter instead of a field, when the field's type allows null values or uses a raw or type-variable value type, or when a call between the check and `get` can add to or remove from any collection. That collection rule covers every collection in the program, so an unrelated call such as `println` can make the check forget the earlier test. When that happens, read `get` into a local variable and test it:
+
+```java
+// Refused if `log` can add to or remove from any collection
+for (String name : this.cities.keySet()) {
+    log(name);
+    print(this.cities.get(name));
+}
+
+// Works
+for (String name : this.cities.keySet()) {
+    @Nullable City city = this.cities.get(name);
+    if (city != null) {
+        print(city);
+    }
+}
+```
+
+### A queue after `isEmpty()`
+
+The check trusts `peek` and `poll` on a queue to return a non-null value right after `isEmpty()` returns `false`. The same field, type, and call rules apply as for maps:
+
+```java
+// Refused if `tasks` is a local variable, or if `log` can modify any collection
+if (!tasks.isEmpty()) {
+    log("next");
+    process(tasks.poll());
+}
+
+// Works when `this.tasks` is a field like `Queue<Task>` and nothing in between modifies a collection
+if (!this.tasks.isEmpty()) {
+    process(this.tasks.poll());
+}
+
+// Works anywhere
+@Nullable Task next = tasks.poll();
+if (next != null) {
+    process(next);
+}
+```
+
+### A helper method that sets or checks a field
+
+The check tracks values one method at a time, plus a few small helper methods that only test their parameter. It does not see that a helper method such as `ensureLoaded()` has set a field, that a call such as `checkNotNull(this.session)` has tested a field, that a stream's filter kept only non-null results of a getter, or that a record's constructor replaced a null. If you know that the helper has set the field, say so with `Objects.requireNonNull`. Otherwise test the field through a local variable:
+
+```java
+// Refused
+ensureLoaded();
+this.config.reload();
+
+// Works
+ensureLoaded();
+Objects.requireNonNull(this.config).reload();
+```
+
+## Exact rules and limits
+
+### When the check forgets a field test
+
+When the compiler reports that something may have changed a field after you tested or set it, the message names the cause from this list:
+
+- a method call
+- the first use of a class
+- a `synchronized` block
+- a `catch` block
+- a write to the field that may store null
+
+A call makes the check forget a field test when the call can set that field to null, either itself or through anything it can reach. The check also counts these as able to set the field to null:
+
+- every reachable method that overrides the called method
+- lambdas that you pass to the library, and the `toString` and `hashCode` methods that the library calls
+- the initialization of a class
+- a call into C, and any method that can write more than 256 different fields (both count as setting every field to null)
+- in classes checked without a `main` method, a call to a method that none of the given classes implement, because your callers may implement it; inside the library, that applies to types your classes take as a parameter or keep in a field, or a supertype of one, such as a `Consumer` passed to `forEach`
+
+In a program with threads or a shutdown hook, a field that another thread can set to null also loses its test at:
+
+- any call that may let another thread run, including a call that can wait (also for input or output), take a lock, start a thread, or initialize a class; in a program with a shutdown hook, every call to your own code counts
+- anything that can show what another thread wrote, including reading a `volatile` field here, calling a method that reads or writes a `volatile` field, everything in `java.util.concurrent`, a `VarHandle` in any mode except `get` and `set`, the `Thread` methods `isAlive`, `isInterrupted`, `interrupted`, `getState`, `getThreadGroup`, `getUncaughtExceptionHandler`, and `getStackTrace`, and `poll`, `remove`, `enqueue`, and `isEnqueued` on references and their queues
+
+### Exact rules for maps and queues
+
+The check recognizes four collection patterns:
+
+| Collection | Earlier check or loop | Trusted read |
+| --- | --- | --- |
+| Map | `containsKey(key)` returned `true` | `get(key)` for the same key |
+| Map | `putIfAbsent(key, value)` with a `new` object or a constant | `get(key)` for the same key |
+| Map | Loop over `keySet()` | `get(key)` only for the key the loop gave |
+| Queue | `isEmpty()` returned `false` | `peek()` or `poll()` |
+
+All four conditions must hold for the check to trust the read:
+
+- The map or queue lives in a field of `this` or a `static` field, and the key (for a map) is a local variable or parameter. A collection held in a local variable or parameter does not count.
+- The field's declaration states what it holds without `@Nullable` (such as `Map<String, City>`, rather than `Map<String, @Nullable City>`, a raw `Map`, or `Map<String, T>`). The check takes that declaration at its word, just as it does for what a `List` returns, so code that puts null into such a collection is not reported.
+- The field is declared as `Map`, `HashMap`, `LinkedHashMap`, `TreeMap`, `SortedMap`, `NavigableMap`, `SequencedMap`, `Queue`, `Deque`, `ArrayDeque`, `PriorityQueue`, or `LinkedList`, and holds one of the library's own implementations. That holds when every write to the field stores `new HashMap<>()` or another of those classes, or `Map.of`. Otherwise, no class of yours may extend or implement the declared type, and for an interface the program (your code and the library) must not create a concurrent, blocking, synchronized, or weak collection, a `Hashtable`, or a `Properties`. A field that a `VarHandle` or a field updater can set counts as holding something else.
+- Nothing between the check and the read can change any collection. That excludes any call that reaches a method which adds or removes elements, any write to the field, and any other thread that could do either. It also excludes cases where the check itself changes the field (such as a key's `hashCode` replacing the field) or where the constructor of a `putIfAbsent` value replaces the field.
+
+The check assumes that keys and comparators behave as expected, so their `equals`, `hashCode`, and `compare` methods do not change the map. When a key mutates after insertion so that its `equals` or `hashCode` changes, or when a comparator contradicts itself, the `Map` documentation leaves the behavior open and `get` may return null even after `containsKey` returned `true`.
+
+### Checking without a `main` method
+
+When you check classes without a `main` method, the compiler knows only the classes you give it:
+
+- A field that nothing ever sets to null keeps its test everywhere only when the field is `private` and you pass its class together with every class nested in the same outermost class.
+- The check assumes a map passed in by a caller is an ordinary map, even though the caller could pass a `ConcurrentHashMap` that another thread modifies.
+- The check misses a callback that reaches the library inside another object, such as a `List<Listener>`.
+
+Checking the whole program catches both of those caller cases.
+
+### What the check does not catch
+
+Some unsafe code passes without an error:
+
+- The check skips any method with more than 4,096 bytecode instructions or more than 128 local variable slots.
+- The check does not report values that come from code without nullness annotations.
+- A method reference such as `x::length` and a pattern `switch` without `case null` count as null tests because `javac` inserts a check there, so they can still throw a `NullPointerException`.
+- A field declared non-null holds null until its constructor stores to it, and an element of a new array holds null until you set it. The check believes the declaration there too.
+
+The compiled program behaves the same as on a JVM in every case. An annotation never removes a null check at run time.
+
+### Configuration
+
+In `brolga.toml`, `[null-safety]` controls the check:
+
+- `level = "error"` is the default and fails the build.
+- `level = "warn"` reports these uses and builds anyway.
+- `level = "off"` skips the check.
+- `packages` lists the packages to check. Without `packages`, a build checks the main class's package and the packages below it. Running `--check` without `--main` and without `packages` checks every class you give it.

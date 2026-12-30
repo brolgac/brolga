@@ -282,10 +282,154 @@ impl<'c> LiftedProgram<'c> {
     }
 
     /// Checks only reached project methods, using their original bytecode.
+    /// The methods of the classes `checked` names that aren't the library's, by symbol, each
+    /// with the bytecode offsets of its instructions that `wanted` accepts. A `VarHandle` is
+    /// accessed by the program's classes alone.
+    fn offsets_where(
+        &self,
+        checked: &dyn Fn(&str) -> bool,
+        wanted: &dyn Fn(&Instruction, &ConstantPool<'_>) -> bool,
+    ) -> FxHashMap<String, FxHashSet<u32>> {
+        let is_library = self.library_classes();
+        let mut found = FxHashMap::default();
+        for (index, class) in self.class_names[..self.bodies.input_classes]
+            .iter()
+            .enumerate()
+        {
+            if is_library(class) || !checked(class) {
+                continue;
+            }
+            let cf = self
+                .bodies
+                .class_file(index)
+                .expect("input class remains available");
+            let cp = &cf.constant_pool;
+            let text = |index| {
+                cp.try_get_utf8(index)
+                    .expect("a method's name and descriptor are text")
+                    .to_rust_string()
+            };
+            for method in &cf.methods {
+                let Some(code) = method.attributes.iter().find_map(|a| match a {
+                    Attribute::Code { code, .. } => Some(code),
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                let offsets = CodeOffsets::new(code);
+                let at: FxHashSet<u32> = code
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, instruction)| wanted(instruction, cp))
+                    .map(|(pc, _)| offsets.byte_offset(pc))
+                    .collect();
+                let symbol = mangle_method_symbol(
+                    class,
+                    &text(method.name_index),
+                    &text(method.descriptor_index),
+                );
+                found.insert(symbol, at);
+            }
+        }
+        found
+    }
+
+    /// The instructions whose writes the null check asks about, in the classes `checked` names:
+    /// the calls and the reads of `volatile` fields.
+    pub fn asked_offsets(
+        &self,
+        checked: &dyn Fn(&str) -> bool,
+    ) -> FxHashMap<String, FxHashSet<u32>> {
+        self.offsets_where(checked, &|instruction, cp| match instruction {
+            Instruction::Getfield(n) | Instruction::Getstatic(n) => {
+                let (class, name, descriptor) = crate::null_flow::member(cp, *n);
+                self.metadata
+                    .resolve_field(&class, &name, &descriptor)
+                    .is_none_or(|field| field.field.is_volatile)
+            }
+            _ => matches!(instruction.code(), 182..=186),
+        })
+    }
+
+    /// The accesses of a `VarHandle` in a mode that orders memory: every mode but `get` and
+    /// `set`.
+    pub fn ordered_accesses(&self) -> FxHashMap<String, FxHashSet<u32>> {
+        self.offsets_where(&|_| true, &|instruction, cp| {
+            let Instruction::Invokevirtual(n) = instruction else {
+                return false;
+            };
+            let (class, name, _) = crate::null_flow::member(cp, *n);
+            class == crate::handles::var_handles::VAR_HANDLE
+                && crate::handles::var_handles::is_access_mode(&name)
+                && !matches!(name.as_str(), "get" | "set")
+        })
+    }
+
     pub fn null_findings(
         &self,
         tables: &NullTables,
+        writes: &crate::CallWrites,
         reached: &dyn Fn(&str) -> bool,
+    ) -> Vec<Finding> {
+        self.judge_nulls(tables, writes, reached, None)
+    }
+
+    /// What the stores to fields put there. `writes` must say every store that each
+    /// call makes, so that nothing here rests on what is found here. A value can't be null in
+    /// a checked method's store where it is known not to be or checked code declares it so, and
+    /// in any method's where it is a new object or a constant. Every other value may be null, as
+    /// does whatever the classes made for method handles, `VarHandle`s and field updaters store.
+    pub fn stored_values(
+        &self,
+        tables: &NullTables,
+        writes: &crate::CallWrites,
+        reached: &dyn Fn(&str) -> bool,
+    ) -> crate::StoredValues {
+        let mut nonnull = crate::NonNullStores::default();
+        self.judge_nulls(tables, writes, reached, Some(&mut nonnull));
+        let mut nullable = FxHashSet::default();
+        let is_library = self.library_classes();
+        for (index, class) in self.class_names[..self.bodies.input_classes]
+            .iter()
+            .enumerate()
+        {
+            if is_library(class) {
+                continue;
+            }
+            let cf = self
+                .bodies
+                .class_file(index)
+                .expect("input class remains available");
+            for (symbol, offset) in crate::null_flow::plain_stores(class, cf) {
+                nonnull.entry(symbol).or_default().insert(offset);
+            }
+            for (symbol, offset, field) in crate::null_flow::stores(&self.metadata, class, cf) {
+                if !nonnull.get(&symbol).is_some_and(|at| at.contains(&offset)) {
+                    nullable.insert(field);
+                }
+            }
+        }
+        for index in self.bodies.input_classes..self.class_names.len() {
+            let cf = self
+                .bodies
+                .class_file(index)
+                .expect("generated class remains available");
+            let class = &self.class_names[index];
+            nullable.extend(
+                crate::null_flow::stores(&self.metadata, class, cf)
+                    .into_iter()
+                    .map(|(_, _, field)| field),
+            );
+        }
+        crate::StoredValues { nonnull, nullable }
+    }
+
+    fn judge_nulls(
+        &self,
+        tables: &NullTables,
+        writes: &crate::CallWrites,
+        reached: &dyn Fn(&str) -> bool,
+        mut nonnull_stores: Option<&mut crate::NonNullStores>,
     ) -> Vec<Finding> {
         let is_library = self.library_classes();
         let files: BTreeMap<_, _> = self.class_names[..self.bodies.input_classes]
@@ -301,6 +445,18 @@ impl<'c> LiftedProgram<'c> {
                 )
             })
             .collect();
+        // The classes made for method handles, `VarHandle`s and field updaters come after the
+        // input ones, and store into the program's fields too.
+        let generated: Vec<_> = (self.bodies.input_classes..self.class_names.len())
+            .map(|index| {
+                self.bodies
+                    .class_file(index)
+                    .expect("generated class remains available")
+            })
+            .collect();
+        let collections =
+            crate::collection_facts::collections(&self.metadata, &files, &generated, writes.shared);
+        let accessors = crate::null_flow::accessors(&self.metadata, &files);
         let mut effective = tables.clone();
         let failed: FxHashSet<&str> = self
             .lift_failures
@@ -495,7 +651,9 @@ impl<'c> LiftedProgram<'c> {
                         .try_get_utf8(method.descriptor_index)
                         .expect("method descriptor")
                         .to_rust_string();
-                    if reached(&mangle_method_symbol(name, &n, &d)) {
+                    if crate::null_flow::can_capture(cf, method, &files)
+                        && reached(&mangle_method_symbol(name, &n, &d))
+                    {
                         crate::null_flow::check(
                             cf,
                             method,
@@ -505,6 +663,10 @@ impl<'c> LiftedProgram<'c> {
                             &capture_facts,
                             &mut found,
                             &helpers,
+                            writes,
+                            &collections,
+                            &accessors,
+                            None,
                         );
                     }
                 }
@@ -547,7 +709,13 @@ impl<'c> LiftedProgram<'c> {
                     .try_get_utf8(method.descriptor_index)
                     .expect("method descriptor")
                     .to_rust_string();
-                if reached(&mangle_method_symbol(name, &n, &d)) {
+                let symbol = mangle_method_symbol(name, &n, &d);
+                // For the stores' values, only methods that have such a store are looked at.
+                if reached(&symbol)
+                    && (nonnull_stores.is_none()
+                        || crate::null_flow::stores_a_reference(cf, method))
+                {
+                    let mut stores = FxHashSet::default();
                     findings.extend(crate::null_flow::check(
                         cf,
                         method,
@@ -557,7 +725,16 @@ impl<'c> LiftedProgram<'c> {
                         &capture_facts,
                         &mut BTreeMap::new(),
                         &helpers,
+                        writes,
+                        &collections,
+                        &accessors,
+                        nonnull_stores.is_some().then_some(&mut stores),
                     ));
+                    if let Some(found) = nonnull_stores.as_deref_mut()
+                        && !stores.is_empty()
+                    {
+                        found.insert(symbol, stores);
+                    }
                 }
             }
         }

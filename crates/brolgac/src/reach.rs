@@ -298,9 +298,45 @@ pub(crate) fn analyze(
     platform: &dyn Platform,
     record: bool,
 ) -> Result<Reachability, FrontendError> {
+    assert!(
+        !program.metadata.entry_class.is_empty(),
+        "reachability needs an entry class"
+    );
     program.metadata.composes_file_names = platform.composes_file_names();
     let roots = roots(&program.metadata);
     analyze_from(ctx, program, layout, roots, record)
+}
+
+/// Analyzes classes that have no `main`, as a `main` that may call every method of every one of
+/// them would: each is initialized, each concrete one has instances, and each method with a body
+/// is called. The library is reached from there as from any program.
+pub(crate) fn analyze_library(
+    ctx: &mut Context,
+    program: &mut LiftedProgram,
+    layout: &ProgramLayout,
+    platform: &dyn Platform,
+) -> Result<Reachability, FrontendError> {
+    program.metadata.composes_file_names = platform.composes_file_names();
+    let mut roots = roots(&program.metadata);
+    // The last two are the entry class and its `main`, which there are none of.
+    roots.truncate(roots.len() - 2);
+    for class in &program.metadata.classes {
+        if is_library_class(&class.name) {
+            continue;
+        }
+        roots.push(Root::Initialized(class.name.clone()));
+        if !class.is_abstract && !class.is_interface {
+            roots.push(Root::Instantiated(class.name.clone()));
+        }
+        roots.extend(
+            class
+                .methods
+                .iter()
+                .filter(|m| !m.is_abstract && !m.is_native && m.name != "<clinit>")
+                .map(|m| Root::Method(m.symbol.clone())),
+        );
+    }
+    analyze_from(ctx, program, layout, roots, false)
 }
 
 fn analyze_from(
@@ -310,10 +346,6 @@ fn analyze_from(
     roots: Vec<Root>,
     record: bool,
 ) -> Result<Reachability, FrontendError> {
-    assert!(
-        !program.metadata.entry_class.is_empty(),
-        "reachability needs an entry class"
-    );
     let module_body = program.module.get_body(ctx, 0);
     let mut lifted: FxHashMap<String, FuncOp> = FxHashMap::default();
     for op_ptr in module_body.deref(ctx).iter(ctx) {

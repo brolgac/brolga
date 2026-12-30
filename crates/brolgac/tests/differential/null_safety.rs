@@ -1672,6 +1672,21 @@ fn flow_acceptance_oracle_runs_marked_random_programs_on_the_jvm() {
             "Main",
         )
         .expect("check runs");
+        // These are about calls: each is refused, and each does throw.
+        if seed >= 117 {
+            assert!(report.refuses_build(), "seed {seed} is accepted");
+            let run = crate::oracle::java()
+                .arg("-cp")
+                .arg(out.path())
+                .arg("Main")
+                .output()
+                .expect("JVM runs");
+            assert!(
+                String::from_utf8_lossy(&run.stderr).contains("NullPointerException"),
+                "seed {seed} doesn't throw: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+        }
         if !report.refuses_build() {
             accepted += 1;
             let run = crate::oracle::java()
@@ -2333,8 +2348,14 @@ import org.jspecify.annotations.*;
     String lazy() { if(cache==null)synchronized(this){if(cache==null)cache="ok";}return cache; }
     synchronized String locked() { if(value==null)value="ok";return value; }
     void safe(Main other) { if(value!=null){other.cache=null;int[] a={1};int n=a.length+a[0];String s=(String)value;value.length();} }
-    void unsafeCall() { if(value!=null){clear();value.length();} }
-    void unsafeUntestedCall() { String s=value;clear();value.length(); }
+    void drop() { value=null; }
+    static void quiet() { }
+    void safeVolatileField() { if(cache!=null){quiet();cache.length();} }
+    void forget() { cache=null; }
+    void unsafeVolatileDrop() { if(cache!=null){forget();cache.length();} }
+    void safeCall() { if(value!=null){clear();value.length();} }
+    void unsafeCall() { if(value!=null){drop();value.length();} }
+    void unsafeUntestedCall() { String s=value;drop();value.length(); }
     void unsafeAlias(Main other) { if(value!=null){other.value=null;value.length();} }
     void unsafeJoin(boolean b) { if(value!=null){if(b)value=null;value.length();} }
     void unsafeMonitor() { if(value!=null){synchronized(this){value.length();}} }
@@ -2389,6 +2410,250 @@ import org.jspecify.annotations.*;
     for (name, count) in methods {
         assert_eq!(count > 0, name.starts_with("unsafe"), "{name}: {report:#?}");
     }
+}
+
+// A test of a field outlasts whatever stores only values that can't be null. Each `unsafe`
+// method can meet a null, and no `safe` one can.
+#[test]
+fn a_test_of_a_field_outlasts_the_stores_that_cannot_be_null() {
+    let dir = TempDir::new().expect("source folder");
+    let source = dir.path().join("Main.java");
+    fs::write(&source, r#"
+import java.lang.invoke.*;
+import org.jspecify.annotations.*;
+@NullMarked public class Main {
+    private volatile @Nullable String cached;
+    static @Nullable String lazy, refreshed, dropped, passed, copied, made, absent, mixed, source, handled;
+    static @Nullable String moved, kept, published;
+    static @Nullable String @Nullable [] elements;
+    static volatile boolean go, done;
+    static final VarHandle HANDLED;
+    static { try { HANDLED = MethodHandles.lookup().findStaticVarHandle(Main.class, "handled", String.class); }
+        catch (ReflectiveOperationException e) { throw new ExceptionInInitializerError(e); } }
+    static class Node { @Nullable String next; Node(@Nullable String next) { this.next = next; } }
+    static Node node = new Node("a");
+
+    String safeDoubleChecked() {
+        if (cached == null) { synchronized (this) { if (cached == null) { cached = "ready"; } } }
+        return cached;
+    }
+    static String safeLazy() { if (lazy == null) lazy = "x"; Thread.yield(); return lazy; }
+    static void refresh() { refreshed = new String("b"); }
+    static void safeCachedInACall() { if (refreshed != null) { refresh(); refreshed.length(); } }
+    static void drop() { dropped = null; }
+    static void refill() { dropped = "b"; }
+    static void safeRefilled() { if (dropped != null) { refill(); dropped.length(); } }
+    static void unsafeDropped() { if (dropped != null) { drop(); dropped.length(); } }
+    static void pass(@Nullable String s) { passed = s; }
+    static void unsafeParameter() { if (passed != null) { pass(null); passed.length(); } }
+    static void unsafeUnmarked() { if (copied != null) { Old.copy(); copied.length(); } }
+    static void safeUnmarkedNew() { if (made != null) { Old.make(); made.length(); } }
+    static void init() { if (absent == null) absent = "a"; }
+    static void unsafeFoundNull() { if (absent == null) { init(); absent.length(); } }
+    static void swap() { node = new Node(null); }
+    static void unsafeOtherObject() { if (node.next != null) { swap(); node.next.length(); } }
+    static void mix(boolean b) { mixed = b ? new String("b") : null; }
+    static void unsafeOnePath() { if (mixed != null) { mix(false); mixed.length(); } }
+    static void unmove() { source = null; }
+    static void move() { if (source != null) { unmove(); moved = source; } }
+    static void unsafeCopied() { if (moved != null) { move(); moved.length(); } }
+    static void keep() { if (source != null) kept = source; }
+    static void safeCopied() { if (kept != null) { keep(); kept.length(); } }
+    static void unsafeVarHandle() { if (handled != null) { HANDLED.set((String) null); handled.length(); } }
+    static void renew() { elements = new String[] { null }; }
+    static void unsafeElements() { if (elements != null) { renew(); elements[0].length(); } }
+    static @Nullable String chosen;
+    static @Nullable Object inner;
+    static void safeQualifiedNew() { if (inner != null) { Old.qualified(new Old()); inner.hashCode(); } }
+    static void unsafeUnmarkedChoice() { if (chosen != null) { Old.choose(true); chosen.length(); } }
+    static @Nullable String settled;
+    static void safeNeverNulled() {
+        settled = "a";
+        if (settled != null) {
+            synchronized (Main.class) { settled.length(); }
+            try { Integer.parseInt("1"); } catch (NumberFormatException e) { settled.length(); }
+        }
+    }
+    static class Label {
+        @Nullable String text, part;
+        void safeStoreElsewhere(Label other) {
+            if (text != null) { other.text = "ready"; text.length(); }
+        }
+        void safeSecondStore(Label a, Label b) {
+            if (text != null) { a.text = "a"; b.text = "b"; text.length(); a.text.length(); }
+        }
+        void unsafeStoreElsewhere(Label other, @Nullable String s) {
+            if (text != null) { other.text = s; text.length(); }
+        }
+        void unsafeFoundNullElsewhere(Label other) {
+            if (text == null) { other.text = "ready"; text.length(); }
+        }
+    }
+    static class Chain {
+        @Nullable Chain next; @Nullable String name;
+        void unsafeNameOfAnother(Chain other) {
+            if (next != null && next.name != null) { other.next = new Chain(); next.name.length(); }
+        }
+    }
+    static void unsafeFromThread() {
+        if (published != null) { go = true; while (!done) { } published.length(); }
+    }
+
+    static void safeLibraryField(java.io.StreamTokenizer tokens) throws java.io.IOException {
+        if (tokens.sval == null) { tokens.nextToken(); tokens.sval.length(); }
+    }
+
+    public static void main(String[] args) throws java.io.IOException {
+        safeLibraryField(new java.io.StreamTokenizer(new java.io.StringReader("a")));
+        new Main().safeDoubleChecked().length(); safeLazy(); safeCachedInACall(); safeRefilled();
+        unsafeDropped(); unsafeParameter(); unsafeUnmarked(); safeUnmarkedNew(); unsafeFoundNull();
+        unsafeOtherObject(); unsafeOnePath(); unsafeCopied(); safeCopied(); unsafeVarHandle();
+        unsafeElements(); safeNeverNulled(); unsafeUnmarkedChoice(); inner = "i"; safeQualifiedNew();
+        Label label = new Label();
+        label.text = "a";
+        label.safeStoreElsewhere(label); label.safeSecondStore(label, new Label());
+        label.unsafeStoreElsewhere(label, null); label.unsafeFoundNullElsewhere(new Label());
+        new Chain().unsafeNameOfAnother(new Chain());
+        new Thread(() -> { while (!go) { } published = null; done = true; }).start();
+        new Thread(() -> new Main().safeDoubleChecked().length()).start();
+        unsafeFromThread();
+    }
+}
+@NullUnmarked class Old {
+    static String none() { return null; }
+    static void copy() { Main.copied = none(); }
+    static void make() { Main.made = new String("m"); }
+    class Inner {}
+    static void qualified(Old old) { Main.inner = old.new Inner(); }
+    static void choose(boolean none) { Main.chosen = none ? null : new String("c"); }
+}
+"#).expect("source writes");
+    let out = compile(&[source], &["-g"]);
+    let report = brolgac::check_reachable_program_bytes_with_stdlib(
+        &binaries(out.path()),
+        stdlib_classes(),
+        "Main",
+    )
+    .expect("check runs");
+    let methods = report
+        .program_classes
+        .iter()
+        .filter(|c| ["Main", "Main$Label", "Main$Chain"].contains(&c.class.as_str()))
+        .flat_map(|c| &c.methods)
+        .collect::<Vec<_>>();
+    assert!(methods.iter().any(|m| m.name == "unsafeNameOfAnother"));
+    for method in methods {
+        let refused = method.findings.iter().any(|f| {
+            matches!(
+                f.kind,
+                brolga_frontend::FindingKind::NullDereference { .. }
+                    | brolga_frontend::FindingKind::NullForNonNull { .. }
+            )
+        });
+        assert_eq!(
+            refused,
+            method.name.starts_with("unsafe"),
+            "{}: {}",
+            method.name,
+            report.format_text()
+        );
+    }
+}
+
+#[test]
+fn a_private_field_keeps_no_test_where_a_class_of_its_nest_is_missing() {
+    let dir = TempDir::new().expect("source folder");
+    let source = dir.path().join("Outer.java");
+    fs::write(
+        &source,
+        r#"
+import org.jspecify.annotations.*;
+interface Api {}
+@NullMarked public class Outer implements Api {
+    private @Nullable String value = "a";
+    public void use(Runnable r) { if (value != null) { r.run(); value.length(); } }
+    public static class Other {}
+    @NullMarked public class Inner implements Runnable {
+        private @Nullable String own = "b";
+        public void run() { value = "c"; }
+        public void useOwn(Runnable r) { if (own != null) { r.run(); own.length(); } }
+    }
+}
+"#,
+    )
+    .expect("source writes");
+    let out = compile(&[source], &[]);
+    let refused = |missing: &[&str]| {
+        let given = class_files(out.path())
+            .iter()
+            .filter(|p| {
+                missing
+                    .iter()
+                    .all(|&name| p.file_stem().is_some_and(|n| n != name))
+            })
+            .map(|p| fs::read(p).expect("a class file"))
+            .collect::<Vec<_>>();
+        check_whole(&given, &[""])
+            .expect("check runs")
+            .program_classes
+            .iter()
+            .flat_map(|c| &c.methods)
+            .filter(|m| {
+                m.findings
+                    .iter()
+                    .any(|f| matches!(f.kind, brolga_frontend::FindingKind::NullDereference { .. }))
+            })
+            .map(|m| m.name.clone())
+            .collect::<BTreeSet<_>>()
+    };
+    let names = |names: &[&str]| names.iter().map(|&n| n.to_owned()).collect::<BTreeSet<_>>();
+    assert_eq!(refused(&[]), names(&[]));
+    assert_eq!(refused(&["Outer$Other"]), names(&["use", "useOwn"]));
+    assert_eq!(refused(&["Outer$Inner"]), names(&["use"]));
+    assert_eq!(refused(&["Outer"]), names(&["useOwn"]));
+    // `Outer` can't be loaded without `Api`. That is reported, its methods aren't checked, and its
+    // list of members doesn't count.
+    assert_eq!(refused(&["Outer$Other", "Api"]), names(&["useOwn"]));
+}
+
+#[test]
+fn a_store_after_a_constructor_is_of_the_new_object_only_where_that_was_copied() {
+    use super::common::replace_first_instruction;
+    use ristretto_classfile::attributes::Instruction::{Astore_0, Dup, Nop};
+    let dir = TempDir::new().expect("source folder");
+    let source = dir.path().join("Main.java");
+    fs::write(
+        &source,
+        r#"
+import org.jspecify.annotations.*;
+@NullMarked public class Main {
+    static @Nullable Object value = "a";
+    static void use() { if (value != null) { Old.put(); value.hashCode(); } }
+    public static void main(String[] args) { use(); }
+}
+@NullUnmarked class Old {
+    static void put() { Object none = null; Main.value = new Object(); }
+}
+"#,
+    )
+    .expect("source writes");
+    let out = compile(&[source], &[]);
+    let refused = || {
+        brolgac::check_reachable_program_bytes_with_stdlib(
+            &binaries(out.path()),
+            stdlib_classes(),
+            "Main",
+        )
+        .expect("check runs")
+        .format_text()
+        .contains("NullDereference")
+    };
+    assert!(!refused(), "the new object is stored");
+    // The null stays on the stack, and the constructor takes the only reference to the object.
+    for taken in [Astore_0, Dup] {
+        replace_first_instruction(out.path(), "Old", "put", "()V", taken, &[Nop]);
+    }
+    assert!(refused(), "null is stored");
 }
 
 #[test]
@@ -2656,7 +2921,7 @@ fn a_finding_says_what_ended_what_was_known_about_the_field() {
     }
     let dir = TempDir::new().expect("source folder");
     let source = dir.path().join("Main.java");
-    fs::write(&source, format!("import org.jspecify.annotations.*;\n@NullMarked public class Main{{@Nullable String value;final Object lock=new Object();static int zero;static void noop(){{}}static class Init{{static int n=1;}}static class Late{{static int n=1;}}{classes}\n{methods}}}")).expect("source writes");
+    fs::write(&source, format!("import org.jspecify.annotations.*;\n@NullMarked public class Main{{@Nullable String value;final Object lock=new Object();static int zero;static void noop(){{if(zero==1)new Main().value=null;}}static int one(){{noop();return 1;}}static class Init{{static int n=one();}}static class Late{{static int n=one();}}{classes}\n{methods}}}")).expect("source writes");
     let out = compile(&[source], &[]);
     let report = check_whole(&binaries(out.path()), &[""]).expect("check runs");
     let main = report
@@ -2690,5 +2955,519 @@ fn a_finding_says_what_ended_what_was_known_about_the_field() {
                 None => assert!(!origin.contains("may have changed"), "{name}: {origin}"),
             }
         }
+    }
+}
+
+/// The methods of `tests/fixtures/findings/NullIdioms.java` that the check refuses, and why.
+/// Every other method is accepted.
+const REFUSED_IDIOMS: &[(&str, &str)] = &[
+    // The value can be null.
+    ("assertion", "only an `assert` tests the parameter"),
+    ("exceptionMessage", "`getMessage()` may give null"),
+    ("property", "`System.getProperty` may give null"),
+    ("resource", "`getResourceAsStream` may give null"),
+    // Safe, and not yet known to be.
+    (
+        "loopOverKeys",
+        "`println` in the body of the walk may change a collection",
+    ),
+    // Not a goal of #1115.
+    (
+        "streamFilterGetter",
+        "a stream's filter says nothing of what its getter gives next",
+    ),
+];
+
+/// What the check refuses of the same methods besides, in a program that starts a thread.
+const REFUSED_WITH_A_THREAD: &[(&str, &str)] = &[];
+
+#[test]
+fn the_everyday_idioms_are_accepted_or_refused_as_listed() {
+    let source = workspace_root().join("tests/fixtures/findings/NullIdioms.java");
+    refused_idioms_are(&source, REFUSED_IDIOMS);
+}
+
+#[test]
+fn the_everyday_idioms_in_a_program_with_a_thread_are_accepted_or_refused_as_listed() {
+    let text = fs::read_to_string(workspace_root().join("tests/fixtures/findings/NullIdioms.java"))
+        .expect("the fixture reads");
+    let quit = "if (args.length < 99) return;";
+    assert!(text.contains(quit), "`main` returns before its calls");
+    let dir = TempDir::new().expect("source folder");
+    let source = dir.path().join("NullIdioms.java");
+    let started = format!("new Thread(() -> {{}}).start();\n        {quit}");
+    fs::write(&source, text.replace(quit, &started)).expect("source writes");
+    refused_idioms_are(&source, &[REFUSED_IDIOMS, REFUSED_WITH_A_THREAD].concat());
+}
+
+fn refused_idioms_are(source: &Path, listed: &[(&str, &str)]) {
+    let out = compile(&[source.to_owned()], &[]);
+    let whole = brolgac::check_whole_program_with_packages(
+        &binaries(out.path()),
+        stdlib_classes(),
+        Some(&[String::new()]),
+    )
+    .expect("check runs");
+    let reachable = brolgac::check_reachable_program_bytes_with_stdlib(
+        &binaries(out.path()),
+        stdlib_classes(),
+        "NullIdioms",
+    )
+    .expect("check runs");
+    let expected: BTreeSet<String> = listed.iter().map(|r| r.0.to_owned()).collect();
+    for (mode, report) in [("whole", whole), ("reachable", reachable)] {
+        let refused: BTreeSet<String> = report
+            .program_classes
+            .iter()
+            .flat_map(|c| &c.methods)
+            .filter(|m| {
+                m.findings.iter().any(|f| {
+                    matches!(
+                        f.kind,
+                        brolga_frontend::FindingKind::NullDereference { .. }
+                            | brolga_frontend::FindingKind::NullForNonNull { .. }
+                    )
+                })
+            })
+            .map(|m| {
+                // A lambda's finding belongs to the method that declares it.
+                m.name
+                    .strip_prefix("lambda$")
+                    .and_then(|n| n.split('$').next())
+                    .unwrap_or(&m.name)
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(refused, expected, "{mode}: {}", report.format_text());
+    }
+}
+
+/// Every method of `calls` tests a field, makes one call and reads the field. Which of them the
+/// check refuses, where `rest` is more of the class's members.
+fn refused_after_calls(rest: &str, calls: &[(&str, &str)]) -> BTreeSet<String> {
+    let methods: String = calls
+        .iter()
+        .map(|(name, call)| format!("void {name}(){{if(value!=null){{{call}value.length();}}}}\n"))
+        .collect();
+    let dir = TempDir::new().expect("source folder");
+    let source = dir.path().join("Main.java");
+    fs::write(
+        &source,
+        format!(
+            "import java.lang.foreign.*;import java.lang.invoke.MethodHandle;import org.jspecify.annotations.*;\n@NullMarked public class Main{{@Nullable String value;@Nullable String other;static void quiet(){{}}\n{rest}\n{methods}}}"
+        ),
+    )
+    .expect("source writes");
+    let out = compile(&[source], &[]);
+    let report = brolgac::check_whole_program_with_packages(
+        &binaries(out.path()),
+        stdlib_classes(),
+        Some(&[String::new()]),
+    )
+    .expect("check runs");
+    report
+        .program_classes
+        .iter()
+        .filter(|c| c.class == "Main")
+        .flat_map(|c| &c.methods)
+        .filter(|m| calls.iter().any(|(name, _)| m.name == *name))
+        .filter(|m| !m.findings.is_empty())
+        .map(|m| m.name.clone())
+        .collect()
+}
+
+fn names(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|&n| n.to_owned()).collect()
+}
+
+#[test]
+fn a_field_test_ends_at_the_calls_that_can_write_the_field() {
+    // As many fields as one method's set holds, and one more.
+    let fields: String = (0..257).map(|i| format!("int f{i};")).collect();
+    let store = |n: usize| (0..n).map(|i| format!("f{i}=1;")).collect::<String>();
+    let rest = format!(
+        "{fields} void most(){{{}}} void more(){{{}}}
+         void writesOther(){{other=null;}} void writes(){{value=null;}}
+         interface Listener{{void on();}} @Nullable Listener listener;
+         static int c() throws Throwable {{
+             MethodHandle h=Linker.nativeLinker().downcallHandle(Linker.nativeLinker().defaultLookup().find(\"abs\").orElseThrow(),FunctionDescriptor.of(ValueLayout.JAVA_INT,ValueLayout.JAVA_INT));
+             return (int)h.invokeExact(1);
+         }}
+         static void foreign(){{try{{c();}}catch(Throwable t){{}}}}
+         volatile boolean flag; void readsVolatile(){{boolean b=flag;}} synchronized void locked(){{}}
+         void block(){{synchronized(this){{}}}}
+         static void reads(){{try{{new java.io.FileInputStream(\"f\").read();}}catch(java.io.IOException e){{}}}}
+         Thread spare=new Thread(); void startsSpare(){{spare.start();}}",
+        store(256),
+        store(257),
+    );
+    let calls = [
+        ("afterQuiet", "quiet();"),
+        ("afterOther", "writesOther();"),
+        ("afterWrite", "writes();"),
+        ("afterMost", "most();"),
+        ("afterMore", "more();"),
+        ("afterForeign", "foreign();"),
+        (
+            "afterUnseen",
+            "java.util.Objects.requireNonNull(listener).on();",
+        ),
+        ("afterVolatile", "readsVolatile();"),
+        ("afterLocked", "locked();"),
+        ("afterPrint", "System.out.println(\"a\");"),
+        ("afterBlock", "block();"),
+        ("afterYield", "Thread.yield();"),
+        ("afterStart", "startsSpare();"),
+        ("afterRead", "reads();"),
+    ];
+    assert_eq!(
+        refused_after_calls(&rest, &calls),
+        names(&["afterWrite", "afterMore", "afterForeign", "afterUnseen"])
+    );
+    // A second thread that writes another field ends no more tests of this one.
+    let idle = format!("{rest} static void start(Main m){{new Thread(()->m.other=null).start();}}");
+    assert_eq!(
+        refused_after_calls(&idle, &calls),
+        names(&["afterWrite", "afterMore", "afterForeign", "afterUnseen",])
+    );
+    // With one that writes this field, whatever can let it run or hand over to it ends the
+    // test too.
+    let threaded =
+        format!("{rest} static void start(Main m){{new Thread(()->m.value=null).start();}}");
+    assert_eq!(
+        refused_after_calls(&threaded, &calls),
+        names(&[
+            "afterWrite",
+            "afterMore",
+            "afterForeign",
+            "afterUnseen",
+            "afterVolatile",
+            "afterLocked",
+            "afterPrint",
+            "afterBlock",
+            "afterYield",
+            "afterStart",
+            "afterRead",
+        ])
+    );
+    // A shutdown hook can run as any method of the program begins.
+    let hooked = format!(
+        "{rest} static void hook(Main m){{Runtime.getRuntime().addShutdownHook(new Thread(()->m.value=null));}}"
+    );
+    let refused = refused_after_calls(&hooked, &calls);
+    for name in ["afterQuiet", "afterOther", "afterMost"] {
+        assert!(refused.contains(name), "{name}: {refused:?}");
+    }
+}
+
+/// Whether the check refuses `text`, the source of class `name`, with the program it needs
+/// around it in `others`.
+fn refuses(name: &str, text: &str) -> bool {
+    refuses_as(name, text, false)
+}
+
+/// The same for a program that starts at `name`'s `main`, so that nothing calls it from outside.
+fn refuses_from_main(name: &str, text: &str) -> bool {
+    refuses_as(name, text, true)
+}
+
+fn refuses_as(name: &str, text: &str, from_main: bool) -> bool {
+    let dir = TempDir::new().expect("source folder");
+    let source = dir.path().join(format!("{name}.java"));
+    fs::write(&source, format!("import java.util.*;import java.util.concurrent.*;import java.util.function.*;import java.lang.invoke.*;import org.jspecify.annotations.*;\n{text}"))
+        .expect("source writes");
+    let out = compile(&[source], &[]);
+    let report = if from_main {
+        brolgac::check_reachable_program_bytes_with_stdlib(
+            &binaries(out.path()),
+            stdlib_classes(),
+            name,
+        )
+    } else {
+        brolgac::check_whole_program_with_packages(
+            &binaries(out.path()),
+            stdlib_classes(),
+            Some(&[String::new()]),
+        )
+    }
+    .expect("check runs");
+    report
+        .program_classes
+        .iter()
+        .flat_map(|c| &c.methods)
+        .any(|m| !m.findings.is_empty())
+}
+
+#[test]
+fn a_null_that_needs_a_program_of_its_own_shape_is_refused() {
+    // The entry class's initializer runs before `main`, and a thread reads what it writes.
+    assert!(refuses_from_main(
+        "Main",
+        "@NullMarked public class Main {
+           static { Worker.value=\"a\"; new Thread(Worker::run).start();
+             while(!Worker.tested){Thread.yield();} Worker.value=null; Worker.cleared=true; }
+           public static void main(String[] args){} }
+         @NullMarked class Worker { static @Nullable String value; static volatile boolean tested, cleared;
+           static void run(){ if(value!=null){ tested=true; while(!cleared){Thread.yield();} value.length(); } } }"
+    ));
+    // A callback that isn't given, which a method of the library calls.
+    assert!(refuses(
+        "Main",
+        "@NullMarked public class Main { @Nullable String value;
+           public void run(Consumer<String> c){ if(value!=null){ List.of(\"a\").forEach(c); value.length(); } } }"
+    ));
+    // A map whose methods another thread can run between two of them.
+    assert!(refuses(
+        "Main",
+        "@NullMarked public class Main { static final Map<String,String> map=new Hashtable<>();
+           static void read(String k){ if(map.containsKey(k)){map.get(k).length();} }
+           public static void main(String[] args){ new Thread(()->map.remove(\"a\")).start(); read(\"a\"); } }"
+    ));
+    // A blocking queue that the library makes.
+    assert!(refuses(
+        "Main",
+        "@NullMarked public class Main { final Queue<Runnable> queue; Main(Queue<Runnable> q){queue=q;}
+           void drainOne(){ if(!queue.isEmpty()){queue.poll().run();} }
+           public static void main(String[] args){ var pool=(ThreadPoolExecutor)Executors.newFixedThreadPool(1);
+             new Main(pool.getQueue()).drainOne(); pool.shutdown(); } }"
+    ));
+    // More repeated accessors than the check has room for leave a field its room.
+    let nine: String = (0..9).map(|i| format!("int f{i},")).collect();
+    let calls: String = (0..9).map(|i| format!("n+=d.f{i}()+d.f{i}();")).collect();
+    assert!(!refuses(
+        "Main",
+        &format!(
+            "@NullMarked public class Main {{ record Many({nine} int last){{}} @Nullable String value;
+               int run(Many d,int a,int b,int c){{ int n=0; {calls} if(value!=null){{n+=value.length();}} return n; }}
+               public static void main(String[] args){{}} }}"
+        )
+    ));
+    // The lock that each method of a `Hashtable` takes doesn't span two of them, and a caller
+    // that isn't given may use threads.
+    assert!(refuses(
+        "Main",
+        "@NullMarked public class Main { static final Map<String,String> map=new Hashtable<>();
+           static void read(String k){ if(map.containsKey(k)){map.get(k).length();} } }"
+    ));
+    // The value of a `putIfAbsent` replaces the map that was read for it.
+    assert!(refuses_from_main(
+        "Main",
+        "@NullMarked public class Main { static Map<String,Box> map=new HashMap<>();
+           static class Box { Box(){ map=new HashMap<>(); } }
+           static void run(String k){ map.putIfAbsent(k,new Box()); map.get(k).toString(); }
+           public static void main(String[] args){ run(\"a\"); } }"
+    ));
+    // A `VarHandle` stores a map that nothing assigns.
+    assert!(refuses_from_main(
+        "Main",
+        "@NullMarked public class Main {
+           static class Bad extends HashMap<String,String> { @Override public boolean containsKey(Object k){return true;}
+             @Override public @Nullable String get(Object k){return null;} }
+           static final VarHandle MAP; static { try { MAP=MethodHandles.lookup().findVarHandle(Main.class,\"map\",Map.class); }
+             catch(ReflectiveOperationException e){throw new ExceptionInInitializerError(e);} }
+           Map<String,String> map=new HashMap<>();
+           void read(String k){ MAP.set(this,new Bad()); if(map.containsKey(k)){map.get(k).length();} }
+           public static void main(String[] args){ new Main().read(\"a\"); } }"
+    ));
+    // Elements of an array, accessed in modes that order memory, hand a write over.
+    assert!(refuses_from_main(
+        "Main",
+        "@NullMarked public class Main { static @Nullable String value; static final boolean[] flags=new boolean[2];
+           static final VarHandle F=MethodHandles.arrayElementVarHandle(boolean[].class);
+           public static void main(String[] args){ value=\"a\";
+             new Thread(()->{ while(!(boolean)F.getAcquire(flags,0)){Thread.onSpinWait();} value=null; F.setRelease(flags,1,true); }).start();
+             if(value!=null){ F.setRelease(flags,0,true); while(!(boolean)F.getAcquire(flags,1)){} value.length(); } } }"
+    ));
+    // Concurrent queues hand a write over, also where they are declared as `Queue`.
+    assert!(refuses_from_main(
+        "Main",
+        "@NullMarked public class Main { static @Nullable String value;
+           public static void main(String[] args){ value=\"a\";
+             Queue<String> go=new ConcurrentLinkedQueue<>(), back=new ConcurrentLinkedQueue<>();
+             new Thread(()->{ while(go.isEmpty()){Thread.onSpinWait();} value=null; back.add(\"a\"); }).start();
+             if(value!=null){ go.add(\"a\"); while(back.isEmpty()){} value.length(); } } }"
+    ));
+    // Without a `main`, code that isn't given can set a field that isn't private to null.
+    assert!(refuses(
+        "Main",
+        "@NullMarked public class Main { public @Nullable String value=\"a\";
+           public void use(Runnable r){ if(value!=null){ r.run(); value.length(); } } }"
+    ));
+    assert!(!refuses(
+        "Main",
+        "@NullMarked public class Main { private @Nullable String value=\"a\";
+           public void use(Runnable r){ if(value!=null){ r.run(); value.length(); } } }"
+    ));
+    // A reference queue hands a write over, without a lock or a `volatile` field.
+    assert!(refuses_from_main(
+        "Main",
+        "@NullMarked public class Main { static @Nullable String value;
+           public static void main(String[] args){ var go=new java.lang.ref.ReferenceQueue<Object>(); var back=new java.lang.ref.ReferenceQueue<Object>();
+             var first=new java.lang.ref.WeakReference<Object>(new Object(),go); var second=new java.lang.ref.WeakReference<Object>(new Object(),back);
+             value=\"a\";
+             new Thread(()->{ while(go.poll()==null){Thread.onSpinWait();} value=null; second.enqueue(); }).start();
+             if(value!=null){ first.enqueue(); while(back.poll()==null){} value.length(); } } }"
+    ));
+    // A callback that isn't given is called through a supertype of what a method takes.
+    assert!(refuses(
+        "Main",
+        "@NullMarked public class Main { interface Action extends Consumer<String> {}
+           private @Nullable String value=\"a\"; public void forget(){value=null;}
+           public void run(Action action){ if(value!=null){ List.of(\"a\").forEach(action); value.length(); } } }"
+    ));
+    // The same shapes without what makes them unsafe.
+    assert!(!refuses(
+        "Main",
+        "@NullMarked public class Main { static final Map<String,String> map=new HashMap<>();
+           static void read(String k){ if(map.containsKey(k)){map.get(k).length();} }
+           public static void main(String[] args){ new Thread(()->{}).start(); read(\"a\"); } }"
+    ));
+}
+
+/// Each method reads a collection that it asked first. Which of them the check refuses, where
+/// `extra` is more of the class's members.
+fn refused_reads(extra: &str) -> BTreeSet<String> {
+    let dir = TempDir::new().expect("source folder");
+    let source = dir.path().join("Main.java");
+    let members = r#"
+        final Map<String,String> map=new HashMap<>(); Map<String,String> other=new HashMap<>();
+        final Map<String,@Nullable String> holes=new HashMap<>();
+        final Deque<String> queue=new ArrayDeque<>(); final Deque<@Nullable String> gaps=new LinkedList<>();
+        Map<String,String> given;
+        Main(Map<String,String> given){this.given=given;}
+        static void quiet(){} static void use(String s){s.length();}
+        void drop(String k){map.remove(k);}
+        void guard(String k){if(!map.containsKey(k))return;quiet();use(map.get(k));}
+        void walk(){int n=0;for(String k:map.keySet()){n+=map.get(k).length();}}
+        void peeked(){if(!queue.isEmpty()){use(queue.peek());use(queue.peek());}}
+        void put(String k){map.putIfAbsent(k,"v");use(map.get(k));}
+        void nullableValue(String k){if(holes.containsKey(k))use(holes.get(k));}
+        void nullableElement(){if(!gaps.isEmpty())use(gaps.peek());}
+        void undeclared(String k){if(given.containsKey(k))use(given.get(k));}
+        void local(Map<String,String> m,String k){if(m.containsKey(k))use(m.get(k));}
+        void otherKey(String k,String j){if(map.containsKey(k))use(map.get(j));}
+        void otherMap(String k){if(map.containsKey(k))use(other.get(k));}
+        void newKey(String k){if(map.containsKey(k)){k="b";use(map.get(k));}}
+        void removed(String k){if(map.containsKey(k)){drop(k);use(map.get(k));}}
+        void cleared(String k){if(other.containsKey(k)){other.clear();use(other.get(k));}}
+        void replaced(String k){if(other.containsKey(k)){other=new HashMap<>();use(other.get(k));}}
+        void oneWay(String k,boolean b){if(b||map.containsKey(k))use(map.get(k));}
+        void caught(String k){if(map.containsKey(k)){try{drop(k);throw new RuntimeException();}catch(RuntimeException e){use(map.get(k));}}}
+        void locked(String k){if(map.containsKey(k)){synchronized(this){use(map.get(k));}}}
+        void afterwards(String k){if(map.containsKey(k)){quiet();}use(map.get(k));}
+        void maybePut(String k,@Nullable String v){map.putIfAbsent(k,v);use(map.get(k));}
+        void walkRemoving(){for(String k:map.keySet()){drop(k);use(map.get(k));}}
+        void walkOther(){for(String k:map.keySet()){use(other.get(k));}}
+        void polled(){if(!queue.isEmpty()){use(queue.poll());use(queue.poll());}}
+        void empty(){if(queue.isEmpty())use(queue.peek());}
+    "#;
+    fs::write(
+        &source,
+        format!(
+            "import java.util.*;import org.jspecify.annotations.*;\n@NullMarked public class Main{{{members}{extra}}}"
+        ),
+    )
+    .expect("source writes");
+    let out = compile(&[source], &[]);
+    let report = brolgac::check_whole_program_with_packages(
+        &binaries(out.path()),
+        stdlib_classes(),
+        Some(&[String::new()]),
+    )
+    .expect("check runs");
+    report
+        .program_classes
+        .iter()
+        .filter(|c| c.class == "Main")
+        .flat_map(|c| &c.methods)
+        .filter(|m| {
+            m.findings.iter().any(|f| {
+                matches!(
+                    f.kind,
+                    brolga_frontend::FindingKind::NullDereference { .. }
+                        | brolga_frontend::FindingKind::NullForNonNull { .. }
+                )
+            })
+        })
+        .map(|m| m.name.clone())
+        .collect()
+}
+
+#[test]
+fn a_read_of_a_collection_gives_a_value_after_the_method_asked_it() {
+    let refused = [
+        "nullableValue",
+        "nullableElement",
+        "undeclared",
+        "local",
+        "otherKey",
+        "otherMap",
+        "newKey",
+        "removed",
+        "cleared",
+        "replaced",
+        "oneWay",
+        "afterwards",
+        "caught",
+        "locked",
+        "maybePut",
+        "walkRemoving",
+        "walkOther",
+        "polled",
+        "empty",
+    ];
+    // `undeclared` holds a field whose stores aren't new collections, which matters only where
+    // the program makes a collection that changes by itself.
+    let mut plain = names(&refused);
+    plain.remove("undeclared");
+    assert_eq!(refused_reads(""), plain);
+    let concurrent = "static Object made(){return new java.util.concurrent.ConcurrentHashMap<>();}";
+    assert_eq!(refused_reads(concurrent), names(&refused));
+    let weak = "static Object made(){return new WeakHashMap<>();}";
+    assert_eq!(refused_reads(weak), names(&refused));
+    // A map of the program's own could be in a field that something else than a new collection
+    // of the library's is stored in, which `given` is.
+    let own = "static final class Odd extends HashMap<String,String>{}";
+    assert_eq!(refused_reads(own), names(&refused));
+    let anonymous = "Map<String,String> odd=new HashMap<>(){};
+        void anonymousMap(String k){if(odd.containsKey(k))use(odd.get(k));}";
+    let mut more = names(&refused);
+    more.insert("anonymousMap".to_owned());
+    assert_eq!(refused_reads(anonymous), more);
+}
+
+// Check mode carries on past a method that fails to lift. The call that may select it is one of
+// which nothing is known.
+#[test]
+fn a_method_that_fails_to_lift_behind_a_dispatch_is_a_call_of_which_nothing_is_known() {
+    let dir = TempDir::new().expect("source folder");
+    let source = dir.path().join("Main.java");
+    fs::write(&source, "import java.lang.invoke.MethodHandles;import org.jspecify.annotations.*;@NullMarked public class Main{@Nullable String value;static Object make(MethodHandles.Lookup l,String n,Class<?> t){return n;}static class Base{void act(){}}static final class Odd extends Base{@Override void act(){String made=\"MARK\";}}void use(Base b){if(value!=null){b.act();value.length();}}void forget(){value=null;}public static void main(String[] args){new Main().use(args.length>0?new Base():new Odd());}}").expect("source writes");
+    let out = compile(&[source], &[]);
+    let file = out.path().join("Main$Odd.class");
+    let bytes = fs::read(&file).expect("class reads");
+    let mut class = ClassFile::from_slice(&bytes).expect("class parses");
+    load_a_dynamic_constant(&mut class, "act", "Ljava/lang/String;", true);
+    let mut changed = Vec::new();
+    class.to_bytes(&mut changed).expect("class writes");
+    fs::write(&file, changed).expect("class replaces");
+    let whole = brolgac::check_whole_program_with_packages(
+        &binaries(out.path()),
+        stdlib_classes(),
+        Some(&[String::new()]),
+    )
+    .expect("check runs");
+    let reachable = brolgac::check_reachable_program_bytes_with_stdlib(
+        &binaries(out.path()),
+        stdlib_classes(),
+        "Main",
+    )
+    .expect("check runs");
+    for report in [whole, reachable] {
+        let text = report.format_text();
+        assert!(
+            text.contains("a call may have changed the field after its null test"),
+            "{text}"
+        );
     }
 }

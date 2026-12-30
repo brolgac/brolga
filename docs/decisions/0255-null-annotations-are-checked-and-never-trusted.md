@@ -11,7 +11,14 @@ brolgac reads the JSpecify annotations `@NullMarked`, `@NullUnmarked`, `@Nullabl
 - **The mark is the switch, and an error is the default.** `@NullMarked` on the project's code turns the check on. The project file can turn the errors into warnings or switch the check off, for code that carries marks nobody checked before. The error message names the setting. The command line has none, because it would decide whether a program builds (principle 1).
 - **Only the project's own packages are judged.** A library's marks say what its methods take and return, and the project's code is checked against them. The library's own code isn't judged.
 - **Rules over one method at a time decide, before the optimizer.** So no build setting changes a verdict (principle 1). A value is non-null when it was created, tested or declared so on every path to its use.
-- **A test of a field counts until the next call.** For a `final` field it counts for good. For any other field it ends at the next call, at a write to that field, at the start of a `synchronized` or `catch` block, and at the first use of a class, because each of these can run code that sets the field to null. A superclass of the method's own class is in use already, so using it ends nothing, unless its static initializer calls a method or touches another class's static field. The end of a `synchronized` block doesn't end it: brolga doesn't switch to another thread there. The owner agreed to this on 2026-12-28. A first version counted tests of local variables only, and in libraries most of its findings were in safe code.
+- **A test of a field counts until something may set the field to null.** For a `final` field it counts for good, and also for one that nothing in the program sets to null. Without a `main` that second rule holds only for `private` fields whose nest is given completely. For any other field it ends:
+  - at a write that may store null, and at the start of a `synchronized` or `catch` block. It doesn't end where a `synchronized` block ends, because brolga doesn't switch to another thread there.
+  - at a call, or the first use of a class, that may set the field to null. brolgac sees the whole program, so it looks up what everything reachable from there stores. A call into C, one of which nothing is known, and one that can write more than 256 fields count as setting every field to null.
+  - with threads, also at a call that lets another thread run or can show what another thread wrote, if code of another thread may set that field to null. Such calls are those that wait or take a lock, `volatile` accesses, everything in `java.util.concurrent`, a `VarHandle` in any mode but `get` and `set`, and `Thread` methods such as `isAlive` and `isInterrupted`. A `volatile` field also loses its test when the method reads another `volatile` field.
+  - A field that another thread writes without synchronization may keep its test.
+- **Two more ways to read a field count like the field itself.** One is a method that only returns a `final` field and can't be overridden, such as a record's accessor. The other is a field that was just given what a library method returned, which is treated like a local variable with the same value.
+- **A collection's answer counts.** After `containsKey` or `putIfAbsent`, and in a walk over `keySet()`, `get` with the same key gives a value. So do `peek` and `poll` after `isEmpty()` said no. This holds for a library collection in a field whose declared contents can't be null, until a call that can change any collection. It relies on keys and comparators that behave as their documentation asks and that do not change the map.
+- **Without a `main`, the given classes are taken to be the whole program.** A call that nothing in them implements counts as writing every field. Inside library code this is so only for types that the checked classes take as a parameter or keep in a field.
 - **Very large methods aren't checked:** those with more than 4,096 bytecode instructions or 128 local variable slots. The check compares all values of a method with each other, and a generated method with 2,000 fields took it 60 seconds.
 - **`--check` counts nothing.** It lists only what would stop a build.
 - **Code without the mark is left alone.** Its values are neither refused nor believed, and they fail at run time as on a JVM.
@@ -47,7 +54,7 @@ As an optimization the annotations are worth little: in five programs, 89 to 98%
 ## What is given up
 
 - Nulls from unmarked code, array elements, library methods without an entry in the list, and inferred generic types aren't noticed.
-- Some safe code is refused, such as a queue polled after `isEmpty()`, or a record whose constructor replaces a null. In the samples above, that's certain for 8 of 28 findings in Guava and for 8 of 41 in jsoup.
+- Some safe code is refused, such as a walk over `keySet()` that prints each value, or a record whose constructor replaces a null. In the samples above, that's certain for 8 of 28 findings in Guava and for 8 of 41 in jsoup.
 - Nothing is reported in a very large method.
 
 ## What would reopen it
@@ -55,3 +62,21 @@ As an optimization the annotations are worth little: in five programs, 89 to 98%
 - Real annotated applications in which most findings are in safe code: then a warning could be the better default.
 - Users who report mostly findings in safe code: then the most common pattern gets a rule.
 - A random-program test that can't notice planted mistakes in the check. Then the rules have nothing that keeps them right.
+
+## Amendment (2026-12-29): everyday Java is accepted
+
+The first version ended every field's test at the next call, and knew no collections. The rules above are the new ones (#1115). The numbers under "Evidence" are from the first version.
+
+| | Before | Now |
+| --- | ---: | ---: |
+| Everyday patterns refused, of 53 in `NullIdioms.java` | 21 | 6 |
+| Findings in Guava 33.8.0 | 134 | 107 |
+| Findings in jsoup 1.24.1 | 198 | 170 |
+| `--check` of Guava without a `main` | 7.7 s | 9.5 s |
+| `--check` of jsoup without a `main` | 3.6 s | 4.9 s |
+
+- **Which stores can't store null** is read off a first pass, in which every store counts as one that may. A second pass then uses what the first has proven. A value counts as non-null where the check knows it, where checked code declares it, and where it is `new`, an array or a constant.
+- **Given up:** a declaration is believed also where Java leaves a field or an array element null for a while. A method that the constructor calls too early can read such a null, and the check doesn't report it.
+- **Of the six patterns still refused,** four use a value that really can be null.
+- **The time** goes mostly into a second pass over the program, which is needed only without a `main`.
+- **The tests** are 3,000 generated safe programs, the generated programs with a mistake, and programs written for each way two reviews found to get a null past the check. Of 56 mistakes planted in the rules, 52 are noticed. The other four remove one of two checks that cover each other.
