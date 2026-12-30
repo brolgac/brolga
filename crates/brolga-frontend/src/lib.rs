@@ -4,6 +4,7 @@ mod access;
 mod bootstrap_check;
 pub mod bundles;
 mod class_version;
+mod collection_facts;
 pub mod descriptor;
 pub mod enum_shape;
 pub mod facts;
@@ -65,6 +66,7 @@ pub use lifter::{
     lift_program, lift_program_for_check, lift_program_lazily,
 };
 pub use linkage::{EmptySlot, SlotError};
+pub use null_flow::{CallWrites, Change, FieldKey, NonNullStores, StoredValues, Writes};
 pub use null_marks::{ClassNullness, CodeStatus, Declared, MethodNullness, NullTables, Nullness};
 pub use null_messages::{NullAction, NullMessage, NullSource};
 pub use resolve::{ResolvedField, ResolvedMethod};

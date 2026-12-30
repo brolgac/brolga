@@ -384,6 +384,19 @@ impl ProgramMetadata {
         self.nests.get(class)?.host.as_deref()
     }
 
+    /// Whether every class that may use `class`'s private members is known. A host that can't be
+    /// loaded lists no members here, though it may where its missing supertype is at hand.
+    pub fn knows_nest_of(&self, class: &str) -> bool {
+        let known = |name: &str| self.class_index.contains_key(name);
+        let host = self.named_nest_host(class).unwrap_or(class);
+        known(host)
+            && !self.unloadable.contains_key(host)
+            && self
+                .nests
+                .get(nest_host_of(&self.nests, class))
+                .is_none_or(|nest| nest.members.iter().all(|member| known(member)))
+    }
+
     /// Whether the two classes are in one nest, so that each may use the other's private members.
     pub(crate) fn nestmates(&self, first: &str, second: &str) -> bool {
         nest_host_of(&self.nests, first) == nest_host_of(&self.nests, second)

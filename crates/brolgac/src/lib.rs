@@ -9,6 +9,7 @@ pub mod classpath;
 pub mod codegen;
 pub mod execution;
 pub mod explain;
+mod field_writes;
 mod host;
 pub mod install;
 #[cfg(feature = "test-jit-cache")]
@@ -926,7 +927,16 @@ fn prepare<'a>(
         if let Some(tables) = lifted.null_tables(Some(&|s| reach.methods.contains(s)), &|c| {
             own.as_ref().is_some_and(|own| own(c))
         })? {
-            let findings = lifted.null_findings(&tables, &|s| reach.methods.contains(s));
+            let writes = field_writes::analyze(
+                ctx,
+                lifted,
+                &layout,
+                &reach,
+                false,
+                &|class| tables.classes.contains_key(class),
+                &|writes| lifted.stored_values(&tables, writes, &|s| reach.methods.contains(s)),
+            );
+            let findings = lifted.null_findings(&tables, &writes, &|s| reach.methods.contains(s));
             if opt_config.null_safety.level == project::NullSafetyLevel::Error
                 && !findings.is_empty()
             {

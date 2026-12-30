@@ -1678,6 +1678,8 @@ fn lazy_init_clinits(
 pub(crate) struct DispatchTargets {
     pub(crate) compiled: Vec<usize>,
     pub(crate) runtime: Vec<String>,
+    /// Whether a target has no function, in a module that may lack some.
+    pub(crate) missing: bool,
 }
 
 pub(crate) struct DispatchResolver<'a> {
@@ -1687,6 +1689,8 @@ pub(crate) struct DispatchResolver<'a> {
     sym_to_id: &'a FxHashMap<String, usize>,
     vtable_cache: FxHashMap<(String, usize), DispatchTargets>,
     itable_cache: FxHashMap<(String, u32, usize), DispatchTargets>,
+    /// Whether a method that failed to lift may be a target. A build has none.
+    pub(crate) partial: bool,
 }
 
 impl<'a> DispatchResolver<'a> {
@@ -1704,6 +1708,7 @@ impl<'a> DispatchResolver<'a> {
             sym_to_id,
             vtable_cache: FxHashMap::default(),
             itable_cache: FxHashMap::default(),
+            partial: false,
         }
     }
 
@@ -1716,6 +1721,7 @@ impl<'a> DispatchResolver<'a> {
         let mut seen_compiled = FxHashSet::default();
         let mut runtime = Vec::new();
         let mut seen_runtime = FxHashSet::default();
+        let mut missing = false;
 
         for cls in self.instantiated {
             if !self.metadata.is_subtype(cls, receiver) {
@@ -1739,15 +1745,24 @@ impl<'a> DispatchResolver<'a> {
                     runtime.push(sym.clone());
                 }
             } else {
-                let &id = self.sym_to_id.get(sym).unwrap_or_else(|| {
-                    panic!("vtable target `{sym}` on `{cls}` missing from compiled module")
-                });
+                let Some(&id) = self.sym_to_id.get(sym) else {
+                    assert!(
+                        self.partial,
+                        "vtable target `{sym}` on `{cls}` missing from compiled module"
+                    );
+                    missing = true;
+                    continue;
+                };
                 if seen_compiled.insert(id) {
                     compiled.push(id);
                 }
             }
         }
-        let res = DispatchTargets { compiled, runtime };
+        let res = DispatchTargets {
+            compiled,
+            runtime,
+            missing,
+        };
         self.vtable_cache.insert(key, res.clone());
         res
     }
@@ -1766,6 +1781,7 @@ impl<'a> DispatchResolver<'a> {
         let mut seen_compiled = FxHashSet::default();
         let mut runtime = Vec::new();
         let mut seen_runtime = FxHashSet::default();
+        let mut missing = false;
 
         for cls in self.instantiated {
             if !self.metadata.is_subtype(cls, interface) {
@@ -1788,15 +1804,24 @@ impl<'a> DispatchResolver<'a> {
                     runtime.push(sym.clone());
                 }
             } else {
-                let &id = self.sym_to_id.get(sym).unwrap_or_else(|| {
-                    panic!("itable target `{sym}` on `{cls}` missing from compiled module")
-                });
+                let Some(&id) = self.sym_to_id.get(sym) else {
+                    assert!(
+                        self.partial,
+                        "itable target `{sym}` on `{cls}` missing from compiled module"
+                    );
+                    missing = true;
+                    continue;
+                };
                 if seen_compiled.insert(id) {
                     compiled.push(id);
                 }
             }
         }
-        let res = DispatchTargets { compiled, runtime };
+        let res = DispatchTargets {
+            compiled,
+            runtime,
+            missing,
+        };
         self.itable_cache.insert(key, res.clone());
         res
     }

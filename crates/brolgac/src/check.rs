@@ -637,19 +637,51 @@ fn check_program(
             &|class| own.as_ref().is_some_and(|own| own(class)),
         )?
     };
-    let null_findings = null_tables.as_ref().map_or_else(Vec::new, |tables| {
-        lifted.null_findings(tables, &|s| {
-            reached_symbol.as_ref().is_none_or(|reached| reached(s))
-        })
-    });
-    lifted.release_class_files();
-    let is_library = lifted.library_classes();
+    // Which fields the program's calls write is read off the lifted program, before it is
+    // lowered. Classes without a `main` have to be lifted again for it.
+    let checked = |class: &str| {
+        null_tables
+            .as_ref()
+            .is_some_and(|tables| tables.classes.contains_key(class))
+    };
+    let writes = reach
+        .as_ref()
+        .zip(null_tables.as_ref())
+        .map(|(reach, tables)| {
+            let stored = |writes: &brolga_frontend::CallWrites| {
+                lifted.stored_values(tables, writes, &|s| reach.methods.contains(s))
+            };
+            crate::field_writes::analyze(&ctx, &lifted, &layout, reach, false, &checked, &stored)
+        });
     let native_dispatch = match entry_class {
         // Reachability analysis reports these for the calls it reaches.
         Some(_) => Vec::new(),
-        None => reach::native_dispatch_findings(&ctx, &lifted, &layout, &is_library),
+        None => reach::native_dispatch_findings(&ctx, &lifted, &layout, lifted.library_classes()),
     };
     let lowering_findings = lower_java_to_jrt_for_check(&mut ctx, &lifted, layout, reach.as_ref())?;
+    let null_findings = match &null_tables {
+        None => Vec::new(),
+        Some(tables) => {
+            let writes = match writes {
+                Some(writes) => writes,
+                None => {
+                    // The first lifted program is finished with, so that there's one at a time.
+                    drop(ctx);
+                    crate::field_writes::of_library(
+                        program_binaries,
+                        stdlib_binaries,
+                        &checked,
+                        tables,
+                    )?
+                }
+            };
+            lifted.null_findings(tables, &writes, &|s| {
+                reached_symbol.as_ref().is_none_or(|reached| reached(s))
+            })
+        }
+    };
+    lifted.release_class_files();
+    let is_library = lifted.library_classes();
 
     let reached = reach.as_ref().map(|reach| &reach.methods);
     let mut all_findings: Vec<Finding> = reached_failures(&lifted, reached)

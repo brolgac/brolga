@@ -102,7 +102,7 @@ pub(crate) fn mark_cannot_switch(ctx: &Context, func: FuncOp) {
 
 /// Something whose running can switch tasks.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum Node {
+pub(crate) enum Node {
     /// A compiled function, by its position in the module.
     Function(usize),
     /// A runtime function and the Java code it calls back into.
@@ -121,11 +121,15 @@ enum Node {
 }
 
 #[derive(Default)]
-struct Graph {
-    nodes: Vec<Node>,
+pub(crate) struct Graph {
+    pub(crate) nodes: Vec<Node>,
     ids: FxHashMap<Node, usize>,
     /// The nodes with an edge to each node.
-    callers: Vec<Vec<usize>>,
+    pub(crate) callers: Vec<Vec<usize>>,
+    /// The nodes that switch by themselves, whatever they reach.
+    pub(crate) itself: Vec<bool>,
+    /// The nodes that run something of which nothing is known.
+    pub(crate) unknown: Vec<bool>,
     /// Nodes that can switch: first the ones that do so themselves, then what reaches them.
     switching: Vec<bool>,
     worklist: Vec<usize>,
@@ -141,7 +145,12 @@ impl Graph {
         self.nodes.push(node);
         self.callers.push(Vec::new());
         self.switching.push(false);
+        self.unknown.push(false);
         id
+    }
+
+    pub(crate) fn id(&self, node: &Node) -> Option<usize> {
+        self.ids.get(node).copied()
     }
 
     fn edge(&mut self, from: usize, to: Node) {
@@ -165,7 +174,7 @@ impl Graph {
     }
 }
 
-struct Analysis<'a> {
+pub(crate) struct Analysis<'a> {
     ctx: &'a Context,
     metadata: &'a ProgramMetadata,
     /// The method of each function, in a program that polls for signals; empty otherwise.
@@ -176,18 +185,21 @@ struct Analysis<'a> {
     /// Whether the program calls [`brolga_rt::task_entries`], whose reads, writes and opens
     /// switch when they wait.
     io_switches: bool,
-    reach: &'a Reachability,
-    funcs: Vec<FuncOp>,
-    sym_to_id: &'a FxHashMap<String, usize>,
+    /// Whether a class is initialized when it is first used, by a guard.
+    lazy: &'a dyn Fn(&str) -> bool,
+    pub(crate) funcs: Vec<FuncOp>,
+    pub(crate) sym_to_id: &'a FxHashMap<String, usize>,
     callable: CallableFuncs<'a>,
     resolver: DispatchResolver<'a>,
-    graph: Graph,
+    pub(crate) graph: Graph,
 }
 
 /// What one op runs.
-enum Runs {
-    /// The op switches by itself, or nothing is known of what it runs.
+pub(crate) enum Runs {
+    /// The op switches by itself.
     Switch,
+    /// Nothing is known of what the op runs.
+    Unknown,
     /// The code of these nodes, if any.
     Nodes(Vec<Node>),
 }
@@ -201,7 +213,7 @@ pub(crate) fn mark(
     layout: &ProgramLayout,
     reach: &Reachability,
 ) {
-    with_analysis(
+    with_reach(
         ctx,
         module,
         metadata,
@@ -228,7 +240,7 @@ pub(crate) fn switching_calls(
     layout: &ProgramLayout,
     reach: &Reachability,
 ) -> BTreeMap<String, Vec<String>> {
-    with_analysis(
+    with_reach(
         ctx,
         module,
         metadata,
@@ -247,7 +259,7 @@ pub(crate) fn switching_calls(
                     for op in block.deref(ctx).iter(ctx) {
                         let switches = !never_switches(ctx, op)
                             && match analysis.runs(op) {
-                                Runs::Switch => true,
+                                Runs::Switch | Runs::Unknown => true,
                                 Runs::Nodes(nodes) => {
                                     nodes.iter().any(|n| graph.switching[graph.ids[n]])
                                 }
@@ -278,14 +290,51 @@ fn call_name(ctx: &Context, op: Ptr<Operation>) -> String {
     }
 }
 
-/// Gives `read` the finished graph of `module`.
-fn with_analysis<R>(
+/// Gives `read` the finished graph of `module`, pruned to what `reach` reaches.
+fn with_reach<R>(
     ctx: &Context,
     module: ModuleOp,
     metadata: &ProgramMetadata,
     func_methods: &FxHashMap<String, MethodId>,
     layout: &ProgramLayout,
     reach: &Reachability,
+    read: impl FnOnce(&Analysis<'_>) -> R,
+) -> R {
+    let mut instantiated: Vec<String> = reach.instantiated.iter().cloned().collect();
+    instantiated.sort_unstable();
+    let has = |runner: &str| reach.methods.contains(runner);
+    let polls = has(&crate::shutdown::RUNNER_SYMBOL);
+    let shape = Shape {
+        instantiated,
+        lazy: &|class| reach.class_init.is_lazy(class),
+        polls,
+        io_switches: !polls && has(&crate::tasks::RUNNER_SYMBOL),
+        partial: false,
+    };
+    with_analysis(ctx, module, metadata, func_methods, layout, shape, read)
+}
+
+/// What the graph takes the program to be.
+pub(crate) struct Shape<'a> {
+    /// The classes a dispatch can find a receiver of, in order.
+    pub(crate) instantiated: Vec<String>,
+    pub(crate) lazy: &'a dyn Fn(&str) -> bool,
+    /// Whether the program polls for signals.
+    pub(crate) polls: bool,
+    /// Whether a read, write or open that waits lets the other threads run.
+    pub(crate) io_switches: bool,
+    /// Whether methods that failed to lift may be missing from the module.
+    pub(crate) partial: bool,
+}
+
+/// Gives `read` the finished graph of `module`.
+pub(crate) fn with_analysis<R>(
+    ctx: &Context,
+    module: ModuleOp,
+    metadata: &ProgramMetadata,
+    func_methods: &FxHashMap<String, MethodId>,
+    layout: &ProgramLayout,
+    shape: Shape<'_>,
     read: impl FnOnce(&Analysis<'_>) -> R,
 ) -> R {
     let mut funcs = Vec::new();
@@ -301,31 +350,36 @@ fn with_analysis<R>(
     }
     let removed: FxHashSet<String> = FxHashSet::default();
     let no_methods = FxHashMap::default();
-    let waits_switch = defined.contains(crate::shutdown::RUNNER_SYMBOL.as_str());
-    let io_switches = !waits_switch && defined.contains(crate::tasks::RUNNER_SYMBOL.as_str());
+    let Shape {
+        instantiated,
+        lazy,
+        polls: waits_switch,
+        io_switches,
+        partial,
+    } = shape;
     let polling = if waits_switch {
         func_methods
     } else {
         &no_methods
     };
-    let mut instantiated: Vec<String> = reach.instantiated.iter().cloned().collect();
-    instantiated.sort_unstable();
     let layouts = layout.view(metadata);
     let count = funcs.len();
+    let mut resolver = DispatchResolver::new(metadata, layouts, &instantiated, &sym_to_id);
+    resolver.partial = partial;
     let mut analysis = Analysis {
         ctx,
         metadata,
         polling,
         waits_switch,
         io_switches,
-        reach,
+        lazy,
         funcs,
         sym_to_id: &sym_to_id,
         callable: CallableFuncs {
             defined: &defined,
             removed: &removed,
         },
-        resolver: DispatchResolver::new(metadata, layouts, &instantiated, &sym_to_id),
+        resolver,
         graph: Graph::default(),
     };
     for id in 0..count {
@@ -337,6 +391,7 @@ fn with_analysis<R>(
         analysis.expand(next);
         next += 1;
     }
+    analysis.graph.itself.clone_from(&analysis.graph.switching);
     analysis.graph.propagate();
     read(&analysis)
 }
@@ -374,6 +429,10 @@ impl Analysis<'_> {
                 }
                 match self.runs(op) {
                     Runs::Switch => self.graph.switches(id),
+                    Runs::Unknown => {
+                        self.graph.unknown[id] = true;
+                        self.graph.switches(id);
+                    }
                     Runs::Nodes(nodes) => {
                         for node in nodes {
                             self.graph.edge(id, node);
@@ -393,7 +452,7 @@ impl Analysis<'_> {
     }
 
     /// What `op` runs, for an op that is not in [`never_switches`].
-    fn runs(&self, op: Ptr<Operation>) -> Runs {
+    pub(crate) fn runs(&self, op: Ptr<Operation>) -> Runs {
         let (ctx, metadata) = (self.ctx, self.metadata);
         let layouts = self.resolver.layouts;
         let target = if let Some(call) = Operation::get_op::<JavaInvokeStaticOp>(op, ctx) {
@@ -469,12 +528,16 @@ impl Analysis<'_> {
             },
             CallTarget::Inline(_) | CallTarget::Erased => return Runs::Nodes(Vec::new()),
             // Lowering refuses the program; nothing is known about the call.
-            CallTarget::Unresolved(_) => return Runs::Switch,
+            CallTarget::Unresolved(_) => return Runs::Unknown,
         };
         Runs::Nodes(vec![node])
     }
 
     fn targets(&mut self, id: usize, targets: DispatchTargets) {
+        if targets.missing {
+            self.graph.unknown[id] = true;
+            self.graph.switches(id);
+        }
         for func in targets.compiled {
             self.graph.edge(id, Node::Function(func));
         }
@@ -530,7 +593,7 @@ impl Analysis<'_> {
     /// What a lookup of `class`'s constants runs: its initialization and its `values()`.
     fn enum_values(&self, class: &str) -> Vec<Node> {
         let mut nodes = Vec::new();
-        if self.reach.class_init.is_lazy(class) {
+        if (self.lazy)(class) {
             nodes.push(self.guard(class.to_owned()));
         }
         let values = mangle_method_symbol(class, "values", &format!("()[L{class};"));
@@ -542,7 +605,7 @@ impl Analysis<'_> {
 
     fn guard(&self, class: String) -> Node {
         assert!(
-            self.reach.class_init.is_lazy(&class),
+            (self.lazy)(&class),
             "a guard is left on {class}, which is not initialized lazily"
         );
         Node::ClassInit(class)
@@ -557,7 +620,7 @@ impl Analysis<'_> {
             self.graph.edge(id, Node::Function(func));
         }
         for predecessor in metadata.init_predecessors(class) {
-            if self.reach.class_init.is_lazy(predecessor) {
+            if (self.lazy)(predecessor) {
                 self.graph.edge(id, Node::ClassInit(predecessor.to_owned()));
             }
         }
@@ -570,7 +633,7 @@ impl Analysis<'_> {
     }
 }
 
-fn runtime_spec(symbol: &str) -> &'static brolga_rt::RuntimeFnSpec {
+pub(crate) fn runtime_spec(symbol: &str) -> &'static brolga_rt::RuntimeFnSpec {
     brolga_rt::lookup_runtime_fn(symbol)
         .unwrap_or_else(|| panic!("unknown runtime function `{symbol}`"))
 }
@@ -580,7 +643,7 @@ fn runtime_spec(symbol: &str) -> &'static brolga_rt::RuntimeFnSpec {
 macro_rules! never_switch_ops {
     ($($op:ident),* $(,)?) => {
         /// Whether `op` runs no Java code and calls nothing that can switch.
-        fn never_switches(ctx: &Context, op: Ptr<Operation>) -> bool {
+        pub(crate) fn never_switches(ctx: &Context, op: Ptr<Operation>) -> bool {
             $(Operation::is_op::<$op>(op, ctx))||*
         }
 

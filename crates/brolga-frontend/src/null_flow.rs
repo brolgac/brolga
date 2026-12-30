@@ -9,6 +9,7 @@ use ristretto_classfile::{
     ClassFile, Constant, ConstantPool, Method, MethodAccessFlags,
     attributes::{Attribute, Instruction},
 };
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +56,8 @@ enum Cause {
     /// The same, for a class whose initialization isn't tracked.
     Use(usize),
     Synchronized,
+    /// A read of a `volatile` field.
+    Volatile,
     Write,
     Handler,
 }
@@ -91,6 +94,8 @@ struct Value {
     pattern_switch: bool,
     constant: Option<bool>,
     boolean: bool,
+    /// The result of a library method that declares nothing of it.
+    library: bool,
     /// Only for messages: a test or assignment that still holds, or what ended one.
     /// At most one of the two is present.
     proof: Option<Proof>,
@@ -111,6 +116,7 @@ impl Value {
             pattern_switch: false,
             constant: None,
             boolean: false,
+            library: false,
             proof: None,
             lapse: None,
             parameter: None,
@@ -119,13 +125,122 @@ impl Value {
         }
     }
 }
-type FieldKey = (String, String, String);
+/// A field by the class that declares it, its name and its descriptor.
+pub type FieldKey = (String, String, String);
+
+/// The ordinary fields that running some code may write.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Writes {
+    /// Nothing is known, so every field.
+    #[default]
+    All,
+    /// Only these, by their numbers in [`CallWrites::fields`], in order.
+    Fields(Vec<u32>),
+}
+impl Writes {
+    /// Whether the field with this number may be written. A field without a number always may.
+    pub(crate) fn may_write(&self, field: Option<u32>) -> bool {
+        match (self, field) {
+            (Self::Fields(written), Some(field)) => written.binary_search(&field).is_ok(),
+            _ => true,
+        }
+    }
+}
+
+/// What running some code does to the ordinary fields.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Change {
+    /// The fields it may store to, so that each may then hold another object.
+    pub stored: Writes,
+    /// Those it may set to null, among `stored`. A field that isn't one of them, and that was
+    /// shown not to be null, still isn't.
+    pub nulled: Writes,
+}
+
+/// The code of which nothing is known.
+static ANYTHING: Change = Change {
+    stored: Writes::All,
+    nulled: Writes::All,
+};
+
+/// The stores whose value can't be null, by the method's symbol and the bytecode offset.
+pub type NonNullStores = FxHashMap<String, FxHashSet<u32>>;
+
+/// What the program's stores to fields put there.
 #[derive(Default)]
-struct Fields {
+pub struct StoredValues {
+    pub nonnull: NonNullStores,
+    /// The fields that some store may set to null.
+    pub nullable: FxHashSet<FieldKey>,
+}
+
+/// What the whole program says of the fields that calls and class initialization write.
+/// Whatever it has no entry for writes every field.
+#[derive(Default)]
+pub struct CallWrites {
+    /// The fields that have a number.
+    pub fields: FxHashMap<FieldKey, u32>,
+    /// By the calling method's symbol and the bytecode offset of the instruction, the place in
+    /// [`CallWrites::sets`] of what it writes.
+    pub calls: FxHashMap<String, FxHashMap<u32, u32>>,
+    /// The sets that [`CallWrites::calls`] names, each once.
+    pub sets: Vec<Change>,
+    /// Whether the program can make a collection that other threads or the garbage collector
+    /// change by design.
+    pub shared: bool,
+    /// By the class whose first use runs or waits for the initialization: for a method that only
+    /// `main`'s task runs, and for one that other tasks run too.
+    pub initializations: FxHashMap<String, [Change; 2]>,
+    /// The methods that a task other than `main`'s can run, by symbol.
+    pub run_by_others: FxHashSet<String>,
+    /// The fields that no code can set to null: every store to one puts something else there,
+    /// and no code but the program's stores to it.
+    pub never_nulled: FxHashSet<u32>,
+}
+impl CallWrites {
+    /// The number that stands for what the collections hold, among the fields a call writes.
+    pub const COLLECTIONS: u32 = u32::MAX;
+
+    pub(crate) fn call(&self, method: &str, offset: u32) -> &Change {
+        self.calls
+            .get(method)
+            .and_then(|calls| calls.get(&offset))
+            .map_or(&ANYTHING, |&set| &self.sets[set as usize])
+    }
+    pub(crate) fn initialization(&self, method: &str, class: &str) -> &Change {
+        let side = usize::from(self.run_by_others.contains(method));
+        self.initializations
+            .get(class)
+            .map_or(&ANYTHING, |changes| &changes[side])
+    }
+}
+
+/// A cached field whose value a call can end.
+struct Mutable {
+    /// The first of its two local slots.
+    slot: usize,
+    /// Its number in [`CallWrites::fields`].
+    number: Option<u32>,
+    /// Its place in [`Fields::ordinary`], which histories use.
+    place: usize,
+    /// Whether no code can set it to null.
+    never_nulled: bool,
+    /// What its declaration says of the levels of an array.
+    levels: Vec<Nullness>,
+}
+
+#[derive(Default)]
+struct Fields<'a> {
+    /// The calls of `get`, `poll` and `peek` that give a value, by instruction.
+    proven: BTreeSet<usize>,
+    writes: Option<&'a CallWrites>,
+    method: String,
+    /// The calls that only read a `final` field, by instruction.
+    accessors: BTreeMap<usize, FieldKey>,
     captures: BTreeMap<FieldKey, usize>,
     receiver: Option<usize>,
     cache: BTreeMap<FieldKey, Vec<usize>>,
-    mutable: Vec<usize>,
+    mutable: Vec<Mutable>,
     /// The `volatile` fields, which another thread may change at any time.
     volatile: BTreeSet<FieldKey>,
     /// The cache slots of each ordinary field, in the order that histories number them.
@@ -185,7 +300,11 @@ impl Value {
         }
     }
 }
-impl Fields {
+impl Fields<'_> {
+    fn call_writes(&self, offset: u32) -> &Change {
+        self.writes
+            .map_or(&ANYTHING, |writes| writes.call(&self.method, offset))
+    }
     fn initialize(&self, frame: &mut Frame, owner: &str, pc: usize) {
         if self.known.contains(owner) {
             return;
@@ -197,7 +316,10 @@ impl Fields {
             } else {
                 Cause::Use(pc)
             };
-            self.invalidate(frame, cause);
+            let writes = self.writes.map_or(&ANYTHING, |writes| {
+                writes.initialization(&self.method, owner)
+            });
+            self.invalidate(frame, cause, writes);
             if let Some(slot) = slot {
                 frame.locals[slot].state = State::NonNull;
             }
@@ -220,18 +342,37 @@ impl Fields {
             }
         }
     }
-    /// Forgets every ordinary field.
-    fn invalidate(&self, frame: &mut Frame, cause: Cause) {
+    /// Forgets what `change` ends of the ordinary fields: everything of one that it may set to
+    /// null, and of one that it only stores to everything but that the field isn't null.
+    fn invalidate(&self, frame: &mut Frame, cause: Cause, change: &Change) {
         self.record(frame);
-        for history in frame.histories.values_mut() {
-            history.ended.get_or_insert(cause);
+        // By place in `ordinary`, whether the field may be set to null.
+        let mut nulled = vec![true; self.ordinary.len()];
+        for field in &self.mutable {
+            nulled[field.place] = !field.never_nulled && change.nulled.may_write(field.number);
         }
-        for &slot in &self.mutable {
-            frame.locals[slot] = Value::unknown();
-            frame.locals[slot + 1] = Value::unknown();
+        for (&(_, place), history) in &mut frame.histories {
+            if nulled[place] {
+                history.ended.get_or_insert(cause);
+            }
+        }
+        for field in &self.mutable {
+            // A `volatile` field that another task stores to is found out where it is read.
+            let stored = change.stored.may_write(field.number);
+            let value = &frame.locals[field.slot + 1];
+            if !nulled[field.place] && !stored {
+                continue;
+            }
+            if !nulled[field.place] && value.alias != 0 && value.state == State::NonNull {
+                refresh(frame, field.slot, &field.levels);
+            } else {
+                frame.locals[field.slot] = Value::unknown();
+                frame.locals[field.slot + 1] = Value::unknown();
+            }
         }
     }
-    /// A write ends what is known about the field for every receiver.
+    /// A write ends what is known about the field for every receiver. Where it can't store null,
+    /// the field of another receiver that wasn't null still isn't.
     fn store(&self, frame: &mut Frame, key: &FieldKey, receiver: usize, value: Value) {
         let Some(slots) = self.cache.get(key) else {
             return;
@@ -240,9 +381,10 @@ impl Fields {
             .first()
             .and_then(|first| self.ordinary.iter().position(|s| s.first() == Some(first)));
         self.record(frame);
+        let nonnull = value.state == State::NonNull;
         if let Some(field) = field {
             for ((_, of), history) in &mut frame.histories {
-                if *of == field {
+                if *of == field && !nonnull {
                     history.ended.get_or_insert(Cause::Write);
                 }
             }
@@ -254,13 +396,40 @@ impl Fields {
                 frame.histories.remove(&(receiver, field));
             }
         }
-        for &slot in slots {
-            frame.locals[slot] = Value::unknown();
-            frame.locals[slot + 1] = Value::unknown();
-        }
-        if let Some(&first) = slots.first() {
-            frame.locals[first].alias = receiver;
-            frame.locals[first + 1] = value;
+        let holds = |frame: &Frame, slot: usize| {
+            let value = &frame.locals[slot + 1];
+            value.alias != 0 && value.state == State::NonNull
+        };
+        let Some(written) = slots
+            .iter()
+            .copied()
+            .find(|&slot| holds(frame, slot) && frame.locals[slot].alias == receiver)
+            .or_else(|| slots.iter().copied().find(|&slot| !holds(frame, slot)))
+            .or_else(|| slots.first().copied())
+        else {
+            return;
+        };
+        // The new identities below are numbered after this value's.
+        frame.locals[written] = Value {
+            alias: receiver,
+            ..Value::unknown()
+        };
+        frame.locals[written + 1] = value;
+        for &slot in slots.iter().filter(|&&slot| slot != written) {
+            let levels = self
+                .mutable
+                .iter()
+                .find(|m| m.slot == slot)
+                .map(|m| &m.levels);
+            if let Some(levels) = levels
+                && nonnull
+                && holds(frame, slot)
+            {
+                refresh(frame, slot, levels);
+            } else {
+                frame.locals[slot] = Value::unknown();
+                frame.locals[slot + 1] = Value::unknown();
+            }
         }
     }
     /// The field's value: the cached one, or else `fresh`, which is then cached.
@@ -304,6 +473,18 @@ impl Fields {
         }
         fresh
     }
+}
+/// Forgets everything of the field in `slot` but that it isn't null: it may hold another object
+/// than before.
+fn refresh(frame: &mut Frame, slot: usize, levels: &[Nullness]) {
+    let old = &frame.locals[slot + 1];
+    let kept = Value {
+        levels: levels.to_vec(),
+        origin: old.origin,
+        proof: old.proof,
+        ..frame.fresh(State::NonNull, None)
+    };
+    frame.locals[slot + 1] = kept;
 }
 impl Frame {
     fn values(&mut self) -> impl Iterator<Item = &mut Value> {
@@ -419,6 +600,9 @@ impl Frame {
             let left_bad = v.state.bad();
             let right_bad = w.state.bad();
             v.join_history(w);
+            v.library = (v.library || w.library)
+                && (v.library || v.state == State::NonNull)
+                && (w.library || w.state == State::NonNull);
             v.state = v.state.join(w.state);
             v.origin = if left_bad && !right_bad {
                 v.origin
@@ -821,7 +1005,7 @@ fn capture_fields(
 /// made an instance of `class` and gave it away. Then a use waits, while that initializer
 /// goes on. An initializer that calls nothing and uses no other class can't have done that.
 /// Interfaces aren't initialized with their implementations (JLS 12.4.1).
-fn initialized_classes(
+pub(crate) fn initialized_classes(
     class: &str,
     metadata: &ProgramMetadata,
     files: &BTreeMap<String, &ClassFile>,
@@ -858,6 +1042,273 @@ fn initialized_classes(
             std::iter::successors(superclass(class), |name| superclass(name)).filter(|n| quiet(n)),
         )
         .collect()
+}
+
+/// A method that only returns a field of the object it is called on.
+pub(crate) struct Accessor {
+    /// The field it reads, where that is `final`.
+    field: FieldKey,
+    /// Whether it is `private` or `final`, or its class is, so that no call reaches another.
+    only_target: bool,
+}
+
+/// The [`Accessor`]s of the program's classes, by class, name and descriptor, found in one pass.
+/// A record's accessor is one.
+pub(crate) fn accessors(
+    metadata: &ProgramMetadata,
+    files: &BTreeMap<String, &ClassFile>,
+) -> FxHashMap<(String, String, String), Accessor> {
+    let mut found = FxHashMap::default();
+    for (owner, cf) in files {
+        let cp = &cf.constant_pool;
+        let text = |index| {
+            cp.try_get_utf8(index)
+                .expect("a method's name and descriptor are text")
+                .to_rust_string()
+        };
+        for method in &cf.methods {
+            if method.access_flags.intersects(
+                MethodAccessFlags::STATIC
+                    | MethodAccessFlags::SYNCHRONIZED
+                    | MethodAccessFlags::NATIVE
+                    | MethodAccessFlags::ABSTRACT,
+            ) {
+                continue;
+            }
+            let Some(code) = method.attributes.iter().find_map(|a| match a {
+                Attribute::Code { code, .. } => Some(code),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let [
+                Instruction::Aload_0 | Instruction::Aload(0),
+                Instruction::Getfield(index),
+                Instruction::Areturn | Instruction::Ireturn,
+            ] = code.as_slice()
+            else {
+                continue;
+            };
+            let desc = text(method.descriptor_index);
+            if !desc.starts_with("()") {
+                continue;
+            }
+            let (c, n, d) = member(cp, *index);
+            let Some(field) = metadata.resolve_field(&c, &n, &d) else {
+                continue;
+            };
+            if !field.field.is_final {
+                continue;
+            }
+            let only_target = method
+                .access_flags
+                .intersects(MethodAccessFlags::PRIVATE | MethodAccessFlags::FINAL)
+                || metadata.get(owner).is_some_and(|c| c.is_final);
+            found.insert(
+                (owner.clone(), text(method.name_index), desc),
+                Accessor {
+                    field: (field.declarer.name.clone(), n, d),
+                    only_target,
+                },
+            );
+        }
+    }
+    found
+}
+
+/// The stores of `class` whose value is a new object or a constant, whatever else the method
+/// does, by the method's symbol and the bytecode offset. Nothing may jump to the store, or
+/// another value could be on the stack there. A constructor's call leaves the new object there
+/// where the method copies each one it makes, and where it isn't the call of `this` or `super`.
+/// Bytecode that drops the copy before the call isn't recognized, and no compiler writes it.
+pub(crate) fn plain_stores(class: &str, cf: &ClassFile<'_>) -> Vec<(String, u32)> {
+    let cp = &cf.constant_pool;
+    let text = |index| {
+        cp.try_get_utf8(index)
+            .expect("a method's name and descriptor are text")
+            .to_rust_string()
+    };
+    let superclass = match cf.super_class {
+        0 => String::new(),
+        index => cp
+            .try_get_class(index)
+            .expect("a superclass is a class constant")
+            .to_rust_string(),
+    };
+    let mut found = Vec::new();
+    for method in &cf.methods {
+        let Some((code, handlers)) = method.attributes.iter().find_map(|a| match a {
+            Attribute::Code {
+                code,
+                exception_table,
+                ..
+            } => Some((code, exception_table)),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let offsets = CodeOffsets::new(code);
+        let copies = code.iter().enumerate().all(|(pc, instruction)| {
+            !matches!(instruction, Instruction::New(_))
+                || matches!(
+                    code.get(pc + 1),
+                    Some(Instruction::Dup | Instruction::Dup_x1)
+                )
+        });
+        let constructor = text(method.name_index) == "<init>";
+        let makes = |index| {
+            let (owner, name, _) = member(cp, index);
+            name == "<init>" && !(constructor && (owner == class || owner == superclass))
+        };
+        let mut entered = vec![false; code.len()];
+        for (pc, instruction) in code.iter().enumerate() {
+            for displacement in instruction.branch_offsets() {
+                entered[offsets
+                    .branch_target(pc, displacement)
+                    .expect("verified branch target")] = true;
+            }
+        }
+        for handler in handlers {
+            entered[offsets
+                .index_at(i64::from(handler.handler_pc))
+                .expect("handler target")] = true;
+        }
+        for (pc, pair) in code.windows(2).enumerate() {
+            if !matches!(
+                pair[1],
+                Instruction::Putfield(_) | Instruction::Putstatic(_)
+            ) || entered[pc + 1]
+            {
+                continue;
+            }
+            let made = match &pair[0] {
+                Instruction::Invokespecial(index) => copies && makes(*index),
+                Instruction::Newarray(_)
+                | Instruction::Anewarray(_)
+                | Instruction::Multianewarray(..) => true,
+                Instruction::Ldc(index) => matches!(
+                    cp.get(u16::from(*index)),
+                    Some(Constant::String(_) | Constant::Class(_))
+                ),
+                Instruction::Ldc_w(index) => matches!(
+                    cp.get(*index),
+                    Some(Constant::String(_) | Constant::Class(_))
+                ),
+                _ => false,
+            };
+            if made {
+                let symbol = crate::mangle_method_symbol(
+                    class,
+                    &text(method.name_index),
+                    &text(method.descriptor_index),
+                );
+                found.push((symbol, offsets.byte_offset(pc + 1)));
+            }
+        }
+    }
+    found
+}
+
+/// Every store to a field in `class`, by the method's symbol and the bytecode offset, with the
+/// field it names by the class that declares it.
+pub(crate) fn stores(
+    metadata: &ProgramMetadata,
+    class: &str,
+    cf: &ClassFile<'_>,
+) -> Vec<(String, u32, FieldKey)> {
+    let cp = &cf.constant_pool;
+    let text = |index| {
+        cp.try_get_utf8(index)
+            .expect("a method's name and descriptor are text")
+            .to_rust_string()
+    };
+    let mut found = Vec::new();
+    for method in &cf.methods {
+        let Some(code) = method.attributes.iter().find_map(|a| match a {
+            Attribute::Code { code, .. } => Some(code),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let offsets = CodeOffsets::new(code);
+        for (pc, instruction) in code.iter().enumerate() {
+            let (Instruction::Putfield(index) | Instruction::Putstatic(index)) = instruction else {
+                continue;
+            };
+            let (owner, name, descriptor) = member(cp, *index);
+            let owner =
+                declaring_owner(metadata, &owner, &name, &descriptor, true).unwrap_or(owner);
+            let symbol = crate::mangle_method_symbol(
+                class,
+                &text(method.name_index),
+                &text(method.descriptor_index),
+            );
+            found.push((symbol, offsets.byte_offset(pc), (owner, name, descriptor)));
+        }
+    }
+    found
+}
+
+/// Whether checking `method` can say anything of what another method captures: it makes a lambda,
+/// or an instance of a local or anonymous class. These are what [`check`] takes captures from.
+pub(crate) fn can_capture(
+    cf: &ClassFile<'_>,
+    method: &Method,
+    files: &BTreeMap<String, &ClassFile>,
+) -> bool {
+    let local = |owner: &str| {
+        files.get(owner).is_some_and(|target| {
+            target
+                .attributes
+                .iter()
+                .any(|a| matches!(a, Attribute::EnclosingMethod { .. }))
+        })
+    };
+    code_of(method).any(|instruction| match instruction {
+        Instruction::Invokedynamic(_) => true,
+        Instruction::Invokespecial(index) => {
+            let (owner, name, _) = member(&cf.constant_pool, *index);
+            name == "<init>" && local(&owner)
+        }
+        _ => false,
+    })
+}
+
+/// Whether `method` stores a reference to a field.
+pub(crate) fn stores_a_reference(cf: &ClassFile<'_>, method: &Method) -> bool {
+    code_of(method).any(|instruction| match instruction {
+        Instruction::Putfield(index) | Instruction::Putstatic(index) => {
+            member(&cf.constant_pool, *index).2.starts_with(['L', '['])
+        }
+        _ => false,
+    })
+}
+
+fn code_of(method: &Method) -> impl Iterator<Item = &Instruction> {
+    method
+        .attributes
+        .iter()
+        .filter_map(|a| match a {
+            Attribute::Code { code, .. } => Some(code),
+            _ => None,
+        })
+        .flatten()
+}
+
+/// The field that a call of this method reads and returns, where the call can reach no method
+/// but an [`Accessor`].
+fn accessed_field(
+    metadata: &ProgramMetadata,
+    accessors: &FxHashMap<(String, String, String), Accessor>,
+    (class, name, desc): (String, String, String),
+) -> Option<FieldKey> {
+    if !desc.starts_with("()") {
+        return None;
+    }
+    let owner = declaring_owner(metadata, &class, &name, &desc, false)?;
+    let accessor = accessors.get(&(owner, name, desc))?;
+    (accessor.only_target || metadata.get(&class).is_some_and(|c| c.is_final))
+        .then(|| accessor.field.clone())
 }
 
 fn state(d: Option<&Declared>) -> State {
@@ -1077,6 +1528,10 @@ pub(crate) fn check(
     captures: &CaptureFacts,
     found: &mut CaptureFacts,
     helpers: &Helpers,
+    writes: &CallWrites,
+    collections: &crate::collection_facts::Collections,
+    accessors: &FxHashMap<(String, String, String), Accessor>,
+    mut nonnull_stores: Option<&mut FxHashSet<u32>>,
 ) -> Vec<Finding> {
     let cp = &cf.constant_pool;
     let class = cf.class_name().expect("class name").to_rust_string();
@@ -1158,9 +1613,36 @@ pub(crate) fn check(
         slot += width(ty);
     }
     let mut field_slots = Fields {
+        writes: Some(writes),
+        method: crate::mangle_method_symbol(&class, &name, &desc),
+        accessors: code
+            .iter()
+            .enumerate()
+            .filter_map(|(pc, i)| {
+                let Instruction::Invokevirtual(index) = i else {
+                    return None;
+                };
+                Some((pc, accessed_field(metadata, accessors, member(cp, *index))?))
+            })
+            .collect(),
         known: initialized_classes(&class, metadata, files),
         ..Fields::default()
     };
+    // The reads of a collection that give a value, because the method asked first.
+    field_slots.proven = crate::collection_facts::proven(
+        &crate::collection_facts::Method {
+            cf,
+            symbol: &crate::mangle_method_symbol(&class, &name, &desc),
+            is_static: method.access_flags.contains(MethodAccessFlags::STATIC),
+            code,
+            handlers,
+            known: &initialized_classes(&class, metadata, files),
+        },
+        metadata,
+        tables,
+        writes,
+        collections,
+    );
     if !method.access_flags.contains(MethodAccessFlags::STATIC)
         && let Some(fields) = captures.get(&CaptureKey::Fields(class.clone()))
     {
@@ -1201,32 +1683,60 @@ pub(crate) fn check(
     // A bounded cache per field and entry/local receiver slot. Values and receiver
     // identities participate in joins exactly like other hidden locals.
     let receiver_slots = usize::from(max_locals);
-    for i in code {
-        let (Instruction::Getfield(index) | Instruction::Getstatic(index)) = i else {
-            continue;
-        };
-        let (c, n, d) = member(cp, *index);
+    let mut mutable = Vec::new();
+    // The fields the method reads itself first, and then what its accessors read, which have
+    // their own room for 64 pairs of slots, so that they take none from the fields. An
+    // accessor that is called in one place alone has nothing to be remembered for.
+    let fields = code.iter().filter_map(|i| match i {
+        Instruction::Getfield(index) => Some((member(cp, *index), receiver_slots.min(4), false)),
+        Instruction::Getstatic(index) => Some((member(cp, *index), 1, false)),
+        _ => None,
+    });
+    let mut calls: BTreeMap<&FieldKey, usize> = BTreeMap::new();
+    for key in field_slots.accessors.values() {
+        *calls.entry(key).or_default() += 1;
+    }
+    let accessed = field_slots
+        .accessors
+        .values()
+        .filter(|key| calls[key] > 1)
+        .map(|key| (key.clone(), receiver_slots.min(4), true))
+        .collect::<Vec<_>>();
+    let mut limit = usize::from(max_locals) + 66;
+    let mut own = true;
+    for ((c, n, d), count, accessor) in fields.chain(accessed) {
+        if accessor && own {
+            own = false;
+            limit = frame.locals.len() + 128;
+        }
         let (is_final, is_volatile) = metadata
             .resolve_field(&c, &n, &d)
             .map_or((false, false), |r| (r.field.is_final, r.field.is_volatile));
         let c = declaring_owner(metadata, &c, &n, &d, true).unwrap_or(c);
+        let key = (c, n, d);
         if is_volatile {
-            field_slots
-                .volatile
-                .insert((c.clone(), n.clone(), d.clone()));
+            field_slots.volatile.insert(key.clone());
         }
-        let count = if i.code() == 178 {
-            1
-        } else {
-            receiver_slots.min(4)
-        };
-        let slots = field_slots.cache.entry((c, n, d)).or_default();
-        while slots.len() < count && frame.locals.len() < usize::from(max_locals) + 66 {
+        let number = writes.fields.get(&key).copied();
+        let levels = tables
+            .classes
+            .get(&key.0)
+            .and_then(|class| class.fields.get(&(key.1.clone(), key.2.clone())))
+            .and_then(Option::as_ref)
+            .map_or_else(Vec::new, |declared| declared.levels.clone());
+        let slots = field_slots.cache.entry(key).or_default();
+        while slots.len() < count && frame.locals.len() < limit {
             let slot = frame.locals.len();
             frame.locals.extend([Value::unknown(), Value::unknown()]);
             slots.push(slot);
             if !is_final {
-                field_slots.mutable.push(slot);
+                mutable.push(Mutable {
+                    slot,
+                    number,
+                    place: 0,
+                    never_nulled: number.is_some_and(|n| writes.never_nulled.contains(&n)),
+                    levels: levels.clone(),
+                });
             }
         }
     }
@@ -1236,20 +1746,21 @@ pub(crate) fn check(
         .filter(|slots| {
             slots
                 .first()
-                .is_some_and(|s| field_slots.mutable.contains(s))
+                .is_some_and(|s| mutable.iter().any(|m| m.slot == *s))
         })
         .cloned()
         .collect();
+    for field in &mut mutable {
+        field.place = field_slots
+            .ordinary
+            .iter()
+            .position(|slots| slots.contains(&field.slot))
+            .expect("a mutable slot belongs to an ordinary field");
+    }
+    field_slots.mutable = mutable;
 
     for instruction in code {
-        let owner = match instruction {
-            Instruction::Invokestatic(i) => {
-                let (owner, name, desc) = member(cp, *i);
-                Some(declaring_owner(metadata, &owner, &name, &desc, false).unwrap_or(owner))
-            }
-            _ => initialized_owner(instruction, cp, metadata),
-        };
-        if let Some(owner) = owner
+        if let Some(owner) = initialized_owner(instruction, cp, metadata)
             && !field_slots.known.contains(&owner)
             && field_slots.initialized.len() < 32
             && !field_slots.initialized.contains_key(&owner)
@@ -1303,7 +1814,7 @@ pub(crate) fn check(
                     && off < u32::from(h.range_pc.end)
                 {
                     let mut caught = input.clone();
-                    field_slots.invalidate(&mut caught, Cause::Handler);
+                    field_slots.invalidate(&mut caught, Cause::Handler, &ANYTHING);
                     caught.stack.clear();
                     let v = caught.fresh(State::NonNull, None);
                     caught.stack.push(v);
@@ -1467,6 +1978,18 @@ pub(crate) fn check(
     let mut findings = vec![];
     for (pc, mut input) in replay() {
         local_arrays(&mut input, offsets.byte_offset(pc), &locals);
+        if let Some(stores) = nonnull_stores.as_deref_mut()
+            && matches!(
+                code[pc],
+                Instruction::Putfield(_) | Instruction::Putstatic(_)
+            )
+            && input
+                .stack
+                .last()
+                .is_some_and(|v| v.state == State::NonNull)
+        {
+            stores.insert(offsets.byte_offset(pc));
+        }
         step(
             pc,
             input,
@@ -1864,6 +2387,7 @@ fn lapse_text(
         Cause::FirstUse(pc) => format!("the first use of class {}", class(pc)),
         Cause::Use(pc) => format!("a use of class {}", class(pc)),
         Cause::Synchronized => "a `synchronized` block".into(),
+        Cause::Volatile => "a read of a `volatile` field".into(),
         Cause::Write => "a write to the field through another reference".into(),
         Cause::Handler => "the code before a `catch` block".into(),
     };
@@ -1875,8 +2399,8 @@ fn lapse_text(
     format!(" ({cause} may have changed the field after {proof})")
 }
 
-/// The class whose initialization `i` can start, apart from a call's.
-fn initialized_owner(
+/// The class whose initialization `i` can start.
+pub(crate) fn initialized_owner(
     i: &Instruction,
     cp: &ConstantPool<'_>,
     metadata: &ProgramMetadata,
@@ -1885,6 +2409,10 @@ fn initialized_owner(
         Instruction::Getstatic(i) | Instruction::Putstatic(i) => {
             let (owner, name, desc) = member(cp, *i);
             Some(declaring_owner(metadata, &owner, &name, &desc, true).unwrap_or(owner))
+        }
+        Instruction::Invokestatic(i) => {
+            let (owner, name, desc) = member(cp, *i);
+            Some(declaring_owner(metadata, &owner, &name, &desc, false).unwrap_or(owner))
         }
         Instruction::New(i) => Some(
             cp.try_get_class(*i)
@@ -1989,7 +2517,7 @@ fn step(
     tables: &NullTables,
     metadata: &ProgramMetadata,
     returns: Option<&Declared>,
-    field_slots: &Fields,
+    field_slots: &Fields<'_>,
     helpers: &Helpers,
     sink: &mut impl FnMut(bool, String, &Value),
 ) -> Vec<(usize, Frame)> {
@@ -2352,6 +2880,15 @@ fn step(
             if matches!(op, 178 | 179) {
                 field_slots.initialize(&mut f, &owner, pc);
             }
+            // What another thread wrote before it wrote a `volatile` field is seen from here on.
+            if matches!(op, 178 | 180)
+                && metadata
+                    .resolve_field(&c, &n, &d)
+                    .is_none_or(|field| field.field.is_volatile)
+            {
+                let writes = field_slots.call_writes(offsets.byte_offset(pc));
+                field_slots.invalidate(&mut f, Cause::Volatile, writes);
+            }
             let declared = tables
                 .classes
                 .get(&owner)
@@ -2386,7 +2923,9 @@ fn step(
                     v.alias = f.fresh(State::Unknown, None).alias;
                     f.pop();
                 }
-                if v.state == State::Unknown {
+                // A field that was just given a library method's result is treated as a
+                // local variable with that result would be.
+                if v.state == State::Unknown && !v.library {
                     v.state = state(declared);
                 }
                 if let Some(d) = declared {
@@ -2505,8 +3044,10 @@ fn step(
                 }
                 args.push(v);
             }
+            let mut receiver_alias = 0;
             if op != 184 && op != 186 {
                 let v = f.pop();
+                receiver_alias = v.alias;
                 deref(
                     &mut f,
                     &v,
@@ -2518,10 +3059,18 @@ fn step(
                 && matches!(n.as_str(), "requireNonNull" | "isNull" | "nonNull")
                 && !d.contains("function/"))
             {
-                field_slots.invalidate(&mut f, Cause::Call);
+                let writes = field_slots.call_writes(offsets.byte_offset(pc));
+                field_slots.invalidate(&mut f, Cause::Call, writes);
+                if op == 184 {
+                    let owner =
+                        declaring_owner(metadata, &c, &n, &d, false).unwrap_or_else(|| c.clone());
+                    field_slots.initialize(&mut f, &owner, pc);
+                }
             }
             let helper_owner =
                 declaring_owner(metadata, &c, &n, &d, false).unwrap_or_else(|| c.clone());
+            let helper_owner_of_call = helper_owner.clone();
+            // `requireNonNull` and its neighbours ran nothing, if they returned.
             if op == 184
                 && let Some(&slot) = field_slots.initialized.get(&helper_owner)
             {
@@ -2560,7 +3109,9 @@ fn step(
                 let declared = declaration.and_then(|d| d.returns.as_ref());
                 let s = if required || (op == 186 && matches!(ty, JvmType::Reference(_))) {
                     State::NonNull
-                } else if library_result(metadata, &c, &n, &d).is_some() {
+                } else if !field_slots.proven.contains(&pc)
+                    && library_result(metadata, &c, &n, &d).is_some()
+                {
                     State::Maybe
                 } else if declared
                     .is_some_and(|d| d.variable && d.levels.len() == 1 && !d.root_explicit)
@@ -2575,6 +3126,10 @@ fn step(
                     f.fresh(s, Some(pc))
                 };
                 v.state = s;
+                if !required {
+                    v.library =
+                        s == State::Unknown && crate::is_library_class(&helper_owner_of_call);
+                }
                 // `ireturn` narrows a `boolean` method's result to 0 or 1.
                 v.boolean = matches!(ty, JvmType::Boolean);
                 if op == 186 && matches!(n.as_str(), "typeSwitch" | "enumSwitch") {
@@ -2626,6 +3181,9 @@ fn step(
                     facts.sort_unstable();
                     facts.dedup();
                     facts.truncate(32);
+                }
+                if let Some(key) = field_slots.accessors.get(&pc) {
+                    v = field_slots.load(&mut f, key, Some(receiver_alias), v);
                 }
                 f.stack.push(v);
                 if width(ty) == 2 {
@@ -2679,7 +3237,7 @@ fn step(
         }
         194 | 195 => {
             if op == 194 {
-                field_slots.invalidate(&mut f, Cause::Synchronized);
+                field_slots.invalidate(&mut f, Cause::Synchronized, &ANYTHING);
             }
             let v = f.pop();
             deref(&mut f, &v, "a synchronized lock is used".into(), sink);
