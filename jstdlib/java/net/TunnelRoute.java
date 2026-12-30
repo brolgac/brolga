@@ -1,5 +1,6 @@
 package java.net;
 
+import brolga.internal.http.Grammar;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
@@ -37,20 +38,23 @@ final class TunnelRoute extends SocketRoute {
         if (host.indexOf(':') >= 0 && !host.startsWith("[")) {
             host = "[" + host + "]";
         }
-        String agent = "Java/" + fieldPart("java.version");
-        if (System.getProperty("http.agent") != null) {
-            agent = fieldPart("http.agent") + " " + agent;
+        var version = String.valueOf(System.getProperty("java.version"));
+        String agent = "Java/" + fieldPart("java.version", version);
+        var program = System.getProperty("http.agent");
+        if (program != null) {
+            agent = fieldPart("http.agent", program) + " " + agent;
         }
         String authority = host + ":" + to.getPort();
-        return ("CONNECT " + authority + " HTTP/1.1\r\nUser-Agent: " + agent + "\r\nHost: "
+        return (Grammar.CONNECT + " " + authority + " HTTP/1.1\r\n" + Grammar.USER_AGENT
+                + ": " + agent + "\r\n" + Grammar.HOST + ": "
                 + (to.getPort() == 80 ? host : authority)
-                + "\r\nAccept: */*\r\nProxy-Connection: keep-alive\r\n\r\n")
+                + "\r\n" + Grammar.ACCEPT + ": */*\r\n" + Grammar.PROXY_CONNECTION
+                + ": keep-alive\r\n\r\n")
                 .getBytes(StandardCharsets.ISO_8859_1);
     }
 
     /** The property's value, which may be part of a field (RFC 9110, section 5.5). */
-    private static String fieldPart(String property) throws IOException {
-        String value = String.valueOf(System.getProperty(property));
+    private static String fieldPart(String property, String value) throws IOException {
         // A field value holds no control character but a tab.
         for (int i = 0; i < value.length(); i++) {
             char one = value.charAt(i);

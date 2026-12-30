@@ -1,5 +1,6 @@
 package brolga.internal.httpclient;
 
+import brolga.internal.http.Grammar;
 import java.io.IOException;
 import java.net.CookieHandler;
 import java.util.List;
@@ -20,7 +21,7 @@ final class Cookies {
      */
     byte[] head(Message message) throws IOException {
         // The handler's cookies are stored credentials (RFC 9110, 9.3.8).
-        if (message.method.equals("TRACE")) {
+        if (!Grammar.mayCarryCredentials(message.method)) {
             return message.head;
         }
         Map<String, List<String>> answer =
@@ -28,8 +29,8 @@ final class Cookies {
         StringBuilder second = new StringBuilder();
         StringBuilder first = null;
         for (Map.Entry<String, List<String>> field : answer.entrySet()) {
-            boolean one = field.getKey().equalsIgnoreCase("Cookie");
-            if (!one && (message.ownCookie2 || !field.getKey().equalsIgnoreCase("Cookie2"))) {
+            boolean one = field.getKey().equalsIgnoreCase(Grammar.COOKIE);
+            if (!one && (message.ownCookie2 || !field.getKey().equalsIgnoreCase(Grammar.COOKIE2))) {
                 continue;
             }
             for (String value : field.getValue()) {
@@ -43,7 +44,7 @@ final class Cookies {
                         first.append("; ").append(value);
                     }
                 } else {
-                    second.append("Cookie2: ").append(value).append("\r\n");
+                    second.append(Grammar.COOKIE2 + ": ").append(value).append("\r\n");
                 }
             }
         }

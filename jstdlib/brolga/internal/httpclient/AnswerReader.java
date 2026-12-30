@@ -210,7 +210,8 @@ final class AnswerReader {
         for (String field = nextLine(); !field.isEmpty(); field = nextLine()) {
             if (Grammar.isBlank(field.charAt(0)) && !names.isEmpty()) {
                 String folded = names.get(names.size() - 1).toLowerCase(Locale.ROOT);
-                if (folded.equals("content-length") || folded.equals("transfer-encoding")) {
+                if (folded.equals(Grammar.CONTENT_LENGTH_KEY)
+                        || folded.equals(Grammar.TRANSFER_ENCODING_KEY)) {
                     throw new Malformed("Folded framing header");
                 }
                 count(field.length());
@@ -248,7 +249,7 @@ final class AnswerReader {
         }
         // HTTP/1.0 is kept too unless it says close, as on the JVM (probe `HcConnections`).
         head.keep = true;
-        for (String value : head.all("connection")) {
+        for (String value : head.all(Grammar.CONNECTION_KEY)) {
             head.keep &= !Grammar.hasElement(value, "close");
         }
         return head;
@@ -256,14 +257,14 @@ final class AnswerReader {
 
     /** How the body after a final head is framed (RFC 9112, 6.3). */
     Body body(Head head, String method) throws IOException {
-        List<String> codings = head.all("transfer-encoding");
-        List<String> lengths = head.all("content-length");
+        List<String> codings = head.all(Grammar.TRANSFER_ENCODING_KEY);
+        List<String> lengths = head.all(Grammar.CONTENT_LENGTH_KEY);
         // A length of zero says what the status says already.
         if (head.status == 204 && (!codings.isEmpty() || !lengths.stream().allMatch(
                 length -> !length.isEmpty() && length.chars().allMatch(c -> c == '0')))) {
             throw new IOException("unexpected content length header with 204 response");
         }
-        if (method.equals("HEAD") || head.status == 204 || head.status == 304) {
+        if (method.equals(Grammar.HEAD) || head.status == 204 || head.status == 304) {
             return new Body(source, null, 0);
         }
         if (!codings.isEmpty()) {

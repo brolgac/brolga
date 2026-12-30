@@ -1,5 +1,6 @@
 package brolga.internal.httpserver;
 
+import brolga.internal.http.Grammar;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -258,9 +259,9 @@ final class RequestBody extends InputStream {
             // No colon, a blank before it or a folded line leaves no token for a name.
             int colon = line.indexOf(':');
             String name = line.substring(0, Math.max(colon, 0));
-            if (!HeadReader.isToken(name) || name.equalsIgnoreCase("Content-Length")
-                    || name.equalsIgnoreCase("Transfer-Encoding")
-                    || name.equalsIgnoreCase("Host")) {
+            if (!HeadReader.isToken(name) || name.equalsIgnoreCase(Grammar.CONTENT_LENGTH)
+                    || name.equalsIgnoreCase(Grammar.TRANSFER_ENCODING)
+                    || name.equalsIgnoreCase(Grammar.HOST)) {
                 throw refusal();
             }
         }

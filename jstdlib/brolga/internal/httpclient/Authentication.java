@@ -1,5 +1,6 @@
 package brolga.internal.httpclient;
 
+import brolga.internal.http.Grammar;
 import java.io.IOException;
 import java.net.Authenticator;
 import java.net.InetSocketAddress;
@@ -104,7 +105,7 @@ final class Authentication {
         }
 
         String header() {
-            return proxy ? "Proxy-Authorization" : "Authorization";
+            return proxy ? Grammar.PROXY_AUTHORIZATION : Grammar.AUTHORIZATION;
         }
     }
 
@@ -130,7 +131,8 @@ final class Authentication {
             }
             byte[] added = lines.toString().getBytes(StandardCharsets.US_ASCII);
             // Ahead of the Cookie field, which is the last, or of the empty line that ends.
-            int cookie = new String(head, StandardCharsets.US_ASCII).lastIndexOf("\r\nCookie: ");
+            int cookie = new String(head, StandardCharsets.US_ASCII)
+                    .lastIndexOf("\r\n" + Grammar.COOKIE + ": ");
             int at = cookie < 0 ? head.length - 2 : cookie + 2;
             byte[] signed = new byte[head.length + added.length];
             System.arraycopy(head, 0, signed, 0, at);
@@ -200,7 +202,7 @@ final class Authentication {
                 return null;
             }
             // No login can go with a TRACE request.
-            if ((status == 401 || status == 407) && message.method.equals("TRACE")) {
+            if ((status == 401 || status == 407) && !Grammar.mayCarryCredentials(message.method)) {
                 return null;
             }
             if (status != 407) {
@@ -219,7 +221,7 @@ final class Authentication {
             if (own(party, message)) {
                 return null;
             }
-            String name = status == 401 ? "WWW-Authenticate" : "Proxy-Authenticate";
+            String name = status == 401 ? Grammar.WWW_AUTHENTICATE : Grammar.PROXY_AUTHENTICATE;
             List<String> challenges = answer.headers().allValues(name);
             if (challenges.isEmpty()) {
                 throw new IOException(name + " header missing for response code " + status);

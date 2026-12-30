@@ -77,7 +77,7 @@ final class Message {
                 if (!Grammar.isFieldValue(value)) {
                     throw new IllegalArgumentException("invalid header value: \"" + value + "\"");
                 }
-                if (name.equalsIgnoreCase("Transfer-Encoding")) {
+                if (name.equalsIgnoreCase(Grammar.TRANSFER_ENCODING)) {
                     // The publisher decides the framing, which chunked alone does not change.
                     if (!Grammar.trim(value).equalsIgnoreCase("chunked")) {
                         throw new IllegalArgumentException(
@@ -88,14 +88,14 @@ final class Message {
                 // What is meant for a proxy stays with a direct request (probe `HcProxyHeaders`).
                 if ((proxy == null || secure) && name.regionMatches(true, 0, "Proxy-", 0, 6)) {
                     // Through a tunnel it is for the proxy alone.
-                    if (name.equalsIgnoreCase("Proxy-Authorization")) {
+                    if (name.equalsIgnoreCase(Grammar.PROXY_AUTHORIZATION)) {
                         login = value;
                     }
                     continue;
                 }
                 // A disabled scheme is not sent to a proxy, also in a field of the program's.
                 if (proxy != null && Client.NO_BASIC_TO_PROXY
-                        && name.equalsIgnoreCase("Proxy-Authorization")
+                        && name.equalsIgnoreCase(Grammar.PROXY_AUTHORIZATION)
                         && Authentication.isBasic(value.strip())) {
                     continue;
                 }
@@ -104,21 +104,21 @@ final class Message {
                 }
                 // No credential goes in a TRACE request (RFC 9110, 9.3.8). Over a tunnel the
                 // login for the proxy was taken above, for the CONNECT request alone.
-                if (method.equals("TRACE") && isCredential(name)) {
+                if (!Grammar.mayCarryCredentials(method) && isCredential(name)) {
                     continue;
                 }
-                if (name.equalsIgnoreCase("Host")) {
+                if (name.equalsIgnoreCase(Grammar.HOST)) {
                     if (ownHost || !Grammar.isHostAndPort(Grammar.trim(value))) {
                         throw new IllegalArgumentException(
                                 "invalid header value: \"" + name + ": " + value + "\"");
                     }
                     ownHost = true;
                 }
-                ownAgent |= name.equalsIgnoreCase("User-Agent");
-                ownExpect |= name.equalsIgnoreCase("Expect");
-                close |= name.equalsIgnoreCase("Connection")
+                ownAgent |= name.equalsIgnoreCase(Grammar.USER_AGENT);
+                ownExpect |= name.equalsIgnoreCase(Grammar.EXPECT);
+                close |= name.equalsIgnoreCase(Grammar.CONNECTION)
                         && Grammar.hasElement(value, "close");
-                if (name.equalsIgnoreCase("Cookie")) {
+                if (name.equalsIgnoreCase(Grammar.COOKIE)) {
                     if (cookies == null) {
                         cookies = new StringBuilder(value);
                     } else {
@@ -126,7 +126,7 @@ final class Message {
                     }
                     continue;
                 }
-                cookie2 |= name.equalsIgnoreCase("Cookie2");
+                cookie2 |= name.equalsIgnoreCase(Grammar.COOKIE2);
                 fields.append(name).append(": ").append(value).append("\r\n");
             }
         }
@@ -139,9 +139,9 @@ final class Message {
     }
 
     private static boolean isCredential(String name) {
-        return name.equalsIgnoreCase("Authorization")
-                || name.equalsIgnoreCase("Proxy-Authorization")
-                || name.equalsIgnoreCase("Cookie") || name.equalsIgnoreCase("Cookie2");
+        return name.equalsIgnoreCase(Grammar.AUTHORIZATION)
+                || name.equalsIgnoreCase(Grammar.PROXY_AUTHORIZATION)
+                || name.equalsIgnoreCase(Grammar.COOKIE) || name.equalsIgnoreCase(Grammar.COOKIE2);
     }
 
     /** Where its connections are kept. */
@@ -156,11 +156,11 @@ final class Message {
     /** What asks the proxy for a tunnel, with {@code login} unless the request has its own. */
     byte[] tunnel(String login) {
         String to = host + ":" + port;
-        StringBuilder text = new StringBuilder("CONNECT ").append(to)
-                .append(" HTTP/1.1\r\nHost: ").append(to).append("\r\n");
+        StringBuilder text = new StringBuilder(Grammar.CONNECT + " ").append(to)
+                .append(" HTTP/1.1\r\n" + Grammar.HOST + ": ").append(to).append("\r\n");
         String sent = tunnelLogin != null ? Settings.tunnelSends(tunnelLogin) : login;
         if (sent != null) {
-            text.append("Proxy-Authorization: ").append(sent).append("\r\n");
+            text.append(Grammar.PROXY_AUTHORIZATION + ": ").append(sent).append("\r\n");
         }
         return text.append("\r\n").toString().getBytes(StandardCharsets.US_ASCII);
     }
@@ -172,7 +172,7 @@ final class Message {
     byte[] head(String second, String first) {
         StringBuilder text = new StringBuilder(start).append(second);
         if (first != null || ownCookies != null) {
-            text.append("Cookie: ");
+            text.append(Grammar.COOKIE + ": ");
             if (first != null) {
                 text.append(first);
                 if (ownCookies != null) {
@@ -209,16 +209,16 @@ final class Message {
         checkVisible(authority);
         StringBuilder text = new StringBuilder();
         text.append(method).append(' ').append(target).append(" HTTP/1.1\r\n");
-        boolean bodiless = method.equals("GET") || method.equals("HEAD")
+        boolean bodiless = method.equals(Grammar.GET) || method.equals(Grammar.HEAD)
                 || method.equals("DELETE");
         if (length > 0 || length == 0 && !bodiless) {
-            text.append("Content-Length: ").append(length).append("\r\n");
+            text.append(Grammar.CONTENT_LENGTH + ": ").append(length).append("\r\n");
         }
         if (expect) {
-            text.append("Expect: 100-continue\r\n");
+            text.append(Grammar.EXPECT + ": 100-continue\r\n");
         }
         if (!ownHost) {
-            text.append("Host: ").append(authority).append("\r\n");
+            text.append(Grammar.HOST + ": ").append(authority).append("\r\n");
         }
         if (length < 0) {
             text.append("Transfer-encoding: chunked\r\n");
@@ -229,7 +229,7 @@ final class Message {
             if (!Grammar.isFieldValue(version)) {
                 throw new IllegalArgumentException("invalid java.version: \"" + version + "\"");
             }
-            text.append("User-Agent: Java-http-client/").append(version).append("\r\n");
+            text.append(Grammar.USER_AGENT + ": Java-http-client/").append(version).append("\r\n");
         }
         return text.append(fields).toString();
     }

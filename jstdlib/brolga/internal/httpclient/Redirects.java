@@ -1,5 +1,6 @@
 package brolga.internal.httpclient;
 
+import brolga.internal.http.Grammar;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -28,7 +29,7 @@ final class Redirects {
         if (!moved) {
             return null;
         }
-        Optional<String> location = answer.headers().firstValue("location");
+        Optional<String> location = answer.headers().firstValue(Grammar.LOCATION);
         if (location.isEmpty()) {
             throw new IOException("Invalid redirection");
         }
@@ -59,7 +60,7 @@ final class Redirects {
                 (name, value) -> same || !staysWithOrigin(name));
         builder.uri(target);
         if (status == 303
-                || (status == 301 || status == 302) && message.method.equals("POST")) {
+                || (status == 301 || status == 302) && message.method.equals(Grammar.POST)) {
             builder.asGet();
         }
         InetSocketAddress proxy = message.proxy;
@@ -81,8 +82,9 @@ final class Redirects {
 
     /** A field that names a credential or a place of the origin it was written for. */
     private static boolean staysWithOrigin(String name) {
-        return name.equalsIgnoreCase("Authorization") || name.equalsIgnoreCase("Cookie")
-                || name.equalsIgnoreCase("Proxy-Authorization") || name.equalsIgnoreCase("Origin")
-                || name.equalsIgnoreCase("Referer") || name.equalsIgnoreCase("Host");
+        return name.equalsIgnoreCase(Grammar.AUTHORIZATION) || name.equalsIgnoreCase(Grammar.COOKIE)
+                || name.equalsIgnoreCase(Grammar.PROXY_AUTHORIZATION)
+                || name.equalsIgnoreCase("Origin")
+                || name.equalsIgnoreCase("Referer") || name.equalsIgnoreCase(Grammar.HOST);
     }
 }

@@ -100,8 +100,9 @@ public final class UrlHttpConnection extends HttpURLConnection {
 
     /** Set by the program without effect, as on the JVM (probe {@code UcRestricted}). */
     private static final Set<String> DROPPED = Set.of("access-control-request-headers",
-            "access-control-request-method", "content-length", "content-transfer-encoding",
-            "host", "keep-alive", "origin", "trailer", "transfer-encoding", "upgrade", "via");
+            "access-control-request-method", Grammar.CONTENT_LENGTH_KEY,
+            "content-transfer-encoding", Grammar.HOST_KEY, "keep-alive", "origin", "trailer",
+            Grammar.TRANSFER_ENCODING_KEY, Grammar.UPGRADE_KEY, "via");
 
     /** Held while the request goes out and its answer is awaited. */
     private final ReentrantLock exchange = new ReentrantLock();
@@ -258,10 +259,10 @@ public final class UrlHttpConnection extends HttpURLConnection {
             }
         }
         String name = key.toLowerCase(Locale.ROOT);
-        if (name.equals("connection")) {
+        if (name.equals(Grammar.CONNECTION_KEY)) {
             return value != null && value.equalsIgnoreCase("close");
         }
-        if (name.equals("proxy-authorization")) {
+        if (name.equals(Grammar.PROXY_AUTHORIZATION_KEY)) {
             // Over https it goes with the request for the tunnel and never to the server.
             return secure == null;
         }
@@ -273,7 +274,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
     public void setRequestProperty(String key, String value) {
         if (accepts(key, value)) {
             super.setRequestProperty(key, value);
-        } else if (secure != null && key.equalsIgnoreCase("proxy-authorization")) {
+        } else if (secure != null && key.equalsIgnoreCase(Grammar.PROXY_AUTHORIZATION_KEY)) {
             tunnelLogin = value;
         }
     }
@@ -287,8 +288,8 @@ public final class UrlHttpConnection extends HttpURLConnection {
 
     /** Credentials are sent and not read back. */
     private static boolean isSecret(String key) {
-        return key != null && (key.equalsIgnoreCase("authorization")
-                || key.equalsIgnoreCase("proxy-authorization"));
+        return key != null && (key.equalsIgnoreCase(Grammar.AUTHORIZATION_KEY)
+                || key.equalsIgnoreCase(Grammar.PROXY_AUTHORIZATION_KEY));
     }
 
     /** The latest value of this name, also once connected (probe {@code UcProp}). */
@@ -567,10 +568,11 @@ public final class UrlHttpConnection extends HttpURLConnection {
         checkHost(host);
         boolean basic = Settings.tunnelAllowsBasic();
         String to = host + ":" + port;
-        StringBuilder text = new StringBuilder("CONNECT ").append(to)
-                .append(" HTTP/1.1\r\nUser-Agent: ").append(agentField())
-                .append("\r\nHost: ").append(to)
-                .append("\r\nAccept: */*\r\nProxy-Connection: keep-alive\r\n");
+        StringBuilder text = new StringBuilder(Grammar.CONNECT + " ").append(to)
+                .append(" HTTP/1.1\r\n" + Grammar.USER_AGENT + ": ").append(agentField())
+                .append("\r\n" + Grammar.HOST + ": ").append(to)
+                .append("\r\n" + Grammar.ACCEPT + ": */*\r\n" + Grammar.PROXY_CONNECTION
+                        + ": keep-alive\r\n");
         route(through);
         String program = trusted == null ? null : tunnelLogin;
         String login = program == null ? null : Settings.tunnelSends(program);
@@ -579,7 +581,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
             login = proxied.field;
         }
         if (login != null) {
-            text.append("Proxy-Authorization: ").append(login).append("\r\n");
+            text.append(Grammar.PROXY_AUTHORIZATION + ": ").append(login).append("\r\n");
         }
         AnswerReader.Head answer;
         try {
@@ -596,7 +598,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
             throw new IOException("Unable to tunnel through proxy. Proxy returns \""
                     + answer.line + "\"");
         }
-        String challenge = field(answer, "Proxy-Authenticate");
+        String challenge = field(answer, Grammar.PROXY_AUTHENTICATE);
         if (basic && program == null && logins < MOST_REQUESTS && challenge != null
                 && Authentication.isBasic(challenge)
                 && known.answer(own, proxied, UrlCredentials.proxy(through.toString()),
@@ -732,14 +734,14 @@ public final class UrlHttpConnection extends HttpURLConnection {
             unless(fields, named, "Pragma", "no-cache");
         }
         if (!named.contains("user-agent")) {
-            add(fields, "User-Agent", agentField());
+            add(fields, Grammar.USER_AGENT, agentField());
         }
-        add(fields, "Host", host);
-        unless(fields, named, "Accept", "*/*");
+        add(fields, Grammar.HOST, host);
+        unless(fields, named, Grammar.ACCEPT, "*/*");
         if (forwarded) {
-            unless(fields, named, "Proxy-Connection", "keep-alive");
+            unless(fields, named, Grammar.PROXY_CONNECTION, "keep-alive");
         } else {
-            unless(fields, named, "Connection", KEEP_ALIVE ? "keep-alive" : "close");
+            unless(fields, named, Grammar.CONNECTION, KEEP_ALIVE ? "keep-alive" : "close");
         }
         if (getIfModifiedSince() != 0) {
             unless(fields, named, "If-Modified-Since", httpDate(getIfModifiedSince()));
@@ -748,15 +750,15 @@ public final class UrlHttpConnection extends HttpURLConnection {
         CookieHandler cookies = CookieHandler.getDefault();
         if (handlers != null) {
             // They hold the program's own, except one without a value, which stays in its place.
-            for (String name : new String[] {"Cookie", "Cookie2"}) {
+            for (String name : new String[] {Grammar.COOKIE, Grammar.COOKIE2}) {
                 if (programs(name) != null) {
                     remove(fields, name);
                 }
             }
-        } else if (cookies != null && !method.equals("TRACE")) {
+        } else if (cookies != null && Grammar.mayCarryCredentials(method)) {
             handlers = cookies(cookies, request, fields);
         }
-        if (method.equals("TRACE")) {
+        if (!Grammar.mayCarryCredentials(method)) {
             fields = withoutCredentials(fields);
         } else {
             authenticate(fields);
@@ -769,9 +771,9 @@ public final class UrlHttpConnection extends HttpURLConnection {
                 unless(fields, named, "Content-type", "application/x-www-form-urlencoded");
             }
             if (length < 0) {
-                add(fields, "Transfer-Encoding", "chunked");
+                add(fields, Grammar.TRANSFER_ENCODING, "chunked");
             } else {
-                add(fields, "Content-Length", Long.toString(length));
+                add(fields, Grammar.CONTENT_LENGTH, Long.toString(length));
             }
         }
         StringBuilder text = new StringBuilder(request).append("\r\n");
@@ -787,8 +789,8 @@ public final class UrlHttpConnection extends HttpURLConnection {
 
     /** The fields a {@code TRACE} request may carry (RFC 9110, 9.3.8). */
     private static List<String> withoutCredentials(List<String> fields) {
-        for (String name : new String[] {"Authorization", "Proxy-Authorization", "Cookie",
-                "Cookie2"}) {
+        for (String name : new String[] {Grammar.AUTHORIZATION, Grammar.PROXY_AUTHORIZATION,
+                Grammar.COOKIE, Grammar.COOKIE2}) {
             remove(fields, name);
         }
         return fields;
@@ -799,7 +801,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
         route(via);
         for (int i = fields.size() - 2; i >= 0; i -= 2) {
             String value = fields.get(i + 1);
-            if (fields.get(i).equalsIgnoreCase("Proxy-Authorization") && (trusted == null
+            if (fields.get(i).equalsIgnoreCase(Grammar.PROXY_AUTHORIZATION) && (trusted == null
                     || NO_BASIC_TO_PROXY && value != null
                             && Authentication.isBasic(value.strip()))) {
                 fields.remove(i + 1);
@@ -895,8 +897,8 @@ public final class UrlHttpConnection extends HttpURLConnection {
                 add(added, field.getKey(), joined.toString());
             }
         }
-        moveBehind(added, fields, "Cookie");
-        moveBehind(added, fields, "Cookie2");
+        moveBehind(added, fields, Grammar.COOKIE);
+        moveBehind(added, fields, Grammar.COOKIE2);
         return added;
     }
 
@@ -918,16 +920,16 @@ public final class UrlHttpConnection extends HttpURLConnection {
 
     private static boolean isCookie(String name) {
         return name != null
-                && (name.equalsIgnoreCase("Cookie") || name.equalsIgnoreCase("Cookie2"));
+                && (name.equalsIgnoreCase(Grammar.COOKIE) || name.equalsIgnoreCase(Grammar.COOKIE2));
     }
 
     private void authenticate(List<String> fields) {
         // The program's own field goes as it is until it is refused.
         // After a redirect nothing goes ahead of a challenge (fixture UrlRequestFields).
-        if (!redirected && programs("authorization") == null || server.fresh != null) {
+        if (!redirected && programs(Grammar.AUTHORIZATION_KEY) == null || server.fresh != null) {
             known.sendAhead(server, UrlCredentials.server(url));
             if (server.field != null) {
-                replace(fields, "Authorization", server.field);
+                replace(fields, Grammar.AUTHORIZATION, server.field);
             }
         }
         if (via == null || secure == null && NO_BASIC_TO_PROXY) {
@@ -939,7 +941,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
             known.sendAhead(proxied, UrlCredentials.proxy(via.toString()));
             if (proxied.field != null) {
                 // The authenticator's login stands in for the program's own.
-                remove(fields, "Proxy-authorization");
+                remove(fields, Grammar.PROXY_AUTHORIZATION);
                 add(fields, "Proxy-authorization", proxied.field);
             }
         }
@@ -947,7 +949,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
 
     /** Whether this answer is to be the connection's last. */
     private boolean asksToClose() {
-        return !KEEP_ALIVE || programs("connection") != null;
+        return !KEEP_ALIVE || programs(Grammar.CONNECTION_KEY) != null;
     }
 
     /** {@code millis} as an HTTP date (RFC 9110, 5.6.7). */
@@ -971,7 +973,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
     }
 
     private boolean expectsContinue() {
-        return "100-continue".equalsIgnoreCase(programs("expect"));
+        return "100-continue".equalsIgnoreCase(programs(Grammar.EXPECT_KEY));
     }
 
     /**
@@ -985,7 +987,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
             refuseWhileMaking();
             tried = true;
             checkOutput();
-            if (method.equals("TRACE")) {
+            if (method.equals(Grammar.TRACE)) {
                 throw new ProtocolException("HTTP method TRACE doesn't support output");
             }
             if (failure != null) {
@@ -994,8 +996,8 @@ public final class UrlHttpConnection extends HttpURLConnection {
             if (head != null) {
                 throw new ProtocolException("Cannot write output after reading input.");
             }
-            if (method.equals("GET")) {
-                method = "POST";
+            if (method.equals(Grammar.GET)) {
+                method = Grammar.POST;
             }
             connect();
             if (!streaming()) {
@@ -1235,7 +1237,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
     /** Whether there are credentials for a Basic challenge of this answer. */
     private boolean authenticates() {
         // No login can go with a TRACE request.
-        if (method.equals("TRACE")) {
+        if (!Grammar.mayCarryCredentials(method)) {
             return false;
         }
         // Through a tunnel it is the server that answers, which gets no proxy's login.
@@ -1243,7 +1245,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
         if (proxy ? NO_BASIC_TO_PROXY : responseCode != HTTP_UNAUTHORIZED) {
             return false;
         }
-        String name = proxy ? "Proxy-Authenticate" : "WWW-Authenticate";
+        String name = proxy ? Grammar.PROXY_AUTHENTICATE : Grammar.WWW_AUTHENTICATE;
         for (int i = 0; i < head.names.size(); i++) {
             String challenge = head.values.get(i);
             if (head.names.get(i).equalsIgnoreCase(name) && Authentication.isBasic(challenge)) {
@@ -1267,7 +1269,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
         if (!redirects || !getInstanceFollowRedirects()) {
             return null;
         }
-        String location = field(head, "Location");
+        String location = field(head, Grammar.LOCATION);
         if (location == null) {
             return null;
         }
@@ -1286,13 +1288,13 @@ public final class UrlHttpConnection extends HttpURLConnection {
      * {@code 307}. Another host or port gets no credentials and no cookies of the program's.
      */
     private void follow(URL next) {
-        if (method.equals("POST") && responseCode != 307) {
-            method = "GET";
+        if (method.equals(Grammar.POST) && responseCode != 307) {
+            method = Grammar.GET;
             kept = null;
             left = null;
         } else if (left != null && (!next.getHost().equalsIgnoreCase(url.getHost())
                 || effectivePort(next) != effectivePort(url))) {
-            left.add("authorization");
+            left.add(Grammar.AUTHORIZATION_KEY);
             left.add("cookie");
             left.add("cookie2");
         }
@@ -1382,7 +1384,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
             }
             drop(used);
             if (disconnects != seen || again
-                    || !method.equals("GET") && !method.equals("HEAD")) {
+                    || !method.equals(Grammar.GET) && !method.equals(Grammar.HEAD)) {
                 throw endOfFile();
             }
             again = true;
@@ -1433,7 +1435,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
      */
     private int idleMillis(AnswerReader.Head answer) {
         long seconds = via != null ? PROXY_IDLE : SERVER_IDLE;
-        String field = saysKeepAlive(answer) ? field(answer, "Keep-Alive") : null;
+        String field = saysKeepAlive(answer) ? field(answer, Grammar.KEEP_ALIVE) : null;
         if (field != null) {
             for (String part : Grammar.split(field, ',')) {
                 String element = part.strip();
@@ -1469,7 +1471,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
 
     private static boolean saysKeepAlive(AnswerReader.Head answer) {
         for (int i = 0; i < answer.names.size(); i++) {
-            if (answer.names.get(i).equalsIgnoreCase("connection")
+            if (answer.names.get(i).equalsIgnoreCase(Grammar.CONNECTION_KEY)
                     && Grammar.hasElement(answer.values.get(i), "keep-alive")) {
                 return true;
             }
@@ -1518,7 +1520,7 @@ public final class UrlHttpConnection extends HttpURLConnection {
         }
         String reason = upload == null ? null : retryReason();
         if (reason != null) {
-            String location = responseCode >= 400 ? null : getHeaderField("Location");
+            String location = responseCode >= 400 ? null : getHeaderField(Grammar.LOCATION);
             throw new HttpRetryException(reason, responseCode, location);
         }
         if (responseCode >= 400) {

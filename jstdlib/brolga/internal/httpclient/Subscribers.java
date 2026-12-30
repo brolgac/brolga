@@ -53,7 +53,7 @@ public final class Subscribers {
      * {@code HttpClientBodies}).
      */
     public static Charset charset(HttpHeaders headers) {
-        String type = headers.firstValue("Content-Type").orElse("");
+        String type = headers.firstValue(Grammar.CONTENT_TYPE).orElse("");
         int at = 0;
         for (String part : Grammar.split(type, ';')) {
             String parameter = part.strip();

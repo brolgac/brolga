@@ -1,5 +1,6 @@
 package com.sun.net.httpserver;
 
+import brolga.internal.http.Grammar;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -43,9 +44,9 @@ public final class HttpHandlers {
             exchange.getResponseHeaders().putAll(effective);
             // A HEAD response states the length of the body it leaves out (fixture
             // HttpServerWire).
-            boolean head = exchange.getRequestMethod().equals("HEAD");
+            boolean head = exchange.getRequestMethod().equals(Grammar.HEAD);
             if (head) {
-                exchange.getResponseHeaders().set("Content-length",
+                exchange.getResponseHeaders().set(Grammar.CONTENT_LENGTH,
                         Integer.toString(bytes.length));
             }
             boolean empty = head || bytes.length == 0;

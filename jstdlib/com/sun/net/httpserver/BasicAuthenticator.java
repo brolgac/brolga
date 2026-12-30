@@ -1,5 +1,6 @@
 package com.sun.net.httpserver;
 
+import brolga.internal.http.Grammar;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -51,7 +52,7 @@ public abstract class BasicAuthenticator extends Authenticator {
     @Override
     public Result authenticate(HttpExchange t) {
         // Fixture HttpBasicAuth settles each outcome below.
-        String field = t.getRequestHeaders().getFirst("Authorization");
+        String field = t.getRequestHeaders().getFirst(Grammar.AUTHORIZATION);
         if (field == null) {
             challenge(t);
             return new Retry(401);
@@ -80,7 +81,7 @@ public abstract class BasicAuthenticator extends Authenticator {
         if (charset.equals(StandardCharsets.UTF_8)) {
             value += ", charset=\"UTF-8\"";
         }
-        t.getResponseHeaders().set("WWW-Authenticate", value);
+        t.getResponseHeaders().set(Grammar.WWW_AUTHENTICATE, value);
     }
 
     public abstract boolean checkCredentials(String username, String password);
