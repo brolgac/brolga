@@ -30,6 +30,11 @@ fn a_fraction_is_parsed_as_on_openjdk() {
 }
 
 #[test]
+fn time_locale_and_url_text_matches_openjdk_in_every_form() {
+    assert_fixture_parity_all_modes("ToStringForms", &[]);
+}
+
+#[test]
 fn instant_text_and_refusals_match_openjdk() {
     assert_fixture_parity_all_modes("InstantText", &[]);
 }
