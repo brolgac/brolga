@@ -2109,8 +2109,9 @@ fn a_deep_call_with_the_address_space_full_throws_and_runs_hooks() {
 /// A program with too little address space to start says that memory ran out. The limits where
 /// that happens during start-up span a few hundred KiB, at a place that moves with the size of the
 /// program, so the test bisects to the least limit at which start-up is done and walks down from
-/// there one page at a time. OpenJDK cannot start this low, so there is no output to compare. ASan
-/// reserves more address space than these limits allow, so it is skipped there.
+/// there one page at a time. It also tries the least limits at which the program can be loaded.
+/// OpenJDK cannot start this low, so there is no output to compare. ASan reserves more address
+/// space than these limits allow, so it is skipped there.
 #[test]
 #[cfg_attr(
     not(target_os = "linux"),
@@ -2122,6 +2123,8 @@ fn every_address_space_limit_too_small_to_start_in_says_memory_ran_out() {
     const PAGE_KIB: u64 = 4;
     // So many refusals by the runtime in a row are below every limit that reaches Java code.
     const BELOW_START_UP: u32 = 16;
+    // So many limits are tried from the least one at which the program can be loaded.
+    const FIRST_LOADABLE: u64 = 4;
     if under_asan() {
         return;
     }
@@ -2146,6 +2149,10 @@ fn every_address_space_limit_too_small_to_start_in_says_memory_ran_out() {
             .test_output("StartUnderLimit")
     };
     let no_stack = |stderr: &str| stderr.starts_with("Not enough address space for a stack of ");
+    let is_refusal = |out: &std::process::Output| {
+        out.status.signal() == Some(libc::SIGABRT)
+            && out.stderr.starts_with(b"memory allocation of ")
+    };
 
     let (mut low, mut high) = (0, 1 << 20);
     while high - low > PAGE_KIB {
@@ -2158,14 +2165,37 @@ fn every_address_space_limit_too_small_to_start_in_says_memory_ran_out() {
         }
     }
 
+    // At the least limits at which the system can load the program, the very first allocation is
+    // refused.
+    let mut unloadable = 0;
+    let mut loadable = high;
+    while loadable - unloadable > PAGE_KIB {
+        let middle = (unloadable + loadable) / 2 / PAGE_KIB * PAGE_KIB;
+        let out = under(middle);
+        // The loader's status, or a signal before it can say anything.
+        if out.status.code() == Some(127) || out.stderr.is_empty() {
+            unloadable = middle;
+        } else {
+            loadable = middle;
+        }
+    }
+    for kib in (0..FIRST_LOADABLE).map(|page| loadable + page * PAGE_KIB) {
+        let out = under(kib);
+        assert!(
+            is_refusal(&out),
+            "ulimit -v {kib}: {}\n{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     let mut during_start_up = 0;
     let mut refused_in_a_row = 0;
     let mut kib = high;
     while refused_in_a_row < BELOW_START_UP {
         let out = under(kib);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        let refused = out.status.signal() == Some(libc::SIGABRT)
-            && stderr.starts_with("memory allocation of ");
+        let refused = is_refusal(&out);
         refused_in_a_row = if refused { refused_in_a_row + 1 } else { 0 };
         if refused {
             // The runtime's own refusal, before any Java code.

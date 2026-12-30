@@ -144,6 +144,10 @@ pub extern "C" fn jrt_install_panic_hook() {
         let _ = writeln!(std::io::stderr(), "brolga runtime {info}");
         std::process::abort();
     }));
+    // glibc allocates when the first thread-local value with a destructor is registered, and ends
+    // the process with a message of its own when it can't. This allocation comes before that one,
+    // so Rust reports a process with no memory left. What it frees is there for glibc.
+    drop(std::hint::black_box(Box::new(0_u64)));
 }
 
 /// Installs the handler. The synthesized `main` calls this right after the panic hook.
