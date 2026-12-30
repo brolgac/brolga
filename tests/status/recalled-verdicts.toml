@@ -11029,3 +11029,12 @@ verdict = "common"
 ground = "common"
 judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
 reason = "Two byte stores, low byte first, are the ordinary way to write a 16-bit little-endian number. APPNOTE.TXT 4.3.3 fixes the byte order, and nothing in the form is distinctive."
+
+[[verdict]]
+file = "jstdlib/java/util/concurrent/CompletableFuture.java"
+method = "CompletableFuture.anyOf(CompletableFuture<?>...)"
+sha256 = "66f644e08a661f3053ea28a2580b57346d442d00b0fd31dd162f9688d6bd868d"
+verdict = "ours"
+ground = "ours"
+judge = "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6, independent reviews 2026-12-30"
+reason = "Leftmost done or null and observable dependent counts explain checking before registration. Copying during the check and using target.rivals fit the local Stage design."
