@@ -59,7 +59,6 @@ UNOPT_SAMPLE = [
     "io::tls::tls_record_answers_settings_error_order_and_cleanup_need_no_socket",
     "io::tls::tls_refuses_each_setting_it_does_not_follow_at_first_use",
     "io::tls::tls_sockets_keep_their_rules_against_every_answer_of_the_stand_in",
-    "io::tls::tls_without_memory_fails_a_connection_and_never_skips_a_check",
     "io::unicode_forms_in_globs_differ_from_openjdk_where_intended",
     "language::a_constant_lookup_finds_an_overload_beside_one_the_library_lacks",
     "language::a_field_updater_on_a_computed_jdk_class_ends_with_an_error_naming_it",
