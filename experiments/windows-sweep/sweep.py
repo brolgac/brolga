@@ -136,11 +136,16 @@ def fixture_names(wanted):
 def each(names, work):
     """Runs `work` on every name, a few at a time, printing the ones that neither pass nor skip."""
     results = []
+    shown = False
     with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
         for result in pool.map(work, names):
             results.append(result)
             if result["result"] not in ("pass", "skip", "built"):
                 print(f"{result['result']:8} {result['name']}", flush=True)
+                if result["result"] == "build" and not shown:
+                    # One cause mostly stops them all.
+                    shown = True
+                    print(result["detail"], flush=True)
     counts = {}
     for result in results:
         counts[result["result"]] = counts.get(result["result"], 0) + 1

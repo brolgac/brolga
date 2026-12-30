@@ -20,15 +20,38 @@ pub use unix::*;
 #[cfg(windows)]
 pub use windows::*;
 
+/// No read or write waits on a helper thread here, so each entry is its base under a second name.
+/// Compiled code links by that name, which an alias in a `use` does not give.
 #[cfg(windows)]
 mod windows {
-    pub use crate::{
-        fs::{
-            jrt_fs_close as jrt_fs_close_tasks, jrt_fs_open as jrt_fs_open_tasks,
-            jrt_fs_read as jrt_fs_read_tasks, jrt_fs_write as jrt_fs_write_tasks,
-        },
-        stdio::{jrt_fd_read as jrt_fd_read_tasks, jrt_fd_write as jrt_fd_write_tasks},
-    };
+    use crate::{fs, gc::JrtObjectHeader, stdio};
+
+    macro_rules! forward {
+        ($($name:ident = $module:ident::$base:ident($($parameter:ident: $type:ty),*);)*) => {
+            $(
+                /// # Safety
+                /// As for the base entry.
+                #[unsafe(no_mangle)]
+                pub unsafe extern "C" fn $name($($parameter: $type),*) -> i32 {
+                    // SAFETY: The caller's.
+                    unsafe { $module::$base($($parameter),*) }
+                }
+            )*
+        };
+    }
+
+    forward! {
+        jrt_fd_read_tasks = stdio::jrt_fd_read(fd: i32, bytes: *mut JrtObjectHeader, off: i32, len: i32);
+        jrt_fd_write_tasks = stdio::jrt_fd_write(fd: i32, bytes: *const JrtObjectHeader, off: i32, len: i32);
+        jrt_fs_read_tasks = fs::jrt_fs_read(fd: i32, buf: *mut JrtObjectHeader, off: i32, len: i32);
+        jrt_fs_write_tasks = fs::jrt_fs_write(fd: i32, buf: *const JrtObjectHeader, off: i32, len: i32);
+        jrt_fs_open_tasks = fs::jrt_fs_open(path: *const JrtObjectHeader, flags: i32);
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn jrt_fs_close_tasks(fd: i32) -> i32 {
+        fs::jrt_fs_close(fd)
+    }
 
     pub(crate) fn reset() {}
 }
