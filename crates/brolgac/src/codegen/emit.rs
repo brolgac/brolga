@@ -125,6 +125,19 @@ pub(super) trait ModuleEmitter {
 #[derive(Default)]
 pub(super) struct DataRefs(FxHashMap<DataId, GlobalValue>);
 
+/// The classes of locks that know the thread that holds them, each with the field that says so.
+const LOCK_HOLDERS: [(&str, &str); 3] = [
+    ("java/util/concurrent/locks/ReentrantLock", "owner"),
+    (
+        "java/util/concurrent/locks/ReentrantReadWriteLock",
+        "writer",
+    ),
+    (
+        "java/util/concurrent/locks/AbstractOwnableSynchronizer",
+        "exclusiveOwnerThread",
+    ),
+];
+
 /// The runtime's socket calls and name lookups that can wait.
 const SOCKET_WAITS: [&str; 8] = [
     "jrt_names_lookup",
@@ -1149,6 +1162,30 @@ impl<'a, 'b> CodegenCx<'a, 'b> {
                 "jrt_set_task_runner",
                 &[address, below_check, paths, name, tid],
             )?;
+            // The report names the holder of a lock that a thread parks for, too.
+            let blocker = field("parkBlocker", "Ljava/lang/Object;");
+            for (class, owner) in LOCK_HOLDERS {
+                let Some(lock) = layout.laid_out_class(class) else {
+                    continue;
+                };
+                let Some(&meta) = self.state.meta_datas.get(&lock.meta_symbol) else {
+                    continue;
+                };
+                let key = (
+                    class.to_owned(),
+                    owner.to_owned(),
+                    "Ljava/lang/Thread;".to_owned(),
+                );
+                let offset = lock
+                    .fields
+                    .get(&key)
+                    .unwrap_or_else(|| panic!("{class} has the field {owner}"))
+                    .offset;
+                let meta = self.data_address(meta);
+                let owner = self.builder.ins().iconst(ptr_ty, i64::from(offset));
+                let blocker = self.builder.ins().iconst(ptr_ty, blocker);
+                self.call_runtime_void("jrt_name_lock_holders", &[meta, owner, blocker])?;
+            }
             // With threads, a socket call that would block parks its thread instead. Every
             // method is lowered before `main`, so the imports say which calls the program has.
             if SOCKET_WAITS
