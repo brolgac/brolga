@@ -1,5 +1,6 @@
 package brolga.internal.httpserver;
 
+import brolga.internal.http.Grammar;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -142,7 +143,7 @@ final class Connection implements Runnable {
         }
         server.waits(this, false);
         // RFC 9110, 10.1.1: a list, which means nothing before HTTP/1.1.
-        if (!head.old && HeadReader.lists(head.headers.get("Expect"), "100-continue")) {
+        if (!head.old && HeadReader.lists(head.headers.get(Grammar.EXPECT), "100-continue")) {
             send("HTTP/1.1 100 Continue\r\n\r\n");
             flush();
             sending = null;
@@ -179,8 +180,9 @@ final class Connection implements Runnable {
         sending = null;
         String title = refused.status + " " + Status.reason(refused.status);
         String page = "<h1>" + title + "</h1>" + refused.getMessage();
-        send("HTTP/1.1 " + title + "\r\nContent-Length: " + page.length()
-                + "\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n" + page);
+        send("HTTP/1.1 " + title + "\r\n" + Grammar.CONTENT_LENGTH + ": " + page.length()
+                + "\r\n" + Grammar.CONTENT_TYPE + ": text/html\r\n" + Grammar.CONNECTION
+                + ": close\r\n\r\n" + page);
         flush();
     }
 

@@ -58,8 +58,8 @@ final class Settings {
         return false;
     }
 
-    private static final Set<String> RESTRICTED =
-            Set.of("connection", "content-length", "expect", "host", "upgrade");
+    private static final Set<String> RESTRICTED = Set.of(Grammar.CONNECTION_KEY,
+            Grammar.CONTENT_LENGTH_KEY, Grammar.EXPECT_KEY, Grammar.HOST_KEY, Grammar.UPGRADE_KEY);
 
     /** Read once, as the property is not for a running program to change. */
     private static final Set<String> ALLOWED = allowed();
@@ -73,7 +73,7 @@ final class Settings {
             }
         }
         // The publisher alone says how long a body is.
-        names.remove("content-length");
+        names.remove(Grammar.CONTENT_LENGTH_KEY);
         return names;
     }
 

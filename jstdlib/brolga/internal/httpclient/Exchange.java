@@ -374,8 +374,8 @@ final class Exchange<T> implements Runnable {
                     } catch (EOFException | SocketException unanswered) {
                         giveUp(fresh);
                         check();
-                        boolean may = current.method.equals("GET")
-                                || current.method.equals("HEAD");
+                        boolean may = current.method.equals(Grammar.GET)
+                                || current.method.equals(Grammar.HEAD);
                         if (again || !may) {
                             throw new IOException("HTTP/1.1 header parser received no bytes",
                                     unanswered);
@@ -498,7 +498,7 @@ final class Exchange<T> implements Runnable {
             }
             if (login != null) {
                 // No login goes with a TRACE request (RFC 9110, 9.3.8).
-                if (current.method.equals("TRACE")) {
+                if (!Grammar.mayCarryCredentials(current.method)) {
                     login.unsigned();
                 } else {
                     head = login.sign(current, head);
@@ -552,7 +552,8 @@ final class Exchange<T> implements Runnable {
                     throw broken;
                 }
                 // No byte of an answer: a GET or HEAD is sent once more (probe `HcConnections`).
-                boolean may = current.method.equals("GET") || current.method.equals("HEAD")
+                boolean may = current.method.equals(Grammar.GET)
+                        || current.method.equals(Grammar.HEAD)
                         || Boolean.getBoolean("jdk.httpclient.enableAllMethodRetry");
                 if (again || !may) {
                     throw new IOException("HTTP/1.1 header parser received no bytes",

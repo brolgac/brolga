@@ -17,7 +17,7 @@ import brolga.internal.http.Grammar;
 /** What the program says of a request, checked as it says it (probe `HcRequests`). */
 public final class RequestBuilder implements HttpRequest.Builder {
     private URI uri;
-    private String method = "GET";
+    private String method = Grammar.GET;
     private HttpRequest.BodyPublisher body;
     private Duration timeout;
     private HttpClient.Version version;
@@ -48,7 +48,7 @@ public final class RequestBuilder implements HttpRequest.Builder {
         if (!Grammar.isToken(method)) {
             throw new IllegalArgumentException("illegal method \"" + method + "\"");
         }
-        if (method.equals("CONNECT")) {
+        if (method.equals(Grammar.CONNECT)) {
             throw new IllegalArgumentException("method CONNECT is not supported");
         }
         return method;
@@ -91,7 +91,7 @@ public final class RequestBuilder implements HttpRequest.Builder {
 
     /** A redirected request that asks for the answer of another: a GET with no body. */
     void asGet() {
-        method = "GET";
+        method = Grammar.GET;
         body = null;
     }
 
@@ -155,7 +155,7 @@ public final class RequestBuilder implements HttpRequest.Builder {
 
     @Override
     public HttpRequest.Builder GET() {
-        return set("GET", null);
+        return set(Grammar.GET, null);
     }
 
     @Override
@@ -165,7 +165,7 @@ public final class RequestBuilder implements HttpRequest.Builder {
 
     @Override
     public HttpRequest.Builder POST(HttpRequest.BodyPublisher publisher) {
-        return set("POST", Objects.requireNonNull(publisher));
+        return set(Grammar.POST, Objects.requireNonNull(publisher));
     }
 
     @Override

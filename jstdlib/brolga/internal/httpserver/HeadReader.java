@@ -1,5 +1,6 @@
 package brolga.internal.httpserver;
 
+import brolga.internal.http.Grammar;
 import java.io.EOFException;
 import java.io.IOException;
 import java.net.URI;
@@ -203,7 +204,7 @@ final class HeadReader {
         readFields(head);
         // The two targets without a path (RFC 9112, 3.2.3 and 3.2.4). No context can have them.
         if (head.method.equals("OPTIONS") && target.equals("*")
-                || head.method.equals("CONNECT") && isAuthorityForm(target)) {
+                || head.method.equals(Grammar.CONNECT) && isAuthorityForm(target)) {
             check(head);
             throw new Refusal(404, "No context found for request");
         }
@@ -239,7 +240,7 @@ final class HeadReader {
     private static void useTarget(Head head, String target) throws Refusal {
         String authority = head.uri.getRawAuthority();
         if (authority != null) {
-            head.headers.set("Host", authority);
+            head.headers.set(Grammar.HOST, authority);
         }
         if (head.uri.getRawPath().isEmpty()) {
             int query = target.indexOf('?');
@@ -269,9 +270,9 @@ final class HeadReader {
                     throw new Refusal(400, "Header key contains illegal characters");
                 }
                 String folded = names.get(names.size() - 1);
-                if (folded.equalsIgnoreCase("Content-Length")
-                        || folded.equalsIgnoreCase("Transfer-Encoding")
-                        || folded.equalsIgnoreCase("Host")) {
+                if (folded.equalsIgnoreCase(Grammar.CONTENT_LENGTH)
+                        || folded.equalsIgnoreCase(Grammar.TRANSFER_ENCODING)
+                        || folded.equalsIgnoreCase(Grammar.HOST)) {
                     throw new Refusal(400, "Folded framing header");
                 }
                 unfold(values.get(values.size() - 1), field);
@@ -324,7 +325,7 @@ final class HeadReader {
 
     /** The host and the framing of the body (RFC 9112, 3.2 and 6.3). */
     private static void check(Head head) throws Refusal {
-        List<String> hosts = head.headers.get("Host");
+        List<String> hosts = head.headers.get(Grammar.HOST);
         if (hosts != null && hosts.size() > 1) {
             throw new Refusal(400, "Multiple Host headers");
         }
@@ -337,8 +338,8 @@ final class HeadReader {
         if (head.uri != null) {
             checkAuthority(head.uri);
         }
-        List<String> codings = head.headers.get("Transfer-Encoding");
-        List<String> lengths = head.headers.get("Content-Length");
+        List<String> codings = head.headers.get(Grammar.TRANSFER_ENCODING);
+        List<String> lengths = head.headers.get(Grammar.CONTENT_LENGTH);
         if (codings != null) {
             if (head.old) {
                 throw new Refusal(400, "Transfer-Encoding before HTTP/1.1");

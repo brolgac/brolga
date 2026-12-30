@@ -3,9 +3,53 @@ package brolga.internal.http;
 import java.util.ArrayList;
 import java.util.List;
 
-/** The pieces of RFC 9110's grammar that a message's parts are checked against. */
+/** What the client and the server share of RFC 9110: names, grammar and what a method allows. */
 public final class Grammar {
+    // Method names that are compared more than once.
+    public static final String CONNECT = "CONNECT";
+    public static final String GET = "GET";
+    public static final String HEAD = "HEAD";
+    public static final String POST = "POST";
+    public static final String TRACE = "TRACE";
+
+    // Header field names that are written more than once.
+    public static final String ACCEPT = "Accept";
+    public static final String AUTHORIZATION = "Authorization";
+    public static final String CONNECTION = "Connection";
+    public static final String CONTENT_LENGTH = "Content-Length";
+    public static final String CONTENT_TYPE = "Content-Type";
+    public static final String COOKIE = "Cookie";
+    public static final String COOKIE2 = "Cookie2";
+    public static final String EXPECT = "Expect";
+    public static final String HOST = "Host";
+    public static final String KEEP_ALIVE = "Keep-Alive";
+    public static final String LOCATION = "Location";
+    public static final String PROXY_AUTHENTICATE = "Proxy-Authenticate";
+    public static final String PROXY_AUTHORIZATION = "Proxy-Authorization";
+    public static final String PROXY_CONNECTION = "Proxy-Connection";
+    public static final String TRANSFER_ENCODING = "Transfer-Encoding";
+    public static final String USER_AGENT = "User-Agent";
+    public static final String WWW_AUTHENTICATE = "WWW-Authenticate";
+
+    // In lower case, as the keys of sets and of folded names are.
+    public static final String AUTHORIZATION_KEY = "authorization";
+    public static final String CONNECTION_KEY = "connection";
+    public static final String CONTENT_LENGTH_KEY = "content-length";
+    public static final String EXPECT_KEY = "expect";
+    public static final String HOST_KEY = "host";
+    public static final String PROXY_AUTHORIZATION_KEY = "proxy-authorization";
+    public static final String TRANSFER_ENCODING_KEY = "transfer-encoding";
+    public static final String UPGRADE_KEY = "upgrade";
+
     private Grammar() {}
+
+    /**
+     * Whether a request with {@code method} may carry credentials: the fields {@code Authorization}
+     * and {@code Proxy-Authorization}, and cookies. A {@code TRACE} may not (RFC 9110, 9.3.8).
+     */
+    public static boolean mayCarryCredentials(String method) {
+        return !method.equals(TRACE);
+    }
 
     /** A character of a token (RFC 9110, 5.6.2). */
     public static boolean isTokenChar(char c) {

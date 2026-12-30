@@ -1,5 +1,6 @@
 package java.net.http;
 
+import brolga.internal.http.Grammar;
 import java.io.FileNotFoundException;
 import java.io.InputStream;
 import java.net.URI;
@@ -43,7 +44,7 @@ public abstract class HttpRequest {
         Builder DELETE();
 
         default Builder HEAD() {
-            return method("HEAD", BodyPublishers.noBody());
+            return method(Grammar.HEAD, BodyPublishers.noBody());
         }
 
         Builder method(String method, BodyPublisher bodyPublisher);

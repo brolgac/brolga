@@ -1,5 +1,6 @@
 package brolga.internal.httpserver;
 
+import brolga.internal.http.Grammar;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -296,19 +297,19 @@ final class Exchange extends HttpExchange {
         if (interim && old) {
             throw new IOException("no 1xx response before HTTP/1.1");
         }
-        boolean tunnel = method.equals("CONNECT") && rCode >= 200 && rCode < 300;
+        boolean tunnel = method.equals(Grammar.CONNECT) && rCode >= 200 && rCode < 300;
         Headers headers = responseHeaders;
         // Judged as it will be sent, which a fold or a control in the value changes.
-        boolean closing = HeadReader.lists(sentValues(headers.get("Connection")), "close");
-        List<String> asked = requestHeaders.get("Connection");
+        boolean closing = HeadReader.lists(sentValues(headers.get(Grammar.CONNECTION)), "close");
+        List<String> asked = requestHeaders.get(Grammar.CONNECTION);
         if (old) {
             if (!closing && !HeadReader.lists(asked, "close")
                     && HeadReader.lists(asked, "keep-alive")) {
-                headers.set("Connection", "keep-alive");
-                headers.set("Keep-Alive", "timeout=" + connection.server.limits.idleSeconds);
+                headers.set(Grammar.CONNECTION, "keep-alive");
+                headers.set(Grammar.KEEP_ALIVE, "timeout=" + connection.server.limits.idleSeconds);
             } else {
                 if (!closing) {
-                    headers.set("Connection", "close");
+                    headers.set(Grammar.CONNECTION, "close");
                 }
                 keep = false;
             }
@@ -323,33 +324,33 @@ final class Exchange extends HttpExchange {
         // RFC 9110, 8.6 forbids Content-Length here, and 15.3.6 content in a 205.
         boolean noLength = interim || rCode == 204 || tunnel;
         boolean reset = rCode == 205;
-        boolean bodiless = noLength || reset || rCode == 304 || method.equals("HEAD");
+        boolean bodiless = noLength || reset || rCode == 304 || method.equals(Grammar.HEAD);
         ResponseBody.Framing framing = ResponseBody.Framing.NONE;
         // The head states one framing, whatever the handler put there.
-        headers.remove("Transfer-Encoding");
+        headers.remove(Grammar.TRANSFER_ENCODING);
         if (noLength) {
-            headers.remove("Content-Length");
+            headers.remove(Grammar.CONTENT_LENGTH);
         } else if (reset) {
-            headers.set("Content-Length", "0");
+            headers.set(Grammar.CONTENT_LENGTH, "0");
         } else if (bodiless) {
-            List<String> stated = headers.get("Content-Length");
+            List<String> stated = headers.get(Grammar.CONTENT_LENGTH);
             if (stated != null && !(stated.size() == 1 && isNumber(stated.get(0)))) {
-                headers.remove("Content-Length");
+                headers.remove(Grammar.CONTENT_LENGTH);
             }
         } else if (responseLength > 0) {
-            headers.set("Content-Length", Long.toString(responseLength));
+            headers.set(Grammar.CONTENT_LENGTH, Long.toString(responseLength));
             framing = ResponseBody.Framing.LENGTH;
         } else if (responseLength == 0) {
-            headers.remove("Content-Length");
+            headers.remove(Grammar.CONTENT_LENGTH);
             if (old) {
                 framing = ResponseBody.Framing.CLOSE;
                 keep = false;
             } else {
-                headers.set("Transfer-Encoding", "chunked");
+                headers.set(Grammar.TRANSFER_ENCODING, "chunked");
                 framing = ResponseBody.Framing.CHUNKS;
             }
         } else {
-            headers.set("Content-Length", "0");
+            headers.set(Grammar.CONTENT_LENGTH, "0");
         }
         String text = head(rCode, headers);
         code = rCode;
