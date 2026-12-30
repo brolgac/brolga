@@ -802,6 +802,12 @@ fn a_byte_buffer_view_reads_writes_and_refuses_as_on_the_jvm() {
     assert_fixture_parity_all_modes("BufferViewModes", &[]);
 }
 
+/// Plain and ordered modes of one view, called with types that need a conversion.
+#[test]
+fn a_byte_buffer_view_refuses_ordered_modes_beside_plain_ones_of_any_type() {
+    assert_fixture_parity_all_modes("BufferViewConversions", &[]);
+}
+
 #[test]
 fn a_byte_buffer_view_answers_and_converts_as_on_the_jvm() {
     assert_fixture_parity_all_modes("BufferViewRefusals", &[]);
