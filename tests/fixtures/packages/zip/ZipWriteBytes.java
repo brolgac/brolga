@@ -266,6 +266,10 @@ public class ZipWriteBytes extends ZipBytes {
                 zip.setComment("\u00ea");
             })));
         }
+        for (String text : new String[] {"ascii", "a\u007f", "a\u0080", "a\ud83d\ude00", "a\ud800", "a\udc00"}) {
+            say("name text " + text.length(), () -> encodedText(text, false));
+            say("comment text " + text.length(), () -> encodedText(text, true));
+        }
         bytes("empty name", zip -> zip.putNextEntry(entry("")));
         bytes("a comment set and unset", zip -> {
             zip.setComment("abc");
@@ -273,6 +277,24 @@ public class ZipWriteBytes extends ZipBytes {
         });
         say("the longest comment", () -> archive(StandardCharsets.UTF_8,
                 zip -> zip.setComment("x".repeat(65535))).length);
+    }
+
+    static String encodedText(String text, boolean comment) throws Exception {
+        try {
+            return hex(archive(StandardCharsets.UTF_8, zip -> {
+                ZipEntry e = entry(comment ? "ascii" : text);
+                if (comment) {
+                    e.setComment(text);
+                }
+                zip.putNextEntry(e);
+                if (comment) {
+                    zip.setComment(text);
+                }
+            }));
+        } catch (IllegalArgumentException e) {
+            // The exception's message is not specified for malformed UTF-16.
+            return e.getClass().getName();
+        }
     }
 
     /** Values set on an entry after it was begun show in the central directory. */
